@@ -1,0 +1,264 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fromFrameDetector, manualDetector, TurnTracker, type DetectorEvent, type FrameResult } from "./detector";
+
+const tip = (x: number, y: number, segment = "S20", confidence = 0.9) => ({
+  boardX: x,
+  boardY: y,
+  segment,
+  confidence,
+});
+const frame = (...darts: ReturnType<typeof tip>[]): FrameResult => ({ boardFound: true, darts });
+const feed = (t: TurnTracker, frames: FrameResult[]) => frames.flatMap((f) => t.update(f));
+const darts = (events: DetectorEvent[]) => events.filter((e) => e.type === "dart");
+
+describe("TurnTracker", () => {
+  it("reports ready, then a dart once it has been stable for 3 frames", () => {
+    const t = new TurnTracker();
+    const a = tip(0, -103, "T20");
+    expect(t.update(frame(a))).toEqual([{ type: "status", status: "ready" }]);
+    expect(t.update(frame(a))).toEqual([]);
+    expect(t.update(frame(a))).toEqual([{ type: "dart", dart: { segment: "T20", x: 0, y: -103, confidence: 0.9 } }]);
+    expect(feed(t, [frame(a), frame(a)])).toEqual([]);
+  });
+
+  it("ignores a tip that flickers in for one frame", () => {
+    const t = new TurnTracker();
+    expect(darts(feed(t, [frame(tip(0, 50)), frame(), frame(tip(0, 50)), frame()]))).toEqual([]);
+  });
+
+  it("tracks a jittering tip as one dart and finds three separate darts", () => {
+    const t = new TurnTracker();
+    const a = tip(0, -103);
+    const b = tip(40, 40, "S3");
+    const c = tip(-60, 0, "S11");
+    const events = feed(t, [
+      frame(a),
+      frame(tip(1, -102)),
+      frame(tip(0.5, -103.5)),
+      frame(a, b),
+      frame(a, b),
+      frame(a, b),
+      frame(a, b, c),
+      frame(a, b, c),
+      frame(a, b, c),
+    ]);
+    expect(darts(events).map((e) => e.type === "dart" && e.dart.segment)).toEqual(["S20", "S3", "S11"]);
+    expect(t.dartsInTurn).toBe(3);
+  });
+
+  it("reports a takeout after 5 empty frames, then starts a new turn", () => {
+    const t = new TurnTracker();
+    const a = tip(0, -103);
+    feed(t, [frame(a), frame(a), frame(a)]);
+    const empty = feed(t, [frame(), frame(), frame(), frame()]);
+    expect(empty).toEqual([]);
+    expect(t.update(frame())).toEqual([{ type: "takeout" }]);
+    expect(t.dartsInTurn).toBe(0);
+    expect(darts(feed(t, [frame(a), frame(a), frame(a)]))).toHaveLength(1);
+  });
+
+  it("does not report a takeout with no darts in the turn", () => {
+    const t = new TurnTracker();
+    expect(
+      feed(
+        t,
+        Array.from({ length: 10 }, () => frame()),
+      ).filter((e) => e.type === "takeout"),
+    ).toEqual([]);
+  });
+
+  it("reports when the board is lost and found, and ignores low-confidence tips", () => {
+    const t = new TurnTracker();
+    expect(t.update({ boardFound: false, darts: [] })).toEqual([{ type: "status", status: "no-board" }]);
+    expect(t.update(frame(tip(0, 0, "DB", 0.1)))).toEqual([{ type: "status", status: "ready" }]);
+    expect(darts(feed(t, [frame(tip(0, 0, "DB", 0.1)), frame(tip(0, 0, "DB", 0.1))]))).toEqual([]);
+  });
+
+  it("counts at most three darts per turn", () => {
+    const t = new TurnTracker();
+    const all = [tip(0, -103), tip(40, 40), tip(-60, 0), tip(0, 100)];
+    expect(darts(feed(t, [frame(...all), frame(...all), frame(...all)]))).toHaveLength(3);
+  });
+});
+
+describe("manualDetector", () => {
+  it("emits taps and takeouts while started", async () => {
+    const d = manualDetector();
+    const events: DetectorEvent[] = [];
+    d.tap({ segment: "S1" });
+    await d.start({ video: null, emit: (e) => events.push(e), signal: controller().signal });
+    d.tap({ segment: "T20", x: 0, y: -103 });
+    d.takeout();
+    await d.stop();
+    d.tap({ segment: "S5" });
+    expect(events).toEqual([
+      { type: "status", status: "ready" },
+      { type: "dart", dart: { segment: "T20", x: 0, y: -103 } },
+      { type: "takeout" },
+    ]);
+  });
+});
+
+describe("fromFrameDetector", () => {
+  it("runs the model on frames and emits tracked darts until stopped", async () => {
+    vi.useFakeTimers();
+    const results = [frame(tip(0, -103, "T20")), frame(tip(0, -103, "T20")), frame(tip(0, -103, "T20"))];
+    const detect = vi.fn((_: object) => Promise.resolve(results.shift() ?? frame(tip(0, -103, "T20"))));
+    let t = 0;
+    const d = fromFrameDetector({ id: "fake", label: "Fake", detector: { detect }, maxFps: 10, now: () => t });
+    const events: DetectorEvent[] = [];
+    const ac = controller();
+    await d.start({ video: {}, emit: (e) => events.push(e), signal: ac.signal });
+    for (let i = 0; i < 5; i++) {
+      t += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    ac.abort();
+    const calls = detect.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(detect.mock.calls.length).toBe(calls);
+    expect(events[0]).toEqual({ type: "status", status: "starting" });
+    expect(events).toContainEqual({ type: "dart", dart: { segment: "T20", x: 0, y: -103, confidence: 0.9 } });
+    vi.useRealTimers();
+  });
+
+  it("requires a camera", async () => {
+    const d = fromFrameDetector({ id: "fake", label: "Fake", detector: { detect: () => Promise.resolve(frame()) } });
+    await expect(d.start({ video: null, emit: () => {}, signal: controller().signal })).rejects.toThrow(
+      "needs the camera",
+    );
+  });
+});
+
+/** A minimal AbortController that matches AbortSignalLike. */
+function controller() {
+  const listeners = new Set<() => void>();
+  const signal = {
+    aborted: false,
+    addEventListener: (_: "abort", l: () => void) => void listeners.add(l),
+    removeEventListener: (_: "abort", l: () => void) => void listeners.delete(l),
+    listeners,
+  };
+  return {
+    signal,
+    abort() {
+      signal.aborted = true;
+      [...listeners].forEach((l) => l());
+    },
+  };
+}
+
+describe("fromFrameDetector lifecycle", () => {
+  const stable = () => frame(tip(0, -103, "T20"));
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is not stopped by aborting the signal of an earlier start", async () => {
+    vi.useFakeTimers();
+    const detect = vi.fn((_: object) => Promise.resolve(stable()));
+    let t = 0;
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect }, now: () => t });
+    const first = controller();
+    await d.start({ video: {}, emit: () => {}, signal: first.signal });
+    await d.stop();
+    expect(first.signal.listeners.size).toBe(0);
+    const second = controller();
+    await d.start({ video: {}, emit: () => {}, signal: second.signal });
+    first.abort();
+    const before = detect.mock.calls.length;
+    for (let i = 0; i < 3; i++) {
+      t += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(detect.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("stops the previous loop when started again without stop()", async () => {
+    vi.useFakeTimers();
+    const videos: object[] = [];
+    const detect = vi.fn((v: object) => {
+      videos.push(v);
+      return Promise.resolve(stable());
+    });
+    let t = 0;
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect }, now: () => t });
+    const v1 = {};
+    const v2 = {};
+    await d.start({ video: v1, emit: () => {}, signal: controller().signal });
+    t += 100;
+    await vi.advanceTimersByTimeAsync(100);
+    await d.start({ video: v2, emit: () => {}, signal: controller().signal });
+    videos.length = 0;
+    for (let i = 0; i < 3; i++) {
+      t += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(videos.length).toBeGreaterThan(0);
+    expect(videos.every((v) => v === v2)).toBe(true);
+  });
+
+  it("does nothing with a signal that is already aborted", async () => {
+    vi.useFakeTimers();
+    const detect = vi.fn((_: object) => Promise.resolve(stable()));
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect } });
+    const c = controller();
+    c.abort();
+    const events: DetectorEvent[] = [];
+    await d.start({ video: {}, emit: (e) => events.push(e), signal: c.signal });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(detect).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it("recovers from a failed frame back to ready", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const detect = vi.fn((_: object) =>
+      ++calls === 3 ? Promise.reject(new Error("dropped frame")) : Promise.resolve(stable()),
+    );
+    let t = 0;
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect }, now: () => t });
+    const events: DetectorEvent[] = [];
+    await d.start({ video: {}, emit: (e) => events.push(e), signal: controller().signal });
+    for (let i = 0; i < 8; i++) {
+      t += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    const statuses = events.flatMap((e) => (e.type === "status" ? [e.status] : []));
+    expect(statuses).toEqual(["starting", "ready", "error", "ready"]);
+    expect(events.filter((e) => e.type === "dart")).toHaveLength(1);
+  });
+
+  it("emits nothing after stop, even when a pending frame fails", async () => {
+    vi.useFakeTimers();
+    let reject: (e: Error) => void = () => {};
+    const detect = vi.fn((_: object) => new Promise<FrameResult>((_, r) => (reject = r)));
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect }, now: () => 1000 });
+    const events: DetectorEvent[] = [];
+    await d.start({ video: {}, emit: (e) => events.push(e), signal: controller().signal });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(detect).toHaveBeenCalledTimes(1);
+    await d.stop();
+    reject(new Error("model disposed"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(events).toEqual([{ type: "status", status: "starting" }]);
+  });
+});
+
+describe("TurnTracker options and matching", () => {
+  it("keeps defaults for options passed as undefined", () => {
+    const t = new TurnTracker({ stableFrames: undefined, minConfidence: undefined, matchRadiusMm: undefined });
+    const a = tip(0, -103);
+    expect(darts(feed(t, [frame(a), frame(a), frame(a)]))).toHaveLength(1);
+  });
+
+  it("continues each earlier candidate into at most one tip", () => {
+    const t = new TurnTracker();
+    // One candidate at x=0; then two tips 16 mm apart, both within 10 mm of it.
+    feed(t, [frame(tip(0, 50)), frame(tip(0, 50))]);
+    const events = feed(t, [frame(tip(-8, 50), tip(8, 50))]);
+    // Only the nearest (first, equal distance) continues and reaches 3 frames; the other is new.
+    expect(darts(events)).toHaveLength(1);
+  });
+});

@@ -3,6 +3,8 @@ import type { Segment } from "./segment";
 export const MIN_PLAYERS = 1;
 export const MAX_PLAYERS = 6;
 export const DARTS_PER_TURN = 3;
+export const MIN_START_SCORE = 2;
+export const MAX_START_SCORE = 9999;
 
 export interface X01Config {
   kind: "x01";
@@ -95,7 +97,14 @@ export interface CricketState extends GameStateBase {
 
 export type GameState = X01State | CricketState;
 
-export type GameErrorCode = "invalid-config" | "game-finished" | "turn-closed" | "no-such-dart" | "nothing-to-undo";
+export const GAME_ERROR_CODES = [
+  "invalid-config",
+  "game-finished",
+  "turn-closed",
+  "no-such-dart",
+  "nothing-to-undo",
+] as const;
+export type GameErrorCode = (typeof GAME_ERROR_CODES)[number];
 
 export class GameError extends Error {
   constructor(

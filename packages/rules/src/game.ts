@@ -5,6 +5,8 @@ import {
   DARTS_PER_TURN,
   GameError,
   MAX_PLAYERS,
+  MAX_START_SCORE,
+  MIN_START_SCORE,
   MIN_PLAYERS,
   type Dart,
   type GameConfig,
@@ -21,9 +23,12 @@ export function validateConfig(config: GameConfig): void {
   if (players.some((p) => p.trim() === "")) throw new GameError("invalid-config", "Player names cannot be empty");
   if (
     config.kind === "x01" &&
-    (!Number.isInteger(config.startScore) || config.startScore < 2 || config.startScore > 9999)
+    (!Number.isInteger(config.startScore) || config.startScore < MIN_START_SCORE || config.startScore > MAX_START_SCORE)
   ) {
-    throw new GameError("invalid-config", "Start score must be a whole number from 2 to 9999");
+    throw new GameError(
+      "invalid-config",
+      `Start score must be a whole number from ${MIN_START_SCORE} to ${MAX_START_SCORE}`,
+    );
   }
 }
 

@@ -1,2 +1,3 @@
-/** Knurl open event protocol. */
-export const PROTOCOL_VERSION = 0;
+/** Knurl open event protocol v0. See docs/protocol.md. The Detector interface lives in "@knurl/protocol/detector". */
+export * from "./schemas";
+export * from "./codec";
