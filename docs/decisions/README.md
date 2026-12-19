@@ -7,3 +7,4 @@ Architecture decision records (ADRs) for Knurl, one file per decision, numbered 
 - [0003. Release the model under Apache-2.0 and the dataset under CC BY 4.0](0003-model-apache-dataset-cc-by.md)
 - [0004. First-version scope: local play, self-hosting and a public demo site](0004-first-version-scope.md)
 - [0005. Support steel-tip darts only](0005-steel-tip-only.md)
+- [0006. Tech stack: TypeScript monorepo with React, Node, WebSockets and SQLite](0006-tech-stack.md)
