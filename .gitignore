@@ -32,3 +32,8 @@ __pycache__/
 *.onnx
 *.tflite
 data/raw/
+
+# Local SQLite databases
+*.db
+*.db-wal
+*.db-shm

@@ -1,0 +1,28 @@
+{
+  "name": "@knurl/server",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Knurl server: rooms, realtime hub, persistence and stats.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "@knurl/protocol": "workspace:*",
+    "@knurl/rules": "workspace:*",
+    "fastify": "^5.12.10"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "ws": "^8.23.4"
+  }
+}

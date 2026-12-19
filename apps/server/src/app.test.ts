@@ -1,0 +1,319 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
+import { buildApp } from "./app";
+import { CLOSE } from "./hub";
+import { Store } from "./store";
+
+type App = Awaited<ReturnType<typeof buildApp>>;
+const cleanup: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const f of cleanup.splice(0).reverse()) await f();
+});
+
+async function start(store = new Store(":memory:"), opts: Partial<Parameters<typeof buildApp>[0]> = {}) {
+  const app = await buildApp({ store, ...opts });
+  await app.ready();
+  cleanup.push(async () => {
+    await app.close();
+    try {
+      store.close();
+    } catch {
+      // already closed by a restart test
+    }
+  });
+  return app;
+}
+
+async function createRoom(app: App): Promise<string> {
+  const res = await app.inject({ method: "POST", url: "/api/rooms" });
+  expect(res.statusCode).toBe(201);
+  return res.json<{ code: string }>().code;
+}
+
+/** A WebSocket test client that queues incoming messages. */
+async function client(app: App) {
+  const ws = await app.injectWS("/ws");
+  const inbox: ServerMessage[] = [];
+  const waiters: (() => void)[] = [];
+  let closed: { code: number } | null = null;
+  ws.on("message", (data: Buffer) => {
+    inbox.push(JSON.parse(data.toString()) as ServerMessage);
+    waiters.splice(0).forEach((w) => w());
+  });
+  ws.on("close", (code: number) => {
+    closed = { code };
+    waiters.splice(0).forEach((w) => w());
+  });
+  cleanup.push(() => ws.terminate());
+  const next = async <T extends ServerMessage["type"]>(type: T): Promise<Extract<ServerMessage, { type: T }>> => {
+    for (;;) {
+      const i = inbox.findIndex((m) => m.type === type);
+      if (i >= 0) return inbox.splice(i, 1)[0] as Extract<ServerMessage, { type: T }>;
+      if (closed) throw new Error(`closed (${closed.code}) while waiting for ${type}`);
+      await new Promise<void>((r) => waiters.push(r));
+    }
+  };
+  /** Waits for a message of this type that matches, dropping earlier ones of the same type. */
+  const until = async <T extends ServerMessage["type"]>(
+    type: T,
+    match: (m: Extract<ServerMessage, { type: T }>) => boolean,
+  ): Promise<Extract<ServerMessage, { type: T }>> => {
+    for (;;) {
+      const m = await next(type);
+      if (match(m)) return m;
+    }
+  };
+  return {
+    until,
+    send: (m: ClientMessageInput | string) => ws.send(typeof m === "string" ? m : JSON.stringify(m)),
+    next,
+    /** The latest state, discarding older ones. */
+    async latest() {
+      let s = await next("state");
+      for (let m = inbox.findIndex((x) => x.type === "state"); m >= 0; m = inbox.findIndex((x) => x.type === "state")) {
+        s = inbox.splice(m, 1)[0] as typeof s;
+      }
+      return s;
+    },
+    closed: () =>
+      new Promise<number>((r) => {
+        if (closed) return r(closed.code);
+        ws.on("close", (code: number) => r(code));
+      }),
+  };
+}
+
+async function joinRoom(app: App, room: string, role: "scoreboard" | "remote" | "camera", name?: string) {
+  const c = await client(app);
+  c.send({ type: "hello", protocol: 0, room, role, ...(name && { name }) });
+  const welcome = await c.next("welcome");
+  await c.next("state");
+  return { ...c, welcome };
+}
+
+const throwDart = (segment: string) => ({ type: "throw" as const, dart: { segment } });
+
+describe("server", () => {
+  it("reports health", async () => {
+    const app = await start();
+    const res = await app.inject({ url: "/healthz" });
+    expect(res.json()).toEqual({ ok: true });
+  });
+
+  it("plays a full 501 leg between a remote and a scoreboard, then serves stats", async () => {
+    const app = await start();
+    const room = await createRoom(app);
+    const board = await joinRoom(app, room, "scoreboard");
+    const remote = await joinRoom(app, room, "remote", "Phone");
+    expect(remote.welcome.role).toBe("remote");
+    const members = await board.until("members", (m) => m.members.length === 2);
+    expect(members.members.map((m) => m.role).sort()).toEqual(["remote", "scoreboard"]);
+
+    remote.send({ type: "game.start", config: { kind: "x01", players: ["Ann", "Bob"], startScore: 501 } });
+    const started = await board.latest();
+    expect(started.game?.summary.scores).toEqual([501, 501]);
+    expect(started.cause?.by.role).toBe("remote");
+
+    const script = "T20 T20 T20 | S1 S1 S1 | T20 T20 T20 | S5 S5 S5 | T20 T19 D12";
+    for (const tok of script.split(" ")) remote.send(tok === "|" ? { type: "takeout" } : throwDart(tok));
+    let s = await board.latest();
+    while (!s.game?.summary.finished) s = await board.latest();
+    expect(s.game.summary.winner).toBe(0);
+    expect(s.game.summary.scores).toEqual([0, 483]);
+
+    const gameRes = await app.inject({ url: `/api/games/${s.game.id}` });
+    const body = gameRes.json<{ status: string; stats: { threeDartAverage: number }[] }>();
+    expect(body.status).toBe("finished");
+    expect(body.stats[0]!.threeDartAverage).toBe(167);
+
+    const ann = (await app.inject({ url: `/api/rooms/${room}/players/ann/stats` })).json<{
+      wins: number;
+      x01: { threeDartAverage: number; checkoutRate: number };
+    }>();
+    expect(ann.wins).toBe(1);
+    expect(ann.x01.threeDartAverage).toBe(167);
+    expect(ann.x01.checkoutRate).toBe(1);
+
+    const list = (await app.inject({ url: `/api/rooms/${room.toLowerCase()}/games` })).json<{
+      games: { status: string }[];
+    }>();
+    expect(list.games.map((g) => g.status)).toEqual(["finished"]);
+  });
+
+  it("corrects and undoes darts", async () => {
+    const app = await start();
+    const room = await createRoom(app);
+    const remote = await joinRoom(app, room, "remote");
+    remote.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 501 } });
+    remote.send(throwDart("S20"));
+    remote.send(throwDart("S1"));
+    remote.send({ type: "correct", turn: 0, index: 1, dart: { segment: "T20" } });
+    let s = await remote.latest();
+    while (s.cause?.command.type !== "correct") s = await remote.latest();
+    expect(s.game?.summary.scores).toEqual([421]);
+    remote.send({ type: "undo" });
+    s = await remote.latest();
+    expect(s.game?.turns).toEqual([[{ segment: "S20" }]]);
+  });
+
+  it("returns game errors to the sender only", async () => {
+    const app = await start();
+    const room = await createRoom(app);
+    const remote = await joinRoom(app, room, "remote");
+    const board = await joinRoom(app, room, "scoreboard");
+    remote.send({ ...throwDart("S20"), id: "a" });
+    expect(await remote.next("error")).toMatchObject({ code: "no-game", id: "a" });
+    remote.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 501 } });
+    for (const seg of ["S1", "S1", "S1", "S1"]) remote.send(throwDart(seg));
+    expect(await remote.next("error")).toMatchObject({ code: "turn-closed" });
+    remote.send({ type: "game.start", config: { kind: "x01", players: [], startScore: 501 } });
+    expect(await remote.next("error")).toMatchObject({ code: "bad-message" });
+    remote.send({ type: "throw", id: "t21", dart: { segment: "T21" } });
+    expect(await remote.next("error")).toMatchObject({ code: "bad-message", id: "t21" });
+    remote.send("not json");
+    expect(await remote.next("error")).toMatchObject({ code: "bad-message" });
+    // The scoreboard saw the game start but none of the remote's errors.
+    await board.until("state", (m) => m.game !== null);
+    board.send({ type: "correct", turn: 999, index: 0, dart: { segment: "S1" }, id: "probe" });
+    expect(await board.next("error")).toMatchObject({ code: "no-such-dart", id: "probe" });
+  });
+
+  it("lets the camera throw and take out, but nothing else", async () => {
+    const app = await start();
+    const room = await createRoom(app);
+    const remote = await joinRoom(app, room, "remote");
+    const camera = await joinRoom(app, room, "camera");
+    remote.send({ type: "game.start", config: { kind: "cricket", players: ["Ann", "Bob"] } });
+    await camera.until("state", (m) => m.game !== null);
+    camera.send({ type: "throw", dart: { segment: "T20", x: 0, y: -103, confidence: 0.9 }, source: "knurl-onnx" });
+    const s = await remote.until("state", (m) => m.cause?.command.type === "throw");
+    expect(s.game?.turns[0]).toEqual([{ segment: "T20", x: 0, y: -103 }]);
+    expect(s.cause?.command).toMatchObject({ type: "throw", source: "knurl-onnx" });
+    camera.send({ type: "undo" });
+    expect(await camera.next("error")).toMatchObject({ code: "forbidden" });
+  });
+
+  it("requires hello first, and closes sockets for unknown rooms or silence", async () => {
+    const app = await start(undefined, { helloTimeoutMs: 50 });
+    const a = await client(app);
+    a.send(throwDart("S1"));
+    expect(await a.next("error")).toMatchObject({ code: "not-joined" });
+    expect(await a.closed()).toBe(CLOSE.helloTimeout);
+    const b = await client(app);
+    b.send({ type: "hello", protocol: 0, room: "NOPE99", role: "remote" });
+    expect(await b.next("error")).toMatchObject({ code: "no-room" });
+    expect(await b.closed()).toBe(CLOSE.noRoom);
+  });
+
+  it("tells others when a member leaves", async () => {
+    const app = await start();
+    const room = await createRoom(app);
+    const board = await joinRoom(app, room, "scoreboard");
+    const remote = await joinRoom(app, room, "remote");
+    await board.next("members");
+    remote.send({ type: "hello", protocol: 0, room, role: "remote" });
+    expect(await remote.next("error")).toMatchObject({ code: "bad-message" });
+    const ws = await client(app);
+    ws.send({ type: "hello", protocol: 0, room, role: "camera" });
+    await board.until("members", (m) => m.members.length === 3);
+    await cleanup.pop()!();
+    const after = await board.until("members", (m) => m.members.length === 2);
+    expect(after.members.map((m) => m.role).sort()).toEqual(["remote", "scoreboard"]);
+  });
+
+  it("restores the room's game after a restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "knurl-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "knurl.db");
+    const store1 = new Store(path);
+    const app1 = await start(store1);
+    const room = await createRoom(app1);
+    const remote = await joinRoom(app1, room, "remote");
+    remote.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 301 } });
+    remote.send(throwDart("T20"));
+    let s = await remote.latest();
+    while (s.cause?.command.type !== "throw") s = await remote.latest();
+    await app1.close();
+    store1.close();
+
+    const app2 = await start(new Store(path));
+    const info = (await app2.inject({ url: `/api/rooms/${room}` })).json<{
+      game: { summary: { scores: number[] } };
+    }>();
+    expect(info.game.summary.scores).toEqual([241]);
+    const c = await client(app2);
+    c.send({ type: "hello", protocol: 0, room, role: "scoreboard" });
+    expect((await c.next("state")).game?.summary.scores).toEqual([241]);
+  });
+
+  it("serves the web app with a fallback for client-side routes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "knurl-web-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Knurl</title>");
+    writeFileSync(join(dir, "app.js"), "console.log(1)");
+    const app = await start(undefined, { publicDir: dir });
+    expect((await app.inject({ url: "/" })).body).toContain("<title>Knurl</title>");
+    expect((await app.inject({ url: "/r/ABCD/remote" })).body).toContain("<title>Knurl</title>");
+    expect((await app.inject({ url: "/app.js" })).body).toBe("console.log(1)");
+    expect((await app.inject({ url: "/api/nope" })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/api/rooms/ZZZZ" })).statusCode).toBe(404);
+  });
+
+  it("limits room creation per IP address", async () => {
+    const app = await start(undefined, { roomsPerMinute: 2 });
+    expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);
+    expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);
+    expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(429);
+    const other = await app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      headers: { "x-forwarded-for": "203.0.113.9" },
+    });
+    expect(other.statusCode).toBe(201);
+  });
+
+  it("scopes player stats to a room", async () => {
+    const app = await start();
+    const a = await createRoom(app);
+    const b = await createRoom(app);
+    for (const room of [a, b]) {
+      const remote = await joinRoom(app, room, "remote");
+      remote.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 501 } });
+      remote.send(throwDart(room === a ? "T20" : "S1"));
+      await remote.until("state", (m) => m.cause?.command.type === "throw");
+    }
+    const stats = (await app.inject({ url: `/api/rooms/${a}/players/ANN/stats` })).json<{ x01: { points: number } }>();
+    expect(stats.x01.points).toBe(60);
+    expect((await app.inject({ url: "/api/players/ann/stats" })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/api/rooms/NOPE99/players/ann/stats" })).statusCode).toBe(404);
+  });
+
+  it("drops sockets that stop answering pings, and keeps the ones that answer", async () => {
+    const app = await start(undefined, { heartbeatMs: 30 });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = app.server.address() as AddressInfo;
+    const room = await createRoom(app);
+    const open = (autoPong: boolean) =>
+      new Promise<WebSocket>((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { autoPong });
+        ws.on("open", () => {
+          ws.send(JSON.stringify({ type: "hello", protocol: 0, room, role: "scoreboard" }));
+          resolve(ws);
+        });
+      });
+    const healthy = await open(true);
+    const ghost = await open(false);
+    const ghostClosed = new Promise((r) => ghost.on("close", r));
+    await ghostClosed;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(healthy.readyState).toBe(WebSocket.OPEN);
+    const info = (await app.inject({ url: `/api/rooms/${room}` })).json<{ members: unknown[] }>();
+    expect(info.members).toHaveLength(1);
+    healthy.close();
+  });
+});

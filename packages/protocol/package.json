@@ -11,8 +11,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
-    "build": "tsc -p tsconfig.json"
+    "test": "vitest run"
   },
   "dependencies": {
     "@knurl/rules": "workspace:*",
