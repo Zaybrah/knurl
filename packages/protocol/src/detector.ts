@@ -108,8 +108,22 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
         if (!running) return;
         if (now() - last < minGap) return schedule();
         last = now();
-        o.detector.detect(video).then(
-          (frame) => {
+        // A failed frame, or a host emit callback that throws, reports an error and keeps the loop going.
+        const fail = (err: unknown) => {
+          if (!running) return;
+          if (!failing) {
+            failing = true;
+            try {
+              emit({ type: "status", status: "error", message: String(err) });
+            } catch {
+              // The host's emit is what failed; nothing more to report to it.
+            }
+          }
+          schedule();
+        };
+        o.detector
+          .detect(video)
+          .then((frame) => {
             if (!running) return;
             const events = tracker.update(frame);
             if (failing) {
@@ -121,14 +135,8 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
             }
             events.forEach(emit);
             schedule();
-          },
-          (err: unknown) => {
-            if (!running) return;
-            if (!failing) emit({ type: "status", status: "error", message: String(err) });
-            failing = true;
-            schedule();
-          },
-        );
+          })
+          .catch(fail);
       };
       stopCurrent = teardown;
       ctx.signal.addEventListener("abort", teardown);

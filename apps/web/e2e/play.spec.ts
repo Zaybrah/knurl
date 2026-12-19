@@ -212,3 +212,30 @@ test("an invalid room code and a full room show a final screen", async ({ browse
   await expect(phone.getByRole("heading")).toHaveText(`Room ${code} is full`);
   await ctx.close();
 });
+
+test("the camera role scores through the manual detector", async ({ browser }) => {
+  const scoreboardContext = await browser.newContext({ viewport: { width: 640, height: 800 } });
+  const cameraContext = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const camera = await cameraContext.newPage();
+  await scoreboard.goto("/");
+  await scoreboard.getByRole("button", { name: "Create room" }).click();
+  const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
+  await scoreboard.getByLabel("Player 1 name").fill("Ann");
+  await scoreboard.getByRole("button", { name: "Remove player 2" }).click();
+  await scoreboard.getByRole("button", { name: "Start game" }).click();
+
+  await camera.goto(`/r/${code}`);
+  await camera.getByRole("link", { name: /Camera/ }).click();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByRole("option", { name: /Camera model \(not installed yet\)/ })).toBeDisabled();
+  await expect(camera.getByTestId("camera-player")).toHaveText("Ann to throw");
+
+  for (const s of ["T20", "S20", "MISS"]) await tap(camera, s);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("421");
+  await shot(camera, "camera-manual");
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(scoreboard.getByTestId("current-player")).toContainText("round 2");
+  await scoreboardContext.close();
+  await cameraContext.close();
+});

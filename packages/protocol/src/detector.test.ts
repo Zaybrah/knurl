@@ -230,6 +230,32 @@ describe("fromFrameDetector lifecycle", () => {
     expect(events.filter((e) => e.type === "dart")).toHaveLength(1);
   });
 
+  it("keeps running when the host's emit callback throws", async () => {
+    vi.useFakeTimers();
+    const detect = vi.fn((_: object) => Promise.resolve(stable()));
+    let t = 0;
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect }, now: () => t });
+    const events: DetectorEvent[] = [];
+    let thrown = 0;
+    await d.start({
+      video: {},
+      emit: (e) => {
+        events.push(e);
+        if (e.type === "dart" && thrown++ === 0) throw new Error("host bug");
+      },
+      signal: controller().signal,
+    });
+    for (let i = 0; i < 6; i++) {
+      t += 100;
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(events.some((e) => e.type === "status" && e.status === "error")).toBe(true);
+    const callsAfterError = detect.mock.calls.length;
+    t += 100;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(detect.mock.calls.length).toBeGreaterThan(callsAfterError);
+  });
+
   it("emits nothing after stop, even when a pending frame fails", async () => {
     vi.useFakeTimers();
     let reject: (e: Error) => void = () => {};
