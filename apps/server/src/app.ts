@@ -3,7 +3,8 @@ import websocket from "@fastify/websocket";
 import { toSnapshot, RoomCodeSchema } from "@knurl/protocol";
 import { gameState, playerStats } from "@knurl/rules";
 import Fastify, { type FastifyServerOptions } from "fastify";
-import { CLOSE, Hub } from "./hub";
+import type { WebSocket } from "ws";
+import { CLOSE, Hub, type HubOptions } from "./hub";
 import { summarisePlayer } from "./stats";
 import type { Store } from "./store";
 
@@ -11,14 +12,65 @@ export interface AppOptions {
   store: Store;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
+  /** Trust X-Forwarded-* headers (behind a reverse proxy such as Traefik or Caddy). */
+  trustProxy?: boolean;
   /** How long a socket may stay open without sending hello. */
   helloTimeoutMs?: number;
+  /** Ping interval; sockets that miss a pong are dropped at the next ping. */
+  heartbeatMs?: number;
+  /** Rooms a single IP address may create per minute. */
+  roomsPerMinute?: number;
+  /** Rooms unused for this long are deleted with their games; 0 keeps them forever. */
+  roomTtlMs?: number;
+  hub?: HubOptions;
 }
 
-export async function buildApp({ store, publicDir, logger = false, helloTimeoutMs = 10_000 }: AppOptions) {
-  const app = Fastify({ logger, trustProxy: true });
-  const hub = new Hub(store);
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+export async function buildApp(o: AppOptions) {
+  const { store, publicDir, logger = false, helloTimeoutMs = 10_000, heartbeatMs = 30_000 } = o;
+  const roomsPerMinute = o.roomsPerMinute ?? 10;
+  const roomTtlMs = o.roomTtlMs ?? 30 * 24 * HOUR;
+  const app = Fastify({ logger, trustProxy: o.trustProxy ?? true });
+  const hub = new Hub(store, o.hub);
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
+
+  // Heartbeat: half-open sockets (phones that slept or left the Wi-Fi) would otherwise stay
+  // listed as members and count towards the room limit.
+  const alive = new Map<WebSocket, boolean>();
+  const heartbeat = setInterval(() => {
+    for (const [socket, ok] of alive) {
+      if (!ok) {
+        socket.terminate();
+        alive.delete(socket);
+        continue;
+      }
+      alive.set(socket, false);
+      socket.ping();
+    }
+  }, heartbeatMs);
+
+  // Room creation limit per IP, in fixed one-minute windows.
+  const created = new Map<string, { count: number; since: number }>();
+  const cleanup = () => {
+    const t = Date.now();
+    for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
+    if (roomTtlMs > 0) {
+      const removed = store.deleteIdleRooms(t - roomTtlMs, hub.liveRooms());
+      if (removed > 0) app.log.info(`deleted ${removed} idle rooms`);
+    }
+  };
+  const janitor = setInterval(cleanup, HOUR);
+  app.addHook("onReady", (done) => {
+    cleanup();
+    done();
+  });
+  app.addHook("onClose", (_app, done) => {
+    clearInterval(heartbeat);
+    clearInterval(janitor);
+    done();
+  });
 
   app.get("/healthz", (_req, reply) => {
     try {
@@ -29,7 +81,18 @@ export async function buildApp({ store, publicDir, logger = false, helloTimeoutM
     }
   });
 
-  app.post("/api/rooms", (_req, reply) => reply.code(201).send({ code: hub.createRoom() }));
+  app.post("/api/rooms", (req, reply) => {
+    const t = Date.now();
+    const w = created.get(req.ip);
+    if (w && t - w.since < MINUTE) {
+      if (w.count >= roomsPerMinute)
+        return reply.code(429).send({ error: "Too many rooms created; try again in a minute" });
+      w.count++;
+    } else {
+      created.set(req.ip, { count: 1, since: t });
+    }
+    return reply.code(201).send({ code: hub.createRoom() });
+  });
 
   app.get<{ Params: { code: string } }>("/api/rooms/:code", (req, reply) => {
     const code = RoomCodeSchema.safeParse(req.params.code);
@@ -60,13 +123,18 @@ export async function buildApp({ store, publicDir, logger = false, helloTimeoutM
     return { game: toSnapshot(g.id, g.log), status: g.status, stats: playerStats(gameState(g.log)) };
   });
 
-  app.get<{ Params: { name: string } }>("/api/players/:name/stats", (req) => {
+  // Stats are per room: names are not accounts, so one "Ann" must not see another room's "Ann".
+  app.get<{ Params: { code: string; name: string } }>("/api/rooms/:code/players/:name/stats", (req, reply) => {
+    const code = RoomCodeSchema.safeParse(req.params.code);
+    if (!code.success || !store.roomExists(code.data)) return reply.code(404).send({ error: "Room not found" });
     const name = req.params.name.trim();
-    return summarisePlayer(name, store.playerGames(name));
+    return summarisePlayer(name, store.playerGames(code.data, name));
   });
 
   app.register((scope, _opts, done) => {
     scope.get("/ws", { websocket: true }, (socket) => {
+      alive.set(socket, true);
+      socket.on("pong", () => alive.set(socket, true));
       const session = hub.open({
         send: (m) => {
           if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(m));
@@ -87,6 +155,7 @@ export async function buildApp({ store, publicDir, logger = false, helloTimeoutM
       });
       socket.on("close", () => {
         clearTimeout(timer);
+        alive.delete(socket);
         session.close();
       });
     });

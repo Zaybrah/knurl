@@ -1,7 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import { buildApp } from "./app";
 import { CLOSE } from "./hub";
@@ -13,7 +15,7 @@ afterEach(async () => {
   for (const f of cleanup.splice(0).reverse()) await f();
 });
 
-async function start(store = new Store(":memory:"), opts: { publicDir?: string; helloTimeoutMs?: number } = {}) {
+async function start(store = new Store(":memory:"), opts: Partial<Parameters<typeof buildApp>[0]> = {}) {
   const app = await buildApp({ store, ...opts });
   await app.ready();
   cleanup.push(async () => {
@@ -129,7 +131,7 @@ describe("server", () => {
     expect(body.status).toBe("finished");
     expect(body.stats[0]!.threeDartAverage).toBe(167);
 
-    const ann = (await app.inject({ url: "/api/players/ann/stats" })).json<{
+    const ann = (await app.inject({ url: `/api/rooms/${room}/players/ann/stats` })).json<{
       wins: number;
       x01: { threeDartAverage: number; checkoutRate: number };
     }>();
@@ -163,6 +165,7 @@ describe("server", () => {
     const app = await start();
     const room = await createRoom(app);
     const remote = await joinRoom(app, room, "remote");
+    const board = await joinRoom(app, room, "scoreboard");
     remote.send({ ...throwDart("S20"), id: "a" });
     expect(await remote.next("error")).toMatchObject({ code: "no-game", id: "a" });
     remote.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 501 } });
@@ -174,6 +177,10 @@ describe("server", () => {
     expect(await remote.next("error")).toMatchObject({ code: "bad-message", id: "t21" });
     remote.send("not json");
     expect(await remote.next("error")).toMatchObject({ code: "bad-message" });
+    // The scoreboard saw the game start but none of the remote's errors.
+    await board.until("state", (m) => m.game !== null);
+    board.send({ type: "correct", turn: 999, index: 0, dart: { segment: "S1" }, id: "probe" });
+    expect(await board.next("error")).toMatchObject({ code: "no-such-dart", id: "probe" });
   });
 
   it("lets the camera throw and take out, but nothing else", async () => {
@@ -255,5 +262,58 @@ describe("server", () => {
     expect((await app.inject({ url: "/app.js" })).body).toBe("console.log(1)");
     expect((await app.inject({ url: "/api/nope" })).statusCode).toBe(404);
     expect((await app.inject({ url: "/api/rooms/ZZZZ" })).statusCode).toBe(404);
+  });
+
+  it("limits room creation per IP address", async () => {
+    const app = await start(undefined, { roomsPerMinute: 2 });
+    expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);
+    expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);
+    expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(429);
+    const other = await app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      headers: { "x-forwarded-for": "203.0.113.9" },
+    });
+    expect(other.statusCode).toBe(201);
+  });
+
+  it("scopes player stats to a room", async () => {
+    const app = await start();
+    const a = await createRoom(app);
+    const b = await createRoom(app);
+    for (const room of [a, b]) {
+      const remote = await joinRoom(app, room, "remote");
+      remote.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 501 } });
+      remote.send(throwDart(room === a ? "T20" : "S1"));
+      await remote.until("state", (m) => m.cause?.command.type === "throw");
+    }
+    const stats = (await app.inject({ url: `/api/rooms/${a}/players/ANN/stats` })).json<{ x01: { points: number } }>();
+    expect(stats.x01.points).toBe(60);
+    expect((await app.inject({ url: "/api/players/ann/stats" })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/api/rooms/NOPE99/players/ann/stats" })).statusCode).toBe(404);
+  });
+
+  it("drops sockets that stop answering pings, and keeps the ones that answer", async () => {
+    const app = await start(undefined, { heartbeatMs: 30 });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = app.server.address() as AddressInfo;
+    const room = await createRoom(app);
+    const open = (autoPong: boolean) =>
+      new Promise<WebSocket>((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { autoPong });
+        ws.on("open", () => {
+          ws.send(JSON.stringify({ type: "hello", protocol: 0, room, role: "scoreboard" }));
+          resolve(ws);
+        });
+      });
+    const healthy = await open(true);
+    const ghost = await open(false);
+    const ghostClosed = new Promise((r) => ghost.on("close", r));
+    await ghostClosed;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(healthy.readyState).toBe(WebSocket.OPEN);
+    const info = (await app.inject({ url: `/api/rooms/${room}` })).json<{ members: unknown[] }>();
+    expect(info.members).toHaveLength(1);
+    healthy.close();
   });
 });

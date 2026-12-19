@@ -22,34 +22,54 @@ describe("Store", () => {
     expect(s.roomExists("ZZZZ")).toBe(false);
   });
 
-  it("saves and updates games, and finds the room's current game", () => {
+  it("tracks the room's current game through start, abandon and dismiss", () => {
     let t = 1000;
     const s = new Store(":memory:", () => t++);
     s.createRoom("ABCD");
-    s.createGame("g1", "ABCD", x01(["Ann", "Bob"]));
-    s.createGame("g2", "ABCD", x01(["Ann"]));
-    s.updateGame("g2", [[{ segment: "T20" }]], "abandoned", null);
-    expect(s.currentGame("ABCD")?.id).toBe("g1");
+    expect(s.currentGame("ABCD")).toBeUndefined();
+    s.startGame("ABCD", "g1", x01(["Ann", "Bob"]), null);
     s.updateGame("g1", [[{ segment: "D20" }]], "finished", 0);
-    const g = s.getGame("g1")!;
-    expect(g.log.turns).toEqual([[{ segment: "D20" }]]);
-    expect(g.status).toBe("finished");
-    expect(g.winner).toBe(0);
-    expect(s.roomGames("ABCD").map((r) => r.id)).toEqual(["g2", "g1"]);
+    s.startGame("ABCD", "g2", x01(["Ann"]), null);
+    expect(s.currentGame("ABCD")?.id).toBe("g2");
+    s.startGame("ABCD", "g3", x01(["Ann"]), "g2");
+    expect(s.getGame("g2")?.status).toBe("abandoned");
+    s.dismissGame("ABCD", "g3", true);
+    expect(s.currentGame("ABCD")).toBeUndefined();
+    expect(s.getGame("g3")?.status).toBe("abandoned");
+    expect(s.getGame("g1")).toMatchObject({ status: "finished", winner: 0 });
+    expect(s.roomGames("ABCD").map((r) => r.id)).toEqual(["g3", "g2", "g1"]);
   });
 
-  it("finds a player's games by name, ignoring case", () => {
+  it("finds a player's games in one room by name, ignoring case including non-ASCII", () => {
     const s = new Store(":memory:");
     s.createRoom("ABCD");
-    s.createGame("g1", "ABCD", x01(["Ann", "Bob"]));
-    s.createGame("g2", "ABCD", x01(["bob"]));
+    s.createRoom("WXYZ");
+    s.startGame("ABCD", "g1", x01(["Ömer", "Bob"]), null);
+    s.startGame("ABCD", "g2", x01(["ömer"]), null);
+    s.startGame("WXYZ", "g3", x01(["Ömer"]), null);
     expect(
       s
-        .playerGames("BOB")
+        .playerGames("ABCD", "ÖMER")
         .map((g) => g.id)
         .sort(),
     ).toEqual(["g1", "g2"]);
-    expect(s.playerGames("Ann").map((g) => g.id)).toEqual(["g1"]);
+    expect(s.playerGames("WXYZ", "ömer").map((g) => g.id)).toEqual(["g3"]);
+    expect(s.playerGames("ABCD", "Ann")).toEqual([]);
+  });
+
+  it("deletes idle rooms and their games, except live ones", () => {
+    let t = 0;
+    const s = new Store(":memory:", () => t);
+    s.createRoom("OLD1");
+    s.createRoom("OLD2");
+    s.startGame("OLD1", "g1", x01(["Ann"]), null);
+    t = 10_000;
+    s.createRoom("NEW1");
+    expect(s.deleteIdleRooms(5_000, new Set(["OLD2"]))).toBe(1);
+    expect(s.roomExists("OLD1")).toBe(false);
+    expect(s.getGame("g1")).toBeUndefined();
+    expect(s.roomExists("OLD2")).toBe(true);
+    expect(s.roomExists("NEW1")).toBe(true);
   });
 
   it("keeps data in a file across restarts and migrates only once", () => {
@@ -58,10 +78,10 @@ describe("Store", () => {
     const path = join(dir, "nested", "knurl.db");
     const a = new Store(path);
     a.createRoom("ABCD");
-    a.createGame("g1", "ABCD", x01(["Ann"]));
+    a.startGame("ABCD", "g1", x01(["Ann"]), null);
     a.close();
     const b = new Store(path);
-    expect(b.getGame("g1")?.log.config.players).toEqual(["Ann"]);
+    expect(b.currentGame("ABCD")?.log.config.players).toEqual(["Ann"]);
     expect(b.ping()).toBe(true);
     b.close();
   });

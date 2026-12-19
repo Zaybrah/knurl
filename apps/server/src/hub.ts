@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  PROTOCOL_VERSION,
   ROLE_COMMANDS,
   parseClientMessage,
   toSnapshot,
@@ -8,17 +9,7 @@ import {
   type Member,
   type ServerMessage,
 } from "@knurl/protocol";
-import {
-  GameError,
-  correctDart,
-  gameState,
-  newGame,
-  takeout,
-  throwDart,
-  undo,
-  type Dart,
-  type GameLog,
-} from "@knurl/rules";
+import { GameError, correctDart, gameState, newGame, takeout, throwDart, undo, type GameLog } from "@knurl/rules";
 import type { Store } from "./store";
 
 export interface Connection {
@@ -39,10 +30,26 @@ interface Room {
   seq: number;
 }
 
-export const MAX_MEMBERS_PER_ROOM = 16;
+export interface HubOptions {
+  /** A game ends with an error once it has this many turns, which bounds the cost of every command. */
+  maxTurns?: number;
+  /** Per-connection token bucket for incoming messages. */
+  burst?: number;
+  messagesPerSecond?: number;
+  now?: () => number;
+  ids?: { client(): string; game(): string };
+}
 
-class NoGameError extends Error {
-  readonly code = "no-game";
+export const MAX_MEMBERS_PER_ROOM = 16;
+export const MAX_TURNS_PER_GAME = 300;
+
+class HubError extends Error {
+  constructor(
+    readonly code: Extract<ErrorCode, "no-game" | "game-too-long">,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 /** WebSocket close codes the hub uses. */
@@ -62,14 +69,22 @@ export function randomRoomCode(length = 6): string {
 /** Rooms, members and live games. Applies game commands with the rules engine and saves every change. */
 export class Hub {
   private readonly rooms = new Map<string, Room>();
+  private readonly maxTurns: number;
+  private readonly burst: number;
+  private readonly perSecond: number;
+  private readonly now: () => number;
+  private readonly ids: { client(): string; game(): string };
 
   constructor(
     private readonly store: Store,
-    private readonly ids: { client(): string; game(): string } = {
-      client: () => randomId("c"),
-      game: () => randomId("g"),
-    },
-  ) {}
+    options: HubOptions = {},
+  ) {
+    this.maxTurns = options.maxTurns ?? MAX_TURNS_PER_GAME;
+    this.burst = options.burst ?? 30;
+    this.perSecond = options.messagesPerSecond ?? 10;
+    this.now = options.now ?? Date.now;
+    this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
+  }
 
   /** Creates a room with a fresh code. */
   createRoom(): string {
@@ -77,6 +92,11 @@ export class Hub {
       const code = randomRoomCode();
       if (this.store.createRoom(code)) return code;
     }
+  }
+
+  /** Codes of rooms with someone connected. */
+  liveRooms(): ReadonlySet<string> {
+    return new Set(this.rooms.keys());
   }
 
   /** Live view of a room for the REST API. */
@@ -90,14 +110,32 @@ export class Hub {
 
   open(conn: Connection): Session {
     let joined: { room: Room; member: Member } | null = null;
+    let tokens = this.burst;
+    let refilledAt = this.now();
+    let warnedAt = -Infinity;
     const error = (code: ErrorCode, message: string, id?: string) =>
       conn.send({ type: "error", code, message, ...(id !== undefined && { id }) });
+    const allow = () => {
+      const t = this.now();
+      tokens = Math.min(this.burst, tokens + ((t - refilledAt) / 1000) * this.perSecond);
+      refilledAt = t;
+      if (tokens >= 1) {
+        tokens -= 1;
+        return true;
+      }
+      if (t - warnedAt >= 1000) {
+        warnedAt = t;
+        error("rate-limited", "Too many messages; slow down");
+      }
+      return false;
+    };
 
     return {
       get joined() {
         return joined !== null;
       },
       message: (raw) => {
+        if (!allow()) return;
         const parsed = parseClientMessage(raw);
         if (!parsed.ok) return error("bad-message", parsed.error, parsed.id);
         const msg = parsed.value;
@@ -110,13 +148,20 @@ export class Hub {
           const room = this.room(msg.room);
           if (room.members.size >= MAX_MEMBERS_PER_ROOM) {
             error("forbidden", "This room is full", msg.id);
+            if (room.members.size === 0) this.rooms.delete(room.code);
             return conn.close(CLOSE.roomFull, "room full");
           }
           const member: Member = { clientId: this.ids.client(), role: msg.role, ...(msg.name && { name: msg.name }) };
           room.members.set(member.clientId, { conn, member });
           joined = { room, member };
           this.store.touchRoom(room.code);
-          conn.send({ type: "welcome", protocol: 0, room: room.code, clientId: member.clientId, role: member.role });
+          conn.send({
+            type: "welcome",
+            protocol: PROTOCOL_VERSION,
+            room: room.code,
+            clientId: member.clientId,
+            role: member.role,
+          });
           this.broadcastMembers(room);
           conn.send(this.stateMessage(room));
           return;
@@ -129,7 +174,7 @@ export class Hub {
         try {
           this.apply(room, msg);
         } catch (e) {
-          if (e instanceof GameError || e instanceof NoGameError) return error(e.code, e.message, msg.id);
+          if (e instanceof GameError || e instanceof HubError) return error(e.code, e.message, msg.id);
           throw e;
         }
         room.seq++;
@@ -150,48 +195,51 @@ export class Hub {
     let room = this.rooms.get(code);
     if (!room) {
       const g = this.store.currentGame(code);
-      room = { code, members: new Map(), game: g ? { id: g.id, log: g.log } : null, seq: 0 };
+      // Seeded from the clock so seq keeps increasing when a room is reloaded from the database.
+      room = { code, members: new Map(), game: g ? { id: g.id, log: g.log } : null, seq: this.now() };
       this.rooms.set(code, room);
     }
     return room;
   }
 
+  /** Validates and saves a command, and only then changes the room, so memory never runs ahead of the database. */
   private apply(room: Room, cmd: GameCommand): void {
     if (cmd.type === "game.start") {
       const log = newGame(cmd.config);
-      if (room.game && !gameState(room.game.log).finished) {
-        this.store.updateGame(room.game.id, room.game.log.turns, "abandoned", null);
-      }
+      const abandon = room.game && !gameState(room.game.log).finished ? room.game.id : null;
       const id = this.ids.game();
-      this.store.createGame(id, room.code, log);
+      this.store.startGame(room.code, id, log, abandon);
       room.game = { id, log };
       return;
     }
     const game = room.game;
-    if (!game) throw new NoGameError("No game in progress; start one first");
+    if (!game) throw new HubError("no-game", "No game in progress; start one first");
     if (cmd.type === "game.abandon") {
-      if (!gameState(game.log).finished) this.store.updateGame(game.id, game.log.turns, "abandoned", null);
+      this.store.dismissGame(room.code, game.id, !gameState(game.log).finished);
       room.game = null;
       return;
     }
-    const dart = (d: { segment: Dart["segment"]; x?: number | undefined; y?: number | undefined }): Dart =>
-      d.x !== undefined && d.y !== undefined ? { segment: d.segment, x: d.x, y: d.y } : { segment: d.segment };
+    let log: GameLog;
     switch (cmd.type) {
       case "throw":
-        game.log = throwDart(game.log, dart(cmd.dart));
+        log = throwDart(game.log, cmd.dart);
         break;
       case "takeout":
-        game.log = takeout(game.log);
+        if (game.log.turns.length >= this.maxTurns) {
+          throw new HubError("game-too-long", `A game can have at most ${this.maxTurns} turns`);
+        }
+        log = takeout(game.log);
         break;
       case "correct":
-        game.log = correctDart(game.log, cmd.turn, cmd.index, dart(cmd.dart));
+        log = correctDart(game.log, cmd.turn, cmd.index, cmd.dart);
         break;
       case "undo":
-        game.log = undo(game.log);
+        log = undo(game.log);
         break;
     }
-    const s = gameState(game.log);
-    this.store.updateGame(game.id, game.log.turns, s.finished ? "finished" : "active", s.winner);
+    const s = gameState(log);
+    this.store.updateGame(game.id, log.turns, s.finished ? "finished" : "active", s.winner);
+    game.log = log;
   }
 
   private stateMessage(room: Room, cause?: { command: GameCommand; by: Member }): ServerMessage {

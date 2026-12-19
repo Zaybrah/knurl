@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "./config";
+
+describe("loadConfig", () => {
+  it("uses defaults, and treats empty values as unset", () => {
+    const c = loadConfig({ PORT: "", HOST: " ", DATABASE_PATH: "", TRUST_PROXY: "" });
+    expect(c).toMatchObject({ port: 8080, host: "0.0.0.0", trustProxy: true, roomTtlDays: 30, roomsPerMinute: 10 });
+    expect(c.databasePath.endsWith("knurl.db")).toBe(true);
+  });
+
+  it("reads values and rejects nonsense", () => {
+    expect(loadConfig({ PORT: "9000", TRUST_PROXY: "false", ROOM_TTL_DAYS: "0" })).toMatchObject({
+      port: 9000,
+      trustProxy: false,
+      roomTtlDays: 0,
+    });
+    expect(loadConfig({ DATABASE_PATH: ":memory:" }).databasePath).toBe(":memory:");
+    expect(() => loadConfig({ PORT: "abc" })).toThrow("PORT");
+    expect(() => loadConfig({ TRUST_PROXY: "maybe" })).toThrow("TRUST_PROXY");
+  });
+});

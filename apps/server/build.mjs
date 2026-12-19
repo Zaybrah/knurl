@@ -1,6 +1,10 @@
-// Bundles the server and the workspace packages it uses into dist/main.js.
-// Third-party packages stay external and are installed next to it.
+// Bundles the server, the workspace packages and their dependencies into dist/main.js.
+// Only the server's own third-party dependencies stay external and are installed next to it.
+import { readFileSync } from "node:fs";
 import { build } from "esbuild";
+
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+const external = Object.keys(pkg.dependencies ?? {}).filter((d) => !d.startsWith("@knurl/"));
 
 await build({
   entryPoints: ["src/main.ts"],
@@ -11,12 +15,5 @@ await build({
   format: "esm",
   sourcemap: true,
   logLevel: "warning",
-  plugins: [
-    {
-      name: "external-third-party",
-      setup(b) {
-        b.onResolve({ filter: /^[^./]/ }, (args) => (args.path.startsWith("@knurl/") ? undefined : { external: true }));
-      },
-    },
-  ],
+  external: external.flatMap((d) => [d, `${d}/*`]),
 });

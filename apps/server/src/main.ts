@@ -4,7 +4,14 @@ import { Store } from "./store";
 
 const config = loadConfig();
 const store = new Store(config.databasePath);
-const app = await buildApp({ store, publicDir: config.publicDir, logger: { level: config.logLevel } });
+const app = await buildApp({
+  store,
+  publicDir: config.publicDir,
+  logger: { level: config.logLevel },
+  trustProxy: config.trustProxy,
+  roomsPerMinute: config.roomsPerMinute,
+  roomTtlMs: config.roomTtlDays * 24 * 60 * 60 * 1000,
+});
 
 const shutdown = (signal: string) => {
   app.log.info(`${signal} received, shutting down`);
