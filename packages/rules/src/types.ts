@@ -54,9 +54,10 @@ export interface TurnSummary {
   turn: number;
   player: number;
   darts: DartOutcome[];
-  /** X01: points deducted this turn (0 on a bust). Cricket: points earned. */
+  /** X01: points deducted this turn (0 on a bust). Cricket: points scored (standard) or given to opponents (cut-throat). */
   scored: number;
   bust: boolean;
+  /** The game ended during this turn (in cut-throat Cricket the winner may be another player). */
   win: boolean;
   /** False only for the current turn while it can still take darts. */
   closed: boolean;

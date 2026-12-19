@@ -30,6 +30,11 @@ describe("board geometry", () => {
     expect(segmentAt(x, y)).toBe(s);
   });
 
+  it("treats non-finite positions as a miss", () => {
+    expect(segmentAt(NaN, 0)).toBe("MISS");
+    expect(segmentAt(0, Infinity)).toBe("MISS");
+  });
+
   it("splits sectors at 9 degrees either side of the centre", () => {
     expect(segmentAt(polar(8.9, 50).x, polar(8.9, 50).y)).toBe("S20");
     expect(segmentAt(polar(9.1, 50).x, polar(9.1, 50).y)).toBe("S1");

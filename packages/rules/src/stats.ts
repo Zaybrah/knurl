@@ -12,12 +12,13 @@ export interface PlayerStats {
   player: number;
   name: string;
   darts: number;
-  /** X01: points scored (busted turns score 0). Cricket: points earned. */
+  /** X01: points scored (busted turns score 0). Cricket: the player's points on the scoreboard. */
   points: number;
   /** X01: points per three darts. */
   threeDartAverage: number;
   /** X01: average over the player's first three turns. */
   firstNineAverage: number;
+  /** X01: best turn score. Cricket: most marks in one turn. */
   highestTurn: number;
   /** X01 turns of 100 or more, and of exactly 180. */
   tons: number;
@@ -26,6 +27,8 @@ export interface PlayerStats {
   checkouts: number;
   /** checkouts / checkoutAttempts, 0..1; null without attempts. */
   checkoutRate: number | null;
+  /** Cricket: marks on cricket numbers, including marks beyond closing. */
+  marks: number;
   /** Cricket: marks per round (three darts). */
   marksPerRound: number;
   /** Hits per segment, filled-in misses excluded. */
@@ -41,7 +44,8 @@ export function playerStats(state: GameState): PlayerStats[] {
   return config.players.map((name, player) => {
     const turns = state.turns.filter((t) => t.player === player);
     const darts = turns.flatMap((t) => t.darts);
-    const points = turns.reduce((a, t) => a + t.scored, 0);
+    // Cricket turn scores in cut-throat are points given to opponents, so use the scoreboard.
+    const points = state.kind === "x01" ? turns.reduce((a, t) => a + t.scored, 0) : state.points[player]!;
     const first9 = turns.slice(0, 3);
     const first9Darts = first9.reduce((a, t) => a + t.darts.length, 0);
     const outMode = config.kind === "x01" ? config.outMode : "double";
@@ -66,12 +70,22 @@ export function playerStats(state: GameState): PlayerStats[] {
       points,
       threeDartAverage: x01 && darts.length ? round2((points / darts.length) * 3) : 0,
       firstNineAverage: x01 && first9Darts ? round2((first9.reduce((a, t) => a + t.scored, 0) / first9Darts) * 3) : 0,
-      highestTurn: turns.reduce((a, t) => Math.max(a, t.scored), 0),
+      highestTurn: x01
+        ? turns.reduce((a, t) => Math.max(a, t.scored), 0)
+        : turns.reduce(
+            (a, t) =>
+              Math.max(
+                a,
+                t.darts.reduce((m, d) => m + d.marks, 0),
+              ),
+            0,
+          ),
       tons: x01 ? turns.filter((t) => t.scored >= 100).length : 0,
       maxes: x01 ? turns.filter((t) => t.scored === 180).length : 0,
       checkoutAttempts: attempts,
       checkouts: x01 ? checkouts : 0,
       checkoutRate: x01 && attempts ? round2(checkouts / attempts) : null,
+      marks: x01 ? 0 : marks,
       marksPerRound: !x01 && darts.length ? round2((marks / darts.length) * 3) : 0,
       segments,
       heat,

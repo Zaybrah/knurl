@@ -9,29 +9,38 @@ export function cricketScorer(config: CricketConfig) {
   let turnPoints = 0;
   const closedAll = (p: number) => marks[p]!.every((m) => m >= 3);
   const others = (p: number) => [...Array(n).keys()].filter((o) => o !== p);
+  const hasWon = (p: number) =>
+    closedAll(p) &&
+    others(p).every((o) => (config.mode === "standard" ? points[p]! >= points[o]! : points[p]! <= points[o]!));
+  // In cut-throat, another player's dart can hand a closed player the lowest score, so every
+  // player is checked after every dart, the thrower first.
+  const findWinner = (thrower: number) => [thrower, ...others(thrower)].find(hasWon);
+
   const scorer: Scorer = {
     startTurn() {
       turnPoints = 0;
     },
     dart(p, d) {
       const target = CRICKET_TARGETS.indexOf(baseNumber(d.segment) as (typeof CRICKET_TARGETS)[number]);
-      if (target < 0) return { points: 0, marks: 0, outcome: "ok" };
-      const hits = multiplier(d.segment);
-      const before = marks[p]![target]!;
-      const extra = Math.max(0, before + hits - 3);
-      marks[p]![target] = Math.min(3, before + hits);
-      const open = others(p).filter((o) => marks[o]![target]! < 3);
+      let hits = 0;
       let earned = 0;
-      if (extra > 0 && open.length > 0) {
-        earned = extra * CRICKET_TARGETS[target]!;
-        if (config.mode === "standard") points[p]! += earned;
-        else for (const o of open) points[o]! += earned;
-        turnPoints += earned;
+      if (target >= 0) {
+        hits = multiplier(d.segment);
+        const before = marks[p]![target]!;
+        const extra = Math.max(0, before + hits - 3);
+        marks[p]![target] = Math.min(3, before + hits);
+        const open = others(p).filter((o) => marks[o]![target]! < 3);
+        if (extra > 0 && open.length > 0) {
+          earned = extra * CRICKET_TARGETS[target]!;
+          if (config.mode === "standard") points[p]! += earned;
+          else for (const o of open) points[o]! += earned;
+          turnPoints += earned;
+        }
       }
-      const won =
-        closedAll(p) &&
-        others(p).every((o) => (config.mode === "standard" ? points[p]! >= points[o]! : points[p]! <= points[o]!));
-      return { points: earned, marks: hits, outcome: won ? "win" : "ok" };
+      const winner = findWinner(p);
+      return winner === undefined
+        ? { points: earned, marks: hits, outcome: "ok" }
+        : { points: earned, marks: hits, outcome: "win", winner };
     },
     endTurn() {
       return turnPoints;

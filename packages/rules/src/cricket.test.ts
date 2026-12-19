@@ -61,6 +61,29 @@ describe("Cricket", () => {
     expect(s.winner).toBe(0);
   });
 
+  it("declares a closed player the winner when another player's dart makes them lowest (cut-throat)", () => {
+    // A closes everything but trails C (45 vs 0). B then scores 60 on 20 for C, leaving A lowest.
+    const script = [
+      "S1 S1 S1",
+      "S1 S1 S1",
+      "T15 T15 S1", // C gives A and B 45 each
+      "T20 T19 T18",
+      "S1 S1 S1",
+      "S1 S1 S1",
+      "T17 T16 T15",
+      "S1 S1 S1",
+      "S1 S1 S1",
+      "DB SB S1", // A has closed all, but 45 > C's 0: no win yet
+      "T20 T20", // B closes 20 and scores 60 for C, the only player open on 20
+    ].join(" | ");
+    const s = st(play(cricket(["A", "B", "C"], "cutthroat"), script));
+    expect(s.points).toEqual([45, 45, 60]);
+    expect(s.finished).toBe(true);
+    expect(s.winner).toBe(0);
+    expect(s.turns[s.turnIndex]!.player).toBe(1);
+    expect(s.turns[s.turnIndex]!.win).toBe(true);
+  });
+
   it("wins in cut-throat with the lowest score", () => {
     const s = st(play(cricket(["A", "B"], "cutthroat"), "T20 T20 T19 | S1 | T18 T17 T16 | S1 | T15 DB SB"));
     expect(s.points).toEqual([0, 60]);

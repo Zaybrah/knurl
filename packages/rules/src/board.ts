@@ -26,6 +26,7 @@ export interface Point {
 
 /** The segment at a board position in mm. */
 export function segmentAt(x: number, y: number): Segment {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return "MISS";
   const r = Math.hypot(x, y);
   if (r <= BOARD.innerBull) return "DB";
   if (r <= BOARD.outerBull) return "SB";

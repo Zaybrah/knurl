@@ -1,6 +1,13 @@
 import { DARTS_PER_TURN, type Dart, type DartOutcome } from "./types";
 
-export type DartResult = { points: number; marks: number; remainingBefore?: number; outcome: "ok" | "bust" | "win" };
+export type DartResult = {
+  points: number;
+  marks: number;
+  remainingBefore?: number;
+  outcome: "ok" | "bust" | "win";
+  /** Who won, when outcome is "win"; defaults to the thrower. */
+  winner?: number;
+};
 
 /** One game type's scoring. The driver calls startTurn, then dart for each dart, then endTurn. */
 export interface Scorer {
@@ -41,6 +48,7 @@ export function replay(turns: Dart[][], players: number, scorer: Scorer): Replay
     let bust = false;
     let win = false;
     let closed = false;
+    let turnWinner = player;
     scorer.startTurn(player);
     const play = (d: Dart) => {
       raw.push(d);
@@ -52,8 +60,10 @@ export function replay(turns: Dart[][], players: number, scorer: Scorer): Replay
         ...(r.remainingBefore !== undefined && { remainingBefore: r.remainingBefore }),
       });
       if (r.outcome === "bust") bust = closed = true;
-      else if (r.outcome === "win") win = closed = true;
-      else if (raw.length === DARTS_PER_TURN) closed = true;
+      else if (r.outcome === "win") {
+        win = closed = true;
+        turnWinner = r.winner ?? player;
+      } else if (raw.length === DARTS_PER_TURN) closed = true;
     };
     for (const d of source[t]!) {
       if (closed) break;
@@ -63,7 +73,7 @@ export function replay(turns: Dart[][], players: number, scorer: Scorer): Replay
       while (!closed) play(MISS);
     }
     const scored = scorer.endTurn(player, bust);
-    if (win) winner = player;
+    if (win) winner = turnWinner;
     out.push({ darts, raw, scored, bust, win, closed });
   }
   return { turns: out, winner };

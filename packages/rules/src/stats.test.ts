@@ -46,6 +46,16 @@ describe("player stats", () => {
     expect(a!.darts).toBe(3);
   });
 
+  it("reports cut-throat Cricket points as they stand on the scoreboard", () => {
+    const state = gameState(play(cricket(["A", "B"], "cutthroat"), "T20 T20"));
+    expect(state.kind === "cricket" && state.points).toEqual([0, 60]);
+    const [a, b] = playerStats(state);
+    expect(a!.points).toBe(0);
+    expect(b!.points).toBe(60);
+    expect(a!.highestTurn).toBe(6); // marks in the turn, not points given away
+    expect(a!.marks).toBe(6);
+  });
+
   it("computes marks per round for Cricket", () => {
     const log = play(cricket(), "T20 S19 MISS | S1 |");
     const [a] = playerStats(gameState(log));
