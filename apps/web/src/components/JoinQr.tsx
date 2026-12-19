@@ -2,18 +2,24 @@ import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { joinUrl } from "../api";
 
-export function JoinQr({ code, size = 240 }: { code: string; size?: number }) {
+/** The room's QR code: dark on white with a quiet zone, the join URL as its label. */
+export function JoinQr({ code, className }: { code: string; className?: string }) {
   const url = joinUrl(code);
   const [svg, setSvg] = useState("");
   useEffect(() => {
-    QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }).then(setSvg, () => setSvg(""));
+    QRCode.toString(url, {
+      type: "svg",
+      margin: 1,
+      errorCorrectionLevel: "M",
+      color: { dark: "#000000", light: "#ffffff" },
+    }).then(setSvg, () => setSvg(""));
   }, [url]);
   return (
-    <figure className="qr">
-      <div style={{ width: size, height: size, background: "#fff" }} dangerouslySetInnerHTML={{ __html: svg }} />
-      <figcaption>
-        Scan to join, or open <strong>{location.host}</strong> and enter <strong data-testid="room-code">{code}</strong>
-      </figcaption>
-    </figure>
+    <div
+      className={`k-qr${className ? ` ${className}` : ""}`}
+      role="img"
+      aria-label={`QR code for ${url}`}
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
   );
 }

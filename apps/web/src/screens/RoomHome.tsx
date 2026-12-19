@@ -1,24 +1,42 @@
+import { Camera, ChevronRight, Smartphone, Tv } from "lucide-react";
 import { Link } from "wouter";
+
+const ROLES = [
+  { role: "remote", title: "Remote", meta: "Enter scores by tapping the board.", Icon: Smartphone },
+  {
+    role: "camera",
+    title: "Camera",
+    meta: "Sits by the board and reports darts. Tap scoring for now; automatic scoring is experimental.",
+    Icon: Camera,
+  },
+  {
+    role: "scoreboard",
+    title: "Scoreboard",
+    meta: "Shows the scores on this screen. Best on a TV or laptop.",
+    Icon: Tv,
+  },
+] as const;
 
 /** Where a scanned QR code lands: pick what this device does in the room. */
 export function RoomHome({ code }: { code: string }) {
   return (
-    <main className="room-home">
-      <h1>Room {code}</h1>
-      <p>What should this device do?</p>
-      <nav className="roles">
-        <Link href={`/r/${code}/remote`} className="role">
-          <strong>Remote</strong>
-          <span>Tap the board to score, correct darts</span>
-        </Link>
-        <Link href={`/r/${code}/scoreboard`} className="role">
-          <strong>Scoreboard</strong>
-          <span>Show scores on a TV or laptop</span>
-        </Link>
-        <Link href={`/r/${code}/camera`} className="role">
-          <strong>Camera</strong>
-          <span>Report darts from by the board (tap scoring for now; automatic scoring is experimental)</span>
-        </Link>
+    <main className="phone">
+      <header className="phone-bar">Room {code}</header>
+      <h1 className="phone-title">What's this device for?</h1>
+      <p className="muted">You can come back here to change it.</p>
+      <nav className="stack" aria-label="Roles">
+        {ROLES.map(({ role, title, meta, Icon }) => (
+          <Link key={role} href={`/r/${code}/${role}`} className="k-row">
+            <span className="k-row__icon">
+              <Icon aria-hidden="true" />
+            </span>
+            <span>
+              <span className="k-row__title">{title}</span>
+              <span className="k-row__meta">{meta}</span>
+            </span>
+            <ChevronRight aria-hidden="true" className="muted" />
+          </Link>
+        ))}
       </nav>
     </main>
   );

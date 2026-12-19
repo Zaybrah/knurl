@@ -17,6 +17,8 @@ export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "no-room
 
 export interface RoomConnection {
   status: ConnectionStatus;
+  /** This device's id in the room, once joined. */
+  clientId: string | null;
   members: Member[];
   snapshot: GameSnapshot | null;
   game: GameState | null;
@@ -34,6 +36,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const valid = RoomCodeSchema.safeParse(code).success;
   const [status, setStatus] = useState<ConnectionStatus>(valid ? "connecting" : "no-room");
   const [members, setMembers] = useState<Member[]>([]);
+  const [clientId, setClientId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   // `at` makes a repeated message a new state, so its timer restarts.
   const [error, setError] = useState<{ message: string; at: number } | null>(null);
@@ -56,6 +59,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
         const m = parsed.value;
         if (m.type === "welcome") {
           retries = 0;
+          setClientId(m.clientId);
           setStatus("open");
         } else if (m.type === "members") {
           setMembers(m.members);
@@ -94,5 +98,5 @@ export function useRoom(code: string, role: Role): RoomConnection {
   }, []);
 
   const game = useMemo(() => (snapshot ? gameState(fromSnapshot(snapshot)) : null), [snapshot]);
-  return { status, members, snapshot, game, error: error?.message ?? null, send };
+  return { status, clientId, members, snapshot, game, error: error?.message ?? null, send };
 }

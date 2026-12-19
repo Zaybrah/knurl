@@ -1,57 +1,382 @@
-import { DartSlots } from "../components/DartSlots";
+import {
+  playerStats,
+  suggestCheckout,
+  CRICKET_TARGETS,
+  type CricketState,
+  type GameState,
+  type X01State,
+} from "@knurl/rules";
+import { Button, DartSlots, Score } from "@knurl/ui";
+import { Camera, Smartphone, Tv } from "lucide-react";
+import { Fragment, useState } from "react";
+import { DeviceDots, TvBar } from "../components/Bars";
 import { GameSetup } from "../components/GameSetup";
-import { GameStats } from "../components/GameStats";
 import { JoinQr } from "../components/JoinQr";
-import { ScoreTable } from "../components/ScoreTable";
+import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { StatusBar } from "../components/StatusBar";
-import { useRoom } from "../useRoom";
+import { gameLabel, oneDecimal, slotsFor } from "../format";
+import { useRoom, type RoomConnection } from "../useRoom";
+import { useWakeLock } from "../useWakeLock";
 
 export function Scoreboard({ code }: { code: string }) {
   const room = useRoom(code, "scoreboard");
+  const [setupHere, setSetupHere] = useState(false);
+  useWakeLock(true);
   const { game, send } = room;
   if (room.status === "no-room" || room.status === "room-full")
     return <RoomUnavailable code={code} status={room.status} />;
-  const current = game?.turns[game.turnIndex];
-  const players = game?.log.config.players ?? [];
+  const start: typeof send = (c) => {
+    setSetupHere(false);
+    send(c);
+  };
+
+  if (!game || setupHere) {
+    return (
+      <Lobby
+        code={code}
+        room={room}
+        setup={setupHere || undefined}
+        onSetup={() => setSetupHere(true)}
+        onStart={start}
+        previous={game?.log.config}
+      />
+    );
+  }
   return (
-    <main className="scoreboard">
-      <StatusBar code={code} room={room} />
-      {!game ? (
-        <div className="split">
-          <JoinQr code={code} />
-          <GameSetup onStart={send} />
-        </div>
-      ) : (
-        <>
-          <ScoreTable game={game} />
-          {game.finished ? (
-            <section aria-label="Result">
-              <h2 data-testid="winner">{players[game.winner!]} wins!</h2>
-              <GameStats game={game} />
-              <div className="split">
-                <GameSetup key={room.snapshot?.id} previous={game.log.config} onStart={send} />
-                <JoinQr code={code} size={140} />
-              </div>
-            </section>
-          ) : (
-            <section aria-label="Current turn" className="turn">
-              <div>
-                <h2 data-testid="current-player">
-                  {players[game.currentPlayer]} to throw · round {game.round}
-                </h2>
-                {current && <DartSlots turn={game.turnIndex} darts={current.darts} label="This turn" />}
-                {game.kind === "x01" && game.checkout && (
-                  <p data-testid="checkout">Checkout: {game.checkout.join(" ")}</p>
-                )}
-                {current?.bust && <p className="bust">Bust!</p>}
-                {game.turnClosed && !current?.bust && <p>Take the darts out</p>}
-              </div>
-              <JoinQr code={code} size={96} />
-            </section>
+    <div className="tv">
+      <TvBar room={room}>
+        <span data-testid="game-label">
+          {gameLabel(game.log.config)}
+          {!game.finished && (
+            <>
+              {" · "}
+              <span data-testid="round">Round {game.round}</span>
+            </>
           )}
-        </>
+        </span>
+        <DeviceDots members={room.members} />
+      </TvBar>
+      {game.finished ? (
+        <div style={{ display: "grid", gridTemplateRows: "1fr auto", minHeight: 0 }}>
+          <MatchSummary game={game} code={code} />
+          <div style={{ paddingBottom: "calc(var(--k-u) * 40)" }}>
+            <Button variant="ghost" onClick={() => setSetupHere(true)}>
+              New game on this screen
+            </Button>
+          </div>
+        </div>
+      ) : game.kind === "x01" ? (
+        <X01Stage game={game} />
+      ) : (
+        <CricketStage game={game} />
       )}
-    </main>
+    </div>
+  );
+}
+
+function Lobby({
+  code,
+  room,
+  setup,
+  onSetup,
+  onStart,
+  previous,
+}: {
+  code: string;
+  room: RoomConnection;
+  setup: boolean | undefined;
+  onSetup: () => void;
+  onStart: RoomConnection["send"];
+  previous: GameState["log"]["config"] | undefined;
+}) {
+  const others = room.members.filter((m) => m.clientId !== room.clientId);
+  const icon = { remote: Smartphone, camera: Camera, scoreboard: Tv } as const;
+  return (
+    <div className="tv">
+      <TvBar room={room}>
+        <span>Room {code}</span>
+      </TvBar>
+      <div className="tv-lobby">
+        <div>
+          <h1>Scan to join</h1>
+          <JoinQr code={code} />
+        </div>
+        <div className="stack" style={{ gap: "calc(var(--k-u) * 24)" }}>
+          <div>
+            <span className="tv-label">Room code</span>
+            <div className="tv-code" data-testid="room-code">
+              {code}
+            </div>
+            <p className="tv-text">
+              Or open <b>{location.host}</b> and type the code.
+            </p>
+          </div>
+          <div className="tv-devices" aria-label="In this room">
+            <span className="tv-label">In this room</span>
+            <Device Icon={Tv} title="This screen" meta="Scoreboard" />
+            {others.map((m) => (
+              <Device
+                key={m.clientId}
+                Icon={icon[m.role]}
+                title={m.name ?? m.role[0]!.toUpperCase() + m.role.slice(1)}
+                meta={m.role}
+              />
+            ))}
+            {others.length === 0 && (
+              <p className="tv-text">No phones yet. Scan the code with a phone and choose Remote to keep score.</p>
+            )}
+          </div>
+          {setup ? (
+            <div className="tv-setup">
+              <GameSetup key={previous ? "again" : "new"} previous={previous} onStart={onStart} />
+            </div>
+          ) : (
+            <div className="row">
+              <p className="tv-text">Start a game from a remote,</p>
+              <Button variant="ghost" onClick={onSetup}>
+                or set one up here
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Device({ Icon, title, meta }: { Icon: typeof Tv; title: string; meta: string }) {
+  return (
+    <div className="tv-device">
+      <span className="tv-device__icon">
+        <Icon aria-hidden="true" />
+      </span>
+      <span>
+        <span className="tv-device__title">{title}</span>
+        <span className="tv-label" style={{ textTransform: "capitalize" }}>
+          {meta}
+        </span>
+      </span>
+      <span className="tv-device__state">Ready</span>
+    </div>
+  );
+}
+
+/** X01: the thrower on the left with the big score, everyone else in the rail. */
+function X01Stage({ game }: { game: X01State }) {
+  const players = game.log.config.players;
+  const p = game.currentPlayer;
+  const current = game.turns[game.turnIndex]!;
+  const stats = playerStats(game);
+  const thrown = current.darts.length;
+  const state = current.bust ? "Bust" : game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`;
+  const remaining = game.remaining[p]!;
+  const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
+  const lastScore = (i: number) => {
+    const t = [...game.turns].reverse().find((t) => t.player === i && t.closed);
+    return t ? t.scored : null;
+  };
+  return (
+    <div className="tv-stage">
+      <section className="tv-thrower" aria-label={`${players[p]} is throwing`}>
+        <div className="tv-head">
+          <h1 className="tv-name" data-testid="current-player">
+            {players[p]}
+          </h1>
+          <span className="tv-state">{state}</span>
+        </div>
+        <span data-testid={`score-${p}`}>
+          <Score size="tv-l" value={remaining} label={`${players[p]}, ${remaining} left`} />
+        </span>
+        <div className="tv-foot">
+          <DartSlots
+            darts={slotsFor(current, "x01")}
+            current={game.turnClosed ? undefined : thrown}
+            label="This visit"
+          />
+          <div>
+            {current.bust ? (
+              <span className="tv-bust">Bust</span>
+            ) : game.checkout ? (
+              <>
+                <span className="tv-label">Checkout</span>
+                <span className="tv-checkout" data-testid="checkout">
+                  {game.checkout.join(" ")}
+                </span>
+              </>
+            ) : remaining > 170 ? (
+              <>
+                <span className="tv-label">Checkout</span>
+                <span className="tv-checkout is-none" data-testid="checkout-none">
+                  Over 170
+                </span>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </section>
+      <aside className="tv-rail" aria-label="Other players">
+        {order.length > 0 && order.length <= 2
+          ? order.map((i, k) => (
+              <div key={i} className="tv-other">
+                <span className="tv-other__name">{players[i]}</span>
+                <span data-testid={`score-${i}`}>
+                  <Score size="tv-m" value={game.remaining[i]!} label={`${players[i]}, ${game.remaining[i]} left`} />
+                </span>
+                <span className="tv-meta">
+                  {k === 0 && <span>Next</span>}
+                  <span>
+                    Avg <b>{oneDecimal(stats[i]!.threeDartAverage)}</b>
+                  </span>
+                  {lastScore(i) !== null && (
+                    <span>
+                      Last <b>{lastScore(i)}</b>
+                    </span>
+                  )}
+                </span>
+              </div>
+            ))
+          : order.map((i) => {
+              const route = suggestCheckout(
+                game.remaining[i]!,
+                3,
+                game.log.config.kind === "x01" ? game.log.config.outMode : "double",
+              );
+              return (
+                <div key={i} className="tv-compact">
+                  <span>
+                    <span className="tv-compact__name">{players[i]}</span>
+                    <span className="tv-meta">
+                      {route ? (
+                        <span className="brass">{route.join(" ")}</span>
+                      ) : (
+                        <span>Avg {oneDecimal(stats[i]!.threeDartAverage)}</span>
+                      )}
+                    </span>
+                  </span>
+                  <span data-testid={`score-${i}`}>
+                    <Score size="tv-s" value={game.remaining[i]!} label={`${players[i]}, ${game.remaining[i]} left`} />
+                  </span>
+                </div>
+              );
+            })}
+        {players.length <= 3 && (
+          <div className="tv-leg-stats" aria-label="This game">
+            {stats.map((s) => (
+              <div key={s.player} className="stack" style={{ gap: "calc(var(--k-u) * 8)" }}>
+                <span>
+                  <span className="k-stat__label">{s.name} avg</span>
+                  <span className="k-stat__value">{oneDecimal(s.threeDartAverage)}</span>
+                </span>
+                <span>
+                  <span className="k-stat__label">Darts</span>
+                  <span className="k-stat__value">{s.darts}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+const MARK = ["", "/", "X", "Ⓧ"];
+const SHOWN = [...CRICKET_TARGETS].reverse(); // 20 … 15, then Bull last
+const ORDER = [...SHOWN.filter((t) => t !== 25), 25];
+
+/** Cricket: the two sides around the numbers; with other player counts, one column per player. */
+function CricketStage({ game }: { game: CricketState }) {
+  const players = game.log.config.players;
+  const p = game.currentPlayer;
+  const current = game.turns[game.turnIndex]!;
+  const idx = (t: number) => CRICKET_TARGETS.indexOf(t as (typeof CRICKET_TARGETS)[number]);
+  const closedByAll = (t: number) => game.marks.every((m) => m[idx(t)]! >= 3);
+  const thrown = current.darts.length;
+  const side = (i: number, right: boolean) => (
+    <div className={`tv-cricket__side${right ? " is-right" : ""}${i === p ? " is-now" : ""}`}>
+      <span className="tv-other__name" data-testid={i === p ? "current-player" : undefined}>
+        {players[i]}
+      </span>
+      <div className="tv-cricket__head" style={right ? { flexDirection: "row-reverse" } : undefined}>
+        <span data-testid={`score-${i}`}>
+          <Score size="tv-m" value={game.points[i]!} label={`${players[i]}, ${game.points[i]} points`} />
+        </span>
+        {i === p && (
+          <DartSlots
+            darts={slotsFor(current, "cricket")}
+            current={game.turnClosed ? undefined : thrown}
+            label="This visit"
+          />
+        )}
+      </div>
+      <span className="tv-label">
+        {i === p ? `Points · ${game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`}` : "Points"}
+      </span>
+    </div>
+  );
+  if (players.length === 2) {
+    return (
+      <div className="tv-cricket" aria-label="Cricket">
+        {side(0, false)}
+        <span className="tv-label" style={{ alignSelf: "end", textAlign: "center" }}>
+          Closes on 3
+        </span>
+        {side(1, true)}
+        <div className="tv-cricket__marks">
+          {ORDER.map((t) => (
+            <Fragment key={t}>
+              <span className="tv-cricket__cell is-left" data-testid={`marks-0-${t}`}>
+                {MARK[game.marks[0]![idx(t)]!]}
+              </span>
+              <span className={`tv-cricket__cell tv-cricket__num${closedByAll(t) ? " is-closed" : ""}`}>
+                {t === 25 ? "Bull" : t}
+              </span>
+              <span className="tv-cricket__cell" data-testid={`marks-1-${t}`}>
+                {MARK[game.marks[1]![idx(t)]!]}
+              </span>
+            </Fragment>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="stack" style={{ paddingTop: "calc(var(--k-u) * 40)", gap: "calc(var(--k-u) * 32)" }}>
+      <div className="tv-head">
+        <h1 className="tv-name" data-testid="current-player">
+          {players[p]}
+        </h1>
+        <span className="tv-state">{game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`}</span>
+        <DartSlots
+          darts={slotsFor(current, "cricket")}
+          current={game.turnClosed ? undefined : thrown}
+          label="This visit"
+        />
+      </div>
+      <table className="tv-table" aria-label="Cricket marks">
+        <thead>
+          <tr>
+            <th />
+            {players.map((name, i) => (
+              <th key={i} className={i === p ? "brass" : undefined}>
+                {name} · <span data-testid={`score-${i}`}>{game.points[i]}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {ORDER.map((t) => (
+            <tr key={t}>
+              <td className={closedByAll(t) ? "dim" : undefined}>{t === 25 ? "Bull" : t}</td>
+              {players.map((_, i) => (
+                <td key={i} data-testid={`marks-${i}-${t}`}>
+                  {MARK[game.marks[i]![idx(t)]!]}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
