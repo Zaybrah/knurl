@@ -1,0 +1,22 @@
+{
+  "name": "@knurl/detector-onnx",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Dartboard and dart detection in the browser with the Knurl model and ONNX Runtime Web.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "onnxruntime-web": ">=1.20.0"
+  },
+  "devDependencies": {
+    "onnxruntime-web": "^1.31.1"
+  }
+}

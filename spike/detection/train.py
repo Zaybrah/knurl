@@ -1,0 +1,121 @@
+"""Train the dart keypoint detector on DeepDarts (D1 + D2 train splits)."""
+import argparse
+import math
+import os
+import time
+
+import cv2
+import numpy as np
+import pandas as pd
+import torch
+from torch.utils.data import ConcatDataset, DataLoader, RandomSampler
+
+from dataset import DartsDataset, load_split
+from evaluate import evaluate_outputs, run_model
+from model import DartNet, focal_loss, offset_loss
+
+
+def worker_init(_):
+    cv2.setNumThreads(1)
+    torch.set_num_threads(1)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--labels", default="../../../knurl-work/data/labels.pkl")
+    ap.add_argument("--images", default="../../../knurl-work/data/cropped_images/800")
+    ap.add_argument("--out", default="../../../knurl-work/runs/run1")
+    ap.add_argument("--size", type=int, default=512)
+    ap.add_argument("--epochs", type=int, default=30)
+    ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--d2_repeat", type=int, default=4)
+    ap.add_argument("--max_steps", type=int, default=0, help="stop early (pilot runs)")
+    ap.add_argument("--resume", default=None)
+    ap.add_argument("--init", default=None, help="start from these weights (fine-tuning)")
+    ap.add_argument("--device", default="cpu", help="cpu or xpu (Intel GPU)")
+    ap.add_argument("--amp", action="store_true", help="bfloat16 autocast (xpu)")
+    ap.add_argument("--epoch_size", type=int, default=0, help="samples per epoch (default: whole train set)")
+    args = ap.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    torch.set_num_threads(args.threads)
+    torch.manual_seed(0)
+
+    d1 = DartsDataset(load_split(args.labels, "d1", "train"), args.images, args.size, train=True)
+    d2 = DartsDataset(load_split(args.labels, "d2", "train"), args.images, args.size, train=True, seed=1)
+    train_ds = ConcatDataset([d1] + [d2] * args.d2_repeat)
+    val = {k: DartsDataset(load_split(args.labels, k, "val"), args.images, args.size) for k in ("d1", "d2")}
+    sampler = RandomSampler(train_ds, replacement=False, num_samples=args.epoch_size or len(train_ds))
+    loader = DataLoader(train_ds, batch_size=args.batch, sampler=sampler, num_workers=args.workers,
+                        drop_last=True, persistent_workers=True, worker_init_fn=worker_init)
+    dev = torch.device(args.device)
+
+    net = DartNet(pretrained=args.init is None and args.resume is None)
+    if args.init:
+        net.load_state_dict(torch.load(args.init, map_location="cpu")["model"])
+    net = net.to(dev).to(memory_format=torch.channels_last)
+    opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=1e-4)
+    total = args.epochs * len(loader)
+    warm = max(1, min(500, total // 20))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(1.0, s / total))))
+    start, best = 0, -1.0
+    if args.resume:
+        ck = torch.load(args.resume, map_location="cpu")
+        net.load_state_dict(ck["model"])
+        net.to(dev)
+        opt.load_state_dict(ck["opt"])
+        sched.load_state_dict(ck["sched"])
+        start, best = ck["epoch"] + 1, ck.get("best", -1.0)
+
+    print(f"train images/epoch={len(train_ds)} steps/epoch={len(loader)}", flush=True)
+    step = start * len(loader)
+    for epoch in range(start, args.epochs):
+        d1.epoch = d2.epoch = epoch
+        net.train()
+        t0 = time.time()
+        agg = np.zeros(2)
+        for i, (img, tgt) in enumerate(loader):
+            img = img.to(dev, non_blocking=True).contiguous(memory_format=torch.channels_last)
+            tgt = {k: v.to(dev, non_blocking=True) for k, v in tgt.items()}
+            with torch.autocast(args.device, dtype=torch.bfloat16, enabled=args.amp):
+                heat, off = net(img)
+            lh = focal_loss(heat.float(), tgt["heat"])
+            lo = offset_loss(off.float(), tgt["ind"], tgt["off"], tgt["mask"])
+            loss = lh + lo
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            opt.step()
+            sched.step()
+            step += 1
+            agg += [lh.item(), lo.item()]
+            if i % 50 == 0:
+                el = time.time() - t0
+                print(f"ep {epoch} it {i}/{len(loader)} heat {lh.item():.3f} off {lo.item():.3f} "
+                      f"lr {sched.get_last_lr()[0]:.2e} {(i + 1) * args.batch / max(el, 1e-6):.1f} img/s", flush=True)
+            if args.max_steps and step >= args.max_steps:
+                print(f"pilot done: {step} steps in {time.time() - t0:.0f}s", flush=True)
+                return
+        net.eval()
+        res = {k: evaluate_outputs(run_model(net, v, device=dev)) for k, v in val.items()}
+        metric = 0.5 * (res["d1"]["per_dart_acc"] + res["d2"]["per_dart_acc"])
+        line = (f"EPOCH {epoch} loss {agg[0] / len(loader):.4f}/{agg[1] / len(loader):.4f} "
+                f"time {time.time() - t0:.0f}s " + " ".join(
+                    f"{k}: dart {r['per_dart_acc']:.4f} visit {r['visit_acc']:.4f} pcs {r['pcs']:.4f} "
+                    f"cal {r['cal_err_px']:.2f}px extra {r['extra_darts']}" for k, r in res.items()))
+        print(line, flush=True)
+        with open(os.path.join(args.out, "log.txt"), "a") as f:
+            f.write(line + "\n")
+        ck = {"model": {k: v.cpu() for k, v in net.state_dict().items()}, "opt": opt.state_dict(), "sched": sched.state_dict(),
+              "epoch": epoch, "best": max(best, metric), "size": args.size}
+        torch.save(ck, os.path.join(args.out, "last.pt"))
+        if metric > best:
+            best = metric
+            torch.save({"model": {k: v.cpu() for k, v in net.state_dict().items()}, "size": args.size, "epoch": epoch, "val": metric},
+                       os.path.join(args.out, "best.pt"))
+
+
+if __name__ == "__main__":
+    main()
