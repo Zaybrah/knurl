@@ -241,11 +241,11 @@
 }
 .k-board--quiet .is-black,
 .k-board--quiet .is-red {
-  fill: #1d2024;
+  fill: var(--k-board-quiet-a);
 }
 .k-board--quiet .is-cream,
 .k-board--quiet .is-green {
-  fill: #262a2f;
+  fill: var(--k-board-quiet-b);
 }
 .k-board--quiet [data-segment] {
   stroke: var(--k-bg);
@@ -279,7 +279,7 @@
 }
 .k-banner--bad {
   background: var(--k-bad-tint);
-  box-shadow: inset 0 0 0 1px rgb(239 106 85 / 0.5);
+  box-shadow: inset 0 0 0 1px var(--k-bad-line);
 }
 .k-banner--bad .k-banner__dot {
   background: var(--k-bad);
@@ -316,7 +316,7 @@
   padding: 0 var(--k-space-3);
   border: 0;
   background: none;
-  color: #6b4300;
+  color: var(--k-toast-action);
   font: var(--k-weight-bold) var(--k-text-sm) var(--k-font);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -473,7 +473,7 @@
 /* QR code: always dark on white with a quiet zone, whatever the theme */
 .k-qr {
   display: block;
-  background: #fff;
+  background: var(--k-qr-ground);
   padding: 4%;
   border-radius: var(--k-radius-lg);
 }

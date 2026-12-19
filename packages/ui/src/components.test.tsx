@@ -34,7 +34,7 @@ describe("DartSlots", () => {
     const html = renderToStaticMarkup(
       <DartSlots darts={[{ segment: "T20", points: 60 }]} current={1} onSlotClick={() => {}} />,
     );
-    expect(html).toContain('aria-label="Dart 1, treble 20. Tap to change."');
+    expect(html).toContain('aria-label="T20, 60 points, dart 1, treble 20. Tap to change."');
     expect(html).toContain('aria-label="Dart 2, next to throw"');
     expect(html).toContain('aria-label="Dart 3, not thrown yet"');
     expect(html).toContain("k-slot is-now");
@@ -53,8 +53,8 @@ describe("DartSlots", () => {
       />,
     );
     expect(html).toContain("k-slot is-selected");
-    expect(html).toContain('aria-label="Dart 1, treble 20, selected for change"');
-    expect(html).toContain('aria-label="Dart 2, treble 19, not sent. Tap to change."');
+    expect(html).toContain('aria-label="T20, changing, dart 1, treble 20"');
+    expect(html).toContain('aria-label="T19, not sent, dart 2, treble 19. Tap to change."');
     expect(html).toContain("Not sent");
   });
 });

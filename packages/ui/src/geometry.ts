@@ -1,4 +1,4 @@
-import { BOARD, BOARD_NUMBERS, polar, segmentCenter, type Point, type Segment } from "@knurl/rules";
+import { BOARD, BOARD_NUMBERS, polar, segmentAt, segmentCenter, type Point, type Segment } from "@knurl/rules";
 
 /**
  * The board is drawn with its rings widened so a thumb can hit them; a real treble ring is only 10 mm of a 170 mm
@@ -17,7 +17,8 @@ const REAL_RADII = [
 ] as const;
 
 /** Display radii in the same units as the SVG viewBox (board millimetres). */
-export const DISPLAY_RADII = [0, 10, 26, 82, 106, 144, 170] as const;
+// The outer edge equals the real one, so the mapping outside the board is the identity and taps there stay "MISS".
+export const DISPLAY_RADII = [0, 10, 26, 82, 106, 144, BOARD.doubleOuter] as const;
 
 /** Radius the numbers are drawn at, outside the double ring. */
 export const NUMBER_RADIUS = 186;
@@ -54,6 +55,19 @@ export function fromDisplay(p: Point): Point {
   return scale(p, DISPLAY_RADII, REAL_RADII);
 }
 
+/** A tap on the board: the segment hit and the real board position in mm (bull at the origin, x right, y down). */
+export interface BoardSelection {
+  segment: Segment;
+  x: number;
+  y: number;
+}
+
+/** What a tap at a point on the drawn board (viewBox units) selects. */
+export function selectionAt(display: Point): BoardSelection {
+  const p = fromDisplay(display);
+  return { segment: segmentAt(p.x, p.y), x: p.x, y: p.y };
+}
+
 /** Where a segment's marker is drawn. */
 export function displayCenter(segment: Segment): Point {
   return toDisplay(segmentCenter(segment));
@@ -69,7 +83,9 @@ export interface SegmentShape {
   r?: number;
 }
 
-const f = (n: number) => Number(n.toFixed(2));
+/** Rounds SVG coordinates to two decimals. */
+export const round2 = (n: number) => Number(n.toFixed(2));
+const f = round2;
 
 function sector(r1: number, r2: number, from: number, to: number): string {
   const a = polar(from, r2);

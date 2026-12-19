@@ -45,17 +45,20 @@ export function DartSlots({ darts, current, selected, onSlotClick, label = "This
         }
         const isSelected = i === selected;
         const spoken = spokenSegment(dart.segment);
-        const extra = dart.bust ? ", bust" : dart.note ? `, ${dart.note.toLowerCase()}` : "";
+        // The accessible name starts with the visible text ("T20 60") so speech input can target it (WCAG 2.5.3).
+        const shown = isSelected
+          ? "changing"
+          : dart.bust
+            ? "bust"
+            : dart.note
+              ? dart.note.toLowerCase()
+              : `${dart.points} points`;
         return (
           <button
             key={i}
             type="button"
             className={cx("k-slot", isSelected && "is-selected", dart.bust && "is-bust")}
-            aria-label={
-              isSelected
-                ? `Dart ${n}, ${spoken}, selected for change`
-                : `Dart ${n}, ${spoken}${extra}${onSlotClick ? ". Tap to change." : ""}`
-            }
+            aria-label={`${dart.segment}, ${shown}, dart ${n}, ${spoken}${onSlotClick && !isSelected ? ". Tap to change." : ""}`}
             aria-pressed={onSlotClick ? isSelected : undefined}
             disabled={!onSlotClick}
             onClick={onSlotClick ? () => onSlotClick(i) : undefined}

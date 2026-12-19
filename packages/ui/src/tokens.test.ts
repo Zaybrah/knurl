@@ -58,6 +58,7 @@ describe("colour tokens", () => {
     ["ok", "bg"],
     ["bad", "bg"],
     ["bg", "ink"],
+    ["toast-action", "ink"],
   ])("%s text on %s reaches 4.5:1", (fg, bg) => {
     expect(contrast(token(fg), token(bg))).toBeGreaterThanOrEqual(4.5);
   });

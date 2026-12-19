@@ -1,4 +1,4 @@
-import { BOARD_NUMBERS, polar, segmentAt, type Point, type Segment } from "@knurl/rules";
+import { BOARD_NUMBERS, polar, type Point, type Segment } from "@knurl/rules";
 import { useRef, type MouseEvent } from "react";
 import { cx } from "./cx";
 import {
@@ -7,16 +7,13 @@ import {
   VIEW_RADIUS,
   boardShapes,
   displayCenter,
-  fromDisplay,
+  round2 as f,
+  selectionAt,
   toDisplay,
+  type BoardSelection,
 } from "./geometry";
 
-/** A tap on the board: the segment hit and the real board position in mm (bull at the origin, x right, y down). */
-export interface BoardSelection {
-  segment: Segment;
-  x: number;
-  y: number;
-}
+export { selectionAt, type BoardSelection };
 
 /** A numbered marker drawn in the middle of a segment, such as where dart 1 and dart 2 of this visit landed. */
 export interface BoardMark {
@@ -42,13 +39,6 @@ export interface BoardProps {
 }
 
 const SHAPES = boardShapes();
-const f = (n: number) => Number(n.toFixed(2));
-
-/** What a tap at a point on the drawn board (viewBox units) selects. */
-export function selectionAt(display: Point): BoardSelection {
-  const p = fromDisplay(display);
-  return { segment: segmentAt(p.x, p.y), x: p.x, y: p.y };
-}
 
 /** Tap-the-board input. Every area carries data-segment="T20" (etc.) for tests. */
 export function Board({

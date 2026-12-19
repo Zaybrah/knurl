@@ -1,7 +1,6 @@
 import { ALL_SEGMENTS, segmentCenter } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
-import { selectionAt } from "./Board";
-import { boardShapes, fromDisplay, toDisplay } from "./geometry";
+import { boardShapes, fromDisplay, selectionAt, toDisplay } from "./geometry";
 
 const scoring = ALL_SEGMENTS.filter((s) => s !== "MISS");
 
