@@ -277,6 +277,14 @@ describe("server", () => {
     expect(other.statusCode).toBe(201);
   });
 
+  it("uses the address the proxy appended, so a client cannot spoof X-Forwarded-For (one hop)", async () => {
+    const app = await start(undefined, { roomsPerMinute: 1 });
+    const post = (xff: string) =>
+      app.inject({ method: "POST", url: "/api/rooms", headers: { "x-forwarded-for": xff } });
+    expect((await post("203.0.113.1, 198.51.100.7")).statusCode).toBe(201);
+    expect((await post("203.0.113.2, 198.51.100.7")).statusCode).toBe(429);
+  });
+
   it("scopes player stats to a room", async () => {
     const app = await start();
     const a = await createRoom(app);

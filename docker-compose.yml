@@ -1,0 +1,41 @@
+# Self-host Knurl: `docker compose up -d`, then open http://<this machine>:8080.
+# The camera role needs HTTPS: see docs/self-hosting.md, or run
+# `docker compose --profile https up -d` for the bundled Caddy proxy.
+services:
+  knurl:
+    build: .
+    image: knurl:local
+    restart: unless-stopped
+    ports:
+      - "${KNURL_PORT:-8080}:8080"
+    environment:
+      # Number of reverse proxies in front of Knurl: "false" when it is reachable directly,
+      # "1" behind one proxy such as the https profile below.
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      ROOM_TTL_DAYS: "${ROOM_TTL_DAYS:-30}"
+    volumes:
+      - knurl-data:/data
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - knurl
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # A name or IP address your phones use to reach this machine, e.g. knurl.lan or 192.168.1.20.
+      KNURL_HOST: "${KNURL_HOST:-localhost}"
+      # "internal" for a private certificate authority (install its root on your phones),
+      # or your e-mail address for a public Let's Encrypt certificate on a real domain.
+      KNURL_TLS: "${KNURL_TLS:-internal}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  knurl-data:
+  caddy-data:

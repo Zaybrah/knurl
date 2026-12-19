@@ -1,0 +1,72 @@
+# Self-hosting Knurl
+
+Knurl runs as one container: the web app, the API and the WebSocket hub on port 8080, with its SQLite database in `/data`.
+
+## Quick start
+
+```sh
+git clone https://github.com/Zaybrah/knurl.git
+cd knurl
+docker compose up -d
+```
+
+Open `http://<this machine>:8080` on the TV or laptop and press **Create room**. Scan the QR code with your phone to join as remote or scoreboard. Data survives restarts in the `knurl-data` volume.
+
+Without Compose:
+
+```sh
+docker build -t knurl .
+docker run -d --name knurl -p 8080:8080 -v knurl-data:/data knurl
+```
+
+## Configuration
+
+The image sets `PORT=8080`, `HOST=0.0.0.0`, `DATABASE_PATH=/data/knurl.db` and `PUBLIC_DIR=/app/public`. The other variables (`TRUST_PROXY`, `LOG_LEVEL`, `ROOM_TTL_DAYS`, `ROOMS_PER_MINUTE`) are listed in the [README](../README.md#running-the-server). The container runs as the unprivileged `node` user and has a health check against `GET /healthz`.
+
+`TRUST_PROXY` tells Knurl how many reverse proxies sit in front of it. Behind one proxy (Caddy, Traefik, nginx, Dokploy), the right value is `1`, the server default. Knurl then takes the client address that proxy appended to `X-Forwarded-For`, and ignores anything the client wrote there itself. When Knurl is reachable directly, as in the plain `docker compose up` setup, use `false`; `docker-compose.yml` does this unless you override it.
+
+## HTTPS, and why the camera needs it
+
+Browsers only allow camera access on a **secure context**: a page served over HTTPS, or from `localhost`. The scoreboard and the remote work fine over plain HTTP on your home network. Only the **camera** role needs HTTPS. Pick one of these options:
+
+### 1. The bundled Caddy proxy with a private certificate (home network, no domain)
+
+```sh
+KNURL_HOST=192.168.1.20 TRUST_PROXY=1 docker compose --profile https up -d
+```
+
+Use the address your phones use to reach this machine (a LAN IP address or a local name such as `knurl.lan`). Caddy creates its own certificate authority. Each phone has to trust it once:
+
+1. Copy the root certificate out of the container:
+   `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./knurl-root.crt`
+2. Send `knurl-root.crt` to the phone and install it.
+   - **iPhone:** open the file, install the profile in Settings, then turn it on under Settings › General › About › Certificate Trust Settings.
+   - **Android:** Settings › Security › Encryption & credentials › Install a certificate › CA certificate.
+3. Open `https://192.168.1.20`.
+
+### 2. A real domain with Let's Encrypt
+
+If the machine is reachable from the internet on ports 80 and 443 with a DNS name:
+
+```sh
+KNURL_HOST=darts.example.com KNURL_TLS=you@example.com TRUST_PROXY=1 docker compose --profile https up -d
+```
+
+Caddy fetches and renews a public certificate, so phones need no setup.
+
+### 3. A tunnel or an existing reverse proxy
+
+A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives you an HTTPS address without opening ports. So does an existing reverse proxy (Traefik, nginx, Dokploy, Coolify) in front of port 8080. Proxy WebSockets on `/ws` too, and set `TRUST_PROXY=1` (one proxy).
+
+## Backups
+
+Everything lives in `/data/knurl.db` (plus its `-wal` file while running). To back it up, copy the volume, or run `sqlite3 /data/knurl.db ".backup /data/backup.db"` inside the container.
+
+## Updating
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+The database schema migrates automatically on start.

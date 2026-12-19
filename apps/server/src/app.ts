@@ -12,8 +12,8 @@ export interface AppOptions {
   store: Store;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
-  /** Trust X-Forwarded-* headers (behind a reverse proxy such as Traefik or Caddy). */
-  trustProxy?: boolean;
+  /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
+  trustProxy?: boolean | number;
   /** How long a socket may stay open without sending hello. */
   helloTimeoutMs?: number;
   /** Ping interval; sockets that miss a pong are dropped at the next ping. */
@@ -32,7 +32,10 @@ export async function buildApp(o: AppOptions) {
   const { store, publicDir, logger = false, helloTimeoutMs = 10_000, heartbeatMs = 30_000 } = o;
   const roomsPerMinute = o.roomsPerMinute ?? 10;
   const roomTtlMs = o.roomTtlMs ?? 30 * 24 * HOUR;
-  const app = Fastify({ logger, trustProxy: o.trustProxy ?? true });
+  const trust = o.trustProxy ?? 1;
+  // A hop count trusts only the nearest proxies, so the client's own address is the one the last
+  // trusted proxy appended to X-Forwarded-For, not a value the client wrote itself.
+  const app = Fastify({ logger, trustProxy: typeof trust === "number" ? (_addr, hop) => hop < trust : trust });
   const hub = new Hub(store, o.hub);
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
@@ -72,7 +75,8 @@ export async function buildApp(o: AppOptions) {
     done();
   });
 
-  app.get("/healthz", (_req, reply) => {
+  // Health checks run every few seconds; keep them out of the info log.
+  app.get("/healthz", { logLevel: "warn" }, (_req, reply) => {
     try {
       store.ping();
       return { ok: true };
