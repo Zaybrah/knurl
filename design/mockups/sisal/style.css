@@ -1,0 +1,73 @@
+/* Direction B: Sisal. The pub chalkboard, rebuilt in the colours of the board itself. */
+:root {
+  --bg: #15130f; --line: rgba(241, 233, 214, .18);
+  --chalk: #f1e9d6; --chalk-2: #b9ae98; --chalk-3: #857c6c;
+  --green: #4cb27a; --green-on-chalk: #1d6e43; --red: #e25a44;
+  --ink-on-chalk: #15130f; --muted-on-chalk: #5a5345;
+}
+body { background: var(--bg); color: var(--chalk); font-family: "Public Sans", system-ui, sans-serif; }
+.big { font-family: "Anton", "Archivo", sans-serif; font-weight: 400; line-height: .9; letter-spacing: .005em; }
+
+/* TV */
+.tv { display: flex; flex-direction: column; }
+.tv .bar { height: 96px; padding: 0 64px; display: flex; align-items: center; justify-content: space-between; font-size: 30px; color: var(--chalk-2); }
+.tv .bar .mark { color: var(--chalk); font-weight: 800; }
+.tv .board-row { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); padding: 0 32px 32px; gap: 0; }
+.tv .col { padding: 40px 48px 40px; display: flex; flex-direction: column; border-left: 2px solid var(--line); }
+.tv .col:first-child { border-left: 0; }
+.tv .col.up { background: var(--chalk); color: var(--ink-on-chalk); border-radius: 6px; border: 0; }
+.tv .col.up + .col { border-left: 0; }
+.tv .col header { display: flex; justify-content: space-between; align-items: center; }
+.tv .col h2 { font-size: 60px; font-weight: 800; letter-spacing: -0.01em; }
+.legs { display: inline-flex; gap: 10px; }
+.legs i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid currentColor; opacity: .7; }
+.legs i.won { background: currentColor; opacity: 1; }
+.tv .col .big { font-size: 300px; margin-top: 12px; }
+.tv .trail { margin-top: 20px; display: grid; grid-template-columns: 1fr 1fr; font-size: 36px; row-gap: 6px; color: var(--chalk-2); font-weight: 500; }
+.tv .trail span:nth-child(odd) { color: inherit; }
+.tv .trail s { text-decoration-thickness: 3px; color: var(--chalk-3); }
+.tv .trail .h { font-size: 28px; color: var(--chalk-3); }
+.tv .up .trail { color: var(--muted-on-chalk); }
+.tv .up .trail s, .tv .up .trail .h { color: #6f6656; }
+.tv .foot { margin-top: auto; font-size: 32px; color: var(--chalk-2); display: flex; gap: 36px; }
+.tv .foot b { color: var(--chalk); font-weight: 700; }
+.tv .up .visit { margin-top: auto; display: flex; gap: 14px; }
+.tv .up .visit li { flex: 1; height: 112px; border-radius: 6px; border: 3px solid var(--ink-on-chalk); display: flex; align-items: center; justify-content: center; font-size: 52px; font-weight: 800; }
+.tv .up .visit li.now { border-width: 6px; font-size: 34px; font-weight: 700; }
+.tv .up .visit li.done { background: var(--ink-on-chalk); color: var(--chalk); }
+.tv .up .visit li.empty { border-style: dashed; border-color: #6f6656; color: #6f6656; font-weight: 500; font-size: 34px; }
+.tv .up .out { margin-top: 20px; display: flex; align-items: baseline; justify-content: space-between; font-size: 32px; font-weight: 600; color: var(--green-on-chalk); }
+.tv .up .out b { font-size: 76px; font-weight: 800; }
+
+/* Phone */
+.phone { display: flex; flex-direction: column; padding: 58px 16px 30px; }
+.phone .ctx { font-size: 13px; color: var(--chalk-2); display: flex; justify-content: space-between; padding: 0 4px; }
+.phone .card { margin-top: 14px; background: var(--chalk); color: var(--ink-on-chalk); border-radius: 8px; padding: 14px 16px 14px; display: grid; grid-template-columns: 1fr auto; align-items: end; }
+.phone .card .name { font-size: 20px; font-weight: 800; display: flex; gap: 10px; align-items: center; }
+.phone .legs i { width: 10px; height: 10px; border-width: 2px; }
+.phone .card .big { font-size: 84px; margin-top: 4px; }
+.phone .card .out { text-align: right; font-size: 13px; font-weight: 600; color: var(--green-on-chalk); padding-bottom: 6px; }
+.phone .card .out b { display: block; font-size: 28px; font-weight: 800; }
+.phone .slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 0; }
+.phone .slots li { height: 52px; border-radius: 6px; border: 2px solid var(--chalk); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 20px; font-weight: 800; }
+.phone .slots li small { font-size: 13px; font-weight: 500; color: var(--chalk-2); }
+.phone .slots li.now { border-width: 3px; font-size: 13px; font-weight: 700; }
+.phone .slots li.done { background: var(--chalk); color: var(--ink-on-chalk); }
+.phone .slots li.done small { color: var(--muted-on-chalk); }
+.phone .slots li.empty { border-style: dashed; border-color: var(--chalk-3); color: var(--chalk-2); font-size: 13px; font-weight: 500; }
+.phone .board { width: 358px; height: 358px; margin: auto 0; }
+.board .s-a { fill: #1f1c18; stroke: #8f8c84; }
+.board .s-b { fill: #ece3cb; stroke: #8f8c84; }
+.board .r-a { fill: #c8392b; stroke: #8f8c84; }
+.board .r-b { fill: #2b8a55; stroke: #8f8c84; }
+.board .bo { fill: #2b8a55; stroke: #8f8c84; }
+.board .bi { fill: #c8392b; stroke: #8f8c84; }
+.board .seg { stroke-width: .5; }
+.board .hit { fill: var(--chalk); stroke: var(--bg); stroke-width: 1.4; }
+.board .num { fill: var(--chalk); font-size: 10px; font-weight: 700; font-family: "Public Sans"; }
+.board .num.on { fill: var(--chalk); text-decoration: underline; }
+.board .mark circle { fill: var(--bg); }
+.board .mark text { fill: var(--chalk); font-size: 6.5px; font-weight: 800; font-family: "Public Sans"; }
+.phone .actions { display: grid; grid-template-columns: 1fr 1fr 1.6fr; gap: 8px; }
+.phone .actions button { height: 56px; border-radius: 8px; border: 2px solid var(--line); font-size: 16px; font-weight: 700; }
+.phone .actions .primary { background: var(--chalk); color: var(--ink-on-chalk); border-color: var(--chalk); }

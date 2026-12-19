@@ -1,0 +1,70 @@
+/* Direction A: Tungsten. A precision instrument: graphite, steel and one brass accent. */
+:root {
+  --bg: #111315; --raise: #262a2f; --line: rgba(236, 238, 240, .14);
+  --ink: #eceef0; --muted: #a3abb2; --dim: #7f878e;
+  --brass: #e3a641; --on-brass: #1a1306;
+  --knurl: repeating-linear-gradient(45deg, rgba(227,166,65,.9) 0 2px, transparent 2px 7px), repeating-linear-gradient(-45deg, rgba(227,166,65,.9) 0 2px, transparent 2px 7px);
+}
+body { background: var(--bg); color: var(--ink); font-family: "Archivo", system-ui, sans-serif; font-stretch: 100%; }
+.num { font-stretch: 72%; font-weight: 700; letter-spacing: -0.01em; line-height: .82; }
+
+/* TV */
+.tv .bar { height: 104px; padding: 0 72px; display: flex; align-items: center; justify-content: space-between; font-size: 32px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.tv .bar .mark { color: var(--ink); font-weight: 700; letter-spacing: .01em; }
+.tv .stage { display: grid; grid-template-columns: 1fr 600px; height: 976px; }
+.tv .active { position: relative; padding: 56px 72px 64px 104px; display: flex; flex-direction: column; }
+.tv .active::before { content: ""; position: absolute; left: 0; top: 56px; bottom: 64px; width: 20px; background: var(--knurl); }
+.tv .who { display: flex; align-items: baseline; gap: 32px; }
+.tv .who h1 { font-size: 76px; font-weight: 650; }
+.tv .who .state { font-size: 34px; color: var(--brass); font-weight: 600; }
+.legs { display: inline-flex; gap: 12px; align-self: center; }
+.legs i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--muted); }
+.legs i.won { background: var(--ink); border-color: var(--ink); }
+.tv .remain { font-size: 520px; margin: 8px 0 0 -14px; }
+.tv .lower { margin-top: auto; display: flex; align-items: flex-end; gap: 72px; }
+.tv .visit { display: flex; gap: 20px; }
+.tv .visit li { width: 210px; height: 150px; border-radius: 10px; background: var(--raise); display: flex; flex-direction: column; justify-content: center; padding: 0 28px; font-size: 32px; color: var(--muted); }
+.tv .visit li b { font-size: 64px; font-stretch: 80%; color: var(--ink); line-height: 1; }
+.tv .visit li.now { background: transparent; box-shadow: inset 0 0 0 4px var(--brass); color: var(--brass); }
+.tv .visit li.empty { background: transparent; box-shadow: inset 0 0 0 2px var(--line); color: var(--dim); }
+.tv .route .label { font-size: 32px; color: var(--muted); display: block; margin-bottom: 8px; }
+.tv .route .darts { font-size: 112px; font-weight: 700; font-stretch: 80%; color: var(--brass); line-height: 1; }
+.tv .rail { border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+.tv .player { padding: 48px 64px; border-bottom: 1px solid var(--line); }
+.tv .player .top { display: flex; align-items: center; justify-content: space-between; font-size: 48px; font-weight: 600; }
+.tv .player .num { font-size: 190px; margin-top: 16px; }
+.tv .player .sub { margin-top: 18px; font-size: 32px; color: var(--muted); display: flex; gap: 32px; }
+.tv .player .sub b { color: var(--ink); font-weight: 600; }
+.tv .leg { margin-top: auto; padding: 40px 64px 64px; font-size: 32px; color: var(--muted); display: grid; grid-template-columns: 1fr 1fr; row-gap: 8px; }
+.tv .leg b { display: block; font-size: 64px; color: var(--ink); font-stretch: 80%; font-weight: 650; }
+
+/* Phone */
+.phone { display: flex; flex-direction: column; padding: 58px 16px 30px; }
+.phone .ctx { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; padding: 0 4px; }
+.phone header { display: flex; align-items: flex-end; justify-content: space-between; padding: 16px 4px 0; }
+.phone header .name { font-size: 22px; font-weight: 650; display: flex; align-items: center; gap: 10px; }
+.phone .legs { gap: 6px; }
+.phone .legs i { width: 10px; height: 10px; border-width: 2px; }
+.phone header .num { font-size: 92px; margin-top: 6px; }
+.phone header .route { text-align: right; font-size: 13px; color: var(--muted); padding-bottom: 6px; }
+.phone header .route b { display: block; font-size: 30px; color: var(--brass); font-stretch: 80%; font-weight: 700; margin-top: 2px; }
+.phone .slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 18px 0 10px; }
+.phone .slots li { height: 56px; border-radius: 10px; background: var(--raise); display: flex; align-items: center; justify-content: space-between; padding: 0 14px; font-size: 13px; color: var(--muted); }
+.phone .slots li b { font-size: 22px; color: var(--ink); font-stretch: 85%; }
+.phone .slots li.now { background: transparent; box-shadow: inset 0 0 0 2px var(--brass); color: var(--brass); }
+.phone .slots li.empty { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--dim); }
+.phone .board { width: 358px; height: 358px; margin: auto 0; }
+.board .s-a { fill: #1d2024; stroke: var(--bg); }
+.board .s-b { fill: #2c3136; stroke: var(--bg); }
+.board .r-a, .board .r-b { fill: #5d666e; stroke: var(--bg); }
+.board .r-b { fill: #4c545b; }
+.board .bo { fill: #4c545b; stroke: var(--bg); }
+.board .bi { fill: #8a939b; stroke: var(--bg); }
+.board .hit { fill: var(--brass); }
+.board .num { fill: var(--muted); font-size: 9.5px; font-weight: 600; font-family: "Archivo"; font-stretch: 85%; }
+.board .num.on { fill: var(--brass); }
+.board .mark circle { fill: var(--on-brass); stroke: var(--brass); stroke-width: 1.2; }
+.board .mark text { fill: var(--brass); font-size: 6.5px; font-weight: 700; font-family: "Archivo"; }
+.phone .actions { display: grid; grid-template-columns: 1fr 1fr 1.6fr; gap: 8px; }
+.phone .actions button { height: 56px; border-radius: 12px; background: var(--raise); font-size: 16px; font-weight: 600; }
+.phone .actions .primary { background: var(--brass); color: var(--on-brass); }

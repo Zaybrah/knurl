@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · Tungsten · Remote</title>
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="style.css">
+<script src="../shared/board.js"></script>
+</head>
+<body class="phone">
+<div class="ctx"><span>Living room · Leg 3</span><span>501 double out</span></div>
+<header>
+  <div>
+    <div class="name">Gerrit <span class="legs"><i class="won"></i><i></i><i></i></span></div>
+    <div class="num" aria-label="81 left">81</div>
+  </div>
+  <div class="route">Checkout<b>T19 D12</b></div>
+</header>
+<ol class="slots" aria-label="This visit">
+  <li><b>T20</b>60</li>
+  <li class="now"><b>&ndash;</b>Dart 2</li>
+  <li class="empty"><b>&ndash;</b>Dart 3</li>
+</ol>
+<svg class="board" id="board" aria-label="Dartboard. Tap where the dart landed."></svg>
+<nav class="actions">
+  <button>Undo</button>
+  <button>Miss</button>
+  <button class="primary">Next player</button>
+</nav>
+<script>knurlBoard(document.getElementById('board'), { hit: ['T20'], marks: [{ seg: 'T20', n: 1 }] });</script>
+</body>
+</html>
