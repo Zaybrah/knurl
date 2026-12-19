@@ -170,6 +170,8 @@ describe("server", () => {
     expect(await remote.next("error")).toMatchObject({ code: "turn-closed" });
     remote.send({ type: "game.start", config: { kind: "x01", players: [], startScore: 501 } });
     expect(await remote.next("error")).toMatchObject({ code: "bad-message" });
+    remote.send({ type: "throw", id: "t21", dart: { segment: "T21" } });
+    expect(await remote.next("error")).toMatchObject({ code: "bad-message", id: "t21" });
     remote.send("not json");
     expect(await remote.next("error")).toMatchObject({ code: "bad-message" });
   });

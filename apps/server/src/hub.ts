@@ -99,7 +99,7 @@ export class Hub {
       },
       message: (raw) => {
         const parsed = parseClientMessage(raw);
-        if (!parsed.ok) return error("bad-message", parsed.error);
+        if (!parsed.ok) return error("bad-message", parsed.error, parsed.id);
         const msg = parsed.value;
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);
