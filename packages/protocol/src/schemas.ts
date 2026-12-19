@@ -142,6 +142,8 @@ export const ErrorCodeSchema = z.enum([
   "no-room",
   "forbidden",
   "no-game",
+  "game-too-long",
+  "rate-limited",
   ...GAME_ERROR_CODES,
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

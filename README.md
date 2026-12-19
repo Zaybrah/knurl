@@ -8,7 +8,7 @@ Knurl aims to make automatic dart scoring available to anyone with a steel-tip d
 
 ## Status
 
-Research is done; a detection spike comes next. There is no application code yet.
+Work in progress towards the first playable version: the rules engine, the [event protocol](docs/protocol.md) and the server are in; the web app, camera scoring and Docker setup are being added.
 
 - Research: [`docs/research/`](docs/research/), starting with [Autodarts Lens and open-source alternatives](docs/research/autodarts-lens.md).
 - Decisions: [`docs/decisions/`](docs/decisions/), covering the name, licenses, first-version scope and steel-tip focus.
@@ -23,6 +23,26 @@ pnpm check   # lint, format check, typecheck, unit tests and build
 ```
 
 Run `pnpm check` before opening a pull request and paste its summary into the description.
+
+### Running the server
+
+```sh
+pnpm build
+node apps/server/dist/main.js     # or, while developing: pnpm --filter @knurl/server dev
+```
+
+The server is configured with environment variables (empty values count as unset):
+
+| Variable           | Default         | Meaning                                                                                                                                    |
+| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`             | `8080`          | HTTP and WebSocket port                                                                                                                    |
+| `HOST`             | `0.0.0.0`       | Address to listen on                                                                                                                       |
+| `DATABASE_PATH`    | `data/knurl.db` | SQLite file (`:memory:` for a throwaway database)                                                                                          |
+| `PUBLIC_DIR`       | none            | Built web app to serve (`apps/web/dist`)                                                                                                   |
+| `LOG_LEVEL`        | `info`          | `debug`, `info`, `warn` or `error`                                                                                                         |
+| `TRUST_PROXY`      | `true`          | Trust `X-Forwarded-For` from a reverse proxy. Set `false` when the server is reachable directly, so clients cannot spoof their IP address. |
+| `ROOM_TTL_DAYS`    | `30`            | Delete rooms unused for this many days, with their games; `0` keeps them forever                                                           |
+| `ROOMS_PER_MINUTE` | `10`            | Rooms one IP address may create per minute                                                                                                 |
 
 ## License
 

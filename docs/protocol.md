@@ -103,7 +103,7 @@ Sent to everyone in the room whenever someone joins or leaves.
 
 ### `state`
 
-Sent on join and after every change. `seq` increases with each change in the room. `game` is `null` when no game has been started.
+Sent on join and after every change. `seq` increases with each change in the room, including across server restarts, but it can jump: use it only to order states, not to count changes. `game` is `null` when no game has been started.
 
 ```json
 {
@@ -151,7 +151,29 @@ Sent on join and after every change. `seq` increases with each change in the roo
 
 If a message fails validation, the error still echoes its `id` when it had one (a string of up to 64 characters).
 
-Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`.
+Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too-long`, `rate-limited`, `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`.
+
+## Limits and connection behaviour
+
+- Messages are at most 16 KiB. Each connection may send about 10 messages per second, with bursts of up to 30; messages over the limit are dropped with a `rate-limited` error (sent at most once per second).
+- A socket must send `hello` within 10 seconds.
+- A room holds at most 16 connections.
+- A game can have at most 300 turns. A `takeout` beyond that is rejected with `game-too-long`.
+- The server pings every 30 seconds and drops sockets that did not answer the previous ping. Browsers and the `ws` library answer automatically.
+- Close codes: `4400` no `hello` in time, `4404` unknown room, `4429` room full, `1011` internal error.
+
+## HTTP API
+
+| Method and path                            | Returns                                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `GET /healthz`                             | `{ "ok": true }` when the database answers                                                              |
+| `POST /api/rooms`                          | `201 { "code": "K7QP2M" }`; at most 10 per minute per IP address (`429` beyond)                         |
+| `GET /api/rooms/:code`                     | live members and the current game snapshot                                                              |
+| `GET /api/rooms/:code/games`               | the room's 50 most recent games                                                                         |
+| `GET /api/games/:id`                       | a game snapshot with per-player stats                                                                   |
+| `GET /api/rooms/:code/players/:name/stats` | one player's stats over their 200 most recent games in this room (names are matched case-insensitively) |
+
+Player names are not accounts, so stats are scoped to a room. Rooms unused for 30 days are deleted with their games (configurable on the server).
 
 ## Detectors
 
