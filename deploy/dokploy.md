@@ -76,6 +76,18 @@ The setup above relies on the `Dockerfile` to:
 7. Click Deploy and watch the build log. When it finishes, `https://<your host>/healthz` should answer.
 8. On General, turn on Autodeploy so every push to `main` redeploys.
 
+## Rolling back a broken deploy
+
+Dokploy's built-in rollback needs a rollback registry, which this server doesn't use, and Redeploy always rebuilds the newest commit of the branch. To go back to a known good build, deploy from a temporary branch instead:
+
+1. Find the last good commit: the deployments list on the application shows the commit of each deploy.
+2. Push a branch at that commit: `git push origin <good-sha>:refs/heads/demo/last-good`. Create it only when you need it.
+3. In Dokploy, on the application's General tab, change the branch from `main` to `demo/last-good`, save, and click Deploy. Check that `/healthz` answers and a room can be created.
+4. Fix `main`. When the fix is merged, switch the branch back to `main`, deploy, and check the site again.
+5. Delete the temporary branch: `git push origin --delete demo/last-good`.
+
+The SQLite volume is kept across all of this. An older build reads the same database, so roll back only to builds that understand its current schema.
+
 ## Data and backups
 
 All state lives in the SQLite file in the `knurl-demo-sqlite` volume. Redeploys keep it; deleting the volume wipes it. To take a consistent copy, stop the application in Dokploy, copy the volume's files, then start it again. On the server:
