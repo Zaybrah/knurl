@@ -6,6 +6,7 @@ accuracy with `evaluate.py --onnx <file>` before using it.
 import argparse
 
 import numpy as np
+import onnx
 from onnxruntime.quantization import CalibrationDataReader, QuantFormat, QuantType, quantize_static
 from onnxruntime.quantization.shape_inference import quant_pre_process
 
@@ -37,11 +38,16 @@ def main():
     ap.add_argument("--images", default="../../../knurl-work/data/cropped_images/800")
     ap.add_argument("--size", type=int, default=512)
     ap.add_argument("--n", type=int, default=200)
+    ap.add_argument("--backbone_only", action="store_true",
+                    help="keep the feature pyramid and heads in float (keypoint precision)")
     args = ap.parse_args()
     pre = args.out.replace(".onnx", ".pre.onnx")
     quant_pre_process(args.model, pre)
+    exclude = []
+    if args.backbone_only:
+        exclude = [n.name for n in onnx.load(pre).graph.node if n.name and not n.name.startswith("/net/backbone.")]
     quantize_static(pre, args.out, Reader(args.labels, args.images, args.size, args.n),
-                    quant_format=QuantFormat.QDQ, per_channel=True,
+                    quant_format=QuantFormat.QDQ, per_channel=True, nodes_to_exclude=exclude,
                     activation_type=QuantType.QUInt8, weight_type=QuantType.QInt8)
     print("wrote", args.out)
 
