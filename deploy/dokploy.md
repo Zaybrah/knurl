@@ -28,9 +28,12 @@ PORT=8080
 HOST=0.0.0.0
 DATABASE_PATH=/data/knurl.db
 LOG_LEVEL=info
+TRUST_PROXY=1
 ```
 
 `PUBLIC_DIR`, the folder with the built web app, is set in the `Dockerfile`, so it isn't repeated here. `DATABASE_PATH` must point inside `/data`, otherwise the SQLite database is lost on every redeploy.
+
+`TRUST_PROXY=1` (also the image default) tells the server that exactly one reverse proxy, Dokploy's Traefik, sits in front of it. The server then takes the client address that Traefik appended to `X-Forwarded-For`, so a client can't dodge the room-creation limit (`ROOMS_PER_MINUTE`, default 10 per address) by sending its own header. This only holds while Traefik is the only way in: don't publish the container's port 8080 on the host. `ROOM_TTL_DAYS` (default 30) controls when unused rooms are deleted; the demo keeps the defaults for both.
 
 ## Health check
 
