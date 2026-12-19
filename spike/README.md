@@ -26,12 +26,14 @@ Data and runs live outside the repository, by default in `../knurl-work` next to
 
 ```
 knurl-work/
-  data/labels.pkl                     # from github.com/wmcnally/deep-darts (dataset/labels.pkl)
+  data/labels.pkl                     # labels_pkl.zip from the dataset page (CC BY 4.0, free IEEE login)
   data/cropped_images/800/<folder>/   # cropped_images.zip from the dataset page
   runs/                               # checkpoints and logs
   models/                             # exported ONNX
   samples/                            # browser benchmark images (make_samples.py)
 ```
+
+Both files come from the [DeepDarts dataset page](https://ieee-dataport.org/open-access/deepdarts-dataset) on IEEE DataPort (CC BY 4.0; a free IEEE account is needed to download). The author also links `cropped_images.zip` from that page as a public Google Drive file, which needs no account. The same `labels.pkl` is copied in the DeepDarts code repository, but that repository has no licence, so use the dataset page as the source.
 
 ```powershell
 cd spike/detection

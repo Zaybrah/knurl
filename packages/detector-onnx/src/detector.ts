@@ -122,10 +122,7 @@ export class Detector {
 
   static async create(o: DetectorOptions): Promise<Detector> {
     const eps = o.executionProviders ?? ["webgpu", "wasm"];
-    const model =
-      typeof o.model === "string"
-        ? new Uint8Array(await (await fetch(o.model)).arrayBuffer())
-        : new Uint8Array(o.model);
+    const model = typeof o.model === "string" ? await fetchModel(o.model) : new Uint8Array(o.model);
     let lastErr: unknown;
     for (const ep of eps) {
       if (ep === "webgpu" && !(globalThis.navigator as Navigator & { gpu?: unknown })?.gpu) continue;
@@ -228,6 +225,12 @@ export class Detector {
   async dispose(): Promise<void> {
     await this.session.release();
   }
+}
+
+async function fetchModel(url: string): Promise<Uint8Array> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`could not load the model from ${url}: HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 function frameSize(f: Frame): { width: number; height: number } {

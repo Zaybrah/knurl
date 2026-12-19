@@ -3,7 +3,7 @@
 import { createServer } from "node:https";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, createReadStream } from "node:fs";
 import { networkInterfaces } from "node:os";
-import { dirname, extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import selfsigned from "selfsigned";
 
 const arg = (name, dflt) => {
@@ -47,14 +47,27 @@ const types = {
   ".map": "application/json",
 };
 
+/** `rel` resolved inside `dir`, or null when it would escape `dir`. */
+function inside(dir, rel) {
+  const file = resolve(dir, `.${sep}${rel}`);
+  const r = relative(dir, file);
+  return r && !r.startsWith("..") && !isAbsolute(r) ? file : null;
+}
+
 createServer({ key: readFileSync(".cert/key.pem"), cert: readFileSync(".cert/cert.pem") }, (req, res) => {
-  const url = decodeURIComponent(new URL(req.url, "https://x").pathname);
+  let url;
+  try {
+    url = decodeURIComponent(new URL(req.url ?? "/", "https://x").pathname);
+  } catch {
+    res.writeHead(400).end("bad url");
+    return;
+  }
   let file;
   if (url === "/model.onnx") file = model;
-  else if (url.startsWith("/models/")) file = join(dirname(model), normalize(url.slice(8)));
-  else if (url.startsWith("/samples/")) file = join(samples, normalize(url.slice(9)));
-  else file = join(root, normalize(url === "/" ? "index.html" : url));
-  if (!file.startsWith(root) && file !== model && !file.startsWith(samples) && !file.startsWith(dirname(model))) {
+  else if (url.startsWith("/models/")) file = inside(dirname(model), url.slice(8));
+  else if (url.startsWith("/samples/")) file = inside(samples, url.slice(9));
+  else file = inside(root, url === "/" ? "index.html" : url.slice(1));
+  if (!file) {
     res.writeHead(403).end();
     return;
   }
