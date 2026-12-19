@@ -94,7 +94,8 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const send = useCallback((command: GameCommandInput) => {
     const socket = ws.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command));
-    else setError({ message: "Not connected; trying again…", at: Date.now() });
+    // Never drop a command silently: say it was not sent (the screens also disable input until connected).
+    else setError({ message: "Not sent: not connected to the room yet. Try again in a moment.", at: Date.now() });
   }, []);
 
   const game = useMemo(() => (snapshot ? gameState(fromSnapshot(snapshot)) : null), [snapshot]);

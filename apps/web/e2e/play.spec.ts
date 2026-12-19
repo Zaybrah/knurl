@@ -123,6 +123,7 @@ test("plays a Cricket game with marks on the scoreboard", async ({ browser }) =>
   await scoreboard.getByRole("button", { name: "Create a room" }).click();
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
   await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
   await remote.getByRole("radio", { name: "Cricket" }).click();
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
@@ -161,6 +162,7 @@ test("a correction selection does not outlive its dart", async ({ browser }) => 
   await remote.getByRole("button", { name: "Create a room" }).click();
   const code = (await remote.getByTestId("room-code").first().textContent())!;
   await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
   await remote.getByRole("button", { name: "Remove player 2" }).click();
   await remote.getByRole("button", { name: "Start game" }).click();
   await tap(remote, "S20");
@@ -230,12 +232,14 @@ test("the camera role scores through the manual detector", async ({ browser }) =
   await scoreboard.getByRole("button", { name: "Create a room" }).click();
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
   await scoreboard.getByRole("button", { name: "or set one up here" }).click();
+  await expect(scoreboard.getByRole("button", { name: "Start game" })).toBeEnabled();
   await scoreboard.getByLabel("Player 1 name").fill("Ann");
   await scoreboard.getByRole("button", { name: "Remove player 2" }).click();
   await scoreboard.getByRole("button", { name: "Start game" }).click();
 
   await camera.goto(`/r/${code}`);
   await camera.getByRole("link", { name: /Camera/ }).click();
+  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
   await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
   await expect(camera.getByRole("option", { name: /Camera model \(not installed yet\)/ })).toBeDisabled();
   await expect(camera.getByTestId("camera-player")).toHaveText("Ann to throw");
@@ -247,4 +251,33 @@ test("the camera role scores through the manual detector", async ({ browser }) =
   await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
   await scoreboardContext.close();
   await cameraContext.close();
+});
+
+test("Start game waits for the room connection instead of dropping the tap", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const code = ((await (await page.request.post("/api/rooms")).json()) as { code: string }).code;
+  // Hold the WebSocket back, as on a slow network: the page's messages wait in a queue.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const queue: (string | Buffer)[] = [];
+    let server: typeof ws | null = null;
+    ws.onMessage((m) => (server ? server.send(m) : queue.push(m)));
+    void gate.then(() => {
+      server = ws.connectToServer();
+      server.onMessage((m) => ws.send(m));
+      queue.forEach((m) => server!.send(m));
+    });
+  });
+  await page.goto(`/r/${code}/remote`);
+  const start = page.getByRole("button", { name: /Start game|Connecting/ });
+  await expect(start).toBeDisabled();
+  await expect(start).toContainText("Connecting");
+  release();
+  await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expect(page.getByRole("button", { name: "Start game" })).toBeEnabled();
+  await page.getByRole("button", { name: "Start game" }).click();
+  await expect(page.getByTestId("remote-player")).toContainText("501");
+  await ctx.close();
 });

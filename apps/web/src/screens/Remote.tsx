@@ -54,7 +54,7 @@ export function Remote({ code }: { code: string }) {
             <p className="muted">The full stats are on the scoreboard.</p>
           </section>
         )}
-        <GameSetup key={snapshot?.id ?? "none"} previous={game?.log.config} onStart={send} />
+        <GameSetup key={snapshot?.id ?? "none"} previous={game?.log.config} onStart={send} disabled={!connected} />
       </main>
     );
   }

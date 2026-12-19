@@ -8,12 +8,15 @@ import { Seg } from "./Seg";
 type Game = 301 | 501 | 701 | "cricket";
 
 /** The new-game form: game, finish, players in throwing order. */
+/** `disabled` while the room connection is not open, so a tap on Start is never lost. */
 export function GameSetup({
   previous,
   onStart,
+  disabled = false,
 }: {
   previous?: GameConfig | undefined;
   onStart: (c: GameCommandInput) => void;
+  disabled?: boolean;
 }) {
   const [game, setGame] = useState<Game>(
     previous?.kind === "cricket"
@@ -27,6 +30,7 @@ export function GameSetup({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (disabled) return;
     const names = players.map((p) => p.trim()).filter(Boolean);
     if (names.length === 0) return;
     onStart({
@@ -119,8 +123,14 @@ export function GameSetup({
           )}
         </div>
       </div>
-      <Button type="submit" variant="primary" size="lg" block>
-        Start game
+      <Button type="submit" variant="primary" size="lg" block disabled={disabled}>
+        {disabled ? (
+          <>
+            <span className="k-spinner" aria-hidden="true" /> Connecting…
+          </>
+        ) : (
+          "Start game"
+        )}
       </Button>
     </form>
   );

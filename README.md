@@ -43,6 +43,12 @@ pnpm --filter @knurl/web exec playwright install chromium   # once
 pnpm e2e    # builds everything, then plays games with a scoreboard and a remote in two browsers
 ```
 
+To smoke-test a running deployment instead (for example after a deploy), point the tests at it; each run creates five rooms:
+
+```sh
+E2E_BASE_URL=https://knurl.example.com pnpm --filter @knurl/web exec playwright test play
+```
+
 ### Working on the web app
 
 Run the server and the Vite dev server side by side; Vite proxies `/api` and `/ws` to the server on port 8080:

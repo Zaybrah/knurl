@@ -128,7 +128,12 @@ function Lobby({
           </div>
           {setup ? (
             <div className="tv-setup">
-              <GameSetup key={previous ? "again" : "new"} previous={previous} onStart={onStart} />
+              <GameSetup
+                key={previous ? "again" : "new"}
+                previous={previous}
+                onStart={onStart}
+                disabled={room.status !== "open"}
+              />
             </div>
           ) : (
             <div className="row">
