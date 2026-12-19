@@ -224,6 +224,25 @@ function draw(r: DetectionResult | null, srcW: number, srcH: number) {
   }
 }
 
+/**
+ * Darts in this frame that are not yet in the visit: pair each known dart with its nearest
+ * unpaired detection (within 25 mm), closest pairs first; whatever is left over is new.
+ * Pairing one-to-one keeps a tight grouping (darts a few mm apart) from hiding a new dart.
+ */
+function newDarts<T extends { boardX: number; boardY: number }>(darts: T[]): T[] {
+  const pairs: [number, number, number][] = [];
+  known.forEach((k, i) => darts.forEach((d, j) => pairs.push([Math.hypot(k.x - d.boardX, k.y - d.boardY), i, j])));
+  pairs.sort((a, b) => a[0] - b[0]);
+  const usedK = new Set<number>();
+  const usedD = new Set<number>();
+  for (const [dist, i, j] of pairs) {
+    if (dist > 25 || usedK.has(i) || usedD.has(j)) continue;
+    usedK.add(i);
+    usedD.add(j);
+  }
+  return darts.filter((_, j) => !usedD.has(j));
+}
+
 /** Score the current frame and log darts that are new in this visit. */
 async function scoreFrame(
   source: HTMLVideoElement | HTMLImageElement,
@@ -249,7 +268,7 @@ async function scoreFrame(
       $("last").textContent = "Takeout";
       return r;
     }
-    const fresh = r.darts.filter((d) => known.every((k) => Math.hypot(k.x - d.boardX, k.y - d.boardY) > 10));
+    const fresh = newDarts(r.darts);
     for (const d of fresh) {
       if (known.length >= 3) {
         known = [];

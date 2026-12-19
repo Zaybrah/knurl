@@ -59,6 +59,8 @@ export interface DetectorOptions {
    * detect() stateless: each result depends only on the frame passed in.
    */
   trackBoard?: boolean;
+  /** Run the model once on a blank image during create() so the first detect() is fast. Default true. */
+  warmup?: boolean;
 }
 
 const STRIDE = 4;
@@ -124,11 +126,18 @@ export class Detector {
           executionProviders: [ep],
           graphOptimizationLevel: "all",
         });
+        const size = o.inputSize ?? 512;
+        if (o.warmup ?? true) {
+          // The first run compiles GPU shaders (seconds on WebGPU); do it now, and fall
+          // back to the next provider if this one cannot actually run the model.
+          const zeros = new o.ort.Tensor("float32", new Float32Array(3 * size * size), [1, 3, size, size]);
+          await session.run({ image: zeros });
+        }
         return new Detector(
           o.ort,
           session,
           ep,
-          o.inputSize ?? 512,
+          size,
           o.dartThreshold ?? 0.3,
           o.calibrationThreshold ?? 0.2,
           o.maxDarts ?? 3,
