@@ -6,11 +6,16 @@
   "description": "Knurl open event protocol v0: message schemas and the Detector plug-in interface.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./detector": "./src/detector.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@knurl/rules": "workspace:*",
+    "zod": "^4.6.7"
   }
 }
