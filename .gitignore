@@ -19,6 +19,8 @@ dist/
 build/
 out/
 coverage/
+playwright-report/
+test-results/
 .venv/
 venv/
 __pycache__/
