@@ -4,16 +4,19 @@
 
 ARG NODE_VERSION=24
 
+# Only the workspace manifests and the lockfile, so the dependency layer below stays cached
+# until one of them changes, and new workspace packages are picked up automatically.
+FROM node:${NODE_VERSION}-slim AS manifests
+WORKDIR /src
+COPY . .
+RUN find . -type f ! -name package.json ! -name pnpm-lock.yaml ! -name pnpm-workspace.yaml -delete \
+ && find . -mindepth 1 -type d -empty -delete
+
 FROM node:${NODE_VERSION}-slim AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true
 RUN corepack enable
 WORKDIR /src
-# Install dependencies first so they are cached until a manifest or the lockfile changes.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY packages/rules/package.json packages/rules/
-COPY packages/protocol/package.json packages/protocol/
-COPY apps/server/package.json apps/server/
-COPY apps/web/package.json apps/web/
+COPY --from=manifests /src ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm --filter @knurl/server --filter @knurl/web build

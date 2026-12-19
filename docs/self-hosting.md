@@ -16,14 +16,14 @@ Without Compose:
 
 ```sh
 docker build -t knurl .
-docker run -d --name knurl -p 8080:8080 -v knurl-data:/data knurl
+docker run -d --name knurl -p 8080:8080 -e TRUST_PROXY=false -v knurl-data:/data knurl
 ```
 
 ## Configuration
 
 The image sets `PORT=8080`, `HOST=0.0.0.0`, `DATABASE_PATH=/data/knurl.db` and `PUBLIC_DIR=/app/public`. The other variables (`TRUST_PROXY`, `LOG_LEVEL`, `ROOM_TTL_DAYS`, `ROOMS_PER_MINUTE`) are listed in the [README](../README.md#running-the-server). The container runs as the unprivileged `node` user and has a health check against `GET /healthz`.
 
-`TRUST_PROXY` tells Knurl how many reverse proxies sit in front of it. Behind one proxy (Caddy, Traefik, nginx, Dokploy), the right value is `1`, the server default. Knurl then takes the client address that proxy appended to `X-Forwarded-For`, and ignores anything the client wrote there itself. When Knurl is reachable directly, as in the plain `docker compose up` setup, use `false`; `docker-compose.yml` does this unless you override it.
+`TRUST_PROXY` tells Knurl how many reverse proxies sit in front of it. Behind one proxy (Caddy, Traefik, nginx, Dokploy), the right value is `1`, the server default. Knurl then takes the client address that proxy appended to `X-Forwarded-For`, and ignores anything the client wrote there itself. When Knurl is reachable directly, use `false`: the plain `docker compose up` setup and the `docker run` command above do this, and the HTTPS override switches it to `1` while it stops publishing port 8080, so Caddy is the only way in.
 
 ## HTTPS, and why the camera needs it
 
@@ -32,13 +32,13 @@ Browsers only allow camera access on a **secure context**: a page served over HT
 ### 1. The bundled Caddy proxy with a private certificate (home network, no domain)
 
 ```sh
-KNURL_HOST=192.168.1.20 TRUST_PROXY=1 docker compose --profile https up -d
+KNURL_HOST=192.168.1.20 docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
 ```
 
 Use the address your phones use to reach this machine (a LAN IP address or a local name such as `knurl.lan`). Caddy creates its own certificate authority. Each phone has to trust it once:
 
 1. Copy the root certificate out of the container:
-   `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./knurl-root.crt`
+   `docker compose -f docker-compose.yml -f docker-compose.https.yml cp caddy:/data/caddy/pki/authorities/local/root.crt ./knurl-root.crt`
 2. Send `knurl-root.crt` to the phone and install it.
    - **iPhone:** open the file, install the profile in Settings, then turn it on under Settings › General › About › Certificate Trust Settings.
    - **Android:** Settings › Security › Encryption & credentials › Install a certificate › CA certificate.
@@ -49,7 +49,7 @@ Use the address your phones use to reach this machine (a LAN IP address or a loc
 If the machine is reachable from the internet on ports 80 and 443 with a DNS name:
 
 ```sh
-KNURL_HOST=darts.example.com KNURL_TLS=you@example.com TRUST_PROXY=1 docker compose --profile https up -d
+KNURL_HOST=darts.example.com KNURL_TLS=you@example.com docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
 ```
 
 Caddy fetches and renews a public certificate, so phones need no setup.
@@ -60,13 +60,20 @@ A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives y
 
 ## Backups
 
-Everything lives in `/data/knurl.db` (plus its `-wal` file while running). To back it up, copy the volume, or run `sqlite3 /data/knurl.db ".backup /data/backup.db"` inside the container.
+Everything lives in `/data/knurl.db` (plus its `-wal` file while running). To take a consistent backup while Knurl runs, use Node's built-in SQLite backup inside the container, then copy the file out:
+
+```sh
+docker compose exec knurl node -e "const s=require('node:sqlite');s.backup(new s.DatabaseSync('/data/knurl.db'),'/data/backup.db').then(()=>console.log('saved /data/backup.db'))"
+docker compose cp knurl:/data/backup.db ./knurl-backup.db
+```
+
+Or stop the container and copy the volume.
 
 ## Updating
 
 ```sh
 git pull
-docker compose up -d --build
+docker compose up -d --build     # add -f docker-compose.yml -f docker-compose.https.yml if you use HTTPS
 ```
 
 The database schema migrates automatically on start.
