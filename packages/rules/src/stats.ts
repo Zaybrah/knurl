@@ -1,0 +1,80 @@
+import { isOneDartFinish } from "./checkout";
+import type { Segment } from "./segment";
+import type { GameState } from "./types";
+
+export interface HeatPoint {
+  x: number;
+  y: number;
+  segment: Segment;
+}
+
+export interface PlayerStats {
+  player: number;
+  name: string;
+  darts: number;
+  /** X01: points scored (busted turns score 0). Cricket: points earned. */
+  points: number;
+  /** X01: points per three darts. */
+  threeDartAverage: number;
+  /** X01: average over the player's first three turns. */
+  firstNineAverage: number;
+  highestTurn: number;
+  /** X01 turns of 100 or more, and of exactly 180. */
+  tons: number;
+  maxes: number;
+  checkoutAttempts: number;
+  checkouts: number;
+  /** checkouts / checkoutAttempts, 0..1; null without attempts. */
+  checkoutRate: number | null;
+  /** Cricket: marks per round (three darts). */
+  marksPerRound: number;
+  /** Hits per segment, filled-in misses excluded. */
+  segments: Partial<Record<Segment, number>>;
+  /** Board positions for a heatmap, where known. */
+  heat: HeatPoint[];
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+export function playerStats(state: GameState): PlayerStats[] {
+  const { config } = state.log;
+  return config.players.map((name, player) => {
+    const turns = state.turns.filter((t) => t.player === player);
+    const darts = turns.flatMap((t) => t.darts);
+    const points = turns.reduce((a, t) => a + t.scored, 0);
+    const first9 = turns.slice(0, 3);
+    const first9Darts = first9.reduce((a, t) => a + t.darts.length, 0);
+    const outMode = config.kind === "x01" ? config.outMode : "double";
+    const attempts =
+      config.kind === "x01"
+        ? darts.filter((d) => d.remainingBefore !== undefined && isOneDartFinish(d.remainingBefore, outMode)).length
+        : 0;
+    const checkouts = turns.filter((t) => t.win).length;
+    const marks = darts.reduce((a, d) => a + d.marks, 0);
+    const segments: Partial<Record<Segment, number>> = {};
+    const heat: HeatPoint[] = [];
+    for (const d of darts) {
+      if (d.auto) continue;
+      segments[d.segment] = (segments[d.segment] ?? 0) + 1;
+      if (d.x !== undefined && d.y !== undefined) heat.push({ x: d.x, y: d.y, segment: d.segment });
+    }
+    const x01 = config.kind === "x01";
+    return {
+      player,
+      name,
+      darts: darts.length,
+      points,
+      threeDartAverage: x01 && darts.length ? round2((points / darts.length) * 3) : 0,
+      firstNineAverage: x01 && first9Darts ? round2((first9.reduce((a, t) => a + t.scored, 0) / first9Darts) * 3) : 0,
+      highestTurn: turns.reduce((a, t) => Math.max(a, t.scored), 0),
+      tons: x01 ? turns.filter((t) => t.scored >= 100).length : 0,
+      maxes: x01 ? turns.filter((t) => t.scored === 180).length : 0,
+      checkoutAttempts: attempts,
+      checkouts: x01 ? checkouts : 0,
+      checkoutRate: x01 && attempts ? round2(checkouts / attempts) : null,
+      marksPerRound: !x01 && darts.length ? round2((marks / darts.length) * 3) : 0,
+      segments,
+      heat,
+    };
+  });
+}
