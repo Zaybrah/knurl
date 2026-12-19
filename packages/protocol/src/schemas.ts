@@ -1,4 +1,12 @@
-import { MAX_PLAYERS, MIN_PLAYERS, SEGMENT_PATTERN, type Segment } from "@knurl/rules";
+import {
+  GAME_ERROR_CODES,
+  MAX_PLAYERS,
+  MAX_START_SCORE,
+  MIN_PLAYERS,
+  MIN_START_SCORE,
+  SEGMENT_PATTERN,
+  type Segment,
+} from "@knurl/rules";
 import { z } from "zod";
 
 export const PROTOCOL_VERSION = 0;
@@ -9,13 +17,18 @@ export const SegmentSchema = z
   .transform((s) => s as Segment);
 
 /** A dart as reported by a scorer. x/y are board millimetres (bull at origin, x right, y down). */
-export const DartSchema = z.object({
-  segment: SegmentSchema,
-  x: z.number().finite().optional(),
-  y: z.number().finite().optional(),
-  /** Detector confidence, 0..1. */
-  confidence: z.number().min(0).max(1).optional(),
-});
+export const DartSchema = z
+  .object({
+    segment: SegmentSchema,
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+    /** Detector confidence, 0..1. */
+    confidence: z.number().min(0).max(1).optional(),
+  })
+  .refine((d) => (d.x === undefined) === (d.y === undefined), {
+    message: "x and y must be given together",
+    path: ["x"],
+  });
 
 export const RoleSchema = z.enum(["scoreboard", "remote", "camera"]);
 export type Role = z.infer<typeof RoleSchema>;
@@ -26,7 +39,7 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("x01"),
     players: PlayersSchema,
-    startScore: z.number().int().min(2).max(9999),
+    startScore: z.number().int().min(MIN_START_SCORE).max(MAX_START_SCORE),
     inMode: z.enum(["straight", "double"]).default("straight"),
     outMode: z.enum(["double", "master", "straight"]).default("double"),
   }),
@@ -129,11 +142,7 @@ export const ErrorCodeSchema = z.enum([
   "no-room",
   "forbidden",
   "no-game",
-  "invalid-config",
-  "game-finished",
-  "turn-closed",
-  "no-such-dart",
-  "nothing-to-undo",
+  ...GAME_ERROR_CODES,
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newGame, throwDart, takeout } from "@knurl/rules";
+import { GAME_ERROR_CODES, newGame, throwDart, takeout } from "@knurl/rules";
 import { fromSnapshot, parseClientMessage, parseServerMessage, ROLE_COMMANDS, toSnapshot } from "./index";
 
 describe("client messages", () => {
@@ -43,9 +43,25 @@ describe("client messages", () => {
     ["empty name", { type: "game.start", config: { kind: "cricket", players: [" "] } }],
     ["dart index 3", { type: "correct", turn: 0, index: 3, dart: { segment: "S1" } }],
     ["confidence above 1", { type: "throw", dart: { segment: "S1", confidence: 2 } }],
+    ["x without y", { type: "throw", dart: { segment: "S1", x: 3 } }],
+    ["y without x", { type: "throw", dart: { segment: "S1", y: 3 } }],
   ])("rejects %s", (_, msg) => {
     const r = parseClientMessage(typeof msg === "string" ? msg : JSON.stringify(msg));
     expect(r.ok).toBe(false);
+  });
+
+  it("returns the request id of an invalid message so errors can echo it", () => {
+    const r = parseClientMessage(JSON.stringify({ type: "throw", id: "42", dart: { segment: "T21" } }));
+    expect(r).toMatchObject({ ok: false, id: "42" });
+    const long = parseClientMessage(JSON.stringify({ type: "throw", id: "x".repeat(65), dart: { segment: "T21" } }));
+    expect(long.ok === false && "id" in long).toBe(false);
+    expect(parseClientMessage("[1]")).toEqual({ ok: false, error: expect.any(String) as string });
+  });
+
+  it("accepts every rules error code in server errors", () => {
+    for (const code of GAME_ERROR_CODES) {
+      expect(parseServerMessage(JSON.stringify({ type: "error", code, message: "x" })).ok).toBe(true);
+    }
   });
 
   it("only lets the camera throw and take out", () => {

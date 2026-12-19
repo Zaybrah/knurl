@@ -32,13 +32,13 @@ export class TurnTracker {
   private boardVisible: boolean | null = null;
 
   constructor(options: TurnTrackerOptions = {}) {
+    // Field by field, so an option passed as undefined keeps its default.
     this.o = {
-      stableFrames: 3,
-      matchRadiusMm: 10,
-      emptyFramesForTakeout: 5,
-      minConfidence: 0.3,
-      maxDartsPerTurn: 3,
-      ...options,
+      stableFrames: options.stableFrames ?? 3,
+      matchRadiusMm: options.matchRadiusMm ?? 10,
+      emptyFramesForTakeout: options.emptyFramesForTakeout ?? 5,
+      minConfidence: options.minConfidence ?? 0.3,
+      maxDartsPerTurn: options.maxDartsPerTurn ?? 3,
     };
   }
 
@@ -74,14 +74,18 @@ export class TurnTracker {
     this.emptyFrames = 0;
 
     const next: Candidate[] = [];
+    const unmatched = [...this.candidates];
     for (const tip of tips) {
       if (this.near(this.known, tip)) continue;
-      const prev = this.candidates.find((c) => dist(c, tip) <= this.o.matchRadiusMm);
-      const c: Candidate = prev
-        ? { x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen: prev.seen + 1 }
-        : { x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen: 1 };
       if (next.some((n) => dist(n, tip) <= this.o.matchRadiusMm)) continue;
-      next.push(c);
+      // Each earlier candidate continues into at most one tip: the nearest one in range.
+      let best = -1;
+      for (let i = 0; i < unmatched.length; i++) {
+        const d = dist(unmatched[i]!, tip);
+        if (d <= this.o.matchRadiusMm && (best < 0 || d < dist(unmatched[best]!, tip))) best = i;
+      }
+      const seen = best >= 0 ? unmatched.splice(best, 1)[0]!.seen + 1 : 1;
+      next.push({ x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen });
     }
     this.candidates = [];
     for (const c of next) {

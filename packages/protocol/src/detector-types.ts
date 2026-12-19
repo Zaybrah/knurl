@@ -18,13 +18,20 @@ export type DetectorEvent =
   | { type: "takeout" }
   | { type: "status"; status: DetectorStatus; message?: string };
 
+/** The parts of AbortSignal a detector uses. */
+export interface AbortSignalLike {
+  readonly aborted: boolean;
+  addEventListener(type: "abort", listener: () => void): void;
+  removeEventListener(type: "abort", listener: () => void): void;
+}
+
 /** What the camera role hands a detector when it starts. */
 export interface DetectorContext<Video = unknown> {
   /** The live camera stream (an HTMLVideoElement in the browser); null when needsCamera is false. */
   video: Video | null;
   emit(event: DetectorEvent): void;
   /** Aborted when the detector should stop. */
-  signal: AbortSignal;
+  signal: AbortSignalLike;
 }
 
 /** An event-level scoring source: manual taps, the phone model, a DIY camera rig, ... */

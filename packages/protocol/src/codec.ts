@@ -8,7 +8,8 @@ import {
   type ServerMessage,
 } from "./schemas";
 
-export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
+/** On failure, `id` is the request id from the raw message when it had a usable one, so errors can echo it. */
+export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; id?: string };
 
 function parse<S extends z.ZodType>(schema: S, raw: string): Parsed<z.output<S>> {
   let json: unknown;
@@ -20,7 +21,9 @@ function parse<S extends z.ZodType>(schema: S, raw: string): Parsed<z.output<S>>
   const r = schema.safeParse(json);
   if (r.success) return { ok: true, value: r.data };
   const issue = r.error.issues[0];
-  return { ok: false, error: issue ? `${issue.path.join(".") || "message"}: ${issue.message}` : "Invalid message" };
+  const error = issue ? `${issue.path.join(".") || "message"}: ${issue.message}` : "Invalid message";
+  const id = typeof json === "object" && json !== null ? (json as { id?: unknown }).id : undefined;
+  return typeof id === "string" && id.length <= 64 ? { ok: false, error, id } : { ok: false, error };
 }
 
 export const parseClientMessage = (raw: string): Parsed<ClientMessage> => parse(ClientMessageSchema, raw);

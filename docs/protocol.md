@@ -8,7 +8,7 @@ Knurl's screens (camera, scoreboard, remote) and any third-party detector or dis
 
 - **Transport:** WebSocket at `/ws` on the Knurl server, one JSON object per text frame.
 - **Segments** use standard notation: `S1`–`S20` (single), `D1`–`D20` (double), `T1`–`T20` (treble), `SB` (single bull, 25), `DB` (double bull, 50) and `MISS`.
-- **Board coordinates** are millimetres on the board face, with the bull at the origin, x to the right and y **downwards** (image orientation). The outer edge of the double ring is at 170 mm. Coordinates are optional; when present they feed heatmaps and accuracy stats.
+- **Board coordinates** are millimetres on the board face, with the bull at the origin, x to the right and y **downwards** (image orientation). The outer edge of the double ring is at 170 mm. Coordinates are optional, but `x` and `y` must be given together. When present they feed heatmaps and accuracy stats.
 - **Rooms** are identified by a 4–12 character code (letters and digits, case-insensitive). Create one with `POST /api/rooms`.
 - **Request ids:** any client message may carry an `id` (string). If the message causes an error, the error echoes the id.
 
@@ -51,7 +51,7 @@ One dart, for the current player.
 { "type": "throw", "dart": { "segment": "T20", "x": 1.8, "y": -102.4, "confidence": 0.93 }, "source": "knurl-onnx" }
 ```
 
-`source` is `manual` (the default) for taps, or the id of the detector that saw the dart. A turn takes at most three darts; after three darts, a bust or a checkout, the turn is closed and further throws are rejected with `turn-closed` until a `takeout`.
+`source` is `manual` (the default) for taps, or the id of the detector that saw the dart. A turn takes at most three darts. After three darts or a bust, the turn is closed and further throws are rejected with `turn-closed` until a `takeout`. A checkout ends the game: after it, throws and takeouts are rejected with `game-finished`.
 
 ### `takeout`
 
@@ -149,6 +149,8 @@ Sent on join and after every change. `seq` increases with each change in the roo
 { "type": "error", "code": "turn-closed", "message": "This turn is complete; take the darts out first", "id": "42" }
 ```
 
+If a message fails validation, the error still echoes its `id` when it had one (a string of up to 64 characters).
+
 Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`.
 
 ## Detectors
@@ -161,22 +163,26 @@ type DetectorEvent =
   | { type: "takeout" }
   | { type: "status"; status: "starting" | "ready" | "no-board" | "error"; message?: string };
 
-interface Detector {
+interface Detector<Video = unknown> {
   readonly id: string; // "manual", "knurl-onnx", ...
   readonly label: string;
   readonly needsCamera: boolean;
-  start(ctx: { video: HTMLVideoElement | null; emit(e: DetectorEvent): void; signal: AbortSignal }): Promise<void>;
+  start(ctx: { video: Video | null; emit(e: DetectorEvent): void; signal: AbortSignal }): Promise<void>;
   stop(): Promise<void>;
 }
 ```
 
-A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. A tip seen in 3 consecutive frames, and not within 10 mm of a dart already counted, is a new dart. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout.
+In the browser, `Video` is the camera's `HTMLVideoElement`. The types are generic so the package does not depend on DOM types.
+
+A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. A tip seen in 3 consecutive frames, and not within 10 mm of a dart already counted, is a new dart. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
 
 ```ts
-interface BoardFrameDetector {
-  detect(frame: HTMLVideoElement): Promise<{
-    boardFound: boolean;
-    darts: Array<{ boardX: number; boardY: number; segment: string; confidence: number }>;
-  }>;
+interface FrameResult {
+  boardFound: boolean;
+  darts: Array<{ boardX: number; boardY: number; segment: string; confidence: number }>;
+}
+
+interface BoardFrameDetector<Frame = unknown> {
+  detect(frame: Frame): Promise<FrameResult>; // Frame is the HTMLVideoElement in the browser
 }
 ```

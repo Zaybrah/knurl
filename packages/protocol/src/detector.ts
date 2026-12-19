@@ -3,7 +3,7 @@
  * import from "@knurl/protocol/detector".
  */
 import { TurnTracker, type TurnTrackerOptions } from "./turn-tracker";
-import type { BoardFrameDetector, DetectedDart, Detector, DetectorContext } from "./detector-types";
+import type { BoardFrameDetector, DetectedDart, Detector, DetectorContext, DetectorEvent } from "./detector-types";
 
 export * from "./detector-types";
 export { TurnTracker, type TurnTrackerOptions } from "./turn-tracker";
@@ -52,18 +52,26 @@ export interface FrameDetectorOptions<Frame extends VideoLike> extends TurnTrack
   detector: BoardFrameDetector<Frame>;
   /** Upper bound on frames analysed per second. Default 10. */
   maxFps?: number;
-  /** Clock and timer, replaceable in tests. */
+  /** Clock, replaceable in tests. */
   now?: () => number;
 }
 
+// Timers exist in browsers and Node alike; typed narrowly so this package needs no DOM lib.
+const timers = globalThis as unknown as {
+  setTimeout(cb: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+  performance?: { now(): number };
+};
+
 /**
  * Wraps a frame-level model as a Detector: runs it on camera frames (never two at once, at most
- * maxFps) and turns the results into dart and takeout events with a TurnTracker.
+ * maxFps) and turns the results into dart and takeout events with a TurnTracker. Starting again
+ * stops the previous loop; nothing is emitted after stop() or after the signal aborts.
  */
 export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptions<Frame>): Detector<Frame> {
-  const now = o.now ?? (() => performance.now());
+  const now = o.now ?? (() => timers.performance?.now() ?? Date.now());
   const minGap = 1000 / (o.maxFps ?? 10);
-  let stopLoop: (() => void) | null = null;
+  let stopCurrent: (() => void) | null = null;
   return {
     id: o.id,
     label: o.label,
@@ -71,39 +79,65 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
     start(ctx) {
       const video = ctx.video;
       if (!video) return Promise.reject(new Error(`${o.label} needs the camera`));
+      stopCurrent?.();
+      if (ctx.signal.aborted) return Promise.resolve();
+
       const tracker = new TurnTracker(o);
       let last = -Infinity;
       let running = true;
-      let handle: number | undefined;
+      let failing = false;
+      let frameHandle: number | undefined;
+      let timerHandle: unknown;
+      const emit = (e: DetectorEvent) => {
+        if (running) ctx.emit(e);
+      };
+      const teardown = () => {
+        if (!running) return;
+        running = false;
+        if (frameHandle !== undefined) video.cancelVideoFrameCallback?.(frameHandle);
+        timers.clearTimeout(timerHandle);
+        ctx.signal.removeEventListener("abort", teardown);
+        if (stopCurrent === teardown) stopCurrent = null;
+      };
       const schedule = () => {
         if (!running) return;
-        handle = video.requestVideoFrameCallback ? video.requestVideoFrameCallback(tick) : setTimeout(tick, minGap);
+        if (video.requestVideoFrameCallback) frameHandle = video.requestVideoFrameCallback(tick);
+        else timerHandle = timers.setTimeout(tick, minGap);
       };
       const tick = () => {
         if (!running) return;
         if (now() - last < minGap) return schedule();
         last = now();
-        o.detector
-          .detect(video)
-          .then((frame) => {
-            if (running) for (const e of tracker.update(frame)) ctx.emit(e);
-          })
-          .catch((err: unknown) => ctx.emit({ type: "status", status: "error", message: String(err) }))
-          .finally(schedule);
+        o.detector.detect(video).then(
+          (frame) => {
+            if (!running) return;
+            const events = tracker.update(frame);
+            if (failing) {
+              failing = false;
+              // The tracker only reports status changes, so restore the status the error replaced.
+              if (!events.some((e) => e.type === "status")) {
+                emit({ type: "status", status: frame.boardFound ? "ready" : "no-board" });
+              }
+            }
+            events.forEach(emit);
+            schedule();
+          },
+          (err: unknown) => {
+            if (!running) return;
+            if (!failing) emit({ type: "status", status: "error", message: String(err) });
+            failing = true;
+            schedule();
+          },
+        );
       };
-      stopLoop = () => {
-        running = false;
-        if (typeof handle === "number" && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(handle);
-        else clearTimeout(handle);
-      };
-      ctx.signal.addEventListener("abort", () => stopLoop?.(), { once: true });
-      ctx.emit({ type: "status", status: "starting" });
+      stopCurrent = teardown;
+      ctx.signal.addEventListener("abort", teardown);
+      emit({ type: "status", status: "starting" });
       schedule();
       return Promise.resolve();
     },
     stop() {
-      stopLoop?.();
-      stopLoop = null;
+      stopCurrent?.();
       return Promise.resolve();
     },
   };
