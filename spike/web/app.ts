@@ -1,7 +1,7 @@
 /**
  * Detection test page: camera → motion trigger → model → score, with a right/wrong log.
  *
- * URL options: ?ep=wasm forces the WASM backend; ?image=<url> scores one still image;
+ * URL options: ?ep=wasm forces the WASM backend; ?model=/models/<file>.onnx picks another model; ?image=<url> scores one still image;
  * ?bench=<n> runs the sample benchmark (see bench()) and stores results in window.__bench.
  */
 import * as ort from "onnxruntime-web/webgpu";
@@ -418,7 +418,14 @@ async function main() {
   render();
   const t = performance.now();
   const ep = params.get("ep");
-  detector = await Detector.create({ model: "./model.onnx", ort, executionProviders: ep ? [ep] : ["webgpu", "wasm"] });
+  detector = await Detector.create({
+    model: params.get("model") ?? "./model.onnx",
+    ort,
+    executionProviders: ep ? [ep] : ["webgpu", "wasm"],
+    // a fixed camera: reuse the board crop between frames (one model pass per frame);
+    // the benchmark and still images are unrelated frames, so they stay stateless
+    trackBoard: !params.get("bench") && !params.get("image"),
+  });
   $("backend").textContent = `${detector.backend} · loaded in ${Math.round(performance.now() - t)} ms`;
   setStatus("Ready: press Start camera");
   (window as unknown as { __ready: boolean }).__ready = true;

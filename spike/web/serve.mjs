@@ -3,7 +3,7 @@
 import { createServer } from "node:https";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, createReadStream } from "node:fs";
 import { networkInterfaces } from "node:os";
-import { extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, join, normalize, resolve } from "node:path";
 import selfsigned from "selfsigned";
 
 const arg = (name, dflt) => {
@@ -51,9 +51,10 @@ createServer({ key: readFileSync(".cert/key.pem"), cert: readFileSync(".cert/cer
   const url = decodeURIComponent(new URL(req.url, "https://x").pathname);
   let file;
   if (url === "/model.onnx") file = model;
+  else if (url.startsWith("/models/")) file = join(dirname(model), normalize(url.slice(8)));
   else if (url.startsWith("/samples/")) file = join(samples, normalize(url.slice(9)));
   else file = join(root, normalize(url === "/" ? "index.html" : url));
-  if (!file.startsWith(root) && file !== model && !file.startsWith(samples)) {
+  if (!file.startsWith(root) && file !== model && !file.startsWith(samples) && !file.startsWith(dirname(model))) {
     res.writeHead(403).end();
     return;
   }
