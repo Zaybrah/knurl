@@ -1,0 +1,87 @@
+import { gameState, playerStats, type HeatPoint, type Segment } from "@knurl/rules";
+import type { GameRecord } from "./store";
+
+export interface PlayerSummary {
+  name: string;
+  games: number;
+  wins: number;
+  x01: {
+    games: number;
+    darts: number;
+    points: number;
+    threeDartAverage: number;
+    highestTurn: number;
+    tons: number;
+    maxes: number;
+    checkoutAttempts: number;
+    checkouts: number;
+    checkoutRate: number | null;
+  };
+  cricket: { games: number; darts: number; marks: number; marksPerRound: number };
+  segments: Partial<Record<Segment, number>>;
+  /** Most recent board positions first, for a heatmap. */
+  heat: HeatPoint[];
+}
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+export const MAX_HEAT_POINTS = 2000;
+
+/** All-time stats for one player name (case-insensitive) over the given games. */
+export function summarisePlayer(name: string, games: GameRecord[]): PlayerSummary {
+  const out: PlayerSummary = {
+    name,
+    games: 0,
+    wins: 0,
+    x01: {
+      games: 0,
+      darts: 0,
+      points: 0,
+      threeDartAverage: 0,
+      highestTurn: 0,
+      tons: 0,
+      maxes: 0,
+      checkoutAttempts: 0,
+      checkouts: 0,
+      checkoutRate: null,
+    },
+    cricket: { games: 0, darts: 0, marks: 0, marksPerRound: 0 },
+    segments: {},
+    heat: [],
+  };
+  const key = name.toLowerCase();
+  for (const g of games) {
+    const state = gameState(g.log);
+    const stats = playerStats(state);
+    g.log.config.players.forEach((player, seat) => {
+      if (player.toLowerCase() !== key) return;
+      const s = stats[seat]!;
+      if (s.darts === 0) return;
+      out.games++;
+      if (state.winner === seat) out.wins++;
+      if (g.log.config.kind === "x01") {
+        const x = out.x01;
+        x.games++;
+        x.darts += s.darts;
+        x.points += s.points;
+        x.highestTurn = Math.max(x.highestTurn, s.highestTurn);
+        x.tons += s.tons;
+        x.maxes += s.maxes;
+        x.checkoutAttempts += s.checkoutAttempts;
+        x.checkouts += s.checkouts;
+      } else {
+        out.cricket.games++;
+        out.cricket.darts += s.darts;
+        out.cricket.marks += s.marks;
+      }
+      for (const [seg, n] of Object.entries(s.segments) as [Segment, number][]) {
+        out.segments[seg] = (out.segments[seg] ?? 0) + n;
+      }
+      for (let i = s.heat.length - 1; i >= 0 && out.heat.length < MAX_HEAT_POINTS; i--) out.heat.push(s.heat[i]!);
+    });
+  }
+  const x = out.x01;
+  x.threeDartAverage = x.darts ? round2((x.points / x.darts) * 3) : 0;
+  x.checkoutRate = x.checkoutAttempts ? round2(x.checkouts / x.checkoutAttempts) : null;
+  out.cricket.marksPerRound = out.cricket.darts ? round2((out.cricket.marks / out.cricket.darts) * 3) : 0;
+  return out;
+}
