@@ -31,7 +31,7 @@ export function DartSlots({
             type="button"
             className={`slot${isSel ? " selected" : ""}`}
             data-testid={`slot-${turn}-${index}`}
-            disabled={!d || !onSelect}
+            disabled={!onSelect || (!d && !isSel)}
             aria-pressed={isSel}
             onClick={() => onSelect?.(isSel ? null : { turn, index })}
           >

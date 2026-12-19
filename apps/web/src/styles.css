@@ -16,6 +16,7 @@ input,
 select {
   font: inherit;
   padding: 0.5rem 0.8rem;
+  min-height: 44px;
 }
 button.primary {
   font-weight: bold;

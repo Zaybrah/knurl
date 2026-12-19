@@ -24,6 +24,22 @@ pnpm check   # lint, format check, typecheck, unit tests and build
 
 Run `pnpm check` before opening a pull request and paste its summary into the description.
 
+### End-to-end tests
+
+```sh
+pnpm --filter @knurl/web exec playwright install chromium   # once
+pnpm e2e    # builds everything, then plays games with a scoreboard and a remote in two browsers
+```
+
+### Working on the web app
+
+Run the server and the Vite dev server side by side; Vite proxies `/api` and `/ws` to the server on port 8080:
+
+```sh
+pnpm --filter @knurl/server dev     # terminal 1
+pnpm --filter @knurl/web dev        # terminal 2, then open the URL Vite prints
+```
+
 ### Running the server
 
 ```sh

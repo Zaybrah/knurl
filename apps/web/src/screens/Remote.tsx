@@ -2,25 +2,36 @@ import { useState } from "react";
 import { BoardSvg, type BoardTap } from "../components/BoardSvg";
 import { DartSlots, type SlotRef } from "../components/DartSlots";
 import { GameSetup } from "../components/GameSetup";
+import { RoomUnavailable } from "../components/RoomUnavailable";
 import { StatusBar } from "../components/StatusBar";
 import { useRoom } from "../useRoom";
-import { NoRoom } from "./Scoreboard";
 
 export function Remote({ code }: { code: string }) {
   const room = useRoom(code, "remote");
-  const { game, send } = room;
+  const { game, snapshot, send } = room;
   // Two-tap correction: tap a dart slot, then tap where the dart really landed.
-  const [selected, setSelected] = useState<SlotRef | null>(null);
-  if (room.status === "no-room") return <NoRoom code={code} />;
+  const [selection, setSelection] = useState<(SlotRef & { game: string }) | null>(null);
+  // A selection only counts while its dart still exists in the same game; undo, takeout, a new
+  // game or a change from another device can remove it.
+  const selected =
+    selection && snapshot?.id === selection.game && snapshot.turns[selection.turn]?.[selection.index]
+      ? selection
+      : null;
+  if (selection && !selected) setSelection(null);
 
+  if (room.status === "no-room" || room.status === "room-full")
+    return <RoomUnavailable code={code} status={room.status} />;
+
+  const select = (ref: SlotRef | null) => setSelection(ref && snapshot ? { ...ref, game: snapshot.id } : null);
   const score = (t: BoardTap | { segment: "MISS" }) => {
     const dart = "x" in t ? { segment: t.segment, x: t.x, y: t.y } : { segment: t.segment };
-    if (selected) {
-      send({ type: "correct", turn: selected.turn, index: selected.index, dart });
-      setSelected(null);
-    } else {
-      send({ type: "throw", dart });
-    }
+    if (selected) send({ type: "correct", turn: selected.turn, index: selected.index, dart });
+    else send({ type: "throw", dart });
+    setSelection(null);
+  };
+  const command = (type: "undo" | "takeout" | "game.abandon") => {
+    setSelection(null);
+    send({ type });
   };
 
   if (!game || game.finished) {
@@ -28,7 +39,7 @@ export function Remote({ code }: { code: string }) {
       <main className="remote">
         <StatusBar code={code} room={room} />
         {game?.finished && <h2 data-testid="winner">{game.log.config.players[game.winner!]} wins!</h2>}
-        <GameSetup previous={game?.log.config} onStart={send} />
+        <GameSetup key={snapshot?.id ?? "none"} previous={game?.log.config} onStart={send} />
       </main>
     );
   }
@@ -44,23 +55,17 @@ export function Remote({ code }: { code: string }) {
         {game.kind === "x01" ? ` · ${game.remaining[game.currentPlayer]}` : ` · ${game.points[game.currentPlayer]} pts`}
       </h2>
       {game.kind === "x01" && game.checkout && <p>Checkout: {game.checkout.join(" ")}</p>}
-      <DartSlots
-        turn={game.turnIndex}
-        darts={current.darts}
-        selected={selected}
-        onSelect={setSelected}
-        label="This turn"
-      />
+      <DartSlots turn={game.turnIndex} darts={current.darts} selected={selected} onSelect={select} label="This turn" />
       {previous && (
         <DartSlots
           turn={previous.turn}
           darts={previous.darts}
           selected={selected}
-          onSelect={setSelected}
+          onSelect={select}
           label={`Last: ${players[previous.player]}`}
         />
       )}
-      <p className="hint">
+      <p className="hint" data-testid="remote-hint">
         {selected
           ? `Correcting dart ${selected.index + 1}: tap where it landed`
           : game.turnClosed
@@ -74,14 +79,10 @@ export function Remote({ code }: { code: string }) {
         <button type="button" onClick={() => score({ segment: "MISS" })}>
           Miss
         </button>
-        <button type="button" onClick={() => send({ type: "undo" })}>
+        <button type="button" onClick={() => command("undo")}>
           Undo
         </button>
-        <button
-          type="button"
-          className={game.turnClosed ? "primary" : undefined}
-          onClick={() => send({ type: "takeout" })}
-        >
+        <button type="button" className={game.turnClosed ? "primary" : undefined} onClick={() => command("takeout")}>
           Next player
         </button>
       </div>
@@ -90,7 +91,7 @@ export function Remote({ code }: { code: string }) {
         <button
           type="button"
           onClick={() => {
-            if (confirm("End this game without a winner?")) send({ type: "game.abandon" });
+            if (confirm("End this game without a winner?")) command("game.abandon");
           }}
         >
           End game

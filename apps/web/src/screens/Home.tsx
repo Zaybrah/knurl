@@ -1,3 +1,4 @@
+import { RoomCodeSchema } from "@knurl/protocol";
 import { useState, type FormEvent } from "react";
 import { useLocation } from "wouter";
 import { createRoom, roomExists } from "../api";
@@ -8,23 +9,35 @@ export function Home() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const create = async () => {
+  const run = async (task: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
-      navigate(`/r/${await createRoom()}/scoreboard`);
+      await task();
     } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
       setBusy(false);
     }
   };
 
-  const join = async (e: FormEvent) => {
+  const create = () =>
+    run(async () => {
+      navigate(`/r/${await createRoom()}/scoreboard`);
+    });
+
+  const join = (e: FormEvent) => {
     e.preventDefault();
-    const c = code.trim().toUpperCase();
-    if (!c) return;
-    if (await roomExists(c)) navigate(`/r/${c}`);
-    else setError(`There is no room ${c}`);
+    const parsed = RoomCodeSchema.safeParse(code.trim());
+    if (!parsed.success) {
+      setError("A room code is 4 to 12 letters and digits");
+      return;
+    }
+    const c = parsed.data;
+    void run(async () => {
+      if (await roomExists(c)) navigate(`/r/${c}`);
+      else setError(`There is no room ${c}`);
+    });
   };
 
   return (
@@ -39,16 +52,17 @@ export function Home() {
       </section>
       <section>
         <h2>Join a room (phone)</h2>
-        <form onSubmit={(e) => void join(e)} className="row">
+        <form onSubmit={join} className="row">
           <input
             aria-label="Room code"
             placeholder="Room code"
             value={code}
             autoCapitalize="characters"
-            maxLength={12}
             onChange={(e) => setCode(e.target.value)}
           />
-          <button type="submit">Join</button>
+          <button type="submit" disabled={busy}>
+            Join
+          </button>
         </form>
       </section>
       {error && <p role="alert">{error}</p>}

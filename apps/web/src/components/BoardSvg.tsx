@@ -55,8 +55,8 @@ export function BoardSvg({
       width={size}
       style={{ maxWidth: "100%", touchAction: "manipulation", cursor: onTap ? "pointer" : undefined }}
       onClick={click}
-      role={onTap ? "img" : undefined}
-      aria-label="Dartboard"
+      role={onTap ? undefined : "img"}
+      aria-label={onTap ? "Dartboard: tap where the dart landed" : "Dartboard"}
     >
       <circle r={200} fill="#111" />
       {BOARD_NUMBERS.map((n, i) => {

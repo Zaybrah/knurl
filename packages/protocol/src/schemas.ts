@@ -11,6 +11,9 @@ import { z } from "zod";
 
 export const PROTOCOL_VERSION = 0;
 
+/** WebSocket close codes the server uses. */
+export const CLOSE_CODES = { helloTimeout: 4400, noRoom: 4404, roomFull: 4429 } as const;
+
 export const SegmentSchema = z
   .string()
   .regex(SEGMENT_PATTERN, "Segment must be S1-S20, D1-D20, T1-T20, SB, DB or MISS")

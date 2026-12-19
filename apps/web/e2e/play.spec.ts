@@ -151,3 +151,64 @@ test("plays a Cricket game with marks on the scoreboard", async ({ browser }) =>
   await scoreboardContext.close();
   await remoteContext.close();
 });
+
+test("a correction selection does not outlive its dart", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const remote = await ctx.newPage();
+  await remote.goto("/");
+  await remote.getByRole("button", { name: "Create room" }).click();
+  const code = (await remote.getByTestId("room-code").first().textContent())!;
+  await remote.goto(`/r/${code}/remote`);
+  await remote.getByRole("button", { name: "Remove player 2" }).click();
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await tap(remote, "S20");
+  await tap(remote, "S5");
+  await expect(remote.getByTestId("slot-0-1")).toHaveText("S5");
+  // Select dart 2 for correction, then undo it: the selection must go with it.
+  await remote.getByTestId("slot-0-1").click();
+  await expect(remote.getByTestId("remote-hint")).toContainText("Correcting dart 2");
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(remote.getByTestId("slot-0-1")).toHaveText("–");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Tap where the dart landed");
+  // The next tap is a new throw, not a failed correction.
+  await tap(remote, "T20");
+  await expect(remote.getByTestId("slot-0-1")).toHaveText("T20");
+  await expect(remote.getByTestId("remote-player")).toContainText("421");
+  await expect(remote.getByRole("alert")).toHaveCount(0);
+  await ctx.close();
+});
+
+test("an invalid room code and a full room show a final screen", async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await page.goto("/r/AB/remote");
+  await expect(page.getByTestId("room-unavailable")).toHaveAttribute("data-reason", "no-room");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create room" }).click();
+  const code = (await page.getByTestId("room-code").first().textContent())!;
+  // The scoreboard is one member; fill the other 15 places with raw protocol clients.
+  await page.evaluate(async (room) => {
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+    const keep = ((window as unknown as { keep: WebSocket[] }).keep = [] as WebSocket[]);
+    await Promise.all(
+      Array.from(
+        { length: 15 },
+        () =>
+          new Promise<void>((resolve) => {
+            const ws = new WebSocket(url);
+            keep.push(ws);
+            ws.onopen = () => ws.send(JSON.stringify({ type: "hello", protocol: 0, room, role: "scoreboard" }));
+            ws.onmessage = (e) => {
+              if ((JSON.parse(e.data as string) as { type: string }).type === "welcome") resolve();
+            };
+          }),
+      ),
+    );
+  }, code);
+  const phone = await ctx.newPage();
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("room-unavailable")).toHaveAttribute("data-reason", "room-full");
+  await expect(phone.getByRole("heading")).toHaveText(`Room ${code} is full`);
+  await ctx.close();
+});
