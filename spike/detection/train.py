@@ -99,7 +99,7 @@ def main():
                 print(f"pilot done: {step} steps in {time.time() - t0:.0f}s", flush=True)
                 return
         net.eval()
-        res = {k: evaluate_outputs(run_model(net, v, device=dev)) for k, v in val.items()}
+        res = {k: evaluate_outputs(run_model(net, v, device=dev, workers=0)) for k, v in val.items()}
         metric = 0.5 * (res["d1"]["per_dart_acc"] + res["d2"]["per_dart_acc"])
         line = (f"EPOCH {epoch} loss {agg[0] / len(loader):.4f}/{agg[1] / len(loader):.4f} "
                 f"time {time.time() - t0:.0f}s " + " ".join(

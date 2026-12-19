@@ -31,6 +31,25 @@ Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `par
 
 `image`: float32 RGB in [0, 1], `1x3x512x512`. Outputs: `peaks` (`1x5x128x128`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x128x128`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: Apache-2.0; training data: DeepDarts dataset, CC BY 4.0.
 
+## Getting the model file
+
+The model is not in git. Each version is published as a GitHub Release asset (tag `model-v<version>`) with a model card and a SHA-256. [`model.json`](model.json) names the current version, its download URL and its hash.
+
+```powershell
+pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models
+# or, offline / self-hosted, from a file you already have:
+node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.1.0.onnx
+```
+
+The script writes `<out>/<file>` with the versioned name from `model.json`, skips the download when a file with the right hash is already there, and exits non-zero on a hash mismatch so a build fails instead of serving a wrong model.
+
+To serve it from a web app:
+
+- Serve the model as a static file, for example `/models/knurl-darts-0.1.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
+- Serve onnxruntime-web's `ort-wasm-simd-threaded*.wasm` and `*.mjs` files (from `node_modules/onnxruntime-web/dist/`) and point `ort.env.wasm.wasmPaths` at them. Serve `.wasm` as `application/wasm`.
+- The camera needs HTTPS.
+- Optional but worth it: send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on the camera page. With them the WASM fallback can use several threads, which is several times faster on phones without WebGPU. They also block cross-origin resources without CORP/CORS headers on that page.
+
 ## Development
 
 ```powershell

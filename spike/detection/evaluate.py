@@ -69,9 +69,9 @@ def evaluate_outputs(records):
 
 
 @torch.no_grad()
-def run_model(net, ds, batch=16, dart_thresh=0.3, stride=4, device="cpu"):
+def run_model(net, ds, batch=16, dart_thresh=0.3, stride=4, device="cpu", workers=2):
     exp = DartNetExport(net).eval()
-    loader = torch.utils.data.DataLoader(ds, batch_size=batch, num_workers=2)
+    loader = torch.utils.data.DataLoader(ds, batch_size=batch, num_workers=workers)
     records = []
     for img, tgt in loader:
         peaks, off = (t.float().cpu() for t in exp(img.to(device)))
