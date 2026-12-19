@@ -4,7 +4,7 @@ import { loadConfig } from "./config";
 describe("loadConfig", () => {
   it("uses defaults, and treats empty values as unset", () => {
     const c = loadConfig({ PORT: "", HOST: " ", DATABASE_PATH: "", TRUST_PROXY: "" });
-    expect(c).toMatchObject({ port: 8080, host: "0.0.0.0", trustProxy: true, roomTtlDays: 30, roomsPerMinute: 10 });
+    expect(c).toMatchObject({ port: 8080, host: "0.0.0.0", trustProxy: 1, roomTtlDays: 30, roomsPerMinute: 10 });
     expect(c.databasePath.endsWith("knurl.db")).toBe(true);
   });
 
@@ -15,6 +15,9 @@ describe("loadConfig", () => {
       roomTtlDays: 0,
     });
     expect(loadConfig({ DATABASE_PATH: ":memory:" }).databasePath).toBe(":memory:");
+    expect(loadConfig({ TRUST_PROXY: "2" }).trustProxy).toBe(2);
+    expect(loadConfig({ TRUST_PROXY: "true" }).trustProxy).toBe(true);
+    expect(loadConfig({ TRUST_PROXY: "0" }).trustProxy).toBe(false);
     expect(() => loadConfig({ PORT: "abc" })).toThrow("PORT");
     expect(() => loadConfig({ TRUST_PROXY: "maybe" })).toThrow("TRUST_PROXY");
   });

@@ -1,0 +1,4 @@
+{$KNURL_HOST} {
+	tls {$KNURL_TLS}
+	reverse_proxy knurl:8080
+}

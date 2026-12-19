@@ -8,7 +8,8 @@ export interface Config {
   /** Built web app to serve, if any. */
   publicDir: string | undefined;
   logLevel: string;
-  trustProxy: boolean;
+  /** true/false, or the number of proxy hops in front of the server. */
+  trustProxy: boolean | number;
   /** 0 keeps rooms forever. */
   roomTtlDays: number;
   roomsPerMinute: number;
@@ -27,13 +28,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       throw new Error(`${name} must be a whole number from ${min} to ${max}, got ${raw}`);
     return n;
   };
-  const bool = (name: string, fallback: boolean) => {
-    const raw = get(name)?.toLowerCase();
-    if (raw === undefined) return fallback;
-    if (["1", "true", "yes", "on"].includes(raw)) return true;
-    if (["0", "false", "no", "off"].includes(raw)) return false;
-    throw new Error(`${name} must be true or false, got ${raw}`);
-  };
   const db = get("DATABASE_PATH");
   const publicDir = get("PUBLIC_DIR");
   return {
@@ -42,8 +36,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databasePath: db === ":memory:" ? ":memory:" : resolve(db ?? "data/knurl.db"),
     publicDir: publicDir ? resolve(publicDir) : undefined,
     logLevel: get("LOG_LEVEL") ?? "info",
-    trustProxy: bool("TRUST_PROXY", true),
+    trustProxy: trustProxy(get("TRUST_PROXY")),
     roomTtlDays: int("ROOM_TTL_DAYS", 30, 0, 36500),
     roomsPerMinute: int("ROOMS_PER_MINUTE", 10, 1, 10000),
   };
+}
+
+/**
+ * TRUST_PROXY: a hop count (default 1: one reverse proxy such as Traefik or Caddy) uses the address
+ * that proxy appended to X-Forwarded-For, so clients cannot spoof theirs. "true" trusts the whole
+ * header; "false"/"0" ignores it (the server is reachable directly).
+ */
+function trustProxy(raw: string | undefined): boolean | number {
+  const v = raw?.toLowerCase();
+  if (v === undefined) return 1;
+  if (["true", "yes", "on"].includes(v)) return true;
+  if (["false", "no", "off", "0"].includes(v)) return false;
+  const n = Number(v);
+  if (Number.isInteger(n) && n > 0 && n <= 10) return n;
+  throw new Error(`TRUST_PROXY must be true, false or a number of proxy hops, got ${raw}`);
 }

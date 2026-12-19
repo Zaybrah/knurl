@@ -6,9 +6,21 @@ An open-source, self-hostable darts website with your phone as the companion.
 
 Knurl aims to make automatic dart scoring available to anyone with a steel-tip dartboard and a phone. The phone you already own watches the board and scores your throws, or acts as a remote and scoreboard, while the website runs the games, tracks your stats and lets you play others. Everything is open: the code, the detection model, the training data and the game protocol, so you can run it on your own hardware and the community can improve it together. Knurl is the grip pattern machined into a tungsten dart barrel, hence the name.
 
+## Quick start
+
+Run your own Knurl with Docker:
+
+```sh
+git clone https://github.com/Zaybrah/knurl.git
+cd knurl
+docker compose up -d
+```
+
+Open `http://<this machine>:8080` on a TV or laptop and press **Create room**. Scan the QR code with your phone and choose **Remote** to score by tapping the board. Camera scoring needs HTTPS and is still experimental; see [Self-hosting](docs/self-hosting.md) for HTTPS options, configuration, backups and updates.
+
 ## Status
 
-Work in progress towards the first playable version: the rules engine, the [event protocol](docs/protocol.md) and the server are in; the web app, camera scoring and Docker setup are being added.
+Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are documented in the [event protocol](docs/protocol.md). Camera scoring is in development.
 
 - Research: [`docs/research/`](docs/research/), starting with [Autodarts Lens and open-source alternatives](docs/research/autodarts-lens.md).
 - Decisions: [`docs/decisions/`](docs/decisions/), covering the name, licenses, first-version scope and steel-tip focus.
@@ -49,16 +61,16 @@ node apps/server/dist/main.js     # or, while developing: pnpm --filter @knurl/s
 
 The server is configured with environment variables (empty values count as unset):
 
-| Variable           | Default         | Meaning                                                                                                                                    |
-| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PORT`             | `8080`          | HTTP and WebSocket port                                                                                                                    |
-| `HOST`             | `0.0.0.0`       | Address to listen on                                                                                                                       |
-| `DATABASE_PATH`    | `data/knurl.db` | SQLite file (`:memory:` for a throwaway database)                                                                                          |
-| `PUBLIC_DIR`       | none            | Built web app to serve (`apps/web/dist`)                                                                                                   |
-| `LOG_LEVEL`        | `info`          | `debug`, `info`, `warn` or `error`                                                                                                         |
-| `TRUST_PROXY`      | `true`          | Trust `X-Forwarded-For` from a reverse proxy. Set `false` when the server is reachable directly, so clients cannot spoof their IP address. |
-| `ROOM_TTL_DAYS`    | `30`            | Delete rooms unused for this many days, with their games; `0` keeps them forever                                                           |
-| `ROOMS_PER_MINUTE` | `10`            | Rooms one IP address may create per minute                                                                                                 |
+| Variable           | Default         | Meaning                                                                                                                                                                                                                                          |
+| ------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`             | `8080`          | HTTP and WebSocket port                                                                                                                                                                                                                          |
+| `HOST`             | `0.0.0.0`       | Address to listen on                                                                                                                                                                                                                             |
+| `DATABASE_PATH`    | `data/knurl.db` | SQLite file (`:memory:` for a throwaway database)                                                                                                                                                                                                |
+| `PUBLIC_DIR`       | none            | Built web app to serve (`apps/web/dist`)                                                                                                                                                                                                         |
+| `LOG_LEVEL`        | `info`          | `debug`, `info`, `warn` or `error`                                                                                                                                                                                                               |
+| `TRUST_PROXY`      | `1`             | Reverse proxies in front of the server: a hop count (`1` for one proxy such as Traefik or Caddy), `true` to trust the whole `X-Forwarded-For` header, or `false` when the server is reachable directly, so clients cannot fake their IP address. |
+| `ROOM_TTL_DAYS`    | `30`            | Delete rooms unused for this many days, with their games; `0` keeps them forever                                                                                                                                                                 |
+| `ROOMS_PER_MINUTE` | `10`            | Rooms one IP address may create per minute                                                                                                                                                                                                       |
 
 ## License
 

@@ -1,0 +1,21 @@
+# Self-host Knurl: `docker compose up -d`, then open http://<this machine>:8080.
+# The camera role needs HTTPS: add the HTTPS override (see docs/self-hosting.md):
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+services:
+  knurl:
+    build: .
+    image: knurl:local
+    restart: unless-stopped
+    ports:
+      - "${KNURL_PORT:-8080}:8080"
+    environment:
+      # Reached directly, so ignore X-Forwarded-For (clients could fake their address).
+      # docker-compose.https.yml switches this to one proxy hop.
+      TRUST_PROXY: "false"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      ROOM_TTL_DAYS: "${ROOM_TTL_DAYS:-30}"
+    volumes:
+      - knurl-data:/data
+
+volumes:
+  knurl-data:

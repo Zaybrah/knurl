@@ -1,0 +1,30 @@
+# HTTPS for Knurl with Caddy in front. Use together with the base file:
+#   KNURL_HOST=192.168.1.20 docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+# Knurl is then only reachable through Caddy, which is the one trusted proxy hop.
+services:
+  knurl:
+    environment:
+      TRUST_PROXY: "1"
+    # Not published: port 8080 directly would let clients write their own X-Forwarded-For.
+    ports: !reset []
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - knurl
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # A name or IP address your phones use to reach this machine, e.g. knurl.lan or 192.168.1.20.
+      KNURL_HOST: "${KNURL_HOST:-localhost}"
+      # "internal" for a private certificate authority (install its root on your phones),
+      # or your e-mail address for a public Let's Encrypt certificate on a real domain.
+      KNURL_TLS: "${KNURL_TLS:-internal}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  caddy-data:
