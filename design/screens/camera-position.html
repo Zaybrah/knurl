@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · Camera · positioning</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="screens.css">
+<script src="ui/board.js"></script>
+</head>
+<body class="k-app phone camera">
+<div class="feed" role="img" aria-label="Camera view of the dartboard"><div class="cabinet" style="--dx: 40px; --s: .72"><svg id="cb"></svg></div></div>
+<script>knurlBoard(document.getElementById('cb'), {});</script>
+<div class="guide" aria-hidden="true"></div>
+<div class="cam-top"><span class="pill">Camera setup</span><span class="pill">Room KX7P</span></div>
+<div class="sheet">
+  <h1>Point the camera at the board</h1>
+  <div class="checks" role="list">
+    <div class="is-ok" role="listitem"><span class="ic" data-icon="check"></span>Whole board in view</div>
+    <div class="is-ok" role="listitem"><span class="ic" data-icon="check"></span>Enough light</div>
+    <div class="is-todo" role="listitem"><span class="ic" data-icon="move"></span><span><b>Move closer.</b> The board should fill the circle.</span></div>
+  </div>
+  <button class="k-btn k-btn--primary k-btn--lg k-btn--block" disabled>Use this position</button>
+</div>
+<script src="ui/icons.js"></script>
+</body>
+</html>

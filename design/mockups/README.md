@@ -1,10 +1,10 @@
 # Design direction mockups
 
-Three candidate looks for Knurl, each shown as the TV scoreboard during a 501 leg and the phone remote with tap-the-board scoring. These are static HTML/CSS mockups, not app code.
+Graphite was chosen, with real board colours on the phone remote; the full screens are in `../screens/`. These are the three candidate looks for Knurl, each shown as the TV scoreboard during a 501 leg and the phone remote with tap-the-board scoring. These are static HTML/CSS mockups, not app code.
 
 | Folder | Direction | Idea |
 |---|---|---|
-| `tungsten/` | A · Tungsten | A precision instrument: graphite, steel greys and one brass accent. The thrower's score dominates; the others sit in a side rail. |
+| `graphite/` | A · Graphite (chosen) | A precision instrument: graphite, steel greys and one brass accent. The thrower's score dominates; the others sit in a side rail. |
 | `sisal/` | B · Sisal | The pub chalkboard, rebuilt in the board's own colours: chalk on black, red and green. One column per player with the scored/left trail. |
 | `floodlit/` | C · Floodlit | Broadcast lanes: every player owns a colour, and the thrower's lane is lit in it. |
 | `distance/` | Squint test | All three scoreboards shrunk and softened, roughly how a 43-inch TV reads from 3 m. |

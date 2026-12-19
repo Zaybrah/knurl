@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · Stats</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="screens.css">
+<script src="ui/board.js"></script>
+</head>
+<body class="k-app phone">
+<nav class="topnav"><a href="#"><span class="ic" data-icon="chevron-left"></span>Room</a><span class="title">Stats</span><span style="width:60px"></span></nav>
+<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px"><h1 class="screen-title" style="margin:0">Gerrit</h1><div class="k-seg" role="radiogroup" style="width:180px"><button class="is-on" role="radio" aria-checked="true">30 days</button><button role="radio" aria-checked="false">All</button></div></div>
+<div class="stats-hero"><div><span class="k-stat__label">3-dart average</span><span class="k-stat__value">78.4</span></div><span class="k-stat__note" style="text-align:right">412 darts<br>11 games</span></div>
+<div class="stats-grid">
+  <div><span class="k-stat__label">Checkout rate</span><span class="k-stat__value">38%</span><span class="k-stat__note">41 of 108 tries</span></div>
+  <div><span class="k-stat__label">First 9 average</span><span class="k-stat__value">86.2</span><span class="k-stat__note">Opening three visits</span></div>
+  <div><span class="k-stat__label">Best checkout</span><span class="k-stat__value">121</span><span class="k-stat__note">T20 T11 D14</span></div>
+  <div><span class="k-stat__label">180s</span><span class="k-stat__value">3</span><span class="k-stat__note">Last on 12 Dec</span></div>
+</div>
+<div class="heat"><div><h2>Where your darts land</h2><p>Each dot is one dart from the last 30 days. Most land left of the 20.</p></div><svg id="hb" aria-label="Heatmap: darts cluster on the 20, 5 and 1, slightly left of the treble 20."></svg></div>
+<script>
+(function(){
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const gauss = () => { let u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const at = (deg, r) => { const a = deg * Math.PI / 180; return [r * Math.sin(a), -r * Math.cos(a)]; };
+  const pts = [];
+  for (let i = 0; i < 160; i++) { const [x, y] = at(-4, 102); pts.push([x + gauss() * 22 - 6, y + gauss() * 26]); }
+  for (let i = 0; i < 26; i++) { const [x, y] = at(-90, 165); pts.push([x + gauss() * 10, y + gauss() * 12]); }
+  for (let i = 0; i < 18; i++) { const [x, y] = at(144, 165); pts.push([x + gauss() * 12, y + gauss() * 10]); }
+  knurlBoard(document.getElementById('hb'), { heat: pts, numbers: false });
+  document.getElementById('hb').classList.add('k-board--quiet');
+})();
+</script>
+<script src="ui/icons.js"></script>
+</body>
+</html>

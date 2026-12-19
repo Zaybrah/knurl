@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knurl: your phone scores your darts</title>
+<meta name="description" content="Knurl turns the phone you already have into a scoring camera, a scoreboard or a remote for steel-tip darts. Free and open source.">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="landing.css">
+</head>
+<body class="k-app landing">
+<header class="wrap l-nav">
+  <a class="brand" href="/" rel="home"><i aria-hidden="true"></i>Knurl</a>
+  <a href="#how">How it works</a>
+  <a href="#open">Open source</a>
+  <a href="https://github.com/Zaybrah/knurl">GitHub</a>
+  <a class="k-btn k-btn--primary" href="#demo">Try the demo</a>
+</header>
+<main id="top">
+  <section class="hero">
+    <div class="wrap">
+      <div class="top">
+        <h1>Your phone scores your darts</h1>
+        <div class="side">
+          <p>Knurl turns the phone you already have into a <b>scoring camera</b>, a <b>scoreboard</b> or a <b>remote</b> for steel-tip darts. Free, open source, and yours to run.</p>
+          <div class="btns"><a class="k-btn k-btn--primary k-btn--lg" href="#demo" id="demo">Try the demo</a><a class="k-btn k-btn--ghost k-btn--lg" href="#home">Run it yourself</a></div>
+        </div>
+      </div>
+      <figure class="window"><img class="shot" src="shots/tv-x01-2p.png" alt="Knurl scoreboard on a TV: Gerrit needs 81 with T19 D12, Sanne is on 132."></figure>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>One room, a job for every phone</h2>
+      <p class="lead">Open Knurl on the TV and scan its code. Each phone that joins picks a job.</p>
+      <div class="roles">
+        <figure><img class="shot phone" src="shots/camera-watching.png" alt="Camera phone watching the board, last dart T20."><figcaption><b>Camera</b>Watches the board and scores each dart.</figcaption></figure>
+        <figure><img class="shot phone" src="shots/remote.png" alt="Remote with a dartboard to tap."><figcaption><b>Remote</b>Tap where the dart landed, or fix what the camera saw.</figcaption></figure>
+        <figure><img class="shot" src="shots/tv-room.png" alt="TV showing the room code KX7P and a QR code."><figcaption><b>Scoreboard</b>Any TV or laptop with a browser.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap tap">
+      <figure><img class="shot phone" src="shots/remote-correct.png" alt="Remote correcting dart 1: tap where it really landed."></figure>
+      <div>
+        <h2>No camera? Tap the board.</h2>
+        <p class="lead">Tap where each dart landed and Knurl does the maths. Got one wrong? <b>Tap the dart, then the right spot.</b></p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>X01 and Cricket, for 1 to 6 players</h2>
+      <p class="lead">Checkout routes and legs, readable from the other side of the room.</p>
+      <div class="games">
+        <figure><img class="shot" src="shots/tv-cricket.png" alt="Cricket scoreboard with marks for Gerrit and Sanne."><figcaption><b>Cricket</b>Marks next to each number; closed numbers fade out.</figcaption></figure>
+        <figure><img class="shot" src="shots/tv-x01-6p.png" alt="501 scoreboard with six players."><figcaption><b>501 with six players</b>The thrower stays big; everyone else fits in the rail.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap stats-sec">
+      <div>
+        <h2>See where your darts land</h2>
+        <p class="lead">Your 3-dart average, checkout rate and a heatmap of every dart, for each player.</p>
+      </div>
+      <figure><img class="shot phone" src="shots/stats.png" alt="Stats for Gerrit: 78.4 average, 38% checkout rate and a heatmap."></figure>
+    </div>
+  </section>
+
+  <section id="open">
+    <div class="wrap">
+      <h2>Open all the way down</h2>
+      <p class="lead">Nothing is held back: you can read, change and run every part.</p>
+      <dl class="facts">
+        <dt>App and server</dt><dd><b>AGPL-3.0</b></dd>
+        <dt>Detection model</dt><dd><b>Apache-2.0</b></dd>
+        <dt>Training data</dt><dd><b>CC BY 4.0</b></dd>
+        <dt>Game protocol</dt><dd><b>Documented</b>, so other tools can talk to a room</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section id="home">
+    <div class="wrap">
+      <h2>Run it at home</h2>
+      <p class="lead">One Docker Compose setup runs all of Knurl on your own computer. Your games stay on your network.</p>
+      <div style="display:flex;gap:12px;margin-top:32px;flex-wrap:wrap"><a class="k-btn k-btn--ghost k-btn--lg" href="https://github.com/Zaybrah/knurl"><span data-icon="github" style="display:inline-grid"></span>Self-hosting guide</a></div>
+    </div>
+  </section>
+
+  <section class="close">
+    <div class="wrap">
+      <h2>Try a game now</h2>
+      <p class="lead">Nothing to install. Open the demo on a TV or laptop, then scan the code with your phone.</p>
+      <a class="k-btn k-btn--primary k-btn--lg" href="#demo">Try the demo</a>
+    </div>
+  </section>
+</main>
+<footer class="l-foot"><div class="wrap"><span>Knurl is free software under the AGPL-3.0.</span><a href="https://github.com/Zaybrah/knurl">GitHub</a><a href="/privacy">Privacy</a></div></footer>
+<script src="ui/icons.js"></script>
+<script>document.documentElement.dataset.measured = document.documentElement.scrollHeight;</script>
+</body>
+</html>

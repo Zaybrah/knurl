@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · Camera · watching</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="screens.css">
+<script src="ui/board.js"></script>
+</head>
+<body class="k-app phone camera-watch">
+<div class="ctx"><span>Room KX7P · Camera</span><span class="live">Connected</span></div>
+<div class="watching" role="status">
+  <span class="state">Watching the board</span>
+  <p class="muted" style="font-size:var(--k-text-sm)">Last dart</p>
+  <span class="k-num last" aria-label="Last dart treble 20">T20</span>
+  <p class="muted" style="font-size:var(--k-text-md);margin-top:24px">Gerrit · dart 1 of 3</p>
+</div>
+<div class="bottom" style="margin-top:0">
+  <div class="k-banner"><span class="ic" data-icon="battery-charging"></span>Keep this phone plugged in. The screen stays dim to save power.</div>
+  <button class="k-btn k-btn--ghost k-btn--lg k-btn--block">Show camera view</button>
+</div>
+<script src="ui/icons.js"></script>
+</body>
+</html>

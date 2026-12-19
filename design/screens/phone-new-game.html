@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · New game</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="screens.css">
+<script src="ui/board.js"></script>
+</head>
+<body class="k-app phone">
+<div class="ctx"><span>Room KX7P</span><span class="live">Connected</span></div>
+<h1 class="screen-title" style="margin-top:16px">New game</h1>
+<div class="label" style="margin-top:20px">Game</div>
+<div class="k-seg" role="radiogroup"><button class="is-on" role="radio" aria-checked="true">501</button><button role="radio" aria-checked="false">301</button><button role="radio" aria-checked="false">Cricket</button></div>
+<div class="label" style="margin-top:20px">Finish</div>
+<div class="k-seg" role="radiogroup"><button class="is-on" role="radio" aria-checked="true">Double out</button><button role="radio" aria-checked="false">Straight out</button></div>
+<div class="label" style="margin-top:20px">Legs</div>
+<div style="display:flex;align-items:center;justify-content:space-between;background:var(--k-surface);border-radius:var(--k-radius-md);padding:4px 4px 4px 16px"><span style="font-weight:600">First to 3</span><span style="display:flex;gap:4px"><button class="k-btn" aria-label="Fewer legs" style="padding:0;width:48px"><span class="ic" data-icon="minus"></span></button><button class="k-btn" aria-label="More legs" style="padding:0;width:48px"><span class="ic" data-icon="plus"></span></button></span></div>
+<div class="label" style="margin-top:20px">Players, in throwing order</div>
+<div class="stack" style="gap:4px">
+  <div class="k-row" style="min-height:52px;grid-template-columns:24px 1fr auto;padding:8px 8px 8px 16px"><span class="muted">1</span><span class="k-row__title" style="font-size:16px">Gerrit</span><button class="k-btn" aria-label="Remove Gerrit" style="min-height:44px;width:44px;padding:0;background:none"><span class="ic muted" data-icon="x"></span></button></div>
+  <div class="k-row" style="min-height:52px;grid-template-columns:24px 1fr auto;padding:8px 8px 8px 16px"><span class="muted">2</span><span class="k-row__title" style="font-size:16px">Sanne</span><button class="k-btn" aria-label="Remove Sanne" style="min-height:44px;width:44px;padding:0;background:none"><span class="ic muted" data-icon="x"></span></button></div>
+  <div class="k-row" style="min-height:52px;grid-template-columns:24px 1fr auto;padding:8px 8px 8px 16px"><span class="muted">3</span><span class="k-row__title" style="font-size:16px">Joost</span><button class="k-btn" aria-label="Remove Joost" style="min-height:44px;width:44px;padding:0;background:none"><span class="ic muted" data-icon="x"></span></button></div>
+  <button class="k-btn k-btn--ghost" style="justify-content:flex-start"><span class="ic" data-icon="plus"></span>Add player</button>
+</div>
+<div class="bottom"><button class="k-btn k-btn--primary k-btn--lg k-btn--block">Start game</button></div>
+<script src="ui/icons.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · Stats · empty</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="screens.css">
+<script src="ui/board.js"></script>
+</head>
+<body class="k-app phone">
+<nav class="topnav"><a href="#"><span class="ic" data-icon="chevron-left"></span>Room</a><span class="title">Stats</span><span style="width:60px"></span></nav>
+<div style="margin:auto 0;display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px">
+  <svg id="eb" style="width:160px;opacity:.6" aria-hidden="true"></svg>
+  <h1 class="screen-title" style="margin-top:16px">No stats yet</h1>
+  <p class="screen-lead" style="margin:0;max-width:300px">Play a leg and your average, checkout rate and heatmap show up here.</p>
+</div>
+<div class="bottom" style="margin-top:0"><button class="k-btn k-btn--primary k-btn--lg k-btn--block">Start a game</button></div>
+<script>knurlBoard(document.getElementById('eb'), { numbers: false }); document.getElementById('eb').classList.add('k-board--quiet');</script>
+<script src="ui/icons.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · Remote · offline</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="screens.css">
+<script src="ui/board.js"></script>
+</head>
+<body class="k-app phone remote">
+<div class="ctx"><span>Room KX7P · Leg 3 · 501</span><span class="live is-off">Offline</span></div>
+<header class="remote-head">
+  <div>
+    <div class="who">Gerrit <span class="k-legs" aria-label="1 of 3 legs"><i class="is-won"></i><i></i><i></i></span></div>
+    <span class="k-score k-score--phone" aria-label="24 left">24</span>
+  </div>
+  <div class="out">Checkout<b>D12</b></div>
+</header>
+<div class="k-banner k-banner--bad" role="alert"><span class="k-banner__dot"></span>No connection. Your taps are kept and sent when it's back.</div>
+<div class="k-slots" role="group" aria-label="This visit">
+  <button class="k-slot"><b>T20</b>60</button>
+  <button class="k-slot" aria-label="Dart 2, treble 19, not sent yet"><b>T19</b>Not sent</button>
+  <button class="k-slot is-now"><b>&ndash;</b>Dart 3</button>
+</div>
+<div class="board-wrap"><svg id="b" aria-label="Dartboard. Tap where dart 3 landed."></svg></div>
+<script>knurlBoard(document.getElementById('b'), {"hit":["T19"],"marks":[{"seg":"T20","n":1},{"seg":"T19","n":2}]});</script>
+<nav class="actions" aria-label="Visit actions">
+  <button class="k-btn"><span class="ic" data-icon="undo-2"></span>Undo</button>
+  <button class="k-btn">Miss</button>
+  <button class="k-btn k-btn--primary">Next player</button>
+</nav>
+<script src="ui/icons.js"></script>
+</body>
+</html>

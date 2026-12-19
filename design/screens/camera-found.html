@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knurl · Camera · board found</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="screens.css">
+<script src="ui/board.js"></script>
+</head>
+<body class="k-app phone camera">
+<div class="feed" role="img" aria-label="Camera view of the dartboard"><div class="cabinet" style="--s: 1"><svg id="cb"></svg></div></div>
+<script>knurlBoard(document.getElementById('cb'), {}); document.getElementById('cb').insertAdjacentHTML('beforeend', '<circle r="171" fill="none" stroke="#4cb27a" stroke-width="6"/><circle r="106" fill="none" stroke="#4cb27a" stroke-width="3" stroke-opacity=".8"/>');</script>
+<div class="cam-top"><span class="pill"><span class="dot"></span>Board found</span><span class="pill">Room KX7P</span></div>
+<div class="sheet">
+  <h1><span class="ic" data-icon="check" style="color:var(--k-ok)"></span>Board found</h1>
+  <p>The camera can see all 20 numbers. Keep the phone where it is.</p>
+  <button class="k-btn k-btn--primary k-btn--lg k-btn--block">Start watching</button>
+  <button class="k-btn k-btn--ghost k-btn--lg k-btn--block">Adjust position</button>
+</div>
+<script src="ui/icons.js"></script>
+</body>
+</html>
