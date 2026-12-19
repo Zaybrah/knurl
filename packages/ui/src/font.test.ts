@@ -55,16 +55,19 @@ function woff2Names(font: Buffer): Map<number, string> {
 }
 
 describe("bundled Archivo font", () => {
-  // SIL OFL 1.1 condition 2: every copy, subsets included, carries the copyright notice and the licence. The font is
-  // shipped on its own by app builds, so both must stay in its metadata when it is re-subset.
+  // SIL OFL 1.1 condition 2: every copy, subsets included, carries the copyright notice and the licence. App builds
+  // ship the font on its own, so the full licence text lives in name ID 13 and must survive any re-subset
+  // (pyftsubset drops it unless run with --name-IDs='*').
   const names = woff2Names(readFileSync(new URL("./fonts/archivo.woff2", import.meta.url)));
 
   it("keeps the copyright notice", () => {
     expect(names.get(0)).toContain("The Archivo Project Authors");
   });
 
-  it("keeps the licence description and URL", () => {
-    expect(names.get(13)).toContain("SIL Open Font License, Version 1.1");
+  it("carries the full licence text and its URL", () => {
+    const squash = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+    const licence = readFileSync(new URL("./fonts/OFL-Archivo.txt", import.meta.url), "utf8");
+    expect(squash(names.get(13))).toBe(squash(licence));
     expect(names.get(14)).toMatch(/scripts\.sil\.org\/OFL|openfontlicense\.org/);
   });
 });

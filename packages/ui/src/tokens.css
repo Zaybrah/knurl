@@ -2,7 +2,7 @@
  * Knurl design tokens: the Graphite direction.
  * Every colour, size, radius, shadow and duration in the app comes from here.
  */
-/*! Archivo, Copyright 2020 The Archivo Project Authors. SIL Open Font License 1.1: fonts/OFL-Archivo.txt */
+/*! Archivo, Copyright 2020 The Archivo Project Authors. SIL Open Font License 1.1; the full licence is embedded in the font (name ID 13) and in fonts/OFL-Archivo.txt */
 @font-face {
   font-family: "Archivo";
   src: url("./fonts/archivo.woff2") format("woff2");
