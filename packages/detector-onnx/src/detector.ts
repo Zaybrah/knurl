@@ -3,7 +3,15 @@
  * output into calibration points, dart positions and segments.
  */
 import type * as OrtNs from "onnxruntime-web";
-import { applyHomography, CALIBRATION_MM, homography, type Point, scoreMm } from "./board";
+import {
+  applyHomography,
+  CALIBRATION_MM,
+  homography,
+  type Point,
+  type Segment,
+  segmentAt,
+  segmentValue,
+} from "./board";
 
 export interface Crop {
   /** Top-left corner and side length of the square region fed to the model, in frame pixels. */
@@ -21,7 +29,7 @@ export interface Dart extends Point {
   boardX: number;
   boardY: number;
   /** "S20", "D16", "T19", "SB", "DB" or "MISS". */
-  segment: string;
+  segment: Segment;
   score: number;
   confidence: number;
 }
@@ -299,7 +307,8 @@ export function decodeOutputs(
     for (const [conf, idx] of cand.slice(0, maxDarts)) {
       const p = toFrame(idx);
       const b = applyHomography(h, p);
-      darts.push({ ...p, boardX: b.x, boardY: b.y, ...scoreMm(b.x, b.y), confidence: conf });
+      const segment = segmentAt(b.x, b.y);
+      darts.push({ ...p, boardX: b.x, boardY: b.y, segment, score: segmentValue(segment), confidence: conf });
     }
   }
   return { calibration, boardFound: h !== null, darts };

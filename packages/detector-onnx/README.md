@@ -25,7 +25,7 @@ if (r.boardFound) for (const d of r.darts) console.log(d.segment, d.confidence, 
 
 `detect()` is stateless by default: it looks at the centred square of the frame and, when the board it finds is off-centre or at a different scale than the model expects, runs a second pass on a square fitted to the board. Pass `trackBoard: true` to `Detector.create` to start from the previous frame's board square instead (one pass per frame for a fixed camera). Pass `{ crop }` to `detect` to choose the square yourself.
 
-The board geometry (`scoreMm`, `homography`, `CALIBRATION_MM`, ring radii) is exported for overlays and tests.
+Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `parseSegment`, `segmentValue`, re-exported here). This package adds the calibration point positions (`CALIBRATION_MM`) and the image-to-board `homography`, which overlays can use to draw the rings.
 
 ## Model
 

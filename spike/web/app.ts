@@ -12,11 +12,8 @@ import {
   type DetectionResult,
   homography,
   type Point,
-  R_DOUBLE,
-  R_TREBLE,
-  RING_WIDTH,
-  R_OUTER_BULL,
-  segmentScore,
+  BOARD,
+  parseSegment,
 } from "@knurl/detector-onnx";
 
 ort.env.wasm.wasmPaths = new URL("./ort/", location.href).href;
@@ -111,8 +108,7 @@ function render() {
       inp.onchange = () => {
         const s = inp.value.trim().toUpperCase();
         try {
-          segmentScore(s);
-          e.corrected = s;
+          e.corrected = parseSegment(s);
         } catch {
           inp.value = "";
           alert("Use S1-S20, D1-D20, T1-T20, SB, DB or MISS");
@@ -199,7 +195,8 @@ function draw(r: DetectionResult | null, srcW: number, srcH: number) {
     if (h) {
       ctx.strokeStyle = "rgba(255,255,0,0.8)";
       ctx.lineWidth = 1.5;
-      for (const rad of [R_DOUBLE, R_DOUBLE - RING_WIDTH, R_TREBLE, R_TREBLE - RING_WIDTH, R_OUTER_BULL]) {
+      const { doubleOuter, trebleOuter, ringWidth, outerBull } = BOARD;
+      for (const rad of [doubleOuter, doubleOuter - ringWidth, trebleOuter, trebleOuter - ringWidth, outerBull]) {
         ctx.beginPath();
         for (let a = 0; a <= 360; a += 6) {
           const [x, y] = P(
@@ -384,7 +381,7 @@ async function bench(n: number) {
     const r = await detector.detect(bmp);
     times.push(performance.now() - t);
     infer.push(r.inferenceMs);
-    const pred = r.darts.map((d) => d.segment);
+    const pred: string[] = r.darts.map((d) => d.segment);
     const remaining = [...pred];
     for (const g of it.darts) {
       darts++;
@@ -440,7 +437,7 @@ async function main() {
     const s = prompt("Segment of the dart that was not detected (e.g. T20)")?.trim().toUpperCase();
     if (!s) return;
     try {
-      segmentScore(s);
+      parseSegment(s);
     } catch {
       alert("Use S1-S20, D1-D20, T1-T20, SB, DB or MISS");
       return;

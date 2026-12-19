@@ -1,40 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { applyHomography, CALIBRATION_MM, homography, scoreMm, segmentScore } from "./board";
+import { applyHomography, CALIBRATION_MM, homography, segmentAt } from "./board";
 import { cropsClose, decodeOutputs, nextCrop } from "./detector";
 
-const polar = (r: number, deg: number) => ({
+/** Point at r mm, `deg` degrees counter-clockwise from the +x axis (maths angle). */
+const polarCcw = (r: number, deg: number) => ({
   x: r * Math.cos((deg * Math.PI) / 180),
   y: -r * Math.sin((deg * Math.PI) / 180),
 });
-const seg = (r: number, deg: number) => {
-  const p = polar(r, deg);
-  return scoreMm(p.x, p.y).segment;
-};
 
-describe("scoreMm", () => {
-  it("scores bulls, rings and misses", () => {
-    expect(scoreMm(0, 0)).toEqual({ segment: "DB", score: 50 });
-    expect(scoreMm(10, 0)).toEqual({ segment: "SB", score: 25 });
-    expect(seg(103, 90)).toBe("T20");
-    expect(seg(165, 90)).toBe("D20");
-    expect(seg(130, 90)).toBe("S20");
-    expect(seg(50, 0)).toBe("S6");
-    expect(seg(103, 180)).toBe("T11");
-    expect(seg(165, 270)).toBe("D3");
-    expect(seg(175, 10)).toBe("MISS");
-  });
-
-  it("splits sectors on the wires", () => {
-    expect(seg(103, 81.5)).toBe("T20");
-    expect(seg(103, 80.5)).toBe("T1");
-    expect(seg(103, 99.5)).toBe("T5");
-  });
-
-  it("maps segments to points", () => {
-    expect(segmentScore("T20")).toBe(60);
-    expect(segmentScore("SB")).toBe(25);
-    expect(segmentScore("MISS")).toBe(0);
-    expect(() => segmentScore("T21")).toThrow();
+describe("calibration points", () => {
+  it("sit on the outer double wire between the expected numbers", () => {
+    // just inside the double ring, a few degrees either side of each calibration point
+    const inside = (p: { x: number; y: number }, turn: number) => {
+      const a = Math.atan2(p.y, p.x) + (turn * Math.PI) / 180;
+      return segmentAt(165 * Math.cos(a), 165 * Math.sin(a));
+    };
+    const [top, bottom, left, right] = CALIBRATION_MM as [
+      { x: number; y: number },
+      { x: number; y: number },
+      { x: number; y: number },
+      { x: number; y: number },
+    ];
+    expect([inside(top, -3), inside(top, 3)].sort()).toEqual(["D20", "D5"]);
+    expect([inside(bottom, -3), inside(bottom, 3)].sort()).toEqual(["D17", "D3"]);
+    expect([inside(left, -3), inside(left, 3)].sort()).toEqual(["D11", "D8"]);
+    expect([inside(right, -3), inside(right, 3)].sort()).toEqual(["D13", "D6"]);
+    for (const p of CALIBRATION_MM) expect(Math.hypot(p.x, p.y)).toBeCloseTo(170, 6);
   });
 });
 
@@ -48,8 +39,13 @@ describe("homography", () => {
     ];
     const toImg = homography(CALIBRATION_MM, img)!;
     const toBoard = homography(img, CALIBRATION_MM)!;
-    const back = applyHomography(toBoard, applyHomography(toImg, polar(103, 90)));
-    expect(scoreMm(back.x, back.y).segment).toBe("T20");
+    const back = applyHomography(toBoard, applyHomography(toImg, polarCcw(103, 90)));
+    expect(segmentAt(back.x, back.y)).toBe("T20");
+  });
+
+  it("returns null for degenerate points", () => {
+    const p = { x: 1, y: 1 };
+    expect(homography([p, p, p, p], CALIBRATION_MM)).toBeNull();
   });
 });
 
@@ -70,7 +66,7 @@ describe("decodeOutputs", () => {
     const r = decodeOutputs(peaks, offsets, g, 1, { x: 0, y: 0, size: 32 }, 0.3, 0.2, 3);
     expect(r.boardFound).toBe(true);
     expect(r.calibration[0]).toMatchObject({ x: 18, y: 6 });
-    expect(r.darts.map((d) => d.segment)).toEqual(["DB"]);
+    expect(r.darts.map((d) => [d.segment, d.score])).toEqual([["DB", 50]]);
   });
 
   it("reports no board and no darts when a calibration point is missing", () => {
@@ -85,15 +81,12 @@ describe("decodeOutputs", () => {
 
 describe("crops", () => {
   it("fits a crop around a board at the training scale", () => {
-    const toImg = homography(
-      CALIBRATION_MM,
-      [
-        { x: 500, y: 200 },
-        { x: 500, y: 600 },
-        { x: 300, y: 400 },
-        { x: 700, y: 400 },
-      ].map((p, i) => ({ x: p.x + [-31, 31, 0, 0][i]!, y: p.y + [0, 0, 31, -31][i]! })),
-    )!;
+    const toImg = homography(CALIBRATION_MM, [
+      { x: 469, y: 200 },
+      { x: 531, y: 600 },
+      { x: 300, y: 431 },
+      { x: 700, y: 369 },
+    ])!;
     const cal = CALIBRATION_MM.map((p) => applyHomography(toImg, p));
     const c = nextCrop(cal, 1280, 720);
     expect(c.x + c.size / 2).toBeCloseTo(500, 0);
