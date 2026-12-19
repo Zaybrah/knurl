@@ -1,0 +1,86 @@
+# Deploying on Dokploy
+
+The public demo at <https://knurl.gerritbergsma.nl> runs on a self-hosted [Dokploy](https://dokploy.com) server. Dokploy builds the image from this repository's `Dockerfile` and redeploys when `main` changes. There is no CI pipeline in between. This page describes that setup so you can check it, rebuild it, or copy it for your own server. It contains no secrets.
+
+## What runs where
+
+| Dokploy item | Setting                                                                    |
+| ------------ | -------------------------------------------------------------------------- |
+| Project      | `Knurl`, environment `production`                                          |
+| Application  | `knurl`, a single container (one replica)                                  |
+| Source       | GitHub provider, repository `Zaybrah/knurl`, branch `main`, build path `/` |
+| Build        | Build type Dockerfile, file `./Dockerfile`, context the repository root    |
+| Deploys      | Autodeploy on push to `main`                                               |
+| Domain       | `knurl.gerritbergsma.nl`, path `/`, container port `8080`, HTTPS on        |
+| Certificate  | Let's Encrypt (Dokploy's Traefik issues and renews it)                     |
+| Volume       | Named volume `knurl-demo-sqlite` mounted at `/data`                        |
+| Health check | Swarm health check on `GET /healthz`, see below                            |
+
+HTTPS is required, not optional: browsers only give a page camera access in a secure context, and the phone camera is how Knurl scores throws.
+
+## Environment
+
+Set these on the application's Environment tab. None of them are secret.
+
+```sh
+NODE_ENV=production
+PORT=8080
+HOST=0.0.0.0
+DATABASE_PATH=/data/knurl.db
+LOG_LEVEL=info
+```
+
+`PUBLIC_DIR`, the folder with the built web app, is set in the `Dockerfile`, so it isn't repeated here. `DATABASE_PATH` must point inside `/data`, otherwise the SQLite database is lost on every redeploy.
+
+## Health check
+
+Under Advanced, Swarm settings, the application has this health check:
+
+```json
+{
+  "Test": [
+    "CMD",
+    "node",
+    "-e",
+    "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  ],
+  "Interval": 30000000000,
+  "Timeout": 5000000000,
+  "StartPeriod": 20000000000,
+  "Retries": 3
+}
+```
+
+The durations are in nanoseconds: 30 s, 5 s and 20 s. It uses `node` instead of `curl` or `wget` because the image is guaranteed to have Node but not those tools.
+
+## What the image must provide
+
+The setup above relies on the `Dockerfile` to:
+
+- sit at the repository root and build from the root context;
+- use Node.js 24 or newer as its runtime, with `node` on the `PATH`;
+- listen on port 8080 by default and set `PUBLIC_DIR`;
+- create `/data` and make it writable by the user the server runs as. A new named volume copies that folder's ownership the first time it is mounted, so SQLite can write to it.
+
+## Setting it up from scratch
+
+1. In Dokploy, create a project and add an Application (not a Compose service).
+2. On General, choose the GitHub provider, the repository, branch `main` and build path `/`. Choose build type Dockerfile with `./Dockerfile`.
+3. On Environment, add the variables above.
+4. On Advanced, Volumes, add a volume mount: a named volume of your choice mounted at `/data`.
+5. On Advanced, Swarm settings, add the health check above.
+6. On Domains, add your host with path `/`, container port `8080`, HTTPS on and certificate Let's Encrypt. The host's DNS record must already point at the server.
+7. Click Deploy and watch the build log. When it finishes, `https://<your host>/healthz` should answer.
+8. On General, turn on Autodeploy so every push to `main` redeploys.
+
+## Data and backups
+
+All state lives in the SQLite file in the `knurl-demo-sqlite` volume. Redeploys keep it; deleting the volume wipes it. To take a consistent copy, stop the application in Dokploy, copy the volume's files, then start it again. On the server:
+
+```sh
+docker run --rm -v knurl-demo-sqlite:/data -v "$PWD":/backup alpine sh -c 'cp /data/knurl.db* /backup/'
+```
+
+## Sharing a server with other apps
+
+The demo shares its Dokploy server with other projects. Make changes only inside the `Knurl` project: don't edit other projects, server settings, Traefik configuration or registries. Keep the Dokploy API key out of this repository, pull requests and logs.
