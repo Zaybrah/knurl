@@ -1,0 +1,135 @@
+/*
+ * Knurl design tokens: the Graphite direction.
+ * Every colour, size, radius, shadow and duration in the app comes from here.
+ */
+@font-face {
+  font-family: "Archivo";
+  src: url("./fonts/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --k-bg: #111315;
+  --k-surface: #181b1e;
+  --k-raise: #262a2f;
+  --k-raise-hover: #30353b;
+  --k-line: rgb(236 238 240 / 0.14);
+  --k-line-strong: rgb(236 238 240 / 0.4);
+
+  /* Text */
+  --k-ink: #eceef0;
+  --k-ink-muted: #a3abb2;
+  --k-ink-dim: #7f878e;
+
+  /* The one accent: brass marks what is happening now (thrower, current dart, checkout, primary action) */
+  --k-brass: #e3a641;
+  --k-brass-hover: #ecb75f;
+  --k-on-brass: #1a1306;
+  --k-brass-tint: rgb(227 166 65 / 0.14);
+
+  /* Status */
+  --k-ok: #4cb27a;
+  --k-ok-tint: rgb(76 178 122 / 0.14);
+  --k-bad: #ef6a55;
+  --k-bad-tint: rgb(239 106 85 / 0.14);
+
+  /* Focus */
+  --k-focus: #eceef0;
+  --k-focus-width: 3px;
+
+  /* Dartboard (remote, camera guide, heatmap): real board colours, slightly muted */
+  --k-board-black: #1f1d1a;
+  --k-board-cream: #e6dcc3;
+  --k-board-red: #c23b2c;
+  --k-board-green: #2b8752;
+  --k-board-wire: #0d0e10;
+  --k-board-number: #a3abb2;
+
+  /* Type */
+  --k-font: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --k-num-stretch: 72%;
+  --k-weight-regular: 450;
+  --k-weight-medium: 600;
+  --k-weight-bold: 700;
+
+  /* Phone and web scale (CSS px) */
+  --k-text-xs: 13px;
+  --k-text-sm: 14px;
+  --k-text-md: 16px;
+  --k-text-lg: 18px;
+  --k-text-xl: 22px;
+  --k-text-2xl: 28px;
+  --k-text-3xl: 40px;
+  --k-text-4xl: 64px;
+  --k-score-phone: 92px;
+  --k-leading-tight: 1.15;
+  --k-leading-body: 1.5;
+
+  /* TV scale: sizes are drawn on a 1920x1080 canvas and scale with the screen */
+  --k-u: min(100vh / 1080, 100vw / 1920);
+  --k-tv-label: calc(30 * var(--k-u));
+  --k-tv-text: calc(34 * var(--k-u));
+  --k-tv-name: calc(48 * var(--k-u));
+  --k-tv-title: calc(76 * var(--k-u));
+  --k-tv-checkout: calc(112 * var(--k-u));
+  --k-tv-score-s: calc(120 * var(--k-u));
+  --k-tv-score-m: calc(190 * var(--k-u));
+  --k-tv-score-l: calc(520 * var(--k-u));
+  --k-tv-gutter: calc(72 * var(--k-u));
+
+  /* Space: one scale for every margin, gap and padding */
+  --k-space-1: 4px;
+  --k-space-2: 8px;
+  --k-space-3: 12px;
+  --k-space-4: 16px;
+  --k-space-5: 24px;
+  --k-space-6: 32px;
+  --k-space-7: 48px;
+  --k-space-8: 64px;
+  --k-space-9: 96px;
+  --k-space-10: 128px;
+
+  /* Radius */
+  --k-radius-sm: 6px;
+  --k-radius-md: 10px;
+  --k-radius-lg: 16px;
+  --k-radius-pill: 999px;
+
+  /* Elevation: only things that float over the screen (toast, sheet, menu) get a shadow */
+  --k-shadow-float: 0 12px 32px rgb(0 0 0 / 0.5), 0 0 0 1px var(--k-line);
+
+  /* Touch */
+  --k-tap: 48px;
+  --k-tap-lg: 56px;
+
+  /* Motion */
+  --k-dur-press: 100ms;
+  --k-dur-state: 180ms;
+  --k-dur-score: 320ms;
+  --k-dur-moment: 700ms;
+  --k-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --k-ease-in-out: cubic-bezier(0.6, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --k-dur-press: 0ms;
+    --k-dur-state: 0ms;
+    --k-dur-score: 0ms;
+    --k-dur-moment: 0ms;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --k-ink-muted: #c3c9ce;
+    --k-ink-dim: #a3abb2;
+    --k-line: rgb(236 238 240 / 0.32);
+    --k-line-strong: rgb(236 238 240 / 0.55);
+  }
+}
