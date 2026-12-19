@@ -1,0 +1,214 @@
+import { parseSegment, segmentCenter } from "@knurl/rules";
+import { expect, test, type Page } from "@playwright/test";
+
+const slow = process.env.RECORD ? 350 : 0;
+const shotsDir = process.env.SHOTS;
+
+/** Saves a screenshot when SHOTS names a directory (used for reports, not assertions). */
+async function shot(page: Page, name: string) {
+  if (shotsDir) await page.screenshot({ path: `${shotsDir}/${name}.png`, fullPage: true });
+}
+
+/** Taps the remote's board in the middle of a segment, like a player would. */
+async function tap(page: Page, segment: string) {
+  if (segment === "MISS") {
+    await page.getByRole("button", { name: "Miss", exact: true }).click();
+  } else {
+    const board = page.locator("svg[data-board]");
+    await board.scrollIntoViewIfNeeded();
+    const { x, y } = segmentCenter(parseSegment(segment));
+    const point = await board.evaluate(
+      (svg, [bx, by]) => {
+        const m = (svg as unknown as SVGGraphicsElement).getScreenCTM()!;
+        return { x: m.a * bx! + m.c * by! + m.e, y: m.b * bx! + m.d * by! + m.f };
+      },
+      [x, y],
+    );
+    await page.mouse.click(point.x, point.y);
+  }
+  if (slow) await page.waitForTimeout(slow);
+}
+
+test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) => {
+  const scoreboardContext = await browser.newContext({ viewport: { width: 640, height: 800 } });
+  const remoteContext = await browser.newContext({ viewport: { width: 412, height: 800 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+
+  // The TV creates a room and shows its QR code and room code.
+  await scoreboard.goto("/");
+  await scoreboard.getByRole("button", { name: "Create room" }).click();
+  await expect(scoreboard).toHaveURL(/\/r\/[A-Z0-9]{6}\/scoreboard$/);
+  const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
+  await expect(scoreboard.locator(".qr svg").first()).toBeVisible();
+
+  // The phone opens the join link (what the QR code encodes) and becomes the remote.
+  await remote.goto(`/r/${code}`);
+  await remote.getByRole("link", { name: /Remote/ }).click();
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
+  await expect(scoreboard.getByTestId("current-player")).toContainText("Ann");
+
+  const next = () => remote.getByRole("button", { name: "Next player" }).click();
+
+  // Turn 1, Ann: 180.
+  for (const s of ["T20", "T20", "T20"]) await tap(remote, s);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("321");
+  await next();
+  await expect(scoreboard.getByTestId("current-player")).toContainText("Bob");
+
+  // Turn 2, Bob: S20, a wrong S1 fixed with a two-tap correction to S5, then S5.
+  await tap(remote, "S20");
+  await tap(remote, "S1");
+  await expect(remote.getByTestId("slot-1-1")).toHaveText("S1");
+  await remote.getByTestId("slot-1-1").click();
+  await shot(remote, "remote-correcting");
+  await shot(scoreboard, "scoreboard-mid-game");
+  await tap(remote, "S5");
+  await expect(remote.getByTestId("slot-1-1")).toHaveText("S5");
+  await tap(remote, "S5");
+  await expect(scoreboard.getByTestId("score-1")).toHaveText("471");
+  await next();
+
+  // Turn 3, Ann: 180 again.
+  for (const s of ["T20", "T20", "T20"]) await tap(remote, s);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("141");
+  await expect(scoreboard.getByTestId("checkout")).toHaveCount(0);
+  await next();
+
+  // Turn 4, Bob: a T20 undone, then S1 and a miss; Next fills the third dart.
+  await tap(remote, "T20");
+  await expect(scoreboard.getByTestId("score-1")).toHaveText("411");
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(scoreboard.getByTestId("score-1")).toHaveText("471");
+  await tap(remote, "S1");
+  await tap(remote, "MISS");
+  await next();
+  await expect(scoreboard.getByTestId("score-1")).toHaveText("470");
+
+  // Turn 5, Ann: T20, T19, D12 for a nine-dart leg, with the checkout shown along the way.
+  await expect(scoreboard.getByTestId("checkout")).toHaveText("Checkout: T20 T19 D12");
+  await tap(remote, "T20");
+  await tap(remote, "T19");
+  await expect(scoreboard.getByTestId("checkout")).toHaveText("Checkout: D12");
+  await tap(remote, "D12");
+
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins!");
+  await expect(remote.getByTestId("winner")).toHaveText("Ann wins!");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("0");
+  await expect(scoreboard.getByTestId("avg-0")).toHaveText("167.00");
+  await expect(scoreboard.getByTestId("checkout-0")).toHaveText("100% (1/1)");
+  await expect(scoreboard.getByLabel("Game stats").locator("circle")).not.toHaveCount(0);
+  await shot(scoreboard, "scoreboard-finished");
+  await shot(remote, "remote-finished");
+  if (slow) await scoreboard.waitForTimeout(2000);
+
+  await scoreboardContext.close();
+  await remoteContext.close();
+});
+
+test("plays a Cricket game with marks on the scoreboard", async ({ browser }) => {
+  const scoreboardContext = await browser.newContext({ viewport: { width: 640, height: 800 } });
+  const remoteContext = await browser.newContext({ viewport: { width: 412, height: 800 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+  await scoreboard.goto("/");
+  await scoreboard.getByRole("button", { name: "Create room" }).click();
+  const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
+  await remote.goto(`/r/${code}/remote`);
+  await remote.getByLabel("Cricket").check();
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("0");
+
+  const next = () => remote.getByRole("button", { name: "Next player" }).click();
+  const turn = async (darts: string[]) => {
+    for (const s of darts) await tap(remote, s);
+    await next();
+  };
+  await tap(remote, "S20");
+  await expect(scoreboard.getByTestId("marks-0-20")).toHaveText("/");
+  await tap(remote, "D20");
+  await expect(scoreboard.getByTestId("marks-0-20")).toHaveText("Ⓧ");
+  await tap(remote, "T20"); // closed and Bob is open: 60 points
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("60");
+  await next();
+  await turn(["S19", "MISS", "MISS"]);
+  await expect(scoreboard.getByTestId("marks-1-19")).toHaveText("/");
+  await turn(["T19", "T18", "T17"]);
+  await turn(["MISS", "MISS", "MISS"]);
+  await turn(["T16", "T15", "DB"]);
+  await expect(scoreboard.getByTestId("marks-0-25")).toHaveText("X");
+  await turn(["MISS", "MISS", "MISS"]);
+  await tap(remote, "SB");
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins!");
+  await expect(scoreboard.getByTestId("marks-0-25")).toHaveText("Ⓧ");
+  await scoreboardContext.close();
+  await remoteContext.close();
+});
+
+test("a correction selection does not outlive its dart", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const remote = await ctx.newPage();
+  await remote.goto("/");
+  await remote.getByRole("button", { name: "Create room" }).click();
+  const code = (await remote.getByTestId("room-code").first().textContent())!;
+  await remote.goto(`/r/${code}/remote`);
+  await remote.getByRole("button", { name: "Remove player 2" }).click();
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await tap(remote, "S20");
+  await tap(remote, "S5");
+  await expect(remote.getByTestId("slot-0-1")).toHaveText("S5");
+  // Select dart 2 for correction, then undo it: the selection must go with it.
+  await remote.getByTestId("slot-0-1").click();
+  await expect(remote.getByTestId("remote-hint")).toContainText("Correcting dart 2");
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(remote.getByTestId("slot-0-1")).toHaveText("–");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Tap where the dart landed");
+  // The next tap is a new throw, not a failed correction.
+  await tap(remote, "T20");
+  await expect(remote.getByTestId("slot-0-1")).toHaveText("T20");
+  await expect(remote.getByTestId("remote-player")).toContainText("421");
+  await expect(remote.getByRole("alert")).toHaveCount(0);
+  await ctx.close();
+});
+
+test("an invalid room code and a full room show a final screen", async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await page.goto("/r/AB/remote");
+  await expect(page.getByTestId("room-unavailable")).toHaveAttribute("data-reason", "no-room");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create room" }).click();
+  const code = (await page.getByTestId("room-code").first().textContent())!;
+  // The scoreboard is one member; fill the other 15 places with raw protocol clients.
+  await page.evaluate(async (room) => {
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+    const keep = ((window as unknown as { keep: WebSocket[] }).keep = [] as WebSocket[]);
+    await Promise.all(
+      Array.from(
+        { length: 15 },
+        () =>
+          new Promise<void>((resolve) => {
+            const ws = new WebSocket(url);
+            keep.push(ws);
+            ws.onopen = () => ws.send(JSON.stringify({ type: "hello", protocol: 0, room, role: "scoreboard" }));
+            ws.onmessage = (e) => {
+              if ((JSON.parse(e.data as string) as { type: string }).type === "welcome") resolve();
+            };
+          }),
+      ),
+    );
+  }, code);
+  const phone = await ctx.newPage();
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("room-unavailable")).toHaveAttribute("data-reason", "room-full");
+  await expect(phone.getByRole("heading")).toHaveText(`Room ${code} is full`);
+  await ctx.close();
+});

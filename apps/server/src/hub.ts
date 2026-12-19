@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  CLOSE_CODES,
   PROTOCOL_VERSION,
   ROLE_COMMANDS,
   parseClientMessage,
@@ -53,7 +54,7 @@ class HubError extends Error {
 }
 
 /** WebSocket close codes the hub uses. */
-export const CLOSE = { noRoom: 4404, roomFull: 4429, helloTimeout: 4400 } as const;
+export const CLOSE = CLOSE_CODES;
 
 const ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
