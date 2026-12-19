@@ -15,6 +15,10 @@ export function RoomHome({ code }: { code: string }) {
           <strong>Scoreboard</strong>
           <span>Show scores on a TV or laptop</span>
         </Link>
+        <Link href={`/r/${code}/camera`} className="role">
+          <strong>Camera</strong>
+          <span>Report darts from by the board (tap scoring for now; automatic scoring is experimental)</span>
+        </Link>
       </nav>
     </main>
   );
