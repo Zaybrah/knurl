@@ -67,7 +67,7 @@ test("the OpenDartboard bridge scores a station's darts in a Knurl room", async 
   bridge.stderr.on("data", (d: Buffer) => out.push(d.toString()));
   const logged = (text: string) => expect.poll(() => out.join(""), { message: `bridge log: ${text}` }).toContain(text);
   try {
-    await expect(tv.getByTestId("device-camera")).toHaveText("OpenDartboard");
+    await expect(tv.getByTestId("device-camera")).toHaveText("Camera: OpenDartboard");
     await expect.poll(odb.connections).toBe(1);
 
     // A clear board before any dart (as on start) is not a takeout: Ann is still up, with no darts.

@@ -21,7 +21,7 @@ You need Node 22 or later on any machine that can reach both the OpenDartboard s
 
    `--opendartboard` defaults to `ws://opendartboard.local:13520/scores`. `--name` sets what the TV shows as the camera (default "OpenDartboard").
 
-4. Start a game on the TV or a phone and throw. The TV shows "OpenDartboard" as the connected camera.
+4. Start a game on the TV or a phone and throw. The TV shows "Camera: OpenDartboard" as the connected camera.
 
 Why a separate process: a Knurl page served over https can't open a plain `ws://` connection to the Pi, because browsers block that mixed content. So nothing in the Knurl web app can read OpenDartboard directly.
 

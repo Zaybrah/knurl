@@ -52,7 +52,7 @@ export function startBridge({ opendartboard, knurl, room, name = "OpenDartboard"
   // that bounced out). A takeout then would end a visit with no darts and pass the player by, so it only
   // goes on when Knurl's current visit has darts.
   const visitHasDarts = () => {
-    if (detector.pending > 0) return true;
+    if (detector.pendingDarts > 0) return true;
     const last = detector.game?.turns.at(-1);
     return last !== undefined && (Array.isArray(last) ? last.length > 0 : true);
   };
