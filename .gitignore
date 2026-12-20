@@ -33,6 +33,10 @@ __pycache__/
 *.pt
 *.onnx
 *.tflite
+*.pth
+*.pkl
+*.onnx.data
+*.mjpeg
 data/raw/
 
 # Local SQLite databases

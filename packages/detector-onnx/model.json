@@ -6,7 +6,7 @@
   "sha256": "unreleased",
   "bytes": 0,
   "license": "Apache-2.0",
-  "trainingData": "DeepDarts dataset, W. McNally et al., IEEE DataPort, DOI 10.21227/05e7-xs69, CC BY 4.0",
+  "trainingData": "William McNally (2021), \"DeepDarts Dataset\", IEEE DataPort, DOI 10.21227/05e7-xs69, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
   "input": { "name": "image", "shape": [1, 3, 640, 640], "type": "float32 RGB in [0, 1]" },
   "outputs": { "peaks": [1, 5, 160, 160], "offsets": [1, 2, 160, 160] }
 }

@@ -9,7 +9,8 @@ import math
 
 import numpy as np
 
-R_DOUBLE = 170.0  # bull to outer edge of the double ring (BDO)
+# Standard board dimensions (BDO), the same values the DeepDarts paper uses.
+R_DOUBLE = 170.0  # bull to outer edge of the double ring
 R_TREBLE = 107.4  # bull to outer edge of the treble ring
 RING_WIDTH = 10.0  # double and treble ring width, wire apex to apex
 R_OUTER_BULL = 15.9

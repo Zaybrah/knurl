@@ -2,14 +2,14 @@
 
 Phase 0 test of whether a phone camera can score steel-tip darts well enough. It holds:
 
-- `detection/`: the training, evaluation and ONNX export code for the Knurl dart detector, written from scratch for this project (no code from DeepDarts or other unlicensed repositories).
+- `detection/`: the training, evaluation and ONNX export code for the Knurl dart detector, written for this project (no code from DeepDarts or other unlicensed repositories).
 - `web/`: a test page that opens the phone camera, scores darts in the browser with ONNX Runtime Web and logs every throw with a right/wrong tap.
 
 The reusable browser module lives in [`packages/detector-onnx`](../packages/detector-onnx).
 
 ## The model
 
-A keypoint detector in the "objects as points" style: a MobileNetV3-Large backbone (torchvision, BSD-3-Clause, ImageNet weights) with a small feature pyramid and two heads at 1/4 resolution:
+A keypoint detector in the "objects as points" style: a MobileNetV3-Large backbone (torchvision, BSD-3-Clause code) with a small feature pyramid and two heads at 1/4 resolution:
 
 - a heatmap with five channels: the four calibration points (where the 5/20, 17/3, 8/11 and 13/6 wires meet the outer edge of the double ring) and dart tips;
 - a sub-pixel x/y offset.
@@ -18,7 +18,12 @@ The four calibration points give a homography from the image to the board plane,
 
 The exported ONNX model includes the sigmoid and a 3x3 peak suppression, so a client only scans the output for maxima. Input: `image`, float32 RGB in [0, 1], shape `1x3x640x640`. Outputs: `peaks` `1x5x160x160`, `offsets` `1x2x160x160`. (Any input size divisible by 32 works; the released model uses 640.)
 
-Licences: the model weights are Apache-2.0 (decision 0003); the training data is the DeepDarts dataset, CC BY 4.0 (McNally et al., IEEE DataPort, DOI 10.21227/05e7-xs69). Model files (`*.onnx`, `*.pt`) are not committed; they are published separately.
+### Weights and licences
+
+The model weights are released as Apache-2.0 (decision 0003). Model files (`*.onnx`, `*.pt`) are not committed; they are published separately as GitHub Release assets.
+
+- **Training data:** William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-xs69](https://dx.doi.org/10.21227/05e7-xs69), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The method follows McNally et al., "DeepDarts: Modeling Keypoints as Objects for Automatic Scorekeeping in Darts using a Single Camera" (CVPR Workshops 2021).
+- **No ImageNet initialisation in released weights.** torchvision's pretrained weights "may have their own licenses or terms and conditions derived from the dataset used for training", and ImageNet's terms allow only non-commercial research and education. Released models are therefore trained with `--from_scratch` (random initialisation). ImageNet-initialised runs are fine for experiments, not for release.
 
 ## Training and evaluation
 
@@ -42,10 +47,12 @@ uv pip install --python ../../../knurl-work/.venv/Scripts/python.exe torch torch
 uv pip install --python ../../../knurl-work/.venv/Scripts/python.exe pandas opencv-python-headless scipy onnx onnxruntime onnxscript
 python test_board.py                       # scoring geometry checks
 python check_labels.py                     # draws the board geometry over labelled images
-# 1) 512 px from ImageNet weights, 2) fine-tune at 640 px (the released model)
-python train.py --out ../../../knurl-work/runs/run1 --epochs 24 --epoch_size 6000
-python train.py --out ../../../knurl-work/runs/run2 --size 640 --init ../../../knurl-work/runs/run1/best.pt --lr 1e-3 --d2_repeat 6 --epochs 12 --epoch_size 6000
-python evaluate.py --ckpt ../../../knurl-work/runs/run2/best.pt --split test --sweep 0.2,0.3,0.4
+# 1) 512 px from random weights (--from_scratch; see "Weights and licences"), 2) fine-tune at 640 px
+# (without --from_scratch, training starts from torchvision's ImageNet weights: faster, but see below)
+python train.py --out ../../../knurl-work/runs/run3 --from_scratch --epochs 40 --epoch_size 6000
+python train.py --out ../../../knurl-work/runs/run2 --size 640 --init ../../../knurl-work/runs/run3/best.pt --lr 1e-3 --d2_repeat 6 --epochs 12 --epoch_size 6000
+python evaluate.py --ckpt ../../../knurl-work/runs/run2/best.pt --split val --thresh 0.2 --sweep 0.2,0.3,0.4  # pick the threshold on val
+python evaluate.py --ckpt ../../../knurl-work/runs/run2/best.pt --split test                                # then report test once
 python export_onnx.py --ckpt ../../../knurl-work/runs/run2/best.pt --out ../../../knurl-work/models/knurl-darts.onnx
 python failures.py --ckpt ../../../knurl-work/runs/run2/best.pt --out ../../../knurl-work/report/failures.png
 python make_samples.py                     # test images + labels for the browser benchmark
