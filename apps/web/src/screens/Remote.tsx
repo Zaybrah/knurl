@@ -5,14 +5,14 @@ import { useEffect, useState, type FormEvent } from "react";
 import { PhoneBar } from "../components/Bars";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { gameLabel, oneDecimal, scoreOf, slotsFor } from "../format";
+import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt } from "../format";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
 
 /** What the remote announces to screen readers after each change: the last dart, and the result. */
 function liveText(game: GameState): string {
   const players = game.log.config.players;
-  const turn = game.turns[game.turnIndex]!;
+  const turn = currentTurn(game);
   const last = turn.darts.at(-1);
   const score = scoreOf(game, game.currentPlayer);
   const dart = last ? `Dart ${turn.darts.length}, ${spokenSegment(last.segment)}${turn.bust ? ", bust" : ""}.` : "";
@@ -51,7 +51,7 @@ export function Remote({ code }: { code: string }) {
   // A selection only counts while its dart still exists in the same game; undo, takeout, a new
   // game or a change from another device can remove it.
   const selected =
-    selection && snapshot?.id === selection.game && snapshot.turns[selection.turn]?.[selection.index]
+    selection && game && snapshot?.id === selection.game && turnAt(game, selection.turn)?.darts[selection.index]
       ? selection
       : null;
   if (selection && !selected) setSelection(null);
@@ -67,7 +67,8 @@ export function Remote({ code }: { code: string }) {
   const [seenRefusal, setSeenRefusal] = useState(room.refused);
   if (room.refused !== seenRefusal) {
     setSeenRefusal(room.refused);
-    if (room.refused?.id.startsWith("next-")) setNextTo(null);
+    // "*": the connection's rate limit dropped messages unread, so the Next may be among them.
+    if (room.refused && (room.refused.id === "*" || room.refused.id.startsWith("next-"))) setNextTo(null);
   }
 
   useEffect(() => {
@@ -77,7 +78,7 @@ export function Remote({ code }: { code: string }) {
     return () => clearTimeout(t);
   }, [toast, toastHeld]);
 
-  if (room.status === "no-room" || room.status === "room-full")
+  if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
   const connected = room.status === "open";
   const live = game ? liveText(game) : "";
@@ -118,8 +119,8 @@ export function Remote({ code }: { code: string }) {
   }
 
   const players = game.log.config.players;
-  const current = game.turns[game.turnIndex]!;
-  const previous = game.turnIndex > 0 ? game.turns[game.turnIndex - 1] : undefined;
+  const current = currentTurn(game);
+  const previous = game.previousTurn ?? undefined;
   const lastDart = current.darts.at(-1);
 
   const enter = (dart: Dart) => {

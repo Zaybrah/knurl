@@ -3,18 +3,23 @@ import {
   CLOSE_CODES,
   PROTOCOL_VERSION,
   ROLE_COMMANDS,
+  RoleSchema,
+  helloProtocol,
+  isOtherProtocolHello,
   parseClientMessage,
   toSnapshot,
   type ErrorCode,
   type GameCommand,
   type Member,
   type ServerMessage,
+  type ServerMessageV0,
 } from "@knurl/protocol";
 import { GameError, correctDart, gameState, newGame, takeout, throwDart, undo, type GameLog } from "@knurl/rules";
 import type { Store } from "./store";
 
 export interface Connection {
-  send(message: ServerMessage): void;
+  /** Protocol 0 messages only go to pages from before protocol 1 (see legacyHello). */
+  send(message: ServerMessage | ServerMessageV0): void;
   close(code: number, reason: string): void;
 }
 
@@ -44,6 +49,8 @@ export interface HubOptions {
   messagesPerSecond?: number;
   /** Room-wide budget for game commands, summed over all members. */
   roomBurst?: number;
+  /** How often a page on protocol 0 is reminded to reload. */
+  legacyNoticeMs?: number;
   roomCommandsPerSecond?: number;
   now?: () => number;
   ids?: { client(): string; game(): string };
@@ -68,6 +75,8 @@ class HubError extends Error {
 /** WebSocket close codes the hub uses. */
 export const CLOSE = CLOSE_CODES;
 
+const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
+
 const ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 export function randomId(prefix: string): string {
@@ -87,6 +96,7 @@ export class Hub {
   private readonly burst: number;
   private readonly perSecond: number;
   private readonly roomBurst: number;
+  private readonly legacyNoticeMs: number;
   private readonly roomPerSecond: number;
   private readonly now: () => number;
   private readonly ids: { client(): string; game(): string };
@@ -100,6 +110,7 @@ export class Hub {
     this.burst = options.burst ?? 30;
     this.perSecond = options.messagesPerSecond ?? 10;
     this.roomBurst = options.roomBurst ?? 30;
+    this.legacyNoticeMs = options.legacyNoticeMs ?? 3000;
     this.roomPerSecond = options.roomCommandsPerSecond ?? ROOM_COMMANDS_PER_SECOND;
     this.now = options.now ?? Date.now;
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
@@ -129,6 +140,8 @@ export class Hub {
 
   open(conn: Connection): Session {
     let joined: { room: Room; member: Member } | null = null;
+    // A page on protocol 0, from before state messages changed: see legacyHello.
+    let legacy: ReturnType<typeof setInterval> | null = null;
     let tokens = this.burst;
     let refilledAt = this.now();
     let warnedAt = -Infinity;
@@ -151,12 +164,24 @@ export class Hub {
 
     return {
       get joined() {
-        return joined !== null;
+        return joined !== null || legacy !== null;
       },
       message: (raw) => {
         if (!allow()) return;
+        if (legacy) return error("bad-message", RELOAD_NOTICE);
+        if (!joined && helloProtocol(raw) === 0) {
+          legacy = this.legacyHello(raw, conn, () => error("bad-message", RELOAD_NOTICE));
+          return;
+        }
         const parsed = parseClientMessage(raw);
-        if (!parsed.ok) return error("bad-message", parsed.error, parsed.id);
+        if (!parsed.ok) {
+          // A page loaded before an update speaks the old protocol: tell it to reload instead of failing quietly.
+          if (!joined && isOtherProtocolHello(raw)) {
+            error("bad-message", RELOAD_NOTICE, parsed.id);
+            return conn.close(CLOSE.outdated, "protocol changed");
+          }
+          return error("bad-message", parsed.error, parsed.id);
+        }
         const msg = parsed.value;
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);
@@ -201,6 +226,8 @@ export class Hub {
         this.broadcast(room, this.stateMessage(room, { command: msg, by: member }));
       },
       close: () => {
+        if (legacy) clearInterval(legacy);
+        legacy = null;
         if (!joined) return;
         const { room, member } = joined;
         joined = null;
@@ -209,6 +236,27 @@ export class Hub {
         else this.broadcastMembers(room);
       },
     };
+  }
+
+  /**
+   * Pages opened before protocol 1 keep running their old code until reloaded, and only understand v0
+   * messages. Closing their socket makes them show "Reconnecting" over stale scores, so instead they get
+   * a v0 welcome and an empty game (their lobby, without the old scores), then the reload notice now and
+   * every few seconds, which keeps their error banner up. They are not room members and get no broadcasts.
+   */
+  private legacyHello(raw: string, conn: Connection, notice: () => void): ReturnType<typeof setInterval> {
+    const hello = JSON.parse(raw) as { room?: unknown; role?: unknown };
+    const role = RoleSchema.safeParse(hello.role);
+    conn.send({
+      type: "welcome",
+      protocol: 0,
+      room: typeof hello.room === "string" ? hello.room.toUpperCase() : "",
+      clientId: this.ids.client(),
+      role: role.success ? role.data : "scoreboard",
+    });
+    conn.send({ type: "state", seq: this.now(), game: null });
+    notice();
+    return setInterval(notice, this.legacyNoticeMs);
   }
 
   /** Every member's commands draw on one budget per room, so a full room cannot flood the server. */

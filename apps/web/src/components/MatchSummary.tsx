@@ -1,15 +1,16 @@
-import { playerStats, type GameState } from "@knurl/rules";
+import { playerStats, type GameState, type HeatPoint, type PlayerStats } from "@knurl/rules";
 import { Board } from "@knurl/ui";
+import { useEffect, useState } from "react";
 import { Link } from "wouter";
-import { oneDecimal } from "../format";
+import { currentTurn, oneDecimal } from "../format";
 import { statsPath } from "../routes";
 
 /** End-of-game results: one row per player, with the basis of every rate shown. */
-export function MatchSummary({ game, code }: { game: GameState; code: string }) {
+export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: string; code: string }) {
   const stats = playerStats(game);
   const x01 = game.kind === "x01";
-  const heat = stats.flatMap((s) => s.heat);
   const match = game.legsToWin > 1;
+  const heat = useMatchHeat(gameId, game) ?? stats.flatMap((s) => s.heat);
   const won = game.legsWon[game.winner!]!;
   const best = Math.max(0, ...game.legsWon.filter((_, i) => i !== game.winner));
   return (
@@ -87,4 +88,29 @@ export function MatchSummary({ game, code }: { game: GameState; code: string }) 
       )}
     </div>
   );
+}
+
+/**
+ * The state only holds the last leg's darts, so for a match the heatmap of every leg comes from the
+ * server. Null until it arrives (or for a single leg, or if it fails): then the last leg's darts are used.
+ */
+function useMatchHeat(gameId: string, game: GameState): HeatPoint[] | null {
+  const [heat, setHeat] = useState<{ key: string; points: HeatPoint[] } | null>(null);
+  // An undo after the match ended can lead to a different finish, so the key includes the final turn.
+  const key = `${gameId}:${game.turnIndex}:${currentTurn(game).darts.length}`;
+  const wanted = game.legsToWin > 1;
+  useEffect(() => {
+    if (!wanted) return;
+    let cancelled = false;
+    fetch(`/api/games/${encodeURIComponent(gameId)}`)
+      .then((res) => (res.ok ? (res.json() as Promise<{ stats: PlayerStats[] }>) : null))
+      .then(
+        (r) => r && !cancelled && setHeat({ key, points: r.stats.flatMap((s) => s.heat) }),
+        () => {},
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [gameId, key, wanted]);
+  return wanted && heat?.key === key ? heat.points : null;
 }

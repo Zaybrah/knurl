@@ -10,10 +10,10 @@ import {
 } from "@knurl/rules";
 import { z } from "zod";
 
-export const PROTOCOL_VERSION = 0;
+export const PROTOCOL_VERSION = 1;
 
-/** WebSocket close codes the server uses. */
-export const CLOSE_CODES = { helloTimeout: 4400, noRoom: 4404, roomFull: 4429 } as const;
+/** WebSocket close codes the server uses. `outdated`: the client speaks another protocol version (reload). */
+export const CLOSE_CODES = { helloTimeout: 4400, noRoom: 4404, outdated: 4426, roomFull: 4429 } as const;
 
 export const SegmentSchema = z
   .string()
@@ -125,10 +125,55 @@ const StoredDartSchema = z.object({
   auto: z.boolean().optional(),
 });
 
+const TurnSummarySchema = z.object({
+  turn: z.number().int(),
+  player: z.number().int(),
+  leg: z.number().int(),
+  darts: z.array(
+    StoredDartSchema.extend({
+      points: z.number(),
+      marks: z.number(),
+      remainingBefore: z.number().optional(),
+    }),
+  ),
+  scored: z.number(),
+  bust: z.boolean(),
+  win: z.boolean(),
+  legWinner: z.number().int().nullable(),
+  closed: z.boolean(),
+});
+
+const PlayerTotalsSchema = z.object({
+  darts: z.number(),
+  scored: z.number(),
+  first9Darts: z.number(),
+  first9Scored: z.number(),
+  bestTurn: z.number(),
+  bestTurnMarks: z.number(),
+  tons: z.number(),
+  maxes: z.number(),
+  checkoutAttempts: z.number(),
+  checkouts: z.number(),
+  marks: z.number(),
+});
+
+/**
+ * A game as sent to clients: only the current leg's turns, with what is needed from earlier legs, so its
+ * size does not grow with the length of a match. windowState(fromSnapshot(s)) gives the full game state.
+ */
 export const GameSnapshotSchema = z.object({
   id: z.string(),
   config: GameConfigSchema,
+  /** Global index of turns[0], the first turn of the current leg. */
+  firstTurn: z.number().int().min(0),
+  /** Darts per turn of the current leg; the last turn is the current one. */
   turns: z.array(z.array(StoredDartSchema)),
+  /** The legs before the current one, in order: who won each, and in how many turns. */
+  legs: z.array(z.object({ winner: z.number().int(), turns: z.number().int() })),
+  /** The turn before firstTurn (the end of the previous leg), for "last visit" and corrections. */
+  previous: TurnSummarySchema.nullable(),
+  /** Each player's totals over the legs before the current one, for match stats. */
+  earlier: z.array(PlayerTotalsSchema),
   summary: z.object({
     turnIndex: z.number().int(),
     currentPlayer: z.number().int(),

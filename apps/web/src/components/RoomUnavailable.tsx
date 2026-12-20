@@ -1,5 +1,6 @@
 import { Button } from "@knurl/ui";
 import { useLocation } from "wouter";
+import { reloadToLatest } from "../reload";
 import type { ConnectionStatus } from "../useRoom";
 
 /** Final screens for a room that cannot be joined. */
@@ -8,9 +9,22 @@ export function RoomUnavailable({
   status,
 }: {
   code: string;
-  status: Extract<ConnectionStatus, "no-room" | "room-full">;
+  status: Extract<ConnectionStatus, "no-room" | "room-full" | "outdated">;
 }) {
   const [, navigate] = useLocation();
+  if (status === "outdated") {
+    return (
+      <main className="phone" data-testid="room-unavailable" data-reason={status}>
+        <h1 className="phone-title">Knurl was updated</h1>
+        <p className="muted">
+          This page is from before the update. Reload it to rejoin room {code}; the game carries on.
+        </p>
+        <Button variant="primary" size="lg" block onClick={() => void reloadToLatest()}>
+          Reload
+        </Button>
+      </main>
+    );
+  }
   return (
     <main className="phone" data-testid="room-unavailable" data-reason={status}>
       {status === "no-room" ? (

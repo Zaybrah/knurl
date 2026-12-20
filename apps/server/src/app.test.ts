@@ -90,7 +90,7 @@ async function client(app: App) {
 
 async function joinRoom(app: App, room: string, role: "scoreboard" | "remote" | "camera", name?: string) {
   const c = await client(app);
-  c.send({ type: "hello", protocol: 0, room, role, ...(name && { name }) });
+  c.send({ type: "hello", protocol: 1, room, role, ...(name && { name }) });
   const welcome = await c.next("welcome");
   await c.next("state");
   return { ...c, welcome };
@@ -205,9 +205,28 @@ describe("server", () => {
     expect(await a.next("error")).toMatchObject({ code: "not-joined" });
     expect(await a.closed()).toBe(CLOSE.helloTimeout);
     const b = await client(app);
-    b.send({ type: "hello", protocol: 0, room: "NOPE99", role: "remote" });
+    b.send({ type: "hello", protocol: 1, room: "NOPE99", role: "remote" });
     expect(await b.next("error")).toMatchObject({ code: "no-room" });
     expect(await b.closed()).toBe(CLOSE.noRoom);
+  });
+
+  it("asks pages from before an update to reload: protocol 0 stays connected, others get 4426", async () => {
+    const app = await start(undefined, { hub: { legacyNoticeMs: 50 } });
+    const room = await createRoom(app);
+    const old = await client(app);
+    // What a page built for protocol 0 sends: it gets its lobby and a repeating reload notice, over an open socket.
+    old.send({ type: "hello", protocol: 0, room, role: "scoreboard" } as never);
+    expect(await old.next("welcome")).toMatchObject({ protocol: 0, room });
+    expect(await old.next("state")).toMatchObject({ game: null });
+    expect(await old.next("error")).toMatchObject({ message: "Knurl was updated. Reload this page." });
+    expect(await old.next("error")).toMatchObject({ message: "Knurl was updated. Reload this page." });
+    const future = await client(app);
+    future.send({ type: "hello", protocol: 2, room, role: "scoreboard" } as never);
+    expect(await future.next("error")).toMatchObject({
+      code: "bad-message",
+      message: "Knurl was updated. Reload this page.",
+    });
+    expect(await future.closed()).toBe(CLOSE.outdated);
   });
 
   it("tells others when a member leaves", async () => {
@@ -216,10 +235,10 @@ describe("server", () => {
     const board = await joinRoom(app, room, "scoreboard");
     const remote = await joinRoom(app, room, "remote");
     await board.next("members");
-    remote.send({ type: "hello", protocol: 0, room, role: "remote" });
+    remote.send({ type: "hello", protocol: 1, room, role: "remote" });
     expect(await remote.next("error")).toMatchObject({ code: "bad-message" });
     const ws = await client(app);
-    ws.send({ type: "hello", protocol: 0, room, role: "camera" });
+    ws.send({ type: "hello", protocol: 1, room, role: "camera" });
     await board.until("members", (m) => m.members.length === 3);
     await cleanup.pop()!();
     const after = await board.until("members", (m) => m.members.length === 2);
@@ -247,7 +266,7 @@ describe("server", () => {
     }>();
     expect(info.game.summary.scores).toEqual([241]);
     const c = await client(app2);
-    c.send({ type: "hello", protocol: 0, room, role: "scoreboard" });
+    c.send({ type: "hello", protocol: 1, room, role: "scoreboard" });
     expect((await c.next("state")).game?.summary.scores).toEqual([241]);
   });
 
@@ -325,7 +344,7 @@ describe("server", () => {
       new Promise<WebSocket>((resolve) => {
         const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { autoPong });
         ws.on("open", () => {
-          ws.send(JSON.stringify({ type: "hello", protocol: 0, room, role: "scoreboard" }));
+          ws.send(JSON.stringify({ type: "hello", protocol: 1, room, role: "scoreboard" }));
           resolve(ws);
         });
       });

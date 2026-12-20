@@ -75,9 +75,58 @@ export interface TurnSummary {
   closed: boolean;
 }
 
+/** One player's totals over a set of turns: enough to build PlayerStats without the turns themselves. */
+export interface PlayerTotals {
+  darts: number;
+  /** Sum of turn scores. */
+  scored: number;
+  /** The player's first three turns of each leg. */
+  first9Darts: number;
+  first9Scored: number;
+  bestTurn: number;
+  bestTurnMarks: number;
+  /** Turns scoring 100 or more, and exactly 180. */
+  tons: number;
+  maxes: number;
+  /** X01 darts thrown at a one-dart finish, and turns that won a leg. */
+  checkoutAttempts: number;
+  checkouts: number;
+  marks: number;
+}
+
+/**
+ * The current leg of a game, with just enough about the turns before it to derive the same state as
+ * the whole log: what a state message carries, so its size does not grow with the length of a match.
+ */
+export interface LegWindow {
+  config: GameConfig;
+  /** Global index of the first turn here, the first turn of the current leg. */
+  firstTurn: number;
+  /** The current leg (0-based), and the legs each player won before it. */
+  leg: number;
+  legsWon: number[];
+  /** Darts per turn from firstTurn on; the last turn is the current one. */
+  turns: Dart[][];
+  /** The turn before firstTurn (the end of the previous leg), if any. */
+  previous: TurnSummary | null;
+  /** Each player's totals over the turns before firstTurn. */
+  earlier: PlayerTotals[];
+}
+
 interface GameStateBase {
+  /** For a state derived from a LegWindow, holds only the window's turns. */
   log: GameLog;
+  /** The turns from firstTurn on, with their global index in `turn`. The last is the current turn. */
   turns: TurnSummary[];
+  /** Global index of turns[0]: 0 for a whole log, the current leg's first turn for a window. */
+  firstTurn: number;
+  /** Global index of the current leg's first turn. */
+  legStartTurn: number;
+  /** The turn before the current one, wherever it is. */
+  previousTurn: TurnSummary | null;
+  /** For a window: each player's totals before firstTurn, which playerStats adds in. */
+  earlier: PlayerTotals[] | null;
+  /** Global index of the current turn. */
   turnIndex: number;
   currentPlayer: number;
   /** 1-based round number within the current leg. */

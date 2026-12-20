@@ -35,3 +35,12 @@ export function scoreOf(game: GameState, player: number): number {
 }
 
 export const oneDecimal = (v: number) => v.toFixed(1);
+
+/** The current turn: always the last one a state holds. */
+export const currentTurn = (game: GameState): TurnSummary => game.turns[game.turns.length - 1]!;
+
+/** The turn with this global index, if the state holds it: the current leg, or the turn just before it. */
+export function turnAt(game: GameState, turn: number): TurnSummary | undefined {
+  if (game.previousTurn?.turn === turn) return game.previousTurn;
+  return turn >= game.firstTurn ? game.turns[turn - game.firstTurn] : undefined;
+}

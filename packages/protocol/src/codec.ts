@@ -1,7 +1,8 @@
-import { gameState, type GameLog } from "@knurl/rules";
+import { gameState, legWindow, type GameLog, type LegWindow } from "@knurl/rules";
 import type { z } from "zod";
 import {
   ClientMessageSchema,
+  PROTOCOL_VERSION,
   ServerMessageSchema,
   type ClientMessage,
   type GameSnapshot,
@@ -29,14 +30,42 @@ function parse<S extends z.ZodType>(schema: S, raw: string): Parsed<z.output<S>>
 export const parseClientMessage = (raw: string): Parsed<ClientMessage> => parse(ClientMessageSchema, raw);
 export const parseServerMessage = (raw: string): Parsed<ServerMessage> => parse(ServerMessageSchema, raw);
 
-/** The wire form of a game: its log plus a few derived fields for simple consumers. */
+/** The protocol version a raw hello asks for, or null when the message is not a hello. */
+export function helloProtocol(raw: string): unknown {
+  try {
+    const m = JSON.parse(raw) as unknown;
+    if (typeof m !== "object" || m === null || (m as { type?: unknown }).type !== "hello") return null;
+    return (m as { protocol?: unknown }).protocol;
+  } catch {
+    return null;
+  }
+}
+
+/** A hello from a client built for another protocol version: an old page that needs a reload. */
+export function isOtherProtocolHello(raw: string): boolean {
+  const v = helloProtocol(raw);
+  return v !== null && v !== PROTOCOL_VERSION;
+}
+
+/** The wire form of a game: its current leg, what is needed from earlier legs, and a summary for simple consumers. */
 export function toSnapshot(id: string, log: GameLog): GameSnapshot {
   const s = gameState(log);
+  const w = legWindow(log);
+  const legs: GameSnapshot["legs"] = [];
+  for (const t of s.turns.slice(0, w.firstTurn)) {
+    const leg = (legs[t.leg] ??= { winner: -1, turns: 0 });
+    leg.turns++;
+    if (t.legWinner !== null) leg.winner = t.legWinner;
+  }
   return {
     id,
     // Games saved before matches existed have no legs field; they were single legs.
     config: { ...s.log.config, legs: s.legsToWin },
-    turns: s.log.turns,
+    firstTurn: w.firstTurn,
+    turns: w.turns,
+    legs,
+    previous: w.previous,
+    earlier: w.earlier,
     summary: {
       turnIndex: s.turnIndex,
       currentPlayer: s.currentPlayer,
@@ -53,7 +82,17 @@ export function toSnapshot(id: string, log: GameLog): GameSnapshot {
   };
 }
 
-/** Turns a snapshot back into a log for the rules engine. */
-export function fromSnapshot(snapshot: GameSnapshot): GameLog {
-  return { config: snapshot.config, turns: snapshot.turns };
+/** Turns a snapshot back into the current leg for the rules engine (see windowState). */
+export function fromSnapshot(snapshot: GameSnapshot): LegWindow {
+  const legsWon = snapshot.config.players.map(() => 0);
+  for (const l of snapshot.legs) legsWon[l.winner] = (legsWon[l.winner] ?? 0) + 1;
+  return {
+    config: snapshot.config,
+    firstTurn: snapshot.firstTurn,
+    leg: snapshot.legs.length,
+    legsWon,
+    turns: snapshot.turns,
+    previous: snapshot.previous,
+    earlier: snapshot.earlier,
+  };
 }

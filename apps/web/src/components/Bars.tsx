@@ -9,6 +9,7 @@ const CONNECTION = {
   reconnecting: { text: "Reconnecting", tone: "bad" },
   "no-room": { text: "Room not found", tone: "bad" },
   "room-full": { text: "Room full", tone: "bad" },
+  outdated: { text: "Reload needed", tone: "bad" },
 } as const;
 
 /** The context line at the top of phone screens: room, game and connection. */

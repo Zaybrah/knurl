@@ -13,6 +13,7 @@ import {
   type GameConfig,
   type GameLog,
   type GameState,
+  type LegWindow,
   type TurnSummary,
 } from "./types";
 
@@ -45,38 +46,52 @@ export function newGame(config: GameConfig): GameLog {
 // Logs and states are treated as immutable everywhere, so a state can be cached per log object.
 // The normalised log a state carries maps to the same state, so chained calls replay only once.
 const cache = new WeakMap<GameLog, GameState>();
+const windowCache = new WeakMap<LegWindow, GameState>();
 
 /** Derives the full game state from a log. Pure and cached per log object; never mutate logs or states. */
 export function gameState(log: GameLog): GameState {
   const hit = cache.get(log);
   if (hit) return hit;
-  const state = computeState(log);
+  const state = compute(log.config, log.turns, null);
   cache.set(log, state);
   cache.set(state.log, state);
   return state;
 }
 
-function computeState(log: GameLog): GameState {
-  const { config } = log;
+/**
+ * Derives the state of a game from its current leg (see LegWindow): the same current leg, scores, legs
+ * and match stats as gameState on the whole log, with \`turns\` holding only the current leg.
+ */
+export function windowState(window: LegWindow): GameState {
+  const hit = windowCache.get(window);
+  if (hit) return hit;
+  const state = compute(window.config, window.turns, window);
+  windowCache.set(window, state);
+  return state;
+}
+
+function compute(config: GameConfig, turns: Dart[][], window: LegWindow | null): GameState {
   const n = config.players.length;
   const legsToWin = config.legs ?? 1;
+  const start = window ? { turn: window.firstTurn, leg: window.leg, legsWon: window.legsWon } : undefined;
   if (config.kind === "x01") {
-    const r = replay(log.turns, n, legsToWin, () => x01Scorer(config));
+    const r = replay(turns, n, legsToWin, () => x01Scorer(config), start);
     const x = r.bundle;
-    const base = common(log, r);
+    const base = common(config, r, window);
     const last = r.turns[r.turns.length - 1]!;
     const checkout =
       base.finished || base.turnClosed ? null : x.checkoutFor(base.currentPlayer, DARTS_PER_TURN - last.raw.length);
     return { kind: "x01", ...base, remaining: x.remaining, opened: x.opened, checkout };
   }
-  const r = replay(log.turns, n, legsToWin, () => cricketScorer(config));
-  return { kind: "cricket", ...common(log, r), marks: r.bundle.marks, points: r.bundle.points };
+  const r = replay(turns, n, legsToWin, () => cricketScorer(config), start);
+  return { kind: "cricket", ...common(config, r, window), marks: r.bundle.marks, points: r.bundle.points };
 }
 
-function common<B>(log: GameLog, r: Replay<B>) {
-  const n = log.config.players.length;
+function common<B>(config: GameConfig, r: Replay<B>, window: LegWindow | null) {
+  const n = config.players.length;
+  const firstTurn = window?.firstTurn ?? 0;
   const turns: TurnSummary[] = r.turns.map((t, i) => ({
-    turn: i,
+    turn: firstTurn + i,
     player: t.player,
     leg: t.leg,
     darts: t.darts,
@@ -86,16 +101,20 @@ function common<B>(log: GameLog, r: Replay<B>) {
     legWinner: t.legWinner,
     closed: t.closed,
   }));
-  const turnIndex = turns.length - 1;
-  const current = turns[turnIndex]!;
-  const normalised: GameLog = { config: log.config, turns: r.turns.map((t) => t.raw) };
+  const current = turns[turns.length - 1]!;
+  const turnIndex = current.turn;
+  const normalised: GameLog = { config, turns: r.turns.map((t) => t.raw) };
   return {
     log: normalised,
     turns,
+    firstTurn,
+    legStartTurn: r.legStartTurn,
+    previousTurn: turns.length > 1 ? turns[turns.length - 2]! : (window?.previous ?? null),
+    earlier: window?.earlier ?? null,
     turnIndex,
     currentPlayer: current.player,
     round: Math.floor((turnIndex - r.legStartTurn) / n) + 1,
-    legsToWin: log.config.legs ?? 1,
+    legsToWin: config.legs ?? 1,
     leg: r.leg,
     legsWon: r.legsWon,
     legWinner: current.legWinner,
@@ -104,7 +123,6 @@ function common<B>(log: GameLog, r: Replay<B>) {
     winner: r.winner,
   };
 }
-
 function cleanDart(d: Dart): Dart {
   const out: Dart = { segment: d.segment };
   if (d.x !== undefined && d.y !== undefined) {

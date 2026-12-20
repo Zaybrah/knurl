@@ -1,6 +1,6 @@
 import type { GameState } from "@knurl/rules";
 import { Button, Legs } from "@knurl/ui";
-import { oneDecimal } from "../format";
+import { currentTurn, oneDecimal } from "../format";
 
 /** Between legs: who won, how, the standings, and who throws first next. */
 export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }) {
@@ -10,7 +10,7 @@ export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }
   const winnerTurns = legTurns.filter((t) => t.player === winner);
   const darts = winnerTurns.reduce((a, t) => a + t.darts.length, 0);
   const scored = winnerTurns.reduce((a, t) => a + t.scored, 0);
-  const last = game.turns[game.turnIndex]!;
+  const last = currentTurn(game);
   const nextStarter = (game.leg + 1) % players.length;
   return (
     <div className="tv-won" style={{ gridTemplateColumns: "1fr" }}>
