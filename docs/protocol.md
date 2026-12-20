@@ -8,7 +8,7 @@ Knurl's screens (camera, scoreboard, remote) and any third-party detector or dis
 
 - **Transport:** WebSocket at `/ws` on the Knurl server, one JSON object per text frame.
 - **Segments** use standard notation: `S1`–`S20` (single), `D1`–`D20` (double), `T1`–`T20` (treble), `SB` (single bull, 25), `DB` (double bull, 50) and `MISS`.
-- **Board coordinates** are millimetres on the board face, with the bull at the origin, x to the right and y **downwards** (image orientation). The outer edge of the double ring is at 170 mm. Coordinates are optional, but `x` and `y` must be given together. When present they feed heatmaps and accuracy stats.
+- **Board coordinates** are millimetres on the board face, with the bull at the origin, x to the right and y **downwards** (image orientation). The outer edge of the double ring is at 170 mm. Coordinates are optional, but `x` and `y` must be given together. When present they feed heatmaps and accuracy stats. Send them at full precision: the server stores and broadcasts them rounded to 0.1 mm (the echoed command in `cause` too). The `segment` is what scores, so decide it from the exact point before sending.
 - **Rooms** are identified by a 4–12 character code (letters and digits, case-insensitive). Create one with `POST /api/rooms`.
 - **Request ids:** any client message may carry an `id` (string). If the message causes an error, the error echoes the id.
 

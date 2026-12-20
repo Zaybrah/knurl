@@ -14,7 +14,17 @@ import {
   type ServerMessage,
   type ServerMessageV0,
 } from "@knurl/protocol";
-import { GameError, correctDart, gameState, newGame, takeout, throwDart, undo, type GameLog } from "@knurl/rules";
+import {
+  GameError,
+  correctDart,
+  gameState,
+  newGame,
+  roundPosition,
+  takeout,
+  throwDart,
+  undo,
+  type GameLog,
+} from "@knurl/rules";
 import type { Store } from "./store";
 
 export interface Connection {
@@ -340,7 +350,7 @@ export class Hub {
       type: "state",
       seq: room.seq,
       game: room.game ? toSnapshot(room.game.id, room.game.log) : null,
-      ...(cause && { cause }),
+      ...(cause && { cause: { ...cause, command: asStored(cause.command) } }),
     };
   }
 
@@ -351,4 +361,12 @@ export class Hub {
   private broadcast(room: Room, message: ServerMessage): void {
     for (const { conn } of room.members.values()) conn.send(message);
   }
+}
+
+/** A command as the log stores it: board positions to 0.1 mm, so the echo matches the dart in the state. */
+function asStored(c: GameCommand): GameCommand {
+  if ((c.type === "throw" || c.type === "correct") && c.dart.x !== undefined && c.dart.y !== undefined) {
+    return { ...c, dart: { ...c.dart, x: roundPosition(c.dart.x), y: roundPosition(c.dart.y) } };
+  }
+  return c;
 }

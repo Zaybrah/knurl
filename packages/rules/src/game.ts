@@ -123,11 +123,18 @@ function common<B>(config: GameConfig, r: Replay<B>, window: LegWindow | null) {
     winner: r.winner,
   };
 }
+/**
+ * Board positions are stored to 0.1 mm: finer than any camera or tap can place a dart, and it keeps logs
+ * and state messages short. The segment is decided by the scorer from the exact point before it is sent,
+ * so rounding never changes a score.
+ */
+export const roundPosition = (mm: number) => Math.round(mm * 10) / 10;
+
 function cleanDart(d: Dart): Dart {
   const out: Dart = { segment: d.segment };
   if (d.x !== undefined && d.y !== undefined) {
-    out.x = d.x;
-    out.y = d.y;
+    out.x = roundPosition(d.x);
+    out.y = roundPosition(d.y);
   }
   return out;
 }
