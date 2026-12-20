@@ -398,6 +398,60 @@ test("names with a percent sign or a slash open their stats pages", async ({ bro
   await ctx.close();
 });
 
+test("a stats id that is not a player shows Player not found, and an old name link moves to the id", async ({
+  browser,
+}) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const code = await apiRoom(page);
+  // Decodes past the last code point: used to throw and blank the page.
+  await page.goto(`/r/${code}/stats/97-_vw`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Player not found");
+  await expect(page.getByRole("link", { name: `Back to room ${code}` })).toBeVisible();
+  // Old links carried the name itself; once Ann has thrown, /stats/Ann moves to her id.
+  await page.goto(`/r/${code}/remote`);
+  await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await page.getByLabel("Player 1 name").fill("Ann");
+  await page.getByRole("button", { name: "Start game" }).click();
+  await tap(page, "T20");
+  await expect(slot(page, 0)).toHaveAccessibleName(/^T20,/);
+  await page.goto(`/r/${code}/stats/Ann`);
+  await expect(page).toHaveURL(`/r/${code}/stats/${playerId("Ann")}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ann");
+  await expect(page.getByText("3-dart average")).toBeVisible();
+  // A name without stats in this room is not a player here.
+  await page.goto(`/r/${code}/stats/Nobody`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Player not found");
+  await ctx.close();
+});
+
+test("when the server refuses Next player, the board closes again and the error shows", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const remote = await ctx.newPage();
+  const code = await apiRoom(remote);
+  // The server answers this takeout as a busy room would.
+  await remote.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = JSON.parse(String(m)) as { type: string; id?: string };
+      if (msg.type !== "takeout") return server.send(m);
+      const error = { type: "error", code: "rate-limited", message: "This room is busy; slow down", id: msg.id };
+      setTimeout(() => ws.send(JSON.stringify(error)), 300);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
+  await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
+  await remote.getByRole("button", { name: "Next player" }).click();
+  await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "false");
+  await expect(remote.getByText("This room is busy; slow down")).toBeVisible();
+  await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Visit done. Darts out, then Next player");
+  await ctx.close();
+});
 test("a tap right after Next player counts on a slow network", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
   const remote = await ctx.newPage();

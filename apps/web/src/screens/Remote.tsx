@@ -25,6 +25,9 @@ function liveText(game: GameState): string {
   return `${dart} ${rest}${checkout}`;
 }
 
+/** Request ids for Next player, so a refusal from the server can be matched to it. */
+let nextSeq = 0;
+
 interface SlotRef {
   turn: number;
   index: number;
@@ -59,6 +62,13 @@ export function Remote({ code }: { code: string }) {
   const [nextTo, setNextTo] = useState<{ game: string; turn: number } | null>(null);
   const nextPending = nextTo !== null && snapshot?.id === nextTo.game && snapshot.summary.turnIndex < nextTo.turn;
   if (nextTo && !nextPending) setNextTo(null);
+  // If the server refuses a Next (busy room, match too long), that visit never comes: close the board
+  // again. The bar shows the server's message.
+  const [seenRefusal, setSeenRefusal] = useState(room.refused);
+  if (room.refused !== seenRefusal) {
+    setSeenRefusal(room.refused);
+    if (room.refused?.id.startsWith("next-")) setNextTo(null);
+  }
 
   useEffect(() => {
     // Paused while the toast is hovered or focused, so there is time to reach Put back.
@@ -143,7 +153,7 @@ export function Remote({ code }: { code: string }) {
     setToast(null);
     // Always, even if this phone has not yet seen the visit close: the tap after Next must not be lost.
     setNextTo({ game: snapshot!.id, turn: (nextPending ? nextTo.turn : game.turnIndex) + 1 });
-    send({ type: "takeout" });
+    send({ type: "takeout", id: `next-${++nextSeq}` });
   };
   const submitTyped = (e: FormEvent) => {
     e.preventDefault();

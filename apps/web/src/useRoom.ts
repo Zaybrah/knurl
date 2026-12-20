@@ -24,6 +24,8 @@ export interface RoomConnection {
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
   error: string | null;
+  /** The request id of the last command the server refused, with a fresh object per refusal. */
+  refused: { id: string } | null;
   send: (command: GameCommandInput) => void;
 }
 
@@ -40,6 +42,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   // `at` makes a repeated message a new state, so its timer restarts.
   const [error, setError] = useState<{ message: string; at: number } | null>(null);
+  const [refused, setRefused] = useState<{ id: string } | null>(null);
   const ws = useRef<WebSocket | null>(null);
 
   useEffect(() => {
@@ -67,6 +70,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
           setSnapshot(m.game);
         } else {
           setError({ message: m.message, at: Date.now() });
+          if (m.id !== undefined) setRefused({ id: m.id });
         }
       };
       socket.onclose = (e) => {
@@ -99,5 +103,5 @@ export function useRoom(code: string, role: Role): RoomConnection {
   }, []);
 
   const game = useMemo(() => (snapshot ? gameState(fromSnapshot(snapshot)) : null), [snapshot]);
-  return { status, clientId, members, snapshot, game, error: error?.message ?? null, send };
+  return { status, clientId, members, snapshot, game, error: error?.message ?? null, refused, send };
 }

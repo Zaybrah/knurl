@@ -306,6 +306,12 @@ describe("server", () => {
     }>();
     expect(byId.x01.points).toBe(60);
     expect((await app.inject({ url: `/api/rooms/${a}/stats/abc%25` })).statusCode).toBe(404);
+    // Ids that decode past U+10FFFF or to a surrogate are not players, not server errors.
+    for (const id of ["97-_vw", "9JCAgA", "7aCA"]) {
+      const res = await app.inject({ url: `/api/rooms/${a}/stats/${id}` });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toEqual({ error: "Player not found" });
+    }
     expect((await app.inject({ url: "/api/players/ann/stats" })).statusCode).toBe(404);
     expect((await app.inject({ url: "/api/rooms/NOPE99/players/ann/stats" })).statusCode).toBe(404);
   });

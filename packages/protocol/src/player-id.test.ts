@@ -18,5 +18,8 @@ describe("player ids", () => {
     expect(playerName("A")).toBeNull();
     expect(playerName("_w")).toBeNull(); // not valid UTF-8
     expect(playerName("QR")).toBeNull(); // not canonical: trailing bits set
+    expect(playerName("97-_vw")).toBeNull(); // F7 BF BF BF: past U+10FFFF
+    expect(playerName("9JCAgA")).toBeNull(); // U+110000
+    expect(playerName("7aCA")).toBeNull(); // a lone surrogate, U+D800
   });
 });

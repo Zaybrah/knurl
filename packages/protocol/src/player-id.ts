@@ -29,6 +29,8 @@ function fromUtf8(bytes: number[]): string | null {
       if (next >> 6 !== 2) return null;
       c = (c << 6) | (next & 63);
     }
+    // Four bytes can encode values past the last code point, and surrogates are not characters.
+    if (c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) return null;
     s += String.fromCodePoint(c);
     i += len;
   }
