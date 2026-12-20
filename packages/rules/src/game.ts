@@ -1,3 +1,5 @@
+import { bobs27Scorer } from "./bobs27";
+import { clockScorer } from "./clock";
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
 import { visitProblem } from "./visit";
@@ -32,6 +34,9 @@ export function validateConfig(config: GameConfig): void {
   const legs = config.legs ?? 1;
   if (!Number.isInteger(legs) || legs < 1 || legs > MAX_LEGS) {
     throw new GameError("invalid-config", `A match is first to 1 to ${MAX_LEGS} legs`);
+  }
+  if (config.kind === "bobs27" && legs !== 1) {
+    throw new GameError("invalid-config", "Bob's 27 is a single leg");
   }
   if (
     config.kind === "x01" &&
@@ -94,6 +99,15 @@ function compute(config: GameConfig, turns: Turn[], window: LegWindow | null): G
     const checkout =
       base.finished || base.turnClosed ? null : x.checkoutFor(base.currentPlayer, DARTS_PER_TURN - dartsIn(last.raw));
     return { kind: "x01", ...base, remaining: x.remaining, opened: x.opened, checkout };
+  }
+  if (config.kind === "clock") {
+    const r = replay(turns, n, legsToWin, () => clockScorer(config), start);
+    return { kind: "clock", ...common(config, r, window), next: r.bundle.next };
+  }
+  if (config.kind === "bobs27") {
+    const r = replay(turns, n, legsToWin, () => bobs27Scorer(config), start);
+    const b = r.bundle;
+    return { kind: "bobs27", ...common(config, r, window), scores: b.scores, rounds: b.rounds, out: b.out };
   }
   const r = replay(turns, n, legsToWin, () => cricketScorer(config), start);
   return { kind: "cricket", ...common(config, r, window), marks: r.bundle.marks, points: r.bundle.points };

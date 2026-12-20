@@ -88,7 +88,13 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
           </h2>
           <div className="stat-grid">
             {match && <Stat label="Legs" value={String(s.legsWon)} note={`first to ${game.config.legs}`} />}
-            {x01 ? <X01Stats s={s} /> : <CricketStats s={s} />}
+            {x01 ? (
+              <X01Stats s={s} />
+            ) : game.kind === "cricket" ? (
+              <CricketStats s={s} />
+            ) : (
+              <PracticeStats s={s} bobs27={game.kind === "bobs27"} />
+            )}
           </div>
           {s.heat.length > 0 ? (
             <figure className="game-player__board">
@@ -131,6 +137,34 @@ function CricketStats({ s }: { s: PlayerStats }) {
       <Stat label="Marks per round" value={s.marksPerRound.toFixed(2)} note={`over ${s.darts} darts`} />
       <Stat label="Points" value={String(s.points)} note="in the last leg" />
       <Stat label="Best round" value={String(s.highestTurn)} note="marks in one visit" />
+    </>
+  );
+}
+
+function PracticeStats({ s, bobs27 }: { s: PlayerStats; bobs27: boolean }) {
+  return (
+    <>
+      <Stat
+        label="Hit rate"
+        value={s.darts ? `${Math.round((s.marks / s.darts) * 100)}%` : "–"}
+        note={`${s.marks} of ${s.darts} darts on target`}
+      />
+      {bobs27 ? (
+        <>
+          <Stat label="Score" value={String(s.points)} note="started on 27" />
+          <Stat
+            label="Best round"
+            value={s.highestTurn > 0 ? `+${s.highestTurn}` : String(s.highestTurn)}
+            note="in one visit"
+          />
+        </>
+      ) : (
+        <Stat
+          label="Darts per target"
+          value={s.marks ? (s.darts / s.marks).toFixed(1) : "–"}
+          note={`${s.marks} targets hit`}
+        />
+      )}
     </>
   );
 }

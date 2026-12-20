@@ -86,10 +86,12 @@ export function recentPlayers(games: readonly Pick<GameItem, "players">[], limit
   return out;
 }
 
-/** "Ann won", "Ann won 3–1", "Abandoned", "In progress". */
+/** "Ann won", "Ann won 3–1", "Finished" (one player), "Abandoned", "In progress". */
 export function resultText(g: Pick<GameItem, "status" | "winner" | "players" | "legsWon" | "config">): string {
   if (g.status === "active") return "In progress";
   if (g.status === "abandoned" || g.winner === null) return "Abandoned";
+  // Alone, nobody "won": the game page has the score.
+  if (g.players.length === 1) return "Finished";
   const name = g.players[g.winner] ?? "?";
   if ((g.config.legs ?? 1) <= 1) return `${name} won`;
   const best = Math.max(0, ...g.legsWon.filter((_, i) => i !== g.winner));

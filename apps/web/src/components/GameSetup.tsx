@@ -6,7 +6,8 @@ import { useState, type FormEvent } from "react";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { Seg } from "./Seg";
 
-type Game = number | "cricket";
+type Game = number | "cricket" | "practice";
+type Drill = "clock" | "bobs27";
 
 /** The new-game form: game, finish, players in throwing order. */
 /** `disabled` while the room connection is not open, so a tap on Start is never lost. */
@@ -25,7 +26,16 @@ export function GameSetup({
   /** The room, to offer its recent players as one-tap choices. */
   code?: string;
 }) {
-  const [game, setGame] = useState<Game>(previous?.kind === "cricket" ? "cricket" : (previous?.startScore ?? 501));
+  const [game, setGame] = useState<Game>(
+    previous?.kind === "cricket"
+      ? "cricket"
+      : previous?.kind === "clock" || previous?.kind === "bobs27"
+        ? "practice"
+        : (previous?.startScore ?? 501),
+  );
+  const [drill, setDrill] = useState<Drill>(previous?.kind === "bobs27" ? "bobs27" : "clock");
+  const [clockMode, setClockMode] = useState(previous?.kind === "clock" ? previous.mode : "any");
+  const singleLeg = game === "practice" && drill === "bobs27";
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
@@ -52,7 +62,11 @@ export function GameSetup({
       config:
         game === "cricket"
           ? { kind: "cricket", players: names, mode, legs }
-          : { kind: "x01", players: names, startScore: game, outMode, inMode, legs },
+          : game === "practice"
+            ? drill === "bobs27"
+              ? { kind: "bobs27", players: names, legs: 1 }
+              : { kind: "clock", players: names, mode: clockMode, legs }
+            : { kind: "x01", players: names, startScore: game, outMode, inMode, legs },
     });
   };
 
@@ -72,9 +86,39 @@ export function GameSetup({
               ? [{ value: previous.startScore as Game, label: String(previous.startScore) }]
               : []),
             { value: "cricket", label: "Cricket" },
+            { value: "practice", label: "Practice" },
           ]}
         />
-        {game === "cricket" ? (
+        {game === "practice" ? (
+          <>
+            <Seg<Drill>
+              label="Drill"
+              value={drill}
+              onChange={setDrill}
+              options={[
+                { value: "clock", label: "Around the clock" },
+                { value: "bobs27", label: "Bob's 27" },
+              ]}
+            />
+            {drill === "clock" ? (
+              <Seg
+                label="Hits"
+                value={clockMode}
+                onChange={setClockMode}
+                options={[
+                  { value: "any", label: "Any" },
+                  { value: "doubles", label: "Doubles" },
+                  { value: "trebles", label: "Trebles" },
+                ]}
+              />
+            ) : (
+              <p className="muted">
+                21 rounds at D1 to D20, then the bull, starting on 27. A hit adds the double; a round without one takes
+                it off. Out at 0.
+              </p>
+            )}
+          </>
+        ) : game === "cricket" ? (
           <Seg
             label="Rules"
             value={mode}
@@ -107,37 +151,40 @@ export function GameSetup({
             />
           </>
         )}
-        <div className="stack" style={{ gap: "var(--k-space-2)" }}>
-          <span className="label" id="legs-label">
-            Legs
-          </span>
-          <div
-            className="player-row"
-            style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}
-          >
-            <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
-              {legs === 1 ? "Single leg" : `First to ${legs}`}
+        {/* Bob's 27 is always one leg. */}
+        {!singleLeg && (
+          <div className="stack" style={{ gap: "var(--k-space-2)" }}>
+            <span className="label" id="legs-label">
+              Legs
             </span>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Fewer legs"
-              disabled={legs <= 1}
-              onClick={() => setLegs(legs - 1)}
+            <div
+              className="player-row"
+              style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}
             >
-              <Minus aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="More legs"
-              disabled={legs >= MAX_LEGS}
-              onClick={() => setLegs(legs + 1)}
-            >
-              <Plus aria-hidden="true" />
-            </button>
+              <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
+                {legs === 1 ? "Single leg" : `First to ${legs}`}
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Fewer legs"
+                disabled={legs <= 1}
+                onClick={() => setLegs(legs - 1)}
+              >
+                <Minus aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="More legs"
+                disabled={legs >= MAX_LEGS}
+                onClick={() => setLegs(legs + 1)}
+              >
+                <Plus aria-hidden="true" />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
       <div className="setup-part setup-players">
         <div className="stack" style={{ gap: "var(--k-space-2)" }}>

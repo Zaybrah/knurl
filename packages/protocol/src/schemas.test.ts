@@ -172,6 +172,39 @@ describe("snapshots", () => {
     );
   });
 
+  it("parses practice games, with their defaults, and keeps Bob's 27 to one leg", () => {
+    const clock = parseClientMessage(JSON.stringify({ type: "game.start", config: { kind: "clock", players: ["A"] } }));
+    expect(clock.ok && clock.value.type === "game.start" && clock.value.config).toEqual({
+      kind: "clock",
+      players: ["A"],
+      mode: "any",
+      legs: 1,
+    });
+    const bobs = parseClientMessage(JSON.stringify({ type: "game.start", config: { kind: "bobs27", players: ["A"] } }));
+    expect(bobs.ok && bobs.value.type === "game.start" && bobs.value.config).toEqual({
+      kind: "bobs27",
+      players: ["A"],
+      legs: 1,
+    });
+    for (const config of [
+      { kind: "bobs27", players: ["A"], legs: 2 },
+      { kind: "clock", players: ["A"], mode: "quads" },
+    ]) {
+      expect(parseClientMessage(JSON.stringify({ type: "game.start", config })).ok).toBe(false);
+    }
+  });
+
+  it("sends a practice game's scores in the summary: targets done, or the Bob's 27 score", () => {
+    let clock = newGame({ kind: "clock", players: ["A", "B"], mode: "any" });
+    clock = throwDart(throwDart(clock, { segment: "S1" }), { segment: "S2" });
+    expect(toSnapshot("c", clock).summary.scores).toEqual([2, 0]);
+    let bobs = newGame({ kind: "bobs27", players: ["A"] });
+    bobs = takeout(throwDart(bobs, { segment: "D1" }));
+    const snap = toSnapshot("b", bobs);
+    expect(snap.summary.scores).toEqual([29]);
+    const wire = parseServerMessage(JSON.stringify({ type: "state", seq: 1, game: snap }));
+    expect(wire.ok).toBe(true);
+  });
   it("carries visits entered as totals, and the client derives the same state", () => {
     let log = newGame({ kind: "x01", players: ["A", "B"], startScore: 150, inMode: "straight", outMode: "double" });
     log = takeout(enterVisit(log, { total: 140, darts: 3 }));

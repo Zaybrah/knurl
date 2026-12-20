@@ -13,6 +13,8 @@ export type DartResult = {
 export interface Scorer {
   startTurn(player: number): void;
   dart(player: number, dart: Dart): DartResult;
+  /** A player who has no turn now (out of a Bob's 27): their turn is closed at once, without darts. */
+  skips?(player: number): boolean;
   /** A whole visit entered as a total. Without this, an entered visit scores nothing. */
   visit?(player: number, visit: EnteredVisit): DartResult;
   /** Called once per turn after its last dart; `bust` reverts the turn. Returns the turn's score. */
@@ -118,7 +120,10 @@ export function replay<B extends { scorer: Scorer }>(
     };
     const turn = source[i]!;
     let entered: EnteredVisit | undefined;
-    if (Array.isArray(turn)) {
+    if (scorer.skips?.(player)) {
+      // Darts a log holds for a skipped turn (a correction made the player out earlier) don't count.
+      closed = true;
+    } else if (Array.isArray(turn)) {
       for (const d of turn) {
         if (closed) break;
         play(d);

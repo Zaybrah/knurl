@@ -73,7 +73,7 @@ export function toSnapshot(id: string, log: GameLog): GameSnapshot {
       turnClosed: s.turnClosed,
       finished: s.finished,
       winner: s.winner,
-      scores: s.kind === "x01" ? s.remaining : s.points,
+      scores: s.kind === "x01" ? s.remaining : s.kind === "cricket" ? s.points : s.kind === "clock" ? s.next : s.scores,
       legsToWin: s.legsToWin,
       leg: s.leg,
       legsWon: s.legsWon,

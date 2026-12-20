@@ -27,6 +27,9 @@ describe("past games", () => {
         winner: 1,
       } as never),
     ).toBe("Bob won 3–1");
+    expect(
+      resultText({ players: ["Ann"], legsWon: [1], config: { legs: 1 }, status: "finished", winner: 0 } as never),
+    ).toBe("Finished");
   });
 
   it("names the players", () => {

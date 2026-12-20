@@ -72,7 +72,7 @@ export function summarisePlayer(
         x.maxes += s.maxes;
         x.checkoutAttempts += s.checkoutAttempts;
         x.checkouts += s.checkouts;
-      } else {
+      } else if (g.log.config.kind === "cricket") {
         out.cricket.games++;
         out.cricket.darts += s.darts;
         out.cricket.marks += s.marks;

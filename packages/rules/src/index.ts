@@ -4,6 +4,8 @@ export * from "./board";
 export * from "./types";
 export { isOneDartFinish, isValidFinish, suggestCheckout } from "./checkout";
 export { engineStats } from "./engine";
+export { bobs27Target } from "./bobs27";
+export { hitsClockTarget } from "./clock";
 export {
   correctDart,
   enterVisit,
