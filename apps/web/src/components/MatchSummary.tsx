@@ -2,6 +2,7 @@ import { playerStats, type GameState } from "@knurl/rules";
 import { Board } from "@knurl/ui";
 import { Link } from "wouter";
 import { oneDecimal } from "../format";
+import { statsPath } from "../routes";
 
 /** End-of-game results: one row per player, with the basis of every rate shown. */
 export function MatchSummary({ game, code }: { game: GameState; code: string }) {
@@ -44,7 +45,7 @@ export function MatchSummary({ game, code }: { game: GameState; code: string }) 
             {stats.map((s) => (
               <tr key={s.player} className={s.player === game.winner ? "is-winner" : undefined}>
                 <td>
-                  <Link href={`/r/${code}/stats/${encodeURIComponent(s.name)}`}>{s.name}</Link>
+                  <Link href={statsPath(code, s.name)}>{s.name}</Link>
                 </td>
                 {match && <td data-testid={`legs-${s.player}`}>{s.legsWon}</td>}
                 <td>{s.darts}</td>

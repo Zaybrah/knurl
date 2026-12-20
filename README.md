@@ -43,10 +43,16 @@ pnpm --filter @knurl/web exec playwright install chromium   # once
 pnpm e2e    # builds everything, then plays games with a scoreboard and a remote in two browsers
 ```
 
-To smoke-test a running deployment instead (for example after a deploy), point the tests at it; each run creates five rooms:
+To smoke-test a running deployment instead (for example after a deploy), point the tests at it. Each run creates 12 rooms; a deployment allows 10 per minute from one address, so when the tests hit that limit they wait as long as the server says (up to a minute) and carry on:
 
 ```sh
 E2E_BASE_URL=https://knurl.example.com pnpm --filter @knurl/web exec playwright test play
+```
+
+To run the suite as on a slow phone network, delay every message from the server:
+
+```sh
+E2E_LATENCY_MS=300 pnpm --filter @knurl/web e2e
 ```
 
 ### Working on the web app

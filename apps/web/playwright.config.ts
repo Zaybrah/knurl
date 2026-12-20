@@ -24,12 +24,14 @@ export default defineConfig({
         url: `http://127.0.0.1:${PORT}/healthz`,
         reuseExistingServer: false,
         timeout: 30_000,
+        // The suite creates more rooms than the default 10 per minute allows from one address.
         env: {
           PORT: String(PORT),
           HOST: "127.0.0.1",
           DATABASE_PATH: ":memory:",
           PUBLIC_DIR: "dist",
           LOG_LEVEL: "warn",
+          ROOMS_PER_MINUTE: "1000",
         },
       },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
