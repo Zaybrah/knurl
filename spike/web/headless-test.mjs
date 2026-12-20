@@ -82,6 +82,7 @@ if (mode === "bench") {
       detected: e.detected,
       conf: +e.confidence.toFixed(2),
       triggerToScoreMs: e.triggerToScoreMs && Math.round(e.triggerToScoreMs),
+      settleMs: e.settleMs && Math.round(e.settleMs),
       inferenceMs: e.inferenceMs && Math.round(e.inferenceMs),
     })),
   }));

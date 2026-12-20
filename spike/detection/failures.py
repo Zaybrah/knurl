@@ -55,7 +55,9 @@ def main():
     while len(tiles) % 4:
         tiles.append(np.zeros_like(tiles[0]))
     grid = np.vstack([np.hstack(tiles[k:k + 4]) for k in range(0, len(tiles), 4)])
-    cv2.imwrite(args.out, grid)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    if not cv2.imwrite(args.out, grid):
+        raise OSError(f"could not write {args.out}")
     with open(os.path.splitext(args.out)[0] + ".json", "w") as f:
         json.dump(notes, f, indent=1)
     print("wrote", args.out, len(notes), "examples")
