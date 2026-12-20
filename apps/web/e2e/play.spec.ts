@@ -1,3 +1,4 @@
+import net from "node:net";
 import { PROTOCOL_VERSION, playerId } from "@knurl/protocol";
 import { parseSegment, segmentCenter } from "@knurl/rules";
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
@@ -357,6 +358,52 @@ test("a connection whose handshake never completes is given up and tried again",
   // Given up after 10 s, then the first retry half a second later.
   expect(Date.now() - started).toBeGreaterThan(9_000);
   await ctx.close();
+});
+test("a link whose handshake always takes 12 s still connects, on a later attempt", async ({ browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const target = new URL(baseURL!);
+  // Passes everything through, but each WebSocket handshake reaches the server only after 12 s. (The answer
+  // must not be the slow part: the server gives a client 10 s from its answer to say hello.)
+  const sockets = new Set<net.Socket>();
+  const proxy = net.createServer((client) => {
+    sockets.add(client);
+    client.on("error", () => {});
+    client.once("data", (first) => {
+      const upstream = net.connect(Number(target.port || 80), target.hostname);
+      sockets.add(upstream);
+      upstream.on("error", () => client.destroy());
+      client.on("close", () => upstream.destroy());
+      upstream.on("close", () => client.destroy());
+      upstream.pipe(client);
+      if (!/^upgrade:\s*websocket/im.test(first.toString("latin1"))) {
+        upstream.write(first);
+        client.pipe(upstream);
+        return;
+      }
+      setTimeout(() => {
+        if (client.destroyed) return;
+        upstream.write(first);
+        client.pipe(upstream);
+      }, 12_000);
+    });
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  const port = (proxy.address() as net.AddressInfo).port;
+  const ctx = await browser.newContext({ baseURL: `http://127.0.0.1:${port}`, viewport: { width: 412, height: 900 } });
+  try {
+    const page = await ctx.newPage();
+    const code = await apiRoom(page);
+    const started = Date.now();
+    await page.goto(`/r/${code}/remote`);
+    // The first attempt is given up after 10 s; the second waits 20 s, long enough for this link.
+    await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting", { timeout: 15_000 });
+    await expectOpen(page, 40_000);
+    expect(Date.now() - started).toBeGreaterThan(20_000);
+  } finally {
+    await ctx.close();
+    sockets.forEach((s) => s.destroy());
+    await new Promise<void>((resolve) => proxy.close(() => resolve()));
+  }
 });
 test("Start game waits for the room connection instead of dropping the tap", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
@@ -724,7 +771,7 @@ test("offline mid-visit, taps and Next are kept and sent in order when the conne
   await expect(scoreboard.getByTestId("score-0")).toHaveText("441");
 
   socket.restore();
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(remote, 20_000);
   // Everything arrives in order: Ann's 180, the Next, Bob's S1.
   await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
   await expect(scoreboard.getByTestId("score-1")).toHaveText("500");
@@ -758,7 +805,7 @@ test("darts kept offline are refused visibly when another device moved the game 
   await expect(other.getByTestId("remote-player")).toContainText("440");
 
   socket.restore();
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(phone, 20_000);
   await expect(phone.getByText("Not added: T19, T18. The game moved on before this was sent.")).toBeVisible();
   await shot(phone, "remote-queued-refused");
   // The phone shows the game as it is: T20 and the other phone's S1.
@@ -783,7 +830,7 @@ test("a dart that reached the server before the connection died is not added twi
   await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
   await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, waiting/);
   socket.restore();
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(phone, 20_000);
   // The server says it already has it: no second T20, and no refusal.
   await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, 60 points/);
   await expect(slot(phone, 1)).toHaveAccessibleName(/^Dart 2/);
@@ -963,7 +1010,7 @@ test("a phone with 65 unanswered commands rejoins, and each is applied once", as
   // 65 commands sent without an answer; the hello lists the last 64 and the oldest is acked when resent.
   socket.cut();
   socket.restore();
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(phone, 20_000);
   // The room's budget lets the queue in over a few seconds, in order.
   const position = async () => {
     const room = (await (await phone.request.get(`/api/rooms/${code}`)).json()) as {
@@ -1003,7 +1050,7 @@ test("a full queue takes no more darts and says so, and empties when the connect
     "Too many darts waiting (75 darts and Next player 25×). Reconnect to send them, then carry on",
   );
   socket.restore();
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(phone, 20_000);
   const turn = async () =>
     ((await (await phone.request.get(`/api/rooms/${code}`)).json()) as { game: { summary: { turnIndex: number } } })
       .game.summary.turnIndex;
@@ -1181,7 +1228,7 @@ test("the phone shows offline as soon as the browser loses the network, keeps sc
   await tap(phone, "T20");
   await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, waiting/);
   await ctx.setOffline(false);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 5000 });
+  await expectOpen(phone, 5000);
   await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, 60 points/);
   await ctx.close();
 });
@@ -1203,7 +1250,7 @@ test("a connection that silently stops answering counts as lost within seconds",
   await tap(phone, "S5");
   await expect(slot(phone, 0)).toHaveAccessibleName(/^S5, waiting/);
   socket.restore();
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(phone, 20_000);
   await expect(slot(phone, 0)).toHaveAccessibleName(/^S5, 5 points/);
   await ctx.close();
 });
@@ -1272,8 +1319,7 @@ test("a hidden page keeps its connection when the browser runs its timers only o
   });
   await phone.clock.install();
   await phone.goto(`/r/${code}/remote`);
-  const connection = phone.getByTestId("connection");
-  await expect(connection).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await setVisible(false);
   const pingsBefore = pings;
   // In a background tab the timers get one turn a minute.
@@ -1281,14 +1327,14 @@ test("a hidden page keeps its connection when the browser runs its timers only o
     await phone.clock.fastForward(60_000);
     await phone.waitForTimeout(200);
   }
-  await expect(connection).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   expect(sockets).toBe(1);
   // No pings while hidden, so no radio wake-ups either.
   expect(pings).toBe(pingsBefore);
   // Back in view, the connection is checked at once.
   await setVisible(true);
   await expect.poll(() => pings).toBeGreaterThan(pingsBefore);
-  await expect(connection).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   expect(sockets).toBe(1);
   await ctx.close();
 });
@@ -1315,7 +1361,7 @@ test("a phone woken on a dead connection shows reconnecting within a few seconds
   const socket = await cuttableSocket(phone);
   await phone.goto(`/r/${code}/remote`);
   const connection = phone.getByTestId("connection");
-  await expect(connection).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   // Screen off; meanwhile the link dies without the socket closing.
   await setVisible(false);
   socket.deafen();
@@ -1325,6 +1371,6 @@ test("a phone woken on a dead connection shows reconnecting within a few seconds
   await expect(connection).toHaveAttribute("data-status", "reconnecting", { timeout: 6000 });
   expect(Date.now() - wokeAt).toBeLessThan(5000);
   socket.restore();
-  await expect(connection).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(phone, 20_000);
   await ctx.close();
 });
