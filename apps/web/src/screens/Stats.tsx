@@ -6,8 +6,10 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { oneDecimal } from "../format";
 import {
+  barGeometry,
   DOUBLES,
   doubleName,
+  MIN_DOUBLE_DARTS,
   doublesExtremes,
   progressSeries,
   type HistoryEntry,
@@ -157,8 +159,11 @@ export function Stat({ label, value, note }: { label: string; value: string; not
 
 /** One small bar chart per kind of game, oldest on the left. */
 function Progress({ history }: { history: HistoryEntry[] }) {
+  if (history.length === 0) return null;
   const series = progressSeries(history);
-  if (series.length === 0) return null;
+  const charted = new Set(series.map((s) => s.kind));
+  // A kind with a single result has no chart yet: say so, rather than leave it out silently.
+  const waiting = history.some((h) => !charted.has(h.kind) && history.filter((x) => x.kind === h.kind).length < 2);
   return (
     <section className="stack" aria-labelledby="progress-title">
       <h2 id="progress-title" className="remote-name">
@@ -167,14 +172,18 @@ function Progress({ history }: { history: HistoryEntry[] }) {
       {series.map((s) => (
         <ProgressChart key={s.kind} series={s} />
       ))}
+      {waiting && (
+        <p className="muted" data-testid="progress-hint">
+          A chart appears once there are two results of a kind of game.
+        </p>
+      )}
     </section>
   );
 }
 
 function ProgressChart({ series }: { series: ProgressSeries }) {
   const { points, format } = series;
-  const floor = Math.min(0, ...points.map((p) => p.value));
-  const span = Math.max(...points.map((p) => p.value)) - floor || 1;
+  const { zero, bars } = barGeometry(points.map((p) => p.value));
   const first = points[0]!;
   const last = points.at(-1)!;
   return (
@@ -188,13 +197,25 @@ function ProgressChart({ series }: { series: ProgressSeries }) {
           Latest <b data-testid={`progress-${series.kind}-latest`}>{format(last.value)}</b>, from {format(first.value)}
         </span>
       </figcaption>
-      <ol className="progress__bars">
+      <ol className="progress__bars" style={{ "--zero": `${zero}%` } as CSSProperties}>
         {points.map((p, i) => (
           <li key={i} className={i === points.length - 1 ? "is-latest" : undefined}>
-            <span className="progress__bar" style={{ height: `${Math.max(4, ((p.value - floor) / span) * 100)}%` }} />
+            <span
+              className="progress__bar"
+              style={{ top: `${bars[i]!.top}%`, height: `${bars[i]!.height}%` }}
+              data-testid={`progress-${series.kind}-bar`}
+            />
             <span className="k-sr">
               {series.by === "day" ? p.label : `Game ${p.label}`}: {format(p.value)}
             </span>
+          </li>
+        ))}
+      </ol>
+      {/* Each bar's value under it: at most 10 bars, so they fit. */}
+      <ol className="progress__values" aria-hidden="true" data-testid={`progress-${series.kind}-values`}>
+        {points.map((p, i) => (
+          <li key={i} className={i === points.length - 1 ? "is-latest" : undefined}>
+            {format(p.value)}
           </li>
         ))}
       </ol>
@@ -220,29 +241,33 @@ function Doubles({ doubles }: { doubles: Partial<Record<Segment, DoubleRecord>> 
       </h2>
       <p className="muted">
         {darts} {darts === 1 ? "dart" : "darts"} at a double: on X01 finishes, in Bob's 27, and in Around the Clock on
-        Doubles.
+        Doubles. A double is shaded by its hit rate once it has {MIN_DOUBLE_DARTS} darts.
       </p>
       {extremes && (
         <p data-testid="doubles-extremes">
-          Best: {said(extremes.best)}. Needs work: {said(extremes.weakest)}.
+          Of the doubles with {MIN_DOUBLE_DARTS} or more darts: best {said(extremes.best)}; needs work{" "}
+          {said(extremes.weakest)}.
         </p>
       )}
       <ul className="doubles-grid">
         {DOUBLES.map((d) => {
           const r = doubles[d];
-          const cls = r
-            ? d === extremes?.best
-              ? "is-best"
+          const rated = r !== undefined && r.attempts >= MIN_DOUBLE_DARTS;
+          const cls = !r
+            ? "is-empty"
+            : d === extremes?.best
+              ? "is-rated is-best"
               : d === extremes?.weakest
-                ? "is-weak"
-                : undefined
-            : "is-empty";
+                ? "is-rated is-weak"
+                : rated
+                  ? "is-rated"
+                  : "is-few";
           return (
             <li
               key={d}
               className={cls}
               data-testid={`double-${d}`}
-              style={r ? ({ "--rate": r.hits / r.attempts } as CSSProperties) : undefined}
+              style={rated ? ({ "--rate": r.hits / r.attempts } as CSSProperties) : undefined}
             >
               <span className="doubles-grid__name">{doubleName(d)}</span>
               <b>{r ? rate(d) : "–"}</b>

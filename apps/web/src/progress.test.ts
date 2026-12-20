@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { doublesExtremes, progressSeries, type HistoryEntry } from "./progress";
+import { barGeometry, doublesExtremes, progressSeries, type HistoryEntry } from "./progress";
 
 const day = (d: number, h = 12) => new Date(2026, 11, d, h).getTime();
 
@@ -65,5 +65,30 @@ describe("doublesExtremes", () => {
     ).toEqual({ best: "D20", weakest: "D16" });
     expect(doublesExtremes({ D20: { attempts: 10, hits: 4 } })).toBeNull();
     expect(doublesExtremes({ D20: { attempts: 5, hits: 1 }, D10: { attempts: 5, hits: 1 } })).toBeNull();
+  });
+});
+
+describe("barGeometry", () => {
+  it("draws from zero: negative scores go down, and the bigger one is the longer bar", () => {
+    const g = barGeometry([-3, -11]);
+    expect(g.zero).toBe(0);
+    expect(g.bars.map((b) => [b.top, Math.round(b.height)])).toEqual([
+      [0, 27],
+      [0, 100],
+    ]);
+    const mixed = barGeometry([30, -10]);
+    expect(mixed.zero).toBe(75);
+    expect(mixed.bars).toEqual([
+      { top: 0, height: 75 },
+      { top: 75, height: 25 },
+    ]);
+  });
+
+  it("hides a chart of zeros", () => {
+    const zeros: HistoryEntry[] = [
+      { at: day(20, 21), kind: "x01", value: 0, darts: 3 },
+      { at: day(20, 20), kind: "x01", value: 0, darts: 3 },
+    ];
+    expect(progressSeries(zeros)).toEqual([]);
   });
 });

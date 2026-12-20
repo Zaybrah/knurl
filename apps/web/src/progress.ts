@@ -61,6 +61,8 @@ export function progressSeries(history: readonly HistoryEntry[]): ProgressSeries
     const points = byDay
       ? [...days.values()].map((day) => ({ label: dayLabel(day[0]!.at), value: dayValue(kind, day) }))
       : games.map((g, i) => ({ label: `${i + 1}`, value: g.value }));
+    // A line of zeros (games with no darts scored) says nothing.
+    if (points.every((p) => p.value === 0)) continue;
     out.push({
       kind,
       title: TITLES[kind],
@@ -72,6 +74,21 @@ export function progressSeries(history: readonly HistoryEntry[]): ProgressSeries
   return out;
 }
 
+/**
+ * Bars drawn from a zero line, in percent of the chart's height: positive values go up from it, negative
+ * ones (a Bob's 27 score below 0) down, so a bar's length is its value whatever the others are.
+ */
+export function barGeometry(values: readonly number[]): { zero: number; bars: { top: number; height: number }[] } {
+  const hi = Math.max(0, ...values);
+  const lo = Math.min(0, ...values);
+  const span = hi - lo || 1;
+  const zero = (hi / span) * 100;
+  return {
+    zero,
+    bars: values.map((v) => ({ top: v >= 0 ? zero - (v / span) * 100 : zero, height: (Math.abs(v) / span) * 100 })),
+  };
+}
+
 function dayValue(kind: GameConfig["kind"], games: HistoryEntry[]): number {
   if (kind === "bobs27") return games.reduce((a, g) => a + g.value, 0) / games.length;
   const darts = games.reduce((a, g) => a + g.darts, 0);
@@ -81,7 +98,7 @@ function dayValue(kind: GameConfig["kind"], games: HistoryEntry[]): number {
 /** The doubles in board order of value: D1 to D20, then the bull. */
 export const DOUBLES: Segment[] = [...Array.from({ length: 20 }, (_, i) => `D${i + 1}` as Segment), "DB"];
 
-/** Fewest darts at a double before it can be called best or weakest. */
+/** Fewest darts at a double before it is shaded by its hit rate, and can be called best or weakest. */
 export const MIN_DOUBLE_DARTS = 5;
 
 /** The best and the weakest double with enough darts, or null when fewer than two have that many. */

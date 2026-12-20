@@ -76,7 +76,23 @@ test("a player's stats show progress per game and their hit rate at each double"
   await expect(bobs).toContainText("per game");
   await expect(remote.getByTestId("progress-bobs27-latest")).toHaveText("-11");
   await expect(bobs).toContainText("from -3");
-  await expect(bobs.getByRole("listitem")).toHaveText(["Game 1: -3", "Game 2: -11"]);
+  await expect(bobs.locator(".progress__bars li")).toHaveText(["Game 1: -3", "Game 2: -11"]);
+  // Each value is written under its bar; the bars hang from the zero line, the latest (-11) the longer one.
+  await expect(remote.getByTestId("progress-bobs27-values").locator("li")).toHaveText(["-3", "-11"]);
+  const [g1, g2] = await remote.getByTestId("progress-bobs27-bar").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      const plot = el.closest("ol")!.getBoundingClientRect();
+      return { fromTop: Math.round(r.top - plot.top), height: r.height };
+    }),
+  );
+  expect(g1!.fromTop).toBe(0);
+  expect(g2!.fromTop).toBe(0);
+  expect(g2!.height).toBeGreaterThan(g1!.height * 3);
+  // One X01 game: no chart yet, and the page says why.
+  await expect(remote.getByTestId("progress-hint")).toHaveText(
+    "A chart appears once there are two results of a kind of game.",
+  );
   await expect(remote.getByTestId("progress-x01")).toHaveCount(0);
 
   // Doubles: D20 1 of 2 (X01); D1 1 of 6 and D2 to D5 0 of 6 (Bob's 27); D6 0 of 3.
@@ -88,8 +104,14 @@ test("a player's stats show progress per game and their hit rate at each double"
   await expect(remote.getByTestId("double-D6")).toContainText("0/3");
   await expect(remote.getByTestId("double-D7")).toContainText("–");
   await expect(remote.getByTestId("doubles-extremes")).toHaveText(
-    "Best: D1, 17% (1 of 6). Needs work: D2, 0% (0 of 6).",
+    "Of the doubles with 5 or more darts: best D1, 17% (1 of 6); needs work D2, 0% (0 of 6).",
   );
+  // Only doubles with 5 darts or more are shaded: D20 at 50% (2 darts) keeps the plain fill, so it can't
+  // look better than the best.
+  await expect(remote.getByTestId("double-D1")).toHaveClass(/is-rated/);
+  await expect(remote.getByTestId("double-D1")).toHaveClass(/is-best/);
+  await expect(remote.getByTestId("double-D20")).toHaveClass(/is-few/);
+  await expect(remote.getByTestId("double-D20")).not.toHaveClass(/is-rated/);
   expect(await remote.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   if (shotsDir) await remote.screenshot({ path: `${shotsDir}/stats-insights.png`, fullPage: true });
   // And at 320 px, the grid of doubles still fits.
