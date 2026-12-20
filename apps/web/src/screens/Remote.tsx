@@ -1,13 +1,28 @@
-import type { Dart } from "@knurl/rules";
+import { playerStats, type Dart, type GameState } from "@knurl/rules";
 import { Board, Button, DartSlots, Score, spokenSegment, type BoardSelection } from "@knurl/ui";
 import { Undo2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { PhoneBar } from "../components/Bars";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { gameLabel, scoreOf, slotsFor } from "../format";
+import { gameLabel, oneDecimal, scoreOf, slotsFor } from "../format";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
+
+/** What the remote announces to screen readers after each change: the last dart, and the result. */
+function liveText(game: GameState): string {
+  const players = game.log.config.players;
+  const turn = game.turns[game.turnIndex]!;
+  const last = turn.darts.at(-1);
+  const score = scoreOf(game, game.currentPlayer);
+  const dart = last ? `Dart ${turn.darts.length}, ${spokenSegment(last.segment)}${turn.bust ? ", bust" : ""}.` : "";
+  if (game.finished) return `${dart} ${players[game.winner!]} wins.`.trim();
+  if (!last) return `${players[game.currentPlayer]} to throw.`;
+  const rest = game.kind === "x01" ? `${score} left.` : `${score} points.`;
+  const checkout =
+    game.kind === "x01" && game.checkout ? ` Checkout ${game.checkout.map(spokenSegment).join(", ")}.` : "";
+  return `${dart} ${rest}${checkout}`;
+}
 
 interface SlotRef {
   turn: number;
@@ -20,7 +35,12 @@ export function Remote({ code }: { code: string }) {
   const { game, snapshot, send } = room;
   // Two-tap correction: tap a dart slot, then tap where the dart really landed.
   const [selection, setSelection] = useState<SlotRef | null>(null);
-  const [toast, setToast] = useState<{ text: string; putBack?: Dart } | null>(null);
+  // Put back only applies to the turn it came from: same game, same turn, same number of darts.
+  const [toast, setToast] = useState<{
+    text: string;
+    putBack?: { dart: Dart; game: string; turn: number; darts: number };
+  } | null>(null);
+  const [toastHeld, setToastHeld] = useState(false);
   const [typed, setTyped] = useState("");
   const [typedError, setTypedError] = useState(false);
   const [typedOpen, setTypedOpen] = useState(false);
@@ -33,25 +53,39 @@ export function Remote({ code }: { code: string }) {
   if (selection && !selected) setSelection(null);
 
   useEffect(() => {
-    if (!toast) return;
+    // Paused while the toast is hovered or focused, so there is time to reach Put back.
+    if (!toast || toastHeld) return;
     const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
-  }, [toast]);
+  }, [toast, toastHeld]);
 
   if (room.status === "no-room" || room.status === "room-full")
     return <RoomUnavailable code={code} status={room.status} />;
   const connected = room.status === "open";
+  const live = game ? liveText(game) : "";
 
   if (!game || game.finished) {
     return (
       <main className="phone">
+        <p className="k-sr" aria-live="polite">
+          {live}
+        </p>
         <PhoneBar code={code} room={room} />
         {game?.finished && (
           <section className="stack" aria-label="Result">
             <h2 className="phone-title" data-testid="winner">
               {game.log.config.players[game.winner!]} wins
             </h2>
-            <p className="muted">The full stats are on the scoreboard.</p>
+            <p className="muted">
+              {playerStats(game)
+                .map((s) =>
+                  game.kind === "x01"
+                    ? `${s.name} ${oneDecimal(s.threeDartAverage)} avg`
+                    : `${s.name} ${s.marksPerRound.toFixed(2)} MPR`,
+                )
+                .join(" · ")}
+              . The full stats are on the scoreboard.
+            </p>
           </section>
         )}
         <GameSetup key={snapshot?.id ?? "none"} previous={game?.log.config} onStart={send} disabled={!connected} />
@@ -79,7 +113,10 @@ export function Remote({ code }: { code: string }) {
         back.x = lastDart.x;
         back.y = lastDart.y;
       }
-      setToast({ text: `Removed ${lastDart.segment}`, putBack: back });
+      setToast({
+        text: `Removed ${lastDart.segment}`,
+        putBack: { dart: back, game: snapshot!.id, turn: game.turnIndex, darts: current.darts.length - 1 },
+      });
     } else if (previous) {
       setToast({ text: `Back to ${players[previous.player]}'s turn` });
     }
@@ -101,15 +138,21 @@ export function Remote({ code }: { code: string }) {
   const select = (turn: number) => (index: number) =>
     setSelection(selected?.turn === turn && selected.index === index ? null : { turn, index, game: snapshot!.id });
 
+  // The board takes taps while a dart can go in: during a visit, or to correct a dart.
+  const boardActive = connected && (!game.turnClosed || selected !== null);
+  const canPutBack =
+    connected &&
+    !!toast?.putBack &&
+    toast.putBack.game === snapshot?.id &&
+    toast.putBack.turn === game.turnIndex &&
+    toast.putBack.darts === current.darts.length;
   const score = scoreOf(game, game.currentPlayer);
-  const announcement = lastDart
-    ? `Dart ${current.darts.length}, ${spokenSegment(lastDart.segment)}${current.bust ? ", bust" : ""}. ${
-        game.kind === "x01" ? `${score} left.` : `${score} points.`
-      }${game.kind === "x01" && game.checkout ? ` Checkout ${game.checkout.map(spokenSegment).join(", ")}.` : ""}`
-    : `${players[game.currentPlayer]} to throw.`;
 
   return (
     <main className="phone phone--fill">
+      <p className="k-sr" aria-live="polite">
+        {live}
+      </p>
       <PhoneBar code={code} room={room} context={gameLabel(game.log.config).split(" · ")[0]} />
       <div className="remote-head" data-testid="remote-player">
         <div>
@@ -144,7 +187,7 @@ export function Remote({ code }: { code: string }) {
           <>
             <span className="label">Last visit · {players[previous.player]}</span>
             <DartSlots
-              darts={slotsFor(previous, game.kind)}
+              darts={slotsFor(previous, game.kind, true)}
               selected={selected?.turn === previous.turn ? selected.index : undefined}
               onSlotClick={connected ? select(previous.turn) : undefined}
               label={`Last visit, ${players[previous.player]}`}
@@ -154,18 +197,50 @@ export function Remote({ code }: { code: string }) {
           <span className="label">First visit of the game</span>
         )}
       </div>
-      <p className={`remote-hint${selected ? " is-correcting" : ""}`} data-testid="remote-hint">
-        {selected
-          ? `Tap where dart ${selected.index + 1} really landed`
-          : current.bust
-            ? "Bust. Darts out, then Next player"
-            : game.turnClosed
-              ? "Visit done. Darts out, then Next player"
-              : "Tap where the dart landed"}
-      </p>
-      <div className="remote-board">
+      {/* One fixed slot for the hint or the undo toast: neither ever covers the board or the actions. */}
+      <div className="remote-status" role="status" aria-live="polite">
+        {toast ? (
+          <div
+            className="k-toast"
+            onMouseEnter={() => setToastHeld(true)}
+            onMouseLeave={() => setToastHeld(false)}
+            onFocus={() => setToastHeld(true)}
+            onBlur={() => setToastHeld(false)}
+          >
+            <span>{toast.text}</span>
+            {canPutBack && (
+              <button
+                type="button"
+                onClick={() => {
+                  const d = toast.putBack!.dart;
+                  setToast(null);
+                  setToastHeld(false);
+                  send({ type: "throw", dart: d });
+                  document.getElementById("remote-undo")?.focus();
+                }}
+              >
+                Put back
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className={`remote-hint${selected ? " is-correcting" : ""}`} data-testid="remote-hint">
+            {!connected
+              ? "Tapping is paused until the connection is back"
+              : selected
+                ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
+                : current.bust
+                  ? "Bust. Darts out, then Next player"
+                  : game.turnClosed
+                    ? "Visit done. Darts out, then Next player"
+                    : "Tap where the dart landed"}
+          </p>
+        )}
+      </div>
+      <div className="remote-board" aria-disabled={!boardActive}>
         <Board
-          onSelect={connected ? onBoard : undefined}
+          onSelect={boardActive ? onBoard : undefined}
+          quiet={!boardActive}
           hit={lastDart && !selected ? [lastDart.segment] : []}
           marks={current.darts.map((d, i) => ({ segment: d.segment, label: String(i + 1) }))}
           label={
@@ -175,25 +250,8 @@ export function Remote({ code }: { code: string }) {
           }
         />
       </div>
-      {toast && (
-        <div className="k-toast remote-toast" role="status">
-          <span>{toast.text}</span>
-          {toast.putBack && (
-            <button
-              type="button"
-              onClick={() => {
-                const d = toast.putBack!;
-                setToast(null);
-                send({ type: "throw", dart: d });
-              }}
-            >
-              Put back
-            </button>
-          )}
-        </div>
-      )}
       <div className="remote-actions">
-        <Button onClick={undo} disabled={!connected}>
+        <Button id="remote-undo" onClick={undo} disabled={!connected}>
           <Undo2 aria-hidden="true" /> Undo
         </Button>
         <Button onClick={() => enter({ segment: "MISS" })} disabled={!connected}>
@@ -203,9 +261,6 @@ export function Remote({ code }: { code: string }) {
           Next player
         </Button>
       </div>
-      <p className="k-sr" aria-live="polite">
-        {announcement}
-      </p>
       <div className="remote-more">
         <details open={typedOpen} onToggle={(e) => setTypedOpen(e.currentTarget.open)}>
           <summary className="label">Type a dart</summary>

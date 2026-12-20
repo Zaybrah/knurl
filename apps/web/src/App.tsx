@@ -5,6 +5,7 @@ import { Join } from "./screens/Join";
 import { Remote } from "./screens/Remote";
 import { RoomHome } from "./screens/RoomHome";
 import { Scoreboard } from "./screens/Scoreboard";
+import { statsName } from "./routes";
 import { Stats } from "./screens/Stats";
 
 export function App() {
@@ -17,14 +18,21 @@ export function App() {
       <Route path="/r/:code/remote">{(p) => <Remote code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/camera">{(p) => <Camera code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/stats/:name">
-        {(p) => <Stats code={p.code.toUpperCase()} name={decodeURIComponent(p.name)} />}
+        {(p) => {
+          const name = statsName();
+          return name === null ? <NotFound /> : <Stats code={p.code.toUpperCase()} name={name} />;
+        }}
       </Route>
-      <Route>
-        <main className="phone">
-          <h1 className="phone-title">Page not found</h1>
-          <a href="/">Back to the start</a>
-        </main>
-      </Route>
+      <Route component={NotFound} />
     </Switch>
+  );
+}
+
+function NotFound() {
+  return (
+    <main className="phone">
+      <h1 className="phone-title">Page not found</h1>
+      <a href="/">Back to the start</a>
+    </main>
   );
 }

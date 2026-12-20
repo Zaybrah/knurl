@@ -51,6 +51,13 @@ test("landing, join and role screens", async ({ browser }) => {
 
 test("X01 on the TV and the remote", async ({ browser }) => {
   const { tv, phone, code } = await room(browser);
+  let offline = false;
+  const sockets: { close: (o: { code: number }) => Promise<void> }[] = [];
+  await phone.routeWebSocket(/\/ws$/, (ws) => {
+    if (offline) return void ws.close({ code: 1001 });
+    ws.connectToServer();
+    sockets.push(ws);
+  });
   await shot(tv, "tv-lobby-empty");
   await phone.goto(`/r/${code}/remote`);
   await expect(tv.getByText("Remote", { exact: true }).first()).toBeVisible();
@@ -78,6 +85,13 @@ test("X01 on the TV and the remote", async ({ browser }) => {
   await phone.getByRole("button", { name: "Undo" }).click();
   await expect(phone.getByRole("status").filter({ hasText: "Removed" })).toBeVisible();
   await shot(phone, "remote-undo");
+  // Cut the connection and refuse reconnects until released, as when a phone loses Wi-Fi.
+  offline = true;
+  sockets.forEach((s) => void s.close({ code: 1001 }));
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+  await shot(phone, "remote-offline");
+  offline = false;
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
   for (const s of ["T20", "T19", "D12"]) await tap(phone, s);
   await expect(tv.getByTestId("winner")).toBeVisible();
   await shot(tv, "tv-won");
@@ -103,6 +117,7 @@ test("Cricket on the TV, and the camera role", async ({ browser }) => {
   await phone.getByRole("button", { name: "Next player" }).click();
   for (const s of ["S17", "T19"]) await tap(phone, s);
   await shot(tv, "tv-cricket");
+  await shot(phone, "remote-cricket");
   const cam = await (await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2 })).newPage();
   await cam.goto(`/r/${code}/camera`);
   await expect(cam.getByTestId("detector-status")).toHaveText("Ready");

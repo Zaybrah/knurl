@@ -5,24 +5,23 @@ import { Plus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Seg } from "./Seg";
 
-type Game = 301 | 501 | 701 | "cricket";
+type Game = number | "cricket";
 
 /** The new-game form: game, finish, players in throwing order. */
 /** `disabled` while the room connection is not open, so a tap on Start is never lost. */
 export function GameSetup({
   previous,
   onStart,
+  onCancel,
   disabled = false,
 }: {
   previous?: GameConfig | undefined;
   onStart: (c: GameCommandInput) => void;
+  /** Shown as a Cancel button when given. */
+  onCancel?: () => void;
   disabled?: boolean;
 }) {
-  const [game, setGame] = useState<Game>(
-    previous?.kind === "cricket"
-      ? "cricket"
-      : (([301, 501, 701].includes(previous?.startScore ?? 501) ? (previous?.startScore ?? 501) : 501) as Game),
-  );
+  const [game, setGame] = useState<Game>(previous?.kind === "cricket" ? "cricket" : (previous?.startScore ?? 501));
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
@@ -50,9 +49,11 @@ export function GameSetup({
         value={game}
         onChange={setGame}
         options={[
-          { value: 501, label: "501" },
-          { value: 301, label: "301" },
-          { value: 701, label: "701" },
+          ...[501, 301, 701].map((s) => ({ value: s, label: String(s) })),
+          // A rematch keeps an unusual start score (101, 901, …) instead of quietly changing it.
+          ...(previous?.kind === "x01" && ![301, 501, 701].includes(previous.startScore)
+            ? [{ value: previous.startScore as Game, label: String(previous.startScore) }]
+            : []),
           { value: "cricket", label: "Cricket" },
         ]}
       />
@@ -132,6 +133,11 @@ export function GameSetup({
           "Start game"
         )}
       </Button>
+      {onCancel && (
+        <Button variant="ghost" size="lg" block onClick={onCancel}>
+          Cancel
+        </Button>
+      )}
     </form>
   );
 }

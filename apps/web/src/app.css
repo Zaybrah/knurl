@@ -122,6 +122,20 @@ a {
   height: 64px;
   font-size: var(--k-text-3xl);
 }
+.code-input .k-code .is-active {
+  background: var(--k-raise);
+  box-shadow: none;
+}
+/* The real input is invisible, so the cells show focus: the active cell only while focused. */
+.code-input:focus-within .k-code .is-active {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--k-brass);
+}
+.code-input:focus-within .k-code {
+  outline: var(--k-focus-width) solid var(--k-focus);
+  outline-offset: 3px;
+  border-radius: var(--k-radius-md);
+}
 .code-input input {
   position: absolute;
   inset: 0;
@@ -164,6 +178,9 @@ a {
   justify-content: center;
   min-height: 220px;
 }
+.remote-board[aria-disabled="true"] .k-board {
+  opacity: 0.55;
+}
 .remote-board .k-board {
   height: 100%;
   width: auto;
@@ -179,7 +196,7 @@ a {
   flex-basis: 100%;
 }
 .remote-more summary {
-  min-height: 32px;
+  min-height: var(--k-tap);
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -187,11 +204,20 @@ a {
 .remote-more .typed {
   margin-top: var(--k-space-2);
 }
+/* One fixed slot above the board for the hint or the undo toast. */
+.remote-status {
+  display: grid;
+  align-items: center;
+  height: var(--k-tap);
+}
+.remote-status .k-toast {
+  min-height: var(--k-tap);
+}
 .remote-hint {
-  min-height: 1.4em;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--k-text-sm);
   color: var(--k-ink-muted);
   text-align: center;
@@ -214,23 +240,13 @@ a {
 }
 .last-visit {
   display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: var(--k-space-3);
-  min-height: 52px;
+  gap: var(--k-space-1);
+  min-height: 70px;
+  align-content: start;
 }
 .last-visit .k-slot {
   min-height: 44px;
   padding-block: 0;
-}
-.remote-toast {
-  position: fixed;
-  left: var(--k-space-4);
-  right: var(--k-space-4);
-  bottom: calc(env(safe-area-inset-bottom) + 136px);
-  max-width: 448px;
-  margin: 0 auto;
-  z-index: 10;
 }
 .players {
   display: grid;
@@ -326,6 +342,19 @@ a {
 .tv-state {
   font-size: var(--k-tv-text);
   color: var(--k-brass);
+}
+.tv-state.is-bad {
+  color: var(--k-bad);
+}
+/* Buttons on a TV are read from across the room. */
+.tv .k-btn.tv-btn {
+  min-height: calc(var(--k-u) * 72);
+  padding: 0 calc(var(--k-u) * 32);
+  font-size: var(--k-tv-label);
+}
+.tv-bar .k-banner {
+  flex: 1;
+  font-size: var(--k-tv-text);
 }
 .tv-head {
   display: flex;
@@ -493,7 +522,7 @@ a {
 /* TV Cricket */
 .tv-cricket {
   display: grid;
-  grid-template-columns: 1fr calc(var(--k-u) * 300) 1fr;
+  grid-template-columns: minmax(0, 1fr) calc(var(--k-u) * 300) minmax(0, 1fr);
   column-gap: calc(var(--k-u) * 48);
   align-content: start;
   padding: calc(var(--k-u) * 40) 0;
@@ -511,6 +540,26 @@ a {
 .tv-cricket__side.is-now .tv-other__name {
   color: var(--k-brass);
 }
+.tv-cricket__side {
+  position: relative;
+}
+/* The knurled band marks the thrower's side, as on the X01 stage. */
+.tv-cricket__side.is-now::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--k-u) * -24);
+  top: 0;
+  bottom: 0;
+  width: calc(var(--k-u) * 12);
+  background:
+    repeating-linear-gradient(45deg, var(--k-brass) 0 2px, transparent 2px 6px),
+    repeating-linear-gradient(-45deg, var(--k-brass) 0 2px, transparent 2px 6px);
+  opacity: 0.85;
+}
+.tv-cricket__side.is-right.is-now::before {
+  left: auto;
+  right: calc(var(--k-u) * -24);
+}
 .tv-cricket__head {
   display: flex;
   align-items: flex-end;
@@ -519,14 +568,14 @@ a {
 .tv-cricket__marks {
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: 1fr calc(var(--k-u) * 300) 1fr;
+  grid-template-columns: minmax(0, 1fr) calc(var(--k-u) * 300) minmax(0, 1fr);
   column-gap: calc(var(--k-u) * 48);
   margin-top: calc(var(--k-u) * 24);
 }
 .tv-cricket__cell {
   display: flex;
   align-items: center;
-  height: calc(var(--k-u) * 84);
+  height: calc(var(--k-u) * 72);
   border-top: 1px solid var(--k-line);
   font-size: calc(var(--k-u) * 56);
   font-weight: var(--k-weight-bold);
@@ -626,6 +675,9 @@ a {
   min-height: 72px;
 }
 .landing-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--k-tap);
   color: var(--k-ink-muted);
   text-decoration: none;
 }

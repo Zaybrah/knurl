@@ -73,7 +73,7 @@ export function MatchSummary({ game, code }: { game: GameState; code: string }) 
       </section>
       {heat.length > 0 && (
         <figure style={{ margin: 0 }}>
-          <Board quiet heat={heat} label={`Heatmap of ${heat.length} darts`} />
+          <Board quiet numbers={false} heat={heat} label={`Heatmap of ${heat.length} darts`} />
           <figcaption className="tv-label">Where the darts landed</figcaption>
         </figure>
       )}

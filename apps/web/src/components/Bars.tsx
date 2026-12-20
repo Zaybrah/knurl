@@ -35,25 +35,30 @@ export function PhoneBar({
         </span>
       </header>
       {room.status === "reconnecting" && (
-        <Banner tone="bad">Connection lost. The scores are safe on the server. Reconnecting…</Banner>
+        <Banner tone="bad">
+          Connection lost. The scores are safe on the server. Tapping is paused until the connection is back.
+        </Banner>
       )}
       {room.error && <Banner tone="bad">{room.error}</Banner>}
     </>
   );
 }
 
-/** Which roles are connected, as dots with words (never colour alone). */
+/** Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. */
 export function DeviceDots({ members }: { members: Member[] }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
   return (
     <>
-      {(["camera", "remote"] as const).map((role) => (
-        <span key={role}>
-          <span className={`dot${has(role) ? " dot--ok" : ""}`} aria-hidden="true" />
-          {role === "camera" ? "Camera" : "Remote"}
-          <span className="k-sr">{has(role) ? " connected" : " not connected"}</span>
-        </span>
-      ))}
+      {(["camera", "remote"] as const).map((role) => {
+        const on = has(role);
+        const name = role === "camera" ? "Camera" : "Remote";
+        return (
+          <span key={role} className={on ? undefined : "dim"} data-testid={`device-${role}`}>
+            <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
+            {on ? name : `No ${name.toLowerCase()}`}
+          </span>
+        );
+      })}
     </>
   );
 }
@@ -74,12 +79,11 @@ export function TvBar({ room, children }: { room: RoomConnection; children: Reac
   return (
     <header className="tv-bar">
       <strong>Knurl</strong>
-      <span className="row" style={{ gap: "calc(var(--k-u) * 40)" }}>
-        {children}
-      </span>
-      {room.error && (
-        <span className="k-sr" role="alert">
-          {room.error}
+      {room.error ? (
+        <Banner tone="bad">{room.error}</Banner>
+      ) : (
+        <span className="row" style={{ gap: "calc(var(--k-u) * 40)" }}>
+          {children}
         </span>
       )}
     </header>

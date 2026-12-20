@@ -20,23 +20,30 @@ import { useWakeLock } from "../useWakeLock";
 
 export function Scoreboard({ code }: { code: string }) {
   const room = useRoom(code, "scoreboard");
-  const [setupHere, setSetupHere] = useState(false);
+  // The setup form remembers which game it was opened over ("none" before any game). When another
+  // game arrives, started from a phone, the form closes so this screen never abandons it unasked.
+  const [setupFor, setSetupFor] = useState<string | null>(null);
   useWakeLock(true);
-  const { game, send } = room;
+  const { game, snapshot, send } = room;
+  const gameId = snapshot?.id ?? "none";
+  const setupOpen = setupFor !== null && setupFor === gameId;
+  if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
   if (room.status === "no-room" || room.status === "room-full")
     return <RoomUnavailable code={code} status={room.status} />;
   const start: typeof send = (c) => {
-    setSetupHere(false);
+    if (game && !game.finished && !confirm("Start a new game? The game in progress will be abandoned.")) return;
+    setSetupFor(null);
     send(c);
   };
 
-  if (!game || setupHere) {
+  if (!game || setupOpen) {
     return (
       <Lobby
         code={code}
         room={room}
-        setup={setupHere || undefined}
-        onSetup={() => setSetupHere(true)}
+        setup={setupOpen}
+        onSetup={() => setSetupFor(gameId)}
+        onCancel={() => setSetupFor(null)}
         onStart={start}
         previous={game?.log.config}
       />
@@ -54,13 +61,16 @@ export function Scoreboard({ code }: { code: string }) {
             </>
           )}
         </span>
+        <span>
+          Room <strong>{code}</strong>
+        </span>
         <DeviceDots members={room.members} />
       </TvBar>
       {game.finished ? (
         <div style={{ display: "grid", gridTemplateRows: "1fr auto", minHeight: 0 }}>
           <MatchSummary game={game} code={code} />
-          <div style={{ paddingBottom: "calc(var(--k-u) * 40)" }}>
-            <Button variant="ghost" onClick={() => setSetupHere(true)}>
+          <div style={{ paddingBottom: "calc(var(--k-u) * 48)" }}>
+            <Button variant="ghost" className="tv-btn" onClick={() => setSetupFor(gameId)}>
               New game on this screen
             </Button>
           </div>
@@ -79,13 +89,15 @@ function Lobby({
   room,
   setup,
   onSetup,
+  onCancel,
   onStart,
   previous,
 }: {
   code: string;
   room: RoomConnection;
-  setup: boolean | undefined;
+  setup: boolean;
   onSetup: () => void;
+  onCancel: () => void;
   onStart: RoomConnection["send"];
   previous: GameState["log"]["config"] | undefined;
 }) {
@@ -129,6 +141,7 @@ function Lobby({
           {setup ? (
             <div className="tv-setup">
               <GameSetup
+                onCancel={onCancel}
                 key={previous ? "again" : "new"}
                 previous={previous}
                 onStart={onStart}
@@ -138,7 +151,7 @@ function Lobby({
           ) : (
             <div className="row">
               <p className="tv-text">Start a game from a remote,</p>
-              <Button variant="ghost" onClick={onSetup}>
+              <Button variant="ghost" className="tv-btn" onClick={onSetup}>
                 or set one up here
               </Button>
             </div>
@@ -187,7 +200,7 @@ function X01Stage({ game }: { game: X01State }) {
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
           </h1>
-          <span className="tv-state">{state}</span>
+          <span className={`tv-state${current.bust ? " is-bad" : ""}`}>{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
           <Score size="tv-l" value={remaining} label={`${players[p]}, ${remaining} left`} />
@@ -208,11 +221,11 @@ function X01Stage({ game }: { game: X01State }) {
                   {game.checkout.join(" ")}
                 </span>
               </>
-            ) : remaining > 170 ? (
+            ) : !game.turnClosed ? (
               <>
                 <span className="tv-label">Checkout</span>
                 <span className="tv-checkout is-none" data-testid="checkout-none">
-                  Over 170
+                  {remaining > 170 ? "Over 170" : "No checkout"}
                 </span>
               </>
             ) : null}

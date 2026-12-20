@@ -8,13 +8,21 @@ export function gameLabel(config: GameConfig): string {
   return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}`;
 }
 
-/** A turn's darts as @knurl/ui dart slots. */
-export function slotsFor(turn: TurnSummary | undefined, kind: GameConfig["kind"]): (DartSlot | undefined)[] {
+/** A turn's darts as @knurl/ui dart slots; `compact` keeps notes short for narrow rows. */
+export function slotsFor(
+  turn: TurnSummary | undefined,
+  kind: GameConfig["kind"],
+  compact = false,
+): (DartSlot | undefined)[] {
   if (!turn) return [];
   return turn.darts.map((d, i) => {
     const slot: DartSlot = { segment: d.segment, points: kind === "x01" ? d.points : d.marks };
     if (kind === "cricket")
-      slot.note = d.points > 0 ? `${d.points} pts` : `${d.marks} ${d.marks === 1 ? "mark" : "marks"}`;
+      slot.note = compact
+        ? `×${d.marks}`
+        : d.points > 0
+          ? `${d.points} pts`
+          : `${d.marks} ${d.marks === 1 ? "mark" : "marks"}`;
     if (turn.bust && i === turn.darts.length - 1) slot.bust = true;
     return slot;
   });
