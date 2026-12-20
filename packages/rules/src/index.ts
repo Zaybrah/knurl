@@ -10,6 +10,7 @@ export {
   correctDart,
   enterVisit,
   gameState,
+  gameTie,
   newGame,
   rematchConfig,
   roundPosition,

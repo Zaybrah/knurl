@@ -61,3 +61,7 @@ export function turnAt(game: GameState, turn: number): TurnSummary | undefined {
   if (game.previousTurn?.turn === turn) return game.previousTurn;
   return turn >= game.firstTurn ? game.turns[turn - game.firstTurn] : undefined;
 }
+
+/** "Ann", "Ann and Bob", "Ann, Bob and Cy". */
+export const joinNames = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

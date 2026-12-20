@@ -240,6 +240,7 @@ export async function buildApp(o: AppOptions) {
       players: g.log.config.players,
       status: g.status,
       winner: g.winner,
+      ...(f.tie && { tie: f.tie }),
       legsWon: f.legsWon,
       darts: f.darts,
       createdAt: g.createdAt,

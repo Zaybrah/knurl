@@ -1,4 +1,4 @@
-import { newGame, takeout, throwDart, type GameConfig, type GameLog } from "@knurl/rules";
+import { gameState, newGame, takeout, throwDart, type GameConfig, type GameLog } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import { summarisePlayer } from "./stats";
 import type { GameRecord } from "./store";
@@ -26,5 +26,14 @@ describe("summarisePlayer", () => {
     expect(s.games).toBe(3);
     expect(s.x01.games).toBe(0);
     expect(s.cricket).toMatchObject({ games: 1, darts: 3, marks: 9 });
+  });
+
+  it("counts no win for a shared top score", () => {
+    // Both miss D1 to D5: out on -3 together, a tie.
+    let log = newGame({ kind: "bobs27", players: ["Ann", "Bob"] });
+    for (let i = 0; i < 10 && !gameState(log).finished; i++) log = takeout(log);
+    expect(gameState(log)).toMatchObject({ finished: true, winner: 0 });
+    const s = summarisePlayer("Ann", [record("t", log)]);
+    expect(s).toMatchObject({ games: 1, wins: 0 });
   });
 });

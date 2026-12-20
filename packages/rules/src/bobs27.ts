@@ -11,7 +11,8 @@ export function bobs27Target(round: number): { segment: Segment; value: number }
  * Bob's 27: everyone starts on 27 and plays 21 rounds, one per visit, at D1 to D20 and then the double
  * bull. Each hit adds the double's value; a round without a hit subtracts it. A player at 0 or below is
  * out, and their later turns are skipped. The leg ends when every player has played all rounds or is
- * out; the highest score wins (on a tie, the first of them in the throwing order).
+ * out; the highest score wins. On a tie `winner` is the first of them in the throwing order, and gameTie says
+ * who shares the score.
  */
 export function bobs27Scorer(config: Bobs27Config) {
   const n = config.players.length;
@@ -25,6 +26,7 @@ export function bobs27Scorer(config: Bobs27Config) {
   const done = (p: number) => out[p]! || rounds[p]! >= BOBS27_ROUNDS;
   const scorer: Scorer = {
     skips: done,
+    emptyPastTurnsSatOut: true,
     startTurn(p) {
       darts = 0;
       hits = 0;

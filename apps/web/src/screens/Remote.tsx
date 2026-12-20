@@ -16,7 +16,15 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
-import { aimFor, isOutTurn, isPractice, practiceLabel, practiceNote, practiceResult } from "../practice";
+import {
+  aimFor,
+  clockProgress,
+  isPractice,
+  practiceLabel,
+  practiceNote,
+  practiceResult,
+  practiceValue,
+} from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
@@ -38,7 +46,6 @@ function liveText(game: GameState): string {
       : "";
   if (game.finished)
     return `${dart} ${isPractice(game) ? practiceResult(game) : `${players[game.winner!]} wins`}.`.trim();
-  if (isOutTurn(game)) return `${players[game.currentPlayer]} is out. Next player.`;
   if (game.legWinner !== null) return `${dart} ${players[game.legWinner]} wins leg ${game.leg + 1}.`;
   if (!last && !turn.entered) {
     // After an entered visit the next player is up at once: say what it scored first.
@@ -52,7 +59,9 @@ function liveText(game: GameState): string {
     game.kind === "x01"
       ? `${score} left.`
       : isPractice(game)
-        ? `${practiceLabel(game, game.currentPlayer).split(", ")[1]}.${aim ? ` Aim ${aim}.` : ""}`
+        ? game.kind === "clock"
+          ? `${aim ? `Aim ${aim}. ` : ""}${clockProgress(game, game.currentPlayer)}.`
+          : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
         : `${score} points.`;
   const checkout =
     game.kind === "x01" && game.checkout ? ` Checkout ${game.checkout.map(spokenSegment).join(", ")}.` : "";
@@ -338,7 +347,7 @@ export function Remote({ code }: { code: string }) {
             </div>
             <Score
               size="phone"
-              value={score}
+              value={isPractice(game) ? practiceValue(game, game.currentPlayer) : score}
               label={
                 game.kind === "x01"
                   ? `${players[game.currentPlayer]}, ${score} left`
@@ -355,7 +364,7 @@ export function Remote({ code }: { code: string }) {
               <b>{game.checkout.join(" ")}</b>
             </div>
           )}
-          {isPractice(game) && aimFor(game, game.currentPlayer) && !game.turnClosed && (
+          {game.kind === "bobs27" && aimFor(game, game.currentPlayer) && !game.turnClosed && (
             <div className="remote-checkout">
               <span className="label">Aim</span>
               <b data-testid="aim">{aimFor(game, game.currentPlayer)}</b>
@@ -449,17 +458,15 @@ export function Remote({ code }: { code: string }) {
                       ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
                       : game.legWinner !== null
                         ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
-                        : isOutTurn(game)
-                          ? `${players[game.currentPlayer]} is out of the game. Next player`
-                          : current.bust
-                            ? "Bust. Darts out, then Next player"
-                            : game.turnClosed
-                              ? "Visit done. Darts out, then Next player"
-                              : totalMode
-                                ? lastDart
-                                  ? "This visit has darts: finish it on the board (Darts)"
-                                  : "Enter the visit's score"
-                                : "Tap where the dart landed"}
+                        : current.bust
+                          ? "Bust. Darts out, then Next player"
+                          : game.turnClosed
+                            ? "Visit done. Darts out, then Next player"
+                            : totalMode
+                              ? lastDart
+                                ? "This visit has darts: finish it on the board (Darts)"
+                                : "Enter the visit's score"
+                              : "Tap where the dart landed"}
             </p>
           )}
         </div>

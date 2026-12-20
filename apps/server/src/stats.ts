@@ -55,13 +55,13 @@ export function summarisePlayer(
   };
   const key = name.toLowerCase();
   for (const g of games) {
-    const { stats, winner } = factsOf(g);
+    const { stats, winner, tie } = factsOf(g);
     g.log.config.players.forEach((player, seat) => {
       if (player.toLowerCase() !== key) return;
       const s = stats[seat]!;
       if (s.darts === 0) return;
       out.games++;
-      if (winner === seat) out.wins++;
+      if (winner === seat && !tie) out.wins++;
       if (g.log.config.kind === "x01") {
         const x = out.x01;
         x.games++;

@@ -1,4 +1,4 @@
-import { playerStats, type GameState, type HeatPoint, type PlayerStats } from "@knurl/rules";
+import { gameTie, playerStats, type GameState, type HeatPoint, type PlayerStats } from "@knurl/rules";
 import { Board } from "@knurl/ui";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
@@ -14,6 +14,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
   const heat = useMatchHeat(gameId, game) ?? stats.flatMap((s) => s.heat);
   const won = game.legsWon[game.winner!]!;
   const best = Math.max(0, ...game.legsWon.filter((_, i) => i !== game.winner));
+  const top = gameTie(game)?.players ?? [game.winner];
   return (
     <div className="tv-won">
       <section aria-label="Result">
@@ -58,7 +59,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
           </thead>
           <tbody>
             {stats.map((s) => (
-              <tr key={s.player} className={s.player === game.winner ? "is-winner" : undefined}>
+              <tr key={s.player} className={top.includes(s.player) ? "is-winner" : undefined}>
                 <td>
                   <Link href={statsPath(code, s.name)}>{s.name}</Link>
                 </td>

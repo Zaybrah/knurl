@@ -46,19 +46,22 @@ async function start(remote: Page, drill: "Around the clock" | "Bob's 27", playe
 
 const next = (remote: Page) => remote.getByRole("button", { name: "Next player" }).click();
 
-test("Around the Clock: each hit moves the target on, the TV shows what to aim at, and the bull ends it", async ({
+test("Around the Clock: the target is the big number, each hit moves it on, and the bull ends it", async ({
   browser,
 }) => {
   const { tv, remote, close } = await room(browser);
   await start(remote, "Around the clock", ["Ann"]);
-  await expect(tv.getByTestId("aim")).toHaveText("1");
+  await expect(tv.getByTestId("score-0")).toHaveText("1");
   // A miss doesn't move it; a hit on any segment of the number does.
   for (const s of ["S1", "MISS", "T2"]) await tap(remote, s);
-  await expect(tv.getByTestId("score-0")).toHaveText("2");
-  await expect(remote.getByTestId("remote-player")).toContainText("of 21");
   await next(remote);
-  await expect(remote.getByTestId("aim")).toHaveText("3");
-  await expect(tv.getByTestId("aim")).toHaveText("3");
+  // The big number is what to throw at; progress is under it. The Aim box is Bob's 27's.
+  await expect(tv.getByTestId("score-0")).toHaveText("3");
+  await expect(tv.getByText("2 of 21 hit")).toBeVisible();
+  await expect(tv.getByTestId("aim")).toHaveCount(0);
+  await expect(remote.getByRole("img", { name: "Ann, aim at 3, 2 of 21 hit" })).toHaveText("3");
+  await expect(remote.getByTestId("remote-player")).toContainText("2 of 21 hit");
+  await expect(remote.getByTestId("aim")).toHaveCount(0);
   await shot(tv, "clock-tv");
   await shot(remote, "clock-remote");
   // 3 to 20, then the bull: 19 more hits.
@@ -66,6 +69,11 @@ test("Around the Clock: each hit moves the target on, the TV shows what to aim a
   for (let i = 0; i < rest.length; i++) {
     await tap(remote, rest[i]!);
     if (i % 3 === 2 && i < rest.length - 1) await next(remote);
+    if (i === 17) {
+      await expect(tv.getByTestId("score-0")).toHaveText("Bull");
+      expect(await tv.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+      await shot(tv, "clock-tv-bull");
+    }
   }
   await expect(remote.getByTestId("winner")).toHaveText("Ann went round in 22 darts");
   await expect(remote.getByText(/Ann 20 of 22 darts hit/)).not.toBeVisible();
@@ -76,7 +84,7 @@ test("Around the Clock: each hit moves the target on, the TV shows what to aim a
   await close();
 });
 
-test("Bob's 27: hits add the double, a round without one takes it off, and a player who is out is skipped", async ({
+test("Bob's 27: hits add the double, a round without one takes it off, and play moves past a player who is out", async ({
   browser,
 }) => {
   const { tv, remote, close } = await room(browser);
@@ -96,17 +104,29 @@ test("Bob's 27: hits add the double, a round without one takes it off, and a pla
     }
     await next(remote);
   }
-  // Ann's turn: she's out, so there's nothing to throw.
-  await expect(remote.getByTestId("remote-hint")).toHaveText("Ann is out of the game. Next player");
-  await expect(tv.getByTestId("current-player")).toHaveText("Ann");
-  await expect(tv.getByText("Out: Next player")).toBeVisible();
-  await shot(remote, "bobs-out");
-  await next(remote);
+  // Ann is out: her turn passes by itself, and Bob is up again.
   await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await expect(tv.getByTestId("current-player")).toHaveText("Bob");
+  await expect(tv.getByRole("complementary", { name: "Other players" })).toContainText("Out");
   await expect(remote.getByTestId("aim")).toHaveText("D6");
   // 27 + 2 + 4 + 6 + 8 + 10
   await expect(tv.getByTestId("score-1")).toHaveText("57");
   await shot(tv, "bobs-tv");
+  await close();
+});
+
+test("Bob's 27: a shared top score is a tie", async ({ browser }) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "Bob's 27", ["Ann", "Bob"]);
+  // Both miss D1 to D5: out on -3 together.
+  for (let v = 0; v < 10; v++) {
+    for (let d = 0; d < 3; d++) await tap(remote, "MISS");
+    if (v < 9) await next(remote);
+  }
+  await expect(remote.getByTestId("winner")).toHaveText("Ann and Bob tie on -3");
+  await expect(tv.getByTestId("winner")).toHaveText("Ann and Bob tie on -3");
+  await remote.getByRole("link", { name: "Past games in this room" }).click();
+  await expect(remote.getByText("Ann and Bob tied on -3")).toBeVisible();
   await close();
 });
 
@@ -128,11 +148,19 @@ test("the setup form with Practice fits a 320 px screen", async ({ browser }) =>
   const code = await apiRoom(remote);
   await remote.goto(`/r/${code}/remote`);
   await expectOpen(remote);
+  // Each segment's options keep their labels apart: at least 56 px wide.
+  const narrowest = () =>
+    remote.evaluate(() =>
+      Math.min(...[...document.querySelectorAll("[role=radio]")].map((r) => r.getBoundingClientRect().width)),
+    );
+  expect(await narrowest(), "Match").toBeGreaterThanOrEqual(56);
   await remote.getByRole("radio", { name: "Practice" }).click();
   for (const drill of ["Around the clock", "Bob's 27"]) {
     await remote.getByRole("radio", { name: drill }).click();
     expect(await remote.evaluate(() => document.documentElement.scrollWidth), drill).toBeLessThanOrEqual(320);
+    expect(await narrowest(), drill).toBeGreaterThanOrEqual(56);
   }
+  await expect(remote.getByRole("radio", { name: "Cricket" })).toHaveCount(0);
   await shot(remote, "practice-setup-320");
   await ctx.close();
 });

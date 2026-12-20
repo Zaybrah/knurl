@@ -79,7 +79,11 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
             <Link href={statsPath(code, s.name)} className="game-player__link">
               <span>
                 {s.name}
-                {game.winner === s.player && <span className="brass"> · winner</span>}
+                {game.tie?.players.includes(s.player) ? (
+                  <span className="brass"> · tied</span>
+                ) : (
+                  game.winner === s.player && <span className="brass"> · winner</span>
+                )}
               </span>
               <span className="game-player__more">
                 All stats <ChevronRight aria-hidden="true" />

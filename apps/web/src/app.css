@@ -663,7 +663,8 @@ a {
   color: var(--k-ok);
 }
 /* The new-game form on a TV: settings and Start on the left, players on the right, at TV sizes. */
-.setup-part {
+.setup-part,
+.setup-pair {
   display: contents;
 }
 .tv-setup {
@@ -689,6 +690,12 @@ a {
 }
 .tv-setup .setup-settings {
   grid-area: settings;
+}
+.tv-setup .setup-pair {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: calc(var(--k-u) * 24);
+  align-items: start;
 }
 .tv-setup .setup-players {
   grid-area: players;

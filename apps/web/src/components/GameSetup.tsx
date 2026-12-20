@@ -6,10 +6,11 @@ import { useState, type FormEvent } from "react";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { Seg } from "./Seg";
 
-type Game = number | "cricket" | "practice";
+type Play = "match" | "practice";
+type Game = number | "cricket";
 type Drill = "clock" | "bobs27";
 
-/** The new-game form: game, finish, players in throwing order. */
+/** The new-game form: match or practice, game or drill, rules, players in throwing order. */
 /** `disabled` while the room connection is not open, so a tap on Start is never lost. */
 export function GameSetup({
   previous,
@@ -26,16 +27,15 @@ export function GameSetup({
   /** The room, to offer its recent players as one-tap choices. */
   code?: string;
 }) {
+  const [play, setPlay] = useState<Play>(
+    previous?.kind === "clock" || previous?.kind === "bobs27" ? "practice" : "match",
+  );
   const [game, setGame] = useState<Game>(
-    previous?.kind === "cricket"
-      ? "cricket"
-      : previous?.kind === "clock" || previous?.kind === "bobs27"
-        ? "practice"
-        : (previous?.startScore ?? 501),
+    previous?.kind === "cricket" ? "cricket" : previous?.kind === "x01" ? previous.startScore : 501,
   );
   const [drill, setDrill] = useState<Drill>(previous?.kind === "bobs27" ? "bobs27" : "clock");
   const [clockMode, setClockMode] = useState(previous?.kind === "clock" ? previous.mode : "any");
-  const singleLeg = game === "practice" && drill === "bobs27";
+  const singleLeg = play === "practice" && drill === "bobs27";
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
@@ -60,12 +60,12 @@ export function GameSetup({
     onStart({
       type: "game.start",
       config:
-        game === "cricket"
-          ? { kind: "cricket", players: names, mode, legs }
-          : game === "practice"
-            ? drill === "bobs27"
-              ? { kind: "bobs27", players: names, legs: 1 }
-              : { kind: "clock", players: names, mode: clockMode, legs }
+        play === "practice"
+          ? drill === "bobs27"
+            ? { kind: "bobs27", players: names, legs: 1 }
+            : { kind: "clock", players: names, mode: clockMode, legs }
+          : game === "cricket"
+            ? { kind: "cricket", players: names, mode, legs }
             : { kind: "x01", players: names, startScore: game, outMode, inMode, legs },
     });
   };
@@ -75,21 +75,34 @@ export function GameSetup({
     <form className="stack-lg setup-form" onSubmit={submit} aria-label="New game">
       <div className="setup-part setup-settings">
         <h1 className="phone-title">New game</h1>
-        <Seg<Game>
-          label="Game"
-          value={game}
-          onChange={setGame}
-          options={[
-            ...[501, 301, 701].map((s) => ({ value: s, label: String(s) })),
-            // A rematch keeps an unusual start score (101, 901, …) instead of quietly changing it.
-            ...(previous?.kind === "x01" && ![301, 501, 701].includes(previous.startScore)
-              ? [{ value: previous.startScore as Game, label: String(previous.startScore) }]
-              : []),
-            { value: "cricket", label: "Cricket" },
-            { value: "practice", label: "Practice" },
-          ]}
-        />
-        {game === "practice" ? (
+        {/* Side by side on a TV, so the settings column is no taller than before Practice was added. */}
+        <div className="setup-pair">
+          <Seg<Play>
+            label="Play"
+            value={play}
+            onChange={setPlay}
+            options={[
+              { value: "match", label: "Match" },
+              { value: "practice", label: "Practice" },
+            ]}
+          />
+          {play === "match" && (
+            <Seg<Game>
+              label="Game"
+              value={game}
+              onChange={setGame}
+              options={[
+                ...[501, 301, 701].map((s) => ({ value: s, label: String(s) })),
+                // A rematch keeps an unusual start score (101, 901, …) instead of quietly changing it.
+                ...(previous?.kind === "x01" && ![301, 501, 701].includes(previous.startScore)
+                  ? [{ value: previous.startScore as Game, label: String(previous.startScore) }]
+                  : []),
+                { value: "cricket", label: "Cricket" },
+              ]}
+            />
+          )}
+        </div>
+        {play === "practice" ? (
           <>
             <Seg<Drill>
               label="Drill"

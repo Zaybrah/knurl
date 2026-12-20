@@ -33,7 +33,8 @@ export function Button({
 }
 
 export interface ScoreProps {
-  value: number;
+  /** A number, or a short target such as "D7" or "Bull". */
+  value: number | string;
   /** phone: the remote. tv-l: the thrower on the TV. tv-m: other players. tv-s: compact rows (4 to 6 players). */
   size: "phone" | "tv-l" | "tv-m" | "tv-s";
   /** Accessible text; defaults to "81 left". */
@@ -41,7 +42,7 @@ export interface ScoreProps {
   className?: string;
 }
 
-/** The big remaining-score number. */
+/** The big number: a remaining score, points, or a practice target. */
 export function Score({ value, size, label, className }: ScoreProps) {
   return (
     <span className={cx("k-score", `k-score--${size}`, className)} role="img" aria-label={label ?? `${value} left`}>
