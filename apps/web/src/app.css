@@ -374,8 +374,18 @@ a {
   }
   .phone--fill .remote-name {
     min-width: 0;
+  }
+  /* text-overflow only works on a block that clips its own text, not on the flex row around it. */
+  .phone--fill .remote-name__text,
+  .phone--fill .phone-bar > :first-child {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The bar stays one line: "Room K7QP2M · Around the clock" is cut short before "Reconnecting" wraps it. */
+  .phone--fill .phone-bar > :last-child {
+    flex: none;
     white-space: nowrap;
   }
   .phone--fill .remote-checkout {
@@ -388,8 +398,10 @@ a {
   .phone--fill .k-score--phone {
     font-size: 56px;
   }
+  /* Never squeezed (the board gives way first, down to its 220 px), so a two-line hint stays readable. */
   .phone--fill .remote-status {
     height: 32px;
+    flex-shrink: 0;
   }
   .phone--fill .remote-status .k-toast {
     min-height: 32px;
@@ -402,6 +414,11 @@ a {
   .phone--fill .remote-more summary {
     min-height: 44px;
   }
+  /* Offline, the bar says "Reconnecting" and the hint above the board says what is waiting (announced
+     too), so the banner would only push the actions off the screen. */
+  .phone--fill .phone-offline {
+    display: none;
+  }
 }
 @media (max-height: 680px) {
   /* The TV shows the last visit. */
@@ -410,6 +427,9 @@ a {
   }
 }
 @media (max-height: 600px) {
+  .phone--fill {
+    gap: 6px;
+  }
   .phone--fill .k-score--phone {
     font-size: 48px;
   }

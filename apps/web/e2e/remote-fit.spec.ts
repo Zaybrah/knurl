@@ -82,11 +82,48 @@ test("a three-dart checkout and a long name keep the remote on a 320×568 screen
   await expect(remote.getByRole("img", { name: /121 left/ })).toBeVisible();
   const route = remote.locator(".remote-checkout b");
   await expect(route).toHaveText(/^\S+ \S+ \S+$/);
+  // The name is cut short with a visible "…": the text is wider than the box that clips it.
+  const name = remote.locator(".remote-name__text");
+  expect(await name.evaluate((el) => [el.scrollWidth > el.clientWidth, getComputedStyle(el).textOverflow])).toEqual([
+    true,
+    "ellipsis",
+  ]);
   // The route stays on one line.
   const lines = await route.evaluate((el) =>
     Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
   );
   expect(lines).toBe(1);
   await expectFits(remote, 320, 568, "checkout-121");
+  await ctx.close();
+});
+
+test("darts waiting to be sent keep the visit's slots inside a 320 px screen", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 568 } });
+  const remote = await ctx.newPage();
+  const code = await apiRoom(remote);
+  await remote.goto(`/r/${code}/remote`);
+  await expectOpen(remote);
+  await start(remote, "301");
+  // Offline, each tapped dart's slot says "Waiting" until it is sent: the longest note a slot shows.
+  await ctx.setOffline(true);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+  for (let i = 0; i < 3; i++) await remote.getByRole("button", { name: "Miss", exact: true }).click();
+  const slots = remote.getByRole("group", { name: "This visit" }).getByRole("button");
+  await expect(slots.nth(2)).toContainText("Waiting");
+  const spill = () =>
+    remote.evaluate(() => ({
+      page: document.documentElement.scrollWidth,
+      slots: [...document.querySelectorAll(".k-slot")].filter((s) => s.scrollWidth > s.clientWidth + 0.5).length,
+    }));
+  expect(await spill()).toEqual({ page: 320, slots: 0 });
+  // Still one screen offline: the hint says what is waiting, in place of the banner.
+  await expect(remote.getByTestId("remote-hint")).toHaveText(/^Offline · 3 darts waiting/);
+  await expectFits(remote, 320, 568, "waiting");
+  // Sent once the connection is back: the slots show points again, and still fit.
+  await ctx.setOffline(false);
+  await expectOpen(remote, 20_000);
+  await expect(slots.nth(2)).not.toContainText("Waiting");
+  expect(await spill()).toEqual({ page: 320, slots: 0 });
+  await expectFits(remote, 320, 568, "waiting-sent");
   await ctx.close();
 });

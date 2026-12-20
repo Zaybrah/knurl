@@ -38,7 +38,11 @@ export function PhoneBar({
           {c.text}
         </span>
       </header>
-      {room.status === "reconnecting" && <Banner tone="bad">{offline}</Banner>}
+      {room.status === "reconnecting" && (
+        <Banner tone="bad" className="phone-offline">
+          {offline}
+        </Banner>
+      )}
       {room.error && <Banner tone="bad">{room.error}</Banner>}
     </>
   );

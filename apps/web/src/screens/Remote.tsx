@@ -339,7 +339,7 @@ export function Remote({ code }: { code: string }) {
         <div className="remote-head" data-testid="remote-player">
           <div>
             <div className="remote-name row">
-              {players[game.currentPlayer]}
+              <span className="remote-name__text">{players[game.currentPlayer]}</span>
               {game.legsToWin > 1 && (
                 <span style={{ fontSize: "var(--k-text-sm)" }}>
                   <Legs won={game.legsWon[game.currentPlayer]!} of={game.legsToWin} />

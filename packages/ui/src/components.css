@@ -148,15 +148,20 @@
   padding: 0;
   list-style: none;
 }
+/* A note that doesn't fit beside the segment ("Waiting" at 320 px) goes under it instead of spilling past
+   the slot, and the page's edge. */
 .k-slot {
   min-width: 0;
   min-height: var(--k-tap-lg);
   border: 0;
   border-radius: var(--k-radius-md);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  align-content: center;
   justify-content: space-between;
-  gap: var(--k-space-2);
+  gap: 0 var(--k-space-2);
+  overflow: hidden;
   padding: 0 var(--k-space-4);
   background: var(--k-raise);
   color: var(--k-ink-muted);
@@ -164,6 +169,7 @@
   text-align: left;
 }
 .k-slot b {
+  line-height: 1.1;
   font-size: var(--k-text-xl);
   font-stretch: 85%;
   font-weight: var(--k-weight-bold);
