@@ -15,6 +15,7 @@ The public demo at <https://knurl.gerritbergsma.nl> runs on a self-hosted [Dokpl
 | Certificate  | Let's Encrypt (Dokploy's Traefik issues and renews it)                     |
 | Volume       | Named volume `knurl-demo-sqlite` mounted at `/data`                        |
 | Health check | Swarm health check on `GET /healthz`, see below                            |
+| Logs         | `json-file` log driver, at most 3 files of 10 MB, see below                |
 
 HTTPS is required, not optional: browsers only give a page camera access in a secure context, and the phone camera is how Knurl scores throws.
 
@@ -56,6 +57,19 @@ Under Advanced, Swarm settings, the application has this health check:
 
 The durations are in nanoseconds: 30 s, 5 s and 20 s. It uses `node` instead of `curl` or `wget` because the image is guaranteed to have Node but not those tools.
 
+## Log size limit
+
+Docker keeps a container's output in a log file on the server, and by default that file has no size limit. Under Advanced, Swarm settings, the application sets a log driver with rotation:
+
+```json
+{
+  "Name": "json-file",
+  "Options": { "max-size": "10m", "max-file": "3" }
+}
+```
+
+Each container then keeps at most three files of 10 MB. The setting applies to this application only; it doesn't change the Docker daemon or other projects. It takes effect on the next deploy, so redeploy after changing it.
+
 ## What the image must provide
 
 The setup above relies on the `Dockerfile` to:
@@ -71,7 +85,7 @@ The setup above relies on the `Dockerfile` to:
 2. On General, choose the GitHub provider, the repository, branch `main` and build path `/`. Choose build type Dockerfile with `./Dockerfile`.
 3. On Environment, add the variables above.
 4. On Advanced, Volumes, add a volume mount: a named volume of your choice mounted at `/data`.
-5. On Advanced, Swarm settings, add the health check above.
+5. On Advanced, Swarm settings, add the health check and the log driver above.
 6. On Domains, add your host with path `/`, container port `8080`, HTTPS on and certificate Let's Encrypt. The host's DNS record must already point at the server.
 7. Click Deploy and watch the build log. When it finishes, `https://<your host>/healthz` should answer.
 8. On General, turn on Autodeploy so every push to `main` redeploys.
