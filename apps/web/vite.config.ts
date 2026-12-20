@@ -22,6 +22,10 @@ export default defineConfig({
         icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
       },
       workbox: {
+        // Takes over at once and reloads pages the previous version controlled (see public/sw-reload.js).
+        skipWaiting: true,
+        clientsClaim: true,
+        importScripts: ["sw-reload.js"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/],
       },

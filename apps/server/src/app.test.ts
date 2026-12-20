@@ -210,16 +210,23 @@ describe("server", () => {
     expect(await b.closed()).toBe(CLOSE.noRoom);
   });
 
-  it("asks a page from before an update to reload, with its own close code", async () => {
-    const app = await start();
+  it("asks pages from before an update to reload: protocol 0 stays connected, others get 4426", async () => {
+    const app = await start(undefined, { hub: { legacyNoticeMs: 50 } });
+    const room = await createRoom(app);
     const old = await client(app);
-    // What a page built for protocol 0 sends.
-    old.send({ type: "hello", protocol: 0, room: "ABCDEF", role: "scoreboard" } as never);
-    expect(await old.next("error")).toMatchObject({
+    // What a page built for protocol 0 sends: it gets its lobby and a repeating reload notice, over an open socket.
+    old.send({ type: "hello", protocol: 0, room, role: "scoreboard" } as never);
+    expect(await old.next("welcome")).toMatchObject({ protocol: 0, room });
+    expect(await old.next("state")).toMatchObject({ game: null });
+    expect(await old.next("error")).toMatchObject({ message: "Knurl was updated. Reload this page." });
+    expect(await old.next("error")).toMatchObject({ message: "Knurl was updated. Reload this page." });
+    const future = await client(app);
+    future.send({ type: "hello", protocol: 2, room, role: "scoreboard" } as never);
+    expect(await future.next("error")).toMatchObject({
       code: "bad-message",
       message: "Knurl was updated. Reload this page.",
     });
-    expect(await old.closed()).toBe(CLOSE.outdated);
+    expect(await future.closed()).toBe(CLOSE.outdated);
   });
 
   it("tells others when a member leaves", async () => {

@@ -214,7 +214,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - A leg can have at most 300 turns, and a whole match at most 1,500. A `takeout` beyond that is rejected with `game-too-long`.
 - Game commands from all connections in a room share a budget of about 10 per second (bursts of up to 30); beyond that they get `rate-limited` ("This room is busy").
 - The server pings every 30 seconds and drops sockets that did not answer the previous ping. Browsers and the `ws` library answer automatically.
-- Close codes: `4400` no `hello` in time, `4404` unknown room, `4426` the `hello` is for another protocol version (a page from before an update: reload it), `4429` room full, `1011` internal error.
+- Close codes: `4400` no `hello` in time, `4404` unknown room, `4426` the `hello` is for another protocol version (a page from before an update: reload it). A `hello` for protocol 0 is not closed: it gets a protocol 0 `welcome`, a `state` with no game, and the error "Knurl was updated. Reload this page." every 3 seconds, and its commands are refused with that error, so pages opened before protocol 1 show their lobby with a reload notice, `4429` room full, `1011` internal error.
 
 ## HTTP API
 

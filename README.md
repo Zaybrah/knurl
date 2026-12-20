@@ -55,6 +55,17 @@ To run the suite as on a slow phone network, delay every message from the server
 E2E_LATENCY_MS=300 pnpm --filter @knurl/web e2e
 ```
 
+### Checking an upgrade
+
+When a change bumps the protocol or the service worker, check what a page that stays open during the deploy does. Build the old version in a separate checkout, build this one, then:
+
+```sh
+cd apps/web
+OLD_DIR=../../../knurl-old node scripts/upgrade-check.mjs
+```
+
+It opens a TV on the old build with a game in progress and swaps the server to this build on the same port and database. The old TV must show the reload notice instead of stale scores, and one reload must land on the new build.
+
 ### Working on the web app
 
 Run the server and the Vite dev server side by side; Vite proxies `/api` and `/ws` to the server on port 8080:

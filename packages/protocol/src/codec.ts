@@ -30,19 +30,21 @@ function parse<S extends z.ZodType>(schema: S, raw: string): Parsed<z.output<S>>
 export const parseClientMessage = (raw: string): Parsed<ClientMessage> => parse(ClientMessageSchema, raw);
 export const parseServerMessage = (raw: string): Parsed<ServerMessage> => parse(ServerMessageSchema, raw);
 
-/** A hello from a client built for another protocol version: an old page that needs a reload. */
-export function isOtherProtocolHello(raw: string): boolean {
+/** The protocol version a raw hello asks for, or null when the message is not a hello. */
+export function helloProtocol(raw: string): unknown {
   try {
     const m = JSON.parse(raw) as unknown;
-    return (
-      typeof m === "object" &&
-      m !== null &&
-      (m as { type?: unknown }).type === "hello" &&
-      (m as { protocol?: unknown }).protocol !== PROTOCOL_VERSION
-    );
+    if (typeof m !== "object" || m === null || (m as { type?: unknown }).type !== "hello") return null;
+    return (m as { protocol?: unknown }).protocol;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** A hello from a client built for another protocol version: an old page that needs a reload. */
+export function isOtherProtocolHello(raw: string): boolean {
+  const v = helloProtocol(raw);
+  return v !== null && v !== PROTOCOL_VERSION;
 }
 
 /** The wire form of a game: its current leg, what is needed from earlier legs, and a summary for simple consumers. */

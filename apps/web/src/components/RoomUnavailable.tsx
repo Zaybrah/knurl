@@ -1,5 +1,6 @@
 import { Button } from "@knurl/ui";
 import { useLocation } from "wouter";
+import { reloadToLatest } from "../reload";
 import type { ConnectionStatus } from "../useRoom";
 
 /** Final screens for a room that cannot be joined. */
@@ -18,7 +19,7 @@ export function RoomUnavailable({
         <p className="muted">
           This page is from before the update. Reload it to rejoin room {code}; the game carries on.
         </p>
-        <Button variant="primary" size="lg" block onClick={() => location.reload()}>
+        <Button variant="primary" size="lg" block onClick={() => void reloadToLatest()}>
           Reload
         </Button>
       </main>

@@ -1,13 +1,13 @@
-import { describe, expect, it } from "vitest";
-import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
+import { describe, expect, it, vi } from "vitest";
+import { ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { engineStats } from "@knurl/rules";
-import { Hub, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, ROOM_COMMANDS_PER_SECOND } from "./hub";
+import { CLOSE, Hub, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
 /** Drives the hub without sockets. */
 function connect(hub: Hub) {
   const inbox: ServerMessage[] = [];
-  const session = hub.open({ send: (m) => inbox.push(m), close: () => {} });
+  const session = hub.open({ send: (m) => inbox.push(m as ServerMessage), close: () => {} });
   return {
     inbox,
     session,
@@ -252,5 +252,57 @@ describe("Hub cost bounds", () => {
       { winner: 0, turns: 295 },
       { winner: 1, turns: 295 },
     ]);
+  });
+});
+
+describe("Hub and pages from before protocol 1", () => {
+  const hello0 = (room: string) => JSON.stringify({ type: "hello", protocol: 0, room, role: "scoreboard" });
+
+  it("answers in messages protocol 0 accepts: its lobby without the old scores, and a lasting reload notice", () => {
+    vi.useFakeTimers();
+    try {
+      const { hub, room, join } = setup({ legacyNoticeMs: 3000 });
+      const live = join();
+      live.send(cricket);
+      live.send({ type: "throw", dart: { segment: "T20" } });
+      const old = connect(hub);
+      old.session.message(hello0(room.toLowerCase()));
+      // Every message passes the protocol 0 schema, so the old page renders it.
+      for (const m of old.inbox) expect(ServerMessageSchemaV0.safeParse(m).success, JSON.stringify(m)).toBe(true);
+      expect(old.inbox.map((m) => m.type)).toEqual(["welcome", "state", "error"]);
+      expect(old.inbox[0]).toMatchObject({ protocol: 0, room });
+      // No game: the old page shows its lobby, not frozen scores from before the update.
+      expect(old.inbox[1]).toMatchObject({ type: "state", game: null });
+      expect(old.inbox[2]).toMatchObject({ code: "bad-message", message: "Knurl was updated. Reload this page." });
+      // The old page clears an error after 4 s; repeating every 3 s keeps it showing.
+      vi.advanceTimersByTime(9000);
+      expect(old.errors()).toHaveLength(4);
+      // It stays connected (no close, so no "Reconnecting"), but is not a member and gets no broadcasts.
+      expect(old.session.joined).toBe(true);
+      live.send({ type: "throw", dart: { segment: "T19" } });
+      expect(old.inbox.filter((m) => m.type === "state")).toHaveLength(1);
+      expect(live.inbox.filter((m) => m.type === "members").at(-1)).toMatchObject({ members: [expect.anything()] });
+      // Its commands are refused with the same notice, and change nothing.
+      old.session.message(JSON.stringify({ type: "throw", dart: { segment: "S1" } }));
+      expect(old.errors().at(-1)).toMatchObject({ message: "Knurl was updated. Reload this page." });
+      expect(live.lastState().game?.turns[0]).toEqual([{ segment: "T20" }, { segment: "T19" }]);
+      // Closing stops the notices.
+      old.session.close();
+      const count = old.errors().length;
+      vi.advanceTimersByTime(30_000);
+      expect(old.errors()).toHaveLength(count);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still closes a hello for any other version with 4426, which pages from protocol 1 on understand", () => {
+    const { hub, room } = setup();
+    const closes: number[] = [];
+    const inbox: unknown[] = [];
+    const s = hub.open({ send: (m) => inbox.push(m), close: (code) => void closes.push(code) });
+    s.message(JSON.stringify({ type: "hello", protocol: 2, room, role: "remote" }));
+    expect(closes).toEqual([CLOSE.outdated]);
+    expect(inbox).toEqual([expect.objectContaining({ message: "Knurl was updated. Reload this page." })]);
   });
 });
