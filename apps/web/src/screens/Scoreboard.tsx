@@ -6,12 +6,13 @@ import {
   type GameState,
   type X01State,
 } from "@knurl/rules";
-import { Button, DartSlots, Score } from "@knurl/ui";
+import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useState } from "react";
 import { DeviceDots, TvBar } from "../components/Bars";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
+import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { gameLabel, oneDecimal, slotsFor } from "../format";
@@ -56,6 +57,7 @@ export function Scoreboard({ code }: { code: string }) {
           {gameLabel(game.log.config)}
           {!game.finished && (
             <>
+              {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
               {" · "}
               <span data-testid="round">Round {game.round}</span>
             </>
@@ -75,6 +77,8 @@ export function Scoreboard({ code }: { code: string }) {
             </Button>
           </div>
         </div>
+      ) : game.legWinner !== null ? (
+        <LegWon game={game} onNext={() => send({ type: "takeout" })} />
       ) : game.kind === "x01" ? (
         <X01Stage game={game} />
       ) : (
@@ -200,6 +204,7 @@ function X01Stage({ game }: { game: X01State }) {
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
           </h1>
+          <MatchLegs game={game} player={p} />
           <span className={`tv-state${current.bust ? " is-bad" : ""}`}>{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
@@ -236,7 +241,10 @@ function X01Stage({ game }: { game: X01State }) {
         {order.length > 0 && order.length <= 2
           ? order.map((i, k) => (
               <div key={i} className="tv-other">
-                <span className="tv-other__name">{players[i]}</span>
+                <span className="spread">
+                  <span className="tv-other__name">{players[i]}</span>
+                  <MatchLegs game={game} player={i} />
+                </span>
                 <span data-testid={`score-${i}`}>
                   <Score size="tv-m" value={game.remaining[i]!} label={`${players[i]}, ${game.remaining[i]} left`} />
                 </span>
@@ -312,8 +320,11 @@ function CricketStage({ game }: { game: CricketState }) {
   const thrown = current.darts.length;
   const side = (i: number, right: boolean) => (
     <div className={`tv-cricket__side${right ? " is-right" : ""}${i === p ? " is-now" : ""}`}>
-      <span className="tv-other__name" data-testid={i === p ? "current-player" : undefined}>
-        {players[i]}
+      <span className="row" style={right ? { flexDirection: "row-reverse" } : undefined}>
+        <span className="tv-other__name" data-testid={i === p ? "current-player" : undefined}>
+          {players[i]}
+        </span>
+        <MatchLegs game={game} player={i} />
       </span>
       <div className="tv-cricket__head" style={right ? { flexDirection: "row-reverse" } : undefined}>
         <span data-testid={`score-${i}`}>
@@ -396,5 +407,15 @@ function CricketStage({ game }: { game: CricketState }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Legs won as dots, only in matches of more than one leg. */
+function MatchLegs({ game, player }: { game: GameState; player: number }) {
+  if (game.legsToWin <= 1) return null;
+  return (
+    <span style={{ fontSize: "calc(var(--k-u) * 26)" }}>
+      <Legs won={game.legsWon[player]!} of={game.legsToWin} />
+    </span>
   );
 }

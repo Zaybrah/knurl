@@ -5,6 +5,8 @@ export const MAX_PLAYERS = 6;
 export const DARTS_PER_TURN = 3;
 export const MIN_START_SCORE = 2;
 export const MAX_START_SCORE = 9999;
+/** A match is "first to N legs", N from 1 to MAX_LEGS. */
+export const MAX_LEGS = 11;
 
 export interface X01Config {
   kind: "x01";
@@ -14,6 +16,8 @@ export interface X01Config {
   inMode: "straight" | "double";
   /** "double": finish on a double or the bull. "master": also trebles. "straight": any segment. */
   outMode: "double" | "master" | "straight";
+  /** First to this many legs wins; default 1 (a single leg). */
+  legs?: number;
 }
 
 export interface CricketConfig {
@@ -21,6 +25,8 @@ export interface CricketConfig {
   players: string[];
   /** "standard": extra marks score for you. "cutthroat": they score for opponents who have not closed. */
   mode: "standard" | "cutthroat";
+  /** First to this many legs wins; default 1 (a single leg). */
+  legs?: number;
 }
 
 export type GameConfig = X01Config | CricketConfig;
@@ -35,8 +41,9 @@ export interface Dart {
 }
 
 /**
- * The authoritative record of a game: darts per turn. Turn `t` belongs to player `t % players.length`.
- * The last turn is the current one and may be empty. Everything else is derived from this.
+ * The authoritative record of a game (a match of one or more legs): darts per turn, all legs in a row.
+ * The turn after a leg-winning turn starts the next leg, and each leg's first thrower moves one place
+ * along. The last turn is the current one and may be empty. Everything else is derived from this.
  */
 export interface GameLog {
   config: GameConfig;
@@ -55,12 +62,15 @@ export interface DartOutcome extends Dart {
 export interface TurnSummary {
   turn: number;
   player: number;
+  /** 0-based leg. */
+  leg: number;
   darts: DartOutcome[];
   /** X01: points deducted this turn (0 on a bust). Cricket: points scored (standard) or given to opponents (cut-throat). */
   scored: number;
   bust: boolean;
-  /** The game ended during this turn (in cut-throat Cricket the winner may be another player). */
+  /** A leg ended during this turn (in cut-throat Cricket the winner may be another player). */
   win: boolean;
+  legWinner: number | null;
   /** False only for the current turn while it can still take darts. */
   closed: boolean;
 }
@@ -70,10 +80,18 @@ interface GameStateBase {
   turns: TurnSummary[];
   turnIndex: number;
   currentPlayer: number;
-  /** 1-based round number. */
+  /** 1-based round number within the current leg. */
   round: number;
+  /** First to this many legs. */
+  legsToWin: number;
+  /** 0-based current leg. */
+  leg: number;
+  legsWon: number[];
+  /** Set when the current turn won a leg: who won it. With the match not over, a takeout starts the next leg. */
+  legWinner: number | null;
   /** The current turn has three darts, a bust or a win and needs a takeout (next player). */
   turnClosed: boolean;
+  /** The match is over. */
   finished: boolean;
   winner: number | null;
 }
@@ -82,7 +100,7 @@ export interface X01State extends GameStateBase {
   kind: "x01";
   remaining: number[];
   opened: boolean[];
-  /** Suggested finish for the current player with the darts left in this turn, if there is one. */
+  /** Remaining scores in the current leg. Suggested finish for the current player with the darts left, if any. */
   checkout: Segment[] | null;
 }
 
@@ -90,7 +108,7 @@ export const CRICKET_TARGETS = [15, 16, 17, 18, 19, 20, 25] as const;
 
 export interface CricketState extends GameStateBase {
   kind: "cricket";
-  /** marks[player][i] for CRICKET_TARGETS[i], capped at 3. */
+  /** In the current leg: marks[player][i] for CRICKET_TARGETS[i], capped at 3. */
   marks: number[][];
   points: number[];
 }

@@ -12,11 +12,13 @@ export interface PlayerStats {
   player: number;
   name: string;
   darts: number;
-  /** X01: points scored (busted turns score 0). Cricket: the player's points on the scoreboard. */
+  /** Legs won in the match. */
+  legsWon: number;
+  /** X01: points scored (busted turns score 0). Cricket: the player's points in the current or last leg. */
   points: number;
   /** X01: points per three darts. */
   threeDartAverage: number;
-  /** X01: average over the player's first three turns. */
+  /** X01: average over the player's first three turns of each leg. */
   firstNineAverage: number;
   /** X01: best turn score. Cricket: most marks in one turn. */
   highestTurn: number;
@@ -46,7 +48,7 @@ export function playerStats(state: GameState): PlayerStats[] {
     const darts = turns.flatMap((t) => t.darts);
     // Cricket turn scores in cut-throat are points given to opponents, so use the scoreboard.
     const points = state.kind === "x01" ? turns.reduce((a, t) => a + t.scored, 0) : state.points[player]!;
-    const first9 = turns.slice(0, 3);
+    const first9 = turns.filter((t) => turns.filter((u) => u.leg === t.leg && u.turn < t.turn).length < 3);
     const first9Darts = first9.reduce((a, t) => a + t.darts.length, 0);
     const outMode = config.kind === "x01" ? config.outMode : "double";
     const attempts =
@@ -66,6 +68,7 @@ export function playerStats(state: GameState): PlayerStats[] {
     return {
       player,
       name,
+      legsWon: state.legsWon[player]!,
       darts: darts.length,
       points,
       threeDartAverage: x01 && darts.length ? round2((points / darts.length) * 3) : 0,

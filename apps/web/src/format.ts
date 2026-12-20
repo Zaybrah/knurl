@@ -1,11 +1,12 @@
 import type { DartSlot } from "@knurl/ui";
 import type { GameConfig, GameState, TurnSummary } from "@knurl/rules";
 
-/** "501 · Double out", "Cricket · Cut-throat". */
+/** "501 · Double out · First to 3 legs", "Cricket · Cut-throat". */
 export function gameLabel(config: GameConfig): string {
-  if (config.kind === "cricket") return config.mode === "cutthroat" ? "Cricket · Cut-throat" : "Cricket";
+  const legs = (config.legs ?? 1) > 1 ? ` · First to ${config.legs} legs` : "";
+  if (config.kind === "cricket") return (config.mode === "cutthroat" ? "Cricket · Cut-throat" : "Cricket") + legs;
   const out = { double: "Double out", master: "Master out", straight: "Straight out" }[config.outMode];
-  return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}`;
+  return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}${legs}`;
 }
 
 /** A turn's darts as @knurl/ui dart slots; `compact` keeps notes short for narrow rows. */

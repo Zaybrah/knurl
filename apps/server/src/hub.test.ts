@@ -42,13 +42,13 @@ describe("Hub limits", () => {
     expect(c.lastState().game?.turns[4]).toEqual([{ segment: "T20" }]);
   });
 
-  it("keeps the default cap cheap: 300 turns of commands stay fast", () => {
+  it("keeps the default cap cheap: 600 turns of commands stay fast", () => {
     const { join } = setup({ burst: 1e9 });
     const c = join();
     c.send(cricket);
     const start = performance.now();
-    for (let i = 0; i < 400; i++) c.send({ type: "takeout" });
-    expect(c.lastState().game?.turns).toHaveLength(300);
+    for (let i = 0; i < 700; i++) c.send({ type: "takeout" });
+    expect(c.lastState().game?.turns).toHaveLength(600);
     expect(performance.now() - start).toBeLessThan(5000);
   });
 

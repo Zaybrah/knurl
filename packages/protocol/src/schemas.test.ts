@@ -19,13 +19,14 @@ describe("client messages", () => {
     );
     expect(r.ok && r.value).toEqual({
       type: "game.start",
-      config: { kind: "x01", players: ["Ann", "Bob"], startScore: 501, inMode: "straight", outMode: "double" },
+      config: { kind: "x01", players: ["Ann", "Bob"], startScore: 501, inMode: "straight", outMode: "double", legs: 1 },
     });
     const c = parseClientMessage(JSON.stringify({ type: "game.start", config: { kind: "cricket", players: ["A"] } }));
     expect(c.ok && c.value.type === "game.start" && c.value.config).toEqual({
       kind: "cricket",
       players: ["A"],
       mode: "standard",
+      legs: 1,
     });
   });
 
@@ -41,6 +42,7 @@ describe("client messages", () => {
       { type: "game.start", config: { kind: "cricket", players: ["1", "2", "3", "4", "5", "6", "7"] } },
     ],
     ["empty name", { type: "game.start", config: { kind: "cricket", players: [" "] } }],
+    ["twelve legs", { type: "game.start", config: { kind: "cricket", players: ["A"], legs: 12 } }],
     ["dart index 3", { type: "correct", turn: 0, index: 3, dart: { segment: "S1" } }],
     ["confidence above 1", { type: "throw", dart: { segment: "S1", confidence: 2 } }],
     ["x without y", { type: "throw", dart: { segment: "S1", x: 3 } }],
@@ -83,8 +85,12 @@ describe("snapshots", () => {
       finished: false,
       winner: null,
       scores: [441, 501],
+      legsToWin: 1,
+      leg: 0,
+      legsWon: [0, 0],
+      legWinner: null,
     });
-    expect(fromSnapshot(snap)).toEqual(log);
+    expect(fromSnapshot(snap)).toEqual({ ...log, config: { ...log.config, legs: 1 } });
     const wire = parseServerMessage(JSON.stringify({ type: "state", seq: 3, game: snap }));
     expect(wire.ok).toBe(true);
   });

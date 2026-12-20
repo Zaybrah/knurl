@@ -123,3 +123,34 @@ test("Cricket on the TV, and the camera role", async ({ browser }) => {
   await expect(cam.getByTestId("detector-status")).toHaveText("Ready");
   await shot(cam, "camera");
 });
+
+test("match play: legs dots, leg won and match over", async ({ browser }) => {
+  const { tv, phone, code } = await room(browser);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("radio", { name: "301" }).click();
+  await phone.getByRole("button", { name: "More legs" }).click();
+  await phone.getByLabel("Player 1 name").fill("Gerrit");
+  await phone.getByLabel("Player 2 name").fill("Sanne");
+  await shot(phone, "new-game-legs");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  const visit = async (darts: string[], end = true) => {
+    for (const s of darts) await tap(phone, s);
+    if (end) await phone.getByRole("button", { name: "Next player" }).click();
+  };
+  await visit(["T20", "T20", "T20"]);
+  await visit(["T20", "S20", "S5"]);
+  await visit(["T20", "T11", "D14"], false);
+  await expect(tv.getByTestId("leg-winner")).toBeVisible();
+  await shot(tv, "tv-leg-won");
+  await shot(phone, "remote-leg-won");
+  await phone.getByRole("button", { name: "Start next leg" }).click();
+  await visit(["T20", "S20", "S1"]);
+  await expect(tv.getByTestId("leg")).toHaveText(" · Leg 2");
+  await shot(tv, "tv-x01-legs");
+  await visit(["T20", "T20", "T20"]);
+  await visit(["S1", "S1", "S1"]);
+  await visit(["T20", "T11", "D14"], false);
+  await expect(tv.getByTestId("winner")).toBeVisible();
+  await shot(tv, "tv-match-won");
+});

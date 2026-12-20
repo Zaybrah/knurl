@@ -34,7 +34,8 @@ export function toSnapshot(id: string, log: GameLog): GameSnapshot {
   const s = gameState(log);
   return {
     id,
-    config: s.log.config,
+    // Games saved before matches existed have no legs field; they were single legs.
+    config: { ...s.log.config, legs: s.legsToWin },
     turns: s.log.turns,
     summary: {
       turnIndex: s.turnIndex,
@@ -44,6 +45,10 @@ export function toSnapshot(id: string, log: GameLog): GameSnapshot {
       finished: s.finished,
       winner: s.winner,
       scores: s.kind === "x01" ? s.remaining : s.points,
+      legsToWin: s.legsToWin,
+      leg: s.leg,
+      legsWon: s.legsWon,
+      legWinner: s.legWinner,
     },
   };
 }

@@ -42,7 +42,7 @@ export interface HubOptions {
 }
 
 export const MAX_MEMBERS_PER_ROOM = 16;
-export const MAX_TURNS_PER_GAME = 300;
+export const MAX_TURNS_PER_GAME = 600;
 
 class HubError extends Error {
   constructor(
