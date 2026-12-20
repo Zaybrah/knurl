@@ -1153,3 +1153,34 @@ test("a connection that silently stops answering counts as lost within seconds",
   await expect(slot(phone, 0)).toHaveAccessibleName(/^S5, 5 points/);
   await ctx.close();
 });
+
+test("the caller stays silent about visits played while the TV was disconnected", async ({ browser }) => {
+  const scoreboardContext = await newContext(browser, { viewport: { width: 1280, height: 720 } });
+  const remoteContext = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+  const spoken = await recordSpeech(scoreboard);
+  const tvSocket = await cuttableSocket(scoreboard);
+  const code = await apiRoom(scoreboard);
+  await scoreboard.goto(`/r/${code}/scoreboard`);
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await scoreboard.getByRole("button", { name: /^Caller/ }).click();
+  await expect.poll(spoken).toEqual(["Caller on"]);
+  // The TV loses its connection while a whole visit is played.
+  tvSocket.cut();
+  await expect(scoreboard.getByText("Connection lost", { exact: false })).toBeVisible({ timeout: 15_000 });
+  for (const s of ["T20", "T20", "T20"]) await tap(remote, s);
+  await pressNext(remote);
+  tvSocket.restore();
+  await expect(scoreboard.getByTestId("current-player")).toContainText("Player 2", { timeout: 20_000 });
+  // Catching up says nothing about the 180 it missed.
+  await scoreboard.waitForTimeout(300);
+  expect(await spoken()).toEqual(["Caller on"]);
+  // The next visit, seen live, is called.
+  for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
+  await expect.poll(spoken).toEqual(["Caller on", "Three"]);
+  await scoreboardContext.close();
+  await remoteContext.close();
+});
