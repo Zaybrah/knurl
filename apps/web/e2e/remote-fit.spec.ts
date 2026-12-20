@@ -127,3 +127,49 @@ test("darts waiting to be sent keep the visit's slots inside a 320 px screen", a
   await expectFits(remote, 320, 568, "waiting-sent");
   await ctx.close();
 });
+
+for (const [width, height] of [
+  [390, 844],
+  [320, 568],
+] as const) {
+  test(`offline at ${width}×${height}, the bar says so and the board stays put between taps`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const remote = await ctx.newPage();
+    const code = await apiRoom(remote);
+    await remote.goto(`/r/${code}/remote`);
+    await expectOpen(remote);
+    await start(remote, "301");
+    const top = () => remote.locator("svg.k-board").evaluate((b) => Math.round(b.getBoundingClientRect().top));
+    const tops = [await top()];
+    await ctx.setOffline(true);
+    await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+    // The bar turns into the offline notice, with the count; the hint is styled as a problem.
+    const bar = remote.getByTestId("phone-bar");
+    await expect(bar).toHaveClass(/is-offline/);
+    await expect(bar).toContainText("Offline · nothing waiting");
+    await expect(remote.getByTestId("remote-hint")).toHaveClass(/is-problem/);
+    // Going offline is announced once, by an alert that takes no space.
+    await expect(remote.getByRole("alert")).toContainText("Connection lost");
+    tops.push(await top());
+    const miss = remote.getByRole("button", { name: "Miss", exact: true });
+    await miss.click();
+    tops.push(await top());
+    await miss.click();
+    await expect(bar).toContainText("Offline · 2 waiting");
+    tops.push(await top());
+    // Undo's notice takes the hint's place; the bar still says what is waiting.
+    await remote.getByRole("button", { name: "Undo" }).click();
+    await expect(bar).toContainText("Offline · 1 waiting");
+    tops.push(await top());
+    expect(new Set(tops).size, `board top online, offline, after 1 and 2 darts, after Undo: ${tops.join(", ")}`).toBe(
+      1,
+    );
+    await expectFits(remote, width, height, `offline-undo-${width}`);
+    await ctx.setOffline(false);
+    await expectOpen(remote, 20_000);
+    await expect(bar).not.toHaveClass(/is-offline/);
+    await expect(bar).toContainText(`Room ${code}`);
+    expect(await top()).toBe(tops[0]);
+    await ctx.close();
+  });
+}

@@ -204,11 +204,32 @@ a {
 .remote-more .typed {
   margin-top: var(--k-space-2);
 }
-/* One fixed slot above the board for the hint or the undo toast. */
+/* One fixed slot above the board for the hint or the undo toast: never squeezed, so the board doesn't
+   move between taps whatever the slot says. */
 .remote-status {
   display: grid;
   align-items: center;
   height: var(--k-tap);
+  flex-shrink: 0;
+}
+/* Offline on the board layout, the bar itself says so ("Offline · 2 waiting", red) in a row that is always
+   there, so the board doesn't move. The banner stays for screen readers only: its alert is announced once. */
+.phone-bar.is-offline {
+  margin-block: -3px;
+  margin-inline: -8px;
+  padding: 3px 8px;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-bad-tint);
+  box-shadow: inset 0 0 0 1px var(--k-bad-line);
+  color: var(--k-ink);
+}
+.phone--fill .phone-offline {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .remote-status .k-toast {
   min-height: var(--k-tap);
@@ -398,10 +419,8 @@ a {
   .phone--fill .k-score--phone {
     font-size: 56px;
   }
-  /* Never squeezed (the board gives way first, down to its 220 px), so a two-line hint stays readable. */
   .phone--fill .remote-status {
     height: 32px;
-    flex-shrink: 0;
   }
   .phone--fill .remote-status .k-toast {
     min-height: 32px;
@@ -413,11 +432,6 @@ a {
   }
   .phone--fill .remote-more summary {
     min-height: 44px;
-  }
-  /* Offline, the bar says "Reconnecting" and the hint above the board says what is waiting (announced
-     too), so the banner would only push the actions off the screen. */
-  .phone--fill .phone-offline {
-    display: none;
   }
 }
 @media (max-height: 680px) {

@@ -18,20 +18,30 @@ export function PhoneBar({
   room,
   context,
   offline = "Connection lost. The scores are safe on the server. Tapping is paused until the connection is back.",
+  offlineLine,
 }: {
   code: string;
   room: RoomConnection;
   context?: string | undefined;
   /** What the banner says while the connection is gone. */
   offline?: string;
+  /** Given, the bar itself shows this while the connection is gone ("Offline · 2 waiting"), in place of the room. */
+  offlineLine?: string | undefined;
 }) {
   const c = CONNECTION[room.status];
+  const down = room.status === "reconnecting" && offlineLine !== undefined;
   return (
     <>
-      <header className="phone-bar spread">
+      <header className={`phone-bar spread${down ? " is-offline" : ""}`} data-testid="phone-bar">
         <span>
-          Room {code}
-          {context ? ` · ${context}` : ""}
+          {down ? (
+            offlineLine
+          ) : (
+            <>
+              Room {code}
+              {context ? ` · ${context}` : ""}
+            </>
+          )}
         </span>
         <span data-testid="connection" data-status={room.status}>
           <span className={`dot${c.tone === "dim" ? "" : ` dot--${c.tone}`}`} aria-hidden="true" />
