@@ -38,6 +38,12 @@ export function validateConfig(config: GameConfig): void {
   }
 }
 
+/** The same game again with the next player throwing first: everyone moves along one place. */
+export function rematchConfig(config: GameConfig): GameConfig {
+  const [first, ...rest] = config.players;
+  return { ...config, players: first === undefined ? [] : [...rest, first] };
+}
+
 export function newGame(config: GameConfig): GameLog {
   validateConfig(config);
   return { config, turns: [[]] };

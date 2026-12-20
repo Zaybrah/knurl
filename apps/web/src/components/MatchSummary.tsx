@@ -77,7 +77,9 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
           </tbody>
         </table>
         <p className="tv-text" style={{ marginTop: "calc(var(--k-u) * 32)" }}>
-          Start a rematch or a new game from a remote.
+          {game.log.config.players.length > 1
+            ? `In a rematch, ${game.log.config.players[1]} throws first.`
+            : "Rematch to play the same game again."}
         </p>
       </section>
       {heat.length > 0 && (

@@ -1,4 +1,4 @@
-import { playerStats, type Dart, type GameState } from "@knurl/rules";
+import { playerStats, rematchConfig, type Dart, type GameState } from "@knurl/rules";
 import { Board, Button, DartSlots, Legs, Score, spokenSegment, type BoardSelection } from "@knurl/ui";
 import { Undo2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -110,6 +110,20 @@ export function Remote({ code }: { code: string }) {
                   .join(" · ")}
                 . The full stats are on the scoreboard.
               </p>
+              <Button
+                variant="primary"
+                size="lg"
+                block
+                disabled={!connected}
+                onClick={() => send({ type: "game.start", config: rematchConfig(game.log.config) })}
+              >
+                Rematch
+              </Button>
+              {game.log.config.players.length > 1 && (
+                <p className="muted">
+                  Same game, {game.log.config.players[1]} throws first. Or set up a new one below.
+                </p>
+              )}
             </section>
           )}
           <GameSetup key={snapshot?.id ?? "none"} previous={game?.log.config} onStart={send} disabled={!connected} />
