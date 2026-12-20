@@ -204,11 +204,32 @@ a {
 .remote-more .typed {
   margin-top: var(--k-space-2);
 }
-/* One fixed slot above the board for the hint or the undo toast. */
+/* One fixed slot above the board for the hint or the undo toast: never squeezed, so the board doesn't
+   move between taps whatever the slot says. */
 .remote-status {
   display: grid;
   align-items: center;
   height: var(--k-tap);
+  flex-shrink: 0;
+}
+/* Offline on the board layout, the bar itself says so ("Offline · 2 waiting", red) in a row that is always
+   there, so the board doesn't move. The banner stays for screen readers only: its alert is announced once. */
+.phone-bar.is-offline {
+  margin-block: -3px;
+  margin-inline: -8px;
+  padding: 3px 8px;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-bad-tint);
+  box-shadow: inset 0 0 0 1px var(--k-bad-line);
+  color: var(--k-ink);
+}
+.phone--fill .phone-offline {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .remote-status .k-toast {
   min-height: var(--k-tap);
@@ -374,8 +395,18 @@ a {
   }
   .phone--fill .remote-name {
     min-width: 0;
+  }
+  /* text-overflow only works on a block that clips its own text, not on the flex row around it. */
+  .phone--fill .remote-name__text,
+  .phone--fill .phone-bar > :first-child {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The bar stays one line: "Room K7QP2M · Around the clock" is cut short before "Reconnecting" wraps it. */
+  .phone--fill .phone-bar > :last-child {
+    flex: none;
     white-space: nowrap;
   }
   .phone--fill .remote-checkout {
@@ -410,6 +441,9 @@ a {
   }
 }
 @media (max-height: 600px) {
+  .phone--fill {
+    gap: 6px;
+  }
   .phone--fill .k-score--phone {
     font-size: 48px;
   }

@@ -334,12 +334,13 @@ export function Remote({ code }: { code: string }) {
           code={code}
           room={room}
           offline="Connection lost. Keep scoring: your taps are kept and sent when it is back."
+          offlineLine={`Offline · ${waitingCount === 0 ? "nothing" : waitingCount} waiting`}
           context={`${gameLabel(game.log.config).split(" · ")[0]}${game.legsToWin > 1 ? ` · Leg ${game.leg + 1}` : ""}`}
         />
         <div className="remote-head" data-testid="remote-player">
           <div>
             <div className="remote-name row">
-              {players[game.currentPlayer]}
+              <span className="remote-name__text">{players[game.currentPlayer]}</span>
               {game.legsToWin > 1 && (
                 <span style={{ fontSize: "var(--k-text-sm)" }}>
                   <Legs won={game.legsWon[game.currentPlayer]!} of={game.legsToWin} />
@@ -446,7 +447,10 @@ export function Remote({ code }: { code: string }) {
               )}
             </div>
           ) : (
-            <p className={`remote-hint${selected ? " is-correcting" : ""}`} data-testid="remote-hint">
+            <p
+              className={`remote-hint${selected ? " is-correcting" : offline || room.queueFull ? " is-problem" : ""}`}
+              data-testid="remote-hint"
+            >
               {room.queueFull
                 ? `Too many darts waiting (${countQueued(room.pending.map((e) => e.command))}). Reconnect to send them, then carry on`
                 : offline
