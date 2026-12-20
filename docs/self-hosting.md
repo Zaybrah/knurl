@@ -77,3 +77,23 @@ docker compose up -d --build     # add -f docker-compose.yml -f docker-compose.h
 ```
 
 The database schema migrates automatically on start.
+
+## Logs
+
+Knurl writes its log to standard output, so Docker keeps it. Docker's default `json-file` driver never deletes old log lines, so on a server that runs for months they can fill the disk. The Compose files here rotate the logs: at most three files of 10 MB per container. With `docker run`, pass the same limits:
+
+```sh
+docker run -d --name knurl --log-opt max-size=10m --log-opt max-file=3 -p 8080:8080 -e TRUST_PROXY=false -v knurl-data:/data knurl
+```
+
+Or set them once for every container in `/etc/docker/daemon.json` (`"log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" }`) and restart Docker; containers created afterwards use them.
+
+## Errors from browsers
+
+When a screen fails in a browser, the page reports it to the server, which writes one `client error` warning to its log: the error message and stack, the route pattern (such as `/r/:code/remote`, never the room code itself), the app version and the browser's user agent. Room codes, player ids and names in paths are replaced with placeholders, no IP address is logged for these reports, and each field is capped (the stack at 2,000 characters). The same error is logged once per 10 minutes, and the next line says how often it repeated in between. The server accepts at most 10 reports a minute from one address (an IPv6 /64 counts as one address) and logs at most 20 reports, and at most 48 KB of them, a minute in total: about 70 MB a day at the very worst.
+
+The app version is the commit the image was built from: the build reads it from the `.git` files in the checkout (`.dockerignore` keeps only `HEAD`, `packed-refs` and `refs/heads`), so a plain `docker build` or a deploy tool that clones the repository gets it without extra settings. To set it yourself, pass the `KNURL_VERSION` build argument:
+
+```sh
+docker build --build-arg KNURL_VERSION=2026.12.1 -t knurl .
+```

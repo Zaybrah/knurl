@@ -1,9 +1,17 @@
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
-import { playerName, toSnapshot, RoomCodeSchema } from "@knurl/protocol";
+import {
+  CLIENT_ERROR_LIMITS,
+  ClientErrorReportSchema,
+  playerName,
+  RoomCodeSchema,
+  scrubPaths,
+  toSnapshot,
+} from "@knurl/protocol";
 import { gameState, playerStats } from "@knurl/rules";
 import Fastify, { type FastifyReply, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
+import { addressKey } from "./address";
 import { CLOSE, Hub, type HubOptions } from "./hub";
 import { summarisePlayer } from "./stats";
 import type { Store } from "./store";
@@ -20,17 +28,32 @@ export interface AppOptions {
   heartbeatMs?: number;
   /** Rooms a single IP address may create per minute. */
   roomsPerMinute?: number;
+  /** Client error reports a single IP address (or IPv6 /64) may send per minute. */
+  clientErrorsPerMinute?: number;
+  /** The clock for the client error windows; for tests. */
+  now?: () => number;
   /** Rooms unused for this long are deleted with their games; 0 keeps them forever. */
   roomTtlMs?: number;
   hub?: HubOptions;
 }
 
 const MINUTE = 60_000;
+/**
+ * Client error reports logged per minute from everyone together, in number and in bytes, so neither a
+ * broken release nor someone with many addresses can fill the disk: at most about 70 MB of log a day.
+ */
+const CLIENT_ERRORS_PER_MINUTE_TOTAL = 20;
+const CLIENT_ERROR_BYTES_PER_MINUTE = 48 * 1024;
+/** The same message and stack is logged once per this window; the next line says how often it repeated. */
+const CLIENT_ERROR_REPEAT_MS = 10 * MINUTE;
+const CLIENT_ERROR_KINDS_REMEMBERED = 500;
 const HOUR = 60 * MINUTE;
 
 export async function buildApp(o: AppOptions) {
   const { store, publicDir, logger = false, helloTimeoutMs = 10_000, heartbeatMs = 30_000 } = o;
   const roomsPerMinute = o.roomsPerMinute ?? 10;
+  const clientErrorsPerMinute = o.clientErrorsPerMinute ?? 10;
+  const now = o.now ?? Date.now;
   const roomTtlMs = o.roomTtlMs ?? 30 * 24 * HOUR;
   const trust = o.trustProxy ?? 1;
   // A hop count trusts only the nearest proxies, so the client's own address is the one the last
@@ -59,6 +82,8 @@ export async function buildApp(o: AppOptions) {
   const cleanup = () => {
     const t = Date.now();
     for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
+    for (const [ip, w] of reported) if (t - w.since >= MINUTE) reported.delete(ip);
+    for (const [k, r] of repeats) if (t - r.since >= CLIENT_ERROR_REPEAT_MS) repeats.delete(k);
     if (roomTtlMs > 0) {
       const removed = store.deleteIdleRooms(t - roomTtlMs, hub.liveRooms());
       if (removed > 0) app.log.info(`deleted ${removed} idle rooms`);
@@ -87,7 +112,8 @@ export async function buildApp(o: AppOptions) {
 
   app.post("/api/rooms", (req, reply) => {
     const t = Date.now();
-    const w = created.get(req.ip);
+    const key = addressKey(req.ip);
+    const w = created.get(key);
     if (w && t - w.since < MINUTE) {
       if (w.count >= roomsPerMinute) {
         const wait = Math.max(1, Math.ceil((w.since + MINUTE - t) / 1000));
@@ -98,11 +124,62 @@ export async function buildApp(o: AppOptions) {
       }
       w.count++;
     } else {
-      created.set(req.ip, { count: 1, since: t });
+      created.set(key, { count: 1, since: t });
     }
     return reply.code(201).send({ code: hub.createRoom() });
   });
 
+  // Errors from browsers, so problems on a deployment show up in its log. Only what the schema allows is
+  // logged: message, stack, route pattern, app version and user agent, capped, with paths scrubbed. The
+  // route's own request log is off (logLevel), so no IP address or URL is written for it.
+  const reported = new Map<string, { count: number; since: number }>();
+  const repeats = new Map<string, { since: number; repeated: number }>();
+  let reportsWindow = { count: 0, bytes: 0, since: 0 };
+  app.post("/api/client-errors", { logLevel: "warn", bodyLimit: 16 * 1024 }, (req, reply) => {
+    const t = now();
+    if (t - reportsWindow.since >= MINUTE) reportsWindow = { count: 0, bytes: 0, since: t };
+    const address = addressKey(req.ip);
+    let w = reported.get(address);
+    if (!w || t - w.since >= MINUTE) {
+      w = { count: 0, since: t };
+      reported.set(address, w);
+    }
+    w.count++;
+    if (w.count > clientErrorsPerMinute || reportsWindow.count >= CLIENT_ERRORS_PER_MINUTE_TOTAL) {
+      return reply.code(429).send({ error: "Too many error reports" });
+    }
+    const parsed = ClientErrorReportSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Not a client error report" });
+    const r = parsed.data;
+    const message = scrubPaths(r.message);
+    const stack = r.stack === undefined ? undefined : scrubPaths(r.stack);
+    // A broken screen sends the same error from every device: log it once per window, with a count.
+    const kind = `${message}\n${stack ?? ""}`;
+    const seen = repeats.get(kind);
+    if (seen && t - seen.since < CLIENT_ERROR_REPEAT_MS) {
+      seen.repeated++;
+      return reply.code(204).send();
+    }
+    const clientError = {
+      message,
+      ...(stack !== undefined && { stack }),
+      route: r.route,
+      version: r.version,
+      userAgent: (req.headers["user-agent"] ?? "").slice(0, CLIENT_ERROR_LIMITS.userAgent),
+      ...(seen && seen.repeated > 0 && { repeated: seen.repeated }),
+    };
+    const bytes = JSON.stringify(clientError).length;
+    if (reportsWindow.bytes + bytes > CLIENT_ERROR_BYTES_PER_MINUTE) {
+      return reply.code(429).send({ error: "Too many error reports" });
+    }
+    reportsWindow.count++;
+    reportsWindow.bytes += bytes;
+    repeats.delete(kind);
+    repeats.set(kind, { since: t, repeated: 0 });
+    if (repeats.size > CLIENT_ERROR_KINDS_REMEMBERED) repeats.delete(repeats.keys().next().value!);
+    app.log.warn({ clientError }, "client error");
+    return reply.code(204).send();
+  });
   app.get<{ Params: { code: string } }>("/api/rooms/:code", (req, reply) => {
     const code = RoomCodeSchema.safeParse(req.params.code);
     const info = code.success ? hub.roomInfo(code.data) : undefined;

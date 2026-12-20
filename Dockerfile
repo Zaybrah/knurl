@@ -19,6 +19,9 @@ WORKDIR /src
 COPY --from=manifests /src ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
 COPY . .
+# The version in client error reports: by default the commit, read from the .git files .dockerignore keeps.
+# --build-arg KNURL_VERSION=<anything> overrides it.
+ARG KNURL_VERSION
 RUN pnpm --filter @knurl/server --filter @knurl/web build
 # The server bundle includes the workspace packages; only its own third-party dependencies are needed at runtime.
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm --filter @knurl/server deploy --prod --legacy /out
