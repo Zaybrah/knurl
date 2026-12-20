@@ -69,6 +69,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@knurl/detector-onnx':
+        specifier: workspace:*
+        version: link:../../packages/detector-onnx
       '@knurl/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -81,6 +84,9 @@ importers:
       lucide-react:
         specifier: ^1.94.0
         version: 1.94.0(@types/react@19.3.4)(react@19.3.1)
+      onnxruntime-web:
+        specifier: ^1.31.1
+        version: 1.31.1
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
