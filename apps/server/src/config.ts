@@ -13,7 +13,11 @@ export interface Config {
   /** 0 keeps rooms forever. */
   roomTtlDays: number;
   roomsPerMinute: number;
+  /** How the request log shows client addresses: truncated (default), none, or full. */
+  logClientAddress: LogClientAddress;
 }
+
+export type LogClientAddress = "truncated" | "none" | "full";
 
 /** Reads configuration from environment variables; empty values count as unset. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -39,7 +43,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: trustProxy(get("TRUST_PROXY")),
     roomTtlDays: int("ROOM_TTL_DAYS", 30, 0, 36500),
     roomsPerMinute: int("ROOMS_PER_MINUTE", 10, 1, 10000),
+    logClientAddress: logClientAddress(get("LOG_CLIENT_ADDRESS")),
   };
+}
+
+function logClientAddress(raw: string | undefined): LogClientAddress {
+  const v = raw?.toLowerCase() ?? "truncated";
+  if (v === "truncated" || v === "none" || v === "full") return v;
+  throw new Error(`LOG_CLIENT_ADDRESS must be truncated, none or full, got ${raw}`);
 }
 
 /**

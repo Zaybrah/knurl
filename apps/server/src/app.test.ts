@@ -520,3 +520,52 @@ describe("room creation limit", () => {
     expect((await post("2001:db8:5:7::1")).statusCode).toBe(201);
   });
 });
+
+describe("request log", () => {
+  async function logged(opts: Partial<Parameters<typeof buildApp>[0]> = {}) {
+    const lines: string[] = [];
+    const app = await start(undefined, {
+      logger: { level: "info", stream: { write: (l: string) => void lines.push(l) } },
+      ...opts,
+    });
+    const requests = () =>
+      lines.map((l) => JSON.parse(l) as { req?: Record<string, unknown> }).flatMap((l) => (l.req ? [l.req] : []));
+    return { app, lines, requests };
+  }
+
+  it("keeps only the network of a client address, and no port", async () => {
+    const { app, lines, requests } = await logged();
+    await app.inject({ method: "POST", url: "/api/rooms", headers: { "x-forwarded-for": "203.0.113.9" } });
+    await app.inject({ method: "POST", url: "/api/rooms", headers: { "x-forwarded-for": "2001:db8:abcd:12::99" } });
+    expect(requests()).toEqual([
+      { method: "POST", url: "/api/rooms", remoteAddress: "203.0.113.0/24" },
+      { method: "POST", url: "/api/rooms", remoteAddress: "2001:db8:abcd::/48" },
+    ]);
+    expect(lines.join("\n")).not.toMatch(/203\.0\.113\.9|2001:db8:abcd:12|remotePort|127\.0\.0\.1/);
+  });
+
+  it("replaces room codes, player ids and names in logged paths", async () => {
+    const { app, lines, requests } = await logged();
+    const code = await createRoom(app);
+    await app.inject({ url: `/api/rooms/${code}/stats/${playerId("Ann Smith")}` });
+    await app.inject({ url: `/api/rooms/${code}/players/Ann%20Smith/stats?from=link` });
+    await app.inject({ url: `/api/rooms/${code}` });
+    expect(requests().map((r) => r.url)).toEqual([
+      "/api/rooms",
+      "/api/rooms/:code/stats/:id",
+      "/api/rooms/:code/players/:name/stats",
+      "/api/rooms/:code",
+    ]);
+    expect(lines.join("\n")).not.toContain(code);
+    expect(lines.join("\n")).not.toMatch(/Ann|from=link|QW5u/);
+  });
+
+  it("leaves addresses out, or logs them in full, when configured", async () => {
+    const none = await logged({ logClientAddress: "none" });
+    await none.app.inject({ method: "POST", url: "/api/rooms", headers: { "x-forwarded-for": "203.0.113.9" } });
+    expect(none.requests()).toEqual([{ method: "POST", url: "/api/rooms" }]);
+    const full = await logged({ logClientAddress: "full" });
+    await full.app.inject({ method: "POST", url: "/api/rooms", headers: { "x-forwarded-for": "203.0.113.9" } });
+    expect(full.requests()).toEqual([{ method: "POST", url: "/api/rooms", remoteAddress: "203.0.113.9" }]);
+  });
+});
