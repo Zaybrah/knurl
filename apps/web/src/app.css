@@ -364,12 +364,26 @@ a {
     padding-top: calc(env(safe-area-inset-top) + 8px);
     padding-bottom: calc(env(safe-area-inset-bottom) + 8px);
   }
-  /* The name and the score on one line. */
+  /* The name, the score and a checkout route on one line, whatever their length: the header's height
+     never changes, so the board and the actions never move. A long name is cut short. */
   .phone--fill .remote-head > :first-child {
     display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
     column-gap: var(--k-space-3);
+    min-width: 0;
+  }
+  .phone--fill .remote-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .phone--fill .remote-checkout {
+    flex: none;
+  }
+  .phone--fill .remote-checkout b {
+    font-size: 24px;
+    white-space: nowrap;
   }
   .phone--fill .k-score--phone {
     font-size: 56px;
