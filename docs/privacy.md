@@ -13,8 +13,9 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 
 - The camera image is processed on the phone, also by the camera model, which the phone downloads from the same Knurl server. Video is never sent to the server, only the darts it scores.
 - The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so no phrase or player name is sent anywhere to be spoken.
-- Knurl sets no cookies. It keeps two settings in the browser's storage: on the TV, whether the score caller is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model. The app's own files are cached, so it starts quickly and keeps working offline.
+- Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model; on a remote, whether it scores dart by dart or by visit totals. The app's own files are cached, so it starts quickly and keeps working offline.
 - Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.
+- If Knurl is updated while a phone still has darts waiting to be sent, the phone keeps those darts in the tab's session storage, so the page can send them after its reload. They are deleted as soon as the reloaded page has them, and when the tab is closed.
 
 ## What Knurl's logs keep
 

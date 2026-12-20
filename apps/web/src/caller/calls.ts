@@ -11,7 +11,8 @@ function lastClosed(game: GameState): TurnSummary | undefined {
 }
 
 /** What a visit looked like when it was called: a corrected or redone visit is called again. */
-const signature = (t: TurnSummary) => `${t.turn}:${t.darts.map((d) => d.segment).join(",")}:${t.scored}:${t.win}`;
+const signature = (t: TurnSummary) =>
+  `${t.turn}:${t.entered ? `=${t.entered.total}/${t.entered.darts}` : t.darts.map((d) => d.segment).join(",")}:${t.scored}:${t.bust}:${t.win}`;
 
 /**
  * What the caller says when one state of a game follows another: the visit that just ended (its score,

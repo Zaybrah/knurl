@@ -7,9 +7,12 @@ import type { ConnectionStatus } from "../useRoom";
 export function RoomUnavailable({
   code,
   status,
+  waiting,
 }: {
   code: string;
   status: Extract<ConnectionStatus, "no-room" | "room-full" | "outdated">;
+  /** Queued commands this page could not send, by count ("2 darts and Next player"). */
+  waiting?: string;
 }) {
   const [, navigate] = useLocation();
   if (status === "outdated") {
@@ -19,6 +22,11 @@ export function RoomUnavailable({
         <p className="muted">
           This page is from before the update. Reload it to rejoin room {code}; the game carries on.
         </p>
+        {waiting && (
+          <p className="muted" data-testid="kept-queue">
+            Not sent yet: {waiting}. They are kept, and sent after the reload.
+          </p>
+        )}
         <Button variant="primary" size="lg" block onClick={() => void reloadToLatest()}>
           Reload
         </Button>

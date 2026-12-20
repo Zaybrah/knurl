@@ -28,6 +28,18 @@ const bundle = (dir) => /assets\/index-[^"]+\.js/.exec(readFileSync(join(dir, "a
 const v0Bundle = bundle(V0),
   v1Bundle = bundle(V1);
 console.log("bundles", { v0Bundle, v1Bundle });
+// Each build speaks the protocol its own checkout defines, so this script needs no edit for the next bump.
+const protocolOf = (dir) => {
+  const m = /export const PROTOCOL_VERSION = (\d+)/.exec(
+    readFileSync(join(dir, "packages/protocol/src/schemas.ts"), "utf8"),
+  );
+  if (!m) throw new Error(`No PROTOCOL_VERSION in ${dir}`);
+  return Number(m[1]);
+};
+const OLD_PROTOCOL = protocolOf(V0),
+  NEW_PROTOCOL = protocolOf(V1);
+console.log("protocols", { old: OLD_PROTOCOL, new: NEW_PROTOCOL });
+if (OLD_PROTOCOL === NEW_PROTOCOL) throw new Error("Both builds speak the same protocol: nothing to check");
 
 function server(dir) {
   const p = spawn("node", [join(dir, "apps/server/dist/main.js")], {
@@ -99,9 +111,9 @@ await tv.getByRole("button", { name: "Create a room" }).click();
 await tv.waitForURL(/\/r\/[A-Z0-9]+\/scoreboard$/);
 const room = /\/r\/([A-Z0-9]+)\//.exec(tv.url())[1];
 await tv.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15000 });
-// A game in progress on v0: Ann 180 and darts out, Bob 80.
+// A game in progress on the old build: Ann 180 and darts out, Bob 80.
 const T20 = { type: "throw", dart: { segment: "T20" } };
-await ws(0, room, [
+await ws(OLD_PROTOCOL, room, [
   { type: "game.start", config: { kind: "x01", players: ["Ann", "Bob"], startScore: 501 } },
   T20,
   T20,
@@ -125,8 +137,8 @@ await sleep(500);
 srv = server(V1);
 srvRef = srv;
 await healthy();
-const live = await ws(1, room, [{ type: "throw", dart: { segment: "S1" } }]);
-console.log("live after deploy (v1 client):", live?.game?.summary.scores);
+const live = await ws(NEW_PROTOCOL, room, [{ type: "throw", dart: { segment: "S1" } }]);
+console.log("live after deploy (new client):", live?.game?.summary.scores);
 
 let notice = 0,
   stale = 0;
@@ -136,7 +148,8 @@ for (let i = 0; i < 30; i++) {
     .locator("body")
     .innerText({ timeout: 2000 })
     .catch(() => "");
-  if (body.includes("Knurl was updated. Reload this page.")) notice++;
+  // Protocol 0 pages show the server's error text; later ones their own "Knurl was updated" screen.
+  if (body.includes("Knurl was updated")) notice++;
   if (body.includes("321")) stale++;
 }
 console.log(`old TV over 30 s: reload notice visible in ${notice}/30 samples, old score 321 visible in ${stale}/30`);

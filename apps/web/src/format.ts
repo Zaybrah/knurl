@@ -1,4 +1,4 @@
-import type { DartSlot } from "@knurl/ui";
+import type { DartSlot, VisitTotal } from "@knurl/ui";
 import type { GameConfig, GameState, TurnSummary } from "@knurl/rules";
 
 /** "501 · Double out · First to 3 legs", "Cricket · Cut-throat". */
@@ -27,6 +27,14 @@ export function slotsFor(
     if (turn.bust && i === turn.darts.length - 1) slot.bust = true;
     return slot;
   });
+}
+
+/** A visit entered as its total, for DartSlots' `total`; undefined for darts. */
+export function visitTotal(turn: TurnSummary | undefined): VisitTotal | undefined {
+  const e = turn?.entered;
+  if (!e) return undefined;
+  // A replay can turn an entered visit into a bust after a correction, so the turn decides.
+  return { points: e.total, darts: e.darts, ...(turn.bust && { bust: true }) };
 }
 
 /** Score shown for a player: remaining (X01) or points (Cricket). */

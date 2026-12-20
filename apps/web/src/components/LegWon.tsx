@@ -1,4 +1,4 @@
-import type { GameState } from "@knurl/rules";
+import { turnDarts, type GameState } from "@knurl/rules";
 import { Button, Legs } from "@knurl/ui";
 import { currentTurn, oneDecimal } from "../format";
 
@@ -8,7 +8,7 @@ export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }
   const winner = game.legWinner!;
   const legTurns = game.turns.filter((t) => t.leg === game.leg);
   const winnerTurns = legTurns.filter((t) => t.player === winner);
-  const darts = winnerTurns.reduce((a, t) => a + t.darts.length, 0);
+  const darts = winnerTurns.reduce((a, t) => a + turnDarts(t), 0);
   const scored = winnerTurns.reduce((a, t) => a + t.scored, 0);
   const last = currentTurn(game);
   const nextStarter = (game.leg + 1) % players.length;
@@ -24,7 +24,11 @@ export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }
             <span>
               <span className="k-stat__label">Checkout</span>
               <span className="k-stat__value brass">{last.scored}</span>
-              <span className="k-stat__note">{last.darts.map((d) => d.segment).join(" ")}</span>
+              <span className="k-stat__note">
+                {last.entered
+                  ? `Entered · ${last.entered.darts === 1 ? "1 dart" : `${last.entered.darts} darts`}`
+                  : last.darts.map((d) => d.segment).join(" ")}
+              </span>
             </span>
           )}
           <span>

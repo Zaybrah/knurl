@@ -40,11 +40,17 @@ export function Privacy() {
           no phrase or player name is sent anywhere to be spoken.
         </li>
         <li>
-          Knurl sets no cookies. It keeps two settings in the browser's storage: on the TV, whether the score caller is
-          on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model.
-          The app's own files are cached, so it starts quickly and keeps working offline.
+          Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller
+          is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model;
+          on a remote, whether it scores dart by dart or by visit totals. The app's own files are cached, so it starts
+          quickly and keeps working offline.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
+        <li>
+          If Knurl is updated while a phone still has darts waiting to be sent, the phone keeps those darts in the tab's
+          session storage, so the page can send them after its reload. They are deleted as soon as the reloaded page has
+          them, and when the tab is closed.
+        </li>
       </ul>
 
       <h2>What Knurl's logs keep</h2>

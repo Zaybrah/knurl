@@ -33,7 +33,7 @@ const minLeft = (outMode: X01Config["outMode"]) => (outMode === "straight" ? 0 :
 /**
  * Whether some `darts` darts, thrown from this situation, end the visit the way described: scoring
  * exactly `total` and finishing the leg with the last dart (`finish`), scoring `total` without
- * finishing (all darts thrown), or going bust (`total` ignored).
+ * finishing (all darts thrown), or going bust with the last dart (`total` ignored).
  */
 function possible(at: Situation, total: number, darts: number, end: "finish" | "score" | "bust"): boolean {
   const { remaining, config } = at;
@@ -46,7 +46,8 @@ function possible(at: Situation, total: number, darts: number, end: "finish" | "
       const left = remaining - after;
       const last = k + 1 === darts;
       if (left < 0 || (left > 0 && left < floor) || (left === 0 && !isValidFinish(s, config.outMode))) {
-        if (end === "bust") return true;
+        // A bust ends the visit: it only fits when it is the last dart.
+        if (end === "bust" && last) return true;
         continue;
       }
       if (left === 0) {
@@ -70,6 +71,11 @@ export function canCheckOut(at: Situation, darts: number): boolean {
   return darts >= 1 && darts <= DARTS_PER_TURN && possible(at, at.remaining, darts, "finish");
 }
 
+/** True when three darts thrown from this situation can score `total` without finishing or busting. */
+export function canScore(at: Situation, total: number): boolean {
+  return possible(at, total, DARTS_PER_TURN, "score");
+}
+
 const plural = (n: number) => (n === 1 ? "1 dart" : `${n} darts`);
 
 /**
@@ -82,7 +88,11 @@ export function visitProblem(at: Situation, visit: EnteredVisit): string | null 
   if (!Number.isInteger(darts) || darts < 1 || darts > DARTS_PER_TURN) return "A visit has 1 to 3 darts";
   if (bust) {
     if (total !== 0) return "A bust scores nothing";
-    return possible(at, 0, DARTS_PER_TURN, "bust") ? null : `You can't bust from ${remaining}`;
+    if (possible(at, 0, darts, "bust")) return null;
+    if (darts < DARTS_PER_TURN && possible(at, 0, DARTS_PER_TURN, "bust")) {
+      return `You can't bust from ${remaining} with ${plural(darts)}`;
+    }
+    return `You can't bust from ${remaining}`;
   }
   if (!Number.isInteger(total) || total < 0 || total > MAX_VISIT) return `A visit scores 0 to ${MAX_VISIT}`;
   const left = remaining - total;
