@@ -15,6 +15,8 @@ export interface Config {
   roomsPerMinute: number;
   /** Seconds a WebSocket may stay open before sending hello. */
   helloTimeoutSeconds: number;
+  /** WebSockets, across all addresses, that may be open without having sent hello. */
+  pendingSocketsTotal: number;
   /** History and stats requests one address may make per minute. */
   readsPerMinute: number;
   /** How the request log shows client addresses: truncated (default), none, or full. */
@@ -49,6 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     roomsPerMinute: int("ROOMS_PER_MINUTE", 10, 1, 10000),
     readsPerMinute: int("READS_PER_MINUTE", 120, 1, 100000),
     helloTimeoutSeconds: int("HELLO_TIMEOUT_SECONDS", 30, 5, 300),
+    pendingSocketsTotal: int("PENDING_SOCKETS_TOTAL", 500, 20, 100000),
     logClientAddress: logClientAddress(get("LOG_CLIENT_ADDRESS")),
   };
 }

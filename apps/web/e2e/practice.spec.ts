@@ -107,7 +107,10 @@ test("Bob's 27: hits add the double, a round without one takes it off, and play 
   // Ann is out: her turn passes by itself, and Bob is up again.
   await expect(remote.getByTestId("remote-player")).toContainText("Bob");
   await expect(tv.getByTestId("current-player")).toHaveText("Bob");
-  await expect(tv.getByRole("complementary", { name: "Other players" })).toContainText("Out");
+  const rail = tv.getByRole("complementary", { name: "Other players" });
+  await expect(rail).toContainText("Out");
+  // Her score is dimmed, so the rail shows at a glance who is still in.
+  await expect(rail.getByTestId("score-0").locator(".k-score")).toHaveClass(/is-out/);
   await expect(remote.getByTestId("aim")).toHaveText("D6");
   // 27 + 2 + 4 + 6 + 8 + 10
   await expect(tv.getByTestId("score-1")).toHaveText("57");

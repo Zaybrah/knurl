@@ -18,6 +18,7 @@ export function GameSetup({
   onCancel,
   disabled = false,
   code,
+  primary = true,
 }: {
   previous?: GameConfig | undefined;
   onStart: (c: GameCommandInput) => void;
@@ -26,6 +27,8 @@ export function GameSetup({
   disabled?: boolean;
   /** The room, to offer its recent players as one-tap choices. */
   code?: string;
+  /** false when the screen already has its main action (Rematch): Start game is then a plain button. */
+  primary?: boolean;
 }) {
   const [play, setPlay] = useState<Play>(
     previous?.kind === "clock" || previous?.kind === "bobs27" ? "practice" : "match",
@@ -245,7 +248,7 @@ export function GameSetup({
         </div>
       </div>
       <div className="setup-part setup-actions">
-        <Button type="submit" variant="primary" size="lg" block disabled={disabled}>
+        <Button type="submit" variant={primary ? "primary" : "secondary"} size="lg" block disabled={disabled}>
           {disabled ? (
             <>
               <span className="k-spinner" aria-hidden="true" /> Connecting…

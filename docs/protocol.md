@@ -267,7 +267,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 ## Limits and connection behaviour
 
 - Messages are at most 16 KiB. Each connection may send about 10 messages per second, with bursts of up to 30; messages over the limit are dropped with a `rate-limited` error (sent at most once per second).
-- A socket must send `hello` within 30 seconds (`HELLO_TIMEOUT_SECONDS`), as long as the web app waits for a slow handshake. One IP address may have at most 20 sockets open that haven't sent `hello`; more are closed at once with `1008`.
+- A socket must send `hello` within 30 seconds (`HELLO_TIMEOUT_SECONDS`), as long as the web app waits for a slow handshake. One IP address may have at most 20 sockets open that haven't sent `hello`; more are closed at once with `1008`. Across all addresses at most 2,000 may wait; more are closed with `1013` (try again later).
 - A room holds at most 16 connections.
 - A leg can have at most 300 turns, and a whole match at most 1,500. A `takeout` beyond that is rejected with `game-too-long`.
 - Game commands from all connections in a room share a budget of about 10 per second (bursts of up to 30); beyond that they get `rate-limited` ("This room is busy").

@@ -213,6 +213,7 @@ export function Remote({ code }: { code: string }) {
             onStart={send}
             disabled={!connected}
             code={code}
+            primary={!game?.finished}
           />
           <Link href={gamesPath(code)} className="link-more">
             Past games in this room

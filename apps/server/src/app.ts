@@ -34,6 +34,8 @@ export interface AppOptions {
   helloTimeoutMs?: number;
   /** Sockets one IP address may have open without having sent hello yet. */
   pendingSocketsPerIp?: number;
+  /** Sockets all addresses together may have open without having sent hello. */
+  pendingSocketsTotal?: number;
   /** Ping interval; sockets that miss a pong are dropped at the next ping. */
   heartbeatMs?: number;
   /** Rooms a single IP address may create per minute. */
@@ -71,6 +73,7 @@ const MODEL_FILE = /^\w[\w.-]*\.onnx$/;
 export async function buildApp(o: AppOptions) {
   const { store, publicDir, logger = false, helloTimeoutMs = 30_000, heartbeatMs = 30_000 } = o;
   const pendingSocketsPerIp = o.pendingSocketsPerIp ?? 20;
+  const pendingSocketsTotal = o.pendingSocketsTotal ?? 500;
   const roomsPerMinute = o.roomsPerMinute ?? 10;
   const readsPerMinute = o.readsPerMinute ?? 120;
   const clientErrorsPerMinute = o.clientErrorsPerMinute ?? 10;
@@ -296,8 +299,10 @@ export async function buildApp(o: AppOptions) {
   );
 
   // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
-  // how many one address can hold open without joining.
+  // how many one address can hold open without joining. The total bounds them however many addresses
+  // a client has (an IPv6 /48, a botnet).
   const pending = new Map<string, number>();
+  let pendingTotal = 0;
   app.register((scope, _opts, done) => {
     scope.get("/ws", { websocket: true }, (socket, req) => {
       const ip = addressKey(clientAddress(req));
@@ -305,11 +310,17 @@ export async function buildApp(o: AppOptions) {
         socket.close(1008, "too many connections");
         return;
       }
+      if (pendingTotal >= pendingSocketsTotal) {
+        socket.close(1013, "try again later");
+        return;
+      }
       pending.set(ip, (pending.get(ip) ?? 0) + 1);
+      pendingTotal++;
       let counted = true;
       const settle = () => {
         if (!counted) return;
         counted = false;
+        pendingTotal--;
         const n = (pending.get(ip) ?? 1) - 1;
         if (n > 0) pending.set(ip, n);
         else pending.delete(ip);
@@ -380,10 +391,13 @@ export async function buildApp(o: AppOptions) {
   return app;
 }
 
-/** The client's address; reading it throws for a socket without one (an injected test socket). */
+/**
+ * The client's address. Reading it throws for a socket without one (an injected test socket), and it is
+ * undefined for a peer that went away during the upgrade.
+ */
 function clientAddress(req: FastifyRequest): string {
   try {
-    return req.ip;
+    return req.ip ?? "unknown";
   } catch {
     return "unknown";
   }

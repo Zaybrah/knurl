@@ -501,7 +501,12 @@ function PracticeStage({ game }: { game: PracticeState }) {
                   </span>
                 </span>
                 <span data-testid={`score-${i}`}>
-                  <Score size="tv-s" value={practiceValue(game, i)} label={practiceLabel(game, i)} />
+                  <Score
+                    size="tv-s"
+                    value={practiceValue(game, i)}
+                    label={practiceLabel(game, i)}
+                    className={game.kind === "bobs27" && game.out[i] ? "is-out" : undefined}
+                  />
                 </span>
               </div>
             );

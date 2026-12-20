@@ -12,6 +12,7 @@ const app = await buildApp({
   roomsPerMinute: config.roomsPerMinute,
   readsPerMinute: config.readsPerMinute,
   helloTimeoutMs: config.helloTimeoutSeconds * 1000,
+  pendingSocketsTotal: config.pendingSocketsTotal,
   logClientAddress: config.logClientAddress,
   roomTtlMs: config.roomTtlDays * 24 * 60 * 60 * 1000,
 });
