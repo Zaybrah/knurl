@@ -420,6 +420,36 @@ describe("server", () => {
     expect((await app.inject({ url: `/api/rooms/${room}` })).statusCode).toBe(200);
   });
 
+  it("caps the sockets one address has open before hello, and frees a place when one joins or closes", async () => {
+    const app = await start(undefined, { pendingSocketsPerIp: 2 });
+    const room = await createRoom(app);
+    const a = await client(app);
+    const b = await client(app);
+    const c = await client(app);
+    expect(await c.closed()).toBe(1008);
+    // a joins: its place is free again.
+    a.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote" });
+    await a.next("welcome");
+    const d = await client(app);
+    d.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "scoreboard" });
+    expect((await d.next("welcome")).role).toBe("scoreboard");
+    // b is still waiting; with d joined, one more may wait.
+    const e = await client(app);
+    e.send({ type: "ping" });
+    expect((await e.next("pong")).type).toBe("pong");
+    const f = await client(app);
+    expect(await f.closed()).toBe(1008);
+    void b;
+  });
+
+  it("waits 30 seconds for hello by default", async () => {
+    const app = await start();
+    const a = await client(app);
+    let code: number | null = null;
+    void a.closed().then((c) => (code = c));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(code).toBeNull();
+  });
   it("limits room creation per IP address", async () => {
     const app = await start(undefined, { roomsPerMinute: 2 });
     expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);

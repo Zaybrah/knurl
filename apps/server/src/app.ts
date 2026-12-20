@@ -27,8 +27,13 @@ export interface AppOptions {
   logger?: FastifyServerOptions["logger"];
   /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
   trustProxy?: boolean | number;
-  /** How long a socket may stay open without sending hello. */
+  /**
+   * How long a socket may stay open without sending hello (default 30 s). As long as the client's longest
+   * wait for a handshake, so a link whose answers are slow still joins on a later attempt.
+   */
   helloTimeoutMs?: number;
+  /** Sockets one IP address may have open without having sent hello yet. */
+  pendingSocketsPerIp?: number;
   /** Ping interval; sockets that miss a pong are dropped at the next ping. */
   heartbeatMs?: number;
   /** Rooms a single IP address may create per minute. */
@@ -64,7 +69,8 @@ const IMMUTABLE = "public, max-age=31536000, immutable";
 const MODEL_FILE = /^\w[\w.-]*\.onnx$/;
 
 export async function buildApp(o: AppOptions) {
-  const { store, publicDir, logger = false, helloTimeoutMs = 10_000, heartbeatMs = 30_000 } = o;
+  const { store, publicDir, logger = false, helloTimeoutMs = 30_000, heartbeatMs = 30_000 } = o;
+  const pendingSocketsPerIp = o.pendingSocketsPerIp ?? 20;
   const roomsPerMinute = o.roomsPerMinute ?? 10;
   const readsPerMinute = o.readsPerMinute ?? 120;
   const clientErrorsPerMinute = o.clientErrorsPerMinute ?? 10;
@@ -288,8 +294,25 @@ export async function buildApp(o: AppOptions) {
     readAllowed(req, reply) ? roomPlayerStats(req.params.code, req.params.name, reply) : reply,
   );
 
+  // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
+  // how many one address can hold open without joining.
+  const pending = new Map<string, number>();
   app.register((scope, _opts, done) => {
-    scope.get("/ws", { websocket: true }, (socket) => {
+    scope.get("/ws", { websocket: true }, (socket, req) => {
+      const ip = addressKey(clientAddress(req));
+      if ((pending.get(ip) ?? 0) >= pendingSocketsPerIp) {
+        socket.close(1008, "too many connections");
+        return;
+      }
+      pending.set(ip, (pending.get(ip) ?? 0) + 1);
+      let counted = true;
+      const settle = () => {
+        if (!counted) return;
+        counted = false;
+        const n = (pending.get(ip) ?? 1) - 1;
+        if (n > 0) pending.set(ip, n);
+        else pending.delete(ip);
+      };
       alive.set(socket, true);
       socket.on("pong", () => alive.set(socket, true));
       const session = hub.open({
@@ -305,12 +328,14 @@ export async function buildApp(o: AppOptions) {
         if (isBinary) return;
         try {
           session.message(data.toString("utf8"));
+          if (session.joined) settle();
         } catch (err) {
           app.log.error({ err }, "failed to handle message");
           socket.close(1011, "internal error");
         }
       });
       socket.on("close", () => {
+        settle();
         clearTimeout(timer);
         alive.delete(socket);
         session.close();
@@ -352,6 +377,15 @@ export async function buildApp(o: AppOptions) {
   });
 
   return app;
+}
+
+/** The client's address; reading it throws for a socket without one (an injected test socket). */
+function clientAddress(req: FastifyRequest): string {
+  try {
+    return req.ip;
+  } catch {
+    return "unknown";
+  }
 }
 
 /** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */

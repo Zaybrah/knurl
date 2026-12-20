@@ -82,9 +82,11 @@ const WAKE_LIMIT_MS = 3000;
 /**
  * A WebSocket that hasn't opened by then is given up and tried again. A handshake a network drops never
  * fails on its own (the browser waits for TCP to give up, minutes later), so without this the page would
- * say "connecting" all that time.
+ * say "connecting" all that time. The limit grows with each attempt in a row (10, 20, then 30 s), so a
+ * link whose handshake is merely slow (pub Wi-Fi, weak mobile signal) still gets through.
  */
 const CONNECT_LIMIT_MS = 10_000;
+const CONNECT_LIMIT_MAX_MS = 30_000;
 
 /** The server checks at most this many ops from a hello's pending list. */
 const PENDING_IN_HELLO = 64;
@@ -173,9 +175,13 @@ export function useRoom(code: string, role: Role): RoomConnection {
         deadline = setTimeout(() => drop(socket), limit);
       };
       pingNow = ping;
-      const opening = setTimeout(() => {
-        if (socket.readyState === WebSocket.CONNECTING) drop(socket);
-      }, CONNECT_LIMIT_MS);
+      // `retries` counts the attempts since the last welcome.
+      const opening = setTimeout(
+        () => {
+          if (socket.readyState === WebSocket.CONNECTING) drop(socket);
+        },
+        Math.min(CONNECT_LIMIT_MAX_MS, CONNECT_LIMIT_MS * (retries + 1)),
+      );
       socket.onopen = () => {
         clearTimeout(opening);
         clearInterval(pinger);

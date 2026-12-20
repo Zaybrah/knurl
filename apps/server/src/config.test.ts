@@ -11,6 +11,7 @@ describe("loadConfig", () => {
       roomTtlDays: 30,
       roomsPerMinute: 10,
       readsPerMinute: 120,
+      helloTimeoutSeconds: 30,
       logClientAddress: "truncated",
     });
     expect(c.databasePath.endsWith("knurl.db")).toBe(true);

@@ -1,6 +1,7 @@
 import { playerId } from "@knurl/protocol";
 import { parseSegment, segmentCenter } from "@knurl/rules";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expectOpen } from "./helpers";
 
 // Screenshots of every screen for design review: SHOTS=<dir> pnpm exec playwright test screens
 const dir = process.env.SHOTS;
@@ -92,7 +93,7 @@ test("X01 on the TV and the remote", async ({ browser }) => {
   await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
   await shot(phone, "remote-offline");
   offline = false;
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expectOpen(phone, 20_000);
   for (const s of ["T20", "T19", "D12"]) await tap(phone, s);
   await expect(tv.getByTestId("winner")).toBeVisible();
   await shot(tv, "tv-won");
@@ -128,7 +129,7 @@ test("Cricket on the TV, and the camera role", async ({ browser }) => {
 test("match play: legs dots, leg won and match over", async ({ browser }) => {
   const { tv, phone, code } = await room(browser);
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("radio", { name: "301" }).click();
   await phone.getByRole("button", { name: "More legs" }).click();
   await phone.getByLabel("Player 1 name").fill("Gerrit");
@@ -163,7 +164,7 @@ test("three players on a 1080p TV, with legs", async ({ browser }) => {
   const code = (await tv.getByTestId("room-code").textContent())!;
   const phone = await (await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2 })).newPage();
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("radio", { name: "301" }).click();
   await phone.getByRole("button", { name: "More legs" }).click();
   await phone.getByRole("button", { name: "Add player" }).click();
