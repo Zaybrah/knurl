@@ -1,8 +1,20 @@
 # Knurl event protocol v3
 
-Status: draft. Version 3 can still change; breaking changes bump the version number in `hello`. Version 1 replaced version 0 when `state` started carrying only the current leg. Version 2 added visits entered as a total (`visit`), which changed the shape of a turn in `state`. Version 3 added practice games (`clock` and `bobs27`), new kinds of game config.
+Knurl's screens (camera, scoreboard, remote) and any third-party detector or display talk to a Knurl server over one WebSocket per screen. Only small JSON events travel, never video. This document is the specification. The zod schemas in [`packages/protocol`](../packages/protocol/src/schemas.ts) are the reference implementation, and two JSON Schemas are generated from them for other languages:
 
-Knurl's screens (camera, scoreboard, remote) and any third-party detector or display talk to a Knurl server over one WebSocket per screen. Only small JSON events travel, never video. The machine-readable definition is the zod schemas in [`packages/protocol`](../packages/protocol/src/schemas.ts); this document describes them.
+- [`client-message.schema.json`](../packages/protocol/schema/client-message.schema.json): what a client may send. Fields with a default are optional.
+- [`server-message.schema.json`](../packages/protocol/schema/server-message.schema.json): what the server sends.
+
+The JSON Schemas can't express two rules: a dart's `x` and `y` must be given together, and room codes are case-insensitive. To write a detector, start at [Writing a detector](#writing-a-detector); [`examples/detector`](../examples/detector) has a small client to copy.
+
+## Versions
+
+The version is the `protocol` number in `hello` and `welcome`. A client on another version is closed with `4426`: it should tell its user to update or reload.
+
+- **Not breaking, same version:** new optional fields in any message, new server message types, new error codes, and looser limits. Clients must ignore fields, message types and error codes they don't know (Knurl's own pages ignore a message they can't read), and the server ignores unknown fields in client messages.
+- **Breaking, new version:** removing or renaming anything, a new required field, a changed meaning or shape (such as a turn that can be something other than a list of darts), a new game kind (every client reads the config in `state`), or anything an existing client would read wrongly.
+
+History: version 1 replaced version 0 when `state` started carrying only the current leg. Version 2 added visits entered as a total (`visit`), which changed the shape of a turn in `state`. Version 3 added practice games (`clock` and `bobs27`), new kinds of game config that older clients can't read.
 
 ## Conventions
 
@@ -137,7 +149,7 @@ Use `id` = `op`, so a refusal (an `error` with that `id`) can be matched to the 
 ### `welcome`
 
 ```json
-{ "type": "welcome", "protocol": 1, "room": "K7QP2M", "clientId": "c_3f9a", "role": "remote" }
+{ "type": "welcome", "protocol": 3, "room": "K7QP2M", "clientId": "c_3f9a", "role": "remote" }
 ```
 
 ### `members`
@@ -292,7 +304,49 @@ Player names are not accounts, so stats are scoped to a room. Rooms unused for 3
 
 ## Detectors
 
-A detector is anything that scores darts: manual taps, the phone camera model, a DIY camera rig. In the web app, detectors implement the `Detector` interface from `@knurl/protocol/detector` and the camera role turns their events into `throw` and `takeout` messages. It sends them with an `op` and `expect`, like a remote's queue, so a dart or takeout that crosses another device's Next is refused with `game-moved` instead of landing on the next visit or skipping a player. Other detectors should do the same. Outside the web app, a detector can speak the WebSocket protocol directly with role `camera`.
+A detector is anything that scores darts: manual taps, the phone camera model, a DIY camera rig. In the web app, detectors implement the `Detector` interface from `@knurl/protocol/detector` and the camera role turns their events into `throw` and `takeout` messages. It sends them with an `op` and `expect`, like a remote's queue, so a dart or takeout that crosses another device's Next is refused with `game-moved` instead of landing on the next visit or skipping a player. Other detectors should do the same. Outside the web app, a detector speaks the WebSocket protocol directly with role `camera`: see [Writing a detector](#writing-a-detector).
+
+### Writing a detector
+
+A detector only needs two commands, `throw` and `takeout`. The TV and phones start games and fix mistakes. [`examples/detector/knurl-detector.mjs`](../examples/detector/knurl-detector.mjs) does all of the following in about 200 lines of JavaScript with no dependencies.
+
+1. **Get the room code** from the TV (or create a room with `POST /api/rooms`). Connect to `wss://<server>/ws` (`ws://` without TLS).
+2. **Join as a camera:** `{ "type": "hello", "protocol": 3, "room": "K7QP2M", "role": "camera", "name": "Garage rig" }`. The TV shows the camera as "Camera: Garage rig". The server answers `welcome`, `members` and `state`. Keep the latest `state.game` (`null` until someone starts a game). Hold any darts until that first `state` has arrived: before it, you can't know the game or the turn.
+3. **For each dart, send a `throw`** with the segment, and the board position in millimetres when you have it (see [Conventions](#conventions)). Add an `op` (a new random id per command, at most 64 characters, also used as `id`) and an `expect` saying where the dart was made:
+   - `game`: `game.id`;
+   - `turn`: `game.summary.turnIndex`;
+   - `darts`: the darts already in the current turn, which is the last entry of `game.turns` (a list's length, or `darts` of an entered visit), plus your darts still on their way;
+   - `after`: the op of your previous command still on its way, if any.
+
+   ```json
+   {
+     "type": "throw",
+     "id": "a1f3",
+     "op": "a1f3",
+     "dart": { "segment": "T20", "x": 2.4, "y": -101.8, "confidence": 0.97 },
+     "source": "garage-rig",
+     "expect": { "game": "g_7d2c", "turn": 15, "darts": 1 }
+   }
+   ```
+
+4. **When the darts come out, send a `takeout`** in the same way. Then wait for the state it produces (`cause.command.op` is your op) before you send the next dart. The next turn isn't always the next number: Bob's 27 passes players who are out.
+5. **Handle the answers:**
+   - a `state` whose `cause.command.op` is yours means the command was applied;
+   - `ack` means it had been applied already;
+   - an `error` whose `id` is your op means it was refused:
+     - `game-moved`: someone pressed Next or undid a dart on a phone in between. Drop the dart; don't send it again with a new `expect`, or it lands on the wrong player.
+     - `turn-closed`: the visit already has three darts, or busted.
+     - `no-game`: no game has been started.
+     - `rate-limited`: you sent too much.
+
+   Commands queued after a refused one are refused too.
+
+6. **Reconnect** when the socket closes, except after `4404` (no such room), `4426` (another protocol version) or `4429` (room full). Put the ops you sent but never saw answered in `pending` in the new `hello`. The join `state` lists in `applied` those that were. Send the others again, unchanged, in order.
+7. **Ping** with `{ "type": "ping" }` every few seconds and reconnect when no `pong` comes back. A socket on a lost Wi-Fi link can look open for minutes.
+
+A detector that only reports segments, without positions, works fine: its darts just don't appear on heatmaps.
+
+### The `Detector` interface (in the web app)
 
 ```ts
 type DetectorEvent =

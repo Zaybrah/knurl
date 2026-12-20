@@ -544,6 +544,13 @@ a {
   width: calc(var(--k-u) * 14);
   height: calc(var(--k-u) * 14);
 }
+/* A camera's own name can be 40 characters: cut short so the game label and the caller button keep their room. */
+.tv-bar .device {
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tv-bar .k-banner {
   flex: 1;
   font-size: var(--k-tv-text);

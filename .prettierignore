@@ -4,3 +4,5 @@ coverage/
 playwright-report/
 test-results/
 docs/research/
+# Generated from the zod schemas (pnpm --filter @knurl/protocol schema); a test checks they match.
+packages/protocol/schema/

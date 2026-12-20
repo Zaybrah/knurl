@@ -1,0 +1,532 @@
+{
+  "$id": "https://github.com/Zaybrah/knurl/blob/main/packages/protocol/schema/client-message.schema.json",
+  "title": "Knurl client message",
+  "description": "Knurl event protocol 3. Generated from packages/protocol/src/schemas.ts; see docs/protocol.md.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "hello"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "protocol": {
+          "type": "number",
+          "const": 3
+        },
+        "room": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{4,12}$"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "scoreboard",
+            "remote",
+            "camera"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "room",
+        "role"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ping"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "game.start"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "config": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "x01"
+                },
+                "players": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  }
+                },
+                "startScore": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 9999
+                },
+                "inMode": {
+                  "default": "straight",
+                  "type": "string",
+                  "enum": [
+                    "straight",
+                    "double"
+                  ]
+                },
+                "outMode": {
+                  "default": "double",
+                  "type": "string",
+                  "enum": [
+                    "double",
+                    "master",
+                    "straight"
+                  ]
+                },
+                "legs": {
+                  "default": 1,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 11
+                }
+              },
+              "required": [
+                "kind",
+                "players",
+                "startScore"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "cricket"
+                },
+                "players": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  }
+                },
+                "mode": {
+                  "default": "standard",
+                  "type": "string",
+                  "enum": [
+                    "standard",
+                    "cutthroat"
+                  ]
+                },
+                "legs": {
+                  "default": 1,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 11
+                }
+              },
+              "required": [
+                "kind",
+                "players"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "clock"
+                },
+                "players": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  }
+                },
+                "mode": {
+                  "default": "any",
+                  "type": "string",
+                  "enum": [
+                    "any",
+                    "doubles",
+                    "trebles"
+                  ]
+                },
+                "legs": {
+                  "default": 1,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 11
+                }
+              },
+              "required": [
+                "kind",
+                "players"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "bobs27"
+                },
+                "players": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  }
+                },
+                "legs": {
+                  "default": 1,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "kind",
+                "players"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "config"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "game.abandon"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "throw"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "dart": {
+          "type": "object",
+          "properties": {
+            "segment": {
+              "type": "string",
+              "pattern": "^(?:[SDT](?:[1-9]|1[0-9]|20)|SB|DB|MISS)$"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "segment"
+          ]
+        },
+        "source": {
+          "default": "manual",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "op": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "game": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "turn": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "darts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "game",
+            "turn",
+            "darts"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "dart"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "visit"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "visit": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "darts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "bust": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "total",
+            "darts"
+          ]
+        },
+        "op": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "game": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "turn": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "darts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "game",
+            "turn",
+            "darts"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "visit"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "takeout"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "op": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "game": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "turn": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "darts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "game",
+            "turn",
+            "darts"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "correct"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "dart": {
+          "type": "object",
+          "properties": {
+            "segment": {
+              "type": "string",
+              "pattern": "^(?:[SDT](?:[1-9]|1[0-9]|20)|SB|DB|MISS)$"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "segment"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "turn",
+        "index",
+        "dart"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "undo"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type"
+      ]
+    }
+  ]
+}
