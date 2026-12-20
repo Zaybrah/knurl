@@ -209,6 +209,10 @@ export function connectDetector({
     get pending() {
       return events.length + inFlight.length;
     },
+    /** Darts (not takeouts) not yet applied by the server. */
+    get pendingDarts() {
+      return events.filter((e) => e.type === "dart").length + inFlight.filter((c) => c.type === "throw").length;
+    },
     /** Darts and takeouts that were not scored: sent with no game in the room, or refused by the server. */
     get dropped() {
       return dropped;

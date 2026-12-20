@@ -5,6 +5,8 @@ A detector is anything that scores darts: the Knurl camera page, a DIY camera ri
 - [`knurl-detector.mjs`](knurl-detector.mjs): the client, about 200 lines with no dependencies. It runs in Node 22 or later, or in a browser (also on a plain-http page).
 - [`cli.mjs`](cli.mjs): plays darts typed on the keyboard, or piped in, into a room.
 
+[`../opendartboard-bridge`](../opendartboard-bridge) uses this client to connect an OpenDartboard station.
+
 ## Try it
 
 Start a Knurl server (see the main README), create a room on the TV, and start a game from a phone. Then:
