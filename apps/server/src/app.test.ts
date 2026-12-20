@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -268,6 +268,34 @@ describe("server", () => {
     const c = await client(app2);
     c.send({ type: "hello", protocol: 1, room, role: "scoreboard" });
     expect((await c.next("state")).game?.summary.scores).toEqual([241]);
+  });
+
+  it("gives the app shell 200 only for its own pages, 404 for other paths, and a plain 404 for missing files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "knurl-web-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Knurl</title>");
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "assets", "index-abc123.js"), "console.log(1)");
+    const app = await start(undefined, { publicDir: dir });
+    const get = async (url: string) => {
+      const res = await app.inject({ url });
+      return [
+        res.statusCode,
+        String(res.headers["content-type"]).split(";")[0],
+        res.body.includes("<title>Knurl</title>"),
+      ];
+    };
+    for (const page of ["/", "/join", "/privacy", "/r/ABCDEF", "/r/abcdef/remote?x=1", "/r/ABCDEF/stats/QW5u"]) {
+      expect(await get(page)).toEqual([200, "text/html", true]);
+    }
+    // Other paths still show the app's "Page not found", but say 404.
+    for (const other of ["/nope", "/r/ABCDEF/nope", "/wp-login.php"]) {
+      expect(await get(other)).toEqual([404, "text/html", true]);
+    }
+    // A removed chunk an old page asks for must fail as a script would expect, not load HTML.
+    expect(await get("/assets/missing-abc123.js")).toEqual([404, "application/json", false]);
+    expect(await get("/assets/index-abc123.js")).toEqual([200, "application/javascript", false]);
+    expect(await get("/api/nothing")).toEqual([404, "application/json", false]);
   });
 
   it("serves the web app with a fallback for client-side routes", async () => {

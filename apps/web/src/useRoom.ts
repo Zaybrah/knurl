@@ -62,6 +62,13 @@ function wsUrl(): string {
  * in a queue (and the one each was queued after) can still be recognised when it arrives.
  */
 export const MAX_QUEUED = 100;
+/**
+ * A dead connection (Wi-Fi gone, phone asleep) can look open for half a minute. The client pings every
+ * few seconds, and a socket that has heard nothing for SILENCE_LIMIT_MS counts as lost.
+ */
+const PING_EVERY_MS = 4000;
+const SILENCE_LIMIT_MS = 8000;
+
 /** The server checks at most this many ops from a hello's pending list. */
 const PENDING_IN_HELLO = 64;
 
@@ -108,11 +115,36 @@ export function useRoom(code: string, role: Role): RoomConnection {
     let retries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let resend: ReturnType<typeof setTimeout> | undefined;
+    let pinger: ReturnType<typeof setInterval> | undefined;
+    /** The connection is gone: show it, keep queuing, and try again soon. */
+    const lost = (socket: WebSocket) => {
+      if (ws.current !== socket) return;
+      clearInterval(pinger);
+      synced.current = false;
+      if (stopped) return;
+      setStatus("reconnecting");
+      clearTimeout(timer);
+      timer = setTimeout(connect, Math.min(10_000, 500 * 2 ** retries++));
+    };
+    /** Gives up on a socket at once; a dead link would take long to finish a close handshake. */
+    const drop = (socket: WebSocket) => {
+      socket.onclose = null;
+      socket.onmessage = null;
+      socket.close();
+      lost(socket);
+    };
     const connect = () => {
       const socket = new WebSocket(wsUrl());
       ws.current = socket;
       synced.current = false;
+      let lastHeard = Date.now();
       socket.onopen = () => {
+        lastHeard = Date.now();
+        clearInterval(pinger);
+        pinger = setInterval(() => {
+          if (Date.now() - lastHeard > SILENCE_LIMIT_MS) return drop(socket);
+          socket.send(JSON.stringify({ type: "ping" }));
+        }, PING_EVERY_MS);
         // Only sent commands can have been applied; the rest are simply sent after joining.
         const ops = pendingRef.current
           .filter((e) => e.sent)
@@ -129,6 +161,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
         );
       };
       socket.onmessage = (e: MessageEvent<string>) => {
+        lastHeard = Date.now();
         const parsed = parseServerMessage(e.data);
         if (!parsed.ok) return;
         const m = parsed.value;
@@ -149,6 +182,8 @@ export function useRoom(code: string, role: Role): RoomConnection {
             synced.current = true;
             flush();
           }
+        } else if (m.type === "pong") {
+          // Only a sign of life (lastHeard).
         } else if (m.type === "ack") {
           commit(pendingRef.current.filter((x) => x.command.op !== m.op));
         } else {
@@ -177,15 +212,31 @@ export function useRoom(code: string, role: Role): RoomConnection {
         if (e.code === CLOSE_CODES.noRoom) return setStatus("no-room");
         if (e.code === CLOSE_CODES.roomFull) return setStatus("room-full");
         if (e.code === CLOSE_CODES.outdated) return setStatus("outdated");
-        setStatus("reconnecting");
-        timer = setTimeout(connect, Math.min(10_000, 500 * 2 ** retries++));
+        lost(socket);
       };
     };
+    // The browser knows first when the network goes away or comes back.
+    const onOffline = () => {
+      const socket = ws.current;
+      if (socket && socket.readyState <= WebSocket.OPEN) drop(socket);
+    };
+    const onOnline = () => {
+      const socket = ws.current;
+      if (socket && socket.readyState <= WebSocket.OPEN) return;
+      clearTimeout(timer);
+      retries = 0;
+      connect();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
     connect();
     return () => {
       stopped = true;
       clearTimeout(timer);
       clearTimeout(resend);
+      clearInterval(pinger);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
       ws.current?.close();
     };
   }, [code, role, valid, commit, flush]);

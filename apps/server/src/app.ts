@@ -5,6 +5,7 @@ import {
   ClientErrorReportSchema,
   playerName,
   RoomCodeSchema,
+  routePattern,
   scrubPaths,
   toSnapshot,
 } from "@knurl/protocol";
@@ -265,9 +266,13 @@ export async function buildApp(o: AppOptions) {
   if (publicDir) await app.register(fastifyStatic, { root: publicDir, wildcard: false });
   // Always our own: Fastify's default 404 handler logs "Route GET:<path> not found" with the path as typed.
   app.setNotFoundHandler((req, reply) => {
-    // Client-side routes such as /r/K7QP2M/remote get the app shell.
-    if (publicDir && req.method === "GET" && !req.url.startsWith("/api/") && !req.url.startsWith("/ws")) {
-      return reply.sendFile("index.html");
+    const path = req.url.split("?")[0]!;
+    const page = !/^\/(api|ws|assets)(\/|$)/.test(path);
+    // Pages get the app shell: client-side routes such as /r/K7QP2M/remote with 200, anything else with
+    // 404 (the app then shows "Page not found"). A missing file, such as a removed /assets chunk an old
+    // page asks for, is a plain 404, so it fails instead of loading HTML as a script.
+    if (publicDir && req.method === "GET" && page) {
+      return reply.code(routePattern(path) === "other" ? 404 : 200).sendFile("index.html");
     }
     return reply.code(404).send({ error: "Not found" });
   });
