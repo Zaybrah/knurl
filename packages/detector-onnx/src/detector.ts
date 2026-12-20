@@ -56,7 +56,7 @@ export interface DetectorOptions {
   ort: typeof OrtNs;
   /** Tried in order; defaults to ["webgpu", "wasm"]. */
   executionProviders?: string[];
-  /** Model input side in pixels; must match the exported model. Default 512. */
+  /** Model input side in pixels; must match the exported model (model.json `input.shape`). Default 640. */
   inputSize?: number;
   dartThreshold?: number;
   calibrationThreshold?: number;
@@ -131,7 +131,7 @@ export class Detector {
           executionProviders: [ep],
           graphOptimizationLevel: "all",
         });
-        const size = o.inputSize ?? 512;
+        const size = o.inputSize ?? 640;
         if (o.warmup ?? true) {
           // The first run compiles GPU shaders (seconds on WebGPU); do it now, and fall
           // back to the next provider if this one cannot actually run the model.

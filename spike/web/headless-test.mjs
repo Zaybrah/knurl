@@ -44,6 +44,7 @@ const ep = arg("ep");
 const q = new URLSearchParams();
 if (ep) q.set("ep", ep);
 if (arg("model")) q.set("model", arg("model"));
+if (arg("size")) q.set("size", arg("size"));
 let result;
 if (mode === "bench") {
   q.set("bench", arg("n", "200"));

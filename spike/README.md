@@ -16,7 +16,7 @@ A keypoint detector in the "objects as points" style: a MobileNetV3-Large backbo
 
 The four calibration points give a homography from the image to the board plane, so every dart tip gets board coordinates in millimetres and a segment (`T20`, `S5`, `DB`...). This is the approach of the DeepDarts paper (McNally et al., 2021), reimplemented with a heatmap head instead of a YOLO head.
 
-The exported ONNX model includes the sigmoid and a 3x3 peak suppression, so a client only scans the output for maxima. Input: `image`, float32 RGB in [0, 1], shape `1x3x512x512`. Outputs: `peaks` `1x5x128x128`, `offsets` `1x2x128x128`.
+The exported ONNX model includes the sigmoid and a 3x3 peak suppression, so a client only scans the output for maxima. Input: `image`, float32 RGB in [0, 1], shape `1x3x640x640`. Outputs: `peaks` `1x5x160x160`, `offsets` `1x2x160x160`. (Any input size divisible by 32 works; the released model uses 640.)
 
 Licences: the model weights are Apache-2.0 (decision 0003); the training data is the DeepDarts dataset, CC BY 4.0 (McNally et al., IEEE DataPort, DOI 10.21227/05e7-xs69). Model files (`*.onnx`, `*.pt`) are not committed; they are published separately.
 
@@ -42,9 +42,12 @@ uv pip install --python ../../../knurl-work/.venv/Scripts/python.exe torch torch
 uv pip install --python ../../../knurl-work/.venv/Scripts/python.exe pandas opencv-python-headless scipy onnx onnxruntime onnxscript
 python test_board.py                       # scoring geometry checks
 python check_labels.py                     # draws the board geometry over labelled images
+# 1) 512 px from ImageNet weights, 2) fine-tune at 640 px (the released model)
 python train.py --out ../../../knurl-work/runs/run1 --epochs 24 --epoch_size 6000
-python evaluate.py --ckpt ../../../knurl-work/runs/run1/best.pt --split test
-python export_onnx.py --ckpt ../../../knurl-work/runs/run1/best.pt --out ../../../knurl-work/models/knurl-darts.onnx --fp16
+python train.py --out ../../../knurl-work/runs/run2 --size 640 --init ../../../knurl-work/runs/run1/best.pt --lr 1e-3 --d2_repeat 6 --epochs 12 --epoch_size 6000
+python evaluate.py --ckpt ../../../knurl-work/runs/run2/best.pt --split test --sweep 0.2,0.3,0.4
+python export_onnx.py --ckpt ../../../knurl-work/runs/run2/best.pt --out ../../../knurl-work/models/knurl-darts.onnx
+python failures.py --ckpt ../../../knurl-work/runs/run2/best.pt --out ../../../knurl-work/report/failures.png
 python make_samples.py                     # test images + labels for the browser benchmark
 ```
 

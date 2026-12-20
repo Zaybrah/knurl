@@ -417,6 +417,7 @@ async function main() {
   const ep = params.get("ep");
   detector = await Detector.create({
     model: params.get("model") ?? "./model.onnx",
+    inputSize: Number(params.get("size") ?? 640),
     ort,
     executionProviders: ep ? [ep] : ["webgpu", "wasm"],
     // a fixed camera: reuse the board crop between frames (one model pass per frame);

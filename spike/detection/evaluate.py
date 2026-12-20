@@ -31,7 +31,7 @@ def points_for(labels):
     return total
 
 
-MATCH_PX = 40  # at 512 px input, about 15 mm on the board: further apart is a miss plus an extra
+MATCH_PX = 40  # input pixels (15 mm at 512 px, 12 mm at 640 px): further apart is a miss plus an extra
 
 
 def evaluate_outputs(records):
