@@ -10,6 +10,7 @@ describe("loadConfig", () => {
       trustProxy: 1,
       roomTtlDays: 30,
       roomsPerMinute: 10,
+      readsPerMinute: 120,
       logClientAddress: "truncated",
     });
     expect(c.databasePath.endsWith("knurl.db")).toBe(true);

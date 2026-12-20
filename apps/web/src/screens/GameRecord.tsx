@@ -1,18 +1,28 @@
 import type { PlayerStats } from "@knurl/rules";
 import { Banner, Board, Button } from "@knurl/ui";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
-import { NotFound } from "../components/NotFound";
 import { gameLabel, oneDecimal } from "../format";
 import { playersText, resultText, useJson, whenText, type GameDetail } from "../roomGames";
 import { gamesPath, statsPath } from "../routes";
 import { Stat } from "./Stats";
 
+/** The id from the path, or null when it isn't valid percent-encoding (a hand-typed "%E0"). */
+function decodeId(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 /** /r/:code/games/:id: one past game, with each player's stats and heatmap over the whole match. */
-export function GameRecordScreen({ code, id }: { code: string; id: string }) {
-  const { load, retry } = useJson<GameDetail>(`/api/rooms/${encodeURIComponent(code)}/games/${encodeURIComponent(id)}`);
-  if (load.kind === "missing")
-    return <NotFound title="Game not found" back={{ href: gamesPath(code), label: "Past games" }} />;
+export function GameRecordScreen({ code, rawId }: { code: string; rawId: string }) {
+  const id = decodeId(rawId);
+  const { load, retry } = useJson<GameDetail>(
+    id === null ? null : `/api/rooms/${encodeURIComponent(code)}/games/${encodeURIComponent(id)}`,
+  );
+  if (id === null || load.kind === "missing") return <GameNotFound code={code} />;
   return (
     <main className="phone" aria-busy={load.kind === "loading"}>
       <Link href={gamesPath(code)} className="link-back">
@@ -36,6 +46,23 @@ export function GameRecordScreen({ code, id }: { code: string; id: string }) {
   );
 }
 
+function GameNotFound({ code }: { code: string }) {
+  return (
+    <main className="phone">
+      <Link href={gamesPath(code)} className="link-back">
+        <ChevronLeft aria-hidden="true" /> Past games
+      </Link>
+      <h1 className="phone-title">Game not found</h1>
+      <p className="muted">
+        It isn't one of room {code}'s games. The link may be mistyped, or the game is from another room.
+      </p>
+      <Link href={gamesPath(code)} className="k-btn k-btn--primary k-btn--block">
+        Past games in room {code}
+      </Link>
+    </main>
+  );
+}
+
 function Filled({ code, game }: { code: string; game: GameDetail }) {
   const x01 = game.kind === "x01";
   const match = (game.config.legs ?? 1) > 1;
@@ -43,20 +70,28 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
     <>
       <h1 className="phone-title">{playersText(game.players)}</h1>
       <p className="muted" data-testid="game-meta">
-        {gameLabel(game.config)} · {resultText(game)} · {whenText(game.createdAt)}
+        {gameLabel(game.config)} · {resultText(game)} · <span className="nowrap">{whenText(game.createdAt)}</span>
       </p>
       {game.stats.map((s) => (
-        <section key={s.player} className="stack" aria-label={s.name} data-testid={`game-player-${s.player}`}>
-          <h2 className="remote-name">
-            <Link href={statsPath(code, s.name)}>{s.name}</Link>
-            {game.winner === s.player && <span className="brass"> · winner</span>}
+        <section key={s.player} className="game-player" aria-label={s.name} data-testid={`game-player-${s.player}`}>
+          {/* The whole heading is the link to the player's stats: a full-width target. */}
+          <h2 className="game-player__head">
+            <Link href={statsPath(code, s.name)} className="game-player__link">
+              <span>
+                {s.name}
+                {game.winner === s.player && <span className="brass"> · winner</span>}
+              </span>
+              <span className="game-player__more">
+                All stats <ChevronRight aria-hidden="true" />
+              </span>
+            </Link>
           </h2>
           <div className="stat-grid">
             {match && <Stat label="Legs" value={String(s.legsWon)} note={`first to ${game.config.legs}`} />}
             {x01 ? <X01Stats s={s} /> : <CricketStats s={s} />}
           </div>
           {s.heat.length > 0 ? (
-            <figure className="stats-board" style={{ margin: 0 }}>
+            <figure className="game-player__board">
               <Board quiet heat={s.heat} label={`Heatmap of ${s.heat.length} darts by ${s.name}`} />
               <figcaption className="label">Where {s.name}'s darts landed</figcaption>
             </figure>
@@ -69,6 +104,12 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
   );
 }
 
+/** "1 × 180 · 2 × 100+", leaving out what didn't happen. */
+function bigVisits(s: PlayerStats): string {
+  const parts = [s.maxes > 0 && `${s.maxes} × 180`, s.tons - s.maxes > 0 && `${s.tons} × 100+`].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "points in one visit";
+}
+
 function X01Stats({ s }: { s: PlayerStats }) {
   return (
     <>
@@ -77,9 +118,9 @@ function X01Stats({ s }: { s: PlayerStats }) {
       <Stat
         label="Checkout rate"
         value={s.checkoutRate === null ? "–" : `${Math.round(s.checkoutRate * 100)}%`}
-        note={`${s.checkouts} of ${s.checkoutAttempts} tries`}
+        note={s.checkoutAttempts > 0 ? `${s.checkouts} of ${s.checkoutAttempts} tries` : "no darts at a finish"}
       />
-      <Stat label="Best visit" value={String(s.highestTurn)} note={`${s.maxes} × 180, ${s.tons} × 100+`} />
+      <Stat label="Best visit" value={String(s.highestTurn)} note={bigVisits(s)} />
     </>
   );
 }

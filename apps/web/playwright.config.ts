@@ -32,6 +32,7 @@ export default defineConfig({
           PUBLIC_DIR: "dist",
           LOG_LEVEL: "warn",
           ROOMS_PER_MINUTE: "1000",
+          READS_PER_MINUTE: "100000",
         },
       },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],

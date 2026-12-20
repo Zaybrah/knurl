@@ -1,6 +1,7 @@
 import { PROTOCOL_VERSION, playerId } from "@knurl/protocol";
 import { parseSegment, segmentCenter } from "@knurl/rules";
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { apiRoom, createRoomInUi, expectOpen } from "./helpers";
 
 const slow = process.env.RECORD ? 350 : 0;
 const shotsDir = process.env.SHOTS;
@@ -25,39 +26,6 @@ async function newContext(browser: Browser, options: BrowserContextOptions = {})
   return ctx;
 }
 
-/** Waits out the room limit for the seconds the server asked for, extending the test's timeout to match. */
-async function waitForRoomLimit(page: Page, retryAfter: string | undefined) {
-  const ms = (Number(retryAfter ?? 60) + 1) * 1000;
-  test.info().setTimeout(test.info().timeout + ms);
-  await page.waitForTimeout(ms);
-}
-
-/**
- * Creates a room through the API. A deployment allows 10 rooms per minute from one address, and the suite
- * creates more than that, so on a 429 this waits as long as Retry-After says and tries again.
- */
-async function apiRoom(page: Page): Promise<string> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await page.request.post("/api/rooms");
-    if (res.status() === 201) return ((await res.json()) as { code: string }).code;
-    if (res.status() !== 429) throw new Error(`POST /api/rooms: ${res.status()}`);
-    await waitForRoomLimit(page, res.headers()["retry-after"]);
-  }
-  throw new Error("POST /api/rooms: still rate-limited");
-}
-
-/** Creates a room from the home page, as a person would, waiting out the room limit like apiRoom. */
-async function createRoomInUi(page: Page) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await page.goto("/");
-    const response = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/rooms"));
-    await page.getByRole("button", { name: "Create a room" }).click();
-    const res = await response;
-    if (res.status() !== 429) return;
-    await waitForRoomLimit(page, res.headers()["retry-after"]);
-  }
-  throw new Error("Create a room: still rate-limited");
-}
 /** Presses Next player and waits until the board takes taps again. */
 async function pressNext(page: Page) {
   await page.getByRole("button", { name: "Next player" }).click();
@@ -103,7 +71,7 @@ test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) 
   // The phone opens the join link (what the QR code encodes) and becomes the remote.
   await remote.goto(`/r/${code}`);
   await remote.getByRole("link", { name: /Remote/ }).click();
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
 
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
@@ -176,7 +144,7 @@ test("plays a Cricket game with marks on the scoreboard", async ({ browser }) =>
   await createRoomInUi(scoreboard);
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("radio", { name: "Cricket" }).click();
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
@@ -213,7 +181,7 @@ test("a correction selection does not outlive its dart", async ({ browser }) => 
   const remote = await ctx.newPage();
   const code = await apiRoom(remote);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Remove player 2" }).click();
   await remote.getByRole("button", { name: "Start game" }).click();
   await tap(remote, "S20");
@@ -293,7 +261,7 @@ test("the camera role scores through the manual detector", async ({ browser }) =
 
   await camera.goto(`/r/${code}`);
   await camera.getByRole("link", { name: /Camera/ }).click();
-  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(camera);
   await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
   // No model file on this server.
   await expect(camera.getByRole("option", { name: /Camera model \(not installed yet\)/ })).toBeDisabled();
@@ -326,12 +294,12 @@ test("a camera's Darts out that crosses a remote's Next is refused, so no player
   const camera = await cameraCtx.newPage();
   const code = await apiRoom(remote);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
   await remote.getByRole("button", { name: "Start game" }).click();
   await camera.goto(`/r/${code}/camera`);
-  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(camera);
   for (const s of ["T20", "T20", "T20"]) await tap(camera, s);
   await expect(remote.getByTestId("remote-player")).toContainText("321");
 
@@ -347,6 +315,48 @@ test("a camera's Darts out that crosses a remote's Next is refused, so no player
   await expect(remote.getByTestId("remote-player")).toContainText("Bob");
   await remoteCtx.close();
   await cameraCtx.close();
+});
+test("a connection whose handshake never completes is given up and tried again", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  // The page's first WebSocket hangs in CONNECTING forever, like a link that drops the handshake.
+  await ctx.addInitScript(() => {
+    const Real = window.WebSocket;
+    let made = 0;
+    class Hanging extends EventTarget {
+      readyState = 0;
+      bufferedAmount = 0;
+      extensions = "";
+      protocol = "";
+      binaryType: BinaryType = "blob";
+      onopen = null;
+      onclose = null;
+      onmessage = null;
+      onerror = null;
+      constructor(readonly url: string) {
+        super();
+      }
+      send() {
+        throw new Error("not open");
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    function Patched(url: string | URL, protocols?: string | string[]) {
+      return made++ === 0 ? new Hanging(String(url)) : new Real(url, protocols);
+    }
+    Object.assign(Patched, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3, prototype: Real.prototype });
+    (window as unknown as { WebSocket: unknown }).WebSocket = Patched;
+  });
+  const page = await ctx.newPage();
+  const code = await apiRoom(page);
+  const started = Date.now();
+  await page.goto(`/r/${code}/remote`);
+  await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "connecting");
+  await expectOpen(page, 20_000);
+  // Given up after 10 s, then the first retry half a second later.
+  expect(Date.now() - started).toBeGreaterThan(9_000);
+  await ctx.close();
 });
 test("Start game waits for the room connection instead of dropping the tap", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
@@ -370,7 +380,7 @@ test("Start game waits for the room connection instead of dropping the tap", asy
   await expect(start).toBeDisabled();
   await expect(start).toContainText("Connecting");
   release();
-  await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(page);
   await expect(page.getByRole("button", { name: "Start game" })).toBeEnabled();
   await page.getByRole("button", { name: "Start game" }).click();
   await expect(page.getByTestId("remote-player")).toContainText("501");
@@ -391,7 +401,7 @@ test("the TV's own setup form closes when a remote starts a game, and can be can
   await expect(tv.getByRole("button", { name: "Start game" })).toBeVisible();
 
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByLabel("Player 1 name").fill("Ann");
   await phone.getByRole("button", { name: "Start game" }).click();
   // The TV shows the new game instead of keeping its form (whose Start would abandon it).
@@ -408,7 +418,7 @@ test("Put back only restores a dart into the turn it came from", async ({ browse
   const camera = await cameraContext.newPage();
   const code = await apiRoom(remote);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   await tap(remote, "T20");
   await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
@@ -421,7 +431,7 @@ test("Put back only restores a dart into the turn it came from", async ({ browse
   await expect(remote.getByRole("button", { name: "Put back" })).toBeVisible();
   // ...but not once another device has moved the game on.
   await camera.goto(`/r/${code}/camera`);
-  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(camera);
   await camera.getByRole("button", { name: "Darts out" }).click();
   await expect(remote.getByTestId("remote-player")).toContainText("Player 2");
   await expect(remote.getByRole("button", { name: "Put back" })).toHaveCount(0);
@@ -454,7 +464,7 @@ test("a stats id that is not a player shows Player not found, and an old name li
   await expect(page.getByRole("link", { name: `Back to room ${code}` })).toBeVisible();
   // Old links carried the name itself; once Ann has thrown, /stats/Ann moves to her id.
   await page.goto(`/r/${code}/remote`);
-  await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(page);
   await page.getByLabel("Player 1 name").fill("Ann");
   await page.getByRole("button", { name: "Start game" }).click();
   await tap(page, "T20");
@@ -485,7 +495,7 @@ test("when the server refuses Next player, the board closes again and the error 
     server.onMessage((m) => ws.send(m));
   });
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
@@ -521,7 +531,7 @@ test("a Next the server answers with rate-limited is kept and sent again, not re
     server.onMessage((m) => ws.send(m));
   });
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
   await remote.getByRole("button", { name: "Next player" }).click();
@@ -580,7 +590,7 @@ test("a tap right after Next player counts on a slow network", async ({ browser 
     server.onMessage((m) => void setTimeout(() => ws.send(m), 400));
   });
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   await expect(remote.getByTestId("remote-player")).toContainText("501");
   for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
@@ -606,7 +616,7 @@ test("taps keep counting when the phone is a whole visit behind", async ({ brows
     server.onMessage((m) => void setTimeout(() => ws.send(m), 800));
   });
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   await expect(remote.getByTestId("remote-player")).toContainText("501");
   const miss = remote.getByRole("button", { name: "Miss", exact: true });
@@ -685,7 +695,7 @@ test("offline mid-visit, taps and Next are kept and sent in order when the conne
   const socket = await cuttableSocket(remote);
   await scoreboard.goto(`/r/${code}/scoreboard`);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
   await remote.getByRole("button", { name: "Start game" }).click();
@@ -733,7 +743,7 @@ test("darts kept offline are refused visibly when another device moved the game 
   const code = await apiRoom(phone);
   const socket = await cuttableSocket(phone);
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("button", { name: "Start game" }).click();
   await tap(phone, "T20");
   await other.goto(`/r/${code}/remote`);
@@ -765,7 +775,7 @@ test("a dart that reached the server before the connection died is not added twi
   const code = await apiRoom(phone);
   const socket = await cuttableSocket(phone);
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("button", { name: "Start game" }).click();
   await expect(phone.getByTestId("remote-player")).toContainText("501");
   socket.cutAfterNextThrow();
@@ -791,7 +801,7 @@ test("plays a first-to-2 match: leg won screen, next leg, match over", async ({ 
   const code = await apiRoom(scoreboard);
   await scoreboard.goto(`/r/${code}/scoreboard`);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("radio", { name: "301" }).click();
   await remote.getByRole("button", { name: "More legs" }).click();
   await expect(remote.getByTestId("legs-value")).toHaveText("First to 2");
@@ -863,7 +873,7 @@ test("rematch in one tap from the remote or the TV: same settings, the next play
   const code = await apiRoom(scoreboard);
   await scoreboard.goto(`/r/${code}/scoreboard`);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("radio", { name: "301" }).click();
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
@@ -938,7 +948,7 @@ test("a phone with 65 unanswered commands rejoins, and each is applied once", as
   const code = await apiRoom(phone);
   const socket = await cuttableSocket(phone);
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("button", { name: "Start game" }).click();
   await expect(phone.getByTestId("remote-player")).toContainText("501");
   // The link goes dead: the phone still sends, but no answer comes back.
@@ -974,7 +984,7 @@ test("a full queue takes no more darts and says so, and empties when the connect
   const code = await apiRoom(phone);
   const socket = await cuttableSocket(phone);
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("button", { name: "Start game" }).click();
   await expect(phone.getByTestId("remote-player")).toContainText("501");
   socket.cut();
@@ -1058,7 +1068,7 @@ test("the TV calls scores when its caller is on, and remembers the setting", asy
   const code = await apiRoom(scoreboard);
   await scoreboard.goto(`/r/${code}/scoreboard`);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("radio", { name: "301" }).click();
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
@@ -1114,7 +1124,7 @@ test("the caller stays silent while the TV page is hidden, and carries on when i
   const code = await apiRoom(scoreboard);
   await scoreboard.goto(`/r/${code}/scoreboard`);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   await scoreboard.getByRole("button", { name: /^Caller/ }).click();
   await expect.poll(spoken).toEqual(["Caller on"]);
@@ -1163,7 +1173,7 @@ test("the phone shows offline as soon as the browser loses the network, keeps sc
   const phone = await ctx.newPage();
   const code = await apiRoom(phone);
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("button", { name: "Start game" }).click();
   await expect(phone.getByTestId("remote-player")).toContainText("501");
   await ctx.setOffline(true);
@@ -1182,7 +1192,7 @@ test("a connection that silently stops answering counts as lost within seconds",
   const code = await apiRoom(phone);
   const socket = await cuttableSocket(phone);
   await phone.goto(`/r/${code}/remote`);
-  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(phone);
   await phone.getByRole("button", { name: "Start game" }).click();
   await expect(phone.getByTestId("remote-player")).toContainText("501");
   // Nothing comes back any more, but the socket stays open: only the missing pongs tell.
@@ -1208,7 +1218,7 @@ test("the caller stays silent about visits played while the TV was disconnected"
   const code = await apiRoom(scoreboard);
   await scoreboard.goto(`/r/${code}/scoreboard`);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   await scoreboard.getByRole("button", { name: /^Caller/ }).click();
   await expect.poll(spoken).toEqual(["Caller on"]);

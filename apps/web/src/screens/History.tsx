@@ -54,7 +54,7 @@ export function History({ code }: { code: string }) {
               <span>
                 <span className="k-row__title">{playersText(g.players)}</span>
                 <span className="k-row__meta">
-                  {gameLabel(g.config)} · {resultText(g)} · {whenText(g.createdAt)}
+                  {gameLabel(g.config)} · {resultText(g)} · <span className="nowrap">{whenText(g.createdAt)}</span>
                 </span>
               </span>
               <ChevronRight aria-hidden="true" className="muted" />

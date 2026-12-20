@@ -11,13 +11,14 @@ import {
   scrubPaths,
   toSnapshot,
 } from "@knurl/protocol";
-import { gameState, playerStats, turnDarts } from "@knurl/rules";
+import { gameState, playerStats } from "@knurl/rules";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
 import { addressKey, truncateAddress } from "./address";
 import type { LogClientAddress } from "./config";
 import { CLOSE, Hub, type HubOptions } from "./hub";
 import { summarisePlayer } from "./stats";
+import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
 
 export interface AppOptions {
@@ -32,6 +33,8 @@ export interface AppOptions {
   heartbeatMs?: number;
   /** Rooms a single IP address may create per minute. */
   roomsPerMinute?: number;
+  /** Requests to the history and stats endpoints a single IP address may make per minute. */
+  readsPerMinute?: number;
   /** Client error reports a single IP address (or IPv6 /64) may send per minute. */
   clientErrorsPerMinute?: number;
   /** How the request log shows client addresses (default: truncated to /24 or /48). */
@@ -63,6 +66,7 @@ const MODEL_FILE = /^\w[\w.-]*\.onnx$/;
 export async function buildApp(o: AppOptions) {
   const { store, publicDir, logger = false, helloTimeoutMs = 10_000, heartbeatMs = 30_000 } = o;
   const roomsPerMinute = o.roomsPerMinute ?? 10;
+  const readsPerMinute = o.readsPerMinute ?? 120;
   const clientErrorsPerMinute = o.clientErrorsPerMinute ?? 10;
   const now = o.now ?? Date.now;
   const roomTtlMs = o.roomTtlMs ?? 30 * 24 * HOUR;
@@ -93,9 +97,12 @@ export async function buildApp(o: AppOptions) {
 
   // Room creation limit per IP, in fixed one-minute windows.
   const created = new Map<string, { count: number; since: number }>();
+  // History and stats requests per IP: each can replay many games, so they are limited like room creation.
+  const reads = new Map<string, { count: number; since: number }>();
   const cleanup = () => {
     const t = Date.now();
     for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
+    for (const [ip, w] of reads) if (t - w.since >= MINUTE) reads.delete(ip);
     for (const [ip, w] of reported) if (t - w.since >= MINUTE) reported.delete(ip);
     for (const [k, r] of repeats) if (t - r.since >= CLIENT_ERROR_REPEAT_MS) repeats.delete(k);
     if (roomTtlMs > 0) {
@@ -201,25 +208,47 @@ export async function buildApp(o: AppOptions) {
     return { code: code.data, members: info.members, game: info.game ? toSnapshot(info.game.id, info.game.log) : null };
   });
 
+  /** False (and a 429 sent) when this address has used up its history and stats requests for the minute. */
+  const readAllowed = (req: FastifyRequest, reply: FastifyReply): boolean => {
+    const t = Date.now();
+    const key = addressKey(req.ip);
+    const w = reads.get(key);
+    if (!w || t - w.since >= MINUTE) {
+      reads.set(key, { count: 1, since: t });
+      return true;
+    }
+    if (w.count >= readsPerMinute) {
+      void reply
+        .code(429)
+        .header("retry-after", String(Math.max(1, Math.ceil((w.since + MINUTE - t) / 1000))))
+        .send({ error: "Too many requests; try again in a minute" });
+      return false;
+    }
+    w.count++;
+    return true;
+  };
+  const facts = new GameFactsCache();
+
   /** What a list of past games shows about one: its settings, result and size, without the darts. */
   const gameItem = (g: GameRecord) => {
-    const s = gameState(g.log);
+    const f = facts.get(g);
     return {
       id: g.id,
       kind: g.log.config.kind,
       // Games saved before matches existed have no legs field; they were single legs.
-      config: { ...g.log.config, legs: s.legsToWin },
+      config: { ...g.log.config, legs: f.legsToWin },
       players: g.log.config.players,
       status: g.status,
       winner: g.winner,
-      legsWon: s.legsWon,
-      darts: s.turns.reduce((n, t) => n + turnDarts(t), 0),
+      legsWon: f.legsWon,
+      darts: f.darts,
       createdAt: g.createdAt,
       updatedAt: g.updatedAt,
     };
   };
 
   app.get<{ Params: { code: string } }>("/api/rooms/:code/games", (req, reply) => {
+    if (!readAllowed(req, reply)) return reply;
     const code = RoomCodeSchema.safeParse(req.params.code);
     if (!code.success || !store.roomExists(code.data)) return reply.code(404).send({ error: "Room not found" });
     return { games: store.roomGames(code.data).map(gameItem) };
@@ -228,13 +257,15 @@ export async function buildApp(o: AppOptions) {
   // A room's game, with each player's stats over the whole match (heatmap included). Only through its
   // room, like player stats: a game id alone does not show another room's game here.
   app.get<{ Params: { code: string; id: string } }>("/api/rooms/:code/games/:id", (req, reply) => {
+    if (!readAllowed(req, reply)) return reply;
     const code = RoomCodeSchema.safeParse(req.params.code);
     const g = code.success ? store.getGame(req.params.id) : undefined;
     if (!code.success || !g || g.room !== code.data) return reply.code(404).send({ error: "Game not found" });
-    return { ...gameItem(g), stats: playerStats(gameState(g.log)) };
+    return { ...gameItem(g), stats: facts.get(g).stats };
   });
 
   app.get<{ Params: { id: string } }>("/api/games/:id", (req, reply) => {
+    if (!readAllowed(req, reply)) return reply;
     const g = store.getGame(req.params.id);
     if (!g) return reply.code(404).send({ error: "Game not found" });
     return { game: toSnapshot(g.id, g.log), status: g.status, stats: playerStats(gameState(g.log)) };
@@ -244,16 +275,17 @@ export async function buildApp(o: AppOptions) {
   const roomPlayerStats = (code: string, name: string, reply: FastifyReply) => {
     const room = RoomCodeSchema.safeParse(code);
     if (!room.success || !store.roomExists(room.data)) return reply.code(404).send({ error: "Room not found" });
-    return summarisePlayer(name.trim(), store.playerGames(room.data, name.trim()));
+    return summarisePlayer(name.trim(), store.playerGames(room.data, name.trim()), (g) => facts.get(g));
   };
   // By player id (the name in base64url), so names with "%" or "/" never need escapes in the path.
   app.get<{ Params: { code: string; id: string } }>("/api/rooms/:code/stats/:id", (req, reply) => {
+    if (!readAllowed(req, reply)) return reply;
     const name = playerName(req.params.id);
     if (name === null) return reply.code(404).send({ error: "Player not found" });
     return roomPlayerStats(req.params.code, name, reply);
   });
   app.get<{ Params: { code: string; name: string } }>("/api/rooms/:code/players/:name/stats", (req, reply) =>
-    roomPlayerStats(req.params.code, req.params.name, reply),
+    readAllowed(req, reply) ? roomPlayerStats(req.params.code, req.params.name, reply) : reply,
   );
 
   app.register((scope, _opts, done) => {
@@ -325,9 +357,9 @@ export async function buildApp(o: AppOptions) {
 /** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */
 const KNOWN_PATHS = [
   /^\/(join|privacy)?$/,
-  /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/[\w-]+)?))?$/,
-  /^\/api\/rooms(\/:code(\/(games(\/[\w-]+)?|stats\/:id|players\/:name\/stats))?)?$/,
-  /^\/api\/games\/[\w-]+$/,
+  /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
+  /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
+  /^\/api\/games\/:id$/,
   /^\/api\/client-errors$/,
   /^\/(ws|healthz)$/,
   /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,

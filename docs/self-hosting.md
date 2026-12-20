@@ -21,7 +21,7 @@ docker run -d --name knurl -p 8080:8080 -e TRUST_PROXY=false -v knurl-data:/data
 
 ## Configuration
 
-The image sets `PORT=8080`, `HOST=0.0.0.0`, `DATABASE_PATH=/data/knurl.db` and `PUBLIC_DIR=/app/public`. The other variables (`TRUST_PROXY`, `LOG_LEVEL`, `ROOM_TTL_DAYS`, `ROOMS_PER_MINUTE`) are listed in the [README](../README.md#running-the-server). The container runs as the unprivileged `node` user and has a health check against `GET /healthz`.
+The image sets `PORT=8080`, `HOST=0.0.0.0`, `DATABASE_PATH=/data/knurl.db` and `PUBLIC_DIR=/app/public`. The other variables (`TRUST_PROXY`, `LOG_LEVEL`, `ROOM_TTL_DAYS`, `ROOMS_PER_MINUTE`, `READS_PER_MINUTE`) are listed in the [README](../README.md#running-the-server). The container runs as the unprivileged `node` user and has a health check against `GET /healthz`.
 
 `TRUST_PROXY` tells Knurl how many reverse proxies sit in front of it. Behind one proxy (Caddy, Traefik, nginx, Dokploy), the right value is `1`, the server default. Knurl then takes the client address that proxy appended to `X-Forwarded-For`, and ignores anything the client wrote there itself. When Knurl is reachable directly, use `false`: the plain `docker compose up` setup and the `docker run` command above do this, and the HTTPS override switches it to `1` while it stops publishing port 8080, so Caddy is the only way in.
 

@@ -94,6 +94,7 @@ The server is configured with environment variables (empty values count as unset
 | `TRUST_PROXY`        | `1`             | Reverse proxies in front of the server: a hop count (`1` for one proxy such as Traefik or Caddy), `true` to trust the whole `X-Forwarded-For` header, or `false` when the server is reachable directly, so clients cannot fake their IP address. |
 | `ROOM_TTL_DAYS`      | `30`            | Delete rooms unused for this many days, with their games; `0` keeps them forever                                                                                                                                                                 |
 | `ROOMS_PER_MINUTE`   | `10`            | Rooms one IP address may create per minute                                                                                                                                                                                                       |
+| `READS_PER_MINUTE`   | `120`           | Requests to the past-games and stats endpoints one IP address may make per minute                                                                                                                                                                |
 | `LOG_CLIENT_ADDRESS` | `truncated`     | How the request log shows client addresses: `truncated` (the network only: /24 for IPv4, /48 for IPv6), `none`, or `full`                                                                                                                        |
 
 ## Privacy

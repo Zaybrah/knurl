@@ -79,6 +79,12 @@ const PING_EVERY_MS = 4000;
 const SILENCE_LIMIT_MS = 8000;
 /** After the page was hidden (a phone screen off), a pong normally comes back within a second: wait less. */
 const WAKE_LIMIT_MS = 3000;
+/**
+ * A WebSocket that hasn't opened by then is given up and tried again. A handshake a network drops never
+ * fails on its own (the browser waits for TCP to give up, minutes later), so without this the page would
+ * say "connecting" all that time.
+ */
+const CONNECT_LIMIT_MS = 10_000;
 
 /** The server checks at most this many ops from a hello's pending list. */
 const PENDING_IN_HELLO = 64;
@@ -167,7 +173,11 @@ export function useRoom(code: string, role: Role): RoomConnection {
         deadline = setTimeout(() => drop(socket), limit);
       };
       pingNow = ping;
+      const opening = setTimeout(() => {
+        if (socket.readyState === WebSocket.CONNECTING) drop(socket);
+      }, CONNECT_LIMIT_MS);
       socket.onopen = () => {
+        clearTimeout(opening);
         clearInterval(pinger);
         pinger = setInterval(ping, PING_EVERY_MS);
         // Only sent commands can have been applied; the rest are simply sent after joining.

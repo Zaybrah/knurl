@@ -1,6 +1,7 @@
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { fakeModel } from "./fake-model";
+import { apiRoom, expectOpen } from "./helpers";
 
 // A fake camera (Chromium's test pattern), allowed without a prompt.
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
@@ -10,8 +11,7 @@ const MODEL = `**/models/${manifest.file}`;
 async function room(browser: Browser) {
   const ctx = await browser.newContext({ viewport: { width: 640, height: 800 } });
   const scoreboard = await ctx.newPage();
-  const res = await scoreboard.request.post("/api/rooms");
-  const { code } = (await res.json()) as { code: string };
+  const code = await apiRoom(scoreboard);
   await scoreboard.goto(`/r/${code}/scoreboard`);
   await scoreboard.getByRole("button", { name: "or set one up here" }).click();
   await scoreboard.getByLabel("Player 1 name").fill("Ann");
@@ -26,7 +26,7 @@ async function cameraWithModel(browser: Browser, code: string, body: Buffer): Pr
   await ctx.route(MODEL, (route) => route.fulfill({ status: 200, contentType: "application/octet-stream", body }));
   const camera = await ctx.newPage();
   await camera.goto(`/r/${code}/camera`);
-  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(camera);
   return camera;
 }
 

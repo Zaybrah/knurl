@@ -57,139 +57,149 @@ export function GameSetup({
   };
 
   return (
-    <form className="stack-lg" onSubmit={submit} aria-label="New game">
-      <h1 className="phone-title">New game</h1>
-      <Seg<Game>
-        label="Game"
-        value={game}
-        onChange={setGame}
-        options={[
-          ...[501, 301, 701].map((s) => ({ value: s, label: String(s) })),
-          // A rematch keeps an unusual start score (101, 901, …) instead of quietly changing it.
-          ...(previous?.kind === "x01" && ![301, 501, 701].includes(previous.startScore)
-            ? [{ value: previous.startScore as Game, label: String(previous.startScore) }]
-            : []),
-          { value: "cricket", label: "Cricket" },
-        ]}
-      />
-      {game === "cricket" ? (
-        <Seg
-          label="Rules"
-          value={mode}
-          onChange={setMode}
+    // Three parts: one column on a phone (the parts add no boxes there); the TV lays them out side by side.
+    <form className="stack-lg setup-form" onSubmit={submit} aria-label="New game">
+      <div className="setup-part setup-settings">
+        <h1 className="phone-title">New game</h1>
+        <Seg<Game>
+          label="Game"
+          value={game}
+          onChange={setGame}
           options={[
-            { value: "standard", label: "Standard" },
-            { value: "cutthroat", label: "Cut-throat" },
+            ...[501, 301, 701].map((s) => ({ value: s, label: String(s) })),
+            // A rematch keeps an unusual start score (101, 901, …) instead of quietly changing it.
+            ...(previous?.kind === "x01" && ![301, 501, 701].includes(previous.startScore)
+              ? [{ value: previous.startScore as Game, label: String(previous.startScore) }]
+              : []),
+            { value: "cricket", label: "Cricket" },
           ]}
         />
-      ) : (
-        <>
+        {game === "cricket" ? (
           <Seg
-            label="Finish"
-            value={outMode}
-            onChange={setOutMode}
+            label="Rules"
+            value={mode}
+            onChange={setMode}
             options={[
-              { value: "double", label: "Double out" },
-              { value: "master", label: "Master out" },
-              { value: "straight", label: "Straight out" },
+              { value: "standard", label: "Standard" },
+              { value: "cutthroat", label: "Cut-throat" },
             ]}
           />
-          <Seg
-            label="Start"
-            value={inMode}
-            onChange={setInMode}
-            options={[
-              { value: "straight", label: "Straight in" },
-              { value: "double", label: "Double in" },
-            ]}
-          />
-        </>
-      )}
-      <div className="stack" style={{ gap: "var(--k-space-2)" }}>
-        <span className="label" id="legs-label">
-          Legs
-        </span>
-        <div className="player-row" style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}>
-          <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
-            {legs === 1 ? "Single leg" : `First to ${legs}`}
-          </span>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Fewer legs"
-            disabled={legs <= 1}
-            onClick={() => setLegs(legs - 1)}
-          >
-            <Minus aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="More legs"
-            disabled={legs >= MAX_LEGS}
-            onClick={() => setLegs(legs + 1)}
-          >
-            <Plus aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-      <div className="stack" style={{ gap: "var(--k-space-2)" }}>
-        <span className="label">Players, in throwing order</span>
-        {offered.length > 0 && (
-          <div className="chips" role="group" aria-label="Recent players">
-            {offered.map((n) => (
-              <button key={n} type="button" className="chip" disabled={!canAdd} onClick={() => addRecent(n)}>
-                <Plus aria-hidden="true" /> {n}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="players">
-          {players.map((p, i) => (
-            <div key={i} className="player-row">
-              <span className="muted">{i + 1}</span>
-              <input
-                className="input"
-                aria-label={`Player ${i + 1} name`}
-                value={p}
-                maxLength={24}
-                onChange={(e) => setPlayers(players.map((x, j) => (j === i ? e.target.value : x)))}
-              />
-              {players.length > 1 ? (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={`Remove player ${i + 1}`}
-                  onClick={() => setPlayers(players.filter((_, j) => j !== i))}
-                >
-                  <X aria-hidden="true" />
-                </button>
-              ) : (
-                <span />
-              )}
-            </div>
-          ))}
-          {players.length < MAX_PLAYERS && (
-            <Button variant="ghost" block onClick={() => setPlayers([...players, `Player ${players.length + 1}`])}>
-              <Plus aria-hidden="true" /> Add player
-            </Button>
-          )}
-        </div>
-      </div>
-      <Button type="submit" variant="primary" size="lg" block disabled={disabled}>
-        {disabled ? (
-          <>
-            <span className="k-spinner" aria-hidden="true" /> Connecting…
-          </>
         ) : (
-          "Start game"
+          <>
+            <Seg
+              label="Finish"
+              value={outMode}
+              onChange={setOutMode}
+              options={[
+                { value: "double", label: "Double out" },
+                { value: "master", label: "Master out" },
+                { value: "straight", label: "Straight out" },
+              ]}
+            />
+            <Seg
+              label="Start"
+              value={inMode}
+              onChange={setInMode}
+              options={[
+                { value: "straight", label: "Straight in" },
+                { value: "double", label: "Double in" },
+              ]}
+            />
+          </>
         )}
-      </Button>
-      {onCancel && (
-        <Button variant="ghost" size="lg" block onClick={onCancel}>
-          Cancel
+        <div className="stack" style={{ gap: "var(--k-space-2)" }}>
+          <span className="label" id="legs-label">
+            Legs
+          </span>
+          <div
+            className="player-row"
+            style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}
+          >
+            <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
+              {legs === 1 ? "Single leg" : `First to ${legs}`}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Fewer legs"
+              disabled={legs <= 1}
+              onClick={() => setLegs(legs - 1)}
+            >
+              <Minus aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="More legs"
+              disabled={legs >= MAX_LEGS}
+              onClick={() => setLegs(legs + 1)}
+            >
+              <Plus aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="setup-part setup-players">
+        <div className="stack" style={{ gap: "var(--k-space-2)" }}>
+          <span className="label">Players, in throwing order</span>
+          {offered.length > 0 && (
+            <div className="chips" role="group" aria-label="Recent players">
+              {offered.map((n) => (
+                <button key={n} type="button" className="chip" disabled={!canAdd} onClick={() => addRecent(n)}>
+                  <Plus aria-hidden="true" /> {n}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="players">
+            {players.map((p, i) => (
+              <div key={i} className="player-row">
+                <span className="muted">{i + 1}</span>
+                <input
+                  className="input"
+                  aria-label={`Player ${i + 1} name`}
+                  value={p}
+                  maxLength={24}
+                  onChange={(e) => setPlayers(players.map((x, j) => (j === i ? e.target.value : x)))}
+                />
+                {players.length > 1 ? (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Remove player ${i + 1}`}
+                    onClick={() => setPlayers(players.filter((_, j) => j !== i))}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span />
+                )}
+              </div>
+            ))}
+            {players.length < MAX_PLAYERS && (
+              <Button variant="ghost" block onClick={() => setPlayers([...players, `Player ${players.length + 1}`])}>
+                <Plus aria-hidden="true" /> Add player
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="setup-part setup-actions">
+        <Button type="submit" variant="primary" size="lg" block disabled={disabled}>
+          {disabled ? (
+            <>
+              <span className="k-spinner" aria-hidden="true" /> Connecting…
+            </>
+          ) : (
+            "Start game"
+          )}
         </Button>
-      )}
+        {onCancel && (
+          <Button variant="ghost" size="lg" block onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+      </div>
     </form>
   );
 }

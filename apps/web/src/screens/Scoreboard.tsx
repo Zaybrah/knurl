@@ -127,6 +127,26 @@ function Lobby({
 }) {
   const others = room.members.filter((m) => m.clientId !== room.clientId);
   const icon = { remote: Smartphone, camera: Camera, scoreboard: Tv } as const;
+  if (setup) {
+    // In place of the lobby, at TV size, so Start game is on screen without scrolling.
+    return (
+      <div className="tv">
+        <TvBar room={room}>
+          <span>Room {code}</span>
+        </TvBar>
+        <div className="tv-setup">
+          <GameSetup
+            onCancel={onCancel}
+            key={previous ? "again" : "new"}
+            previous={previous}
+            onStart={onStart}
+            disabled={room.status !== "open"}
+            code={code}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="tv">
       <TvBar room={room}>
@@ -162,28 +182,15 @@ function Lobby({
               <p className="tv-text">No phones yet. Scan the code with a phone and choose Remote to keep score.</p>
             )}
           </div>
-          {setup ? (
-            <div className="tv-setup">
-              <GameSetup
-                onCancel={onCancel}
-                key={previous ? "again" : "new"}
-                previous={previous}
-                onStart={onStart}
-                disabled={room.status !== "open"}
-                code={code}
-              />
-            </div>
-          ) : (
-            <div className="row">
-              <p className="tv-text">Start a game from a remote,</p>
-              <Button variant="ghost" className="tv-btn" onClick={onSetup}>
-                or set one up here
-              </Button>
-              <Link href={gamesPath(code)} className="tv-text link-more">
-                Past games
-              </Link>
-            </div>
-          )}
+          <div className="row">
+            <p className="tv-text">Start a game from a remote,</p>
+            <Button variant="ghost" className="tv-btn" onClick={onSetup}>
+              or set one up here
+            </Button>
+            <Link href={gamesPath(code)} className="tv-text link-more">
+              Past games
+            </Link>
+          </div>
         </div>
       </div>
     </div>

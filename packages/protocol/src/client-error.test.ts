@@ -18,6 +18,12 @@ describe("client error reports", () => {
     expect(routePattern(path)).toBe(pattern);
   });
 
+  it("scrubs game ids, which a hand-typed path can make anything", () => {
+    expect(scrubPaths("at /r/K7QP2M/games/AnnSmith and /api/rooms/K7QP2M/games/g_0123456789ab?x=1")).toBe(
+      "at /r/:code/games/:id and /api/rooms/:code/games/:id",
+    );
+  });
+
   it("scrubs room codes, player ids and names out of paths in messages and stacks", () => {
     const text =
       "Failed to fetch https://knurl.example.com/api/rooms/K7QP2M/players/Ann%20B/stats?x=1 at /r/K7QP2M/stats/QW5u (index.js:1:2)\n" +
