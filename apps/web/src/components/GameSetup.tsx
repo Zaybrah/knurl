@@ -1,17 +1,27 @@
 import type { GameCommandInput } from "@knurl/protocol";
 import { MAX_PLAYERS, type GameConfig } from "@knurl/rules";
+import { Button } from "@knurl/ui";
+import { Plus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Seg } from "./Seg";
 
-/** Form to start an X01 or Cricket game. */
+type Game = number | "cricket";
+
+/** The new-game form: game, finish, players in throwing order. */
+/** `disabled` while the room connection is not open, so a tap on Start is never lost. */
 export function GameSetup({
   previous,
   onStart,
+  onCancel,
+  disabled = false,
 }: {
   previous?: GameConfig | undefined;
   onStart: (c: GameCommandInput) => void;
+  /** Shown as a Cancel button when given. */
+  onCancel?: () => void;
+  disabled?: boolean;
 }) {
-  const [kind, setKind] = useState<GameConfig["kind"]>(previous?.kind ?? "x01");
-  const [startScore, setStartScore] = useState(previous?.kind === "x01" ? previous.startScore : 501);
+  const [game, setGame] = useState<Game>(previous?.kind === "cricket" ? "cricket" : (previous?.startScore ?? 501));
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
@@ -19,98 +29,115 @@ export function GameSetup({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (disabled) return;
     const names = players.map((p) => p.trim()).filter(Boolean);
     if (names.length === 0) return;
     onStart({
       type: "game.start",
-      config: kind === "x01" ? { kind, players: names, startScore, outMode, inMode } : { kind, players: names, mode },
+      config:
+        game === "cricket"
+          ? { kind: "cricket", players: names, mode }
+          : { kind: "x01", players: names, startScore: game, outMode, inMode },
     });
   };
 
   return (
-    <form className="setup" onSubmit={submit} aria-label="New game">
-      <h2>New game</h2>
-      <fieldset>
-        <legend>Game</legend>
-        <label>
-          <input type="radio" name="kind" checked={kind === "x01"} onChange={() => setKind("x01")} /> X01
-        </label>
-        <label>
-          <input type="radio" name="kind" checked={kind === "cricket"} onChange={() => setKind("cricket")} /> Cricket
-        </label>
-      </fieldset>
-      {kind === "x01" ? (
-        <fieldset>
-          <legend>X01 options</legend>
-          <label>
-            Start score{" "}
-            <select value={startScore} onChange={(e) => setStartScore(Number(e.target.value))}>
-              {[101, 301, 501, 701, 901].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Out{" "}
-            <select value={outMode} onChange={(e) => setOutMode(e.target.value as typeof outMode)}>
-              <option value="double">Double out</option>
-              <option value="master">Master out</option>
-              <option value="straight">Straight out</option>
-            </select>
-          </label>
-          <label>
-            In{" "}
-            <select value={inMode} onChange={(e) => setInMode(e.target.value as typeof inMode)}>
-              <option value="straight">Straight in</option>
-              <option value="double">Double in</option>
-            </select>
-          </label>
-        </fieldset>
+    <form className="stack-lg" onSubmit={submit} aria-label="New game">
+      <h1 className="phone-title">New game</h1>
+      <Seg<Game>
+        label="Game"
+        value={game}
+        onChange={setGame}
+        options={[
+          ...[501, 301, 701].map((s) => ({ value: s, label: String(s) })),
+          // A rematch keeps an unusual start score (101, 901, …) instead of quietly changing it.
+          ...(previous?.kind === "x01" && ![301, 501, 701].includes(previous.startScore)
+            ? [{ value: previous.startScore as Game, label: String(previous.startScore) }]
+            : []),
+          { value: "cricket", label: "Cricket" },
+        ]}
+      />
+      {game === "cricket" ? (
+        <Seg
+          label="Rules"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "standard", label: "Standard" },
+            { value: "cutthroat", label: "Cut-throat" },
+          ]}
+        />
       ) : (
-        <fieldset>
-          <legend>Cricket options</legend>
-          <label>
-            <input type="radio" name="mode" checked={mode === "standard"} onChange={() => setMode("standard")} />{" "}
-            Standard
-          </label>
-          <label>
-            <input type="radio" name="mode" checked={mode === "cutthroat"} onChange={() => setMode("cutthroat")} />{" "}
-            Cut-throat
-          </label>
-        </fieldset>
+        <>
+          <Seg
+            label="Finish"
+            value={outMode}
+            onChange={setOutMode}
+            options={[
+              { value: "double", label: "Double out" },
+              { value: "master", label: "Master out" },
+              { value: "straight", label: "Straight out" },
+            ]}
+          />
+          <Seg
+            label="Start"
+            value={inMode}
+            onChange={setInMode}
+            options={[
+              { value: "straight", label: "Straight in" },
+              { value: "double", label: "Double in" },
+            ]}
+          />
+        </>
       )}
-      <fieldset>
-        <legend>Players</legend>
-        {players.map((p, i) => (
-          <div key={i} className="row">
-            <input
-              aria-label={`Player ${i + 1} name`}
-              value={p}
-              maxLength={24}
-              onChange={(e) => setPlayers(players.map((x, j) => (j === i ? e.target.value : x)))}
-            />
-            {players.length > 1 && (
-              <button
-                type="button"
-                aria-label={`Remove player ${i + 1}`}
-                onClick={() => setPlayers(players.filter((_, j) => j !== i))}
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        ))}
-        {players.length < MAX_PLAYERS && (
-          <button type="button" onClick={() => setPlayers([...players, `Player ${players.length + 1}`])}>
-            Add player
-          </button>
+      <div className="stack" style={{ gap: "var(--k-space-2)" }}>
+        <span className="label">Players, in throwing order</span>
+        <div className="players">
+          {players.map((p, i) => (
+            <div key={i} className="player-row">
+              <span className="muted">{i + 1}</span>
+              <input
+                className="input"
+                aria-label={`Player ${i + 1} name`}
+                value={p}
+                maxLength={24}
+                onChange={(e) => setPlayers(players.map((x, j) => (j === i ? e.target.value : x)))}
+              />
+              {players.length > 1 ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Remove player ${i + 1}`}
+                  onClick={() => setPlayers(players.filter((_, j) => j !== i))}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              ) : (
+                <span />
+              )}
+            </div>
+          ))}
+          {players.length < MAX_PLAYERS && (
+            <Button variant="ghost" block onClick={() => setPlayers([...players, `Player ${players.length + 1}`])}>
+              <Plus aria-hidden="true" /> Add player
+            </Button>
+          )}
+        </div>
+      </div>
+      <Button type="submit" variant="primary" size="lg" block disabled={disabled}>
+        {disabled ? (
+          <>
+            <span className="k-spinner" aria-hidden="true" /> Connecting…
+          </>
+        ) : (
+          "Start game"
         )}
-      </fieldset>
-      <button type="submit" className="primary">
-        Start game
-      </button>
+      </Button>
+      {onCancel && (
+        <Button variant="ghost" size="lg" block onClick={onCancel}>
+          Cancel
+        </Button>
+      )}
     </form>
   );
 }

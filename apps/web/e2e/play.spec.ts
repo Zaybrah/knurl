@@ -9,12 +9,16 @@ async function shot(page: Page, name: string) {
   if (shotsDir) await page.screenshot({ path: `${shotsDir}/${name}.png`, fullPage: true });
 }
 
+/** The n-th dart slot (0-based) of the current visit. */
+const slot = (page: Page, i: number) =>
+  page.getByRole("group", { name: "This visit", exact: true }).getByRole("button").nth(i);
+
 /** Taps the remote's board in the middle of a segment, like a player would. */
 async function tap(page: Page, segment: string) {
   if (segment === "MISS") {
     await page.getByRole("button", { name: "Miss", exact: true }).click();
   } else {
-    const board = page.locator("svg[data-board]");
+    const board = page.locator("svg.k-board");
     await board.scrollIntoViewIfNeeded();
     const { x, y } = segmentCenter(parseSegment(segment));
     const point = await board.evaluate(
@@ -37,10 +41,10 @@ test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) 
 
   // The TV creates a room and shows its QR code and room code.
   await scoreboard.goto("/");
-  await scoreboard.getByRole("button", { name: "Create room" }).click();
+  await scoreboard.getByRole("button", { name: "Create a room" }).click();
   await expect(scoreboard).toHaveURL(/\/r\/[A-Z0-9]{6}\/scoreboard$/);
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
-  await expect(scoreboard.locator(".qr svg").first()).toBeVisible();
+  await expect(scoreboard.locator(".k-qr svg")).toBeVisible();
 
   // The phone opens the join link (what the QR code encodes) and becomes the remote.
   await remote.goto(`/r/${code}`);
@@ -64,12 +68,12 @@ test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) 
   // Turn 2, Bob: S20, a wrong S1 fixed with a two-tap correction to S5, then S5.
   await tap(remote, "S20");
   await tap(remote, "S1");
-  await expect(remote.getByTestId("slot-1-1")).toHaveText("S1");
-  await remote.getByTestId("slot-1-1").click();
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S1,/);
+  await slot(remote, 1).click();
   await shot(remote, "remote-correcting");
   await shot(scoreboard, "scoreboard-mid-game");
   await tap(remote, "S5");
-  await expect(remote.getByTestId("slot-1-1")).toHaveText("S5");
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5,/);
   await tap(remote, "S5");
   await expect(scoreboard.getByTestId("score-1")).toHaveText("471");
   await next();
@@ -91,18 +95,17 @@ test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) 
   await expect(scoreboard.getByTestId("score-1")).toHaveText("470");
 
   // Turn 5, Ann: T20, T19, D12 for a nine-dart leg, with the checkout shown along the way.
-  await expect(scoreboard.getByTestId("checkout")).toHaveText("Checkout: T20 T19 D12");
+  await expect(scoreboard.getByTestId("checkout")).toHaveText("T20 T19 D12");
   await tap(remote, "T20");
   await tap(remote, "T19");
-  await expect(scoreboard.getByTestId("checkout")).toHaveText("Checkout: D12");
+  await expect(scoreboard.getByTestId("checkout")).toHaveText("D12");
   await tap(remote, "D12");
 
-  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins!");
-  await expect(remote.getByTestId("winner")).toHaveText("Ann wins!");
-  await expect(scoreboard.getByTestId("score-0")).toHaveText("0");
-  await expect(scoreboard.getByTestId("avg-0")).toHaveText("167.00");
-  await expect(scoreboard.getByTestId("checkout-0")).toHaveText("100% (1/1)");
-  await expect(scoreboard.getByLabel("Game stats").locator("circle")).not.toHaveCount(0);
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins");
+  await expect(remote.getByTestId("winner")).toHaveText("Ann wins");
+  await expect(scoreboard.getByTestId("avg-0")).toHaveText("167.0");
+  await expect(scoreboard.getByTestId("checkout-0")).toHaveText("100% 1/1");
+  await expect(scoreboard.locator(".k-board__heat circle")).not.toHaveCount(0);
   await shot(scoreboard, "scoreboard-finished");
   await shot(remote, "remote-finished");
   if (slow) await scoreboard.waitForTimeout(2000);
@@ -117,10 +120,11 @@ test("plays a Cricket game with marks on the scoreboard", async ({ browser }) =>
   const scoreboard = await scoreboardContext.newPage();
   const remote = await remoteContext.newPage();
   await scoreboard.goto("/");
-  await scoreboard.getByRole("button", { name: "Create room" }).click();
+  await scoreboard.getByRole("button", { name: "Create a room" }).click();
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
   await remote.goto(`/r/${code}/remote`);
-  await remote.getByLabel("Cricket").check();
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("radio", { name: "Cricket" }).click();
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
   await remote.getByRole("button", { name: "Start game" }).click();
@@ -146,8 +150,7 @@ test("plays a Cricket game with marks on the scoreboard", async ({ browser }) =>
   await expect(scoreboard.getByTestId("marks-0-25")).toHaveText("X");
   await turn(["MISS", "MISS", "MISS"]);
   await tap(remote, "SB");
-  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins!");
-  await expect(scoreboard.getByTestId("marks-0-25")).toHaveText("Ⓧ");
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins");
   await scoreboardContext.close();
   await remoteContext.close();
 });
@@ -156,25 +159,34 @@ test("a correction selection does not outlive its dart", async ({ browser }) => 
   const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
   const remote = await ctx.newPage();
   await remote.goto("/");
-  await remote.getByRole("button", { name: "Create room" }).click();
+  await remote.getByRole("button", { name: "Create a room" }).click();
   const code = (await remote.getByTestId("room-code").first().textContent())!;
   await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
   await remote.getByRole("button", { name: "Remove player 2" }).click();
   await remote.getByRole("button", { name: "Start game" }).click();
   await tap(remote, "S20");
   await tap(remote, "S5");
-  await expect(remote.getByTestId("slot-0-1")).toHaveText("S5");
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5,/);
   // Select dart 2 for correction, then undo it: the selection must go with it.
-  await remote.getByTestId("slot-0-1").click();
-  await expect(remote.getByTestId("remote-hint")).toContainText("Correcting dart 2");
+  await slot(remote, 1).click();
+  await expect(remote.getByTestId("remote-hint")).toContainText("dart 2 really landed");
   await remote.getByRole("button", { name: "Undo" }).click();
-  await expect(remote.getByTestId("slot-0-1")).toHaveText("–");
-  await expect(remote.getByTestId("remote-hint")).toHaveText("Tap where the dart landed");
+  await expect(slot(remote, 1)).toHaveAccessibleName("Dart 2, next to throw");
+  // The undo toast takes the hint's place, so nothing covers the board.
+  await expect(remote.getByRole("status").filter({ hasText: "Removed S5" })).toBeVisible();
   // The next tap is a new throw, not a failed correction.
   await tap(remote, "T20");
-  await expect(remote.getByTestId("slot-0-1")).toHaveText("T20");
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^T20,/);
   await expect(remote.getByTestId("remote-player")).toContainText("421");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Tap where the dart landed");
   await expect(remote.getByRole("alert")).toHaveCount(0);
+  // The keyboard alternative to the board: "25" is the single bull.
+  await remote.getByText("Type a dart").click();
+  await remote.getByLabel("Type a dart").fill("25");
+  await remote.getByRole("button", { name: "Enter" }).click();
+  await expect(slot(remote, 2)).toHaveAccessibleName(/^SB,/);
+  await expect(remote.getByTestId("remote-player")).toContainText("396");
   await ctx.close();
 });
 
@@ -185,7 +197,7 @@ test("an invalid room code and a full room show a final screen", async ({ browse
   await expect(page.getByTestId("room-unavailable")).toHaveAttribute("data-reason", "no-room");
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Create room" }).click();
+  await page.getByRole("button", { name: "Create a room" }).click();
   const code = (await page.getByTestId("room-code").first().textContent())!;
   // The scoreboard is one member; fill the other 15 places with raw protocol clients.
   await page.evaluate(async (room) => {
@@ -219,14 +231,17 @@ test("the camera role scores through the manual detector", async ({ browser }) =
   const scoreboard = await scoreboardContext.newPage();
   const camera = await cameraContext.newPage();
   await scoreboard.goto("/");
-  await scoreboard.getByRole("button", { name: "Create room" }).click();
+  await scoreboard.getByRole("button", { name: "Create a room" }).click();
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
+  await scoreboard.getByRole("button", { name: "or set one up here" }).click();
+  await expect(scoreboard.getByRole("button", { name: "Start game" })).toBeEnabled();
   await scoreboard.getByLabel("Player 1 name").fill("Ann");
   await scoreboard.getByRole("button", { name: "Remove player 2" }).click();
   await scoreboard.getByRole("button", { name: "Start game" }).click();
 
   await camera.goto(`/r/${code}`);
   await camera.getByRole("link", { name: /Camera/ }).click();
+  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
   await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
   await expect(camera.getByRole("option", { name: /Camera model \(not installed yet\)/ })).toBeDisabled();
   await expect(camera.getByTestId("camera-player")).toHaveText("Ann to throw");
@@ -235,7 +250,99 @@ test("the camera role scores through the manual detector", async ({ browser }) =
   await expect(scoreboard.getByTestId("score-0")).toHaveText("421");
   await shot(camera, "camera-manual");
   await camera.getByRole("button", { name: "Darts out" }).click();
-  await expect(scoreboard.getByTestId("current-player")).toContainText("round 2");
+  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
   await scoreboardContext.close();
   await cameraContext.close();
+});
+
+test("Start game waits for the room connection instead of dropping the tap", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const code = ((await (await page.request.post("/api/rooms")).json()) as { code: string }).code;
+  // Hold the WebSocket back, as on a slow network: the page's messages wait in a queue.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const queue: (string | Buffer)[] = [];
+    let server: typeof ws | null = null;
+    ws.onMessage((m) => (server ? server.send(m) : queue.push(m)));
+    void gate.then(() => {
+      server = ws.connectToServer();
+      server.onMessage((m) => ws.send(m));
+      queue.forEach((m) => server!.send(m));
+    });
+  });
+  await page.goto(`/r/${code}/remote`);
+  const start = page.getByRole("button", { name: /Start game|Connecting/ });
+  await expect(start).toBeDisabled();
+  await expect(start).toContainText("Connecting");
+  release();
+  await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expect(page.getByRole("button", { name: "Start game" })).toBeEnabled();
+  await page.getByRole("button", { name: "Start game" }).click();
+  await expect(page.getByTestId("remote-player")).toContainText("501");
+  await ctx.close();
+});
+
+test("the TV's own setup form closes when a remote starts a game, and can be cancelled", async ({ browser }) => {
+  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const phoneContext = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const tv = await tvContext.newPage();
+  const phone = await phoneContext.newPage();
+  await tv.goto("/");
+  await tv.getByRole("button", { name: "Create a room" }).click();
+  const code = (await tv.getByTestId("room-code").textContent())!;
+  await tv.getByRole("button", { name: "or set one up here" }).click();
+  await tv.getByRole("button", { name: "Cancel" }).click();
+  await expect(tv.getByRole("button", { name: "Start game" })).toHaveCount(0);
+  await tv.getByRole("button", { name: "or set one up here" }).click();
+  await expect(tv.getByRole("button", { name: "Start game" })).toBeVisible();
+
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByLabel("Player 1 name").fill("Ann");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  // The TV shows the new game instead of keeping its form (whose Start would abandon it).
+  await expect(tv.getByTestId("score-0")).toHaveText("501");
+  await expect(tv.getByRole("button", { name: "Start game" })).toHaveCount(0);
+  await tvContext.close();
+  await phoneContext.close();
+});
+
+test("Put back only restores a dart into the turn it came from", async ({ browser }) => {
+  const remoteContext = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const cameraContext = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const remote = await remoteContext.newPage();
+  const camera = await cameraContext.newPage();
+  const code = ((await (await remote.request.post("/api/rooms")).json()) as { code: string }).code;
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await tap(remote, "T20");
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(remote.getByRole("button", { name: "Put back" })).toBeVisible();
+  // Put back works within the same turn...
+  await remote.getByRole("button", { name: "Put back" }).click();
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(remote.getByRole("button", { name: "Put back" })).toBeVisible();
+  // ...but not once another device has moved the game on.
+  await camera.goto(`/r/${code}/camera`);
+  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(remote.getByTestId("remote-player")).toContainText("Player 2");
+  await expect(remote.getByRole("button", { name: "Put back" })).toHaveCount(0);
+  await remoteContext.close();
+  await cameraContext.close();
+});
+
+test("a player name with a percent sign opens its stats page", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const code = ((await (await page.request.post("/api/rooms")).json()) as { code: string }).code;
+  await page.goto(`/r/${code}/stats/${encodeURIComponent("100%")}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("100%");
+  await expect(page.getByTestId("stats-empty")).toBeVisible();
+  await ctx.close();
 });

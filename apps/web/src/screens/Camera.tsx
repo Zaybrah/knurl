@@ -1,14 +1,15 @@
 import { manualDetector } from "@knurl/protocol/detector";
+import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BoardSvg } from "../components/BoardSvg";
-import { DartSlots } from "../components/DartSlots";
+import { PhoneBar } from "../components/Bars";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { StatusBar } from "../components/StatusBar";
+import { slotsFor } from "../format";
 import { useDetector } from "../useDetector";
 import { useRoom } from "../useRoom";
+import { useWakeLock } from "../useWakeLock";
 
 const STATUS_TEXT = {
-  starting: "Starting…",
+  starting: "Starting",
   ready: "Ready",
   "no-board": "Board not in view",
   error: "Detector error",
@@ -21,6 +22,7 @@ const STATUS_TEXT = {
 export function Camera({ code }: { code: string }) {
   const room = useRoom(code, "camera");
   const { game, send } = room;
+  useWakeLock(true);
   const manual = useMemo(() => manualDetector(), []);
   const detector = useDetector(
     manual,
@@ -38,42 +40,73 @@ export function Camera({ code }: { code: string }) {
     return <RoomUnavailable code={code} status={room.status} />;
   const players = game?.log.config.players ?? [];
   const current = game && !game.finished ? game.turns[game.turnIndex] : undefined;
+  const connected = room.status === "open";
 
   return (
-    <main className="camera">
-      <StatusBar code={code} room={room} />
-      <section aria-label="Scoring source" className="row">
-        <label>
-          Scoring{" "}
-          <select aria-label="Scoring source" value="manual" onChange={() => {}}>
+    <main className="phone">
+      <PhoneBar code={code} room={room} context="Camera" />
+      <div className="camera-pills">
+        <span className="pill">
+          <span
+            className={`dot${detector.status === "ready" ? " dot--ok" : detector.status === "error" ? " dot--bad" : ""}`}
+            aria-hidden="true"
+          />
+          <span data-testid="detector-status">{STATUS_TEXT[detector.status]}</span>
+        </span>
+        <label className="pill">
+          <span className="k-sr">Scoring source</span>
+          <select
+            aria-label="Scoring source"
+            value="manual"
+            onChange={() => {}}
+            className="input"
+            style={{ minHeight: 32, border: 0, padding: 0, background: "transparent" }}
+          >
             <option value="manual">{manual.label}</option>
             <option value="model" disabled>
               Camera model (not installed yet)
             </option>
           </select>
         </label>
-        <span data-testid="detector-status">{STATUS_TEXT[detector.status]}</span>
-      </section>
-      <p className="hint">
+      </div>
+      <p className="muted">
         Automatic camera scoring is experimental and its model is not published yet. Until then, this phone scores by
         tapping the board.
       </p>
       {!game ? (
-        <p>Waiting for a game to start on the scoreboard or a remote…</p>
+        <p className="muted">Waiting for a game to start on the scoreboard or a remote…</p>
       ) : game.finished ? (
-        <h2 data-testid="winner">{players[game.winner!]} wins!</h2>
+        <h2 className="phone-title" data-testid="winner">
+          {players[game.winner!]} wins
+        </h2>
       ) : (
         <>
-          <h2 data-testid="camera-player">{players[game.currentPlayer]} to throw</h2>
-          {current && <DartSlots turn={game.turnIndex} darts={current.darts} label="This turn" />}
-          <BoardSvg onTap={(t) => manual.tap({ segment: t.segment, x: t.x, y: t.y })} />
-          <div className="actions">
-            <button type="button" onClick={() => manual.tap({ segment: "MISS" })}>
+          <h2 className="remote-name" data-testid="camera-player">
+            {players[game.currentPlayer]} to throw
+          </h2>
+          <DartSlots
+            darts={slotsFor(current, game.kind)}
+            current={game.turnClosed ? undefined : current?.darts.length}
+            label="This visit"
+          />
+          <div className="remote-board">
+            <Board
+              onSelect={connected ? (s) => manual.tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
+              hit={current?.darts.at(-1) ? [current.darts.at(-1)!.segment] : []}
+              label="Dartboard. Tap where the dart landed."
+            />
+          </div>
+          <div className="remote-actions" style={{ gridTemplateColumns: "1fr 1.6fr" }}>
+            <Button onClick={() => manual.tap({ segment: "MISS" })} disabled={!connected}>
               Miss
-            </button>
-            <button type="button" className={game.turnClosed ? "primary" : undefined} onClick={() => manual.takeout()}>
+            </Button>
+            <Button
+              variant={game.turnClosed ? "primary" : "secondary"}
+              onClick={() => manual.takeout()}
+              disabled={!connected}
+            >
               Darts out
-            </button>
+            </Button>
           </div>
         </>
       )}
@@ -111,18 +144,24 @@ function CameraPreview() {
 
   if (!window.isSecureContext || !navigator.mediaDevices) {
     return (
-      <p className="hint" data-testid="camera-insecure">
+      <p className="muted" data-testid="camera-insecure">
         The camera needs a secure (HTTPS) connection. See the self-hosting guide for HTTPS options.
       </p>
     );
   }
   return (
-    <section aria-label="Camera preview">
-      <button type="button" onClick={() => setOn(!on)}>
-        {on ? "Hide camera preview" : "Show camera preview"}
-      </button>
+    <section className="stack" aria-label="Camera preview">
+      <Button
+        variant="ghost"
+        onClick={() => {
+          if (!on) setError(null);
+          setOn(!on);
+        }}
+      >
+        {on ? "Hide camera view" : "Show camera view"}
+      </Button>
       {error && <p role="alert">Camera unavailable: {error}</p>}
-      {on && <video ref={video} autoPlay playsInline muted style={{ width: "100%", maxWidth: 480 }} />}
+      {on && <video ref={video} className="camera-video" autoPlay playsInline muted />}
     </section>
   );
 }

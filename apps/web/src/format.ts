@@ -1,0 +1,36 @@
+import type { DartSlot } from "@knurl/ui";
+import type { GameConfig, GameState, TurnSummary } from "@knurl/rules";
+
+/** "501 · Double out", "Cricket · Cut-throat". */
+export function gameLabel(config: GameConfig): string {
+  if (config.kind === "cricket") return config.mode === "cutthroat" ? "Cricket · Cut-throat" : "Cricket";
+  const out = { double: "Double out", master: "Master out", straight: "Straight out" }[config.outMode];
+  return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}`;
+}
+
+/** A turn's darts as @knurl/ui dart slots; `compact` keeps notes short for narrow rows. */
+export function slotsFor(
+  turn: TurnSummary | undefined,
+  kind: GameConfig["kind"],
+  compact = false,
+): (DartSlot | undefined)[] {
+  if (!turn) return [];
+  return turn.darts.map((d, i) => {
+    const slot: DartSlot = { segment: d.segment, points: kind === "x01" ? d.points : d.marks };
+    if (kind === "cricket")
+      slot.note = compact
+        ? `×${d.marks}`
+        : d.points > 0
+          ? `${d.points} pts`
+          : `${d.marks} ${d.marks === 1 ? "mark" : "marks"}`;
+    if (turn.bust && i === turn.darts.length - 1) slot.bust = true;
+    return slot;
+  });
+}
+
+/** Score shown for a player: remaining (X01) or points (Cricket). */
+export function scoreOf(game: GameState, player: number): number {
+  return game.kind === "x01" ? game.remaining[player]! : game.points[player]!;
+}
+
+export const oneDecimal = (v: number) => v.toFixed(1);
