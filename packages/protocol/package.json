@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "Knurl open event protocol v0: message schemas and the Detector plug-in interface.",
+  "description": "Knurl open event protocol: message schemas (and their JSON Schema in schema/) and the Detector plug-in interface.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -11,7 +11,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "schema": "vitest run json-schema --update"
   },
   "dependencies": {
     "@knurl/rules": "workspace:*",

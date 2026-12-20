@@ -58,18 +58,23 @@ export function PhoneBar({
   );
 }
 
-/** Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. */
+/**
+ * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A camera that
+ * names itself in its hello (an outside detector such as "Garage rig") is shown by that name.
+ */
 export function DeviceDots({ members }: { members: Member[] }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
+  const cameras = members.filter((m) => m.role === "camera");
+  const cameraName = cameras.length > 1 ? `${cameras.length} cameras` : cameras[0]?.name?.trim() || "Camera";
   return (
     <>
       {(["camera", "remote"] as const).map((role) => {
         const on = has(role);
-        const name = role === "camera" ? "Camera" : "Remote";
+        const name = role === "camera" ? cameraName : "Remote";
         return (
           <span key={role} className={on ? undefined : "dim"} data-testid={`device-${role}`}>
             <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
-            {on ? name : `No ${name.toLowerCase()}`}
+            {on ? name : `No ${role}`}
           </span>
         );
       })}
