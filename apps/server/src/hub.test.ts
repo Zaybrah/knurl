@@ -445,6 +445,20 @@ describe("Hub queued commands", () => {
     expect(phone.errors()).toHaveLength(0);
   });
 
+  it("recognises an op only in the room where it was applied", () => {
+    const one = setup();
+    const roomB = one.hub.createRoom();
+    const a = one.join();
+    a.send(cricket);
+    a.send({ type: "throw", op: "shared", dart: { segment: "T20" } });
+    const b = connect(one.hub);
+    b.send({ type: "hello", protocol: 1, room: roomB, role: "remote", pending: ["shared"] });
+    expect(b.lastState().applied).toEqual([]);
+    b.send(cricket);
+    b.send({ type: "throw", op: "shared", dart: { segment: "S5" } });
+    expect(b.lastState().game?.turns[0]).toEqual([{ segment: "S5" }]);
+    expect(b.inbox.some((m) => m.type === "ack")).toBe(false);
+  });
   it("remembers the last 128 ops of a game", () => {
     const { hub, join, room } = setup({ roomBurst: 1e9, burst: 1e9 });
     const a = join();
