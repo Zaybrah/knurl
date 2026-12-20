@@ -36,6 +36,8 @@ def main():
     ap.add_argument("--resume", default=None)
     ap.add_argument("--init", default=None, help="start from these weights (fine-tuning)")
     ap.add_argument("--device", default="cpu", help="cpu or xpu (Intel GPU)")
+    ap.add_argument("--from_scratch", action="store_true",
+                    help="random initialisation instead of torchvision's ImageNet weights (whose terms derive from ImageNet's)")
     ap.add_argument("--amp", action="store_true", help="bfloat16 autocast (xpu)")
     ap.add_argument("--epoch_size", type=int, default=0, help="samples per epoch (default: whole train set)")
     args = ap.parse_args()
@@ -45,14 +47,16 @@ def main():
 
     d1 = DartsDataset(load_split(args.labels, "d1", "train"), args.images, args.size, train=True)
     d2 = DartsDataset(load_split(args.labels, "d2", "train"), args.images, args.size, train=True, seed=1)
-    train_ds = ConcatDataset([d1] + [d2] * args.d2_repeat)
+    # separate copies with their own seeds, so each repeat of D2 gets different augmentation
+    d2s = [DartsDataset(d2.df, args.images, args.size, train=True, seed=1 + k) for k in range(args.d2_repeat)]
+    train_ds = ConcatDataset([d1] + d2s)
     val = {k: DartsDataset(load_split(args.labels, k, "val"), args.images, args.size) for k in ("d1", "d2")}
     sampler = RandomSampler(train_ds, replacement=False, num_samples=args.epoch_size or len(train_ds))
     loader = DataLoader(train_ds, batch_size=args.batch, sampler=sampler, num_workers=args.workers,
                         drop_last=True, persistent_workers=True, worker_init_fn=worker_init)
     dev = torch.device(args.device)
 
-    net = DartNet(pretrained=args.init is None and args.resume is None)
+    net = DartNet(pretrained=args.init is None and args.resume is None and not args.from_scratch)
     if args.init:
         net.load_state_dict(torch.load(args.init, map_location="cpu")["model"])
     net = net.to(dev).to(memory_format=torch.channels_last)
@@ -73,7 +77,6 @@ def main():
     print(f"train images/epoch={len(train_ds)} steps/epoch={len(loader)}", flush=True)
     step = start * len(loader)
     for epoch in range(start, args.epochs):
-        d1.epoch = d2.epoch = epoch
         net.train()
         t0 = time.time()
         agg = np.zeros(2)

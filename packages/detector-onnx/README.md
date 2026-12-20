@@ -29,7 +29,7 @@ Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `par
 
 ## Model
 
-`image`: float32 RGB in [0, 1], `1x3x640x640` (the model file's size; pass `inputSize` to `Detector.create` for a model exported at another size). Outputs: `peaks` (`1x5x160x160`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x160x160`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: Apache-2.0; training data: DeepDarts dataset, CC BY 4.0.
+`image`: float32 RGB in [0, 1], `1x3x640x640` (the model file's size; pass `inputSize` to `Detector.create` for a model exported at another size). Outputs: `peaks` (`1x5x160x160`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x160x160`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: Apache-2.0. Training data: William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-xs69](https://dx.doi.org/10.21227/05e7-xs69), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Getting the model file
 

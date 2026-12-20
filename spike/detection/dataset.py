@@ -8,7 +8,8 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
-# Official DeepDarts splits (folder names), as published with the dataset.
+# DeepDarts train/val/test splits (folder names), as used in the DeepDarts paper; the folder
+# lists come from the paper's code repository (facts needed for comparable results, not code).
 SPLITS = {
     "d1": {
         "val": ["d1_02_06_2020", "d1_02_16_2020", "d1_02_22_2020"],
@@ -102,7 +103,6 @@ class DartsDataset(Dataset):
         self.train = train
         self.sigma = sigma
         self.seed = seed
-        self.epoch = 0
 
     def __len__(self):
         return len(self.df)
@@ -118,7 +118,10 @@ class DartsDataset(Dataset):
         return img, xy
 
     def __getitem__(self, i):
-        rng = np.random.default_rng((self.seed, self.epoch, i)) if self.train else None
+        # Persistent DataLoader workers keep their own copy of this dataset, so attributes set
+        # in the main process (like an epoch counter) never reach them. Draw from torch's
+        # per-worker generator instead, which advances across epochs.
+        rng = np.random.default_rng((self.seed, i, int(torch.randint(0, 2**31 - 1, (1,))))) if self.train else None
         img, xy = self.load(i)
         h, w = img.shape[:2]
         m = np.diag([self.size / w, self.size / h, 1.0])

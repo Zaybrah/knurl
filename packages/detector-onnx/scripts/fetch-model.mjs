@@ -28,13 +28,21 @@ async function main() {
     return 1;
   }
   mkdirSync(outDir, { recursive: true });
-  if (existsSync(target) && sha256(readFileSync(target)) === manifest.sha256) {
-    console.log(`${target} is up to date (${manifest.name} ${manifest.version})`);
-    return 0;
+  if (existsSync(target)) {
+    if (sha256(readFileSync(target)) === manifest.sha256) {
+      console.log(`${target} is up to date (${manifest.name} ${manifest.version})`);
+      return 0;
+    }
+    // never leave a wrong file under the released name, even if a caller ignores the exit code
+    rmSync(target, { force: true });
   }
   const tmp = `${target}.download`;
   const from = arg("from");
   if (from) {
+    if (!existsSync(from)) {
+      console.error(`--from file not found: ${from}`);
+      return 1;
+    }
     copyFileSync(from, tmp);
   } else {
     console.log(`downloading ${manifest.url}`);

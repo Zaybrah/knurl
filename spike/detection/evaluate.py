@@ -15,7 +15,7 @@ from model import DartNet, DartNetExport
 def labels_for(cal, darts):
     try:
         return [s[0] for s in score_image_points(cal, darts)]
-    except np.linalg.LinAlgError:
+    except (np.linalg.LinAlgError, ValueError):  # degenerate homography (NaN positions)
         return ["MISS"] * len(darts)
 
 
@@ -31,42 +31,48 @@ def points_for(labels):
     return total
 
 
+CAL_THRESH = 0.2  # calibration confidence below which the board counts as not found (as in detector.ts)
 MATCH_PX = 40  # input pixels (15 mm at 512 px, 12 mm at 640 px): further apart is a miss plus an extra
 
 
 def evaluate_outputs(records):
     """records: list of dicts with gt_cal, gt_darts, cal, darts (image pixels).
 
-    per_dart_acc: true darts whose one-to-one matched prediction has the same segment.
-    The breakdown splits the errors into missed darts (no prediction within MATCH_PX),
-    wrong segments (matched, different segment) and extra predictions.
+    per_dart_acc: true darts with a one-to-one matched prediction within MATCH_PX in the
+    same segment. The errors split into missed darts (no prediction within MATCH_PX, or
+    the board not found), wrong segments (matched, different segment) and extra predictions.
     """
-    n_darts = correct = extra = missed = wrong_seg = 0
+    n_darts = correct = extra = missed = wrong_seg = no_board = 0
     visits_ok = pcs_ok = 0
     cal_err, err_mm, wrong_err_mm = [], [], []
     failures = []
     for i, r in enumerate(records):
         gt_lab = labels_for(r["gt_cal"], r["gt_darts"])
-        pr_lab = labels_for(r["cal"], r["darts"])
+        darts = r["darts"]
+        # same rule as the browser detector: no board, no darts
+        if "cal_conf" in r and np.min(r["cal_conf"]) < CAL_THRESH:
+            no_board += 1
+            darts = darts[:0]
+        pr_lab = labels_for(r["cal"], darts)
         cal_err.append(np.linalg.norm(r["cal"] - r["gt_cal"], axis=1).mean())
         n_darts += len(gt_lab)
-        matched = close = 0
+        close = 0
         if len(gt_lab) and len(pr_lab):
-            d = np.linalg.norm(r["gt_darts"][:, None] - r["darts"][None], axis=2)
+            d = np.linalg.norm(r["gt_darts"][:, None] - darts[None], axis=2)
             gi, pi = linear_sum_assignment(d)
             to_mm = homography(r["gt_cal"], calibration_points_mm())
             for g, p in zip(gi, pi):
-                matched += 1
+                if d[g, p] > MATCH_PX:  # too far apart to be the same dart
+                    continue
+                close += 1
                 same = gt_lab[g] == pr_lab[p]
                 correct += same
-                if d[g, p] <= MATCH_PX:
-                    close += 1
-                    a, b = apply_h(to_mm, [r["gt_darts"][g], r["darts"][p]])
-                    err_mm.append(float(np.linalg.norm(a - b)))
-                    if not same:
-                        wrong_seg += 1
-                        wrong_err_mm.append(err_mm[-1])
-        extra += max(0, len(pr_lab) - matched)
+                a, b = apply_h(to_mm, [r["gt_darts"][g], darts[p]])
+                err_mm.append(float(np.linalg.norm(a - b)))
+                if not same:
+                    wrong_seg += 1
+                    wrong_err_mm.append(err_mm[-1])
+        extra += len(pr_lab) - close
         missed += len(gt_lab) - close
         ok = sorted(gt_lab) == sorted(pr_lab)
         visits_ok += ok
@@ -78,6 +84,7 @@ def evaluate_outputs(records):
         "darts": n_darts,
         "per_dart_acc": correct / max(1, n_darts),
         "missed_darts": missed,
+        "boards_not_found": no_board,
         "wrong_segment_darts": wrong_seg,
         "tip_error_mm_median": float(np.median(err_mm)) if err_mm else None,
         "tip_error_mm_p95": float(np.percentile(err_mm, 95)) if err_mm else None,
