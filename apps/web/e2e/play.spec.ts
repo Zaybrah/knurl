@@ -1238,3 +1238,39 @@ test("a hidden page keeps its connection when the browser runs its timers only o
   expect(sockets).toBe(1);
   await ctx.close();
 });
+
+test("a phone woken on a dead connection shows reconnecting within a few seconds", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  await phone.addInitScript(() => {
+    const w = window as unknown as { visible: boolean; setVisible: (v: boolean) => void };
+    w.visible = true;
+    w.setVisible = (v) => {
+      w.visible = v;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (w.visible ? "visible" : "hidden"),
+    });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => !w.visible });
+  });
+  const setVisible = (v: boolean) =>
+    phone.evaluate((v) => (window as unknown as { setVisible: (v: boolean) => void }).setVisible(v), v);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  const connection = phone.getByTestId("connection");
+  await expect(connection).toHaveAttribute("data-status", "open");
+  // Screen off; meanwhile the link dies without the socket closing.
+  await setVisible(false);
+  socket.deafen();
+  await phone.waitForTimeout(500);
+  const wokeAt = Date.now();
+  await setVisible(true);
+  await expect(connection).toHaveAttribute("data-status", "reconnecting", { timeout: 6000 });
+  expect(Date.now() - wokeAt).toBeLessThan(5000);
+  socket.restore();
+  await expect(connection).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await ctx.close();
+});
