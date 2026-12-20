@@ -8,7 +8,8 @@
  *   takeout
  *
  * Lines are a segment (S1-S20, D1-D20, T1-T20, SB, DB, MISS, case-insensitive; 25 and 50 for the bulls)
- * or "takeout". Ends when the input ends and everything was applied.
+ * or "takeout". Ends when the input ends and everything was applied: with exit code 0 when every dart and
+ * takeout was scored, 1 when some were not (no game in the room, or refused), or when the room can't be joined.
  */
 import { createInterface } from "node:readline";
 import { connectDetector } from "./knurl-detector.mjs";
@@ -50,8 +51,16 @@ for await (const raw of lines) {
 }
 // Input ended: wait for everything to be applied (or refused), then leave.
 const wait = setInterval(() => {
+  if (detector.stopped) {
+    clearInterval(wait);
+    process.exit(1);
+  }
   if (detector.pending === 0) {
     clearInterval(wait);
     detector.close();
+    if (detector.dropped > 0) {
+      say(`${detector.dropped} not scored`);
+      process.exitCode = 1;
+    }
   }
 }, 100);

@@ -16,6 +16,15 @@ const SEGMENT = /^(?:[SDT](?:[1-9]|1[0-9]|20)|SB|DB|MISS)$/;
 const PING_EVERY_MS = 10_000;
 
 /**
+ * A new command id. crypto.getRandomValues works everywhere, unlike crypto.randomUUID, which browsers only
+ * offer on https pages (a Knurl server on the home network is often plain http).
+ */
+function newOp() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
  * @param {object} options
  * @param {string} options.server  The Knurl server, such as "https://knurl.example" (http and https are turned into ws and wss).
  * @param {string} options.room    The room code shown on the TV.
@@ -45,6 +54,12 @@ export function connectDetector({
   let lastPong = 0;
   let pinger;
   let joined = false;
+  /** A state has arrived since joining: until then `game` isn't known, so events wait. */
+  let synced = false;
+  /** Darts and takeouts that never reached a game: no game was started, or the server refused them. */
+  let dropped = 0;
+  /** Set when the client gave up for good (no such room, room full, another protocol version). */
+  let stopped = null;
 
   const send = (m) => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify(m));
 
@@ -52,17 +67,21 @@ export function connectDetector({
    * Turns waiting events into commands. Each command says where it was made (`expect`): the game, the turn,
    * and the darts already in it, counting darts still on their way. After a takeout the next turn isn't
    * known for sure (Bob's 27 passes players who are out), so later events wait for the takeout's state.
+   * Nothing is sent before the first state after joining: only then is the room's game known.
    */
   function pump() {
-    while (events.length > 0 && !inFlight.some((c) => c.type === "takeout")) {
+    while (synced && events.length > 0 && !inFlight.some((c) => c.type === "takeout")) {
       const e = events.shift();
       if (!game) {
-        log(`No game in the room yet: ${e.type === "dart" ? e.dart.segment : "takeout"} not sent`);
+        dropped++;
+        log(
+          `No game in the room: ${e.type === "dart" ? e.dart.segment : "takeout"} not scored. Start a game on the TV or a phone first.`,
+        );
         continue;
       }
       const last = game.turns.at(-1);
       const darts = (Array.isArray(last) ? last.length : last.darts) + inFlight.length;
-      const op = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
+      const op = newOp();
       const after = inFlight.at(-1)?.op;
       const command = {
         type: e.type === "dart" ? "throw" : "takeout",
@@ -97,6 +116,7 @@ export function connectDetector({
         break;
       case "state":
         game = m.game;
+        synced = true;
         // On join: drop what was applied while we were away, send the rest again in order.
         if (m.applied) {
           for (const op of m.applied) settled(op);
@@ -119,6 +139,7 @@ export function connectDetector({
           // Refused: the game moved on (game-moved) or the turn is over (turn-closed). Drop it; later
           // commands queued after it are refused by the server too.
           const [c] = inFlight.splice(i, 1);
+          dropped++;
           log(`Refused ${c.type === "throw" ? c.dart.segment : "takeout"}: ${m.code} (${m.message})`);
           pump();
         } else log(`Error ${m.code}: ${m.message}`);
@@ -129,6 +150,7 @@ export function connectDetector({
 
   function connect() {
     joined = false;
+    synced = false;
     socket = new WebSocket(url);
     socket.onopen = () => {
       lastPong = Date.now();
@@ -156,6 +178,7 @@ export function connectDetector({
       if (closed) return;
       if (FINAL[e.code]) {
         closed = true;
+        stopped = FINAL[e.code];
         log(`${FINAL[e.code]} (${e.code}); giving up`);
         return;
       }
@@ -182,9 +205,17 @@ export function connectDetector({
       events.push({ type: "takeout" });
       pump();
     },
-    /** Darts and takeouts not yet applied by the server. */
+    /** Darts and takeouts not yet applied by the server (or dropped). */
     get pending() {
       return events.length + inFlight.length;
+    },
+    /** Darts and takeouts that were not scored: sent with no game in the room, or refused by the server. */
+    get dropped() {
+      return dropped;
+    },
+    /** Why the client gave up for good, or null while it is connected or reconnecting. */
+    get stopped() {
+      return stopped;
     },
     /** The latest game snapshot, or null. */
     get game() {

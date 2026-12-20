@@ -311,7 +311,7 @@ A detector is anything that scores darts: manual taps, the phone camera model, a
 A detector only needs two commands, `throw` and `takeout`. The TV and phones start games and fix mistakes. [`examples/detector/knurl-detector.mjs`](../examples/detector/knurl-detector.mjs) does all of the following in about 200 lines of JavaScript with no dependencies.
 
 1. **Get the room code** from the TV (or create a room with `POST /api/rooms`). Connect to `wss://<server>/ws` (`ws://` without TLS).
-2. **Join as a camera:** `{ "type": "hello", "protocol": 3, "room": "K7QP2M", "role": "camera", "name": "Garage rig" }`. The TV shows the `name` as the connected camera. The server answers `welcome`, `members` and `state`. Keep the latest `state.game` (`null` until someone starts a game).
+2. **Join as a camera:** `{ "type": "hello", "protocol": 3, "room": "K7QP2M", "role": "camera", "name": "Garage rig" }`. The TV shows the camera as "Camera: Garage rig". The server answers `welcome`, `members` and `state`. Keep the latest `state.game` (`null` until someone starts a game). Hold any darts until that first `state` has arrived: before it, you can't know the game or the turn.
 3. **For each dart, send a `throw`** with the segment, and the board position in millimetres when you have it (see [Conventions](#conventions)). Add an `op` (a new random id per command, at most 64 characters, also used as `id`) and an `expect` saying where the dart was made:
    - `game`: `game.id`;
    - `turn`: `game.summary.turnIndex`;

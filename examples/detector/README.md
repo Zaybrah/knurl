@@ -2,7 +2,7 @@
 
 A detector is anything that scores darts: the Knurl camera page, a DIY camera rig, an OpenDartboard station. This folder holds a small client that joins a Knurl room as a `camera`, as an outside detector would. Copy it, or read it alongside [Writing a detector](../../docs/protocol.md#writing-a-detector).
 
-- [`knurl-detector.mjs`](knurl-detector.mjs): the client, about 200 lines with no dependencies. It runs in Node 22 or later, or in a browser.
+- [`knurl-detector.mjs`](knurl-detector.mjs): the client, about 200 lines with no dependencies. It runs in Node 22 or later, or in a browser (also on a plain-http page).
 - [`cli.mjs`](cli.mjs): plays darts typed on the keyboard, or piped in, into a room.
 
 ## Try it
@@ -18,6 +18,8 @@ Type one dart per line (`T20`, `S5`, `D16`, `SB`, `DB`, `MISS`, or `25` and `50`
 ```sh
 printf 'T20\nT20\nT20\ntakeout\n' | node examples/detector/cli.mjs http://localhost:8080 K7QP2M
 ```
+
+It exits with 0 when every dart and takeout was scored, and with 1 when some weren't (no game in the room, or refused by the server) or the room can't be joined.
 
 ## Use it in your own detector
 
@@ -40,6 +42,7 @@ knurl.takeout();
 
 What the client does for you:
 
+- **Waits for the room's state.** Darts and takeouts given before the first `state` arrives are held, not lost. If that state says no game is running, they're dropped with a log line, and `dropped` counts them.
 - **Says where each dart was made.** Every dart and takeout carries an `op` (sent again unchanged after a reconnect) and an `expect`: the game, the turn and the darts already in it. If someone pressed Next or undid a dart on a phone in between, the server refuses the command with `game-moved` instead of putting the dart on the wrong player. The client logs the refusal and drops it.
 - **Waits after a takeout.** It holds later darts until the takeout's state arrives, because the next turn isn't always the next number (Bob's 27 passes players who are out).
 - **Reconnects** with backoff, telling the server which commands it had sent (`pending` in `hello`), so nothing is applied twice and nothing is lost. It stops when the room doesn't exist (`4404`), is full (`4429`), or the server speaks another protocol version (`4426`).
