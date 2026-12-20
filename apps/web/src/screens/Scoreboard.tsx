@@ -1,7 +1,8 @@
 import {
-  playerStats,
-  suggestCheckout,
   CRICKET_TARGETS,
+  playerStats,
+  rematchConfig,
+  suggestCheckout,
   type CricketState,
   type GameState,
   type X01State,
@@ -71,7 +72,14 @@ export function Scoreboard({ code }: { code: string }) {
       {game.finished ? (
         <div style={{ display: "grid", gridTemplateRows: "1fr auto", minHeight: 0 }}>
           <MatchSummary game={game} gameId={gameId} code={code} />
-          <div style={{ paddingBottom: "calc(var(--k-u) * 48)" }}>
+          <div className="row" style={{ paddingBottom: "calc(var(--k-u) * 48)" }}>
+            <Button
+              variant="primary"
+              className="tv-btn"
+              onClick={() => start({ type: "game.start", config: rematchConfig(game.log.config) })}
+            >
+              Rematch
+            </Button>
             <Button variant="ghost" className="tv-btn" onClick={() => setSetupFor(gameId)}>
               New game on this screen
             </Button>

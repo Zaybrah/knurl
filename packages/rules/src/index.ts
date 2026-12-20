@@ -8,6 +8,7 @@ export {
   correctDart,
   gameState,
   newGame,
+  rematchConfig,
   roundPosition,
   takeout,
   throwDart,

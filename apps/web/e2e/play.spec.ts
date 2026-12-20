@@ -588,6 +588,52 @@ test("plays a first-to-2 match: leg won screen, next leg, match over", async ({ 
   await remoteContext.close();
 });
 
+test("rematch in one tap from the remote or the TV: same settings, the next player throws first", async ({
+  browser,
+}) => {
+  const scoreboardContext = await newContext(browser, { viewport: { width: 1280, height: 720 } });
+  const remoteContext = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+  const code = await apiRoom(scoreboard);
+  await scoreboard.goto(`/r/${code}/scoreboard`);
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("radio", { name: "301" }).click();
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  const visit = async (darts: string[], end = true) => {
+    for (const s of darts) await tap(remote, s);
+    if (end) await pressNext(remote);
+  };
+  // Game 1: Ann throws first and checks out.
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Ann");
+  await visit(["T20", "T20", "T20"]);
+  await visit(["MISS", "MISS", "MISS"]);
+  await visit(["T20", "T11", "D14"], false);
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins");
+  await expect(scoreboard.getByText("In a rematch, Bob throws first.")).toBeVisible();
+  await expect(remote.getByText("Same game, Bob throws first.", { exact: false })).toBeVisible();
+
+  // Rematch from the remote: the same 301 double out, with Bob first.
+  await remote.getByRole("button", { name: "Rematch" }).click();
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
+  await expect(scoreboard.getByTestId("game-label")).toContainText("301 · Double out");
+  await expect(scoreboard.getByTestId("score-1")).toHaveText("301");
+  await visit(["T20", "T20", "T20"]);
+  await visit(["MISS", "MISS", "MISS"]);
+  await visit(["T20", "T11", "D14"], false);
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Bob wins");
+
+  // Rematch from the TV: Ann first again.
+  await scoreboard.getByRole("button", { name: "Rematch" }).click();
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Ann");
+  await expect(remote.getByTestId("remote-player")).toContainText("Ann");
+  await expect(remote.getByTestId("remote-player")).toContainText("301");
+  await scoreboardContext.close();
+  await remoteContext.close();
+});
 test("a page from before an update asks for a reload", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
   const page = await ctx.newPage();
