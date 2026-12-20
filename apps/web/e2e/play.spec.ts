@@ -959,3 +959,84 @@ test("a full queue takes no more darts and says so, and empties when the connect
   await expect(phone.getByText(/Not added/)).toHaveCount(0);
   await ctx.close();
 });
+
+/** Replaces the browser's speech with a recorder, so tests can read what the caller says. */
+async function recordSpeech(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { spoken: string[] };
+    w.spoken = [];
+    class Utterance {
+      lang = "";
+      voice = null;
+      constructor(public text: string) {}
+    }
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: Utterance, configurable: true });
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speaking: false,
+        pending: false,
+        speak: (u: Utterance) => void w.spoken.push(u.text),
+        cancel: () => {},
+        getVoices: () => [],
+      },
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { spoken: string[] }).spoken);
+}
+
+test("the TV calls scores when its caller is on, and remembers the setting", async ({ browser }) => {
+  const scoreboardContext = await newContext(browser, { viewport: { width: 1280, height: 720 } });
+  const remoteContext = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+  const spoken = await recordSpeech(scoreboard);
+  const code = await apiRoom(scoreboard);
+  await scoreboard.goto(`/r/${code}/scoreboard`);
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("radio", { name: "301" }).click();
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  const visit = async (darts: string[], end = true) => {
+    for (const s of darts) await tap(remote, s);
+    if (end) await pressNext(remote);
+  };
+  // Off by default: a visit goes by in silence.
+  const caller = scoreboard.getByRole("button", { name: /^Caller/ });
+  await expect(caller).toHaveText("Caller off");
+  await expect(caller).toHaveAttribute("aria-pressed", "false");
+  await visit(["S1", "S1", "S1"]);
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
+  expect(await spoken()).toEqual([]);
+
+  await caller.click();
+  await expect(caller).toHaveText("Caller on");
+  await expect(scoreboard.getByRole("checkbox", { name: "Call finishes" })).toBeChecked();
+  await shot(scoreboard, "tv-caller-on");
+  // Bob 180 (121 left); Ann no score (298 is no finish); Bob starts his visit on 121 and checks out.
+  await visit(["T20", "T20", "T20"]);
+  await visit(["MISS", "MISS", "MISS"]);
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
+  await visit(["T20", "T11", "D14"], false);
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Bob wins");
+  await expect
+    .poll(spoken)
+    .toEqual([
+      "Caller on",
+      "One hundred and eighty!",
+      "No score",
+      "Bob, you require one hundred and twenty-one",
+      "Game shot",
+    ]);
+
+  // Remembered on this TV, with the finishes option.
+  await scoreboard.reload();
+  await expect(scoreboard.getByRole("button", { name: /^Caller/ })).toHaveText("Caller on");
+  await scoreboard.getByRole("checkbox", { name: "Call finishes" }).uncheck();
+  await scoreboard.reload();
+  await expect(scoreboard.getByRole("checkbox", { name: "Call finishes" })).not.toBeChecked();
+  await scoreboardContext.close();
+  await remoteContext.close();
+});

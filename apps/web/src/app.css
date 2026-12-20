@@ -538,6 +538,37 @@ a {
   font-size: calc(var(--k-u) * 24);
 }
 
+/* Score caller switch in the TV bar */
+.tv-caller {
+  gap: calc(var(--k-u) * 16);
+}
+.tv-caller__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--k-u) * 8);
+  padding: calc(var(--k-u) * 6) calc(var(--k-u) * 16);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius-pill);
+  background: none;
+  color: var(--k-ink-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tv-caller__switch[aria-pressed="true"] {
+  border-color: var(--k-brass);
+  color: var(--k-ink);
+}
+.tv-caller__switch svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+.tv-caller__option {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--k-u) * 8);
+  color: var(--k-ink-muted);
+}
+
 /* TV Cricket */
 .tv-cricket {
   display: grid;

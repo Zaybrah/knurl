@@ -283,7 +283,7 @@ const KNOWN_PATHS = [
   /^\/api\/games\/[\w-]+$/,
   /^\/api\/client-errors$/,
   /^\/(ws|healthz)$/,
-  /^\/(assets\/)?[\w.-]+\.(js|css|svg|png|webmanifest|ico|woff2?|map)$/,
+  /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,
 ];
 
 /**
