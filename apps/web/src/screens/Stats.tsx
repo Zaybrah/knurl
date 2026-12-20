@@ -132,7 +132,7 @@ function Filled({ data }: { data: Summary }) {
   );
 }
 
-function Stat({ label, value, note }: { label: string; value: string; note: string }) {
+export function Stat({ label, value, note }: { label: string; value: string; note: string }) {
   return (
     <div>
       <span className="k-stat__label">{label}</span>

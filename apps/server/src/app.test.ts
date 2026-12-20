@@ -141,9 +141,32 @@ describe("server", () => {
     expect(ann.x01.checkoutRate).toBe(1);
 
     const list = (await app.inject({ url: `/api/rooms/${room.toLowerCase()}/games` })).json<{
-      games: { status: string }[];
+      games: {
+        id: string;
+        status: string;
+        config: { startScore: number; legs: number };
+        legsWon: number[];
+        darts: number;
+      }[];
     }>();
     expect(list.games.map((g) => g.status)).toEqual(["finished"]);
+    expect(list.games[0]).toMatchObject({ config: { startScore: 501, legs: 1 }, legsWon: [1, 0], darts: 15 });
+
+    // The game through its room, with the stats of the whole match; not through another room.
+    const one = await app.inject({ url: `/api/rooms/${room}/games/${s.game.id}` });
+    expect(one.statusCode).toBe(200);
+    expect(one.json<{ id: string; winner: number; stats: { name: string; darts: number }[] }>()).toMatchObject({
+      id: s.game.id,
+      winner: 0,
+      stats: [
+        { name: "Ann", darts: 9 },
+        { name: "Bob", darts: 6 },
+      ],
+    });
+    const other = await createRoom(app);
+    expect((await app.inject({ url: `/api/rooms/${other}/games/${s.game.id}` })).statusCode).toBe(404);
+    expect((await app.inject({ url: `/api/rooms/${room}/games/g_nope` })).statusCode).toBe(404);
+    expect((await app.inject({ url: `/api/rooms/ZZZZ99/games/${s.game.id}` })).statusCode).toBe(404);
   });
 
   it("corrects and undoes darts", async () => {
@@ -286,7 +309,16 @@ describe("server", () => {
         res.body.includes("<title>Knurl</title>"),
       ];
     };
-    for (const page of ["/", "/join", "/privacy", "/r/ABCDEF", "/r/abcdef/remote?x=1", "/r/ABCDEF/stats/QW5u"]) {
+    for (const page of [
+      "/",
+      "/join",
+      "/privacy",
+      "/r/ABCDEF",
+      "/r/abcdef/remote?x=1",
+      "/r/ABCDEF/stats/QW5u",
+      "/r/ABCDEF/games",
+      "/r/ABCDEF/games/g_0123456789ab",
+    ]) {
       expect(await get(page)).toEqual([200, "text/html", true]);
     }
     // Other paths still show the app's "Page not found", but say 404.
@@ -632,11 +664,15 @@ describe("request log", () => {
     await app.inject({ url: `/api/rooms/${code}/stats/${playerId("Ann Smith")}` });
     await app.inject({ url: `/api/rooms/${code}/players/Ann%20Smith/stats?from=link` });
     await app.inject({ url: `/api/rooms/${code}` });
+    await app.inject({ url: `/api/rooms/${code}/games/g_0123456789ab` });
+    await app.inject({ url: `/r/${code}/games` });
     expect(requests().map((r) => r.url)).toEqual([
       "/api/rooms",
       "/api/rooms/:code/stats/:id",
       "/api/rooms/:code/players/:name/stats",
       "/api/rooms/:code",
+      "/api/rooms/:code/games/g_0123456789ab",
+      "/r/:code/games",
     ]);
     expect(lines.join("\n")).not.toContain(code);
     expect(lines.join("\n")).not.toMatch(/Ann|from=link|QW5u/);

@@ -11,14 +11,14 @@ import {
   scrubPaths,
   toSnapshot,
 } from "@knurl/protocol";
-import { gameState, playerStats } from "@knurl/rules";
+import { gameState, playerStats, turnDarts } from "@knurl/rules";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
 import { addressKey, truncateAddress } from "./address";
 import type { LogClientAddress } from "./config";
 import { CLOSE, Hub, type HubOptions } from "./hub";
 import { summarisePlayer } from "./stats";
-import type { Store } from "./store";
+import type { GameRecord, Store } from "./store";
 
 export interface AppOptions {
   store: Store;
@@ -201,20 +201,37 @@ export async function buildApp(o: AppOptions) {
     return { code: code.data, members: info.members, game: info.game ? toSnapshot(info.game.id, info.game.log) : null };
   });
 
+  /** What a list of past games shows about one: its settings, result and size, without the darts. */
+  const gameItem = (g: GameRecord) => {
+    const s = gameState(g.log);
+    return {
+      id: g.id,
+      kind: g.log.config.kind,
+      // Games saved before matches existed have no legs field; they were single legs.
+      config: { ...g.log.config, legs: s.legsToWin },
+      players: g.log.config.players,
+      status: g.status,
+      winner: g.winner,
+      legsWon: s.legsWon,
+      darts: s.turns.reduce((n, t) => n + turnDarts(t), 0),
+      createdAt: g.createdAt,
+      updatedAt: g.updatedAt,
+    };
+  };
+
   app.get<{ Params: { code: string } }>("/api/rooms/:code/games", (req, reply) => {
     const code = RoomCodeSchema.safeParse(req.params.code);
     if (!code.success || !store.roomExists(code.data)) return reply.code(404).send({ error: "Room not found" });
-    return {
-      games: store.roomGames(code.data).map((g) => ({
-        id: g.id,
-        kind: g.log.config.kind,
-        players: g.log.config.players,
-        status: g.status,
-        winner: g.winner,
-        createdAt: g.createdAt,
-        updatedAt: g.updatedAt,
-      })),
-    };
+    return { games: store.roomGames(code.data).map(gameItem) };
+  });
+
+  // A room's game, with each player's stats over the whole match (heatmap included). Only through its
+  // room, like player stats: a game id alone does not show another room's game here.
+  app.get<{ Params: { code: string; id: string } }>("/api/rooms/:code/games/:id", (req, reply) => {
+    const code = RoomCodeSchema.safeParse(req.params.code);
+    const g = code.success ? store.getGame(req.params.id) : undefined;
+    if (!code.success || !g || g.room !== code.data) return reply.code(404).send({ error: "Game not found" });
+    return { ...gameItem(g), stats: playerStats(gameState(g.log)) };
   });
 
   app.get<{ Params: { id: string } }>("/api/games/:id", (req, reply) => {
@@ -308,8 +325,8 @@ export async function buildApp(o: AppOptions) {
 /** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */
 const KNOWN_PATHS = [
   /^\/(join|privacy)?$/,
-  /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id))?$/,
-  /^\/api\/rooms(\/:code(\/(games|stats\/:id|players\/:name\/stats))?)?$/,
+  /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/[\w-]+)?))?$/,
+  /^\/api\/rooms(\/:code(\/(games(\/[\w-]+)?|stats\/:id|players\/:name\/stats))?)?$/,
   /^\/api\/games\/[\w-]+$/,
   /^\/api\/client-errors$/,
   /^\/(ws|healthz)$/,
