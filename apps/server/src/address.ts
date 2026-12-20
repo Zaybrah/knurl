@@ -33,5 +33,9 @@ export function truncateAddress(ip: string): string {
   const v4 = MAPPED_V4.exec(ip)?.[1] ?? (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) ? ip : null);
   if (v4) return `${v4.split(".").slice(0, 3).join(".")}.0/24`;
   const groups = ipv6Groups(ip);
-  return groups ? `${groups.slice(0, 3).join(":")}::/48` : "unknown";
+  if (!groups) return "unknown";
+  // Trailing zero groups go into the "::", as IPv6 is usually written: 2001:db8::/48.
+  const site = groups.slice(0, 3);
+  while (site.length > 0 && site.at(-1) === "0") site.pop();
+  return `${site.join(":")}::/48`;
 }

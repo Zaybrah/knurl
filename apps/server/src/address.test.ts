@@ -20,7 +20,8 @@ describe("addressKey", () => {
     expect(truncateAddress("203.0.113.9")).toBe("203.0.113.0/24");
     expect(truncateAddress("::ffff:203.0.113.9")).toBe("203.0.113.0/24");
     expect(truncateAddress("2001:db8:abcd:12:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:abcd::/48");
-    expect(truncateAddress("2001:db8::1")).toBe("2001:db8:0::/48");
+    expect(truncateAddress("2001:db8::1")).toBe("2001:db8::/48");
+    expect(truncateAddress("::1")).toBe("::/48");
     expect(truncateAddress("not an address")).toBe("unknown");
   });
 });

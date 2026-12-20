@@ -560,6 +560,23 @@ describe("request log", () => {
     expect(lines.join("\n")).not.toMatch(/Ann|from=link|QW5u/);
   });
 
+  it("logs paths of any other shape without their contents", async () => {
+    const { app, lines, requests } = await logged();
+    const code = await createRoom(app);
+    await app.inject({ url: "/api/nothing/8NJFT7" });
+    await app.inject({ url: `/api/rooms/${code}/nope/Ann` });
+    await app.inject({ url: `/R/${code.toLowerCase()}/remote` });
+    await app.inject({ url: "/assets/index-abc123.js" });
+    expect(requests().map((r) => r.url)).toEqual([
+      "/api/rooms",
+      "(other path)",
+      "(other path)",
+      "(other path)",
+      "/assets/index-abc123.js",
+    ]);
+    expect(lines.join("\n")).not.toMatch(new RegExp(`8NJFT7|Ann|${code}`, "i"));
+  });
+
   it("leaves addresses out, or logs them in full, when configured", async () => {
     const none = await logged({ logClientAddress: "none" });
     await none.app.inject({ method: "POST", url: "/api/rooms", headers: { "x-forwarded-for": "203.0.113.9" } });
