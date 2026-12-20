@@ -680,3 +680,16 @@ test("a page from before an update asks for a reload", async ({ browser }) => {
   await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
   await ctx.close();
 });
+
+test("the landing page links to a plain privacy note", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto("/");
+  await page.getByRole("contentinfo").getByRole("link", { name: "Privacy" }).click();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacy");
+  await expect(page.getByText("never the full address", { exact: false })).toBeVisible();
+  await expect(page.getByText("A room that nobody has used for 30 days is deleted", { exact: false })).toBeVisible();
+  await shot(page, "privacy");
+  await ctx.close();
+});

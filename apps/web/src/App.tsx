@@ -3,6 +3,7 @@ import { NotFound } from "./components/NotFound";
 import { Camera } from "./screens/Camera";
 import { Home } from "./screens/Home";
 import { Join } from "./screens/Join";
+import { Privacy } from "./screens/Privacy";
 import { Remote } from "./screens/Remote";
 import { RoomHome } from "./screens/RoomHome";
 import { Scoreboard } from "./screens/Scoreboard";
@@ -13,6 +14,7 @@ export function App() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/join" component={Join} />
+      <Route path="/privacy" component={Privacy} />
       <Route path="/r/:code">{(p) => <RoomHome code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/scoreboard">{(p) => <Scoreboard code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/remote">{(p) => <Remote code={p.code.toUpperCase()} />}</Route>

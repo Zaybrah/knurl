@@ -4,7 +4,14 @@ import { loadConfig } from "./config";
 describe("loadConfig", () => {
   it("uses defaults, and treats empty values as unset", () => {
     const c = loadConfig({ PORT: "", HOST: " ", DATABASE_PATH: "", TRUST_PROXY: "" });
-    expect(c).toMatchObject({ port: 8080, host: "0.0.0.0", trustProxy: 1, roomTtlDays: 30, roomsPerMinute: 10 });
+    expect(c).toMatchObject({
+      port: 8080,
+      host: "0.0.0.0",
+      trustProxy: 1,
+      roomTtlDays: 30,
+      roomsPerMinute: 10,
+      logClientAddress: "truncated",
+    });
     expect(c.databasePath.endsWith("knurl.db")).toBe(true);
   });
 
@@ -20,5 +27,8 @@ describe("loadConfig", () => {
     expect(loadConfig({ TRUST_PROXY: "0" }).trustProxy).toBe(false);
     expect(() => loadConfig({ PORT: "abc" })).toThrow("PORT");
     expect(() => loadConfig({ TRUST_PROXY: "maybe" })).toThrow("TRUST_PROXY");
+    expect(loadConfig({ LOG_CLIENT_ADDRESS: "None" }).logClientAddress).toBe("none");
+    expect(loadConfig({ LOG_CLIENT_ADDRESS: "full" }).logClientAddress).toBe("full");
+    expect(() => loadConfig({ LOG_CLIENT_ADDRESS: "hashed" })).toThrow("LOG_CLIENT_ADDRESS");
   });
 });

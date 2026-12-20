@@ -9,9 +9,10 @@ import {
   toSnapshot,
 } from "@knurl/protocol";
 import { gameState, playerStats } from "@knurl/rules";
-import Fastify, { type FastifyReply, type FastifyServerOptions } from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
-import { addressKey } from "./address";
+import { addressKey, truncateAddress } from "./address";
+import type { LogClientAddress } from "./config";
 import { CLOSE, Hub, type HubOptions } from "./hub";
 import { summarisePlayer } from "./stats";
 import type { Store } from "./store";
@@ -30,6 +31,8 @@ export interface AppOptions {
   roomsPerMinute?: number;
   /** Client error reports a single IP address (or IPv6 /64) may send per minute. */
   clientErrorsPerMinute?: number;
+  /** How the request log shows client addresses (default: truncated to /24 or /48). */
+  logClientAddress?: LogClientAddress;
   /** The clock for the client error windows; for tests. */
   now?: () => number;
   /** Rooms unused for this long are deleted with their games; 0 keeps them forever. */
@@ -58,7 +61,10 @@ export async function buildApp(o: AppOptions) {
   const trust = o.trustProxy ?? 1;
   // A hop count trusts only the nearest proxies, so the client's own address is the one the last
   // trusted proxy appended to X-Forwarded-For, not a value the client wrote itself.
-  const app = Fastify({ logger, trustProxy: typeof trust === "number" ? (_addr, hop) => hop < trust : trust });
+  const app = Fastify({
+    logger: withPrivateRequests(logger, o.logClientAddress ?? "truncated"),
+    trustProxy: typeof trust === "number" ? (_addr, hop) => hop < trust : trust,
+  });
   const hub = new Hub(store, o.hub);
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
@@ -268,4 +274,19 @@ export async function buildApp(o: AppOptions) {
   }
 
   return app;
+}
+
+/**
+ * The request log without personal data: client addresses truncated (or left out), no remote port, and
+ * room codes, player ids and names in paths replaced. Rate limits still see full addresses, in memory.
+ */
+function withPrivateRequests(logger: AppOptions["logger"], addresses: LogClientAddress): AppOptions["logger"] {
+  if (!logger) return logger;
+  const base = logger === true ? {} : logger;
+  const req = (r: FastifyRequest) => ({
+    method: r.method,
+    url: scrubPaths(r.url),
+    ...(addresses !== "none" && { remoteAddress: addresses === "full" ? r.ip : truncateAddress(r.ip) }),
+  });
+  return { ...base, serializers: { ...(base as { serializers?: object }).serializers, req } };
 }

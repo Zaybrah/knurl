@@ -80,7 +80,7 @@ The database schema migrates automatically on start.
 
 ## Logs
 
-Knurl writes its log to standard output, so Docker keeps it. Docker's default `json-file` driver never deletes old log lines, so on a server that runs for months they can fill the disk. The Compose files here rotate the logs: at most three files of 10 MB per container. With `docker run`, pass the same limits:
+Knurl writes its log to standard output, so Docker keeps it. Request lines show only the network part of a client address (`203.0.113.0/24`, or a /48 for IPv6) and paths with room codes and player names replaced; set `LOG_CLIENT_ADDRESS` to `none` to leave addresses out or `full` to keep them. What Knurl stores is summed up in [privacy](privacy.md). Docker's default `json-file` driver never deletes old log lines, so on a server that runs for months they can fill the disk. The Compose files here rotate the logs: at most three files of 10 MB per container. With `docker run`, pass the same limits:
 
 ```sh
 docker run -d --name knurl --log-opt max-size=10m --log-opt max-file=3 -p 8080:8080 -e TRUST_PROXY=false -v knurl-data:/data knurl

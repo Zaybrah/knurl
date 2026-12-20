@@ -89,7 +89,8 @@ export function Home() {
         </section>
       </main>
       <footer className="landing-foot">
-        Knurl is open source under the AGPL-3.0. The grip on a tungsten barrel, and a darts scorer.
+        Knurl is open source under the AGPL-3.0. The grip on a tungsten barrel, and a darts scorer.{" "}
+        <Link href="/privacy">Privacy</Link>
       </footer>
     </div>
   );
