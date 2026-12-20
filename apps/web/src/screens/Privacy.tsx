@@ -35,8 +35,13 @@ export function Privacy() {
           The camera image is processed on the phone. Video is never sent to the server, only the darts it scores.
         </li>
         <li>
-          Knurl sets no cookies and keeps nothing in the browser's storage. The app's own files are cached, so it starts
-          quickly and keeps working offline.
+          The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so
+          no phrase or player name is sent anywhere to be spoken.
+        </li>
+        <li>
+          Knurl sets no cookies. The one thing it keeps in the browser's storage is the TV's caller setting: whether the
+          caller is on, and whether it calls finishes. The app's own files are cached, so it starts quickly and keeps
+          working offline.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
       </ul>

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
-import { gitVersion } from "./src/gitVersion";
+import { gitVersion } from "./src/gitVersion.ts";
 
 // In development the Knurl server runs separately (pnpm --filter @knurl/server dev).
 const api = process.env.KNURL_SERVER ?? "http://localhost:8080";

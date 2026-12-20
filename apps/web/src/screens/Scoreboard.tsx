@@ -10,7 +10,9 @@ import {
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useState } from "react";
+import { useCaller } from "../caller/useCaller";
 import { DeviceDots, TvBar } from "../components/Bars";
+import { CallerToggle } from "../components/CallerToggle";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
 import { LegWon } from "../components/LegWon";
@@ -27,6 +29,7 @@ export function Scoreboard({ code }: { code: string }) {
   const [setupFor, setSetupFor] = useState<string | null>(null);
   useWakeLock(true);
   const { game, snapshot, send } = room;
+  const caller = useCaller(snapshot?.id ?? null, game);
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
@@ -68,6 +71,13 @@ export function Scoreboard({ code }: { code: string }) {
           Room <strong>{code}</strong>
         </span>
         <DeviceDots members={room.members} />
+        {caller.availability !== "hidden" && (
+          <CallerToggle
+            settings={caller.settings}
+            unavailable={caller.availability === "none"}
+            onChange={caller.update}
+          />
+        )}
       </TvBar>
       {game.finished ? (
         <div style={{ display: "grid", gridTemplateRows: "1fr auto", minHeight: 0 }}>
