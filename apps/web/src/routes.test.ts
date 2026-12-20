@@ -1,17 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { statsName } from "./routes";
+import { statsName, statsPath } from "./routes";
 
-describe("statsName", () => {
-  it("decodes the player name from the raw path exactly once", () => {
-    expect(statsName("/r/ABCDEF/stats/Ann")).toBe("Ann");
-    expect(statsName("/r/ABCDEF/stats/100%25")).toBe("100%");
-    expect(statsName("/r/ABCDEF/stats/%2541")).toBe("%41");
-    expect(statsName("/r/ABCDEF/stats/a%2Fb%3F%23")).toBe("a/b?#");
-    expect(statsName("/r/ABCDEF/stats/%C3%96mer")).toBe("Ömer");
+describe("stats paths", () => {
+  it.each(["Ann", "100%", "%41", "a/b?#", "Ömer"])("round-trips %j without percent-escapes", (name) => {
+    const path = statsPath("ABCDEF", name);
+    expect(path).not.toContain("%");
+    expect(path.split("/")).toHaveLength(5);
+    expect(statsName(path)).toBe(name);
   });
 
-  it("returns null for a malformed or missing name", () => {
-    expect(statsName("/r/ABCDEF/stats/100%")).toBeNull();
+  it("returns null for an invalid or missing id", () => {
+    expect(statsName("/r/ABCDEF/stats/100%25")).toBeNull();
     expect(statsName("/r/ABCDEF/stats")).toBeNull();
   });
 });

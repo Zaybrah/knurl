@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
-import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
+import { playerId, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { buildApp } from "./app";
 import { CLOSE } from "./hub";
 import { Store } from "./store";
@@ -297,6 +297,11 @@ describe("server", () => {
     }
     const stats = (await app.inject({ url: `/api/rooms/${a}/players/ANN/stats` })).json<{ x01: { points: number } }>();
     expect(stats.x01.points).toBe(60);
+    const byId = (await app.inject({ url: `/api/rooms/${a}/stats/${playerId("Ann")}` })).json<{
+      x01: { points: number };
+    }>();
+    expect(byId.x01.points).toBe(60);
+    expect((await app.inject({ url: `/api/rooms/${a}/stats/abc%25` })).statusCode).toBe(404);
     expect((await app.inject({ url: "/api/players/ann/stats" })).statusCode).toBe(404);
     expect((await app.inject({ url: "/api/rooms/NOPE99/players/ann/stats" })).statusCode).toBe(404);
   });

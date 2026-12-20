@@ -1,8 +1,8 @@
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
-import { toSnapshot, RoomCodeSchema } from "@knurl/protocol";
+import { playerName, toSnapshot, RoomCodeSchema } from "@knurl/protocol";
 import { gameState, playerStats } from "@knurl/rules";
-import Fastify, { type FastifyServerOptions } from "fastify";
+import Fastify, { type FastifyReply, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
 import { CLOSE, Hub, type HubOptions } from "./hub";
 import { summarisePlayer } from "./stats";
@@ -128,12 +128,20 @@ export async function buildApp(o: AppOptions) {
   });
 
   // Stats are per room: names are not accounts, so one "Ann" must not see another room's "Ann".
-  app.get<{ Params: { code: string; name: string } }>("/api/rooms/:code/players/:name/stats", (req, reply) => {
-    const code = RoomCodeSchema.safeParse(req.params.code);
-    if (!code.success || !store.roomExists(code.data)) return reply.code(404).send({ error: "Room not found" });
-    const name = req.params.name.trim();
-    return summarisePlayer(name, store.playerGames(code.data, name));
+  const roomPlayerStats = (code: string, name: string, reply: FastifyReply) => {
+    const room = RoomCodeSchema.safeParse(code);
+    if (!room.success || !store.roomExists(room.data)) return reply.code(404).send({ error: "Room not found" });
+    return summarisePlayer(name.trim(), store.playerGames(room.data, name.trim()));
+  };
+  // By player id (the name in base64url), so names with "%" or "/" never need escapes in the path.
+  app.get<{ Params: { code: string; id: string } }>("/api/rooms/:code/stats/:id", (req, reply) => {
+    const name = playerName(req.params.id);
+    if (name === null) return reply.code(404).send({ error: "Player not found" });
+    return roomPlayerStats(req.params.code, name, reply);
   });
+  app.get<{ Params: { code: string; name: string } }>("/api/rooms/:code/players/:name/stats", (req, reply) =>
+    roomPlayerStats(req.params.code, req.params.name, reply),
+  );
 
   app.register((scope, _opts, done) => {
     scope.get("/ws", { websocket: true }, (socket) => {

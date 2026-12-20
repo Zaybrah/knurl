@@ -52,6 +52,13 @@ export function Remote({ code }: { code: string }) {
       ? selection
       : null;
   if (selection && !selected) setSelection(null);
+  // After Next player the board opens at once, without waiting for the new visit to arrive: the server
+  // applies this phone's messages in order, so a dart sent now lands in the next visit. On a slow network
+  // several Nexts can be on the way, so this holds the visit the last one leads to, and ends once the
+  // state gets there (or the game changes).
+  const [nextTo, setNextTo] = useState<{ game: string; turn: number } | null>(null);
+  const nextPending = nextTo !== null && snapshot?.id === nextTo.game && snapshot.summary.turnIndex < nextTo.turn;
+  if (nextTo && !nextPending) setNextTo(null);
 
   useEffect(() => {
     // Paused while the toast is hovered or focused, so there is time to reach Put back.
@@ -114,6 +121,8 @@ export function Remote({ code }: { code: string }) {
   const onBoard = (s: BoardSelection) => enter({ segment: s.segment, x: s.x, y: s.y });
   const undo = () => {
     setSelection(null);
+    // Which visit an undo leads to depends on what is still on the way, so wait for the server's state.
+    setNextTo(null);
     if (lastDart) {
       const back: Dart = { segment: lastDart.segment };
       if (lastDart.x !== undefined && lastDart.y !== undefined) {
@@ -132,6 +141,8 @@ export function Remote({ code }: { code: string }) {
   const next = () => {
     setSelection(null);
     setToast(null);
+    // Always, even if this phone has not yet seen the visit close: the tap after Next must not be lost.
+    setNextTo({ game: snapshot!.id, turn: (nextPending ? nextTo.turn : game.turnIndex) + 1 });
     send({ type: "takeout" });
   };
   const submitTyped = (e: FormEvent) => {
@@ -146,7 +157,7 @@ export function Remote({ code }: { code: string }) {
     setSelection(selected?.turn === turn && selected.index === index ? null : { turn, index, game: snapshot!.id });
 
   // The board takes taps while a dart can go in: during a visit, or to correct a dart.
-  const boardActive = connected && (!game.turnClosed || selected !== null);
+  const boardActive = connected && (!game.turnClosed || selected !== null || nextPending);
   const canPutBack =
     connected &&
     !!toast?.putBack &&
@@ -246,13 +257,15 @@ export function Remote({ code }: { code: string }) {
                 ? "Tapping is paused until the connection is back"
                 : selected
                   ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
-                  : game.legWinner !== null
-                    ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
-                    : current.bust
-                      ? "Bust. Darts out, then Next player"
-                      : game.turnClosed
-                        ? "Visit done. Darts out, then Next player"
-                        : "Tap where the dart landed"}
+                  : nextPending
+                    ? "Tap where the dart landed"
+                    : game.legWinner !== null
+                      ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
+                      : current.bust
+                        ? "Bust. Darts out, then Next player"
+                        : game.turnClosed
+                          ? "Visit done. Darts out, then Next player"
+                          : "Tap where the dart landed"}
             </p>
           )}
         </div>

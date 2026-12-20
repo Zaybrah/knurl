@@ -1,13 +1,10 @@
-/**
- * The player name from the raw URL, decoded exactly once. The router has already applied decodeURI,
- * so decoding its value again would break names containing "%".
- */
+import { playerId, playerName } from "@knurl/protocol";
+
+/** The stats page of a player in a room. The name travels as a player id, never as a raw path segment. */
+export const statsPath = (code: string, name: string) => `/r/${code}/stats/${playerId(name)}`;
+
+/** The player name from a stats page path, or null when the id is not valid. */
 export function statsName(pathname = location.pathname): string | null {
-  const raw = pathname.split("/")[4];
-  if (raw === undefined) return null;
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
+  const id = pathname.split("/")[4];
+  return id === undefined ? null : playerName(id);
 }

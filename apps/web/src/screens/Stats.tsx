@@ -1,3 +1,4 @@
+import { playerId } from "@knurl/protocol";
 import { Banner, Board, Button } from "@knurl/ui";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -30,7 +31,7 @@ export function Stats({ code, name }: { code: string; name: string }) {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/rooms/${encodeURIComponent(code)}/players/${encodeURIComponent(name)}/stats`)
+    fetch(`/api/rooms/${encodeURIComponent(code)}/stats/${playerId(name)}`)
       .then(async (res) => {
         if (!res.ok)
           throw new Error(

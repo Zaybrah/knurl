@@ -158,21 +158,22 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - Messages are at most 16 KiB. Each connection may send about 10 messages per second, with bursts of up to 30; messages over the limit are dropped with a `rate-limited` error (sent at most once per second).
 - A socket must send `hello` within 10 seconds.
 - A room holds at most 16 connections.
-- A leg can have at most 300 turns, and a whole match at most 1,500.
-- Game commands from all connections in a room share a budget of about 10 per second (bursts of up to 30); beyond that they get `rate-limited` ("This room is busy"). A `takeout` beyond that is rejected with `game-too-long`.
+- A leg can have at most 300 turns, and a whole match at most 1,500. A `takeout` beyond that is rejected with `game-too-long`.
+- Game commands from all connections in a room share a budget of about 10 per second (bursts of up to 30); beyond that they get `rate-limited` ("This room is busy").
 - The server pings every 30 seconds and drops sockets that did not answer the previous ping. Browsers and the `ws` library answer automatically.
 - Close codes: `4400` no `hello` in time, `4404` unknown room, `4429` room full, `1011` internal error.
 
 ## HTTP API
 
-| Method and path                            | Returns                                                                                                 |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `GET /healthz`                             | `{ "ok": true }` when the database answers                                                              |
-| `POST /api/rooms`                          | `201 { "code": "K7QP2M" }`; at most 10 per minute per IP address (`429` beyond)                         |
-| `GET /api/rooms/:code`                     | live members and the current game snapshot                                                              |
-| `GET /api/rooms/:code/games`               | the room's 50 most recent games                                                                         |
-| `GET /api/games/:id`                       | a game snapshot with per-player stats                                                                   |
-| `GET /api/rooms/:code/players/:name/stats` | one player's stats over their 200 most recent games in this room (names are matched case-insensitively) |
+| Method and path                            | Returns                                                                                                                                                                                                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /healthz`                             | `{ "ok": true }` when the database answers                                                                                                                                                                                                                     |
+| `POST /api/rooms`                          | `201 { "code": "K7QP2M" }`; at most 10 per minute per IP address (`429` beyond)                                                                                                                                                                                |
+| `GET /api/rooms/:code`                     | live members and the current game snapshot                                                                                                                                                                                                                     |
+| `GET /api/rooms/:code/games`               | the room's 50 most recent games                                                                                                                                                                                                                                |
+| `GET /api/games/:id`                       | a game snapshot with per-player stats                                                                                                                                                                                                                          |
+| `GET /api/rooms/:code/stats/:playerId`     | one player's stats over their 200 most recent games in this room. `playerId` is the name as UTF-8 in base64url without padding (`playerId()` in `@knurl/protocol`), so names with `%` or `/` need no escapes in the path. Names are matched case-insensitively |
+| `GET /api/rooms/:code/players/:name/stats` | the same, by plain name (older form; avoid for names with `%` or `/`)                                                                                                                                                                                          |
 
 Player names are not accounts, so stats are scoped to a room. Rooms unused for 30 days are deleted with their games (configurable on the server).
 

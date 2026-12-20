@@ -17,7 +17,7 @@ export function App() {
       <Route path="/r/:code/scoreboard">{(p) => <Scoreboard code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/remote">{(p) => <Remote code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/camera">{(p) => <Camera code={p.code.toUpperCase()} />}</Route>
-      <Route path="/r/:code/stats/:name">
+      <Route path="/r/:code/stats/:id">
         {(p) => {
           const name = statsName();
           return name === null ? <NotFound /> : <Stats code={p.code.toUpperCase()} name={name} />;

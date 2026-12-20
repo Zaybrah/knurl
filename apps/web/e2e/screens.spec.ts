@@ -1,3 +1,4 @@
+import { playerId } from "@knurl/protocol";
 import { parseSegment, segmentCenter } from "@knurl/rules";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
@@ -96,10 +97,10 @@ test("X01 on the TV and the remote", async ({ browser }) => {
   await expect(tv.getByTestId("winner")).toBeVisible();
   await shot(tv, "tv-won");
   await shot(phone, "remote-won");
-  await phone.goto(`/r/${code}/stats/Gerrit`);
+  await phone.goto(`/r/${code}/stats/${playerId("Gerrit")}`);
   await expect(phone.getByText("3-dart average")).toBeVisible();
   await phone.screenshot({ path: `${dir}/after-stats.png`, fullPage: true });
-  await phone.goto(`/r/${code}/stats/Nobody`);
+  await phone.goto(`/r/${code}/stats/${playerId("Nobody")}`);
   await expect(phone.getByTestId("stats-empty")).toBeVisible();
   await shot(phone, "stats-empty");
 });
