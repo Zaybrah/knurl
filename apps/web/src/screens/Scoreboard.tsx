@@ -71,7 +71,13 @@ export function Scoreboard({ code }: { code: string }) {
           Room <strong>{code}</strong>
         </span>
         <DeviceDots members={room.members} />
-        {caller.available && <CallerToggle settings={caller.settings} onChange={caller.update} />}
+        {caller.availability !== "hidden" && (
+          <CallerToggle
+            settings={caller.settings}
+            unavailable={caller.availability === "none"}
+            onChange={caller.update}
+          />
+        )}
       </TvBar>
       {game.finished ? (
         <div style={{ display: "grid", gridTemplateRows: "1fr auto", minHeight: 0 }}>

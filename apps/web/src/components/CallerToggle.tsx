@@ -1,14 +1,37 @@
 import { Volume2, VolumeX } from "lucide-react";
 import type { CallerSettings } from "../caller/useCaller";
 
-/** The caller's switch in the TV bar, and whether it also calls finishes. */
+/**
+ * The caller's switch in the TV bar, and whether it also calls finishes. Without a voice on this device
+ * it stays off and says why, rather than using an online voice.
+ */
 export function CallerToggle({
   settings,
+  unavailable = false,
   onChange,
 }: {
   settings: CallerSettings;
+  unavailable?: boolean;
   onChange: (next: CallerSettings) => void;
 }) {
+  if (unavailable) {
+    return (
+      <span className="tv-caller row">
+        <button
+          type="button"
+          className="tv-caller__switch"
+          aria-pressed={false}
+          aria-describedby="caller-note"
+          disabled
+        >
+          <VolumeX aria-hidden="true" /> Caller off
+        </button>
+        <span id="caller-note" className="tv-caller__option">
+          No voice on this device
+        </span>
+      </span>
+    );
+  }
   return (
     <span className="tv-caller row">
       <button

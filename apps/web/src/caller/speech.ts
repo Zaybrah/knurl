@@ -1,26 +1,32 @@
-/** Whether this browser can speak. Without it the caller is simply not offered. */
+/** Whether this browser can speak at all. Without it the caller is simply not offered. */
 export const speechAvailable = () =>
   typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined";
 
-function voiceFor(lang: string): SpeechSynthesisVoice | undefined {
-  const voices = window.speechSynthesis.getVoices();
-  const base = lang.split("-")[0]!;
-  return voices.find((v) => v.lang === lang) ?? voices.find((v) => v.lang.startsWith(base));
+/**
+ * A voice that runs on this device for the language, or null. Network voices (Chrome's "Google UK
+ * English", Edge's "Online (Natural)") would send every phrase, player names included, to a speech
+ * service, so they are never used.
+ */
+export function localVoice(voices: readonly SpeechSynthesisVoice[], lang: string): SpeechSynthesisVoice | null {
+  const local = voices.filter((v) => v.localService);
+  const base = lang.split("-")[0]!.toLowerCase();
+  const tag = (v: SpeechSynthesisVoice) => v.lang.replace("_", "-").toLowerCase();
+  return local.find((v) => tag(v) === lang.toLowerCase()) ?? local.find((v) => tag(v).split("-")[0] === base) ?? null;
 }
 
 /**
- * Says the phrases in order. A phrase being spoken is finished first, but phrases still waiting from an
- * earlier call are dropped: the caller never talks over itself and never falls behind the game.
+ * Says the phrases in order with the given on-device voice. A phrase being spoken is finished first, but
+ * phrases still waiting from an earlier call are dropped: the caller never talks over itself and never
+ * falls behind the game. Nothing is said while the page is hidden.
  */
-export function speak(phrases: readonly string[], lang: string): void {
-  if (phrases.length === 0 || !speechAvailable()) return;
+export function speak(phrases: readonly string[], voice: SpeechSynthesisVoice): void {
+  if (phrases.length === 0 || !speechAvailable() || document.visibilityState !== "visible") return;
   const synth = window.speechSynthesis;
   if (synth.pending) synth.cancel();
-  const voice = voiceFor(lang);
   for (const text of phrases) {
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang;
-    if (voice) u.voice = voice;
+    u.voice = voice;
+    u.lang = voice.lang;
     synth.speak(u);
   }
 }

@@ -558,6 +558,10 @@ a {
   border-color: var(--k-brass);
   color: var(--k-ink);
 }
+.tv-caller__switch:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
 .tv-caller__switch svg {
   width: 1.1em;
   height: 1.1em;

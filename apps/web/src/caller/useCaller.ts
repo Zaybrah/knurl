@@ -2,7 +2,7 @@ import type { GameState } from "@knurl/rules";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { callsFor } from "./calls";
 import { english } from "./phrasebook";
-import { hush, speak, speechAvailable } from "./speech";
+import { hush, localVoice, speak, speechAvailable } from "./speech";
 
 export interface CallerSettings {
   enabled: boolean;
@@ -23,13 +23,35 @@ function load(): CallerSettings {
 }
 
 /**
+ * The on-device voice for a language: undefined while the browser has not listed its voices yet (Chrome
+ * lists them a moment after loading), null when it has none on this device.
+ */
+function useLocalVoice(lang: string): SpeechSynthesisVoice | null | undefined {
+  const [voice, setVoice] = useState<SpeechSynthesisVoice | null | undefined>(undefined);
+  useEffect(() => {
+    if (!speechAvailable()) return;
+    const synth = window.speechSynthesis;
+    const update = () => {
+      const voices = synth.getVoices();
+      if (voices.length > 0) setVoice(localVoice(voices, lang));
+    };
+    update();
+    synth.addEventListener("voiceschanged", update);
+    return () => synth.removeEventListener("voiceschanged", update);
+  }, [lang]);
+  return voice;
+}
+
+/**
  * The score caller on the TV: off until switched on (browsers only play sound after a tap anyway), and
- * remembered on this device. It speaks when the game moves on, never for a game it is just seeing.
+ * remembered on this device. It speaks when the game moves on, with a voice on this device only, and
+ * never while the page is hidden.
  */
 export function useCaller(gameId: string | null, game: GameState | null) {
   const [settings, setSettings] = useState<CallerSettings>(load);
   const seen = useRef<{ id: string; game: GameState } | null>(null);
   const book = english;
+  const voice = useLocalVoice(book.lang);
 
   useEffect(() => {
     if (!gameId || !game) {
@@ -37,13 +59,14 @@ export function useCaller(gameId: string | null, game: GameState | null) {
       return;
     }
     const before = seen.current?.id === gameId ? seen.current.game : null;
+    // Updated even while silent, so nothing builds up to be said later.
     seen.current = { id: gameId, game };
-    if (settings.enabled) speak(callsFor(before, game, settings.finishes, book), book.lang);
-  }, [gameId, game, settings, book]);
+    if (settings.enabled && voice) speak(callsFor(before, game, settings.finishes, book), voice);
+  }, [gameId, game, settings, book, voice]);
 
-  // Quiet while the TV page is out of sight, and when it goes away.
+  // Quiet the moment the TV page is out of sight, and when it goes away.
   useEffect(() => {
-    const onHide = () => document.hidden && hush();
+    const onHide = () => document.visibilityState !== "visible" && hush();
     document.addEventListener("visibilitychange", onHide);
     return () => {
       document.removeEventListener("visibilitychange", onHide);
@@ -58,12 +81,14 @@ export function useCaller(gameId: string | null, game: GameState | null) {
       } catch {
         // storage blocked: the setting lasts until the page is closed
       }
-      if (next.enabled && !settings.enabled) speak([book.callerOn()], book.lang);
+      if (next.enabled && !settings.enabled && voice) speak([book.callerOn()], voice);
       if (!next.enabled) hush();
       setSettings(next);
     },
-    [settings.enabled, book],
+    [settings.enabled, book, voice],
   );
 
-  return { settings, update, available: speechAvailable() };
+  /** "none": speech without a voice on this device, so the caller cannot be switched on. */
+  const availability = !speechAvailable() || voice === undefined ? "hidden" : voice === null ? "none" : "ready";
+  return { settings, update, availability };
 }
