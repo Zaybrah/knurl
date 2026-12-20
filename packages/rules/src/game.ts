@@ -4,6 +4,7 @@ import { x01Scorer } from "./x01";
 import {
   DARTS_PER_TURN,
   GameError,
+  MAX_LEGS,
   MAX_PLAYERS,
   MAX_START_SCORE,
   MIN_START_SCORE,
@@ -21,6 +22,10 @@ export function validateConfig(config: GameConfig): void {
     throw new GameError("invalid-config", `A game needs ${MIN_PLAYERS} to ${MAX_PLAYERS} players`);
   }
   if (players.some((p) => p.trim() === "")) throw new GameError("invalid-config", "Player names cannot be empty");
+  const legs = config.legs ?? 1;
+  if (!Number.isInteger(legs) || legs < 1 || legs > MAX_LEGS) {
+    throw new GameError("invalid-config", `A match is first to 1 to ${MAX_LEGS} legs`);
+  }
   if (
     config.kind === "x01" &&
     (!Number.isInteger(config.startScore) || config.startScore < MIN_START_SCORE || config.startScore > MAX_START_SCORE)
@@ -37,44 +42,64 @@ export function newGame(config: GameConfig): GameLog {
   return { config, turns: [[]] };
 }
 
-/** Derives the full game state from a log. Pure; call it again after every change. */
+// Logs and states are treated as immutable everywhere, so a state can be cached per log object.
+// The normalised log a state carries maps to the same state, so chained calls replay only once.
+const cache = new WeakMap<GameLog, GameState>();
+
+/** Derives the full game state from a log. Pure and cached per log object; never mutate logs or states. */
 export function gameState(log: GameLog): GameState {
+  const hit = cache.get(log);
+  if (hit) return hit;
+  const state = computeState(log);
+  cache.set(log, state);
+  cache.set(state.log, state);
+  return state;
+}
+
+function computeState(log: GameLog): GameState {
   const { config } = log;
   const n = config.players.length;
+  const legsToWin = config.legs ?? 1;
   if (config.kind === "x01") {
-    const x = x01Scorer(config);
-    const r = replay(log.turns, n, x.scorer);
+    const r = replay(log.turns, n, legsToWin, () => x01Scorer(config));
+    const x = r.bundle;
     const base = common(log, r);
     const last = r.turns[r.turns.length - 1]!;
     const checkout =
       base.finished || base.turnClosed ? null : x.checkoutFor(base.currentPlayer, DARTS_PER_TURN - last.raw.length);
     return { kind: "x01", ...base, remaining: x.remaining, opened: x.opened, checkout };
   }
-  const c = cricketScorer(config);
-  const r = replay(log.turns, n, c.scorer);
-  return { kind: "cricket", ...common(log, r), marks: c.marks, points: c.points };
+  const r = replay(log.turns, n, legsToWin, () => cricketScorer(config));
+  return { kind: "cricket", ...common(log, r), marks: r.bundle.marks, points: r.bundle.points };
 }
 
-function common(log: GameLog, r: Replay) {
+function common<B>(log: GameLog, r: Replay<B>) {
   const n = log.config.players.length;
   const turns: TurnSummary[] = r.turns.map((t, i) => ({
     turn: i,
-    player: i % n,
+    player: t.player,
+    leg: t.leg,
     darts: t.darts,
     scored: t.scored,
     bust: t.bust,
     win: t.win,
+    legWinner: t.legWinner,
     closed: t.closed,
   }));
   const turnIndex = turns.length - 1;
+  const current = turns[turnIndex]!;
   const normalised: GameLog = { config: log.config, turns: r.turns.map((t) => t.raw) };
   return {
     log: normalised,
     turns,
     turnIndex,
-    currentPlayer: turnIndex % n,
-    round: Math.floor(turnIndex / n) + 1,
-    turnClosed: turns[turnIndex]!.closed,
+    currentPlayer: current.player,
+    round: Math.floor((turnIndex - r.legStartTurn) / n) + 1,
+    legsToWin: log.config.legs ?? 1,
+    leg: r.leg,
+    legsWon: r.legsWon,
+    legWinner: current.legWinner,
+    turnClosed: current.closed,
     finished: r.winner !== null,
     winner: r.winner,
   };
@@ -99,7 +124,7 @@ export function throwDart(log: GameLog, dart: Dart): GameLog {
   return gameState({ config: log.config, turns }).log;
 }
 
-/** Ends the current turn (darts taken out); unthrown darts count as misses. */
+/** Ends the current turn (darts taken out); unthrown darts count as misses. After a won leg, starts the next leg. */
 export function takeout(log: GameLog): GameLog {
   const s = gameState(log);
   if (s.finished) throw new GameError("game-finished", "The game is over");

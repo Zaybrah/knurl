@@ -346,3 +346,48 @@ test("a player name with a percent sign opens its stats page", async ({ browser 
   await expect(page.getByTestId("stats-empty")).toBeVisible();
   await ctx.close();
 });
+
+test("plays a first-to-2 match: leg won screen, next leg, match over", async ({ browser }) => {
+  const scoreboardContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const remoteContext = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+  await scoreboard.goto("/");
+  await scoreboard.getByRole("button", { name: "Create a room" }).click();
+  const code = (await scoreboard.getByTestId("room-code").textContent())!;
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("radio", { name: "301" }).click();
+  await remote.getByRole("button", { name: "More legs" }).click();
+  await expect(remote.getByTestId("legs-value")).toHaveText("First to 2");
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await expect(scoreboard.getByTestId("game-label")).toContainText("First to 2 legs");
+  await expect(scoreboard.getByTestId("leg")).toHaveText(" · Leg 1");
+
+  const visit = async (darts: string[], end = true) => {
+    for (const s of darts) await tap(remote, s);
+    if (end) await remote.getByRole("button", { name: "Next player" }).click();
+  };
+  // Leg 1: Ann 180, Bob misses, Ann checks out 121 (T20 T11 D14).
+  await visit(["T20", "T20", "T20"]);
+  await visit(["MISS", "MISS", "MISS"]);
+  await visit(["T20", "T11", "D14"], false);
+  await expect(scoreboard.getByTestId("leg-winner")).toHaveText("Ann wins leg 1");
+  await expect(remote.getByRole("button", { name: "Next leg" })).toBeVisible();
+  await remote.getByRole("button", { name: "Next leg" }).click();
+
+  // Leg 2: Bob throws first.
+  await expect(scoreboard.getByTestId("leg")).toHaveText(" · Leg 2");
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("301");
+  await visit(["MISS", "MISS", "MISS"]);
+  await visit(["T20", "T20", "T20"]);
+  await visit(["MISS", "MISS", "MISS"]);
+  await visit(["T20", "T11", "D14"], false);
+  await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins, 2 legs to 0");
+  await expect(scoreboard.getByTestId("legs-0")).toHaveText("2");
+  await scoreboardContext.close();
+  await remoteContext.close();
+});

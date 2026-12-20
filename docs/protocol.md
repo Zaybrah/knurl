@@ -41,7 +41,7 @@ Starts a new game in the room, replacing any unfinished one.
 { "type": "game.start", "config": { "kind": "cricket", "players": ["Ann", "Bob"], "mode": "standard" } }
 ```
 
-1–6 players, names of 1–24 characters. Defaults: `inMode` `straight`, `outMode` `double`, `mode` `standard`. `outMode` `double` finishes on a double or the double bull. `master` also allows trebles, and `straight` allows any segment. In cut-throat Cricket, extra marks score points for the opponents who have not closed that number.
+1–6 players, names of 1–24 characters. `legs` makes it a match: first to that many legs (1–11). Defaults: `legs` 1, `inMode` `straight`, `outMode` `double`, `mode` `standard`. `outMode` `double` finishes on a double or the double bull. `master` also allows trebles, and `straight` allows any segment. In cut-throat Cricket, extra marks score points for the opponents who have not closed that number.
 
 ### `throw`
 
@@ -158,7 +158,8 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - Messages are at most 16 KiB. Each connection may send about 10 messages per second, with bursts of up to 30; messages over the limit are dropped with a `rate-limited` error (sent at most once per second).
 - A socket must send `hello` within 10 seconds.
 - A room holds at most 16 connections.
-- A game can have at most 300 turns. A `takeout` beyond that is rejected with `game-too-long`.
+- A leg can have at most 300 turns, and a whole match at most 1,500.
+- Game commands from all connections in a room share a budget of about 10 per second (bursts of up to 30); beyond that they get `rate-limited` ("This room is busy"). A `takeout` beyond that is rejected with `game-too-long`.
 - The server pings every 30 seconds and drops sockets that did not answer the previous ping. Browsers and the `ws` library answer automatically.
 - Close codes: `4400` no `hello` in time, `4404` unknown room, `4429` room full, `1011` internal error.
 

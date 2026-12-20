@@ -1,5 +1,6 @@
 import {
   GAME_ERROR_CODES,
+  MAX_LEGS,
   MAX_PLAYERS,
   MAX_START_SCORE,
   MIN_PLAYERS,
@@ -36,6 +37,9 @@ export const DartSchema = z
 export const RoleSchema = z.enum(["scoreboard", "remote", "camera"]);
 export type Role = z.infer<typeof RoleSchema>;
 
+/** First to this many legs; 1 is a single leg. */
+const LegsSchema = z.number().int().min(1).max(MAX_LEGS).default(1);
+
 const PlayersSchema = z.array(z.string().trim().min(1).max(24)).min(MIN_PLAYERS).max(MAX_PLAYERS);
 
 export const GameConfigSchema = z.discriminatedUnion("kind", [
@@ -45,11 +49,13 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
     startScore: z.number().int().min(MIN_START_SCORE).max(MAX_START_SCORE),
     inMode: z.enum(["straight", "double"]).default("straight"),
     outMode: z.enum(["double", "master", "straight"]).default("double"),
+    legs: LegsSchema,
   }),
   z.object({
     kind: z.literal("cricket"),
     players: PlayersSchema,
     mode: z.enum(["standard", "cutthroat"]).default("standard"),
+    legs: LegsSchema,
   }),
 ]);
 
@@ -130,8 +136,14 @@ export const GameSnapshotSchema = z.object({
     turnClosed: z.boolean(),
     finished: z.boolean(),
     winner: z.number().int().nullable(),
-    /** X01: remaining per player. Cricket: points per player. */
+    /** X01: remaining per player. Cricket: points per player. In the current leg. */
     scores: z.array(z.number()),
+    /** First to this many legs; the current leg (0-based); legs won per player. */
+    legsToWin: z.number().int(),
+    leg: z.number().int(),
+    legsWon: z.array(z.number().int()),
+    /** Who won the leg in the current turn, if it just ended. */
+    legWinner: z.number().int().nullable(),
   }),
 });
 export type GameSnapshot = z.output<typeof GameSnapshotSchema>;

@@ -8,15 +8,21 @@ export function MatchSummary({ game, code }: { game: GameState; code: string }) 
   const stats = playerStats(game);
   const x01 = game.kind === "x01";
   const heat = stats.flatMap((s) => s.heat);
+  const match = game.legsToWin > 1;
+  const won = game.legsWon[game.winner!]!;
+  const best = Math.max(0, ...game.legsWon.filter((_, i) => i !== game.winner));
   return (
     <div className="tv-won">
       <section aria-label="Result">
-        <span className="tv-state">Game over</span>
-        <h1 data-testid="winner">{game.log.config.players[game.winner!]} wins</h1>
+        <span className="tv-state">{match ? "Match over" : "Game over"}</span>
+        <h1 data-testid="winner">
+          {game.log.config.players[game.winner!]} wins{match ? `, ${won} ${won === 1 ? "leg" : "legs"} to ${best}` : ""}
+        </h1>
         <table className="tv-table" aria-label="Game stats">
           <thead>
             <tr>
               <th>Player</th>
+              {match && <th>Legs</th>}
               <th>Darts</th>
               {x01 ? (
                 <>
@@ -40,6 +46,7 @@ export function MatchSummary({ game, code }: { game: GameState; code: string }) 
                 <td>
                   <Link href={`/r/${code}/stats/${encodeURIComponent(s.name)}`}>{s.name}</Link>
                 </td>
+                {match && <td data-testid={`legs-${s.player}`}>{s.legsWon}</td>}
                 <td>{s.darts}</td>
                 {x01 ? (
                   <>

@@ -1,7 +1,7 @@
 import type { GameCommandInput } from "@knurl/protocol";
-import { MAX_PLAYERS, type GameConfig } from "@knurl/rules";
+import { MAX_LEGS, MAX_PLAYERS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
-import { Plus, X } from "lucide-react";
+import { Minus, Plus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Seg } from "./Seg";
 
@@ -25,6 +25,7 @@ export function GameSetup({
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
+  const [legs, setLegs] = useState(previous?.legs ?? 1);
   const [players, setPlayers] = useState<string[]>(previous?.players ?? ["Player 1", "Player 2"]);
 
   const submit = (e: FormEvent) => {
@@ -36,8 +37,8 @@ export function GameSetup({
       type: "game.start",
       config:
         game === "cricket"
-          ? { kind: "cricket", players: names, mode }
-          : { kind: "x01", players: names, startScore: game, outMode, inMode },
+          ? { kind: "cricket", players: names, mode, legs }
+          : { kind: "x01", players: names, startScore: game, outMode, inMode, legs },
     });
   };
 
@@ -90,6 +91,34 @@ export function GameSetup({
           />
         </>
       )}
+      <div className="stack" style={{ gap: "var(--k-space-2)" }}>
+        <span className="label" id="legs-label">
+          Legs
+        </span>
+        <div className="player-row" style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}>
+          <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
+            {legs === 1 ? "Single leg" : `First to ${legs}`}
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Fewer legs"
+            disabled={legs <= 1}
+            onClick={() => setLegs(legs - 1)}
+          >
+            <Minus aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="More legs"
+            disabled={legs >= MAX_LEGS}
+            onClick={() => setLegs(legs + 1)}
+          >
+            <Plus aria-hidden="true" />
+          </button>
+        </div>
+      </div>
       <div className="stack" style={{ gap: "var(--k-space-2)" }}>
         <span className="label">Players, in throwing order</span>
         <div className="players">
