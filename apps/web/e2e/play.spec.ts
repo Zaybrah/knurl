@@ -1184,3 +1184,57 @@ test("the caller stays silent about visits played while the TV was disconnected"
   await scoreboardContext.close();
   await remoteContext.close();
 });
+
+test("a hidden page keeps its connection when the browser runs its timers only once a minute", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  // Hide and show the page as a background tab or a phone with its screen off would.
+  await phone.addInitScript(() => {
+    const w = window as unknown as { visible: boolean; setVisible: (v: boolean) => void };
+    w.visible = true;
+    w.setVisible = (v) => {
+      w.visible = v;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (w.visible ? "visible" : "hidden"),
+    });
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => !w.visible });
+  });
+  const setVisible = (v: boolean) =>
+    phone.evaluate((v) => (window as unknown as { setVisible: (v: boolean) => void }).setVisible(v), v);
+  let sockets = 0;
+  let pings = 0;
+  await phone.routeWebSocket(/\/ws$/, (ws) => {
+    sockets++;
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      if (String(m).includes('"ping"')) pings++;
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await phone.clock.install();
+  await phone.goto(`/r/${code}/remote`);
+  const connection = phone.getByTestId("connection");
+  await expect(connection).toHaveAttribute("data-status", "open");
+  await setVisible(false);
+  const pingsBefore = pings;
+  // In a background tab the timers get one turn a minute.
+  for (let i = 0; i < 3; i++) {
+    await phone.clock.fastForward(60_000);
+    await phone.waitForTimeout(200);
+  }
+  await expect(connection).toHaveAttribute("data-status", "open");
+  expect(sockets).toBe(1);
+  // No pings while hidden, so no radio wake-ups either.
+  expect(pings).toBe(pingsBefore);
+  // Back in view, the connection is checked at once.
+  await setVisible(true);
+  await expect.poll(() => pings).toBeGreaterThan(pingsBefore);
+  await expect(connection).toHaveAttribute("data-status", "open");
+  expect(sockets).toBe(1);
+  await ctx.close();
+});

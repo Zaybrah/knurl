@@ -34,7 +34,7 @@ The server answers with `welcome`, then `members` and `state`. A client that has
 
 ### `ping`
 
-`{ "type": "ping" }`, allowed at any time, also before `hello`. The server answers `{ "type": "pong" }`. Browsers cannot send WebSocket ping frames, so clients use this to notice a dead connection quickly: Knurl's web app pings every 4 seconds and treats a socket that has heard nothing for 8 seconds as lost.
+`{ "type": "ping" }`, allowed at any time, also before `hello`. The server answers `{ "type": "pong" }`. Browsers cannot send WebSocket ping frames, so clients use this to notice a dead connection quickly: Knurl's web app pings every 4 seconds while the page is visible, and treats a socket whose ping has gone unanswered for 8 seconds as lost. A hidden page does not ping (browsers run its timers about once a minute), and pings at once when it is visible again.
 
 ### `game.start`
 
