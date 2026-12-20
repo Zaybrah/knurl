@@ -19,6 +19,16 @@ def labels_for(cal, darts):
         return ["MISS"] * len(darts)
 
 
+def wilson(k, n, z=1.96):
+    """95% Wilson score interval for k successes out of n."""
+    if n == 0:
+        return (0.0, 0.0)
+    p = k / n
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return (float(c - h), float(c + h))
+
+
 def points_for(labels):
     total = 0
     for lab in labels:
@@ -59,7 +69,8 @@ def evaluate_outputs(records):
         close = 0
         if len(gt_lab) and len(pr_lab):
             d = np.linalg.norm(r["gt_darts"][:, None] - darts[None], axis=2)
-            gi, pi = linear_sum_assignment(d)
+            # cap far pairs first, so the assignment maximises the number of close matches
+            gi, pi = linear_sum_assignment(np.where(d > MATCH_PX, 1e6, d))
             to_mm = homography(r["gt_cal"], calibration_points_mm())
             for g, p in zip(gi, pi):
                 if d[g, p] > MATCH_PX:  # too far apart to be the same dart
@@ -83,6 +94,8 @@ def evaluate_outputs(records):
         "images": len(records),
         "darts": n_darts,
         "per_dart_acc": correct / max(1, n_darts),
+        "per_dart_correct": correct,
+        "per_dart_ci95": wilson(correct, n_darts),
         "missed_darts": missed,
         "boards_not_found": no_board,
         "wrong_segment_darts": wrong_seg,
@@ -180,6 +193,10 @@ def main():
         res["names"] = [f"{ds.df.img_folder[f['i']]}/{ds.df.img_name[f['i']]}" for f in res["failures"]]
         results[dset] = res
         print(dset, {k: v for k, v in res.items() if k not in ("failures", "names")}, flush=True)
+    k = sum(r["per_dart_correct"] for r in results.values())
+    n = sum(r["darts"] for r in results.values())
+    results["pooled"] = {"darts": n, "per_dart_acc": k / max(1, n), "per_dart_ci95": wilson(k, n)}
+    print("pooled", results["pooled"], flush=True)
     if args.out:
         with open(args.out, "w") as f:
             json.dump(results, f, indent=1)
