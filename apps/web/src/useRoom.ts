@@ -70,6 +70,8 @@ export const MAX_QUEUED = 100;
  */
 const PING_EVERY_MS = 4000;
 const SILENCE_LIMIT_MS = 8000;
+/** After the page was hidden (a phone screen off), a pong normally comes back within a second: wait less. */
+const WAKE_LIMIT_MS = 3000;
 
 /** The server checks at most this many ops from a hello's pending list. */
 const PENDING_IN_HELLO = 64;
@@ -118,7 +120,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let resend: ReturnType<typeof setTimeout> | undefined;
     let pinger: ReturnType<typeof setInterval> | undefined;
-    let pingNow: (() => void) | null = null;
+    let pingNow: ((limit?: number) => void) | null = null;
     /** The connection is gone: show it, keep queuing, and try again soon. */
     const lost = (socket: WebSocket) => {
       if (ws.current !== socket) return;
@@ -142,10 +144,13 @@ export function useRoom(code: string, role: Role): RoomConnection {
       synced.current = false;
       // Runs from the oldest ping still without an answer; any message from the server answers it.
       let deadline: ReturnType<typeof setTimeout> | undefined;
-      const ping = () => {
+      const ping = (limit = SILENCE_LIMIT_MS) => {
         if (socket.readyState !== WebSocket.OPEN || document.visibilityState !== "visible") return;
         socket.send(JSON.stringify({ type: "ping" }));
-        deadline ??= setTimeout(() => drop(socket), SILENCE_LIMIT_MS);
+        // On waking, a deadline left from before the page was hidden is replaced by the shorter one.
+        if (limit !== SILENCE_LIMIT_MS) clearTimeout(deadline);
+        else if (deadline !== undefined) return;
+        deadline = setTimeout(() => drop(socket), limit);
       };
       pingNow = ping;
       socket.onopen = () => {
@@ -236,7 +241,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
     };
     // Back in view: check the connection at once rather than at the next tick.
     const onVisible = () => {
-      if (document.visibilityState === "visible") pingNow?.();
+      if (document.visibilityState === "visible") pingNow?.(WAKE_LIMIT_MS);
     };
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
