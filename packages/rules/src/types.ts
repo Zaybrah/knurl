@@ -29,7 +29,30 @@ export interface CricketConfig {
   legs?: number;
 }
 
-export type GameConfig = X01Config | CricketConfig;
+/** Practice: hit 1 to 20, then the bull. */
+export interface ClockConfig {
+  kind: "clock";
+  players: string[];
+  /** Which hits count: any segment of the number, only its double, or only its treble (the bull: double bull). */
+  mode: "any" | "doubles" | "trebles";
+  /** First to this many legs wins; default 1 (a single leg). */
+  legs?: number;
+}
+
+/** Practice for doubles: 21 rounds at D1 to D20 and the double bull, starting on 27. Always a single leg. */
+export interface Bobs27Config {
+  kind: "bobs27";
+  players: string[];
+  /** Always 1: validateConfig refuses anything else. */
+  legs?: number;
+}
+
+export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config;
+
+/** Around the Clock's targets in order: 1 to 20, then the bull. */
+export const CLOCK_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25] as const;
+export const BOBS27_START = 27;
+export const BOBS27_ROUNDS = 21;
 
 /**
  * A visit entered as its total instead of dart by dart (X01 only). Which darts hit is not known, so it
@@ -73,7 +96,7 @@ export interface GameLog {
 export interface DartOutcome extends Dart {
   /** Points this dart scored before any bust (X01), or extra points it earned (Cricket). */
   points: number;
-  /** Cricket: marks on a cricket number, including marks beyond closing. */
+  /** Cricket: marks on a cricket number, including marks beyond closing. Practice games: 1 for a hit on the target. */
   marks: number;
   /** X01: remaining score before this dart. */
   remainingBefore?: number;
@@ -188,7 +211,22 @@ export interface CricketState extends GameStateBase {
   points: number[];
 }
 
-export type GameState = X01State | CricketState;
+export interface ClockState extends GameStateBase {
+  kind: "clock";
+  /** In the current leg, per player: the index in CLOCK_TARGETS of the next target (CLOCK_TARGETS.length when done). */
+  next: number[];
+}
+
+export interface Bobs27State extends GameStateBase {
+  kind: "bobs27";
+  scores: number[];
+  /** Rounds each player has played (BOBS27_ROUNDS when done). */
+  rounds: number[];
+  /** Players at 0 or below: their turns are skipped. */
+  out: boolean[];
+}
+
+export type GameState = X01State | CricketState | ClockState | Bobs27State;
 
 export const GAME_ERROR_CODES = [
   "invalid-config",

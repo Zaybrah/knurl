@@ -13,6 +13,17 @@ export type DartResult = {
 export interface Scorer {
   startTurn(player: number): void;
   dart(player: number, dart: Dart): DartResult;
+  /**
+   * A player who has no turn now (out of a Bob's 27): their turn is closed at once, without darts, and
+   * when it is the last turn the next one starts by itself.
+   */
+  skips?(player: number): boolean;
+  /**
+   * A past turn with no darts is one the player sat out, not a visit of misses. takeout writes the misses
+   * of a visit out, so in a log this only comes from skips; a correction that brings a player back (no
+   * longer out) then leaves those turns unplayed instead of turning them into missed rounds.
+   */
+  emptyPastTurnsSatOut?: boolean;
   /** A whole visit entered as a total. Without this, an entered visit scores nothing. */
   visit?(player: number, visit: EnteredVisit): DartResult;
   /** Called once per turn after its last dart; `bust` reverts the turn. Returns the turn's score. */
@@ -83,7 +94,8 @@ export function replay<B extends { scorer: Scorer }>(
   const first = start?.turn ?? 0;
   let legStartTurn = first;
   let bundle = newLeg();
-  const source = turns.length > 0 ? turns : [[]];
+  const source: Turn[] = turns.length > 0 ? [...turns] : [[]];
+  let started = 0;
   for (let i = 0; i < source.length && winner === null; i++) {
     const t = first + i;
     if (i > 0 && out[i - 1]!.win) {
@@ -118,7 +130,12 @@ export function replay<B extends { scorer: Scorer }>(
     };
     const turn = source[i]!;
     let entered: EnteredVisit | undefined;
-    if (Array.isArray(turn)) {
+    const empty = Array.isArray(turn) && turn.length === 0;
+    const satOut = scorer.skips?.(player) || (scorer.emptyPastTurnsSatOut === true && empty && !isLast);
+    if (satOut) {
+      // Darts a log holds for a skipped turn (a correction made the player out earlier) don't count.
+      closed = true;
+    } else if (Array.isArray(turn)) {
       for (const d of turn) {
         if (closed) break;
         play(d);
@@ -153,6 +170,11 @@ export function replay<B extends { scorer: Scorer }>(
       leg,
       legWinner: win ? turnWinner : null,
     });
+    // Nobody waits on a turn that is sat out: the next player's starts. Bounded, as someone is still in.
+    if (satOut && isLast && !win && started < players) {
+      source.push([]);
+      started++;
+    }
   }
   return { turns: out, winner, legsWon, leg, legStartTurn, bundle };
 }

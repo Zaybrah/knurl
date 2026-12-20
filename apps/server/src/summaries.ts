@@ -1,4 +1,4 @@
-import { gameState, playerStats, turnDarts, type PlayerStats } from "@knurl/rules";
+import { gameState, gameTie, playerStats, turnDarts, type PlayerStats } from "@knurl/rules";
 import type { GameRecord } from "./store";
 
 /** What the history and stats endpoints need from a game: worked out by replaying its whole log. */
@@ -6,6 +6,8 @@ export interface GameFacts {
   legsToWin: number;
   legsWon: number[];
   winner: number | null;
+  /** A shared top score (Bob's 27): nobody won, though `winner` names the first of them. */
+  tie: { players: number[]; score: number } | null;
   /** Darts thrown in the game, all players. */
   darts: number;
   stats: PlayerStats[];
@@ -17,6 +19,7 @@ export function gameFacts(g: GameRecord): GameFacts {
     legsToWin: s.legsToWin,
     legsWon: s.legsWon,
     winner: s.winner,
+    tie: gameTie(s),
     darts: s.turns.reduce((n, t) => n + turnDarts(t), 0),
     stats: playerStats(s),
   };

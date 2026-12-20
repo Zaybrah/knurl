@@ -16,6 +16,15 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
+import {
+  aimFor,
+  clockProgress,
+  isPractice,
+  practiceLabel,
+  practiceNote,
+  practiceResult,
+  practiceValue,
+} from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
@@ -35,7 +44,8 @@ function liveText(game: GameState): string {
     : last
       ? `Dart ${turn.darts.length}, ${spokenSegment(last.segment)}${turn.bust ? ", bust" : ""}.`
       : "";
-  if (game.finished) return `${dart} ${players[game.winner!]} wins.`.trim();
+  if (game.finished)
+    return `${dart} ${isPractice(game) ? practiceResult(game) : `${players[game.winner!]} wins`}.`.trim();
   if (game.legWinner !== null) return `${dart} ${players[game.legWinner]} wins leg ${game.leg + 1}.`;
   if (!last && !turn.entered) {
     // After an entered visit the next player is up at once: say what it scored first.
@@ -44,7 +54,15 @@ function liveText(game: GameState): string {
       prev?.entered && prev.turn === game.turnIndex - 1 ? `${players[prev.player]}: ${spokenTotal(prev)} ` : "";
     return `${said}${players[game.currentPlayer]} to throw.`;
   }
-  const rest = game.kind === "x01" ? `${score} left.` : `${score} points.`;
+  const aim = isPractice(game) ? aimFor(game, game.currentPlayer) : null;
+  const rest =
+    game.kind === "x01"
+      ? `${score} left.`
+      : isPractice(game)
+        ? game.kind === "clock"
+          ? `${aim ? `Aim ${aim}. ` : ""}${clockProgress(game, game.currentPlayer)}.`
+          : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
+        : `${score} points.`;
   const checkout =
     game.kind === "x01" && game.checkout ? ` Checkout ${game.checkout.map(spokenSegment).join(", ")}.` : "";
   return `${dart} ${rest}${checkout}`;
@@ -159,14 +177,16 @@ export function Remote({ code }: { code: string }) {
           {game?.finished && (
             <section className="stack" aria-label="Result">
               <h2 className="phone-title" data-testid="winner">
-                {game.log.config.players[game.winner!]} wins
+                {isPractice(game) ? practiceResult(game) : `${game.log.config.players[game.winner!]} wins`}
               </h2>
               <p className="muted">
                 {playerStats(game)
                   .map((s) =>
                     game.kind === "x01"
                       ? `${s.name} ${oneDecimal(s.threeDartAverage)} avg`
-                      : `${s.name} ${s.marksPerRound.toFixed(2)} MPR`,
+                      : game.kind === "cricket"
+                        ? `${s.name} ${s.marksPerRound.toFixed(2)} MPR`
+                        : `${s.name} ${s.marks} of ${s.darts} darts hit`,
                   )
                   .join(" · ")}
                 . The full stats are on the scoreboard.
@@ -327,18 +347,27 @@ export function Remote({ code }: { code: string }) {
             </div>
             <Score
               size="phone"
-              value={score}
+              value={isPractice(game) ? practiceValue(game, game.currentPlayer) : score}
               label={
                 game.kind === "x01"
                   ? `${players[game.currentPlayer]}, ${score} left`
-                  : `${players[game.currentPlayer]}, ${score} points`
+                  : isPractice(game)
+                    ? practiceLabel(game, game.currentPlayer)
+                    : `${players[game.currentPlayer]}, ${score} points`
               }
             />
+            {isPractice(game) && <span className="label">{practiceNote(game, game.currentPlayer)}</span>}
           </div>
           {game.kind === "x01" && game.checkout && (
             <div className="remote-checkout">
               <span className="label">Checkout</span>
               <b>{game.checkout.join(" ")}</b>
+            </div>
+          )}
+          {game.kind === "bobs27" && aimFor(game, game.currentPlayer) && !game.turnClosed && (
+            <div className="remote-checkout">
+              <span className="label">Aim</span>
+              <b data-testid="aim">{aimFor(game, game.currentPlayer)}</b>
             </div>
           )}
         </div>

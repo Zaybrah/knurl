@@ -11,8 +11,8 @@ import {
 } from "@knurl/rules";
 import { z } from "zod";
 
-/** 2: a turn can be a visit entered as a total (the "visit" command). */
-export const PROTOCOL_VERSION = 2;
+/** 2: a turn can be a visit entered as a total (the "visit" command). 3: practice games (clock, bobs27). */
+export const PROTOCOL_VERSION = 3;
 
 /** WebSocket close codes the server uses. `outdated`: the client speaks another protocol version (reload). */
 export const CLOSE_CODES = { helloTimeout: 4400, noRoom: 4404, outdated: 4426, roomFull: 4429 } as const;
@@ -66,6 +66,14 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
     mode: z.enum(["standard", "cutthroat"]).default("standard"),
     legs: LegsSchema,
   }),
+  z.object({
+    kind: z.literal("clock"),
+    players: PlayersSchema,
+    mode: z.enum(["any", "doubles", "trebles"]).default("any"),
+    legs: LegsSchema,
+  }),
+  // Always a single leg.
+  z.object({ kind: z.literal("bobs27"), players: PlayersSchema, legs: z.number().int().min(1).max(1).default(1) }),
 ]);
 
 /** Optional request id; the server echoes it in an error caused by the message. */
@@ -229,7 +237,10 @@ export const GameSnapshotSchema = z.object({
     turnClosed: z.boolean(),
     finished: z.boolean(),
     winner: z.number().int().nullable(),
-    /** X01: remaining per player. Cricket: points per player. In the current leg. */
+    /**
+     * In the current leg, per player. X01: remaining. Cricket: points. Around the Clock: targets done
+     * (21 at the end). Bob's 27: the score.
+     */
     scores: z.array(z.number()),
     /** First to this many legs; the current leg (0-based); legs won per player. */
     legsToWin: z.number().int(),

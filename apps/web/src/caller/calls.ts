@@ -28,6 +28,8 @@ export function callsFor(prev: GameState | null, next: GameState, finishes: bool
     ended &&
     (!before || ended.turn > before.turn || (ended.turn === before.turn && signature(ended) !== signature(before)))
   ) {
+    // Practice games have no calls: they're played alone, and "game shot" or a score would mean nothing there.
+    if (next.kind === "clock" || next.kind === "bobs27") return [];
     if (ended.win) out.push(next.finished && next.legsToWin > 1 ? book.gameShotAndMatch() : book.gameShot());
     else if (next.kind === "x01") out.push(ended.bust ? book.bust() : book.visit(ended.scored));
     else out.push(book.marks(ended.darts.reduce((sum, d) => sum + d.marks, 0)));

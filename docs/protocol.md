@@ -1,6 +1,6 @@
-# Knurl event protocol v2
+# Knurl event protocol v3
 
-Status: draft. Version 2 can still change; breaking changes bump the version number in `hello`. Version 1 replaced version 0 when `state` started carrying only the current leg. Version 2 added visits entered as a total (`visit`), which changed the shape of a turn in `state`.
+Status: draft. Version 3 can still change; breaking changes bump the version number in `hello`. Version 1 replaced version 0 when `state` started carrying only the current leg. Version 2 added visits entered as a total (`visit`), which changed the shape of a turn in `state`. Version 3 added practice games (`clock` and `bobs27`), new kinds of game config.
 
 Knurl's screens (camera, scoreboard, remote) and any third-party detector or display talk to a Knurl server over one WebSocket per screen. Only small JSON events travel, never video. The machine-readable definition is the zod schemas in [`packages/protocol`](../packages/protocol/src/schemas.ts); this document describes them.
 
@@ -27,7 +27,7 @@ Knurl's screens (camera, scoreboard, remote) and any third-party detector or dis
 Must be the first message. Joins a room with a role.
 
 ```json
-{ "type": "hello", "protocol": 2, "room": "K7QP2M", "role": "remote", "name": "Gerrit's phone" }
+{ "type": "hello", "protocol": 3, "room": "K7QP2M", "role": "remote", "name": "Gerrit's phone" }
 ```
 
 The server answers with `welcome`, then `members` and `state`. A client that has throws, visits or takeouts still on their way adds `"pending": ["<op>", …]` (see [Queued commands](#queued-commands-op-and-expect)).
@@ -43,9 +43,17 @@ Starts a new game in the room, replacing any unfinished one.
 ```json
 { "type": "game.start", "config": { "kind": "x01", "players": ["Ann", "Bob"], "startScore": 501, "inMode": "straight", "outMode": "double" } }
 { "type": "game.start", "config": { "kind": "cricket", "players": ["Ann", "Bob"], "mode": "standard" } }
+{ "type": "game.start", "config": { "kind": "clock", "players": ["Ann"], "mode": "doubles" } }
+{ "type": "game.start", "config": { "kind": "bobs27", "players": ["Ann"] } }
 ```
 
 1–6 players, names of 1–24 characters. `legs` makes it a match: first to that many legs (1–11). Defaults: `legs` 1, `inMode` `straight`, `outMode` `double`, `mode` `standard`. `outMode` `double` finishes on a double or the double bull. `master` also allows trebles, and `straight` allows any segment. In cut-throat Cricket, extra marks score points for the opponents who have not closed that number.
+
+Practice games:
+
+- **`clock`** (Around the Clock): each player hits 1 to 20, then the bull, one hit per target. `mode` says which hits count: `any` (default; any segment of the number), `doubles` or `trebles` (the bull: the double bull in both). The first to hit the bull wins the leg. `legs` works as in X01.
+- **`bobs27`** (Bob's 27): everyone starts on 27 and plays 21 rounds, one per visit, at D1 to D20 and then the double bull. Each hit adds the double's value; a round without a hit subtracts it. A player at 0 or below is out: their turns are closed at once, with no darts, and the next player's turn starts by itself (no `takeout` needed). A turn sat out like that is an empty list in `turns`; a past empty turn is never a round of misses (a `takeout` writes the misses out), so a correction that brings a player back leaves those rounds unplayed, and the player resumes at their next round. The game ends when everyone has played every round or is out; the highest score wins. On a tie, `winner` is the first of the tied players in throwing order; the past-games list marks a tie with `tie`. Always a single leg (`legs` must be 1).
+- In practice games a dart's `marks` is 1 when it hit what the player aimed at, so stats can show a hit rate.
 
 ### `throw`
 
@@ -97,7 +105,7 @@ The game is recomputed from the corrected darts. If a corrected dart now busts o
 
 ### `undo`
 
-Removes the last dart or entered visit, or, at the start of a turn, undoes the takeout (and the misses it filled in). Darts inside an entered visit cannot be corrected.
+Removes the last dart or entered visit, or, at the start of a turn, undoes the takeout (and the misses it filled in), going back past any turns sat out in Bob's 27. Darts inside an entered visit cannot be corrected.
 
 ### `game.abandon`
 
@@ -238,7 +246,7 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `legs` lists the legs before the current one: who won each, and in how many turns. Its length is the current leg (0-based).
 - `previous` is the turn before `firstTurn` (the end of the previous leg), with its scored darts, so screens can show and correct the last visit across a leg boundary. It is `null` in the first leg.
 - `earlier` holds each player's totals over the earlier legs (darts, points, first-nine, best turn, tons, 180s, checkout attempts and checkouts, Cricket marks), so match stats need no old darts.
-- `summary` gives simple consumers the essentials. `scores` holds the remaining score per player for X01, and points per player for Cricket, in the current leg. Anything else (Cricket marks, checkout suggestions, stats) can be derived with the rules engine: `windowState(fromSnapshot(game))` from `packages/rules` and `packages/protocol` gives the same state as replaying the whole match.
+- `summary` gives simple consumers the essentials. `scores` holds, per player in the current leg: the remaining score for X01, points for Cricket, targets done for Around the Clock (21 at the end), and the score for Bob's 27. Anything else (Cricket marks, checkout suggestions, stats) can be derived with the rules engine: `windowState(fromSnapshot(game))` from `packages/rules` and `packages/protocol` gives the same state as replaying the whole match.
 - A match's full record, and stats with a heatmap over every leg, come from `GET /api/games/:id`.
 - `cause` is the command that produced this state, and who sent it. It is absent on join.
 
@@ -273,7 +281,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 | `GET /healthz`                             | `{ "ok": true }` when the database answers                                                                                                                                                                                                                                                                                          |
 | `POST /api/rooms`                          | `201 { "code": "K7QP2M" }`; at most 10 per minute per IP address (`429` beyond, with `Retry-After` in seconds)                                                                                                                                                                                                                      |
 | `GET /api/rooms/:code`                     | live members and the current game snapshot                                                                                                                                                                                                                                                                                          |
-| `GET /api/rooms/:code/games`               | the room's 50 most recent games, newest first: `id`, `config`, `players`, `status`, `winner`, `legsWon`, `darts` (thrown in the game) and `createdAt`/`updatedAt` (ms)                                                                                                                                                              |
+| `GET /api/rooms/:code/games`               | the room's 50 most recent games, newest first: `id`, `config`, `players`, `status`, `winner`, `tie` (only when the top score is shared: `{ players, score }`), `legsWon`, `darts` (thrown in the game) and `createdAt`/`updatedAt` (ms)                                                                                             |
 | `GET /api/rooms/:code/games/:id`           | one of the room's games, with the fields above and `stats`: per-player stats over the whole match (heatmap included). `404` for a game of another room                                                                                                                                                                              |
 | `GET /api/games/:id`                       | a game snapshot with per-player stats over the whole match (heatmap included)                                                                                                                                                                                                                                                       |
 | `POST /api/client-errors`                  | `204`; a browser error report `{ message, stack?, route, version }` for the server log (see [self-hosting](self-hosting.md#errors-from-browsers)). Fields are capped, the body is at most 16 KB, `route` must be a route pattern such as `/r/:code/remote`, and there are at most 10 reports a minute per IP address (`429` beyond) |

@@ -1,5 +1,6 @@
 import type { GameConfig, PlayerStats } from "@knurl/rules";
 import { useEffect, useState } from "react";
+import { joinNames } from "./format";
 
 /** A past game as GET /api/rooms/:code/games lists it. */
 export interface GameItem {
@@ -9,6 +10,8 @@ export interface GameItem {
   players: string[];
   status: "active" | "finished" | "abandoned";
   winner: number | null;
+  /** A shared top score (Bob's 27): `winner` is then the first of them in the throwing order. */
+  tie?: { players: number[]; score: number };
   legsWon: number[];
   darts: number;
   createdAt: number;
@@ -86,10 +89,15 @@ export function recentPlayers(games: readonly Pick<GameItem, "players">[], limit
   return out;
 }
 
-/** "Ann won", "Ann won 3–1", "Abandoned", "In progress". */
-export function resultText(g: Pick<GameItem, "status" | "winner" | "players" | "legsWon" | "config">): string {
+/** "Ann won", "Ann won 3–1", "Ann and Bob tied on 85", "Finished" (one player), "Abandoned", "In progress". */
+export function resultText(
+  g: Pick<GameItem, "status" | "winner" | "players" | "legsWon" | "config"> & Pick<Partial<GameItem>, "tie">,
+): string {
   if (g.status === "active") return "In progress";
   if (g.status === "abandoned" || g.winner === null) return "Abandoned";
+  if (g.tie) return `${joinNames(g.tie.players.map((p) => g.players[p] ?? "?"))} tied on ${g.tie.score}`;
+  // Alone, nobody "won": the game page has the score.
+  if (g.players.length === 1) return "Finished";
   const name = g.players[g.winner] ?? "?";
   if ((g.config.legs ?? 1) <= 1) return `${name} won`;
   const best = Math.max(0, ...g.legsWon.filter((_, i) => i !== g.winner));

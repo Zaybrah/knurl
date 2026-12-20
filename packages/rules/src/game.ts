@@ -1,3 +1,5 @@
+import { bobs27Scorer } from "./bobs27";
+import { clockScorer } from "./clock";
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
 import { visitProblem } from "./visit";
@@ -32,6 +34,9 @@ export function validateConfig(config: GameConfig): void {
   const legs = config.legs ?? 1;
   if (!Number.isInteger(legs) || legs < 1 || legs > MAX_LEGS) {
     throw new GameError("invalid-config", `A match is first to 1 to ${MAX_LEGS} legs`);
+  }
+  if (config.kind === "bobs27" && legs !== 1) {
+    throw new GameError("invalid-config", "Bob's 27 is a single leg");
   }
   if (
     config.kind === "x01" &&
@@ -94,6 +99,15 @@ function compute(config: GameConfig, turns: Turn[], window: LegWindow | null): G
     const checkout =
       base.finished || base.turnClosed ? null : x.checkoutFor(base.currentPlayer, DARTS_PER_TURN - dartsIn(last.raw));
     return { kind: "x01", ...base, remaining: x.remaining, opened: x.opened, checkout };
+  }
+  if (config.kind === "clock") {
+    const r = replay(turns, n, legsToWin, () => clockScorer(config), start);
+    return { kind: "clock", ...common(config, r, window), next: r.bundle.next };
+  }
+  if (config.kind === "bobs27") {
+    const r = replay(turns, n, legsToWin, () => bobs27Scorer(config), start);
+    const b = r.bundle;
+    return { kind: "bobs27", ...common(config, r, window), scores: b.scores, rounds: b.rounds, out: b.out };
   }
   const r = replay(turns, n, legsToWin, () => cricketScorer(config), start);
   return { kind: "cricket", ...common(config, r, window), marks: r.bundle.marks, points: r.bundle.points };
@@ -191,7 +205,16 @@ export function enterVisit(log: GameLog, visit: EnteredVisit): GameLog {
 export function takeout(log: GameLog): GameLog {
   const s = gameState(log);
   if (s.finished) throw new GameError("game-finished", "The game is over");
-  return gameState({ config: log.config, turns: [...s.log.turns, []] }).log;
+  const turns = [...s.log.turns];
+  const last = turns[turns.length - 1]!;
+  // The misses are written out, so an empty past turn is always one sat out (see Scorer).
+  if (!s.turnClosed && Array.isArray(last)) {
+    turns[turns.length - 1] = [
+      ...last,
+      ...Array.from({ length: DARTS_PER_TURN - last.length }, (): Dart => ({ segment: "MISS", auto: true })),
+    ];
+  }
+  return gameState({ config: log.config, turns: [...turns, []] }).log;
 }
 
 /** Replaces one dart anywhere in the game. Later darts that no longer count (after a new bust or win) are dropped. */
@@ -207,6 +230,17 @@ export function correctDart(log: GameLog, turn: number, index: number, dart: Dar
   return gameState({ config: log.config, turns }).log;
 }
 
+/** A turn closed without darts or an entered visit: one a player sat out. */
+const satOut = (t: TurnSummary) => t.closed && t.darts.length === 0 && !t.entered;
+
+/** A finished game whose top score is shared (Bob's 27): who shares it, and the score. Null otherwise. */
+export function gameTie(s: GameState): { players: number[]; score: number } | null {
+  if (s.kind !== "bobs27" || !s.finished) return null;
+  const score = Math.max(...s.scores);
+  const players = s.scores.flatMap((v, i) => (v === score ? [i] : []));
+  return players.length > 1 ? { players, score } : null;
+}
+
 /** Removes the last dart or entered visit, or undoes the last takeout (including the misses it filled in). */
 export function undo(log: GameLog): GameLog {
   const s = gameState(log);
@@ -218,6 +252,8 @@ export function undo(log: GameLog): GameLog {
     turns[turns.length - 1] = last.slice(0, -1);
   } else if (turns.length > 1) {
     turns.pop();
+    // A turn sat out (Bob's 27) would start the next one again by itself: go back to the last turn played.
+    while (turns.length > 1 && satOut(s.turns[turns.length - 1]!)) turns.pop();
     const prev = turns[turns.length - 1]!;
     if (!isEntered(prev)) {
       let end = prev.length;

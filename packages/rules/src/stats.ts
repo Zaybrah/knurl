@@ -122,8 +122,10 @@ export function playerStats(state: GameState): PlayerStats[] {
   return config.players.map((name, player) => {
     const earlier = state.earlier?.[player];
     const t = earlier ? addTotals(earlier, here[player]!) : here[player]!;
-    // Cricket turn scores in cut-throat are points given to opponents, so use the scoreboard.
-    const points = state.kind === "x01" ? t.scored : state.points[player]!;
+    // Cricket turn scores in cut-throat are points given to opponents, so use the scoreboard. Bob's 27:
+    // the score. Around the Clock: a turn's score is its hits.
+    const points =
+      state.kind === "cricket" ? state.points[player]! : state.kind === "bobs27" ? state.scores[player]! : t.scored;
     const segments: Partial<Record<Segment, number>> = {};
     const heat: HeatPoint[] = [];
     for (const turn of state.turns) {
@@ -142,14 +144,14 @@ export function playerStats(state: GameState): PlayerStats[] {
       points,
       threeDartAverage: x01 && t.darts ? round2((points / t.darts) * 3) : 0,
       firstNineAverage: x01 && t.first9Darts ? round2((t.first9Scored / t.first9Darts) * 3) : 0,
-      highestTurn: x01 ? t.bestTurn : t.bestTurnMarks,
+      highestTurn: x01 || config.kind === "bobs27" ? t.bestTurn : t.bestTurnMarks,
       tons: x01 ? t.tons : 0,
       maxes: x01 ? t.maxes : 0,
       checkoutAttempts: t.checkoutAttempts,
       checkouts: x01 ? t.checkouts : 0,
       checkoutRate: x01 && t.checkoutAttempts ? round2(t.checkouts / t.checkoutAttempts) : null,
       marks: x01 ? 0 : t.marks,
-      marksPerRound: !x01 && t.darts ? round2((t.marks / t.darts) * 3) : 0,
+      marksPerRound: config.kind === "cricket" && t.darts ? round2((t.marks / t.darts) * 3) : 0,
       segments,
       heat,
     };

@@ -20,6 +20,7 @@ import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
+import { aimFor, practiceLabel, practiceNote, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
@@ -101,8 +102,10 @@ export function Scoreboard({ code }: { code: string }) {
         <LegWon game={game} onNext={() => send({ type: "takeout" })} />
       ) : game.kind === "x01" ? (
         <X01Stage game={game} />
-      ) : (
+      ) : game.kind === "cricket" ? (
         <CricketStage game={game} />
+      ) : (
+        <PracticeStage game={game} />
       )}
     </div>
   );
@@ -443,6 +446,71 @@ function CricketStage({ game }: { game: CricketState }) {
   );
 }
 
+/**
+ * Practice games. Around the Clock: the target big, progress under it. Bob's 27: the score big, the
+ * target in the Aim box. Everyone else in the rail.
+ */
+function PracticeStage({ game }: { game: PracticeState }) {
+  const players = game.log.config.players;
+  const p = game.currentPlayer;
+  const current = currentTurn(game);
+  const thrown = current.darts.length;
+  const state = game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`;
+  const aim = aimFor(game, p);
+  const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
+  return (
+    <div className="tv-stage">
+      <section className="tv-thrower" aria-label={`${players[p]} is throwing`}>
+        <div className="tv-head">
+          <h1 className="tv-name" data-testid="current-player">
+            {players[p]}
+          </h1>
+          <MatchLegs game={game} player={p} />
+          <span className="tv-state">{state}</span>
+        </div>
+        <span data-testid={`score-${p}`}>
+          <Score size="tv-l" value={practiceValue(game, p)} label={practiceLabel(game, p)} />
+        </span>
+        <span className="tv-label">{practiceNote(game, p)}</span>
+        <div className="tv-foot">
+          <DartSlots
+            darts={slotsFor(current, game.kind)}
+            current={game.turnClosed ? undefined : thrown}
+            label="This visit"
+          />
+          {game.kind === "bobs27" && aim && !game.turnClosed && (
+            <div>
+              <span className="tv-label">Aim</span>
+              <span className="tv-checkout" data-testid="aim">
+                {aim}
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
+      {order.length > 0 && (
+        <aside className="tv-rail" aria-label="Other players">
+          {order.map((i) => {
+            const next = aimFor(game, i);
+            return (
+              <div key={i} className="tv-compact">
+                <span>
+                  <span className="tv-compact__name">{players[i]}</span>
+                  <span className="tv-meta">
+                    <span>{game.kind === "bobs27" && next ? `Next: ${next}` : practiceNote(game, i)}</span>
+                  </span>
+                </span>
+                <span data-testid={`score-${i}`}>
+                  <Score size="tv-s" value={practiceValue(game, i)} label={practiceLabel(game, i)} />
+                </span>
+              </div>
+            );
+          })}
+        </aside>
+      )}
+    </div>
+  );
+}
 /** Legs won as dots, only in matches of more than one leg. */
 function MatchLegs({ game, player }: { game: GameState; player: number }) {
   if (game.legsToWin <= 1) return null;

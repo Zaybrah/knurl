@@ -1,8 +1,9 @@
-import { playerStats, type GameState, type HeatPoint, type PlayerStats } from "@knurl/rules";
+import { gameTie, playerStats, type GameState, type HeatPoint, type PlayerStats } from "@knurl/rules";
 import { Board } from "@knurl/ui";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { currentTurn, oneDecimal } from "../format";
+import { isPractice, practiceResult } from "../practice";
 import { statsPath } from "../routes";
 
 /** End-of-game results: one row per player, with the basis of every rate shown. */
@@ -13,12 +14,15 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
   const heat = useMatchHeat(gameId, game) ?? stats.flatMap((s) => s.heat);
   const won = game.legsWon[game.winner!]!;
   const best = Math.max(0, ...game.legsWon.filter((_, i) => i !== game.winner));
+  const top = gameTie(game)?.players ?? [game.winner];
   return (
     <div className="tv-won">
       <section aria-label="Result">
         <span className="tv-state">{match ? "Match over" : "Game over"}</span>
         <h1 data-testid="winner">
-          {game.log.config.players[game.winner!]} wins{match ? `, ${won} ${won === 1 ? "leg" : "legs"} to ${best}` : ""}
+          {isPractice(game) && !match
+            ? practiceResult(game)
+            : `${game.log.config.players[game.winner!]} wins${match ? `, ${won} ${won === 1 ? "leg" : "legs"} to ${best}` : ""}`}
         </h1>
         <table className="tv-table" aria-label="Game stats">
           <thead>
@@ -34,17 +38,28 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
                   <th>Best visit</th>
                   <th>180s</th>
                 </>
-              ) : (
+              ) : game.kind === "cricket" ? (
                 <>
                   <th>Marks per round</th>
                   <th>Points</th>
+                </>
+              ) : (
+                <>
+                  <th>Hits</th>
+                  <th>Hit rate</th>
+                  {game.kind === "bobs27" && (
+                    <>
+                      <th>Score</th>
+                      <th>Best round</th>
+                    </>
+                  )}
                 </>
               )}
             </tr>
           </thead>
           <tbody>
             {stats.map((s) => (
-              <tr key={s.player} className={s.player === game.winner ? "is-winner" : undefined}>
+              <tr key={s.player} className={top.includes(s.player) ? "is-winner" : undefined}>
                 <td>
                   <Link href={statsPath(code, s.name)}>{s.name}</Link>
                 </td>
@@ -66,10 +81,21 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
                     <td>{s.highestTurn}</td>
                     <td>{s.maxes}</td>
                   </>
-                ) : (
+                ) : game.kind === "cricket" ? (
                   <>
                     <td>{s.marksPerRound.toFixed(2)}</td>
                     <td>{s.points}</td>
+                  </>
+                ) : (
+                  <>
+                    <td data-testid={`hits-${s.player}`}>{s.marks}</td>
+                    <td>{s.darts ? `${Math.round((s.marks / s.darts) * 100)}%` : "–"}</td>
+                    {game.kind === "bobs27" && (
+                      <>
+                        <td data-testid={`score-${s.player}`}>{s.points}</td>
+                        <td>{s.highestTurn > 0 ? `+${s.highestTurn}` : s.highestTurn}</td>
+                      </>
+                    )}
                   </>
                 )}
               </tr>

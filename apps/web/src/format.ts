@@ -5,6 +5,10 @@ import type { GameConfig, GameState, TurnSummary } from "@knurl/rules";
 export function gameLabel(config: GameConfig): string {
   const legs = (config.legs ?? 1) > 1 ? ` · First to ${config.legs} legs` : "";
   if (config.kind === "cricket") return (config.mode === "cutthroat" ? "Cricket · Cut-throat" : "Cricket") + legs;
+  if (config.kind === "clock") {
+    return `Around the clock${config.mode === "any" ? "" : config.mode === "doubles" ? " · Doubles" : " · Trebles"}${legs}`;
+  }
+  if (config.kind === "bobs27") return "Bob's 27";
   const out = { double: "Double out", master: "Master out", straight: "Straight out" }[config.outMode];
   return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}${legs}`;
 }
@@ -17,7 +21,10 @@ export function slotsFor(
 ): (DartSlot | undefined)[] {
   if (!turn) return [];
   return turn.darts.map((d, i) => {
-    const slot: DartSlot = { segment: d.segment, points: kind === "x01" ? d.points : d.marks };
+    const slot: DartSlot = { segment: d.segment, points: kind === "x01" || kind === "bobs27" ? d.points : d.marks };
+    // Practice: whether the dart hit what the player aimed at.
+    if (kind === "clock") slot.note = d.marks > 0 ? "Hit" : "–";
+    if (kind === "bobs27" && d.marks === 0) slot.note = "–";
     if (kind === "cricket")
       slot.note = compact
         ? `×${d.marks}`
@@ -37,9 +44,11 @@ export function visitTotal(turn: TurnSummary | undefined): VisitTotal | undefine
   return { points: e.total, darts: e.darts, ...(turn.bust && { bust: true }) };
 }
 
-/** Score shown for a player: remaining (X01) or points (Cricket). */
+/** Score shown for a player: remaining (X01), points (Cricket), targets done (Around the Clock) or score (Bob's 27). */
 export function scoreOf(game: GameState, player: number): number {
-  return game.kind === "x01" ? game.remaining[player]! : game.points[player]!;
+  if (game.kind === "x01") return game.remaining[player]!;
+  if (game.kind === "cricket") return game.points[player]!;
+  return game.kind === "clock" ? game.next[player]! : game.scores[player]!;
 }
 
 export const oneDecimal = (v: number) => v.toFixed(1);
@@ -52,3 +61,7 @@ export function turnAt(game: GameState, turn: number): TurnSummary | undefined {
   if (game.previousTurn?.turn === turn) return game.previousTurn;
   return turn >= game.firstTurn ? game.turns[turn - game.firstTurn] : undefined;
 }
+
+/** "Ann", "Ann and Bob", "Ann, Bob and Cy". */
+export const joinNames = (names: string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

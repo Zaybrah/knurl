@@ -1,0 +1,77 @@
+import {
+  BOBS27_ROUNDS,
+  CLOCK_TARGETS,
+  bobs27Target,
+  gameTie,
+  playerStats,
+  type Bobs27State,
+  type ClockState,
+  type GameState,
+} from "@knurl/rules";
+import { joinNames } from "./format";
+
+/** Practice games: Around the Clock and Bob's 27. */
+export type PracticeState = ClockState | Bobs27State;
+export const isPractice = (g: GameState): g is PracticeState => g.kind === "clock" || g.kind === "bobs27";
+
+/** What a player aims at now ("7", "D7", "T7", "Bull", "Double bull"), or null when they're done or out. */
+export function aimFor(game: PracticeState, p: number): string | null {
+  if (game.kind === "clock") {
+    const target = CLOCK_TARGETS[game.next[p]!];
+    if (target === undefined) return null;
+    const { mode } = game.log.config as { mode: "any" | "doubles" | "trebles" };
+    if (target === 25) return mode === "any" ? "Bull" : "Double bull";
+    return mode === "any" ? String(target) : `${mode === "doubles" ? "D" : "T"}${target}`;
+  }
+  if (game.out[p] || game.rounds[p]! >= BOBS27_ROUNDS) return null;
+  const { segment } = bobs27Target(game.rounds[p]!);
+  return segment === "DB" ? "Double bull" : segment;
+}
+
+/**
+ * What is shown big for a player: Around the Clock's target ("3", "D7", "Bull"), the thing to throw at,
+ * or the Bob's 27 score, the thing that changes (its target has the Aim box).
+ */
+export function practiceValue(game: PracticeState, p: number): number | string {
+  if (game.kind === "bobs27") return game.scores[p]!;
+  const aim = aimFor(game, p);
+  return aim === null ? "Done" : aim === "Double bull" ? "Bull" : aim;
+}
+
+/** Around the Clock progress: "6 of 21 hit". */
+export const clockProgress = (game: ClockState, p: number) => `${game.next[p]} of ${CLOCK_TARGETS.length} hit`;
+
+/** "Ann, aim at 7, 6 of 21 hit", "Ann, 33 points". */
+export function practiceLabel(game: PracticeState, p: number): string {
+  const name = game.log.config.players[p];
+  if (game.kind === "bobs27") return `${name}, ${game.scores[p]} points`;
+  const aim = aimFor(game, p);
+  return `${name}, ${aim ? `aim at ${aim}, ` : ""}${clockProgress(game, p)}`;
+}
+
+/** Under the big value: "6 of 21 hit" ("Double bull, 20 of 21 hit"), or "Round 5 of 21", "Out", "Done". */
+export function practiceNote(game: PracticeState, p: number): string {
+  if (game.kind === "clock")
+    return aimFor(game, p) === "Double bull" ? `Double bull, ${clockProgress(game, p)}` : clockProgress(game, p);
+  if (game.out[p]) return "Out";
+  if (game.rounds[p]! >= BOBS27_ROUNDS) return "Done";
+  return `Round ${game.rounds[p]! + 1} of ${BOBS27_ROUNDS}`;
+}
+
+/**
+ * The headline when a practice game ends: "Ann scored 497", "Ann wins with 120", "Ann and Bob tie on 85",
+ * "Ann went round in 42 darts".
+ */
+export function practiceResult(game: PracticeState): string {
+  const players = game.log.config.players;
+  const w = game.winner!;
+  const tie = gameTie(game);
+  if (tie) return `${joinNames(tie.players.map((p) => players[p]!))} tie on ${tie.score}`;
+  if (game.kind === "bobs27") {
+    return players.length === 1
+      ? `${players[w]} scored ${game.scores[w]}`
+      : `${players[w]} wins with ${game.scores[w]}`;
+  }
+  const darts = playerStats(game)[w]!.darts;
+  return players.length === 1 ? `${players[w]} went round in ${darts} darts` : `${players[w]} wins`;
+}

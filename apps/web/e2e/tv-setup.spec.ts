@@ -35,6 +35,10 @@ for (const [width, height] of [
     for (let i = 0; i < 4; i++) await tv.getByRole("button", { name: "Add player" }).click();
     await expect(tv.getByLabel("Player 6 name")).toBeVisible();
     await check("six-players");
+    await tv.getByRole("radio", { name: "Practice" }).click();
+    await check("practice");
+    await tv.getByRole("radio", { name: "Bob's 27" }).click();
+    await check("bobs27");
     await cancel.click();
     await expect(tv.getByTestId("room-code")).toHaveText(code);
     await ctx.close();

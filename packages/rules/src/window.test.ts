@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_SEGMENTS,
+  CLOCK_TARGETS,
   GameError,
   enterVisit,
   gameState,
@@ -34,6 +35,10 @@ const CRICKET_AIMS: Segment[] = ["T20", "T19", "T18", "T17", "T16", "T15", "DB",
 /** Mostly sensible darts, so legs end: the suggested checkout in X01, cricket numbers in Cricket. */
 function aim(s: GameState, r: () => number): Segment {
   if (s.kind === "x01" && s.checkout && r() < 0.5) return s.checkout[0]!;
+  if (s.kind === "clock" && r() < 0.7) {
+    const target = CLOCK_TARGETS[s.next[s.currentPlayer]!] ?? 20;
+    return target === 25 ? "SB" : (`S${target}` as Segment);
+  }
   if (s.kind === "cricket" && r() < 0.8) return CRICKET_AIMS[Math.floor(r() * CRICKET_AIMS.length)]!;
   return ALL_SEGMENTS[Math.floor(r() * ALL_SEGMENTS.length)]!;
 }
@@ -83,7 +88,11 @@ function view(s: GameState) {
   const kind =
     s.kind === "x01"
       ? { remaining: s.remaining, opened: s.opened, checkout: s.checkout }
-      : { marks: s.marks, points: s.points };
+      : s.kind === "cricket"
+        ? { marks: s.marks, points: s.points }
+        : s.kind === "clock"
+          ? { next: s.next }
+          : { scores: s.scores, rounds: s.rounds, out: s.out };
   return {
     turnIndex: s.turnIndex,
     currentPlayer: s.currentPlayer,
@@ -111,6 +120,8 @@ const configs: [string, GameConfig][] = [
   ],
   ["X01 21, 1 player, first to 4", x01(["A"], { startScore: 21, legs: 4 })],
   ["Cricket, 2 players, first to 2", { ...cricket(["A", "B"]), legs: 2 }],
+  ["Around the Clock, 2 players, first to 2", { kind: "clock", players: ["A", "B"], mode: "any", legs: 2 }],
+  ["Bob's 27, 2 players", { kind: "bobs27", players: ["A", "B"] }],
   ["Cricket cut-throat, 3 players, first to 2", { ...cricket(["A", "B", "C"], "cutthroat"), legs: 2 }],
 ];
 
@@ -133,7 +144,10 @@ describe("leg windows", () => {
       }
     }
     // The games must reach later legs, and undo back across a leg boundary, for this to mean anything.
-    expect({ legs: legs > 0, undoneLegs: undoneLegs > 0 }).toEqual({ legs: true, undoneLegs: true });
+    // Bob's 27 is a single leg: nothing to cross.
+    if (config.kind !== "bobs27") {
+      expect({ legs: legs > 0, undoneLegs: undoneLegs > 0 }).toEqual({ legs: true, undoneLegs: true });
+    }
     if (config.kind === "x01") expect(enteredVisits).toBeGreaterThan(5);
   });
 
