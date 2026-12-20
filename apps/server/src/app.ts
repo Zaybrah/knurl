@@ -262,18 +262,37 @@ export async function buildApp(o: AppOptions) {
     done();
   });
 
-  if (publicDir) {
-    await app.register(fastifyStatic, { root: publicDir, wildcard: false });
+  if (publicDir) await app.register(fastifyStatic, { root: publicDir, wildcard: false });
+  // Always our own: Fastify's default 404 handler logs "Route GET:<path> not found" with the path as typed.
+  app.setNotFoundHandler((req, reply) => {
     // Client-side routes such as /r/K7QP2M/remote get the app shell.
-    app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && !req.url.startsWith("/api/") && !req.url.startsWith("/ws")) {
-        return reply.sendFile("index.html");
-      }
-      return reply.code(404).send({ error: "Not found" });
-    });
-  }
+    if (publicDir && req.method === "GET" && !req.url.startsWith("/api/") && !req.url.startsWith("/ws")) {
+      return reply.sendFile("index.html");
+    }
+    return reply.code(404).send({ error: "Not found" });
+  });
 
   return app;
+}
+
+/** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */
+const KNOWN_PATHS = [
+  /^\/(join|privacy)?$/,
+  /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id))?$/,
+  /^\/api\/rooms(\/:code(\/(games|stats\/:id|players\/:name\/stats))?)?$/,
+  /^\/api\/games\/[\w-]+$/,
+  /^\/api\/client-errors$/,
+  /^\/(ws|healthz)$/,
+  /^\/(assets\/)?[\w.-]+\.(js|css|svg|png|webmanifest|ico|woff2?|map)$/,
+];
+
+/**
+ * A path for the log. Codes, ids and names in the paths Knurl serves are replaced; a path of any other
+ * shape was typed by hand and may hold anything, so it is not logged at all.
+ */
+function logPath(url: string): string {
+  const path = scrubPaths(url);
+  return KNOWN_PATHS.some((p) => p.test(path)) ? path : "(other path)";
 }
 
 /**
@@ -285,7 +304,7 @@ function withPrivateRequests(logger: AppOptions["logger"], addresses: LogClientA
   const base = logger === true ? {} : logger;
   const req = (r: FastifyRequest) => ({
     method: r.method,
-    url: scrubPaths(r.url),
+    url: logPath(r.url),
     ...(addresses !== "none" && { remoteAddress: addresses === "full" ? r.ip : truncateAddress(r.ip) }),
   });
   return { ...base, serializers: { ...(base as { serializers?: object }).serializers, req } };

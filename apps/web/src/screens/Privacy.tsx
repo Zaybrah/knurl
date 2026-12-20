@@ -9,7 +9,9 @@ export function Privacy() {
         <ChevronLeft aria-hidden="true" /> Knurl
       </Link>
       <h1 className="phone-title">Privacy</h1>
-      <p>Knurl keeps as little as it needs to run a game. This is what the server stores, on this site too.</p>
+      <p>
+        Knurl keeps as little as it needs to run a game. This is what Knurl itself stores and logs, wherever it runs.
+      </p>
 
       <h2>What the server stores</h2>
       <ul>
@@ -17,9 +19,9 @@ export function Privacy() {
           <b>Rooms:</b> the room code, and when the room was created and last used.
         </li>
         <li>
-          <b>Games:</b> the game settings, the player names as they were typed, and for every dart where it landed: the
-          segment and, when known, the position on the board (to 0.1 mm). Scores and stats are worked out from those
-          darts.
+          <b>Games:</b> the game settings, the player names as they were typed, when the game was played and who won,
+          and for every dart where it landed: the segment and, when known, the position on the board (to 0.1 mm). Scores
+          and stats are worked out from those darts.
         </li>
         <li>
           Player names are not accounts: there are no sign-ups, passwords or e-mail addresses. Stats are kept per room.
@@ -39,7 +41,7 @@ export function Privacy() {
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
       </ul>
 
-      <h2>What the logs keep</h2>
+      <h2>What Knurl's logs keep</h2>
       <ul>
         <li>
           <b>Requests:</b> the method, the path with room codes and player names replaced, and only the network part of
@@ -50,12 +52,23 @@ export function Privacy() {
           happened, which kind of screen it was (not the room code), the app version and the browser's user agent. No
           address is logged for these reports.
         </li>
-        <li>Logs are rotated: old lines are deleted once the log reaches its size limit.</li>
+        <li>
+          On the demo, and with the Compose files in the repository, logs are rotated: old lines are deleted once the
+          log reaches its size limit.
+        </li>
       </ul>
+
+      <h2>The server it runs on</h2>
+      <p>
+        The server that hosts Knurl can keep logs of its own, which Knurl does not control. On the public demo at
+        knurl.gerritbergsma.nl, the hosting server's reverse proxy keeps an access log with the full IP address of every
+        request.
+      </p>
 
       <h2>Running Knurl yourself</h2>
       <p>
-        If you host Knurl yourself, all of this stays on your own server, and you decide what to keep. See{" "}
+        If you host Knurl yourself, all of this stays on your own server, and you decide what to keep. Check what your
+        own reverse proxy writes to its access log too. See{" "}
         <a href="https://github.com/Zaybrah/knurl/blob/main/docs/self-hosting.md">self-hosting</a>.
       </p>
 
