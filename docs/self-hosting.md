@@ -77,3 +77,13 @@ docker compose up -d --build     # add -f docker-compose.yml -f docker-compose.h
 ```
 
 The database schema migrates automatically on start.
+
+## Errors from browsers
+
+When a screen fails in a browser, the page reports it to the server, which writes one `client error` warning to its log: the error message and stack, the route pattern (such as `/r/:code/remote`, never the room code itself), the app version and the browser's user agent. Room codes, player ids and names in paths are replaced with placeholders, no IP address is logged for these reports, and each field is capped. The server accepts at most 10 reports a minute from one address and 60 a minute in total.
+
+The app version is the `KNURL_VERSION` build argument; pass the commit you deploy so reports say which build they came from:
+
+```sh
+docker build --build-arg KNURL_VERSION=$(git rev-parse --short HEAD) -t knurl .
+```

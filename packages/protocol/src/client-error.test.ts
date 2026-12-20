@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { ClientErrorReportSchema, routePattern, scrubPaths } from "./index";
+
+describe("client error reports", () => {
+  it.each([
+    ["/", "/"],
+    ["/join", "/join"],
+    ["/r/K7QP2M", "/r/:code"],
+    ["/r/K7QP2M/scoreboard", "/r/:code/scoreboard"],
+    ["/r/k7qp2m/remote/", "/r/:code/remote"],
+    ["/r/K7QP2M/camera", "/r/:code/camera"],
+    ["/r/K7QP2M/stats/QW5u", "/r/:code/stats/:id"],
+    ["/somewhere/else", "other"],
+  ])("maps %s to the route pattern %s", (path, pattern) => {
+    expect(routePattern(path)).toBe(pattern);
+  });
+
+  it("scrubs room codes, player ids and names out of paths in messages and stacks", () => {
+    const text =
+      "Failed to fetch https://knurl.example.com/api/rooms/K7QP2M/players/Ann%20B/stats?x=1 at /r/K7QP2M/stats/QW5u (index.js:1:2)\n" +
+      "    at https://knurl.example.com/assets/index-abc123.js:12:345";
+    const out = scrubPaths(text);
+    expect(out).toBe(
+      "Failed to fetch https://knurl.example.com/api/rooms/:code/players/:name/stats at /r/:code/stats/:id (index.js:1:2)\n" +
+        "    at https://knurl.example.com/assets/index-abc123.js:12:345",
+    );
+    expect(out).not.toMatch(/K7QP2M|QW5u|Ann/);
+  });
+
+  it("caps every field and maps an unknown route to other", () => {
+    const r = ClientErrorReportSchema.parse({
+      message: "m".repeat(5000),
+      stack: "s".repeat(50000),
+      route: "/r/K7QP2M/remote",
+      version: "v".repeat(500),
+    });
+    expect(r.message).toHaveLength(500);
+    expect(r.stack).toHaveLength(4000);
+    expect(r.version).toHaveLength(64);
+    expect(r.route).toBe("other");
+  });
+});

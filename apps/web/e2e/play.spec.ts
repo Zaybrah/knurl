@@ -452,6 +452,38 @@ test("when the server refuses Next player, the board closes again and the error 
   await expect(remote.getByTestId("remote-hint")).toHaveText("Visit done. Darts out, then Next player");
   await ctx.close();
 });
+test("a screen that throws shows Something went wrong with Reload, and reports the error without personal data", async ({
+  browser,
+}) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const code = await apiRoom(page);
+  const id = playerId("Ann");
+  // Stats the page cannot render: x01 is missing, so the stats screen throws while rendering.
+  await page.route(`**/api/rooms/${code}/stats/${id}`, (route) =>
+    route.fulfill({ json: { name: "Ann", games: 1, wins: 0, x01: null, cricket: null, heat: [] } }),
+  );
+  const report = page.waitForRequest((r) => r.url().endsWith("/api/client-errors") && r.method() === "POST");
+  const response = page.waitForResponse((r) => r.url().endsWith("/api/client-errors"));
+  await page.goto(`/r/${code}/stats/${id}`);
+  await expect(page.getByTestId("crashed")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Something went wrong");
+  await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
+  const body = (await report).postDataJSON() as Record<string, string>;
+  expect(Object.keys(body).sort()).toEqual(["message", "route", "stack", "version"]);
+  expect(body.route).toBe("/r/:code/stats/:id");
+  expect(body.message).toMatch(/null/);
+  expect(body.version).toMatch(/\S/);
+  // Nothing from the address bar: no room code, no player id.
+  expect(JSON.stringify(body)).not.toContain(code);
+  expect(JSON.stringify(body)).not.toContain(`/stats/${id}`);
+  expect((await response).status()).toBe(204);
+  // Reload carries on: the real stats load once the bad response is gone.
+  await page.unroute(`**/api/rooms/${code}/stats/${id}`);
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByTestId("stats-empty")).toBeVisible();
+  await ctx.close();
+});
 test("a tap right after Next player counts on a slow network", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
   const remote = await ctx.newPage();

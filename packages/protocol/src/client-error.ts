@@ -1,0 +1,50 @@
+import { z } from "zod";
+
+/** The pages a client error can come from, as route patterns: never the actual path with its room code. */
+export const ROUTE_PATTERNS = [
+  "/",
+  "/join",
+  "/r/:code",
+  "/r/:code/scoreboard",
+  "/r/:code/remote",
+  "/r/:code/camera",
+  "/r/:code/stats/:id",
+  "other",
+] as const;
+export type RoutePattern = (typeof ROUTE_PATTERNS)[number];
+
+/** The route pattern of a path in the web app. */
+export function routePattern(pathname: string): RoutePattern {
+  if (pathname === "/" || pathname === "") return "/";
+  if (/^\/join\/?$/.test(pathname)) return "/join";
+  if (/^\/r\/[^/]+\/?$/.test(pathname)) return "/r/:code";
+  const screen = /^\/r\/[^/]+\/(scoreboard|remote|camera)\/?$/.exec(pathname);
+  if (screen) return `/r/:code/${screen[1] as "scoreboard" | "remote" | "camera"}`;
+  if (/^\/r\/[^/]+\/stats\/[^/]+\/?$/.test(pathname)) return "/r/:code/stats/:id";
+  return "other";
+}
+
+/**
+ * Replaces room codes, player ids and player names in paths inside free text (an error message or
+ * stack) with placeholders, so a report carries no personal data from the URL.
+ */
+export function scrubPaths(text: string): string {
+  return text
+    .replace(/\/players\/[^/\s"'?#]+/g, "/players/:name")
+    .replace(/\/stats\/[^/\s"'?#)]+/g, "/stats/:id")
+    .replace(/\/(r|rooms)\/[A-Za-z0-9]{4,12}(?=[/\s"'?#)]|$)/g, "/$1/:code")
+    .replace(/\?[^\s"')]*/g, "");
+}
+
+export const CLIENT_ERROR_LIMITS = { message: 500, stack: 4000, version: 64, userAgent: 300 } as const;
+
+const capped = (max: number) => z.string().transform((s) => s.slice(0, max));
+
+/** A client error report: what the web app sends to POST /api/client-errors. */
+export const ClientErrorReportSchema = z.object({
+  message: capped(CLIENT_ERROR_LIMITS.message),
+  stack: capped(CLIENT_ERROR_LIMITS.stack).optional(),
+  route: z.enum(ROUTE_PATTERNS).catch("other"),
+  version: capped(CLIENT_ERROR_LIMITS.version),
+});
+export type ClientErrorReport = z.output<typeof ClientErrorReportSchema>;

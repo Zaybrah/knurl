@@ -359,3 +359,84 @@ describe("server", () => {
     healthy.close();
   });
 });
+
+describe("client error reports", () => {
+  async function withLog(opts: Partial<Parameters<typeof buildApp>[0]> = {}) {
+    const lines: string[] = [];
+    const app = await start(undefined, {
+      logger: { level: "info", stream: { write: (l: string) => void lines.push(l) } },
+      ...opts,
+    });
+    return { app, lines };
+  }
+  const report = {
+    message: "Cannot read properties of null (reading 'games') at /r/K7QP2M/stats/QW5u",
+    stack:
+      "TypeError: Cannot read properties of null\n    at Filled (https://knurl.example.com/assets/index-abc.js:1:2)",
+    route: "/r/:code/stats/:id",
+    version: "1a2b3c4",
+  };
+
+  it("logs the message, stack, route pattern, version and user agent, and nothing else", async () => {
+    const { app, lines } = await withLog();
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/client-errors",
+      headers: { "user-agent": "Mozilla/5.0 (TV)", "x-forwarded-for": "203.0.113.9" },
+      payload: { ...report, playerName: "Ann", extra: "x" },
+    });
+    expect(res.statusCode).toBe(204);
+    const logged = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.msg === "client error");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]!.clientError).toEqual({
+      message: "Cannot read properties of null (reading 'games') at /r/:code/stats/:id",
+      stack: report.stack,
+      route: "/r/:code/stats/:id",
+      version: "1a2b3c4",
+      userAgent: "Mozilla/5.0 (TV)",
+    });
+    // Nothing about the request itself: no addresses, no URL, no unknown fields.
+    const all = lines.join("\n");
+    expect(all).not.toMatch(/203\.0\.113\.9|127\.0\.0\.1|remoteAddress|K7QP2M|QW5u|Ann/);
+  });
+
+  it("caps the size: long fields are cut, and a body over 16 KB is refused", async () => {
+    const { app, lines } = await withLog();
+    const long = await app.inject({
+      method: "POST",
+      url: "/api/client-errors",
+      headers: { "user-agent": "u".repeat(1000) },
+      payload: { ...report, message: "m".repeat(3000), stack: "s".repeat(9000) },
+    });
+    expect(long.statusCode).toBe(204);
+    const e = (JSON.parse(lines.find((l) => l.includes('"client error"'))!) as { clientError: Record<string, string> })
+      .clientError;
+    expect(e.message).toHaveLength(500);
+    expect(e.stack).toHaveLength(4000);
+    expect(e.userAgent).toHaveLength(300);
+    const huge = await app.inject({
+      method: "POST",
+      url: "/api/client-errors",
+      payload: { ...report, stack: "s".repeat(20 * 1024) },
+    });
+    expect(huge.statusCode).toBe(413);
+    expect((await app.inject({ method: "POST", url: "/api/client-errors", payload: { nope: 1 } })).statusCode).toBe(
+      400,
+    );
+  });
+
+  it("limits reports per address and overall", async () => {
+    const { app, lines } = await withLog({ clientErrorsPerMinute: 3 });
+    const post = (ip: string) =>
+      app.inject({ method: "POST", url: "/api/client-errors", headers: { "x-forwarded-for": ip }, payload: report });
+    const codes = [];
+    for (let i = 0; i < 5; i++) codes.push((await post("198.51.100.1")).statusCode);
+    expect(codes).toEqual([204, 204, 204, 429, 429]);
+    expect((await post("198.51.100.2")).statusCode).toBe(204);
+    // 60 a minute from everyone together.
+    let accepted = 4;
+    for (let i = 3; i < 100 && accepted < 60; i++) if ((await post(`198.51.100.${i}`)).statusCode === 204) accepted++;
+    expect((await post("198.51.100.200")).statusCode).toBe(429);
+    expect(lines.filter((l) => l.includes('"client error"'))).toHaveLength(60);
+  });
+});

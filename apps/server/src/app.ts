@@ -1,6 +1,13 @@
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
-import { playerName, toSnapshot, RoomCodeSchema } from "@knurl/protocol";
+import {
+  CLIENT_ERROR_LIMITS,
+  ClientErrorReportSchema,
+  playerName,
+  RoomCodeSchema,
+  scrubPaths,
+  toSnapshot,
+} from "@knurl/protocol";
 import { gameState, playerStats } from "@knurl/rules";
 import Fastify, { type FastifyReply, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
@@ -20,17 +27,22 @@ export interface AppOptions {
   heartbeatMs?: number;
   /** Rooms a single IP address may create per minute. */
   roomsPerMinute?: number;
+  /** Client error reports a single IP address may send per minute. */
+  clientErrorsPerMinute?: number;
   /** Rooms unused for this long are deleted with their games; 0 keeps them forever. */
   roomTtlMs?: number;
   hub?: HubOptions;
 }
 
 const MINUTE = 60_000;
+/** Client error reports logged per minute from everyone together, so a broken release cannot flood the log. */
+const CLIENT_ERRORS_PER_MINUTE_TOTAL = 60;
 const HOUR = 60 * MINUTE;
 
 export async function buildApp(o: AppOptions) {
   const { store, publicDir, logger = false, helloTimeoutMs = 10_000, heartbeatMs = 30_000 } = o;
   const roomsPerMinute = o.roomsPerMinute ?? 10;
+  const clientErrorsPerMinute = o.clientErrorsPerMinute ?? 10;
   const roomTtlMs = o.roomTtlMs ?? 30 * 24 * HOUR;
   const trust = o.trustProxy ?? 1;
   // A hop count trusts only the nearest proxies, so the client's own address is the one the last
@@ -59,6 +71,7 @@ export async function buildApp(o: AppOptions) {
   const cleanup = () => {
     const t = Date.now();
     for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
+    for (const [ip, w] of reported) if (t - w.since >= MINUTE) reported.delete(ip);
     if (roomTtlMs > 0) {
       const removed = store.deleteIdleRooms(t - roomTtlMs, hub.liveRooms());
       if (removed > 0) app.log.info(`deleted ${removed} idle rooms`);
@@ -103,6 +116,42 @@ export async function buildApp(o: AppOptions) {
     return reply.code(201).send({ code: hub.createRoom() });
   });
 
+  // Errors from browsers, so problems on a deployment show up in its log. Only what the schema allows is
+  // logged: message, stack, route pattern, app version and user agent, capped, with paths scrubbed. The
+  // route's own request log is off (logLevel), so no IP address or URL is written for it.
+  const reported = new Map<string, { count: number; since: number }>();
+  let reportsWindow = { count: 0, since: 0 };
+  app.post("/api/client-errors", { logLevel: "warn", bodyLimit: 16 * 1024 }, (req, reply) => {
+    const t = Date.now();
+    if (t - reportsWindow.since >= MINUTE) reportsWindow = { count: 0, since: t };
+    let w = reported.get(req.ip);
+    if (!w || t - w.since >= MINUTE) {
+      w = { count: 0, since: t };
+      reported.set(req.ip, w);
+    }
+    w.count++;
+    if (w.count > clientErrorsPerMinute || reportsWindow.count >= CLIENT_ERRORS_PER_MINUTE_TOTAL) {
+      return reply.code(429).send({ error: "Too many error reports" });
+    }
+    const parsed = ClientErrorReportSchema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Not a client error report" });
+    reportsWindow.count++;
+    const r = parsed.data;
+    const userAgent = (req.headers["user-agent"] ?? "").slice(0, CLIENT_ERROR_LIMITS.userAgent);
+    app.log.warn(
+      {
+        clientError: {
+          message: scrubPaths(r.message),
+          ...(r.stack !== undefined && { stack: scrubPaths(r.stack) }),
+          route: r.route,
+          version: r.version,
+          userAgent,
+        },
+      },
+      "client error",
+    );
+    return reply.code(204).send();
+  });
   app.get<{ Params: { code: string } }>("/api/rooms/:code", (req, reply) => {
     const code = RoomCodeSchema.safeParse(req.params.code);
     const info = code.success ? hub.roomInfo(code.data) : undefined;

@@ -19,6 +19,8 @@ WORKDIR /src
 COPY --from=manifests /src ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
 COPY . .
+# Shown in client error reports in the server log, e.g. --build-arg KNURL_VERSION=$(git rev-parse --short HEAD).
+ARG KNURL_VERSION=dev
 RUN pnpm --filter @knurl/server --filter @knurl/web build
 # The server bundle includes the workspace packages; only its own third-party dependencies are needed at runtime.
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm --filter @knurl/server deploy --prod --legacy /out
