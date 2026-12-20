@@ -1,4 +1,12 @@
-import { gameState, gameTie, playerStats, turnDarts, type PlayerStats } from "@knurl/rules";
+import {
+  doubleAttempts,
+  gameState,
+  gameTie,
+  playerStats,
+  turnDarts,
+  type DoubleRecords,
+  type PlayerStats,
+} from "@knurl/rules";
 import type { GameRecord } from "./store";
 
 /** What the history and stats endpoints need from a game: worked out by replaying its whole log. */
@@ -11,6 +19,8 @@ export interface GameFacts {
   /** Darts thrown in the game, all players. */
   darts: number;
   stats: PlayerStats[];
+  /** Per seat, darts aimed at each double where the target is known (see doubleAttempts). */
+  doubles: DoubleRecords[];
 }
 
 export function gameFacts(g: GameRecord): GameFacts {
@@ -22,6 +32,7 @@ export function gameFacts(g: GameRecord): GameFacts {
     tie: gameTie(s),
     darts: s.turns.reduce((n, t) => n + turnDarts(t), 0),
     stats: playerStats(s),
+    doubles: doubleAttempts(s),
   };
 }
 

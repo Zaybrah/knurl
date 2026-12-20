@@ -1,9 +1,18 @@
 import { playerId } from "@knurl/protocol";
+import type { DoubleRecord, Segment } from "@knurl/rules";
 import { Banner, Board, Button } from "@knurl/ui";
 import { ChevronLeft } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { oneDecimal } from "../format";
+import {
+  DOUBLES,
+  doubleName,
+  doublesExtremes,
+  progressSeries,
+  type HistoryEntry,
+  type ProgressSeries,
+} from "../progress";
 
 interface Summary {
   name: string;
@@ -21,6 +30,8 @@ interface Summary {
   };
   cricket: { games: number; darts: number; marksPerRound: number };
   heat: { x: number; y: number }[];
+  doubles: Partial<Record<Segment, DoubleRecord>>;
+  history: HistoryEntry[];
 }
 
 type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "done"; data: Summary };
@@ -122,6 +133,8 @@ function Filled({ data }: { data: Summary }) {
           />
         )}
       </div>
+      <Progress history={data.history} />
+      <Doubles doubles={data.doubles} />
       <figure className="stats-board" style={{ margin: 0 }}>
         <Board quiet heat={data.heat} label={`Heatmap of ${data.heat.length} darts`} />
         <figcaption className="label">
@@ -139,5 +152,107 @@ export function Stat({ label, value, note }: { label: string; value: string; not
       <span className="k-stat__value">{value}</span>
       <span className="k-stat__note">{note}</span>
     </div>
+  );
+}
+
+/** One small bar chart per kind of game, oldest on the left. */
+function Progress({ history }: { history: HistoryEntry[] }) {
+  const series = progressSeries(history);
+  if (series.length === 0) return null;
+  return (
+    <section className="stack" aria-labelledby="progress-title">
+      <h2 id="progress-title" className="remote-name">
+        Progress
+      </h2>
+      {series.map((s) => (
+        <ProgressChart key={s.kind} series={s} />
+      ))}
+    </section>
+  );
+}
+
+function ProgressChart({ series }: { series: ProgressSeries }) {
+  const { points, format } = series;
+  const floor = Math.min(0, ...points.map((p) => p.value));
+  const span = Math.max(...points.map((p) => p.value)) - floor || 1;
+  const first = points[0]!;
+  const last = points.at(-1)!;
+  return (
+    <figure className="progress" data-testid={`progress-${series.kind}`}>
+      <figcaption className="spread">
+        <span>
+          <span className="k-stat__label">{series.title}</span>{" "}
+          <span className="muted">{series.by === "day" ? "by day" : "per game"}</span>
+        </span>
+        <span>
+          Latest <b data-testid={`progress-${series.kind}-latest`}>{format(last.value)}</b>, from {format(first.value)}
+        </span>
+      </figcaption>
+      <ol className="progress__bars">
+        {points.map((p, i) => (
+          <li key={i} className={i === points.length - 1 ? "is-latest" : undefined}>
+            <span className="progress__bar" style={{ height: `${Math.max(4, ((p.value - floor) / span) * 100)}%` }} />
+            <span className="k-sr">
+              {series.by === "day" ? p.label : `Game ${p.label}`}: {format(p.value)}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <div className="progress__axis spread" aria-hidden="true">
+        <span>{series.by === "day" ? first.label : "Game 1"}</span>
+        <span>{series.by === "day" ? last.label : `Game ${last.label}`}</span>
+      </div>
+    </figure>
+  );
+}
+
+/** Hit rate at each double, where the target was known. */
+function Doubles({ doubles }: { doubles: Partial<Record<Segment, DoubleRecord>> }) {
+  const darts = DOUBLES.reduce((n, d) => n + (doubles[d]?.attempts ?? 0), 0);
+  if (darts === 0) return null;
+  const extremes = doublesExtremes(doubles);
+  const rate = (d: Segment) => `${Math.round((doubles[d]!.hits / doubles[d]!.attempts) * 100)}%`;
+  const said = (d: Segment) => `${doubleName(d)}, ${rate(d)} (${doubles[d]!.hits} of ${doubles[d]!.attempts})`;
+  return (
+    <section className="stack" aria-labelledby="doubles-title" data-testid="doubles">
+      <h2 id="doubles-title" className="remote-name">
+        Doubles
+      </h2>
+      <p className="muted">
+        {darts} {darts === 1 ? "dart" : "darts"} at a double: on X01 finishes, in Bob's 27, and in Around the Clock on
+        Doubles.
+      </p>
+      {extremes && (
+        <p data-testid="doubles-extremes">
+          Best: {said(extremes.best)}. Needs work: {said(extremes.weakest)}.
+        </p>
+      )}
+      <ul className="doubles-grid">
+        {DOUBLES.map((d) => {
+          const r = doubles[d];
+          const cls = r
+            ? d === extremes?.best
+              ? "is-best"
+              : d === extremes?.weakest
+                ? "is-weak"
+                : undefined
+            : "is-empty";
+          return (
+            <li
+              key={d}
+              className={cls}
+              data-testid={`double-${d}`}
+              style={r ? ({ "--rate": r.hits / r.attempts } as CSSProperties) : undefined}
+            >
+              <span className="doubles-grid__name">{doubleName(d)}</span>
+              <b>{r ? rate(d) : "–"}</b>
+              <span className="doubles-grid__count">
+                {r ? `${r.hits}/${r.attempts}` : <span className="k-sr">no darts</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

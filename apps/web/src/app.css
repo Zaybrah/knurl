@@ -1053,6 +1053,81 @@ a {
   width: 100%;
   height: auto;
 }
+/* Progress: one bar per day or game, the latest in brass; exact values are in the text for screen readers. */
+.progress {
+  margin: 0;
+  display: grid;
+  gap: var(--k-space-2);
+}
+.progress figcaption {
+  font-size: var(--k-text-sm);
+  flex-wrap: wrap;
+}
+.progress__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 96px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.progress__bars li {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.progress__bar {
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--k-ink-dim);
+}
+.progress__bars .is-latest .progress__bar {
+  background: var(--k-brass);
+}
+.progress__axis {
+  font-size: var(--k-text-xs);
+  color: var(--k-ink-muted);
+}
+/* Doubles: D1 to D20 and the bull, 7 to a row; the fill deepens with the hit rate, which is also written. */
+.doubles-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.doubles-grid li {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 6px 0;
+  border-radius: var(--k-radius-sm);
+  background: color-mix(in srgb, var(--k-brass) calc(var(--rate, 0) * 45%), var(--k-raise));
+  font-variant-numeric: tabular-nums;
+}
+.doubles-grid b {
+  font-size: var(--k-text-sm);
+}
+.doubles-grid__name,
+.doubles-grid__count {
+  font-size: var(--k-text-xs);
+  color: var(--k-ink-muted);
+}
+.doubles-grid .is-empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--k-line);
+  color: var(--k-ink-dim);
+}
+.doubles-grid .is-best {
+  box-shadow: inset 0 0 0 2px var(--k-brass);
+}
+.doubles-grid .is-weak {
+  box-shadow: inset 0 0 0 2px var(--k-bad-line);
+}
 
 /* Landing page */
 .landing {
