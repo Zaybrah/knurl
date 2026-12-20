@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
 import {
@@ -52,6 +54,11 @@ const CLIENT_ERROR_BYTES_PER_MINUTE = 48 * 1024;
 const CLIENT_ERROR_REPEAT_MS = 10 * MINUTE;
 const CLIENT_ERROR_KINDS_REMEMBERED = 500;
 const HOUR = 60 * MINUTE;
+/** ONNX Runtime's files for the camera model live under /ort/<its version>/, so they never change. */
+const ORT_FILE = /[\\/]ort[\\/]\d[^\\/]*[\\/][^\\/]+$/;
+const IMMUTABLE = "public, max-age=31536000, immutable";
+/** A camera model file name, as model.json names it: no paths. */
+const MODEL_FILE = /^\w[\w.-]*\.onnx$/;
 
 export async function buildApp(o: AppOptions) {
   const { store, publicDir, logger = false, helloTimeoutMs = 10_000, heartbeatMs = 30_000 } = o;
@@ -263,11 +270,29 @@ export async function buildApp(o: AppOptions) {
     done();
   });
 
-  if (publicDir) await app.register(fastifyStatic, { root: publicDir, wildcard: false });
+  if (publicDir) {
+    await app.register(fastifyStatic, {
+      root: publicDir,
+      wildcard: false,
+      // Brotli copies made at build time (the ONNX Runtime files), for browsers that accept them.
+      preCompressed: true,
+      setHeaders: (reply, path) => {
+        if (ORT_FILE.test(path)) void reply.header("Cache-Control", IMMUTABLE);
+      },
+    });
+    // The files above are found when the server starts. The camera model can be added later (copied into
+    // a running container), so it is looked up on each request; one present at start is served above.
+    const models = join(publicDir, "models");
+    app.get<{ Params: { file: string } }>("/models/:file", (req, reply) => {
+      const { file } = req.params;
+      if (!MODEL_FILE.test(file) || !existsSync(join(models, file))) return reply.callNotFound();
+      return reply.sendFile(file, models);
+    });
+  }
   // Always our own: Fastify's default 404 handler logs "Route GET:<path> not found" with the path as typed.
   app.setNotFoundHandler((req, reply) => {
     const path = req.url.split("?")[0]!;
-    const page = !/^\/(api|ws|assets)(\/|$)/.test(path);
+    const page = !/^\/(api|ws|assets|ort|models)(\/|$)/.test(path);
     // Pages get the app shell: client-side routes such as /r/K7QP2M/remote with 200, anything else with
     // 404 (the app then shows "Page not found"). A missing file, such as a removed /assets chunk an old
     // page asks for, is a plain 404, so it fails instead of loading HTML as a script.
@@ -289,6 +314,8 @@ const KNOWN_PATHS = [
   /^\/api\/client-errors$/,
   /^\/(ws|healthz)$/,
   /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,
+  /^\/ort\/[\d.]+\/[\w.-]+\.(mjs|wasm)$/,
+  /^\/models\/[\w.-]+\.onnx$/,
 ];
 
 /**

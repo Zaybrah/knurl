@@ -389,7 +389,12 @@ describe("Hub board positions", () => {
 });
 
 describe("Hub queued commands", () => {
-  const expectAt = (game: string, turn: number, darts: number) => ({ game, turn, darts });
+  const expectAt = (game: string, turn: number, darts: number, after?: string) => ({
+    game,
+    turn,
+    darts,
+    ...(after && { after }),
+  });
 
   it("applies an op once; sent again it is confirmed with ack and changes nothing", () => {
     const { join } = setup();
@@ -406,6 +411,22 @@ describe("Hub queued commands", () => {
     expect(b.lastState().game?.turns[0]).toEqual([{ segment: "T20" }]);
   });
 
+  it("refuses a camera's dart or takeout that crossed another device's Next", () => {
+    const { join } = setup();
+    const phone = join();
+    const camera = join("camera");
+    phone.send(cricket);
+    const game = phone.lastState().game!.id;
+    camera.send({ type: "throw", id: "c1", op: "c1", dart: { segment: "T20" }, expect: expectAt(game, 0, 0) });
+    // The remote's Next lands first; the camera's takeout and a late dart were made for turn 0.
+    phone.send({ type: "takeout" });
+    camera.send({ type: "takeout", id: "c2", op: "c2", expect: expectAt(game, 0, 1, "c1") });
+    expect(camera.errors().at(-1)).toMatchObject({ code: "game-moved", id: "c2" });
+    camera.send({ type: "throw", id: "c3", op: "c3", dart: { segment: "S5" }, expect: expectAt(game, 0, 1, "c1") });
+    expect(camera.errors().at(-1)).toMatchObject({ code: "game-moved", id: "c3" });
+    expect(camera.lastState().game?.summary).toMatchObject({ turnIndex: 1, currentPlayer: 1 });
+    expect(camera.lastState().game?.turns.at(-1)).toEqual([]);
+  });
   it("refuses a command whose position moved on, with its id, and applies one that still fits", () => {
     const { join } = setup();
     const phone = join();

@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -298,6 +299,59 @@ describe("server", () => {
     expect(await get("/api/nothing")).toEqual([404, "application/json", false]);
   });
 
+  it("serves ONNX Runtime's files as immutable, compressed for browsers that accept Brotli", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "knurl-web-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Knurl</title>");
+    mkdirSync(join(dir, "ort", "1.31.1"), { recursive: true });
+    const wasm = Buffer.from("\0asm".repeat(1000));
+    writeFileSync(join(dir, "ort", "1.31.1", "ort.wasm"), wasm);
+    writeFileSync(join(dir, "ort", "1.31.1", "ort.wasm.br"), brotliCompressSync(wasm));
+    const app = await start(undefined, { publicDir: dir });
+    const br = await app.inject({ url: "/ort/1.31.1/ort.wasm", headers: { "accept-encoding": "gzip, br" } });
+    expect(br.statusCode).toBe(200);
+    expect(br.headers["content-encoding"]).toBe("br");
+    expect(br.headers["content-type"]).toBe("application/wasm");
+    expect(br.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(brotliDecompressSync(br.rawPayload)).toEqual(wasm);
+    const plain = await app.inject({ url: "/ort/1.31.1/ort.wasm" });
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(plain.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(plain.rawPayload).toEqual(wasm);
+    // Only the versioned runtime is cached for good; a missing file is a plain 404, never the app shell.
+    expect((await app.inject({ url: "/" })).headers["cache-control"]).not.toContain("immutable");
+    const missing = await app.inject({ url: "/ort/1.31.1/nope.wasm" });
+    expect([missing.statusCode, String(missing.headers["content-type"]).split(";")[0]]).toEqual([
+      404,
+      "application/json",
+    ]);
+  });
+
+  it("serves a camera model file added after the server started, and only model files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "knurl-web-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Knurl</title>");
+    writeFileSync(join(dir, "secret.onnx"), "not in models/");
+    mkdirSync(join(dir, "models"));
+    writeFileSync(join(dir, "models", "at-start-0.1.0.onnx"), "present at start");
+    const app = await start(undefined, { publicDir: dir });
+    const head = async (url: string) => {
+      const res = await app.inject({ method: "HEAD", url });
+      return [res.statusCode, String(res.headers["content-type"]).split(";")[0]];
+    };
+    expect(await head("/models/at-start-0.1.0.onnx")).toEqual([200, "application/octet-stream"]);
+    expect(await head("/models/knurl-darts-0.1.0.onnx")).toEqual([404, "application/json"]);
+    writeFileSync(join(dir, "models", "knurl-darts-0.1.0.onnx"), "model bytes");
+    expect(await head("/models/knurl-darts-0.1.0.onnx")).toEqual([200, "application/octet-stream"]);
+    expect((await app.inject({ url: "/models/knurl-darts-0.1.0.onnx" })).body).toBe("model bytes");
+    // A GET for a missing model is a plain 404 too, not the app shell.
+    expect((await app.inject({ url: "/models/other-1.0.0.onnx" })).headers["content-type"]).toContain(
+      "application/json",
+    );
+    for (const bad of ["/models/..%2Fsecret.onnx", "/models/%2e%2e%2fsecret.onnx", "/models/index.html"]) {
+      expect((await app.inject({ url: bad })).statusCode).toBe(404);
+    }
+  });
   it("serves the web app with a fallback for client-side routes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "knurl-web-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));

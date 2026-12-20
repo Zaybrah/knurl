@@ -283,7 +283,7 @@ Player names are not accounts, so stats are scoped to a room. Rooms unused for 3
 
 ## Detectors
 
-A detector is anything that scores darts: manual taps, the phone camera model, a DIY camera rig. In the web app, detectors implement the `Detector` interface from `@knurl/protocol/detector` and the camera role turns their events into `throw` and `takeout` messages. Outside the web app, a detector can speak the WebSocket protocol directly with role `camera`.
+A detector is anything that scores darts: manual taps, the phone camera model, a DIY camera rig. In the web app, detectors implement the `Detector` interface from `@knurl/protocol/detector` and the camera role turns their events into `throw` and `takeout` messages. It sends them with an `op` and `expect`, like a remote's queue, so a dart or takeout that crosses another device's Next is refused with `game-moved` instead of landing on the next visit or skipping a player. Other detectors should do the same. Outside the web app, a detector can speak the WebSocket protocol directly with role `camera`.
 
 ```ts
 type DetectorEvent =

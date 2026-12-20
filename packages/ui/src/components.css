@@ -141,13 +141,15 @@
 /* The three darts of a visit */
 .k-slots {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* minmax(0, …) and min-width: 0, so three slots never widen past a 320 px screen. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--k-space-2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .k-slot {
+  min-width: 0;
   min-height: var(--k-tap-lg);
   border: 0;
   border-radius: var(--k-radius-md);
