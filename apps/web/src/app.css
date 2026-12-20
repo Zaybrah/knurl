@@ -227,7 +227,8 @@ a {
 }
 .remote-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.6fr;
+  /* minmax(0, …): a label wraps rather than widening the row past a narrow screen. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr);
   gap: var(--k-space-2);
 }
 .remote-actions .k-btn {
@@ -247,12 +248,32 @@ a {
   color: var(--k-bad);
 }
 .remote-actions--total {
-  grid-template-columns: 1fr 1.6fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
 }
 .total-pad {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--k-space-2);
   width: 100%;
+}
+/* The pad's columns share the width; a button's own padding never widens them past a 320 px screen. */
+.total-pad .k-btn {
+  min-width: 0;
+  gap: var(--k-space-1);
+  padding-inline: var(--k-space-1);
+}
+.total-entry > * {
+  min-width: 0;
+}
+/* Narrow phones: a key is 66 to 76 px wide, room for "Undo" but not comfortably for its icon too. */
+@media (max-width: 379px) {
+  .total-keys .total-undo svg {
+    display: none;
+  }
+}
+.total-entry .total-checkout {
+  flex: none;
+  padding-inline: var(--k-space-3);
 }
 .total-entry {
   display: flex;
@@ -280,7 +301,7 @@ a {
 }
 .total-quick {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--k-space-2);
 }
 .total-quick .k-btn {
@@ -289,7 +310,7 @@ a {
 }
 .total-keys {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--k-space-2);
 }
 .total-keys .total-wide {
@@ -298,9 +319,6 @@ a {
 .total-checkout {
   box-shadow: inset 0 0 0 2px var(--k-brass);
   color: var(--k-brass);
-}
-.remote-actions[hidden] {
-  display: none;
 }
 /* Short phones: the pad, Bust, Undo and Enter fit one screen without scrolling. */
 @media (max-height: 740px) {
@@ -356,7 +374,7 @@ a {
 }
 .total-darts {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--k-space-2);
 }
 .total-darts .k-btn {

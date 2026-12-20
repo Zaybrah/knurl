@@ -189,10 +189,31 @@ for (const [width, height, needed] of [
     await start301(remote);
     await remote.getByRole("radio", { name: "Total" }).click();
     const onScreen = async (state: string) => {
+      // Nothing wider than the screen, and the buttons that matter fully on it, both ways.
+      expect(
+        await remote.evaluate(() => document.documentElement.scrollWidth),
+        `${state}: page width`,
+      ).toBeLessThanOrEqual(width);
       for (const name of needed) {
         const box = (await remote.getByRole("button", { name, exact: true }).boundingBox())!;
-        expect(box.y + box.height, `${state}: ${name}`).toBeLessThanOrEqual(height);
+        expect(box.y + box.height, `${state}: ${name} bottom`).toBeLessThanOrEqual(height);
+        expect(box.x, `${state}: ${name} left`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `${state}: ${name} right`).toBeLessThanOrEqual(width);
       }
+      expect(await remote.locator("#remote-undo").count(), `${state}: one Undo id`).toBe(1);
+      // No button's label or icon spills out of it.
+      const spilling = await remote.locator(".total-pad .k-btn").evaluateAll((els) =>
+        els
+          .filter((e) => {
+            const box = e.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(e);
+            const inner = range.getBoundingClientRect();
+            return inner.left < box.left - 0.5 || inner.right > box.right + 0.5;
+          })
+          .map((e) => e.textContent),
+      );
+      expect(spilling, `${state}: buttons whose content is wider than they are`).toEqual([]);
       // No control of the pad overlaps another.
       const boxes = await remote
         .locator(".total-pad .k-btn")
@@ -213,6 +234,13 @@ for (const [width, height, needed] of [
     await quick(remote, 26);
     await expect(remote.getByRole("button", { name: "Checkout 101" })).toBeVisible();
     await onScreen("checkout");
+    // Darts mode on the same screen is no wider than it either.
+    await remote.getByRole("radio", { name: "Darts" }).click();
+    await expect(remote.locator("svg.k-board")).toBeVisible();
+    expect(
+      await remote.evaluate(() => document.documentElement.scrollWidth),
+      "darts mode: page width",
+    ).toBeLessThanOrEqual(width);
     await ctx.close();
   });
 }

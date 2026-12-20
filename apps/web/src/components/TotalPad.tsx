@@ -138,7 +138,7 @@ export function TotalPad({
           Bust
         </Button>
         {["7", "8", "9"].map(digit)}
-        <Button id="remote-undo" onClick={onUndo} disabled={!canUndo}>
+        <Button id="remote-undo" className="total-undo" onClick={onUndo} disabled={!canUndo}>
           <Undo2 aria-hidden="true" /> Undo
         </Button>
         <Button className="total-wide" disabled={disabled} onClick={() => press("0")}>

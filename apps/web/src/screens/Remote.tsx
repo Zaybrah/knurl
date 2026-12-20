@@ -458,19 +458,22 @@ export function Remote({ code }: { code: string }) {
             />
           </div>
         )}
-        <div className={`remote-actions${totalMode ? " remote-actions--total" : ""}`} hidden={padShown}>
-          <Button id="remote-undo" onClick={undo} disabled={!canUndo}>
-            <Undo2 aria-hidden="true" /> Undo
-          </Button>
-          {!totalMode && (
-            <Button onClick={() => enter({ segment: "MISS" })} disabled={!canScore}>
-              Miss
+        {/* While the pad shows, its own Undo replaces this row (and there is no Next: see padShown). */}
+        {!padShown && (
+          <div className={`remote-actions${totalMode ? " remote-actions--total" : ""}`}>
+            <Button id="remote-undo" onClick={undo} disabled={!canUndo}>
+              <Undo2 aria-hidden="true" /> Undo
             </Button>
-          )}
-          <Button variant="primary" onClick={next} disabled={!canScore}>
-            {game.legWinner !== null ? "Next leg" : "Next player"}
-          </Button>
-        </div>
+            {!totalMode && (
+              <Button onClick={() => enter({ segment: "MISS" })} disabled={!canScore}>
+                Miss
+              </Button>
+            )}
+            <Button variant="primary" onClick={next} disabled={!canScore}>
+              {game.legWinner !== null ? "Next leg" : "Next player"}
+            </Button>
+          </div>
+        )}
         <div className="remote-more">
           <details hidden={totalMode} open={typedOpen} onToggle={(e) => setTypedOpen(e.currentTarget.open)}>
             <summary className="label">Type a dart</summary>
