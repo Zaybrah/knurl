@@ -442,6 +442,21 @@ describe("server", () => {
     void b;
   });
 
+  it("caps the sockets waiting for hello across all addresses, closing more with 1013", async () => {
+    const app = await start(undefined, { pendingSocketsTotal: 2 });
+    const room = await createRoom(app);
+    const a = await client(app);
+    await client(app);
+    const c = await client(app);
+    expect(await c.closed()).toBe(1013);
+    a.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote" });
+    await a.next("welcome");
+    const d = await client(app);
+    d.send({ type: "ping" });
+    expect((await d.next("pong")).type).toBe("pong");
+    expect(await (await client(app)).closed()).toBe(1013);
+  });
+
   it("waits 30 seconds for hello by default", async () => {
     const app = await start();
     const a = await client(app);

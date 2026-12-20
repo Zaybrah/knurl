@@ -364,8 +364,11 @@ for (const leg of ["request", "answer"] as const) {
     browser,
     baseURL,
   }) => {
-    test.setTimeout(120_000);
     const target = new URL(baseURL!);
+    // The proxy speaks plain TCP to the server's port, which a TLS deployment (a reverse proxy routing by
+    // host name) can't answer. These test the app's own timeouts, which the local run covers.
+    test.skip(target.protocol === "https:", "needs plain HTTP to the server; the local run covers the timeouts");
+    test.setTimeout(120_000);
     // Passes everything through, but holds each WebSocket handshake's request (on its way to the server) or
     // answer (on its way back) for 12 s.
     const sockets = new Set<net.Socket>();
@@ -957,6 +960,8 @@ test("rematch in one tap from the remote or the TV: same settings, the next play
   await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins");
   await expect(scoreboard.getByText("In a rematch, Bob throws first.")).toBeVisible();
   await expect(remote.getByText("Same game, Bob throws first.", { exact: false })).toBeVisible();
+  // One main action: Rematch is brass, the new-game form's Start game below it is not.
+  await expect(remote.locator(".k-btn--primary")).toHaveText(["Rematch"]);
 
   // Rematch from the remote: the same 301 double out, with Bob first.
   await remote.getByRole("button", { name: "Rematch" }).click();

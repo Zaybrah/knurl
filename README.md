@@ -96,6 +96,7 @@ The server is configured with environment variables (empty values count as unset
 | `ROOMS_PER_MINUTE`      | `10`            | Rooms one IP address may create per minute                                                                                                                                                                                                       |
 | `READS_PER_MINUTE`      | `120`           | Requests to the past-games and stats endpoints one IP address may make per minute                                                                                                                                                                |
 | `HELLO_TIMEOUT_SECONDS` | `30`            | How long a WebSocket may stay open before it joins a room (sends `hello`). Matches the web app's longest wait for a handshake, so slow links still join                                                                                          |
+| `PENDING_SOCKETS_TOTAL` | `500`           | WebSockets, across all addresses, that may be open before joining a room; one address may have 20. More are closed with `1013` (try again later)                                                                                                 |
 | `LOG_CLIENT_ADDRESS`    | `truncated`     | How the request log shows client addresses: `truncated` (the network only: /24 for IPv4, /48 for IPv6), `none`, or `full`                                                                                                                        |
 
 ## Privacy

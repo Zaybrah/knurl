@@ -357,6 +357,63 @@ a {
     min-height: 44px;
   }
 }
+/* Short phones, dart by dart: everything on one screen, the board taking what is left (220 px or more). */
+@media (max-height: 740px) {
+  .phone--fill {
+    gap: var(--k-space-2);
+    padding-top: calc(env(safe-area-inset-top) + 8px);
+    padding-bottom: calc(env(safe-area-inset-bottom) + 8px);
+  }
+  /* The name, the score and a checkout route on one line, whatever their length: the header's height
+     never changes, so the board and the actions never move. A long name is cut short. */
+  .phone--fill .remote-head > :first-child {
+    display: flex;
+    align-items: baseline;
+    column-gap: var(--k-space-3);
+    min-width: 0;
+  }
+  .phone--fill .remote-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .phone--fill .remote-checkout {
+    flex: none;
+  }
+  .phone--fill .remote-checkout b {
+    font-size: 24px;
+    white-space: nowrap;
+  }
+  .phone--fill .k-score--phone {
+    font-size: 56px;
+  }
+  .phone--fill .remote-status {
+    height: 32px;
+  }
+  .phone--fill .remote-status .k-toast {
+    min-height: 32px;
+    padding-block: 0;
+  }
+  .phone--fill .remote-actions .k-btn,
+  .phone--fill .k-slot {
+    min-height: var(--k-tap);
+  }
+  .phone--fill .remote-more summary {
+    min-height: 44px;
+  }
+}
+@media (max-height: 680px) {
+  /* The TV shows the last visit. */
+  .phone--fill .last-visit {
+    display: none;
+  }
+}
+@media (max-height: 600px) {
+  .phone--fill .k-score--phone {
+    font-size: 48px;
+  }
+}
 @media (max-height: 600px) {
   /* The toast says what was entered, and the TV shows the last visit. */
   .phone--total .last-visit {
@@ -569,6 +626,10 @@ a {
 }
 .tv-meta b {
   color: var(--k-ink);
+}
+/* A Bob's 27 player who is out: the rail shows at a glance who is still in ("Out" says it in words). */
+.k-score.is-out {
+  color: var(--k-ink-dim);
 }
 .tv-compact {
   display: grid;

@@ -1,0 +1,92 @@
+import { expect, test, type Page } from "@playwright/test";
+import { apiRoom, expectOpen } from "./helpers";
+
+const shotsDir = process.env.SHOTS;
+
+async function start(remote: Page, game: "301" | "Around the clock", first = "Ann") {
+  if (game === "Around the clock") {
+    await remote.getByRole("radio", { name: "Practice" }).click();
+    await remote.getByRole("radio", { name: game }).click();
+  } else await remote.getByRole("radio", { name: game }).click();
+  await remote.getByLabel("Player 1 name").fill(first);
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await expect(remote.getByTestId("remote-player")).toContainText(first.slice(0, 3));
+}
+
+/** Measured as the page opens: scrolled to the top, as nobody scrolls a remote mid-game. */
+async function expectFits(remote: Page, width: number, height: number, state: string) {
+  await remote.evaluate(() => window.scrollTo(0, 0));
+  const page = await remote.evaluate(() => ({
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+  }));
+  expect(page.width, `${state}: page width`).toBeLessThanOrEqual(width);
+  expect(page.height, `${state}: page height`).toBeLessThanOrEqual(height);
+  for (const name of ["Undo", "Miss", "Next player"]) {
+    const box = (await remote.getByRole("button", { name, exact: true }).boundingBox())!;
+    expect(box.y + box.height, `${state}: ${name} bottom`).toBeLessThanOrEqual(height);
+    expect(box.height, `${state}: ${name} height`).toBeGreaterThanOrEqual(44);
+  }
+  // The board takes the height that is left, never less than its 220 px minimum.
+  const b = (await remote.locator("svg.k-board").boundingBox())!;
+  expect(Math.min(b.width, b.height), `${state}: board size`).toBeGreaterThanOrEqual(219.5);
+  expect(b.y + b.height, `${state}: board bottom`).toBeLessThanOrEqual(height);
+  if (shotsDir) await remote.screenshot({ path: `${shotsDir}/darts-fit-${width}x${height}-${state}.png` });
+}
+
+for (const [width, height, game] of [
+  [412, 900, "301"],
+  [390, 844, "301"],
+  [360, 640, "301"],
+  [320, 568, "301"],
+  [320, 568, "Around the clock"],
+] as const) {
+  test(`the dart-by-dart remote fits a ${width}×${height} screen without scrolling (${game})`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const remote = await ctx.newPage();
+    const code = await apiRoom(remote);
+    await remote.goto(`/r/${code}/remote`);
+    await expectOpen(remote);
+    await start(remote, game);
+    const onScreen = (state: string) => expectFits(remote, width, height, `${game.split(" ")[0]}-${state}`);
+    await onScreen("first-visit");
+    // A closed visit (the hint asks for Next), then Bob's turn with Ann's visit shown as the last one.
+    for (let i = 0; i < 3; i++) await remote.getByRole("button", { name: "Miss", exact: true }).click();
+    await onScreen("visit-done");
+    await remote.getByRole("button", { name: "Next player" }).click();
+    await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+    await onScreen("last-visit");
+    await ctx.close();
+  });
+}
+
+test("a three-dart checkout and a long name keep the remote on a 320×568 screen", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 568 } });
+  const remote = await ctx.newPage();
+  const code = await apiRoom(remote);
+  await remote.goto(`/r/${code}/remote`);
+  await expectOpen(remote);
+  // 24 characters, the longest name allowed.
+  await start(remote, "301", "Maximiliana Oosterhuizen");
+  // 180, so 121 is left: a three-dart route.
+  await remote.getByText("Type a dart").click();
+  for (const d of ["T20", "T20", "T20"]) {
+    await remote.getByLabel("Type a dart").fill(d);
+    await remote.getByRole("button", { name: "Enter" }).click();
+  }
+  await remote.getByText("Type a dart").click();
+  await remote.getByRole("button", { name: "Next player" }).click();
+  for (let i = 0; i < 3; i++) await remote.getByRole("button", { name: "Miss", exact: true }).click();
+  await remote.getByRole("button", { name: "Next player" }).click();
+  await expect(remote.getByRole("img", { name: /121 left/ })).toBeVisible();
+  const route = remote.locator(".remote-checkout b");
+  await expect(route).toHaveText(/^\S+ \S+ \S+$/);
+  // The route stays on one line.
+  const lines = await route.evaluate((el) =>
+    Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
+  );
+  expect(lines).toBe(1);
+  await expectFits(remote, 320, 568, "checkout-121");
+  await ctx.close();
+});

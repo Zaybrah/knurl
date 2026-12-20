@@ -12,6 +12,7 @@ describe("loadConfig", () => {
       roomsPerMinute: 10,
       readsPerMinute: 120,
       helloTimeoutSeconds: 30,
+      pendingSocketsTotal: 500,
       logClientAddress: "truncated",
     });
     expect(c.databasePath.endsWith("knurl.db")).toBe(true);
@@ -27,6 +28,8 @@ describe("loadConfig", () => {
     expect(loadConfig({ TRUST_PROXY: "2" }).trustProxy).toBe(2);
     expect(loadConfig({ TRUST_PROXY: "true" }).trustProxy).toBe(true);
     expect(loadConfig({ TRUST_PROXY: "0" }).trustProxy).toBe(false);
+    expect(loadConfig({ PENDING_SOCKETS_TOTAL: "2000" }).pendingSocketsTotal).toBe(2000);
+    expect(() => loadConfig({ PENDING_SOCKETS_TOTAL: "5" })).toThrow("PENDING_SOCKETS_TOTAL");
     expect(() => loadConfig({ PORT: "abc" })).toThrow("PORT");
     expect(() => loadConfig({ TRUST_PROXY: "maybe" })).toThrow("TRUST_PROXY");
     expect(loadConfig({ LOG_CLIENT_ADDRESS: "None" }).logClientAddress).toBe("none");
