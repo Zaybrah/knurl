@@ -1,6 +1,7 @@
-import { manualDetector } from "@knurl/protocol/detector";
+import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { PhoneBar } from "../components/Bars";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, slotsFor } from "../format";
@@ -15,26 +16,58 @@ const STATUS_TEXT = {
   error: "Detector error",
 } as const;
 
+type Source = "manual" | "model";
+const SOURCE_KEY = "knurl.cameraSource";
+
+function savedSource(): Source {
+  try {
+    return localStorage.getItem(SOURCE_KEY) === "model" ? "model" : "manual";
+  } catch {
+    return "manual";
+  }
+}
+
 /**
- * The camera role: a detector reports darts and takeouts to the room. Manual tapping is the first
- * detector; the camera model plugs in through the same Detector interface once it is published.
+ * The camera role: detectors report darts and takeouts to the room. Tapping the board always works; the
+ * camera model runs alongside it when this server has the model file and the phone chose it.
  */
 export function Camera({ code }: { code: string }) {
   const room = useRoom(code, "camera");
   const { game, send } = room;
   useWakeLock(true);
+  const [source, setSource] = useState<Source>(savedSource);
+  // null while checking whether this server has the model file.
+  const [installed, setInstalled] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void modelInstalled().then((ok) => live && setInstalled(ok));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const useModel = source === "model" && installed === true;
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+
   const manual = useMemo(() => manualDetector(), []);
-  const detector = useDetector(
-    manual,
-    null,
-    useCallback(
-      (e) => {
-        if (e.type === "dart") send({ type: "throw", dart: e.dart, source: manual.id });
-        else if (e.type === "takeout") send({ type: "takeout" });
-      },
-      [send, manual],
-    ),
+  const model = useMemo(() => cameraModelDetector(), []);
+  // A Darts out tapped by hand already moved on: the model's own takeout for those darts would skip a player.
+  const turnHasDarts = useRef(false);
+  useEffect(() => {
+    turnHasDarts.current = !!game && !game.finished && (currentTurn(game).darts.length > 0 || game.turnClosed);
+  }, [game]);
+  const onEvent = useCallback(
+    (id: string) => (e: DetectorEvent) => {
+      if (e.type === "dart") send({ type: "throw", dart: e.dart, source: id });
+      else if (e.type === "takeout" && (id === manual.id || turnHasDarts.current)) send({ type: "takeout" });
+    },
+    [send, manual],
   );
+  const manualOnEvent = useMemo(() => onEvent(manual.id), [onEvent, manual]);
+  const modelOnEvent = useMemo(() => onEvent(model.id), [onEvent, model]);
+  useDetector(manual, null, manualOnEvent);
+  // Without a video it never starts: the model only runs while chosen and the camera is on.
+  const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
+  const detector = useModel ? modelState : { status: "ready" as const, message: null };
 
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
@@ -57,22 +90,46 @@ export function Camera({ code }: { code: string }) {
           <span className="k-sr">Scoring source</span>
           <select
             aria-label="Scoring source"
-            value="manual"
-            onChange={() => {}}
+            value={useModel ? "model" : "manual"}
+            onChange={(e) => {
+              const next = e.target.value === "model" ? "model" : "manual";
+              setSource(next);
+              try {
+                localStorage.setItem(SOURCE_KEY, next);
+              } catch {
+                // Private mode: the choice lasts until the page is closed.
+              }
+            }}
             className="input"
             style={{ minHeight: 32, border: 0, padding: 0, background: "transparent" }}
           >
             <option value="manual">{manual.label}</option>
-            <option value="model" disabled>
-              Camera model (not installed yet)
+            <option value="model" disabled={installed !== true}>
+              {installed === true ? "Camera model (experimental)" : "Camera model (not installed yet)"}
             </option>
           </select>
         </label>
       </div>
-      <p className="muted">
-        Automatic camera scoring is experimental and its model is not published yet. Until then, this phone scores by
-        tapping the board.
-      </p>
+      {useModel ? (
+        <p className="muted">
+          Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it missed.
+          Correct a wrong one from a remote.
+        </p>
+      ) : installed === true ? (
+        <p className="muted">
+          This phone scores by tapping the board. Choose Camera model above to try experimental automatic scoring.
+        </p>
+      ) : (
+        <p className="muted">
+          Automatic camera scoring is experimental and its model is not installed on this server. Until then, this phone
+          scores by tapping the board.
+        </p>
+      )}
+      {useModel && detector.message && (
+        <p className="muted" data-testid="detector-message" role={detector.status === "error" ? "alert" : undefined}>
+          {detector.message}
+        </p>
+      )}
       {!game ? (
         <p className="muted">Waiting for a game to start on the scoreboard or a remote…</p>
       ) : game.finished ? (
@@ -110,16 +167,20 @@ export function Camera({ code }: { code: string }) {
           </div>
         </>
       )}
-      <CameraPreview />
+      <CameraView required={useModel} onVideo={setVideo} />
     </main>
   );
 }
 
-/** Optional live preview, to find a good spot for the phone before camera scoring arrives. */
-function CameraPreview() {
-  const [on, setOn] = useState(false);
+/**
+ * The live camera view. Optional while tapping, to find a good spot for the phone; always on while the
+ * camera model scores, which reads its frames.
+ */
+function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTMLVideoElement | null) => void }) {
+  const [wanted, setWanted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const on = required || wanted;
 
   useEffect(() => {
     if (!on) return;
@@ -130,17 +191,21 @@ function CameraPreview() {
       .then((s) => {
         if (cancelled) return s.getTracks().forEach((t) => t.stop());
         stream = s;
-        if (video.current) video.current.srcObject = s;
+        if (video.current) {
+          video.current.srcObject = s;
+          onVideo(video.current);
+        }
       })
       .catch((e: unknown) => {
         setError(e instanceof Error ? e.message : String(e));
-        setOn(false);
+        setWanted(false);
       });
     return () => {
       cancelled = true;
+      onVideo(null);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [on]);
+  }, [on, onVideo]);
 
   if (!window.isSecureContext || !navigator.mediaDevices) {
     return (
@@ -151,17 +216,19 @@ function CameraPreview() {
   }
   return (
     <section className="stack" aria-label="Camera preview">
-      <Button
-        variant="ghost"
-        onClick={() => {
-          if (!on) setError(null);
-          setOn(!on);
-        }}
-      >
-        {on ? "Hide camera view" : "Show camera view"}
-      </Button>
+      {!required && (
+        <Button
+          variant="ghost"
+          onClick={() => {
+            if (!on) setError(null);
+            setWanted(!wanted);
+          }}
+        >
+          {on ? "Hide camera view" : "Show camera view"}
+        </Button>
+      )}
       {error && <p role="alert">Camera unavailable: {error}</p>}
-      {on && <video ref={video} className="camera-video" autoPlay playsInline muted />}
+      {on && <video ref={video} className="camera-video" autoPlay playsInline muted data-testid="camera-video" />}
     </section>
   );
 }

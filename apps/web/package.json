@@ -13,10 +13,12 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@knurl/detector-onnx": "workspace:*",
     "@knurl/protocol": "workspace:*",
     "@knurl/rules": "workspace:*",
     "@knurl/ui": "workspace:*",
     "lucide-react": "^1.94.0",
+    "onnxruntime-web": "^1.31.1",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

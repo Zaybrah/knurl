@@ -1,9 +1,10 @@
 import { execSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { gitVersion } from "./src/gitVersion.ts";
 
@@ -35,10 +36,41 @@ function version(): string {
   return gitVersion(read) ?? "dev";
 }
 
+/**
+ * Serves ONNX Runtime's browser files at /ort/, for the camera model. They are loaded at runtime rather
+ * than bundled: only phones that use the model download them (the WASM file is about 29 MB).
+ */
+function onnxRuntime(): Plugin {
+  // The WebGPU bundle, with the WASM build it loads for its CPU fallback.
+  const files = [
+    "ort.webgpu.bundle.min.mjs",
+    "ort-wasm-simd-threaded.asyncify.mjs",
+    "ort-wasm-simd-threaded.asyncify.wasm",
+  ];
+  const dir = dirname(createRequire(import.meta.url).resolve("onnxruntime-web"));
+  for (const f of files) if (!existsSync(join(dir, f))) throw new Error(`onnxruntime-web has no ${f} in ${dir}`);
+  return {
+    name: "knurl-onnxruntime",
+    configureServer(server) {
+      server.middlewares.use("/ort/", (req, res, next) => {
+        const file = (req.url ?? "").replace(/^\//, "").split("?")[0]!;
+        if (!files.includes(file)) return next();
+        res.setHeader("Content-Type", file.endsWith(".wasm") ? "application/wasm" : "text/javascript");
+        createReadStream(join(dir, file)).pipe(res);
+      });
+    },
+    writeBundle(options) {
+      const out = join(options.dir!, "ort");
+      mkdirSync(out, { recursive: true });
+      for (const f of files) copyFileSync(join(dir, f), join(out, f));
+    },
+  };
+}
 export default defineConfig({
   define: { __KNURL_VERSION__: JSON.stringify(version()) },
   plugins: [
     react(),
+    onnxRuntime(),
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg"],
@@ -57,6 +89,8 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         importScripts: ["sw-reload.js"],
+        // Only for the camera model, and large: fetched when used, never precached.
+        globIgnores: ["ort/**", "models/**"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/],
       },

@@ -58,6 +58,19 @@ Caddy fetches and renews a public certificate, so phones need no setup.
 
 A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives you an HTTPS address without opening ports. So does an existing reverse proxy (Traefik, nginx, Dokploy, Coolify) in front of port 8080. Proxy WebSockets on `/ws` too, and set `TRUST_PROXY=1` (one proxy).
 
+## Camera model (experimental)
+
+The camera role can score darts automatically with the Knurl detection model. The model isn't in git or in the image: until a server has the file, the camera page offers only tapping, and its source menu shows "Camera model (not installed yet)". Camera scoring is experimental and makes mistakes, so players check each dart.
+
+The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.1.0.onnx`) and is served from `/models/`. Once it's there, phones choose **Camera model** on the camera page, and the choice is remembered per phone. The camera page needs HTTPS (see above).
+
+- **In the image**, mount it read-only into the public folder:
+  `docker run ... -v ./knurl-darts-0.1.0.onnx:/app/public/models/knurl-darts-0.1.0.onnx:ro knurl`
+- **When building**, fetch it into `apps/web/public/models` first. The script checks the file's SHA-256 and fails on a mismatch:
+  `pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models` (or `--from <file>` for a file you already have).
+
+Phones download ONNX Runtime (about 29 MB, from `/ort/`) and the model only when they first use the camera model. Neither is stored for offline use.
+
 ## Backups
 
 Everything lives in `/data/knurl.db` (plus its `-wal` file while running). To take a consistent backup while Knurl runs, use Node's built-in SQLite backup inside the container, then copy the file out:
