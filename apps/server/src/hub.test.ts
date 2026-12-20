@@ -412,6 +412,39 @@ describe("Hub queued commands", () => {
     expect(b.lastState().game?.turns[0]).toEqual([{ segment: "T20" }]);
   });
 
+  it("joins with any number of pending ops: the last 64 are checked, older ones are acked when resent", () => {
+    const { hub, join, room } = setup({ roomBurst: 1e9, burst: 1e9 });
+    const a = join();
+    a.send(cricket);
+    for (let i = 0; i < 65; i++) a.send({ type: "takeout", op: `p${i}` });
+    const ops = Array.from({ length: 65 }, (_, i) => `p${i}`);
+    const b = connect(hub);
+    b.send({ type: "hello", protocol: 1, room, role: "remote", pending: ops });
+    expect(b.inbox.map((m) => m.type)).toEqual(["welcome", "members", "state"]);
+    expect(b.lastState().applied).toEqual(ops.slice(1));
+    b.send({ type: "takeout", op: "p0" });
+    expect(b.inbox.at(-1)).toEqual({ type: "ack", op: "p0" });
+  });
+
+  it("knows an op applied in the previous game, as the winning dart before a rematch", () => {
+    const { hub, join, room } = setup();
+    const a = join();
+    a.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 40 } });
+    const first = a.lastState().game!.id;
+    a.send({ type: "throw", id: "w1", op: "w1", dart: { segment: "D20" }, expect: expectAt(first, 0, 0) });
+    expect(a.lastState().game?.summary.finished).toBe(true);
+    // The answer is lost; meanwhile the TV starts a rematch.
+    a.session.close();
+    const tv = join("scoreboard");
+    tv.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 40 } });
+    const phone = connect(hub);
+    phone.send({ type: "hello", protocol: 1, room, role: "remote", pending: ["w1"] });
+    expect(phone.lastState().applied).toEqual(["w1"]);
+    phone.send({ type: "throw", id: "w1", op: "w1", dart: { segment: "D20" }, expect: expectAt(first, 0, 0) });
+    expect(phone.inbox.at(-1)).toEqual({ type: "ack", op: "w1" });
+    expect(phone.errors()).toHaveLength(0);
+  });
+
   it("remembers the last 128 ops of a game", () => {
     const { hub, join, room } = setup({ roomBurst: 1e9, burst: 1e9 });
     const a = join();

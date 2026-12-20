@@ -429,13 +429,13 @@ test("when the server refuses Next player, the board closes again and the error 
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
   const remote = await ctx.newPage();
   const code = await apiRoom(remote);
-  // The server answers this takeout as a busy room would.
+  // The server refuses this takeout, as when a leg has reached its turn limit.
   await remote.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = JSON.parse(String(m)) as { type: string; id?: string };
       if (msg.type !== "takeout") return server.send(m);
-      const error = { type: "error", code: "rate-limited", message: "This room is busy; slow down", id: msg.id };
+      const error = { type: "error", code: "game-too-long", message: "A leg can have at most 300 turns", id: msg.id };
       setTimeout(() => ws.send(JSON.stringify(error)), 300);
     });
     server.onMessage((m) => ws.send(m));
@@ -448,9 +448,49 @@ test("when the server refuses Next player, the board closes again and the error 
   await remote.getByRole("button", { name: "Next player" }).click();
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "false");
   // The refusal takes the Next back: the visit is closed again, and the phone says what was not added and why.
-  await expect(remote.getByText("Not added: Next player. This room is busy; slow down.")).toBeVisible();
+  await expect(remote.getByText("Not added: Next player. A leg can have at most 300 turns.")).toBeVisible();
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
   await expect(slot(remote, 2)).toHaveAccessibleName(/^S1,/);
+  await ctx.close();
+});
+
+test("a Next the server answers with rate-limited is kept and sent again, not reported as refused", async ({
+  browser,
+}) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const remote = await ctx.newPage();
+  const code = await apiRoom(remote);
+  let limited = 0;
+  // The first takeout gets "too fast", as in a busy room; the resend goes through.
+  await remote.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = JSON.parse(String(m)) as { type: string; id?: string };
+      if (msg.type === "takeout" && limited === 0) {
+        limited++;
+        const error = { type: "error", code: "rate-limited", message: "This room is busy; slow down", id: msg.id };
+        // At once: a server answers commands in the order they arrive.
+        return void ws.send(JSON.stringify(error));
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
+  await remote.getByRole("button", { name: "Next player" }).click();
+  await tap(remote, "T20");
+  await expect(remote.getByTestId("remote-player")).toContainText("Player 2");
+  await expect(remote.getByTestId("remote-player")).toContainText("441");
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20, 60 points/, { timeout: 10_000 });
+  expect(limited).toBe(1);
+  await expect(remote.getByText(/Not added/)).toHaveCount(0);
+  const room = (await (await remote.request.get(`/api/rooms/${code}`)).json()) as {
+    game: { summary: { turnIndex: number } };
+  };
+  expect(room.game.summary.turnIndex).toBe(1);
   await ctx.close();
 });
 test("a screen that throws shows Something went wrong with Reload, and reports the error without personal data", async ({
@@ -553,6 +593,7 @@ test("taps keep counting when the phone is a whole visit behind", async ({ brows
 /** A page's room connection that a test can cut, as when a phone loses Wi-Fi, and give back. */
 async function cuttableSocket(page: Page) {
   let offline = false;
+  let deaf = false;
   let cutAfterThrow = false;
   const open: { close: (o: { code: number }) => Promise<void> }[] = [];
   await page.routeWebSocket(/\/ws$/, (ws) => {
@@ -568,15 +609,22 @@ async function cuttableSocket(page: Page) {
         void ws.close({ code: 1001 });
       }
     });
-    server.onMessage((m) => ws.send(m));
+    server.onMessage((m) => {
+      if (!deaf) ws.send(m);
+    });
   });
   return {
+    /** The server's answers stop arriving, while the page keeps sending. */
+    deafen() {
+      deaf = true;
+    },
     cut() {
       offline = true;
       open.splice(0).forEach((s) => void s.close({ code: 1001 }));
     },
     restore() {
       offline = false;
+      deaf = false;
     },
     cutAfterNextThrow() {
       cutAfterThrow = true;
@@ -832,5 +880,78 @@ test("the landing page links to a plain privacy note", async ({ browser }) => {
   await expect(page.getByText("never the full address", { exact: false })).toBeVisible();
   await expect(page.getByText("A room that nobody has used for 30 days is deleted", { exact: false })).toBeVisible();
   await shot(page, "privacy");
+  await ctx.close();
+});
+
+test("a phone with 65 unanswered commands rejoins, and each is applied once", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await expect(phone.getByTestId("remote-player")).toContainText("501");
+  // The link goes dead: the phone still sends, but no answer comes back.
+  socket.deafen();
+  const miss = phone.getByRole("button", { name: "Miss", exact: true });
+  const next = phone.getByRole("button", { name: "Next player" });
+  for (let visit = 0; visit < 16; visit++) {
+    for (let d = 0; d < 3; d++) await miss.click();
+    await next.click();
+  }
+  await miss.click();
+  // 65 commands sent without an answer; the hello lists the last 64 and the oldest is acked when resent.
+  socket.cut();
+  socket.restore();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  // The room's budget lets the queue in over a few seconds, in order.
+  const position = async () => {
+    const room = (await (await phone.request.get(`/api/rooms/${code}`)).json()) as {
+      game: { turns: unknown[][]; summary: { turnIndex: number } };
+    };
+    return [room.game.summary.turnIndex, room.game.turns.at(-1)!.length];
+  };
+  await expect.poll(position, { timeout: 60_000 }).toEqual([16, 1]);
+  await expect(phone.getByText(/waiting/i)).toHaveCount(0);
+  await expect(phone.getByText(/Not added/)).toHaveCount(0);
+  await ctx.close();
+});
+
+test("a full queue takes no more darts and says so, and empties when the connection is back", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await expect(phone.getByTestId("remote-player")).toContainText("501");
+  socket.cut();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+  const miss = phone.getByRole("button", { name: "Miss", exact: true });
+  const next = phone.getByRole("button", { name: "Next player" });
+  for (let visit = 0; visit < 25; visit++) {
+    for (let d = 0; d < 3; d++) await miss.click();
+    await next.click();
+  }
+  // 100 waiting: nothing more is taken, and the phone says why.
+  await expect(miss).toBeDisabled();
+  await expect(next).toBeDisabled();
+  await expect(phone.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
+  await expect(phone.getByTestId("remote-hint")).toHaveText(
+    "Too many darts waiting (75 darts and Next player 25×). Reconnect to send them, then carry on",
+  );
+  socket.restore();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  const turn = async () =>
+    ((await (await phone.request.get(`/api/rooms/${code}`)).json()) as { game: { summary: { turnIndex: number } } })
+      .game.summary.turnIndex;
+  await expect.poll(turn, { timeout: 60_000 }).toBe(25);
+  await expect(phone.getByText(/waiting/i)).toHaveCount(0);
+  await expect(miss).toBeEnabled();
+  await expect(phone.getByText(/Not added/)).toHaveCount(0);
   await ctx.close();
 });

@@ -40,8 +40,13 @@ export interface RoomConnection {
   error: string | null;
   /** Throws and Nexts on their way, in order: sent but not yet seen applied, or kept while offline. */
   pending: readonly PendingEntry[];
-  /** Sends a throw or Next through the queue: now when connected, otherwise once the connection is back. */
-  queue: (command: { type: "throw"; dart: Dart } | { type: "takeout" }, expect: Expect) => void;
+  /**
+   * Sends a throw or Next through the queue: now when connected, otherwise once the connection is back.
+   * False when the queue is full (see queueFull): the command is not taken.
+   */
+  queue: (command: { type: "throw"; dart: Dart } | { type: "takeout" }, expect: Expect) => boolean;
+  /** MAX_QUEUED commands are waiting: no more until some have been sent. */
+  queueFull: boolean;
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
@@ -51,6 +56,14 @@ export interface RoomConnection {
 function wsUrl(): string {
   return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
 }
+
+/**
+ * At most this many commands wait at once. The server remembers the last 128 ops of a game, so every op
+ * in a queue (and the one each was queued after) can still be recognised when it arrives.
+ */
+export const MAX_QUEUED = 100;
+/** The server checks at most this many ops from a hello's pending list. */
+const PENDING_IN_HELLO = 64;
 
 /** A random op id. crypto.randomUUID only exists on HTTPS pages, and Knurl also runs over plain HTTP. */
 const newOp = () =>
@@ -72,6 +85,8 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const pendingRef = useRef<readonly PendingEntry[]>([]);
   // Commands go out only once the server has sent this connection its state (and said what it already has).
   const synced = useRef(false);
+  // After a rate-limited reply, everything waits for one resend of the whole queue, in order.
+  const holding = useRef(false);
 
   const commit = useCallback((next: readonly PendingEntry[]) => {
     pendingRef.current = next;
@@ -81,6 +96,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
   /** Sends every queued command in order; the server skips any it already applied. */
   const flush = useCallback(() => {
     const socket = ws.current;
+    holding.current = false;
     if (!socket || socket.readyState !== WebSocket.OPEN || !synced.current) return;
     for (const e of pendingRef.current) socket.send(JSON.stringify(e.command));
     if (pendingRef.current.some((e) => !e.sent)) commit(pendingRef.current.map((e) => ({ ...e, sent: true })));
@@ -97,7 +113,11 @@ export function useRoom(code: string, role: Role): RoomConnection {
       ws.current = socket;
       synced.current = false;
       socket.onopen = () => {
-        const ops = pendingRef.current.map((e) => e.command.op);
+        // Only sent commands can have been applied; the rest are simply sent after joining.
+        const ops = pendingRef.current
+          .filter((e) => e.sent)
+          .slice(-PENDING_IN_HELLO)
+          .map((e) => e.command.op);
         socket.send(
           JSON.stringify({
             type: "hello",
@@ -132,16 +152,20 @@ export function useRoom(code: string, role: Role): RoomConnection {
         } else if (m.type === "ack") {
           commit(pendingRef.current.filter((x) => x.command.op !== m.op));
         } else {
-          setError({ message: m.message, at: Date.now() });
           const i = m.id === undefined ? -1 : pendingRef.current.findIndex((x) => x.command.op === m.id);
-          if (i >= 0) {
+          if (m.code === "rate-limited" && (i >= 0 || m.id === undefined)) {
+            // Not refused, only too fast: keep the queue and send it again in a moment (ops make that safe).
+            // Replies to the rest of this burst are about the same thing, so they wait for the resend too.
+            holding.current = true;
+            clearTimeout(resend);
+            resend = setTimeout(flush, 1000);
+            return;
+          }
+          setError({ message: m.message, at: Date.now() });
+          if (i >= 0 && !holding.current) {
             // Everything queued after a refused command was made on top of it, so it goes too.
             setDropped({ commands: pendingRef.current.slice(i).map((x) => x.command), message: m.message });
             commit(pendingRef.current.slice(0, i));
-          } else if (m.code === "rate-limited" && m.id === undefined) {
-            // The connection's limit dropped messages unread; sending the queue again is safe (ops, expect).
-            clearTimeout(resend);
-            resend = setTimeout(flush, 1000);
           }
         }
       };
@@ -179,6 +203,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
 
   const queue = useCallback<RoomConnection["queue"]>(
     (command, expect) => {
+      if (pendingRef.current.length >= MAX_QUEUED) return false;
       const op = newOp();
       // Chained to the command before it in the queue, so a refusal there refuses this one too.
       const before = pendingRef.current.at(-1)?.command.op;
@@ -188,10 +213,11 @@ export function useRoom(code: string, role: Role): RoomConnection {
       };
       commit([...pendingRef.current, entry]);
       const socket = ws.current;
-      if (socket?.readyState === WebSocket.OPEN && synced.current) {
+      if (socket?.readyState === WebSocket.OPEN && synced.current && !holding.current) {
         socket.send(JSON.stringify(entry.command));
         commit(pendingRef.current.map((e) => (e === entry ? { ...e, sent: true } : e)));
       }
+      return true;
     },
     [commit],
   );
@@ -213,6 +239,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
     error: error?.message ?? null,
     pending,
     queue,
+    queueFull: pending.length >= MAX_QUEUED,
     unqueueLast,
     dropped,
     send,

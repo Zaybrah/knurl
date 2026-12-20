@@ -89,8 +89,15 @@ export const HelloSchema = z.object({
   room: RoomCodeSchema,
   role: RoleSchema,
   name: z.string().trim().max(40).optional(),
-  /** Ops this client sent or queued without seeing them applied; the join state says which were. */
-  pending: z.array(OpSchema).max(64).optional(),
+  /**
+   * Ops this client sent without seeing them applied; the join state says which were. Only the last 64
+   * are checked (older ones are acked when sent again), and a longer list is trimmed, not refused, so a
+   * phone with a long queue can always rejoin.
+   */
+  pending: z
+    .array(OpSchema)
+    .transform((ops) => ops.slice(-64))
+    .optional(),
 });
 
 export const StartGameSchema = z.object({ type: z.literal("game.start"), ...id, config: GameConfigSchema });

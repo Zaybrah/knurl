@@ -116,6 +116,8 @@ export class Hub {
    * which is exactly when a phone that lost its connection needs this.
    */
   private readonly ops = new Map<string, string[]>();
+  /** Which game each remembered op was applied in, to recognise an op from the previous game too. */
+  private readonly opGames = new Map<string, string>();
   private readonly roomPerSecond: number;
   private readonly now: () => number;
   private readonly ids: { client(): string; game(): string };
@@ -226,8 +228,8 @@ export class Hub {
             role: member.role,
           });
           this.broadcastMembers(room);
-          const game = room.game;
-          const applied = game && msg.pending ? msg.pending.filter((op) => this.opApplied(game.id, op)) : undefined;
+          // In any game: the phone's last dart may have ended a game that has since been replaced.
+          const applied = msg.pending?.filter((op) => this.opGames.has(op));
           conn.send({ ...this.stateMessage(room), ...(applied && { applied }) });
           return;
         }
@@ -238,7 +240,7 @@ export class Hub {
         }
         const op = (msg.type === "throw" || msg.type === "takeout") && msg.op !== undefined ? msg.op : null;
         // Sent again after a lost connection, but already applied: confirm it, change nothing.
-        if (op !== null && room.game && this.opApplied(room.game.id, op)) return conn.send({ type: "ack", op });
+        if (op !== null && this.opGames.has(op)) return conn.send({ type: "ack", op });
         if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
         try {
           this.apply(room, msg);
@@ -285,17 +287,26 @@ export class Hub {
   }
 
   private opApplied(game: string, op: string): boolean {
-    return this.ops.get(game)?.includes(op) ?? false;
+    return this.opGames.get(op) === game;
   }
 
   private rememberOp(game: string, op: string): void {
     const list = this.ops.get(game) ?? [];
     list.push(op);
-    if (list.length > OPS_PER_GAME) list.shift();
+    this.opGames.set(op, game);
+    if (list.length > OPS_PER_GAME) this.forgetOp(list.shift()!, game);
     // Re-inserting keeps the map in order of use, so the oldest game is dropped first.
     this.ops.delete(game);
     this.ops.set(game, list);
-    if (this.ops.size > GAMES_WITH_OPS) this.ops.delete(this.ops.keys().next().value!);
+    if (this.ops.size > GAMES_WITH_OPS) {
+      const [oldest, oldOps] = this.ops.entries().next().value!;
+      this.ops.delete(oldest);
+      for (const o of oldOps) this.forgetOp(o, oldest);
+    }
+  }
+
+  private forgetOp(op: string, game: string): void {
+    if (this.opGames.get(op) === game) this.opGames.delete(op);
   }
 
   /** Every member's commands draw on one budget per room, so a full room cannot flood the server. */

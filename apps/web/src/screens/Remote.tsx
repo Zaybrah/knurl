@@ -90,7 +90,8 @@ export function Remote({ code }: { code: string }) {
   const connected = room.status === "open";
   // Offline after having joined: taps are kept and sent once the connection is back.
   const offline = room.status === "reconnecting" && snapshot !== null;
-  const canScore = connected || offline;
+  // A full queue takes no more darts (never dropping any): the phone waits until some have been sent.
+  const canScore = (connected || offline) && !room.queueFull;
   const live = game ? liveText(game) : "";
   // One live region outside both layouts, so the switch to the win screen keeps it and its news is read.
   const region = (
@@ -299,21 +300,23 @@ export function Remote({ code }: { code: string }) {
             </div>
           ) : (
             <p className={`remote-hint${selected ? " is-correcting" : ""}`} data-testid="remote-hint">
-              {offline
-                ? waitingCount > 0
-                  ? `Offline · ${countQueued(room.pending.map((e) => e.command))} waiting, sent when the connection is back`
-                  : "Offline · taps are kept and sent when the connection is back"
-                : !connected
-                  ? "Tapping is paused until the connection is back"
-                  : selected
-                    ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
-                    : game.legWinner !== null
-                      ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
-                      : current.bust
-                        ? "Bust. Darts out, then Next player"
-                        : game.turnClosed
-                          ? "Visit done. Darts out, then Next player"
-                          : "Tap where the dart landed"}
+              {room.queueFull
+                ? `Too many darts waiting (${countQueued(room.pending.map((e) => e.command))}). Reconnect to send them, then carry on`
+                : offline
+                  ? waitingCount > 0
+                    ? `Offline · ${countQueued(room.pending.map((e) => e.command))} waiting, sent when the connection is back`
+                    : "Offline · taps are kept and sent when the connection is back"
+                  : !connected
+                    ? "Tapping is paused until the connection is back"
+                    : selected
+                      ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
+                      : game.legWinner !== null
+                        ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
+                        : current.bust
+                          ? "Bust. Darts out, then Next player"
+                          : game.turnClosed
+                            ? "Visit done. Darts out, then Next player"
+                            : "Tap where the dart landed"}
             </p>
           )}
         </div>

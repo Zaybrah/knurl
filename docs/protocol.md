@@ -95,7 +95,7 @@ A phone keeps scoring while its connection is gone, and sends its throws and tak
 
 - `op` is the command's own id, the same every time it is sent. The server remembers the last 128 ops of each game, also after everyone has left the room. A command with an op it already applied changes nothing; the server answers `{ "type": "ack", "op": "…" }`.
 - `expect` is where the command was made: the game, the turn (global index) and the darts already in that turn. If the game has moved on (another device threw, undid or started a new game), the command is refused with `game-moved`. `after` is the op of the command it was queued after: it is refused unless that one was applied, so everything queued behind a refused command is refused too, even where its position happens to fit again.
-- In `hello`, `pending` lists the ops the client sent or kept without seeing them applied (at most 64). The first `state` then carries `applied`: those that were. The client drops them, sends the others again in order, and shows anything refused.
+- In `hello`, `pending` lists the ops the client sent without seeing them applied. Only the last 64 are checked (a longer list is trimmed, never refused); older ones are acked when sent again. The first `state` then carries `applied`: those that were. The client drops them, sends the others again in order, and shows anything refused.
 - A state produced by a command with an op carries it in `cause.command.op`.
 
 Use `id` = `op`, so a refusal (an `error` with that `id`) can be matched to the command.
