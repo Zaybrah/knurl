@@ -44,12 +44,14 @@ function useLocalVoice(lang: string): SpeechSynthesisVoice | null | undefined {
 
 /**
  * The score caller on the TV: off until switched on (browsers only play sound after a tap anyway), and
- * remembered on this device. It speaks when the game moves on, with a voice on this device only, and
- * never while the page is hidden.
+ * remembered on this device. It speaks when the game moves on, with a voice on this device only, never
+ * while the page is hidden, and not about what happened while it was disconnected.
  */
-export function useCaller(gameId: string | null, game: GameState | null) {
+export function useCaller(gameId: string | null, game: GameState | null, connected: boolean) {
   const [settings, setSettings] = useState<CallerSettings>(load);
   const seen = useRef<{ id: string; game: GameState } | null>(null);
+  // The game as it was when the connection dropped: still shown until the server sends the current one.
+  const stale = useRef<GameState | null>(null);
   const book = english;
   const voice = useLocalVoice(book.lang);
 
@@ -58,11 +60,20 @@ export function useCaller(gameId: string | null, game: GameState | null) {
       seen.current = null;
       return;
     }
+    // A visit played while the TV was disconnected is old news: the first state after reconnecting is a
+    // first sight, like on load, so it is not called late.
+    if (!connected) {
+      seen.current = null;
+      stale.current = game;
+      return;
+    }
+    if (game === stale.current) return;
+    stale.current = null;
     const before = seen.current?.id === gameId ? seen.current.game : null;
     // Updated even while silent, so nothing builds up to be said later.
     seen.current = { id: gameId, game };
     if (settings.enabled && voice) speak(callsFor(before, game, settings.finishes, book), voice);
-  }, [gameId, game, settings, book, voice]);
+  }, [gameId, game, connected, settings, book, voice]);
 
   // Quiet the moment the TV page is out of sight, and when it goes away.
   useEffect(() => {

@@ -204,6 +204,7 @@ export class Hub {
           return error("bad-message", parsed.error, parsed.id);
         }
         const msg = parsed.value;
+        if (msg.type === "ping") return conn.send({ type: "pong" });
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);
           if (!this.store.roomExists(msg.room)) {

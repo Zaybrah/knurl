@@ -5,6 +5,7 @@ describe("client error reports", () => {
   it.each([
     ["/", "/"],
     ["/join", "/join"],
+    ["/privacy", "/privacy"],
     ["/r/K7QP2M", "/r/:code"],
     ["/r/K7QP2M/scoreboard", "/r/:code/scoreboard"],
     ["/r/k7qp2m/remote/", "/r/:code/remote"],

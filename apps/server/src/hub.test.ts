@@ -469,3 +469,18 @@ describe("Hub queued commands", () => {
     expect(b.lastState().applied).toEqual(["t1", "t128"]);
   });
 });
+
+describe("Hub ping", () => {
+  it("answers ping with pong, before and after joining, without touching the game", () => {
+    const { hub, join } = setup();
+    const lone = connect(hub);
+    lone.session.message(JSON.stringify({ type: "ping" }));
+    expect(lone.inbox).toEqual([{ type: "pong" }]);
+    const a = join();
+    a.send(cricket);
+    const states = a.inbox.filter((m) => m.type === "state").length;
+    a.session.message(JSON.stringify({ type: "ping" }));
+    expect(a.inbox.at(-1)).toEqual({ type: "pong" });
+    expect(a.inbox.filter((m) => m.type === "state")).toHaveLength(states);
+  });
+});

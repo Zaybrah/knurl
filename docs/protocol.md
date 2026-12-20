@@ -32,6 +32,10 @@ Must be the first message. Joins a room with a role.
 
 The server answers with `welcome`, then `members` and `state`. A client that has throws or takeouts still on their way adds `"pending": ["<op>", …]` (see [Queued commands](#queued-commands-op-and-expect)).
 
+### `ping`
+
+`{ "type": "ping" }`, allowed at any time, also before `hello`. The server answers `{ "type": "pong" }`. Browsers cannot send WebSocket ping frames, so clients use this to notice a dead connection quickly: Knurl's web app pings every 4 seconds and treats a socket that has heard nothing for 8 seconds as lost.
+
 ### `game.start`
 
 Starts a new game in the room, replacing any unfinished one.

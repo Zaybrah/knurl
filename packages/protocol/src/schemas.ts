@@ -129,7 +129,14 @@ export const GameCommandSchema = z.discriminatedUnion("type", [
   UndoSchema,
 ]);
 
-export const ClientMessageSchema = z.discriminatedUnion("type", [HelloSchema, ...GameCommandSchema.options]);
+/** Asks the server for a pong, so a client notices a dead connection quickly. Allowed before hello too. */
+export const PingSchema = z.object({ type: z.literal("ping") });
+
+export const ClientMessageSchema = z.discriminatedUnion("type", [
+  HelloSchema,
+  PingSchema,
+  ...GameCommandSchema.options,
+]);
 
 export type ClientMessage = z.output<typeof ClientMessageSchema>;
 export type ClientMessageInput = z.input<typeof ClientMessageSchema>;
@@ -253,6 +260,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),
+  /** The answer to a ping. */
+  z.object({ type: z.literal("pong") }),
   /** A command whose op was already applied: nothing changed. */
   z.object({ type: z.literal("ack"), op: OpSchema }),
   z.object({ type: z.literal("error"), code: ErrorCodeSchema, message: z.string(), id: z.string().optional() }),

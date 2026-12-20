@@ -1111,3 +1111,76 @@ test("without a voice on the device the caller cannot be switched on and says wh
   expect(await spoken()).toEqual([]);
   await ctx.close();
 });
+
+test("the phone shows offline as soon as the browser loses the network, keeps scoring, and catches up", async ({
+  browser,
+}) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await expect(phone.getByTestId("remote-player")).toContainText("501");
+  await ctx.setOffline(true);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting", { timeout: 2000 });
+  await tap(phone, "T20");
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, waiting/);
+  await ctx.setOffline(false);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 5000 });
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, 60 points/);
+  await ctx.close();
+});
+
+test("a connection that silently stops answering counts as lost within seconds", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await expect(phone.getByTestId("remote-player")).toContainText("501");
+  // Nothing comes back any more, but the socket stays open: only the missing pongs tell.
+  socket.deafen();
+  const lostAt = Date.now();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting", { timeout: 15_000 });
+  expect(Date.now() - lostAt).toBeLessThan(13_000);
+  await tap(phone, "S5");
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^S5, waiting/);
+  socket.restore();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^S5, 5 points/);
+  await ctx.close();
+});
+
+test("the caller stays silent about visits played while the TV was disconnected", async ({ browser }) => {
+  const scoreboardContext = await newContext(browser, { viewport: { width: 1280, height: 720 } });
+  const remoteContext = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+  const spoken = await recordSpeech(scoreboard);
+  const tvSocket = await cuttableSocket(scoreboard);
+  const code = await apiRoom(scoreboard);
+  await scoreboard.goto(`/r/${code}/scoreboard`);
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await scoreboard.getByRole("button", { name: /^Caller/ }).click();
+  await expect.poll(spoken).toEqual(["Caller on"]);
+  // The TV loses its connection while a whole visit is played.
+  tvSocket.cut();
+  await expect(scoreboard.getByText("Connection lost", { exact: false })).toBeVisible({ timeout: 15_000 });
+  for (const s of ["T20", "T20", "T20"]) await tap(remote, s);
+  await pressNext(remote);
+  tvSocket.restore();
+  await expect(scoreboard.getByTestId("current-player")).toContainText("Player 2", { timeout: 20_000 });
+  // Catching up says nothing about the 180 it missed.
+  await scoreboard.waitForTimeout(300);
+  expect(await spoken()).toEqual(["Caller on"]);
+  // The next visit, seen live, is called.
+  for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
+  await expect.poll(spoken).toEqual(["Caller on", "Three"]);
+  await scoreboardContext.close();
+  await remoteContext.close();
+});
