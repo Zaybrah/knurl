@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 
-from board import decode, score_image_points
+from board import apply_h, calibration_points_mm, decode, homography, score_image_points
 from dataset import DartsDataset, load_split
 from model import DartNet, DartNetExport
 
@@ -31,26 +31,43 @@ def points_for(labels):
     return total
 
 
+MATCH_PX = 40  # at 512 px input, about 15 mm on the board: further apart is a miss plus an extra
+
+
 def evaluate_outputs(records):
-    """records: list of dicts with gt_cal, gt_darts, cal, darts (image pixels)."""
-    n_darts = correct = extra = 0
+    """records: list of dicts with gt_cal, gt_darts, cal, darts (image pixels).
+
+    per_dart_acc: true darts whose one-to-one matched prediction has the same segment.
+    The breakdown splits the errors into missed darts (no prediction within MATCH_PX),
+    wrong segments (matched, different segment) and extra predictions.
+    """
+    n_darts = correct = extra = missed = wrong_seg = 0
     visits_ok = pcs_ok = 0
-    cal_err = []
+    cal_err, err_mm, wrong_err_mm = [], [], []
     failures = []
     for i, r in enumerate(records):
         gt_lab = labels_for(r["gt_cal"], r["gt_darts"])
         pr_lab = labels_for(r["cal"], r["darts"])
         cal_err.append(np.linalg.norm(r["cal"] - r["gt_cal"], axis=1).mean())
         n_darts += len(gt_lab)
-        matched = 0
+        matched = close = 0
         if len(gt_lab) and len(pr_lab):
             d = np.linalg.norm(r["gt_darts"][:, None] - r["darts"][None], axis=2)
             gi, pi = linear_sum_assignment(d)
+            to_mm = homography(r["gt_cal"], calibration_points_mm())
             for g, p in zip(gi, pi):
                 matched += 1
-                if gt_lab[g] == pr_lab[p]:
-                    correct += 1
+                same = gt_lab[g] == pr_lab[p]
+                correct += same
+                if d[g, p] <= MATCH_PX:
+                    close += 1
+                    a, b = apply_h(to_mm, [r["gt_darts"][g], r["darts"][p]])
+                    err_mm.append(float(np.linalg.norm(a - b)))
+                    if not same:
+                        wrong_seg += 1
+                        wrong_err_mm.append(err_mm[-1])
         extra += max(0, len(pr_lab) - matched)
+        missed += len(gt_lab) - close
         ok = sorted(gt_lab) == sorted(pr_lab)
         visits_ok += ok
         pcs_ok += points_for(gt_lab) == points_for(pr_lab)
@@ -60,6 +77,11 @@ def evaluate_outputs(records):
         "images": len(records),
         "darts": n_darts,
         "per_dart_acc": correct / max(1, n_darts),
+        "missed_darts": missed,
+        "wrong_segment_darts": wrong_seg,
+        "tip_error_mm_median": float(np.median(err_mm)) if err_mm else None,
+        "tip_error_mm_p95": float(np.percentile(err_mm, 95)) if err_mm else None,
+        "wrong_segment_tip_error_mm_median": float(np.median(wrong_err_mm)) if wrong_err_mm else None,
         "extra_darts": extra,
         "visit_acc": visits_ok / max(1, len(records)),
         "pcs": pcs_ok / max(1, len(records)),
@@ -116,6 +138,7 @@ def main():
     ap.add_argument("--thresh", type=float, default=0.3)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--sweep", default=None, help="comma-separated dart thresholds to compare (each >= --thresh)")
     args = ap.parse_args()
     torch.set_num_threads(args.threads)
     if args.onnx:
@@ -136,6 +159,14 @@ def main():
             recs, times = run_model(net, ds, dart_thresh=args.thresh), []
         res = evaluate_outputs(recs)
         res["seconds"] = time.time() - t
+        if args.sweep:
+            # decode keeps the top darts above --thresh sorted by confidence, so filtering
+            # by a higher threshold afterwards equals decoding at that threshold
+            res["sweep"] = {}
+            for th in (float(s) for s in args.sweep.split(",")):
+                sub = [dict(r, darts=r["darts"][r["conf"] >= th]) for r in recs]
+                s = evaluate_outputs(sub)
+                res["sweep"][th] = {k: s[k] for k in ("per_dart_acc", "visit_acc", "pcs", "missed_darts", "wrong_segment_darts", "extra_darts")}
         if times:
             res["cpu_ms_median"] = float(np.median(times))
             res["cpu_ms_p90"] = float(np.percentile(times, 90))
