@@ -11,6 +11,7 @@ const app = await buildApp({
   trustProxy: config.trustProxy,
   roomsPerMinute: config.roomsPerMinute,
   readsPerMinute: config.readsPerMinute,
+  helloTimeoutMs: config.helloTimeoutSeconds * 1000,
   logClientAddress: config.logClientAddress,
   roomTtlMs: config.roomTtlDays * 24 * 60 * 60 * 1000,
 });

@@ -359,52 +359,72 @@ test("a connection whose handshake never completes is given up and tried again",
   expect(Date.now() - started).toBeGreaterThan(9_000);
   await ctx.close();
 });
-test("a link whose handshake always takes 12 s still connects, on a later attempt", async ({ browser, baseURL }) => {
-  test.setTimeout(120_000);
-  const target = new URL(baseURL!);
-  // Passes everything through, but each WebSocket handshake reaches the server only after 12 s. (The answer
-  // must not be the slow part: the server gives a client 10 s from its answer to say hello.)
-  const sockets = new Set<net.Socket>();
-  const proxy = net.createServer((client) => {
-    sockets.add(client);
-    client.on("error", () => {});
-    client.once("data", (first) => {
-      const upstream = net.connect(Number(target.port || 80), target.hostname);
-      sockets.add(upstream);
-      upstream.on("error", () => client.destroy());
-      client.on("close", () => upstream.destroy());
-      upstream.on("close", () => client.destroy());
-      upstream.pipe(client);
-      if (!/^upgrade:\s*websocket/im.test(first.toString("latin1"))) {
-        upstream.write(first);
-        client.pipe(upstream);
-        return;
-      }
-      setTimeout(() => {
-        if (client.destroyed) return;
-        upstream.write(first);
-        client.pipe(upstream);
-      }, 12_000);
+for (const leg of ["request", "answer"] as const) {
+  test(`a link whose handshake ${leg} always takes 12 s still connects, on a later attempt`, async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const target = new URL(baseURL!);
+    // Passes everything through, but holds each WebSocket handshake's request (on its way to the server) or
+    // answer (on its way back) for 12 s.
+    const sockets = new Set<net.Socket>();
+    const proxy = net.createServer((client) => {
+      sockets.add(client);
+      client.on("error", () => {});
+      client.once("data", (first) => {
+        const upstream = net.connect(Number(target.port || 80), target.hostname);
+        sockets.add(upstream);
+        upstream.on("error", () => client.destroy());
+        client.on("close", () => upstream.destroy());
+        upstream.on("close", () => client.destroy());
+        const handshake = /^upgrade:\s*websocket/im.test(first.toString("latin1"));
+        const forward = () => {
+          upstream.write(first);
+          client.pipe(upstream);
+        };
+        if (!handshake) {
+          forward();
+          upstream.pipe(client);
+        } else if (leg === "request") {
+          upstream.pipe(client);
+          setTimeout(() => !client.destroyed && forward(), 12_000);
+        } else {
+          forward();
+          const held: Buffer[] = [];
+          let released = false;
+          upstream.on("data", (d: Buffer) => (released ? client.write(d) : held.push(d)));
+          setTimeout(() => {
+            released = true;
+            if (!client.destroyed) held.forEach((d) => client.write(d));
+          }, 12_000);
+        }
+      });
     });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const port = (proxy.address() as net.AddressInfo).port;
+    const ctx = await browser.newContext({
+      baseURL: `http://127.0.0.1:${port}`,
+      viewport: { width: 412, height: 900 },
+    });
+    try {
+      const page = await ctx.newPage();
+      const code = await apiRoom(page);
+      const started = Date.now();
+      await page.goto(`/r/${code}/remote`);
+      // The first attempt is given up after 10 s; the second waits 20 s, long enough for this link. With a
+      // slow answer, the server has to wait for the hello too: 30 s since the handshake.
+      await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting", { timeout: 15_000 });
+      await expectOpen(page, 40_000);
+      expect(Date.now() - started).toBeGreaterThan(20_000);
+    } finally {
+      await ctx.close();
+      sockets.forEach((s) => s.destroy());
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
   });
-  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-  const port = (proxy.address() as net.AddressInfo).port;
-  const ctx = await browser.newContext({ baseURL: `http://127.0.0.1:${port}`, viewport: { width: 412, height: 900 } });
-  try {
-    const page = await ctx.newPage();
-    const code = await apiRoom(page);
-    const started = Date.now();
-    await page.goto(`/r/${code}/remote`);
-    // The first attempt is given up after 10 s; the second waits 20 s, long enough for this link.
-    await expect(page.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting", { timeout: 15_000 });
-    await expectOpen(page, 40_000);
-    expect(Date.now() - started).toBeGreaterThan(20_000);
-  } finally {
-    await ctx.close();
-    sockets.forEach((s) => s.destroy());
-    await new Promise<void>((resolve) => proxy.close(() => resolve()));
-  }
-});
+}
+
 test("Start game waits for the room connection instead of dropping the tap", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
   const page = await ctx.newPage();
