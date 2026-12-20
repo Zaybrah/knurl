@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { engineStats } from "@knurl/rules";
+import { engineStats, roundPosition } from "@knurl/rules";
 import { CLOSE, Hub, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
@@ -33,12 +33,17 @@ const cricket: ClientMessageInput = { type: "game.start", config: { kind: "crick
 
 /**
  * The heaviest match the limits allow: 6-player Cricket, 4 legs of 295 turns, then a current leg at the
- * 300-turn cap (1,480 turns in all). Filler darts carry full-precision board positions, as a camera sends.
+ * 300-turn cap (1,480 turns in all). Every filler dart has a board position, stored to 0.1 mm.
  */
 function capLog(earlierLegs = 4) {
   const players = ["A", "B", "C", "D", "E", "F"];
+  // Spread over the whole board (radius 225 mm), with as many digits as a stored position can have.
   const filler = (i: number) =>
-    [0, 1, 2].map((k) => ({ segment: "S1" as const, x: Math.PI * (i + k) - 150.5, y: 150.5 - Math.E * (i + k) }));
+    [0, 1, 2].map((k) => ({
+      segment: "S1" as const,
+      x: roundPosition(224.95 * Math.sin(i * 1.7 + k) - 0.01),
+      y: roundPosition(224.95 * Math.cos(i * 1.3 + k) - 0.01),
+    }));
   const turns: {
     segment: "S1" | "T20" | "T19" | "T18" | "T17" | "T16" | "T15" | "DB" | "SB";
     x?: number;
@@ -236,8 +241,8 @@ describe("Hub cost bounds", () => {
     const atCap = size(4);
     // Four earlier legs of 295 turns add only their results and totals, not their darts.
     expect(atCap - first).toBeLessThan(1024);
-    // The current leg at its 300-turn cap, with full-precision positions on every dart, stays under 64 KB.
-    expect(atCap).toBeLessThan(64 * 1024);
+    // The current leg at its 300-turn cap, with a position on every dart, stays under 40 KB (about 35 KB).
+    expect(atCap).toBeLessThan(40 * 1024);
   });
 
   it("gives a device that joins mid-match the same state as the others", () => {
@@ -304,5 +309,20 @@ describe("Hub and pages from before protocol 1", () => {
     s.message(JSON.stringify({ type: "hello", protocol: 2, room, role: "remote" }));
     expect(closes).toEqual([CLOSE.outdated]);
     expect(inbox).toEqual([expect.objectContaining({ message: "Knurl was updated. Reload this page." })]);
+  });
+});
+
+describe("Hub board positions", () => {
+  it("stores and broadcasts positions to 0.1 mm, the echoed command included", () => {
+    const { join } = setup();
+    const a = join();
+    const b = join();
+    a.send(cricket);
+    a.send({ type: "throw", dart: { segment: "T20", x: 1.23456789, y: -102.98765 } });
+    const state = b.lastState();
+    expect(state.game?.turns[0]).toEqual([{ segment: "T20", x: 1.2, y: -103 }]);
+    expect(state.cause?.command).toMatchObject({ type: "throw", dart: { segment: "T20", x: 1.2, y: -103 } });
+    a.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S20", x: -0.04999, y: -150.05001 } });
+    expect(b.lastState().game?.turns[0]).toEqual([{ segment: "S20", x: -0, y: -150.1 }]);
   });
 });
