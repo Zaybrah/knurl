@@ -1,6 +1,6 @@
 import { canCheckOut, visitProblem, type EnteredVisit, type X01Config, type X01State } from "@knurl/rules";
 import { Button } from "@knurl/ui";
-import { Delete } from "lucide-react";
+import { Delete, Undo2 } from "lucide-react";
 import { useState } from "react";
 
 /** Common visit scores, one tap each. */
@@ -9,7 +9,7 @@ export const QUICK_SCORES = [26, 41, 45, 60, 81, 85, 100, 140, 180] as const;
 const BUST: EnteredVisit = { total: 0, darts: 3, bust: true };
 
 /**
- * Scores a whole visit as one number: a number pad, common scores, Bust and the checkout. Totals that
+ * Scores a whole visit as one number: a number pad, common scores, Bust, Undo and the checkout. Totals that
  * can't be what happened are explained (through onProblem) instead of sent; a checkout asks how many
  * darts it took when that isn't clear from the score.
  */
@@ -18,12 +18,17 @@ export function TotalPad({
   disabled,
   onVisit,
   onProblem,
+  onUndo,
+  canUndo,
 }: {
   game: X01State;
   disabled: boolean;
   onVisit: (visit: EnteredVisit) => void;
   /** Why the last total was refused, or null once there is nothing to explain. */
   onProblem: (problem: string | null) => void;
+  /** Undo sits in the pad, so the pad and its actions fit one short screen. */
+  onUndo: () => void;
+  canUndo: boolean;
 }) {
   const [typed, setTyped] = useState("");
   // A checkout waiting for its number of darts.
@@ -59,6 +64,11 @@ export function TotalPad({
   // The suggested route's number of darts is the likely answer to "How many darts?".
   const likely = asking?.includes(game.checkout?.length ?? 0) ? game.checkout!.length : asking?.at(-1);
   const value = typed === "" ? null : Number(typed);
+  const digit = (d: string) => (
+    <Button key={d} disabled={disabled} onClick={() => press(d)}>
+      {d}
+    </Button>
+  );
   const left = value !== null && value <= remaining ? remaining - value : null;
 
   if (asking) {
@@ -96,7 +106,8 @@ export function TotalPad({
           <span className="total-left">{left !== null ? `${left} left` : ""}</span>
         ) : (
           checkout && (
-            <Button variant="primary" disabled={disabled} onClick={() => submit(remaining)}>
+            // Outlined, so Enter stays the one filled button on the pad.
+            <Button variant="ghost" className="total-checkout" disabled={disabled} onClick={() => submit(remaining)}>
               Checkout {remaining}
             </Button>
           )
@@ -108,16 +119,10 @@ export function TotalPad({
             {n}
           </Button>
         ))}
-        <Button variant="danger" disabled={disabled} onClick={() => submit(0, BUST)}>
-          Bust
-        </Button>
       </div>
+      {/* 1 2 3 Delete / 4 5 6 Bust / 7 8 9 Undo / 0 Enter */}
       <div className="total-keys" role="group" aria-label="Number pad">
-        {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
-          <Button key={d} disabled={disabled} onClick={() => press(d)}>
-            {d}
-          </Button>
-        ))}
+        {["1", "2", "3"].map(digit)}
         <Button
           aria-label="Delete last digit"
           disabled={disabled || typed === ""}
@@ -128,11 +133,20 @@ export function TotalPad({
         >
           <Delete aria-hidden="true" />
         </Button>
-        <Button disabled={disabled} onClick={() => press("0")}>
+        {["4", "5", "6"].map(digit)}
+        <Button variant="danger" disabled={disabled} onClick={() => submit(0, BUST)}>
+          Bust
+        </Button>
+        {["7", "8", "9"].map(digit)}
+        <Button id="remote-undo" onClick={onUndo} disabled={!canUndo}>
+          <Undo2 aria-hidden="true" /> Undo
+        </Button>
+        <Button className="total-wide" disabled={disabled} onClick={() => press("0")}>
           0
         </Button>
         <Button
           variant="primary"
+          className="total-wide"
           aria-label={value === null ? "Enter score" : `Enter ${value}`}
           disabled={disabled || value === null}
           onClick={() => submit(value!)}

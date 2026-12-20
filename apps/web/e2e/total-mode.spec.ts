@@ -172,3 +172,47 @@ test("darts still waiting when Knurl is updated are kept and sent after the relo
   await expect(remote.getByTestId("remote-player")).toContainText("Bob");
   await ctx.close();
 });
+
+for (const [width, height, needed] of [
+  [412, 900, ["Enter score", "Bust", "Undo"]],
+  [390, 844, ["Enter score", "Bust", "Undo"]],
+  [360, 640, ["Enter score", "Bust", "Undo"]],
+  [320, 568, ["Enter score"]],
+] as const) {
+  test(`the Total pad fits a ${width}×${height} screen without scrolling`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const remote = await ctx.newPage();
+    const res = await remote.request.post("/api/rooms");
+    const { code } = (await res.json()) as { code: string };
+    await remote.goto(`/r/${code}/remote`);
+    await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+    await start301(remote);
+    await remote.getByRole("radio", { name: "Total" }).click();
+    const onScreen = async (state: string) => {
+      for (const name of needed) {
+        const box = (await remote.getByRole("button", { name, exact: true }).boundingBox())!;
+        expect(box.y + box.height, `${state}: ${name}`).toBeLessThanOrEqual(height);
+      }
+      // No control of the pad overlaps another.
+      const boxes = await remote
+        .locator(".total-pad .k-btn")
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++) {
+          const [a, b] = [boxes[i]!, boxes[j]!];
+          const apart = a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+          expect(apart, `${state}: pad buttons ${i} and ${j} overlap`).toBe(true);
+        }
+      await shot(remote, `fit-${width}x${height}-${state}`);
+    };
+    await onScreen("first-visit");
+    // After two visits, with a last visit to show; then Ann on a finish, with the Checkout button.
+    await quick(remote, 140);
+    await quick(remote, 100);
+    await quick(remote, 60);
+    await quick(remote, 26);
+    await expect(remote.getByRole("button", { name: "Checkout 101" })).toBeVisible();
+    await onScreen("checkout");
+    await ctx.close();
+  });
+}

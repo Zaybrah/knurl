@@ -289,6 +289,9 @@ export function Remote({ code }: { code: string }) {
     toast.putBack.turn === game.turnIndex &&
     toast.putBack.darts === current.darts.length;
   const score = scoreOf(game, game.currentPlayer);
+  // While the pad shows, it holds Undo, and the next player comes by itself after Enter: no Next button
+  // to tap by mistake (it would record no score). "No score" is a 0.
+  const padShown = totalMode && !game.turnClosed && !lastDart;
 
   return (
     <>
@@ -429,8 +432,15 @@ export function Remote({ code }: { code: string }) {
         </div>
         {totalMode ? (
           <div className="remote-board remote-board--total">
-            {!game.turnClosed && !lastDart && game.kind === "x01" && (
-              <TotalPad game={game} disabled={!canScore} onVisit={enterTotal} onProblem={setTotalProblem} />
+            {padShown && game.kind === "x01" && (
+              <TotalPad
+                game={game}
+                disabled={!canScore}
+                onVisit={enterTotal}
+                onProblem={setTotalProblem}
+                onUndo={undo}
+                canUndo={canUndo}
+              />
             )}
           </div>
         ) : (
@@ -448,7 +458,7 @@ export function Remote({ code }: { code: string }) {
             />
           </div>
         )}
-        <div className={`remote-actions${totalMode ? " remote-actions--total" : ""}`}>
+        <div className={`remote-actions${totalMode ? " remote-actions--total" : ""}`} hidden={padShown}>
           <Button id="remote-undo" onClick={undo} disabled={!canUndo}>
             <Undo2 aria-hidden="true" /> Undo
           </Button>

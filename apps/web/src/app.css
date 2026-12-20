@@ -289,8 +289,61 @@ a {
 }
 .total-keys {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: var(--k-space-2);
+}
+.total-keys .total-wide {
+  grid-column: span 2;
+}
+.total-checkout {
+  box-shadow: inset 0 0 0 2px var(--k-brass);
+  color: var(--k-brass);
+}
+.remote-actions[hidden] {
+  display: none;
+}
+/* Short phones: the pad, Bust, Undo and Enter fit one screen without scrolling. */
+@media (max-height: 740px) {
+  .phone--total {
+    gap: var(--k-space-2);
+  }
+  .phone--total .k-score--phone {
+    font-size: 56px;
+  }
+  .phone--total .last-visit {
+    min-height: 0;
+  }
+  .phone--total .remote-status {
+    height: 32px;
+  }
+  .phone--total .remote-status .k-toast {
+    min-height: 32px;
+    padding-block: 0;
+  }
+  .total-entry {
+    min-height: 44px;
+  }
+  .total-entry .k-btn,
+  .total-keys .k-btn {
+    min-height: 44px;
+  }
+  /* One row of common scores, swiped sideways. */
+  .total-quick {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 60px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .total-quick .k-btn {
+    min-height: 44px;
+  }
+}
+@media (max-height: 600px) {
+  /* The toast says what was entered, and the TV shows the last visit. */
+  .phone--total .last-visit {
+    display: none;
+  }
 }
 .total-keys .k-btn {
   min-height: var(--k-tap);
