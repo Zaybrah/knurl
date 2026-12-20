@@ -161,8 +161,10 @@ export function useRoom(code: string, role: Role): RoomConnection {
             resend = setTimeout(flush, 1000);
             return;
           }
+          // A reply about a queued command while holding is part of the burst being resent: no news yet.
+          if (i >= 0 && holding.current) return;
           setError({ message: m.message, at: Date.now() });
-          if (i >= 0 && !holding.current) {
+          if (i >= 0) {
             // Everything queued after a refused command was made on top of it, so it goes too.
             setDropped({ commands: pendingRef.current.slice(i).map((x) => x.command), message: m.message });
             commit(pendingRef.current.slice(0, i));
