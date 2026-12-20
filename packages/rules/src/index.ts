@@ -6,6 +6,7 @@ export { isOneDartFinish, isValidFinish, suggestCheckout } from "./checkout";
 export { engineStats } from "./engine";
 export { bobs27Target } from "./bobs27";
 export { hitsClockTarget } from "./clock";
+export { addDoubles, doubleAttempts, type DoubleRecord, type DoubleRecords } from "./doubles";
 export {
   correctDart,
   enterVisit,

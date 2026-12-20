@@ -1,4 +1,4 @@
-import type { HeatPoint, Segment } from "@knurl/rules";
+import { addDoubles, type DoubleRecords, type GameConfig, type HeatPoint, type Segment } from "@knurl/rules";
 import type { GameRecord } from "./store";
 import { gameFacts, type GameFacts } from "./summaries";
 
@@ -22,6 +22,22 @@ export interface PlayerSummary {
   segments: Partial<Record<Segment, number>>;
   /** Most recent board positions first, for a heatmap. */
   heat: HeatPoint[];
+  /** Darts aimed at each double and how many hit it, where the target is known (see doubleAttempts). */
+  doubles: DoubleRecords;
+  /**
+   * One entry per game the player threw in, newest first, for progress over time. `value` is the X01
+   * 3-dart average, Cricket marks per round, the Bob's 27 score (finished games only), or the Around the
+   * Clock hit rate in percent.
+   */
+  history: HistoryEntry[];
+}
+
+export interface HistoryEntry {
+  /** When the game started, in ms. */
+  at: number;
+  kind: GameConfig["kind"];
+  value: number;
+  darts: number;
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -52,10 +68,12 @@ export function summarisePlayer(
     cricket: { games: 0, darts: 0, marks: 0, marksPerRound: 0 },
     segments: {},
     heat: [],
+    doubles: {},
+    history: [],
   };
   const key = name.toLowerCase();
   for (const g of games) {
-    const { stats, winner, tie } = factsOf(g);
+    const { stats, winner, tie, doubles } = factsOf(g);
     g.log.config.players.forEach((player, seat) => {
       if (player.toLowerCase() !== key) return;
       const s = stats[seat]!;
@@ -77,6 +95,19 @@ export function summarisePlayer(
         out.cricket.darts += s.darts;
         out.cricket.marks += s.marks;
       }
+      addDoubles(out.doubles, doubles[seat] ?? {});
+      const kind = g.log.config.kind;
+      const value =
+        kind === "x01"
+          ? s.threeDartAverage
+          : kind === "cricket"
+            ? s.marksPerRound
+            : kind === "bobs27"
+              ? g.status === "finished"
+                ? s.points
+                : null
+              : Math.round((s.marks / s.darts) * 100);
+      if (value !== null) out.history.push({ at: g.createdAt, kind, value, darts: s.darts });
       for (const [seg, n] of Object.entries(s.segments) as [Segment, number][]) {
         out.segments[seg] = (out.segments[seg] ?? 0) + n;
       }

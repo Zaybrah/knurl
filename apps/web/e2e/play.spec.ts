@@ -778,9 +778,8 @@ test("offline mid-visit, taps and Next are kept and sent in order when the conne
   await tap(remote, "T20");
   await tap(remote, "T20");
   await expect(slot(remote, 1)).toHaveAccessibleName(/^T20, waiting/);
-  await expect(remote.getByTestId("remote-hint")).toHaveText(
-    "Offline · 2 darts waiting, sent when the connection is back",
-  );
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Kept, and sent once you're back online");
+  await expect(remote.getByTestId("phone-bar")).toContainText("Offline · 2 waiting");
   await remote.getByRole("button", { name: "Next player" }).click();
   await expect(remote.getByTestId("remote-player")).toContainText("Bob");
   await tap(remote, "S5");

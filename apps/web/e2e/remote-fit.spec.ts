@@ -117,7 +117,10 @@ test("darts waiting to be sent keep the visit's slots inside a 320 px screen", a
     }));
   expect(await spill()).toEqual({ page: 320, slots: 0 });
   // Still one screen offline: the hint says what is waiting, in place of the banner.
-  await expect(remote.getByTestId("remote-hint")).toHaveText(/^Offline · 3 darts waiting/);
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Kept, and sent once you're back online");
+  await expect(remote.getByTestId("phone-bar")).toContainText("Offline · 3 waiting");
+  // One line: the hint leaves the board room.
+  expect(await remote.getByTestId("remote-hint").evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(24);
   await expectFits(remote, 320, 568, "waiting");
   // Sent once the connection is back: the slots show points again, and still fit.
   await ctx.setOffline(false);

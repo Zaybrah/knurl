@@ -1053,6 +1053,115 @@ a {
   width: 100%;
   height: auto;
 }
+/* Progress: one bar per day or game from a zero line (negative values go down), the latest in brass; each
+   value is written under its bar, and in the text for screen readers. */
+.progress {
+  margin: 0;
+  display: grid;
+  gap: var(--k-space-2);
+}
+.progress figcaption {
+  font-size: var(--k-text-sm);
+  flex-wrap: wrap;
+}
+.progress__bars,
+.progress__values {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.progress__bars {
+  position: relative;
+  height: 96px;
+}
+/* The zero line. */
+.progress__bars::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: var(--zero);
+  border-top: 1px solid var(--k-line);
+}
+.progress__bars li,
+.progress__values li {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.progress__bars li {
+  position: relative;
+}
+.progress__bar {
+  position: absolute;
+  inset-inline: 0;
+  min-height: 2px;
+  border-radius: 3px;
+  background: var(--k-ink-dim);
+}
+.progress__bars .is-latest .progress__bar {
+  background: var(--k-brass);
+}
+/* A value of 0 is a short mark sitting on the zero line, not a bar hanging past it. */
+.progress__bar.is-zero {
+  top: calc(var(--zero) - 2px) !important;
+  height: 2px !important;
+}
+.progress__values li {
+  text-align: center;
+  font-size: var(--k-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--k-ink-muted);
+}
+.progress__values .is-latest {
+  color: var(--k-ink);
+  font-weight: var(--k-weight-bold);
+}
+.progress__axis {
+  font-size: var(--k-text-xs);
+  color: var(--k-ink-muted);
+}
+/* Doubles: D1 to D20 and the bull, 7 to a row. A double with enough darts is shaded by its hit rate (a neutral
+   ramp; the rate is also written); one with fewer keeps the plain fill. Brass marks only the best. */
+.doubles-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.doubles-grid li {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 6px 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-raise);
+  font-variant-numeric: tabular-nums;
+}
+.doubles-grid .is-rated {
+  background: color-mix(in srgb, var(--k-ink) calc(8% + var(--rate, 0) * 24%), var(--k-raise));
+}
+.doubles-grid b {
+  font-size: var(--k-text-sm);
+}
+.doubles-grid__name,
+.doubles-grid__count {
+  font-size: var(--k-text-xs);
+  color: var(--k-ink-muted);
+}
+.doubles-grid .is-empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--k-line);
+  color: var(--k-ink-dim);
+}
+.doubles-grid .is-best {
+  box-shadow: inset 0 0 0 2px var(--k-brass);
+}
+.doubles-grid .is-weak {
+  box-shadow: inset 0 0 0 2px var(--k-bad-line);
+}
 
 /* Landing page */
 .landing {

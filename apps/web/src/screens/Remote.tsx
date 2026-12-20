@@ -454,9 +454,8 @@ export function Remote({ code }: { code: string }) {
               {room.queueFull
                 ? `Too many darts waiting (${countQueued(room.pending.map((e) => e.command))}). Reconnect to send them, then carry on`
                 : offline
-                  ? waitingCount > 0
-                    ? `Offline · ${countQueued(room.pending.map((e) => e.command))} waiting, sent when the connection is back`
-                    : "Offline · taps are kept and sent when the connection is back"
+                  ? // The bar says "Offline" and how many are waiting, so one short line here.
+                    "Kept, and sent once you're back online"
                   : !connected
                     ? "Tapping is paused until the connection is back"
                     : selected
