@@ -429,13 +429,13 @@ test("when the server refuses Next player, the board closes again and the error 
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
   const remote = await ctx.newPage();
   const code = await apiRoom(remote);
-  // The server answers this takeout as a busy room would.
+  // The server refuses this takeout, as when a leg has reached its turn limit.
   await remote.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = JSON.parse(String(m)) as { type: string; id?: string };
       if (msg.type !== "takeout") return server.send(m);
-      const error = { type: "error", code: "rate-limited", message: "This room is busy; slow down", id: msg.id };
+      const error = { type: "error", code: "game-too-long", message: "A leg can have at most 300 turns", id: msg.id };
       setTimeout(() => ws.send(JSON.stringify(error)), 300);
     });
     server.onMessage((m) => ws.send(m));
@@ -447,9 +447,50 @@ test("when the server refuses Next player, the board closes again and the error 
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
   await remote.getByRole("button", { name: "Next player" }).click();
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "false");
-  await expect(remote.getByText("This room is busy; slow down")).toBeVisible();
+  // The refusal takes the Next back: the visit is closed again, and the phone says what was not added and why.
+  await expect(remote.getByText("Not added: Next player. A leg can have at most 300 turns.")).toBeVisible();
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
-  await expect(remote.getByTestId("remote-hint")).toHaveText("Visit done. Darts out, then Next player");
+  await expect(slot(remote, 2)).toHaveAccessibleName(/^S1,/);
+  await ctx.close();
+});
+
+test("a Next the server answers with rate-limited is kept and sent again, not reported as refused", async ({
+  browser,
+}) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const remote = await ctx.newPage();
+  const code = await apiRoom(remote);
+  let limited = 0;
+  // The first takeout gets "too fast", as in a busy room; the resend goes through.
+  await remote.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = JSON.parse(String(m)) as { type: string; id?: string };
+      if (msg.type === "takeout" && limited === 0) {
+        limited++;
+        const error = { type: "error", code: "rate-limited", message: "This room is busy; slow down", id: msg.id };
+        // At once: a server answers commands in the order they arrive.
+        return void ws.send(JSON.stringify(error));
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  for (const s of ["S1", "S1", "S1"]) await tap(remote, s);
+  await remote.getByRole("button", { name: "Next player" }).click();
+  await tap(remote, "T20");
+  await expect(remote.getByTestId("remote-player")).toContainText("Player 2");
+  await expect(remote.getByTestId("remote-player")).toContainText("441");
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20, 60 points/, { timeout: 10_000 });
+  expect(limited).toBe(1);
+  await expect(remote.getByText(/Not added/)).toHaveCount(0);
+  const room = (await (await remote.request.get(`/api/rooms/${code}`)).json()) as {
+    game: { summary: { turnIndex: number } };
+  };
+  expect(room.game.summary.turnIndex).toBe(1);
   await ctx.close();
 });
 test("a screen that throws shows Something went wrong with Reload, and reports the error without personal data", async ({
@@ -529,25 +570,173 @@ test("taps keep counting when the phone is a whole visit behind", async ({ brows
   for (let i = 0; i < 3; i++) await miss.click();
   await next.click();
   for (let i = 0; i < 3; i++) await miss.click();
-  await remote.waitForTimeout(400);
-  // Pressed while the phone has not yet seen the first visit end.
+  // From the second Next on, the board must never stop taking taps while the server catches up.
+  await remote.evaluate(() => {
+    const board = document.querySelector(".remote-board")!;
+    const w = window as unknown as { closedCount: number };
+    w.closedCount = 0;
+    new MutationObserver(() => {
+      if (board.getAttribute("aria-disabled") === "true") w.closedCount++;
+    }).observe(board, { attributes: true });
+  });
   await next.click();
-  // Once the phone shows Player 2's full visit, its Next is still on the way: the board must take a tap.
-  const disabled = await remote.waitForFunction(
-    () => {
-      const head = document.querySelector('[data-testid="remote-player"]')?.textContent ?? "";
-      const third = document.querySelectorAll('[aria-label="This visit"] button')[2];
-      if (!head.includes("Player 2") || !third?.getAttribute("aria-label")?.startsWith("MISS")) return null;
-      return document.querySelector(".remote-board")?.getAttribute("aria-disabled");
-    },
-    null,
-    { polling: "raf" },
-  );
-  expect(await disabled.jsonValue()).toBe("false");
+  // Both visits' answers arrive in this second, while the phone already shows Player 1's next visit.
+  await remote.waitForTimeout(1200);
   await tap(remote, "T20");
+  expect(await remote.evaluate(() => (window as unknown as { closedCount: number }).closedCount)).toBe(0);
   await expect(remote.getByTestId("remote-player")).toContainText("Player 1");
   await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
   await expect(remote.getByTestId("remote-player")).toContainText("441");
+  await ctx.close();
+});
+
+/** A page's room connection that a test can cut, as when a phone loses Wi-Fi, and give back. */
+async function cuttableSocket(page: Page) {
+  let offline = false;
+  let deaf = false;
+  let cutAfterThrow = false;
+  const open: { close: (o: { code: number }) => Promise<void> }[] = [];
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    if (offline) return void ws.close({ code: 1001 });
+    const server = ws.connectToServer();
+    open.push(ws);
+    ws.onMessage((m) => {
+      server.send(m);
+      // The dart reaches the server, but the connection dies before its answer comes back.
+      if (cutAfterThrow && (JSON.parse(String(m)) as { type: string }).type === "throw") {
+        cutAfterThrow = false;
+        offline = true;
+        void ws.close({ code: 1001 });
+      }
+    });
+    server.onMessage((m) => {
+      if (!deaf) ws.send(m);
+    });
+  });
+  return {
+    /** The server's answers stop arriving, while the page keeps sending. */
+    deafen() {
+      deaf = true;
+    },
+    cut() {
+      offline = true;
+      open.splice(0).forEach((s) => void s.close({ code: 1001 }));
+    },
+    restore() {
+      offline = false;
+      deaf = false;
+    },
+    cutAfterNextThrow() {
+      cutAfterThrow = true;
+    },
+  };
+}
+
+test("offline mid-visit, taps and Next are kept and sent in order when the connection is back", async ({ browser }) => {
+  const scoreboardContext = await newContext(browser, { viewport: { width: 1280, height: 720 } });
+  const remoteContext = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const scoreboard = await scoreboardContext.newPage();
+  const remote = await remoteContext.newPage();
+  const code = await apiRoom(scoreboard);
+  const socket = await cuttableSocket(remote);
+  await scoreboard.goto(`/r/${code}/scoreboard`);
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await tap(remote, "T20");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("441");
+
+  // Mid-visit the Wi-Fi drops. Scoring carries on.
+  socket.cut();
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+  await tap(remote, "T20");
+  await tap(remote, "T20");
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^T20, waiting/);
+  await expect(remote.getByTestId("remote-hint")).toHaveText(
+    "Offline · 2 darts waiting, sent when the connection is back",
+  );
+  await remote.getByRole("button", { name: "Next player" }).click();
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await tap(remote, "S5");
+  // Undo takes back what was not sent yet.
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(remote.getByText("Took back S5 (not sent yet)")).toBeVisible();
+  await tap(remote, "S1");
+  await expect(remote.getByTestId("remote-player")).toContainText("500");
+  await shot(remote, "remote-offline-waiting");
+  // The TV has seen none of it.
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("441");
+
+  socket.restore();
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  // Everything arrives in order: Ann's 180, the Next, Bob's S1.
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
+  await expect(scoreboard.getByTestId("score-1")).toHaveText("500");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("321");
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^S1, 1 points/);
+  await expect(remote.getByText(/waiting/)).toHaveCount(0);
+  await scoreboardContext.close();
+  await remoteContext.close();
+});
+
+test("darts kept offline are refused visibly when another device moved the game on", async ({ browser }) => {
+  const phoneContext = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const otherContext = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await phoneContext.newPage();
+  const other = await otherContext.newPage();
+  const code = await apiRoom(phone);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await tap(phone, "T20");
+  await other.goto(`/r/${code}/remote`);
+  await expect(other.getByTestId("remote-player")).toContainText("441");
+
+  socket.cut();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+  await tap(phone, "T19");
+  await tap(phone, "T18");
+  // Meanwhile someone scores the second dart on another phone.
+  await tap(other, "S1");
+  await expect(other.getByTestId("remote-player")).toContainText("440");
+
+  socket.restore();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  await expect(phone.getByText("Not added: T19, T18. The game moved on before this was sent.")).toBeVisible();
+  await shot(phone, "remote-queued-refused");
+  // The phone shows the game as it is: T20 and the other phone's S1.
+  await expect(slot(phone, 1)).toHaveAccessibleName(/^S1, 1 points/);
+  await expect(phone.getByTestId("remote-player")).toContainText("440");
+  await expect(other.getByTestId("remote-player")).toContainText("440");
+  await phoneContext.close();
+  await otherContext.close();
+});
+
+test("a dart that reached the server before the connection died is not added twice", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await expect(phone.getByTestId("remote-player")).toContainText("501");
+  socket.cutAfterNextThrow();
+  await tap(phone, "T20");
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, waiting/);
+  socket.restore();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  // The server says it already has it: no second T20, and no refusal.
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, 60 points/);
+  await expect(slot(phone, 1)).toHaveAccessibleName(/^Dart 2/);
+  await expect(phone.getByTestId("remote-player")).toContainText("441");
+  await expect(phone.getByText(/Not added/)).toHaveCount(0);
+  const state = (await (await phone.request.get(`/api/rooms/${code}`)).json()) as { game: { turns: unknown[][] } };
+  expect(state.game.turns[0]).toHaveLength(1);
   await ctx.close();
 });
 test("plays a first-to-2 match: leg won screen, next leg, match over", async ({ browser }) => {
@@ -691,5 +880,78 @@ test("the landing page links to a plain privacy note", async ({ browser }) => {
   await expect(page.getByText("never the full address", { exact: false })).toBeVisible();
   await expect(page.getByText("A room that nobody has used for 30 days is deleted", { exact: false })).toBeVisible();
   await shot(page, "privacy");
+  await ctx.close();
+});
+
+test("a phone with 65 unanswered commands rejoins, and each is applied once", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await expect(phone.getByTestId("remote-player")).toContainText("501");
+  // The link goes dead: the phone still sends, but no answer comes back.
+  socket.deafen();
+  const miss = phone.getByRole("button", { name: "Miss", exact: true });
+  const next = phone.getByRole("button", { name: "Next player" });
+  for (let visit = 0; visit < 16; visit++) {
+    for (let d = 0; d < 3; d++) await miss.click();
+    await next.click();
+  }
+  await miss.click();
+  // 65 commands sent without an answer; the hello lists the last 64 and the oldest is acked when resent.
+  socket.cut();
+  socket.restore();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  // The room's budget lets the queue in over a few seconds, in order.
+  const position = async () => {
+    const room = (await (await phone.request.get(`/api/rooms/${code}`)).json()) as {
+      game: { turns: unknown[][]; summary: { turnIndex: number } };
+    };
+    return [room.game.summary.turnIndex, room.game.turns.at(-1)!.length];
+  };
+  await expect.poll(position, { timeout: 60_000 }).toEqual([16, 1]);
+  await expect(phone.getByText(/waiting/i)).toHaveCount(0);
+  await expect(phone.getByText(/Not added/)).toHaveCount(0);
+  await ctx.close();
+});
+
+test("a full queue takes no more darts and says so, and empties when the connection is back", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const phone = await ctx.newPage();
+  const code = await apiRoom(phone);
+  const socket = await cuttableSocket(phone);
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  await expect(phone.getByTestId("remote-player")).toContainText("501");
+  socket.cut();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
+  const miss = phone.getByRole("button", { name: "Miss", exact: true });
+  const next = phone.getByRole("button", { name: "Next player" });
+  for (let visit = 0; visit < 25; visit++) {
+    for (let d = 0; d < 3; d++) await miss.click();
+    await next.click();
+  }
+  // 100 waiting: nothing more is taken, and the phone says why.
+  await expect(miss).toBeDisabled();
+  await expect(next).toBeDisabled();
+  await expect(phone.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
+  await expect(phone.getByTestId("remote-hint")).toHaveText(
+    "Too many darts waiting (75 darts and Next player 25×). Reconnect to send them, then carry on",
+  );
+  socket.restore();
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open", { timeout: 20_000 });
+  const turn = async () =>
+    ((await (await phone.request.get(`/api/rooms/${code}`)).json()) as { game: { summary: { turnIndex: number } } })
+      .game.summary.turnIndex;
+  await expect.poll(turn, { timeout: 60_000 }).toBe(25);
+  await expect(phone.getByText(/waiting/i)).toHaveCount(0);
+  await expect(miss).toBeEnabled();
+  await expect(phone.getByText(/Not added/)).toHaveCount(0);
   await ctx.close();
 });

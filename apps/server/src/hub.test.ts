@@ -326,3 +326,132 @@ describe("Hub board positions", () => {
     expect(b.lastState().game?.turns[0]).toEqual([{ segment: "S20", x: -0, y: -150.1 }]);
   });
 });
+
+describe("Hub queued commands", () => {
+  const expectAt = (game: string, turn: number, darts: number) => ({ game, turn, darts });
+
+  it("applies an op once; sent again it is confirmed with ack and changes nothing", () => {
+    const { join } = setup();
+    const a = join();
+    const b = join();
+    a.send(cricket);
+    const game = a.lastState().game!.id;
+    a.send({ type: "throw", id: "op1", op: "op1", dart: { segment: "T20" }, expect: expectAt(game, 0, 0) });
+    expect(a.lastState().cause?.command).toMatchObject({ op: "op1" });
+    const states = b.inbox.filter((m) => m.type === "state").length;
+    a.send({ type: "throw", id: "op1", op: "op1", dart: { segment: "T20" }, expect: expectAt(game, 0, 0) });
+    expect(a.inbox.at(-1)).toEqual({ type: "ack", op: "op1" });
+    expect(b.inbox.filter((m) => m.type === "state")).toHaveLength(states);
+    expect(b.lastState().game?.turns[0]).toEqual([{ segment: "T20" }]);
+  });
+
+  it("refuses a command whose position moved on, with its id, and applies one that still fits", () => {
+    const { join } = setup();
+    const phone = join();
+    const camera = join("camera");
+    phone.send(cricket);
+    const game = phone.lastState().game!.id;
+    // Made when the visit had no darts, but another device threw first.
+    camera.send({ type: "throw", dart: { segment: "S20" } });
+    phone.send({ type: "throw", id: "q1", op: "q1", dart: { segment: "T20" }, expect: expectAt(game, 0, 0) });
+    expect(phone.errors().at(-1)).toMatchObject({ code: "game-moved", id: "q1" });
+    expect(phone.lastState().game?.turns[0]).toEqual([{ segment: "S20" }]);
+    phone.send({ type: "throw", id: "q2", op: "q2", dart: { segment: "T19" }, expect: expectAt(game, 0, 1) });
+    phone.send({ type: "takeout", id: "q3", op: "q3", expect: expectAt(game, 0, 2) });
+    expect(phone.lastState().game?.summary.turnIndex).toBe(1);
+    // Another game id is never a fit.
+    phone.send({ type: "takeout", id: "q4", op: "q4", expect: expectAt("g_other", 1, 0) });
+    expect(phone.errors().at(-1)).toMatchObject({ code: "game-moved", id: "q4" });
+  });
+
+  it("refuses everything queued after a refused command, even where its position fits again", () => {
+    const { join } = setup();
+    const phone = join();
+    const camera = join("camera");
+    phone.send(cricket);
+    const game = phone.lastState().game!.id;
+    phone.send({ type: "throw", dart: { segment: "T20" } });
+    // Kept offline: two darts after T20. Meanwhile another device scores the second dart.
+    camera.send({ type: "throw", dart: { segment: "S1" } });
+    phone.send({ type: "throw", id: "a", op: "a", dart: { segment: "T19" }, expect: expectAt(game, 0, 1) });
+    // Its position (two darts in the visit) holds again, but it was made on top of the refused T19.
+    phone.send({
+      type: "throw",
+      id: "b",
+      op: "b",
+      dart: { segment: "T18" },
+      expect: { ...expectAt(game, 0, 2), after: "a" },
+    });
+    expect(phone.errors().map((e) => e.type === "error" && [e.code, e.id])).toEqual([
+      ["game-moved", "a"],
+      ["game-moved", "b"],
+    ]);
+    expect(phone.lastState().game?.turns[0]).toEqual([{ segment: "T20" }, { segment: "S1" }]);
+    // After an applied command, the next one goes in.
+    phone.send({ type: "throw", id: "c", op: "c", dart: { segment: "T17" }, expect: expectAt(game, 0, 2) });
+    phone.send({ type: "takeout", id: "d", op: "d", expect: { ...expectAt(game, 0, 3), after: "c" } });
+    expect(phone.lastState().game?.summary.turnIndex).toBe(1);
+  });
+
+  it("tells a rejoining phone which of its pending ops were applied, even after the room emptied", () => {
+    const { hub, join, room } = setup();
+    const a = join();
+    a.send(cricket);
+    const game = a.lastState().game!.id;
+    a.send({ type: "throw", id: "x1", op: "x1", dart: { segment: "T20" }, expect: expectAt(game, 0, 0) });
+    // The phone loses its connection before it sees the result; it was alone, so the room leaves memory.
+    a.session.close();
+    expect(hub.liveRooms()).not.toContain(room);
+    const b = connect(hub);
+    b.send({ type: "hello", protocol: 1, room, role: "remote", pending: ["x1", "x2"] });
+    expect(b.lastState().applied).toEqual(["x1"]);
+    expect(b.lastState().game?.turns[0]).toEqual([{ segment: "T20" }]);
+    // Sending x1 again is harmless.
+    b.send({ type: "throw", id: "x1", op: "x1", dart: { segment: "T20" }, expect: expectAt(game, 0, 0) });
+    expect(b.inbox.at(-1)).toEqual({ type: "ack", op: "x1" });
+    expect(b.lastState().game?.turns[0]).toEqual([{ segment: "T20" }]);
+  });
+
+  it("joins with any number of pending ops: the last 64 are checked, older ones are acked when resent", () => {
+    const { hub, join, room } = setup({ roomBurst: 1e9, burst: 1e9 });
+    const a = join();
+    a.send(cricket);
+    for (let i = 0; i < 65; i++) a.send({ type: "takeout", op: `p${i}` });
+    const ops = Array.from({ length: 65 }, (_, i) => `p${i}`);
+    const b = connect(hub);
+    b.send({ type: "hello", protocol: 1, room, role: "remote", pending: ops });
+    expect(b.inbox.map((m) => m.type)).toEqual(["welcome", "members", "state"]);
+    expect(b.lastState().applied).toEqual(ops.slice(1));
+    b.send({ type: "takeout", op: "p0" });
+    expect(b.inbox.at(-1)).toEqual({ type: "ack", op: "p0" });
+  });
+
+  it("knows an op applied in the previous game, as the winning dart before a rematch", () => {
+    const { hub, join, room } = setup();
+    const a = join();
+    a.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 40 } });
+    const first = a.lastState().game!.id;
+    a.send({ type: "throw", id: "w1", op: "w1", dart: { segment: "D20" }, expect: expectAt(first, 0, 0) });
+    expect(a.lastState().game?.summary.finished).toBe(true);
+    // The answer is lost; meanwhile the TV starts a rematch.
+    a.session.close();
+    const tv = join("scoreboard");
+    tv.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 40 } });
+    const phone = connect(hub);
+    phone.send({ type: "hello", protocol: 1, room, role: "remote", pending: ["w1"] });
+    expect(phone.lastState().applied).toEqual(["w1"]);
+    phone.send({ type: "throw", id: "w1", op: "w1", dart: { segment: "D20" }, expect: expectAt(first, 0, 0) });
+    expect(phone.inbox.at(-1)).toEqual({ type: "ack", op: "w1" });
+    expect(phone.errors()).toHaveLength(0);
+  });
+
+  it("remembers the last 128 ops of a game", () => {
+    const { hub, join, room } = setup({ roomBurst: 1e9, burst: 1e9 });
+    const a = join();
+    a.send(cricket);
+    for (let i = 0; i < 129; i++) a.send({ type: "takeout", op: `t${i}` });
+    const b = connect(hub);
+    b.send({ type: "hello", protocol: 1, room, role: "remote", pending: ["t0", "t1", "t128"] });
+    expect(b.lastState().applied).toEqual(["t1", "t128"]);
+  });
+});

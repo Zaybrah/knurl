@@ -1,11 +1,12 @@
-import { playerStats, rematchConfig, type Dart, type GameState } from "@knurl/rules";
+import { playerStats, rematchConfig, type Dart, type GameState, type TurnSummary } from "@knurl/rules";
 import { Board, Button, DartSlots, Legs, Score, spokenSegment, type BoardSelection } from "@knurl/ui";
 import { Undo2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { PhoneBar } from "../components/Bars";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt } from "../format";
+import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
 
@@ -25,9 +26,6 @@ function liveText(game: GameState): string {
   return `${dart} ${rest}${checkout}`;
 }
 
-/** Request ids for Next player, so a refusal from the server can be matched to it. */
-let nextSeq = 0;
-
 interface SlotRef {
   turn: number;
   index: number;
@@ -36,13 +34,28 @@ interface SlotRef {
 
 export function Remote({ code }: { code: string }) {
   const room = useRoom(code, "remote");
-  const { game, snapshot, send } = room;
+  const { snapshot, send } = room;
+  // What the phone shows: the server's game plus the throws and Nexts still on their way. On a slow
+  // network that is what makes a tap right after Next count, and offline it is what keeps scoring going.
+  const view = useMemo(
+    () =>
+      snapshot
+        ? withPending(
+            snapshot,
+            room.pending.map((e) => e.command),
+          )
+        : null,
+    [snapshot, room.pending],
+  );
+  const game = view?.game ?? null;
   // Two-tap correction: tap a dart slot, then tap where the dart really landed.
   const [selection, setSelection] = useState<SlotRef | null>(null);
   // Put back only applies to the turn it came from: same game, same turn, same number of darts.
   const [toast, setToast] = useState<{
     text: string;
     putBack?: { dart: Dart; game: string; turn: number; darts: number };
+    /** Stays longer: news the player must not miss. */
+    long?: boolean;
   } | null>(null);
   const [toastHeld, setToastHeld] = useState(false);
   const [typed, setTyped] = useState("");
@@ -55,32 +68,30 @@ export function Remote({ code }: { code: string }) {
       ? selection
       : null;
   if (selection && !selected) setSelection(null);
-  // After Next player the board opens at once, without waiting for the new visit to arrive: the server
-  // applies this phone's messages in order, so a dart sent now lands in the next visit. On a slow network
-  // several Nexts can be on the way, so this holds the visit the last one leads to, and ends once the
-  // state gets there (or the game changes).
-  const [nextTo, setNextTo] = useState<{ game: string; turn: number } | null>(null);
-  const nextPending = nextTo !== null && snapshot?.id === nextTo.game && snapshot.summary.turnIndex < nextTo.turn;
-  if (nextTo && !nextPending) setNextTo(null);
-  // If the server refuses a Next (busy room, match too long), that visit never comes: close the board
-  // again. The bar shows the server's message.
-  const [seenRefusal, setSeenRefusal] = useState(room.refused);
-  if (room.refused !== seenRefusal) {
-    setSeenRefusal(room.refused);
-    // "*": the connection's rate limit dropped messages unread, so the Next may be among them.
-    if (room.refused && (room.refused.id === "*" || room.refused.id.startsWith("next-"))) setNextTo(null);
+  // Commands the server refused (another device moved the game on first): say which, and why.
+  const [seenDropped, setSeenDropped] = useState(room.dropped);
+  if (room.dropped !== seenDropped) {
+    setSeenDropped(room.dropped);
+    if (room.dropped) {
+      setSelection(null);
+      setToast({ text: `Not added: ${listQueued(room.dropped.commands)}. ${room.dropped.message}.`, long: true });
+    }
   }
 
   useEffect(() => {
     // Paused while the toast is hovered or focused, so there is time to reach Put back.
     if (!toast || toastHeld) return;
-    const t = setTimeout(() => setToast(null), 5000);
+    const t = setTimeout(() => setToast(null), toast.long ? 10_000 : 5000);
     return () => clearTimeout(t);
   }, [toast, toastHeld]);
 
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
   const connected = room.status === "open";
+  // Offline after having joined: taps are kept and sent once the connection is back.
+  const offline = room.status === "reconnecting" && snapshot !== null;
+  // A full queue takes no more darts (never dropping any): the phone waits until some have been sent.
+  const canScore = (connected || offline) && !room.queueFull;
   const live = game ? liveText(game) : "";
   // One live region outside both layouts, so the switch to the win screen keeps it and its news is read.
   const region = (
@@ -137,17 +148,22 @@ export function Remote({ code }: { code: string }) {
   const previous = game.previousTurn ?? undefined;
   const lastDart = current.darts.at(-1);
 
+  const at = () => expectFrom(snapshot!.id, game);
   const enter = (dart: Dart) => {
     setToast(null);
     if (selected) send({ type: "correct", turn: selected.turn, index: selected.index, dart });
-    else send({ type: "throw", dart });
+    else room.queue({ type: "throw", dart }, at());
     setSelection(null);
   };
   const onBoard = (s: BoardSelection) => enter({ segment: s.segment, x: s.x, y: s.y });
   const undo = () => {
     setSelection(null);
-    // Which visit an undo leads to depends on what is still on the way, so wait for the server's state.
-    setNextTo(null);
+    if (!connected) {
+      // Offline, Undo takes back what has not been sent yet.
+      const taken = room.unqueueLast();
+      if (taken) setToast({ text: `Took back ${listQueued([taken])} (not sent yet)` });
+      return;
+    }
     if (lastDart) {
       const back: Dart = { segment: lastDart.segment };
       if (lastDart.x !== undefined && lastDart.y !== undefined) {
@@ -166,9 +182,7 @@ export function Remote({ code }: { code: string }) {
   const next = () => {
     setSelection(null);
     setToast(null);
-    // Always, even if this phone has not yet seen the visit close: the tap after Next must not be lost.
-    setNextTo({ game: snapshot!.id, turn: (nextPending ? nextTo.turn : game.turnIndex) + 1 });
-    send({ type: "takeout", id: `next-${++nextSeq}` });
+    room.queue({ type: "takeout" }, at());
   };
   const submitTyped = (e: FormEvent) => {
     e.preventDefault();
@@ -181,8 +195,15 @@ export function Remote({ code }: { code: string }) {
   const select = (turn: number) => (index: number) =>
     setSelection(selected?.turn === turn && selected.index === index ? null : { turn, index, game: snapshot!.id });
 
-  // The board takes taps while a dart can go in: during a visit, or to correct a dart.
-  const boardActive = connected && (!game.turnClosed || selected !== null || nextPending);
+  // The board takes taps while a dart can go in: during a visit (also offline), or to correct a dart.
+  const boardActive = canScore && (!game.turnClosed || (selected !== null && connected));
+  const lastQueued = room.pending.at(-1);
+  const canUndo = connected || (lastQueued !== undefined && !lastQueued.sent);
+  const waitingCount = room.pending.length;
+  const marked = (turn: TurnSummary, compact = false) =>
+    slotsFor(turn, game.kind, compact).map((s, i) =>
+      s && view!.waiting(turn.turn, i) ? { ...s, note: "Waiting" } : s,
+    );
   const canPutBack =
     connected &&
     !!toast?.putBack &&
@@ -198,6 +219,7 @@ export function Remote({ code }: { code: string }) {
         <PhoneBar
           code={code}
           room={room}
+          offline="Connection lost. Keep scoring: your taps are kept and sent when it is back."
           context={`${gameLabel(game.log.config).split(" · ")[0]}${game.legsToWin > 1 ? ` · Leg ${game.leg + 1}` : ""}`}
         />
         <div className="remote-head" data-testid="remote-player">
@@ -228,7 +250,7 @@ export function Remote({ code }: { code: string }) {
           )}
         </div>
         <DartSlots
-          darts={slotsFor(current, game.kind)}
+          darts={marked(current)}
           current={game.turnClosed ? undefined : current.darts.length}
           selected={selected?.turn === game.turnIndex ? selected.index : undefined}
           onSlotClick={connected ? select(game.turnIndex) : undefined}
@@ -240,7 +262,7 @@ export function Remote({ code }: { code: string }) {
             <>
               <span className="label">Last visit · {players[previous.player]}</span>
               <DartSlots
-                darts={slotsFor(previous, game.kind, true)}
+                darts={marked(previous, true)}
                 selected={selected?.turn === previous.turn ? selected.index : undefined}
                 onSlotClick={connected ? select(previous.turn) : undefined}
                 label={`Last visit, ${players[previous.player]}`}
@@ -268,7 +290,7 @@ export function Remote({ code }: { code: string }) {
                     const d = toast.putBack!.dart;
                     setToast(null);
                     setToastHeld(false);
-                    send({ type: "throw", dart: d });
+                    room.queue({ type: "throw", dart: d }, at());
                     document.getElementById("remote-undo")?.focus();
                   }}
                 >
@@ -278,19 +300,23 @@ export function Remote({ code }: { code: string }) {
             </div>
           ) : (
             <p className={`remote-hint${selected ? " is-correcting" : ""}`} data-testid="remote-hint">
-              {!connected
-                ? "Tapping is paused until the connection is back"
-                : selected
-                  ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
-                  : nextPending
-                    ? "Tap where the dart landed"
-                    : game.legWinner !== null
-                      ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
-                      : current.bust
-                        ? "Bust. Darts out, then Next player"
-                        : game.turnClosed
-                          ? "Visit done. Darts out, then Next player"
-                          : "Tap where the dart landed"}
+              {room.queueFull
+                ? `Too many darts waiting (${countQueued(room.pending.map((e) => e.command))}). Reconnect to send them, then carry on`
+                : offline
+                  ? waitingCount > 0
+                    ? `Offline · ${countQueued(room.pending.map((e) => e.command))} waiting, sent when the connection is back`
+                    : "Offline · taps are kept and sent when the connection is back"
+                  : !connected
+                    ? "Tapping is paused until the connection is back"
+                    : selected
+                      ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
+                      : game.legWinner !== null
+                        ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
+                        : current.bust
+                          ? "Bust. Darts out, then Next player"
+                          : game.turnClosed
+                            ? "Visit done. Darts out, then Next player"
+                            : "Tap where the dart landed"}
             </p>
           )}
         </div>
@@ -308,13 +334,13 @@ export function Remote({ code }: { code: string }) {
           />
         </div>
         <div className="remote-actions">
-          <Button id="remote-undo" onClick={undo} disabled={!connected}>
+          <Button id="remote-undo" onClick={undo} disabled={!canUndo}>
             <Undo2 aria-hidden="true" /> Undo
           </Button>
-          <Button onClick={() => enter({ segment: "MISS" })} disabled={!connected}>
+          <Button onClick={() => enter({ segment: "MISS" })} disabled={!canScore}>
             Miss
           </Button>
-          <Button variant="primary" onClick={next} disabled={!connected}>
+          <Button variant="primary" onClick={next} disabled={!canScore}>
             {game.legWinner !== null ? "Next leg" : "Next player"}
           </Button>
         </div>
@@ -335,9 +361,9 @@ export function Remote({ code }: { code: string }) {
                   setTyped(e.target.value);
                   setTypedError(false);
                 }}
-                disabled={!connected}
+                disabled={!canScore}
               />
-              <Button type="submit" disabled={!connected}>
+              <Button type="submit" disabled={!canScore}>
                 Enter
               </Button>
             </form>

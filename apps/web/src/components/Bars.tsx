@@ -17,10 +17,13 @@ export function PhoneBar({
   code,
   room,
   context,
+  offline = "Connection lost. The scores are safe on the server. Tapping is paused until the connection is back.",
 }: {
   code: string;
   room: RoomConnection;
   context?: string | undefined;
+  /** What the banner says while the connection is gone. */
+  offline?: string;
 }) {
   const c = CONNECTION[room.status];
   return (
@@ -35,11 +38,7 @@ export function PhoneBar({
           {c.text}
         </span>
       </header>
-      {room.status === "reconnecting" && (
-        <Banner tone="bad">
-          Connection lost. The scores are safe on the server. Tapping is paused until the connection is back.
-        </Banner>
-      )}
+      {room.status === "reconnecting" && <Banner tone="bad">{offline}</Banner>}
       {room.error && <Banner tone="bad">{room.error}</Banner>}
     </>
   );

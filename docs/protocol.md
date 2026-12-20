@@ -30,7 +30,7 @@ Must be the first message. Joins a room with a role.
 { "type": "hello", "protocol": 1, "room": "K7QP2M", "role": "remote", "name": "Gerrit's phone" }
 ```
 
-The server answers with `welcome`, then `members` and `state`.
+The server answers with `welcome`, then `members` and `state`. A client that has throws or takeouts still on their way adds `"pending": ["<op>", …]` (see [Queued commands](#queued-commands-op-and-expect)).
 
 ### `game.start`
 
@@ -78,6 +78,27 @@ Removes the last dart, or, at the start of a turn, undoes the takeout (and the m
 ### `game.abandon`
 
 Ends the current game without a winner.
+
+### Queued commands: `op` and `expect`
+
+A phone keeps scoring while its connection is gone, and sends its throws and takeouts once it is back. So that such a command is never applied twice, and never lands somewhere other than where it was meant to go, `throw` and `takeout` may carry two extra fields:
+
+```json
+{
+  "type": "throw",
+  "id": "9f2c41aa07be13d5e0",
+  "op": "9f2c41aa07be13d5e0",
+  "dart": { "segment": "T20" },
+  "expect": { "game": "g_7d2c", "turn": 15, "darts": 1, "after": "51ab3e09c2d4f6a781" }
+}
+```
+
+- `op` is the command's own id, the same every time it is sent. The server remembers the last 128 ops of each game, also after everyone has left the room. A command with an op it already applied changes nothing; the server answers `{ "type": "ack", "op": "…" }`.
+- `expect` is where the command was made: the game, the turn (global index) and the darts already in that turn. If the game has moved on (another device threw, undid or started a new game), the command is refused with `game-moved`. `after` is the op of the command it was queued after: it is refused unless that one was applied, so everything queued behind a refused command is refused too, even where its position happens to fit again.
+- In `hello`, `pending` lists the ops the client sent without seeing them applied. Only the last 64 are checked (a longer list is trimmed, never refused); older ones are acked when sent again. The first `state` then carries `applied`: those that were. The client drops them, sends the others again in order, and shows anything refused.
+- A state produced by a command with an op carries it in `cause.command.op`.
+
+Use `id` = `op`, so a refusal (an `error` with that `id`) can be matched to the command.
 
 ## Server → client
 
@@ -196,6 +217,10 @@ A game is a match of one or more legs, and its full record is the darts of every
 - A match's full record, and stats with a heatmap over every leg, come from `GET /api/games/:id`.
 - `cause` is the command that produced this state, and who sent it. It is absent on join.
 
+### `ack`
+
+`{ "type": "ack", "op": "9f2c41aa07be13d5e0" }`: a queued command whose op the server had already applied. Nothing changed.
+
 ### `error`
 
 ```json
@@ -204,7 +229,7 @@ A game is a match of one or more legs, and its full record is the darts of every
 
 If a message fails validation, the error still echoes its `id` when it had one (a string of up to 64 characters).
 
-Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too-long`, `rate-limited`, `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`.
+Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too-long`, `rate-limited`, `game-moved` (a queued command whose game moved on, see [Queued commands](#queued-commands-op-and-expect)), `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`.
 
 ## Limits and connection behaviour
 
