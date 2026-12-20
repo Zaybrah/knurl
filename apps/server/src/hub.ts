@@ -32,8 +32,10 @@ interface Room {
 }
 
 export interface HubOptions {
-  /** A game ends with an error once it has this many turns, which bounds the cost of every command. */
+  /** A leg ends with an error once it has this many turns. */
   maxTurns?: number;
+  /** A whole match ends with an error at this many turns; this bounds the cost of every command. */
+  maxGameTurns?: number;
   /** Per-connection token bucket for incoming messages. */
   burst?: number;
   messagesPerSecond?: number;
@@ -42,7 +44,10 @@ export interface HubOptions {
 }
 
 export const MAX_MEMBERS_PER_ROOM = 16;
-export const MAX_TURNS_PER_GAME = 600;
+export const MAX_TURNS_PER_LEG = 300;
+// Replaying a 2,500-turn log took about 10 ms per command in review; a long 4-player match of first to 5
+// needs about 1,300 turns.
+export const MAX_TURNS_PER_GAME = 3000;
 
 class HubError extends Error {
   constructor(
@@ -71,6 +76,7 @@ export function randomRoomCode(length = 6): string {
 export class Hub {
   private readonly rooms = new Map<string, Room>();
   private readonly maxTurns: number;
+  private readonly maxGameTurns: number;
   private readonly burst: number;
   private readonly perSecond: number;
   private readonly now: () => number;
@@ -80,7 +86,8 @@ export class Hub {
     private readonly store: Store,
     options: HubOptions = {},
   ) {
-    this.maxTurns = options.maxTurns ?? MAX_TURNS_PER_GAME;
+    this.maxTurns = options.maxTurns ?? MAX_TURNS_PER_LEG;
+    this.maxGameTurns = options.maxGameTurns ?? MAX_TURNS_PER_GAME;
     this.burst = options.burst ?? 30;
     this.perSecond = options.messagesPerSecond ?? 10;
     this.now = options.now ?? Date.now;
@@ -226,8 +233,16 @@ export class Hub {
         log = throwDart(game.log, cmd.dart);
         break;
       case "takeout":
-        if (game.log.turns.length >= this.maxTurns) {
-          throw new HubError("game-too-long", `A game can have at most ${this.maxTurns} turns`);
+        if (game.log.turns.length >= this.maxGameTurns) {
+          throw new HubError("game-too-long", `A game can have at most ${this.maxGameTurns} turns`);
+        }
+        {
+          const s = gameState(game.log);
+          // A takeout after a won leg starts the next leg, which gets its own allowance.
+          const legTurns = s.turns.filter((t) => t.leg === s.leg).length;
+          if (s.legWinner === null && legTurns >= this.maxTurns) {
+            throw new HubError("game-too-long", `A leg can have at most ${this.maxTurns} turns`);
+          }
         }
         log = takeout(game.log);
         break;

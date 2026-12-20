@@ -32,7 +32,7 @@ const cricket: ClientMessageInput = { type: "game.start", config: { kind: "crick
 
 describe("Hub limits", () => {
   it("caps the number of turns in a game", () => {
-    const { join } = setup({ maxTurns: 5 });
+    const { join } = setup({ maxTurns: 5, maxGameTurns: 1000 });
     const c = join();
     c.send(cricket);
     for (let i = 0; i < 10; i++) c.send({ type: "takeout" });
@@ -42,13 +42,37 @@ describe("Hub limits", () => {
     expect(c.lastState().game?.turns[4]).toEqual([{ segment: "T20" }]);
   });
 
-  it("keeps the default cap cheap: 600 turns of commands stay fast", () => {
+  it("caps turns per leg, so a long match can keep going leg after leg", () => {
+    const { join } = setup({ maxTurns: 4, maxGameTurns: 100 });
+    const c = join();
+    c.send({ type: "game.start", config: { kind: "x01", players: ["Ann", "Bob"], startScore: 40, legs: 3 } });
+    for (let i = 0; i < 6; i++) c.send({ type: "takeout" });
+    expect(c.lastState().game?.turns).toHaveLength(4);
+    expect(c.errors().map((e) => e.type === "error" && e.message)).toContain("A leg can have at most 4 turns");
+    // Turns alternate Ann, Bob, Ann, Bob: Bob is up and checks out, winning leg 1.
+    c.send({ type: "throw", dart: { segment: "D20" } });
+    expect(c.lastState().game?.summary.legsWon).toEqual([0, 1]);
+    // A new leg starts with its own allowance of turns.
+    for (let i = 0; i < 4; i++) c.send({ type: "takeout" });
+    expect(c.lastState().game?.turns).toHaveLength(8);
+    expect(c.lastState().game?.summary.leg).toBe(1);
+  });
+  it("still bounds the whole match", () => {
+    const { join } = setup({ maxTurns: 50, maxGameTurns: 6 });
+    const c = join();
+    c.send(cricket);
+    for (let i = 0; i < 10; i++) c.send({ type: "takeout" });
+    expect(c.lastState().game?.turns).toHaveLength(6);
+    expect(c.errors().map((e) => e.type === "error" && e.message)).toContain("A game can have at most 6 turns");
+  });
+
+  it("keeps the default leg cap cheap: 300 turns of commands stay fast", () => {
     const { join } = setup({ burst: 1e9 });
     const c = join();
     c.send(cricket);
     const start = performance.now();
-    for (let i = 0; i < 700; i++) c.send({ type: "takeout" });
-    expect(c.lastState().game?.turns).toHaveLength(600);
+    for (let i = 0; i < 400; i++) c.send({ type: "takeout" });
+    expect(c.lastState().game?.turns).toHaveLength(300);
     expect(performance.now() - start).toBeLessThan(5000);
   });
 
