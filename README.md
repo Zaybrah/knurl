@@ -43,7 +43,7 @@ pnpm --filter @knurl/web exec playwright install chromium   # once
 pnpm e2e    # builds everything, then plays games with a scoreboard and a remote in two browsers
 ```
 
-To smoke-test a running deployment instead (for example after a deploy), point the tests at it. Each run creates 12 rooms; a deployment allows 10 per minute from one address, so the tests wait when they hit that limit:
+To smoke-test a running deployment instead (for example after a deploy), point the tests at it. Each run creates 12 rooms; a deployment allows 10 per minute from one address, so when the tests hit that limit they wait as long as the server says (up to a minute) and carry on:
 
 ```sh
 E2E_BASE_URL=https://knurl.example.com pnpm --filter @knurl/web exec playwright test play

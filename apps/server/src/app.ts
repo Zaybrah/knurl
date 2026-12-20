@@ -89,8 +89,13 @@ export async function buildApp(o: AppOptions) {
     const t = Date.now();
     const w = created.get(req.ip);
     if (w && t - w.since < MINUTE) {
-      if (w.count >= roomsPerMinute)
-        return reply.code(429).send({ error: "Too many rooms created; try again in a minute" });
+      if (w.count >= roomsPerMinute) {
+        const wait = Math.max(1, Math.ceil((w.since + MINUTE - t) / 1000));
+        return reply
+          .code(429)
+          .header("retry-after", String(wait))
+          .send({ error: "Too many rooms created; try again in a minute" });
+      }
       w.count++;
     } else {
       created.set(req.ip, { count: 1, since: t });

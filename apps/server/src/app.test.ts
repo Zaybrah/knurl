@@ -268,7 +268,11 @@ describe("server", () => {
     const app = await start(undefined, { roomsPerMinute: 2 });
     expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);
     expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);
-    expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(429);
+    const limited = await app.inject({ method: "POST", url: "/api/rooms" });
+    expect(limited.statusCode).toBe(429);
+    // Seconds until the address's one-minute window ends.
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThanOrEqual(1);
+    expect(Number(limited.headers["retry-after"])).toBeLessThanOrEqual(60);
     const other = await app.inject({
       method: "POST",
       url: "/api/rooms",

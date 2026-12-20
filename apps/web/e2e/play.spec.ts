@@ -25,20 +25,39 @@ async function newContext(browser: Browser, options: BrowserContextOptions = {})
   return ctx;
 }
 
+/** Waits out the room limit for the seconds the server asked for, extending the test's timeout to match. */
+async function waitForRoomLimit(page: Page, retryAfter: string | undefined) {
+  const ms = (Number(retryAfter ?? 60) + 1) * 1000;
+  test.info().setTimeout(test.info().timeout + ms);
+  await page.waitForTimeout(ms);
+}
+
 /**
- * Creates a room through the API. A deployment allows 10 rooms per minute from one address, so on a 429
- * this waits and tries again.
+ * Creates a room through the API. A deployment allows 10 rooms per minute from one address, and the suite
+ * creates more than that, so on a 429 this waits as long as Retry-After says and tries again.
  */
 async function apiRoom(page: Page): Promise<string> {
-  for (let attempt = 0; attempt < 15; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const res = await page.request.post("/api/rooms");
     if (res.status() === 201) return ((await res.json()) as { code: string }).code;
     if (res.status() !== 429) throw new Error(`POST /api/rooms: ${res.status()}`);
-    await page.waitForTimeout(5000);
+    await waitForRoomLimit(page, res.headers()["retry-after"]);
   }
   throw new Error("POST /api/rooms: still rate-limited");
 }
 
+/** Creates a room from the home page, as a person would, waiting out the room limit like apiRoom. */
+async function createRoomInUi(page: Page) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.goto("/");
+    const response = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/rooms"));
+    await page.getByRole("button", { name: "Create a room" }).click();
+    const res = await response;
+    if (res.status() !== 429) return;
+    await waitForRoomLimit(page, res.headers()["retry-after"]);
+  }
+  throw new Error("Create a room: still rate-limited");
+}
 /** Presses Next player and waits until the board takes taps again. */
 async function pressNext(page: Page) {
   await page.getByRole("button", { name: "Next player" }).click();
@@ -76,8 +95,7 @@ test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) 
   const remote = await remoteContext.newPage();
 
   // The TV creates a room and shows its QR code and room code.
-  await scoreboard.goto("/");
-  await scoreboard.getByRole("button", { name: "Create a room" }).click();
+  await createRoomInUi(scoreboard);
   await expect(scoreboard).toHaveURL(/\/r\/[A-Z0-9]{6}\/scoreboard$/);
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
   await expect(scoreboard.locator(".k-qr svg")).toBeVisible();
@@ -155,8 +173,7 @@ test("plays a Cricket game with marks on the scoreboard", async ({ browser }) =>
   const remoteContext = await newContext(browser, { viewport: { width: 412, height: 800 } });
   const scoreboard = await scoreboardContext.newPage();
   const remote = await remoteContext.newPage();
-  await scoreboard.goto("/");
-  await scoreboard.getByRole("button", { name: "Create a room" }).click();
+  await createRoomInUi(scoreboard);
   const code = (await scoreboard.getByTestId("room-code").first().textContent())!;
   await remote.goto(`/r/${code}/remote`);
   await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
