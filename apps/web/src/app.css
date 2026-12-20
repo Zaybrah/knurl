@@ -519,6 +519,25 @@ a {
   max-width: 480px;
 }
 
+/* Leg won */
+.tv-facts .k-stat__value {
+  font-size: calc(var(--k-u) * 120);
+}
+.tv-standings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--k-u) * 24) calc(var(--k-u) * 72);
+}
+.tv-standing {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--k-u) * 20);
+  font-size: var(--k-tv-name);
+}
+.tv-standing .k-legs {
+  font-size: calc(var(--k-u) * 24);
+}
+
 /* TV Cricket */
 .tv-cricket {
   display: grid;

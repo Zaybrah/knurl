@@ -29,6 +29,9 @@ interface Room {
   members: Map<string, { conn: Connection; member: Member }>;
   game: { id: string; log: GameLog } | null;
   seq: number;
+  /** Room-wide budget for game commands, shared by all members. */
+  tokens: number;
+  refilledAt: number;
 }
 
 export interface HubOptions {
@@ -39,15 +42,19 @@ export interface HubOptions {
   /** Per-connection token bucket for incoming messages. */
   burst?: number;
   messagesPerSecond?: number;
+  /** Room-wide budget for game commands, summed over all members. */
+  roomBurst?: number;
+  roomCommandsPerSecond?: number;
   now?: () => number;
   ids?: { client(): string; game(): string };
 }
 
 export const MAX_MEMBERS_PER_ROOM = 16;
 export const MAX_TURNS_PER_LEG = 300;
-// Replaying a 2,500-turn log took about 10 ms per command in review; a long 4-player match of first to 5
-// needs about 1,300 turns.
-export const MAX_TURNS_PER_GAME = 3000;
+export const ROOM_COMMANDS_PER_SECOND = 10;
+// A long 4-player match of first to 5 needs about 1,300 turns. Together with the room budget this
+// bounds the CPU one room can use: see the cost test in hub.test.ts.
+export const MAX_TURNS_PER_GAME = 1500;
 
 class HubError extends Error {
   constructor(
@@ -79,6 +86,8 @@ export class Hub {
   private readonly maxGameTurns: number;
   private readonly burst: number;
   private readonly perSecond: number;
+  private readonly roomBurst: number;
+  private readonly roomPerSecond: number;
   private readonly now: () => number;
   private readonly ids: { client(): string; game(): string };
 
@@ -90,6 +99,8 @@ export class Hub {
     this.maxGameTurns = options.maxGameTurns ?? MAX_TURNS_PER_GAME;
     this.burst = options.burst ?? 30;
     this.perSecond = options.messagesPerSecond ?? 10;
+    this.roomBurst = options.roomBurst ?? 30;
+    this.roomPerSecond = options.roomCommandsPerSecond ?? ROOM_COMMANDS_PER_SECOND;
     this.now = options.now ?? Date.now;
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
   }
@@ -179,6 +190,7 @@ export class Hub {
         if (!ROLE_COMMANDS[member.role].includes(msg.type)) {
           return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
         }
+        if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
         try {
           this.apply(room, msg);
         } catch (e) {
@@ -199,12 +211,29 @@ export class Hub {
     };
   }
 
+  /** Every member's commands draw on one budget per room, so a full room cannot flood the server. */
+  private roomAllows(room: Room): boolean {
+    const t = this.now();
+    room.tokens = Math.min(this.roomBurst, room.tokens + ((t - room.refilledAt) / 1000) * this.roomPerSecond);
+    room.refilledAt = t;
+    if (room.tokens < 1) return false;
+    room.tokens -= 1;
+    return true;
+  }
+
   private room(code: string): Room {
     let room = this.rooms.get(code);
     if (!room) {
       const g = this.store.currentGame(code);
       // Seeded from the clock so seq keeps increasing when a room is reloaded from the database.
-      room = { code, members: new Map(), game: g ? { id: g.id, log: g.log } : null, seq: this.now() };
+      room = {
+        code,
+        members: new Map(),
+        game: g ? { id: g.id, log: g.log } : null,
+        seq: this.now(),
+        tokens: this.roomBurst,
+        refilledAt: this.now(),
+      };
       this.rooms.set(code, room);
     }
     return room;

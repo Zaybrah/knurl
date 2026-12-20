@@ -42,8 +42,21 @@ export function newGame(config: GameConfig): GameLog {
   return { config, turns: [[]] };
 }
 
-/** Derives the full game state from a log. Pure; call it again after every change. */
+// Logs and states are treated as immutable everywhere, so a state can be cached per log object.
+// The normalised log a state carries maps to the same state, so chained calls replay only once.
+const cache = new WeakMap<GameLog, GameState>();
+
+/** Derives the full game state from a log. Pure and cached per log object; never mutate logs or states. */
 export function gameState(log: GameLog): GameState {
+  const hit = cache.get(log);
+  if (hit) return hit;
+  const state = computeState(log);
+  cache.set(log, state);
+  cache.set(state.log, state);
+  return state;
+}
+
+function computeState(log: GameLog): GameState {
   const { config } = log;
   const n = config.players.length;
   const legsToWin = config.legs ?? 1;

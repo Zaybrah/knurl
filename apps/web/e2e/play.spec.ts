@@ -375,8 +375,8 @@ test("plays a first-to-2 match: leg won screen, next leg, match over", async ({ 
   await visit(["MISS", "MISS", "MISS"]);
   await visit(["T20", "T11", "D14"], false);
   await expect(scoreboard.getByTestId("leg-winner")).toHaveText("Ann wins leg 1");
-  await expect(remote.getByRole("button", { name: "Start next leg" })).toBeVisible();
-  await remote.getByRole("button", { name: "Start next leg" }).click();
+  await expect(remote.getByRole("button", { name: "Next leg" })).toBeVisible();
+  await remote.getByRole("button", { name: "Next leg" }).click();
 
   // Leg 2: Bob throws first.
   await expect(scoreboard.getByTestId("leg")).toHaveText(" · Leg 2");

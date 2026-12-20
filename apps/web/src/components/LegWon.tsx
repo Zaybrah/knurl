@@ -19,7 +19,7 @@ export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }
         <h1 data-testid="leg-winner">
           {players[winner]} wins leg {game.leg + 1}
         </h1>
-        <div className="row" style={{ gap: "calc(var(--k-u) * 96)", alignItems: "flex-start" }}>
+        <div className="row tv-facts" style={{ gap: "calc(var(--k-u) * 96)", alignItems: "flex-start" }}>
           {game.kind === "x01" && (
             <span>
               <span className="k-stat__label">Checkout</span>
@@ -38,16 +38,16 @@ export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }
             </span>
           )}
         </div>
-        <div className="tv-devices" aria-label="Legs">
+        <div className="tv-devices" aria-label={`Legs, first to ${game.legsToWin}`}>
           <span className="tv-label">First to {game.legsToWin}</span>
-          {players.map((name, i) => (
-            <div key={i} className="spread tv-text">
-              <b>{name}</b>
-              <span className="row" style={{ fontSize: "calc(var(--k-u) * 28)" }}>
+          <div className="tv-standings">
+            {players.map((name, i) => (
+              <span key={i} className="tv-standing" data-testid={`standing-${i}`}>
+                <b>{name}</b>
                 <Legs won={game.legsWon[i]!} of={game.legsToWin} />
               </span>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
         <div className="row" style={{ marginTop: "calc(var(--k-u) * 40)" }}>
           <p className="tv-text">

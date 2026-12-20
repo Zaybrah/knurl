@@ -46,6 +46,9 @@ export interface Replay<B> {
 
 const MISS: Dart = { segment: "MISS", auto: true };
 
+/** How many full replays have run; for performance tests and diagnostics. */
+export const engineStats = { replays: 0 };
+
 /**
  * Plays a turn log through a fresh scorer per leg and normalises it: darts after a bust or win are
  * dropped, turns after the match is won are dropped, and past turns with fewer than three darts are
@@ -58,6 +61,7 @@ export function replay<B extends { scorer: Scorer }>(
   legsToWin: number,
   newLeg: () => B,
 ): Replay<B> {
+  engineStats.replays++;
   const out: ReplayTurn[] = [];
   const legsWon = Array<number>(players).fill(0);
   let winner: number | null = null;

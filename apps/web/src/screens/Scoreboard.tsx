@@ -285,7 +285,8 @@ function X01Stage({ game }: { game: X01State }) {
                 </div>
               );
             })}
-        {players.length <= 3 && (
+        {/* With three players the two rail blocks fill the height, so the stats would be cut off. */}
+        {players.length <= 2 && (
           <div className="tv-leg-stats" aria-label="This game">
             {stats.map((s) => (
               <div key={s.player} className="stack" style={{ gap: "calc(var(--k-u) * 8)" }}>
@@ -414,7 +415,7 @@ function CricketStage({ game }: { game: CricketState }) {
 function MatchLegs({ game, player }: { game: GameState; player: number }) {
   if (game.legsToWin <= 1) return null;
   return (
-    <span style={{ fontSize: "calc(var(--k-u) * 26)" }}>
+    <span style={{ fontSize: "calc(var(--k-u) * 24)" }}>
       <Legs won={game.legsWon[player]!} of={game.legsToWin} />
     </span>
   );

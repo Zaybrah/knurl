@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
-import { Hub } from "./hub";
+import { engineStats } from "@knurl/rules";
+import { Hub, MAX_TURNS_PER_GAME, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
 /** Drives the hub without sockets. */
@@ -32,7 +33,7 @@ const cricket: ClientMessageInput = { type: "game.start", config: { kind: "crick
 
 describe("Hub limits", () => {
   it("caps the number of turns in a game", () => {
-    const { join } = setup({ maxTurns: 5, maxGameTurns: 1000 });
+    const { join } = setup({ maxTurns: 5, maxGameTurns: 1000, roomBurst: 1e9 });
     const c = join();
     c.send(cricket);
     for (let i = 0; i < 10; i++) c.send({ type: "takeout" });
@@ -43,7 +44,7 @@ describe("Hub limits", () => {
   });
 
   it("caps turns per leg, so a long match can keep going leg after leg", () => {
-    const { join } = setup({ maxTurns: 4, maxGameTurns: 100 });
+    const { join } = setup({ maxTurns: 4, maxGameTurns: 100, roomBurst: 1e9 });
     const c = join();
     c.send({ type: "game.start", config: { kind: "x01", players: ["Ann", "Bob"], startScore: 40, legs: 3 } });
     for (let i = 0; i < 6; i++) c.send({ type: "takeout" });
@@ -58,7 +59,7 @@ describe("Hub limits", () => {
     expect(c.lastState().game?.summary.leg).toBe(1);
   });
   it("still bounds the whole match", () => {
-    const { join } = setup({ maxTurns: 50, maxGameTurns: 6 });
+    const { join } = setup({ maxTurns: 50, maxGameTurns: 6, roomBurst: 1e9 });
     const c = join();
     c.send(cricket);
     for (let i = 0; i < 10; i++) c.send({ type: "takeout" });
@@ -67,7 +68,7 @@ describe("Hub limits", () => {
   });
 
   it("keeps the default leg cap cheap: 300 turns of commands stay fast", () => {
-    const { join } = setup({ burst: 1e9 });
+    const { join } = setup({ burst: 1e9, roomBurst: 1e9 });
     const c = join();
     c.send(cricket);
     const start = performance.now();
@@ -142,5 +143,51 @@ describe("Hub persistence", () => {
     store.updateGame = saved;
     a.send({ type: "throw", dart: { segment: "S1" } });
     expect(a.lastState().game?.turns[0]).toEqual([{ segment: "T20" }, { segment: "S1" }]);
+  });
+});
+
+describe("Hub cost bounds", () => {
+  it("shares one command budget across everyone in a room", () => {
+    let t = 0;
+    const { join } = setup({ burst: 1e9, roomBurst: 4, roomCommandsPerSecond: 2, now: () => t });
+    const a = join();
+    const b = join();
+    a.send(cricket); // 1
+    a.send({ type: "throw", dart: { segment: "S1" } }); // 2
+    b.send({ type: "throw", dart: { segment: "S1" } }); // 3
+    b.send({ type: "throw", dart: { segment: "S1" } }); // 4
+    b.send({ type: "takeout" }); // over budget
+    expect(b.errors().map((e) => e.type === "error" && e.code)).toContain("rate-limited");
+    expect(b.lastState().game?.turns).toHaveLength(1);
+    t += 1000; // two more for the room
+    a.send({ type: "takeout" });
+    expect(a.lastState().game?.turns).toHaveLength(2);
+  });
+
+  it("bounds the CPU one full room can use, even at the match cap", () => {
+    const { store, room, join } = setup({ burst: 1e9, roomBurst: 1e9 });
+    const miss = { segment: "MISS" } as const;
+    const turns = Array.from({ length: MAX_TURNS_PER_GAME - 1 }, () => [miss, miss, miss]);
+    store.startGame(
+      room,
+      "g_big",
+      { config: { kind: "cricket", players: ["A", "B", "C", "D"], mode: "standard", legs: 5 }, turns: [...turns, []] },
+      null,
+    );
+    const c = join();
+    expect(c.lastState().game?.turns).toHaveLength(MAX_TURNS_PER_GAME);
+    const commands = 40;
+    const replaysBefore = engineStats.replays;
+    const started = performance.now();
+    for (let i = 0; i < commands; i++) {
+      c.send(i % 2 === 0 ? { type: "throw", dart: { segment: "S20" } } : { type: "undo" });
+    }
+    const perCommandMs = (performance.now() - started) / commands;
+    const replaysPerCommand = (engineStats.replays - replaysBefore) / commands;
+    // Deterministic: the state is cached per log, so a command replays the log at most twice.
+    expect(replaysPerCommand).toBeLessThanOrEqual(2);
+    // The room budget times the cost per command at the cap must stay well under a quarter of a CPU.
+    const roomCpuMsPerSecond = ROOM_COMMANDS_PER_SECOND * perCommandMs;
+    expect(roomCpuMsPerSecond).toBeLessThan(250);
   });
 });

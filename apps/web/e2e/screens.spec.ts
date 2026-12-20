@@ -144,7 +144,7 @@ test("match play: legs dots, leg won and match over", async ({ browser }) => {
   await expect(tv.getByTestId("leg-winner")).toBeVisible();
   await shot(tv, "tv-leg-won");
   await shot(phone, "remote-leg-won");
-  await phone.getByRole("button", { name: "Start next leg" }).click();
+  await phone.getByRole("button", { name: "Next leg" }).click();
   await visit(["T20", "S20", "S1"]);
   await expect(tv.getByTestId("leg")).toHaveText(" · Leg 2");
   await shot(tv, "tv-x01-legs");
@@ -153,4 +153,34 @@ test("match play: legs dots, leg won and match over", async ({ browser }) => {
   await visit(["T20", "T11", "D14"], false);
   await expect(tv.getByTestId("winner")).toBeVisible();
   await shot(tv, "tv-match-won");
+});
+
+test("three players on a 1080p TV, with legs", async ({ browser }) => {
+  const tv = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage();
+  await tv.goto("/");
+  await tv.getByRole("button", { name: "Create a room" }).click();
+  const code = (await tv.getByTestId("room-code").textContent())!;
+  const phone = await (await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2 })).newPage();
+  await phone.goto(`/r/${code}/remote`);
+  await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await phone.getByRole("radio", { name: "301" }).click();
+  await phone.getByRole("button", { name: "More legs" }).click();
+  await phone.getByRole("button", { name: "Add player" }).click();
+  await phone.getByLabel("Player 1 name").fill("Gerrit");
+  await phone.getByLabel("Player 2 name").fill("Sanne");
+  await phone.getByLabel("Player 3 name").fill("Maximiliaan");
+  await phone.getByRole("button", { name: "Start game" }).click();
+  const visit = async (darts: string[], end = true) => {
+    for (const s of darts) await tap(phone, s);
+    if (end) await phone.getByRole("button", { name: "Next player" }).click();
+  };
+  await visit(["T20", "T20", "T20"]);
+  await visit(["T20", "S20", "S5"]);
+  await visit(["S20", "S20", "S20"]);
+  await tap(phone, "T20");
+  await expect(tv.getByTestId("checkout")).toBeVisible();
+  await shot(tv, "tv-x01-3p-1080");
+  await visit(["T11", "D14"], false);
+  await expect(tv.getByTestId("leg-winner")).toBeVisible();
+  await shot(tv, "tv-leg-won-3p-1080");
 });

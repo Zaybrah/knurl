@@ -277,7 +277,7 @@ export function Remote({ code }: { code: string }) {
             Miss
           </Button>
           <Button variant="primary" onClick={next} disabled={!connected}>
-            {game.legWinner !== null ? "Start next leg" : "Next player"}
+            {game.legWinner !== null ? "Next leg" : "Next player"}
           </Button>
         </div>
         <div className="remote-more">

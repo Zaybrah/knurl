@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { GameError } from "./index";
-import { correctDart, gameState, newGame, playerStats, throwDart, undo, type GameLog, type X01State } from "./index";
+import {
+  correctDart,
+  engineStats,
+  gameState,
+  newGame,
+  playerStats,
+  throwDart,
+  undo,
+  type GameLog,
+  type X01State,
+} from "./index";
 import { cricket, play, x01 } from "./test-helpers";
 
 const st = (log: GameLog) => gameState(log) as X01State;
@@ -109,5 +119,15 @@ describe("matches over several legs", () => {
     expect(code(() => newGame(match(["A"], 1.5)))).toBe("invalid-config");
     expect(gameState(newGame(match(["A"], 11))).legsToWin).toBe(11);
     expect(gameState(newGame(x01(["A"]))).legsToWin).toBe(1);
+  });
+
+  it("replays a log once, however often its state is asked for", () => {
+    const played = play(match(), "D20 | S1");
+    const log = { config: played.config, turns: played.turns }; // a new log object, not cached yet
+    const before = engineStats.replays;
+    const s = gameState(log);
+    expect(gameState(log)).toBe(s);
+    expect(gameState(s.log)).toBe(s);
+    expect(engineStats.replays - before).toBe(1);
   });
 });
