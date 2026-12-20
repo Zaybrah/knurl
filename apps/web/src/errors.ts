@@ -15,7 +15,7 @@ export function reportError(error: unknown, extraStack = "") {
   sent++;
   const body = JSON.stringify({
     message: e.message.slice(0, 500),
-    stack: stack.slice(0, 4000),
+    stack: stack.slice(0, 2000),
     route: routePattern(location.pathname),
     version: __KNURL_VERSION__,
   });

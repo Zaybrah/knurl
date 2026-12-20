@@ -35,7 +35,7 @@ describe("client error reports", () => {
       version: "v".repeat(500),
     });
     expect(r.message).toHaveLength(500);
-    expect(r.stack).toHaveLength(4000);
+    expect(r.stack).toHaveLength(2000);
     expect(r.version).toHaveLength(64);
     expect(r.route).toBe("other");
   });

@@ -412,7 +412,7 @@ describe("client error reports", () => {
     const e = (JSON.parse(lines.find((l) => l.includes('"client error"'))!) as { clientError: Record<string, string> })
       .clientError;
     expect(e.message).toHaveLength(500);
-    expect(e.stack).toHaveLength(4000);
+    expect(e.stack).toHaveLength(2000);
     expect(e.userAgent).toHaveLength(300);
     const huge = await app.inject({
       method: "POST",
@@ -425,18 +425,98 @@ describe("client error reports", () => {
     );
   });
 
-  it("limits reports per address and overall", async () => {
-    const { app, lines } = await withLog({ clientErrorsPerMinute: 3 });
+  it("limits reports per address, counting an IPv6 /64 as one address", async () => {
+    const { app } = await withLog({ clientErrorsPerMinute: 3 });
+    let n = 0;
+    // A different message each time, so the repeat window does not hide anything.
     const post = (ip: string) =>
-      app.inject({ method: "POST", url: "/api/client-errors", headers: { "x-forwarded-for": ip }, payload: report });
+      app.inject({
+        method: "POST",
+        url: "/api/client-errors",
+        headers: { "x-forwarded-for": ip },
+        payload: { ...report, message: `error ${++n}` },
+      });
     const codes = [];
     for (let i = 0; i < 5; i++) codes.push((await post("198.51.100.1")).statusCode);
     expect(codes).toEqual([204, 204, 204, 429, 429]);
     expect((await post("198.51.100.2")).statusCode).toBe(204);
-    // 60 a minute from everyone together.
-    let accepted = 4;
-    for (let i = 3; i < 100 && accepted < 60; i++) if ((await post(`198.51.100.${i}`)).statusCode === 204) accepted++;
-    expect((await post("198.51.100.200")).statusCode).toBe(429);
-    expect(lines.filter((l) => l.includes('"client error"'))).toHaveLength(60);
+    // Three addresses in one /64 share a budget; the next /64 has its own.
+    const v6 = [];
+    for (const host of ["1", "2", "abcd", "ffff"]) v6.push((await post(`2001:db8:1:2::${host}`)).statusCode);
+    expect(v6).toEqual([204, 204, 204, 429]);
+    expect((await post("2001:db8:1:3::1")).statusCode).toBe(204);
+  });
+
+  it("logs at most 20 reports and 48 KB a minute from everyone together", async () => {
+    let t = 0;
+    const { app, lines } = await withLog({ now: () => t });
+    let n = 0;
+    // The largest report a client can make: every field at its cap, a new message each time.
+    const post = (ip: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/client-errors",
+        headers: { "x-forwarded-for": ip, "user-agent": "u".repeat(300) },
+        payload: { ...report, message: `${++n}`.padEnd(500, "m"), stack: "s".repeat(2000) },
+      });
+    const codes = [];
+    for (let i = 0; i < 30; i++) codes.push((await post(`198.51.100.${i}`)).statusCode);
+    const logged = lines.filter((l) => l.includes('"client error"'));
+    const bytes = logged.reduce(
+      (sum, l) => sum + JSON.stringify((JSON.parse(l) as { clientError: unknown }).clientError).length,
+      0,
+    );
+    // At about 2.9 KB a report the byte budget binds before the count: a worst case of about 70 MB a day.
+    expect(logged.length).toBeLessThan(20);
+    expect(bytes).toBeLessThanOrEqual(48 * 1024);
+    expect(codes.filter((c) => c === 429).length).toBe(30 - logged.length);
+    // Small reports stop at 20.
+    t += 60_000;
+    const small = [];
+    for (let i = 0; i < 25; i++) {
+      small.push(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/api/client-errors",
+            headers: { "x-forwarded-for": `198.51.101.${i}` },
+            payload: { ...report, message: `small ${i}` },
+          })
+        ).statusCode,
+      );
+    }
+    expect(small.filter((c) => c === 204)).toHaveLength(20);
+  });
+
+  it("logs the same error once per 10 minutes, then with how often it repeated", async () => {
+    let t = 0;
+    const { app, lines } = await withLog({ now: () => t });
+    const post = (ip: string) =>
+      app.inject({ method: "POST", url: "/api/client-errors", headers: { "x-forwarded-for": ip }, payload: report });
+    for (let i = 0; i < 4; i++) expect((await post(`198.51.100.${i}`)).statusCode).toBe(204);
+    const logged = () =>
+      lines
+        .filter((l) => l.includes('"client error"'))
+        .map((l) => (JSON.parse(l) as { clientError: { repeated?: number } }).clientError);
+    expect(logged()).toHaveLength(1);
+    t += 9 * 60_000;
+    await post("198.51.100.9");
+    expect(logged()).toHaveLength(1);
+    t += 60_000;
+    await post("198.51.100.10");
+    expect(logged()).toHaveLength(2);
+    expect(logged()[1]!.repeated).toBe(4);
+    expect(logged()[0]!.repeated).toBeUndefined();
+  });
+});
+
+describe("room creation limit", () => {
+  it("counts an IPv6 /64 as one address", async () => {
+    const app = await start(undefined, { roomsPerMinute: 2 });
+    const post = (ip: string) => app.inject({ method: "POST", url: "/api/rooms", headers: { "x-forwarded-for": ip } });
+    expect((await post("2001:db8:5:6::1")).statusCode).toBe(201);
+    expect((await post("2001:db8:5:6::2")).statusCode).toBe(201);
+    expect((await post("2001:db8:5:6:1:2:3:4")).statusCode).toBe(429);
+    expect((await post("2001:db8:5:7::1")).statusCode).toBe(201);
   });
 });

@@ -36,7 +36,7 @@ export function scrubPaths(text: string): string {
     .replace(/\?[^\s"')]*/g, "");
 }
 
-export const CLIENT_ERROR_LIMITS = { message: 500, stack: 4000, version: 64, userAgent: 300 } as const;
+export const CLIENT_ERROR_LIMITS = { message: 500, stack: 2000, version: 64, userAgent: 300 } as const;
 
 const capped = (max: number) => z.string().transform((s) => s.slice(0, max));
 
