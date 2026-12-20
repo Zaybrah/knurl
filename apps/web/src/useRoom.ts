@@ -63,8 +63,10 @@ function wsUrl(): string {
  */
 export const MAX_QUEUED = 100;
 /**
- * A dead connection (Wi-Fi gone, phone asleep) can look open for half a minute. The client pings every
- * few seconds, and a socket that has heard nothing for SILENCE_LIMIT_MS counts as lost.
+ * A dead connection (Wi-Fi gone, a stalled access point) can look open for half a minute. While the page
+ * is visible the client pings every few seconds, and a socket whose ping has gone unanswered for
+ * SILENCE_LIMIT_MS counts as lost. Hidden pages do not ping: browsers run their timers about once a
+ * minute, and measuring from the last message heard would then drop healthy connections.
  */
 const PING_EVERY_MS = 4000;
 const SILENCE_LIMIT_MS = 8000;
@@ -116,6 +118,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let resend: ReturnType<typeof setTimeout> | undefined;
     let pinger: ReturnType<typeof setInterval> | undefined;
+    let pingNow: (() => void) | null = null;
     /** The connection is gone: show it, keep queuing, and try again soon. */
     const lost = (socket: WebSocket) => {
       if (ws.current !== socket) return;
@@ -137,14 +140,17 @@ export function useRoom(code: string, role: Role): RoomConnection {
       const socket = new WebSocket(wsUrl());
       ws.current = socket;
       synced.current = false;
-      let lastHeard = Date.now();
+      // Runs from the oldest ping still without an answer; any message from the server answers it.
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const ping = () => {
+        if (socket.readyState !== WebSocket.OPEN || document.visibilityState !== "visible") return;
+        socket.send(JSON.stringify({ type: "ping" }));
+        deadline ??= setTimeout(() => drop(socket), SILENCE_LIMIT_MS);
+      };
+      pingNow = ping;
       socket.onopen = () => {
-        lastHeard = Date.now();
         clearInterval(pinger);
-        pinger = setInterval(() => {
-          if (Date.now() - lastHeard > SILENCE_LIMIT_MS) return drop(socket);
-          socket.send(JSON.stringify({ type: "ping" }));
-        }, PING_EVERY_MS);
+        pinger = setInterval(ping, PING_EVERY_MS);
         // Only sent commands can have been applied; the rest are simply sent after joining.
         const ops = pendingRef.current
           .filter((e) => e.sent)
@@ -161,7 +167,8 @@ export function useRoom(code: string, role: Role): RoomConnection {
         );
       };
       socket.onmessage = (e: MessageEvent<string>) => {
-        lastHeard = Date.now();
+        clearTimeout(deadline);
+        deadline = undefined;
         const parsed = parseServerMessage(e.data);
         if (!parsed.ok) return;
         const m = parsed.value;
@@ -183,7 +190,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
             flush();
           }
         } else if (m.type === "pong") {
-          // Only a sign of life (lastHeard).
+          // Only a sign of life (it answered the ping).
         } else if (m.type === "ack") {
           commit(pendingRef.current.filter((x) => x.command.op !== m.op));
         } else {
@@ -227,8 +234,13 @@ export function useRoom(code: string, role: Role): RoomConnection {
       retries = 0;
       connect();
     };
+    // Back in view: check the connection at once rather than at the next tick.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") pingNow?.();
+    };
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     connect();
     return () => {
       stopped = true;
@@ -237,6 +249,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
       clearInterval(pinger);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
       ws.current?.close();
     };
   }, [code, role, valid, commit, flush]);
