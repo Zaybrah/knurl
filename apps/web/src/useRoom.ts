@@ -9,11 +9,24 @@ import {
   type Member,
   type Role,
 } from "@knurl/protocol";
-import { windowState, type GameState } from "@knurl/rules";
+import { windowState, type Dart, type GameState } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Expect, QueuedCommand } from "./pending";
 
 /** "no-room", "room-full" and "outdated" (this page is older than the server) are final: the hook stops reconnecting. */
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "no-room" | "room-full" | "outdated";
+
+/** A queued command, and whether it has been sent on some connection (then the server may have it). */
+export interface PendingEntry {
+  command: QueuedCommand;
+  sent: boolean;
+}
+
+/** Queued commands the server refused, with its reason. A new object for every refusal. */
+export interface Dropped {
+  commands: QueuedCommand[];
+  message: string;
+}
 
 export interface RoomConnection {
   status: ConnectionStatus;
@@ -21,20 +34,27 @@ export interface RoomConnection {
   clientId: string | null;
   members: Member[];
   snapshot: GameSnapshot | null;
+  /** The game as the server last sent it (without queued commands). */
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
   error: string | null;
-  /**
-   * The request id of the last command the server refused, with a fresh object per refusal. The id is "*"
-   * when the connection's rate limit dropped messages before they were read, so any of them may be lost.
-   */
-  refused: { id: string } | null;
+  /** Throws and Nexts on their way, in order: sent but not yet seen applied, or kept while offline. */
+  pending: readonly PendingEntry[];
+  /** Sends a throw or Next through the queue: now when connected, otherwise once the connection is back. */
+  queue: (command: { type: "throw"; dart: Dart } | { type: "takeout" }, expect: Expect) => void;
+  /** Takes back the last queued command if it was never sent (undo while offline). */
+  unqueueLast: () => QueuedCommand | null;
+  dropped: Dropped | null;
   send: (command: GameCommandInput) => void;
 }
 
 function wsUrl(): string {
   return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
 }
+
+/** A random op id. crypto.randomUUID only exists on HTTPS pages, and Knurl also runs over plain HTTP. */
+const newOp = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Joins a room with a role and keeps the connection alive. */
 export function useRoom(code: string, role: Role): RoomConnection {
@@ -45,19 +65,48 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   // `at` makes a repeated message a new state, so its timer restarts.
   const [error, setError] = useState<{ message: string; at: number } | null>(null);
-  const [refused, setRefused] = useState<{ id: string } | null>(null);
+  const [pending, setPending] = useState<readonly PendingEntry[]>([]);
+  const [dropped, setDropped] = useState<Dropped | null>(null);
   const ws = useRef<WebSocket | null>(null);
+  // The socket handlers need the queue as it is now, not as it was when they were created.
+  const pendingRef = useRef<readonly PendingEntry[]>([]);
+  // Commands go out only once the server has sent this connection its state (and said what it already has).
+  const synced = useRef(false);
+
+  const commit = useCallback((next: readonly PendingEntry[]) => {
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
+
+  /** Sends every queued command in order; the server skips any it already applied. */
+  const flush = useCallback(() => {
+    const socket = ws.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN || !synced.current) return;
+    for (const e of pendingRef.current) socket.send(JSON.stringify(e.command));
+    if (pendingRef.current.some((e) => !e.sent)) commit(pendingRef.current.map((e) => ({ ...e, sent: true })));
+  }, [commit]);
 
   useEffect(() => {
     if (!valid) return;
     let stopped = false;
     let retries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let resend: ReturnType<typeof setTimeout> | undefined;
     const connect = () => {
       const socket = new WebSocket(wsUrl());
       ws.current = socket;
+      synced.current = false;
       socket.onopen = () => {
-        socket.send(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room: code, role }));
+        const ops = pendingRef.current.map((e) => e.command.op);
+        socket.send(
+          JSON.stringify({
+            type: "hello",
+            protocol: PROTOCOL_VERSION,
+            room: code,
+            role,
+            ...(ops.length && { pending: ops }),
+          }),
+        );
       };
       socket.onmessage = (e: MessageEvent<string>) => {
         const parsed = parseServerMessage(e.data);
@@ -70,14 +119,34 @@ export function useRoom(code: string, role: Role): RoomConnection {
         } else if (m.type === "members") {
           setMembers(m.members);
         } else if (m.type === "state") {
+          // Commands this state includes leave the queue in the same render, so nothing shows twice.
+          const done = new Set(m.applied);
+          const cmd = m.cause?.command;
+          if (cmd && (cmd.type === "throw" || cmd.type === "takeout") && cmd.op) done.add(cmd.op);
+          if (done.size) commit(pendingRef.current.filter((x) => !done.has(x.command.op)));
           setSnapshot(m.game);
+          if (!synced.current) {
+            synced.current = true;
+            flush();
+          }
+        } else if (m.type === "ack") {
+          commit(pendingRef.current.filter((x) => x.command.op !== m.op));
         } else {
           setError({ message: m.message, at: Date.now() });
-          if (m.id !== undefined) setRefused({ id: m.id });
-          else if (m.code === "rate-limited") setRefused({ id: "*" });
+          const i = m.id === undefined ? -1 : pendingRef.current.findIndex((x) => x.command.op === m.id);
+          if (i >= 0) {
+            // Everything queued after a refused command was made on top of it, so it goes too.
+            setDropped({ commands: pendingRef.current.slice(i).map((x) => x.command), message: m.message });
+            commit(pendingRef.current.slice(0, i));
+          } else if (m.code === "rate-limited" && m.id === undefined) {
+            // The connection's limit dropped messages unread; sending the queue again is safe (ops, expect).
+            clearTimeout(resend);
+            resend = setTimeout(flush, 1000);
+          }
         }
       };
       socket.onclose = (e) => {
+        synced.current = false;
         if (stopped) return;
         if (e.code === CLOSE_CODES.noRoom) return setStatus("no-room");
         if (e.code === CLOSE_CODES.roomFull) return setStatus("room-full");
@@ -90,9 +159,10 @@ export function useRoom(code: string, role: Role): RoomConnection {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(resend);
       ws.current?.close();
     };
-  }, [code, role, valid]);
+  }, [code, role, valid, commit, flush]);
 
   useEffect(() => {
     if (!error) return;
@@ -107,6 +177,44 @@ export function useRoom(code: string, role: Role): RoomConnection {
     else setError({ message: "Not sent: not connected to the room yet. Try again in a moment.", at: Date.now() });
   }, []);
 
+  const queue = useCallback<RoomConnection["queue"]>(
+    (command, expect) => {
+      const op = newOp();
+      // Chained to the command before it in the queue, so a refusal there refuses this one too.
+      const before = pendingRef.current.at(-1)?.command.op;
+      const entry: PendingEntry = {
+        command: { ...command, id: op, op, expect: { ...expect, ...(before && { after: before }) } },
+        sent: false,
+      };
+      commit([...pendingRef.current, entry]);
+      const socket = ws.current;
+      if (socket?.readyState === WebSocket.OPEN && synced.current) {
+        socket.send(JSON.stringify(entry.command));
+        commit(pendingRef.current.map((e) => (e === entry ? { ...e, sent: true } : e)));
+      }
+    },
+    [commit],
+  );
+
+  const unqueueLast = useCallback(() => {
+    const last = pendingRef.current.at(-1);
+    if (!last || last.sent) return null;
+    commit(pendingRef.current.slice(0, -1));
+    return last.command;
+  }, [commit]);
+
   const game = useMemo(() => (snapshot ? windowState(fromSnapshot(snapshot)) : null), [snapshot]);
-  return { status, clientId, members, snapshot, game, error: error?.message ?? null, refused, send };
+  return {
+    status,
+    clientId,
+    members,
+    snapshot,
+    game,
+    error: error?.message ?? null,
+    pending,
+    queue,
+    unqueueLast,
+    dropped,
+    send,
+  };
 }

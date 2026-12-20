@@ -75,7 +75,7 @@ export const MAX_TURNS_PER_GAME = 1500;
 
 class HubError extends Error {
   constructor(
-    readonly code: Extract<ErrorCode, "no-game" | "game-too-long">,
+    readonly code: Extract<ErrorCode, "no-game" | "game-too-long" | "game-moved">,
     message: string,
   ) {
     super(message);
@@ -86,6 +86,9 @@ class HubError extends Error {
 export const CLOSE = CLOSE_CODES;
 
 const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
+/** Ops remembered per game (far more than a phone queues while offline), and games remembered. */
+const OPS_PER_GAME = 128;
+const GAMES_WITH_OPS = 1000;
 
 const ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
@@ -107,6 +110,12 @@ export class Hub {
   private readonly perSecond: number;
   private readonly roomBurst: number;
   private readonly legacyNoticeMs: number;
+  /**
+   * The most recent ops applied per game, so a command sent again (after a lost connection) is not applied
+   * twice. Kept per game rather than per room: a room is dropped from memory when its last device leaves,
+   * which is exactly when a phone that lost its connection needs this.
+   */
+  private readonly ops = new Map<string, string[]>();
   private readonly roomPerSecond: number;
   private readonly now: () => number;
   private readonly ids: { client(): string; game(): string };
@@ -217,7 +226,9 @@ export class Hub {
             role: member.role,
           });
           this.broadcastMembers(room);
-          conn.send(this.stateMessage(room));
+          const game = room.game;
+          const applied = game && msg.pending ? msg.pending.filter((op) => this.opApplied(game.id, op)) : undefined;
+          conn.send({ ...this.stateMessage(room), ...(applied && { applied }) });
           return;
         }
         if (!joined) return error("not-joined", "Send hello first", msg.id);
@@ -225,6 +236,9 @@ export class Hub {
         if (!ROLE_COMMANDS[member.role].includes(msg.type)) {
           return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
         }
+        const op = (msg.type === "throw" || msg.type === "takeout") && msg.op !== undefined ? msg.op : null;
+        // Sent again after a lost connection, but already applied: confirm it, change nothing.
+        if (op !== null && room.game && this.opApplied(room.game.id, op)) return conn.send({ type: "ack", op });
         if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
         try {
           this.apply(room, msg);
@@ -232,6 +246,7 @@ export class Hub {
           if (e instanceof GameError || e instanceof HubError) return error(e.code, e.message, msg.id);
           throw e;
         }
+        if (op !== null && room.game) this.rememberOp(room.game.id, op);
         room.seq++;
         this.broadcast(room, this.stateMessage(room, { command: msg, by: member }));
       },
@@ -267,6 +282,20 @@ export class Hub {
     conn.send({ type: "state", seq: this.now(), game: null });
     notice();
     return setInterval(notice, this.legacyNoticeMs);
+  }
+
+  private opApplied(game: string, op: string): boolean {
+    return this.ops.get(game)?.includes(op) ?? false;
+  }
+
+  private rememberOp(game: string, op: string): void {
+    const list = this.ops.get(game) ?? [];
+    list.push(op);
+    if (list.length > OPS_PER_GAME) list.shift();
+    // Re-inserting keeps the map in order of use, so the oldest game is dropped first.
+    this.ops.delete(game);
+    this.ops.set(game, list);
+    if (this.ops.size > GAMES_WITH_OPS) this.ops.delete(this.ops.keys().next().value!);
   }
 
   /** Every member's commands draw on one budget per room, so a full room cannot flood the server. */
@@ -313,6 +342,21 @@ export class Hub {
       this.store.dismissGame(room.code, game.id, !gameState(game.log).finished);
       room.game = null;
       return;
+    }
+    if ((cmd.type === "throw" || cmd.type === "takeout") && cmd.expect) {
+      // A command made offline (or while another device was quicker) only applies where it was meant to go.
+      const s = gameState(game.log);
+      const darts = s.log.turns[s.turnIndex]!.length;
+      // Made on top of a command that was not applied (refused, or lost): its position may fit by chance.
+      const afterMissing = cmd.expect.after !== undefined && !this.opApplied(game.id, cmd.expect.after);
+      if (
+        afterMissing ||
+        cmd.expect.game !== game.id ||
+        cmd.expect.turn !== s.turnIndex ||
+        cmd.expect.darts !== darts
+      ) {
+        throw new HubError("game-moved", "The game moved on before this was sent");
+      }
     }
     let log: GameLog;
     switch (cmd.type) {

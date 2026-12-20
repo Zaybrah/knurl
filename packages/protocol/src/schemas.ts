@@ -67,6 +67,21 @@ export const RoomCodeSchema = z
   .regex(/^[A-Za-z0-9]{4,12}$/)
   .transform((s) => s.toUpperCase());
 
+/** A client's id for one command, the same every time it is sent, so the server applies it at most once. */
+const OpSchema = z.string().min(1).max(64);
+
+/** Where a command was meant to go: the game, and the turn and darts in it when it was made. */
+const ExpectSchema = z.object({
+  game: z.string().max(64),
+  turn: z.number().int().min(0),
+  darts: z.number().int().min(0).max(3),
+  /** The op of the command this one was queued after; refused unless that one was applied. */
+  after: OpSchema.optional(),
+});
+
+/** Throws and takeouts may carry an op and the position they expect (see "Queued commands" in docs/protocol.md). */
+const queued = { op: OpSchema.optional(), expect: ExpectSchema.optional() };
+
 export const HelloSchema = z.object({
   type: z.literal("hello"),
   ...id,
@@ -74,6 +89,8 @@ export const HelloSchema = z.object({
   room: RoomCodeSchema,
   role: RoleSchema,
   name: z.string().trim().max(40).optional(),
+  /** Ops this client sent or queued without seeing them applied; the join state says which were. */
+  pending: z.array(OpSchema).max(64).optional(),
 });
 
 export const StartGameSchema = z.object({ type: z.literal("game.start"), ...id, config: GameConfigSchema });
@@ -84,8 +101,9 @@ export const ThrowSchema = z.object({
   dart: DartSchema,
   /** "manual" for taps, otherwise the id of the detector that saw the dart. */
   source: z.string().min(1).max(40).default("manual"),
+  ...queued,
 });
-export const TakeoutSchema = z.object({ type: z.literal("takeout"), ...id });
+export const TakeoutSchema = z.object({ type: z.literal("takeout"), ...id, ...queued });
 export const CorrectSchema = z.object({
   type: z.literal("correct"),
   ...id,
@@ -204,6 +222,7 @@ export const ErrorCodeSchema = z.enum([
   "no-game",
   "game-too-long",
   "rate-limited",
+  "game-moved",
   ...GAME_ERROR_CODES,
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
@@ -224,7 +243,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     game: GameSnapshotSchema.nullable(),
     /** The command that produced this state, and who sent it; absent on join. */
     cause: z.object({ command: GameCommandSchema, by: MemberSchema }).optional(),
+    /** On join only: which of the ops in the hello's `pending` were already applied. */
+    applied: z.array(OpSchema).optional(),
   }),
+  /** A command whose op was already applied: nothing changed. */
+  z.object({ type: z.literal("ack"), op: OpSchema }),
   z.object({ type: z.literal("error"), code: ErrorCodeSchema, message: z.string(), id: z.string().optional() }),
 ]);
 
