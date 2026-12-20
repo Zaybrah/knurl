@@ -1,0 +1,59 @@
+# @knurl/detector-onnx
+
+Finds the dartboard and dart tips in a camera frame with the Knurl detection model and ONNX Runtime Web (WebGPU, with a WASM fallback), and scores each dart.
+
+```ts
+import * as ort from "onnxruntime-web/webgpu";
+import { Detector } from "@knurl/detector-onnx";
+
+ort.env.wasm.wasmPaths = "/ort/"; // where the onnxruntime-web .wasm/.mjs files are served
+const detector = await Detector.create({ model: "/models/knurl-darts.onnx", ort });
+
+const r = await detector.detect(videoElement);
+if (r.boardFound) for (const d of r.darts) console.log(d.segment, d.confidence, d.boardX, d.boardY);
+```
+
+`detect(frame)` accepts a video, image, canvas or `ImageBitmap` and returns:
+
+| Field                    | Meaning                                                                                                                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `boardFound`             | All four calibration points found with enough confidence.                                                                                                                                                                                               |
+| `darts[]`                | Dart tips, most confident first (at most 3 by default): `segment` (`S1`-`S20`, `D1`-`D20`, `T1`-`T20`, `SB` = 25, `DB` = 50, `MISS`), `score`, `confidence` (0-1), `boardX`/`boardY` (mm, bull at the origin, x right, y down), `x`/`y` (frame pixels). |
+| `calibration[]`          | The four calibration points in frame pixels: top (5/20 wire), bottom (17/3), left (8/11), right (13/6), each with a confidence.                                                                                                                         |
+| `crop`                   | The square of the frame the model looked at.                                                                                                                                                                                                            |
+| `inferenceMs`, `totalMs` | Model time and total time for this call.                                                                                                                                                                                                                |
+
+`detect()` is stateless by default: it looks at the centred square of the frame and, when the board it finds is off-centre or at a different scale than the model expects, runs a second pass on a square fitted to the board. Pass `trackBoard: true` to `Detector.create` to start from the previous frame's board square instead (one pass per frame for a fixed camera). Pass `{ crop }` to `detect` to choose the square yourself.
+
+Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `parseSegment`, `segmentValue`, re-exported here). This package adds the calibration point positions (`CALIBRATION_MM`) and the image-to-board `homography`, which overlays can use to draw the rings.
+
+## Model
+
+`image`: float32 RGB in [0, 1], `1x3x640x640` (the model file's size; pass `inputSize` to `Detector.create` for a model exported at another size). Outputs: `peaks` (`1x5x160x160`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x160x160`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: Apache-2.0; training data: DeepDarts dataset, CC BY 4.0.
+
+## Getting the model file
+
+The model is not in git. Each version is published as a GitHub Release asset (tag `model-v<version>`) with a model card and a SHA-256. [`model.json`](model.json) names the current version, its download URL and its hash.
+
+```powershell
+pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models
+# or, offline / self-hosted, from a file you already have:
+node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.1.0.onnx
+```
+
+The script writes `<out>/<file>` with the versioned name from `model.json`, skips the download when a file with the right hash is already there, and exits non-zero on a hash mismatch so a build fails instead of serving a wrong model.
+
+To serve it from a web app:
+
+- Serve the model as a static file, for example `/models/knurl-darts-0.1.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
+- Serve onnxruntime-web's `ort-wasm-simd-threaded*.wasm` and `*.mjs` files (from `node_modules/onnxruntime-web/dist/`) and point `ort.env.wasm.wasmPaths` at them. Serve `.wasm` as `application/wasm`.
+- The camera needs HTTPS.
+- Optional but worth it: send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on the camera page. With them the WASM fallback can use several threads, which is several times faster on phones without WebGPU. They also block cross-origin resources without CORP/CORS headers on that page.
+
+## Development
+
+```powershell
+pnpm install --ignore-workspace
+pnpm run typecheck
+pnpm test
+```

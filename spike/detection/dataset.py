@@ -1,0 +1,163 @@
+"""DeepDarts dataset loading, augmentation and CenterNet-style targets."""
+import math
+import os
+
+import cv2
+import numpy as np
+import pandas as pd
+import torch
+from torch.utils.data import Dataset
+
+# Official DeepDarts splits (folder names), as published with the dataset.
+SPLITS = {
+    "d1": {
+        "val": ["d1_02_06_2020", "d1_02_16_2020", "d1_02_22_2020"],
+        "test": ["d1_03_03_2020", "d1_03_19_2020", "d1_03_23_2020", "d1_03_27_2020",
+                 "d1_03_28_2020", "d1_03_30_2020", "d1_03_31_2020"],
+    },
+    "d2": {
+        "val": ["d2_02_03_2021", "d2_02_05_2021"],
+        "test": ["d2_03_03_2020", "d2_02_10_2021", "d2_02_03_2021_2"],
+    },
+}
+
+NUM_CLASSES = 5  # 4 calibration points + dart tip
+MAX_POINTS = 8
+
+
+def load_split(labels_path, dataset, split):
+    df = pd.read_pickle(labels_path)
+    df = df[df.img_folder.str.startswith(dataset + "_")]
+    held_out = SPLITS[dataset]["val"] + SPLITS[dataset]["test"]
+    if split == "train":
+        return df[~df.img_folder.isin(held_out)].reset_index(drop=True)
+    return df[df.img_folder.isin(SPLITS[dataset][split])].reset_index(drop=True)
+
+
+def random_homography(size, rng):
+    c = size / 2.0
+    ang = math.radians(rng.uniform(-10, 10))
+    s = math.exp(rng.uniform(math.log(0.75), math.log(1.15)))
+    tx, ty = rng.uniform(-0.07, 0.07, 2) * size
+    a = np.array([[s * math.cos(ang), -s * math.sin(ang), 0], [s * math.sin(ang), s * math.cos(ang), 0], [0, 0, 1]])
+    t1 = np.array([[1, 0, -c], [0, 1, -c], [0, 0, 1]], np.float64)
+    t2 = np.array([[1, 0, c + tx], [0, 1, c + ty], [0, 0, 1]], np.float64)
+    sim = t2 @ a @ t1
+    src = np.float32([[0, 0], [size, 0], [size, size], [0, size]])
+    dst = src.copy()
+    if rng.uniform() < 0.7:
+        dst += rng.uniform(-0.1, 0.1, (4, 2)).astype(np.float32) * size
+    if rng.uniform() < 0.4:
+        # foreshortening of one side: a camera to the side of / above / below the board
+        k = rng.uniform(0.6, 1.0)
+        side = rng.integers(4)
+        i, j = [(0, 3), (1, 2), (0, 1), (3, 2)][side]
+        axis = 1 if side < 2 else 0
+        mid = (dst[i, axis] + dst[j, axis]) / 2
+        dst[i, axis] = mid + (dst[i, axis] - mid) * k
+        dst[j, axis] = mid + (dst[j, axis] - mid) * k
+    p = cv2.getPerspectiveTransform(src, dst).astype(np.float64)
+    return p @ sim
+
+
+def photometric(img, rng):
+    img = img.astype(np.float32)
+    if rng.uniform() < 0.8:
+        hsv = cv2.cvtColor(img / 255.0, cv2.COLOR_RGB2HSV)
+        hsv[..., 0] = (hsv[..., 0] + rng.uniform(-8, 8)) % 360
+        hsv[..., 1] *= rng.uniform(0.6, 1.4)
+        img = cv2.cvtColor(np.clip(hsv, 0, [360, 1, 1]).astype(np.float32), cv2.COLOR_HSV2RGB) * 255.0
+    if rng.uniform() < 0.8:
+        img = (img - 128) * rng.uniform(0.65, 1.35) + 128 + rng.uniform(-40, 40)
+        img = img * rng.uniform(0.9, 1.1, 3)  # white balance
+    if rng.uniform() < 0.3:
+        g = rng.uniform(0.7, 1.4)
+        img = 255.0 * (np.clip(img, 0, 255) / 255.0) ** g
+    if rng.uniform() < 0.25:
+        k = int(rng.choice([3, 5]))
+        img = cv2.GaussianBlur(img, (k, k), 0)
+    if rng.uniform() < 0.25:
+        img = img + rng.normal(0, rng.uniform(2, 10), img.shape)
+    return np.clip(img, 0, 255).astype(np.float32)
+
+
+def draw_gaussian(heat, cx, cy, sigma):
+    h, w = heat.shape
+    r = int(3 * sigma + 1)
+    x0, x1 = max(0, cx - r), min(w, cx + r + 1)
+    y0, y1 = max(0, cy - r), min(h, cy + r + 1)
+    if x0 >= x1 or y0 >= y1:
+        return
+    ys, xs = np.mgrid[y0:y1, x0:x1]
+    g = np.exp(-((xs - cx) ** 2 + (ys - cy) ** 2) / (2 * sigma**2))
+    heat[y0:y1, x0:x1] = np.maximum(heat[y0:y1, x0:x1], g)
+
+
+class DartsDataset(Dataset):
+    def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0):
+        self.df = df
+        self.img_root = img_root
+        self.size = size
+        self.stride = stride
+        self.train = train
+        self.sigma = sigma
+        self.seed = seed
+        self.epoch = 0
+
+    def __len__(self):
+        return len(self.df)
+
+    def load(self, i):
+        row = self.df.iloc[i]
+        img = cv2.imread(os.path.join(self.img_root, row.img_folder, row.img_name), cv2.IMREAD_COLOR)
+        if img is None:
+            raise FileNotFoundError(row.img_name)
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        h, w = img.shape[:2]
+        xy = np.asarray(row.xy, np.float64)[:, :2] * [w, h]
+        return img, xy
+
+    def __getitem__(self, i):
+        rng = np.random.default_rng((self.seed, self.epoch, i)) if self.train else None
+        img, xy = self.load(i)
+        h, w = img.shape[:2]
+        m = np.diag([self.size / w, self.size / h, 1.0])
+        if self.train:
+            m = random_homography(self.size, rng) @ m
+        border = tuple(int(v) for v in rng.integers(0, 256, 3)) if self.train else (0, 0, 0)
+        img = cv2.warpPerspective(img, m, (self.size, self.size), flags=cv2.INTER_AREA if not self.train else cv2.INTER_LINEAR,
+                                  borderMode=cv2.BORDER_CONSTANT, borderValue=border)
+        p = np.c_[xy, np.ones(len(xy))] @ m.T
+        pts = p[:, :2] / p[:, 2:3]
+        if self.train:
+            img = photometric(img, rng)
+        img = torch.from_numpy(np.ascontiguousarray(img.transpose(2, 0, 1))).float() / 255.0
+
+        hs = self.size // self.stride
+        heat = np.zeros((NUM_CLASSES, hs, hs), np.float32)
+        ind = np.zeros(MAX_POINTS, np.int64)
+        off = np.zeros((MAX_POINTS, 2), np.float32)
+        mask = np.zeros(MAX_POINTS, np.float32)
+        k = 0
+        for j, (x, y) in enumerate(pts):
+            cls = j if j < 4 else 4
+            fx, fy = x / self.stride, y / self.stride
+            ix, iy = int(math.floor(fx)), int(math.floor(fy))
+            if not (0 <= ix < hs and 0 <= iy < hs):
+                continue
+            draw_gaussian(heat[cls], ix, iy, self.sigma)
+            if k < MAX_POINTS:
+                ind[k] = iy * hs + ix
+                off[k] = [fx - ix, fy - iy]
+                mask[k] = 1
+                k += 1
+        gt_xy = np.full((MAX_POINTS, 2), -1, np.float32)
+        gt_xy[: min(len(pts), MAX_POINTS)] = pts[:MAX_POINTS]
+        return img, {
+            "heat": torch.from_numpy(heat),
+            "ind": torch.from_numpy(ind),
+            "off": torch.from_numpy(off),
+            "mask": torch.from_numpy(mask),
+            "xy": torch.from_numpy(gt_xy),
+            "n": torch.tensor(len(pts)),
+        }
