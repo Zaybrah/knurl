@@ -1,11 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { GAME_ERROR_CODES, newGame, throwDart, takeout } from "@knurl/rules";
-import { fromSnapshot, parseClientMessage, parseServerMessage, ROLE_COMMANDS, toSnapshot } from "./index";
+import {
+  GAME_ERROR_CODES,
+  gameState,
+  newGame,
+  playerStats,
+  throwDart,
+  takeout,
+  windowState,
+  type Segment,
+  type X01State,
+} from "@knurl/rules";
+import {
+  fromSnapshot,
+  isOtherProtocolHello,
+  parseClientMessage,
+  parseServerMessage,
+  ROLE_COMMANDS,
+  toSnapshot,
+} from "./index";
 
 describe("client messages", () => {
   it("parses hello and upper-cases the room code", () => {
-    const r = parseClientMessage(JSON.stringify({ type: "hello", protocol: 0, room: "abcd12", role: "remote" }));
-    expect(r).toEqual({ ok: true, value: { type: "hello", protocol: 0, room: "ABCD12", role: "remote" } });
+    const r = parseClientMessage(JSON.stringify({ type: "hello", protocol: 1, room: "abcd12", role: "remote" }));
+    expect(r).toEqual({ ok: true, value: { type: "hello", protocol: 1, room: "ABCD12", role: "remote" } });
   });
 
   it("parses a throw with coordinates and defaults the source to manual", () => {
@@ -34,9 +51,9 @@ describe("client messages", () => {
     ["not json", "{"],
     ["unknown type", { type: "dance" }],
     ["bad segment", { type: "throw", dart: { segment: "T21" } }],
-    ["wrong protocol", { type: "hello", protocol: 1, room: "ABCD", role: "remote" }],
-    ["bad role", { type: "hello", protocol: 0, room: "ABCD", role: "referee" }],
-    ["bad room", { type: "hello", protocol: 0, room: "a b", role: "remote" }],
+    ["wrong protocol", { type: "hello", protocol: 2, room: "ABCD", role: "remote" }],
+    ["bad role", { type: "hello", protocol: 1, room: "ABCD", role: "referee" }],
+    ["bad room", { type: "hello", protocol: 1, room: "a b", role: "remote" }],
     [
       "seven players",
       { type: "game.start", config: { kind: "cricket", players: ["1", "2", "3", "4", "5", "6", "7"] } },
@@ -90,13 +107,64 @@ describe("snapshots", () => {
       legsWon: [0, 0],
       legWinner: null,
     });
-    expect(fromSnapshot(snap)).toEqual({ ...log, config: { ...log.config, legs: 1 } });
+    // A single leg is sent whole.
+    expect(snap.firstTurn).toBe(0);
+    expect(snap.turns).toEqual(gameState(log).log.turns);
+    expect(snap.legs).toEqual([]);
+    expect(snap.previous).toBeNull();
     const wire = parseServerMessage(JSON.stringify({ type: "state", seq: 3, game: snap }));
     expect(wire.ok).toBe(true);
+  });
+
+  it("sends only the current leg of a match, and the client derives the same state from it", () => {
+    let log = newGame({
+      kind: "x01",
+      players: ["A", "B"],
+      startScore: 40,
+      inMode: "straight",
+      outMode: "double",
+      legs: 3,
+    });
+    // Leg 1: A misses, B checks out. Leg 2 (B first): B checks out. Leg 3 (A first): A throws one dart.
+    for (const d of ["S20", "|", "D20", "|", "D20", "|", "S10"]) {
+      log = d === "|" ? takeout(log) : throwDart(log, { segment: d as Segment });
+    }
+    const snap = toSnapshot("g2", log);
+    expect(snap.firstTurn).toBe(3);
+    expect(snap.turns).toEqual([[{ segment: "S10" }]]);
+    expect(snap.legs).toEqual([
+      { winner: 1, turns: 2 },
+      { winner: 1, turns: 1 },
+    ]);
+    expect(snap.previous).toMatchObject({ turn: 2, player: 1, win: true });
+    // Through JSON and the schema, as a client receives it.
+    const wire = parseServerMessage(JSON.stringify({ type: "state", seq: 9, game: snap }));
+    if (!wire.ok || wire.value.type !== "state" || !wire.value.game) throw new Error("not a state");
+    const client = windowState(fromSnapshot(wire.value.game)) as X01State;
+    const full = gameState(log) as X01State;
+    expect(client.legsWon).toEqual([0, 2]);
+    expect(client.remaining).toEqual(full.remaining);
+    expect(client.currentPlayer).toBe(full.currentPlayer);
+    expect(client.turnIndex).toBe(full.turnIndex);
+    expect(client.previousTurn).toEqual(full.previousTurn);
+    expect(playerStats(client).map((s) => s.threeDartAverage)).toEqual(
+      playerStats(full).map((s) => s.threeDartAverage),
+    );
   });
 
   it("validates server messages", () => {
     expect(parseServerMessage(JSON.stringify({ type: "error", code: "forbidden", message: "no" })).ok).toBe(true);
     expect(parseServerMessage(JSON.stringify({ type: "error", code: "oops", message: "no" })).ok).toBe(false);
+  });
+
+  it("recognises a hello from a page built for another protocol version", () => {
+    expect(isOtherProtocolHello(JSON.stringify({ type: "hello", protocol: 0, room: "ABCD", role: "remote" }))).toBe(
+      true,
+    );
+    expect(isOtherProtocolHello(JSON.stringify({ type: "hello", protocol: 1, room: "ABCD", role: "remote" }))).toBe(
+      false,
+    );
+    expect(isOtherProtocolHello(JSON.stringify({ type: "throw", protocol: 0 }))).toBe(false);
+    expect(isOtherProtocolHello("not json")).toBe(false);
   });
 });

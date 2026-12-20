@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import {
+  ALL_SEGMENTS,
+  gameState,
+  legWindow,
+  newGame,
+  playerStats,
+  takeout,
+  throwDart,
+  undo,
+  windowState,
+  type GameConfig,
+  type GameLog,
+  type GameState,
+  type Segment,
+} from "./index";
+import { cricket, play, x01 } from "./test-helpers";
+
+/** A small seeded generator, so every run plays the same games. */
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+const CRICKET_AIMS: Segment[] = ["T20", "T19", "T18", "T17", "T16", "T15", "DB", "SB", "S20", "MISS"];
+
+/** Mostly sensible darts, so legs end: the suggested checkout in X01, cricket numbers in Cricket. */
+function aim(s: GameState, r: () => number): Segment {
+  if (s.kind === "x01" && s.checkout && r() < 0.5) return s.checkout[0]!;
+  if (s.kind === "cricket" && r() < 0.8) return CRICKET_AIMS[Math.floor(r() * CRICKET_AIMS.length)]!;
+  return ALL_SEGMENTS[Math.floor(r() * ALL_SEGMENTS.length)]!;
+}
+
+/** Plays a game at random: darts, takeouts, and undos (also back across leg boundaries). */
+function randomGame(config: GameConfig, seed: number, maxSteps = 400): GameLog[] {
+  const r = rng(seed);
+  let log = newGame(config);
+  const out = [log];
+  for (let i = 0; i < maxSteps; i++) {
+    const s = gameState(log);
+    if (s.finished) break;
+    const roll = r();
+    // Right after a new leg starts, often undo back into the leg that was just won.
+    const legJustStarted = s.leg > 0 && s.turnIndex === s.legStartTurn && s.turns.at(-1)!.darts.length === 0;
+    const canUndo = s.turnIndex > 0 || s.turns[0]!.darts.length > 0;
+    if (canUndo && (roll < 0.08 || (legJustStarted && roll < 0.5))) log = undo(log);
+    else if (s.turnClosed || roll < 0.12) log = takeout(log);
+    else log = throwDart(log, { segment: aim(s, r) });
+    out.push(log);
+  }
+  return out;
+}
+
+/** What a screen reads from a state, apart from the turn list itself. */
+function view(s: GameState) {
+  const stats = playerStats(s).map(({ segments: _s, heat: _h, ...rest }) => rest);
+  const kind =
+    s.kind === "x01"
+      ? { remaining: s.remaining, opened: s.opened, checkout: s.checkout }
+      : { marks: s.marks, points: s.points };
+  return {
+    turnIndex: s.turnIndex,
+    currentPlayer: s.currentPlayer,
+    round: s.round,
+    legsToWin: s.legsToWin,
+    leg: s.leg,
+    legsWon: s.legsWon,
+    legWinner: s.legWinner,
+    legStartTurn: s.legStartTurn,
+    turnClosed: s.turnClosed,
+    finished: s.finished,
+    winner: s.winner,
+    previousTurn: s.previousTurn,
+    current: s.turns[s.turns.length - 1],
+    ...kind,
+    stats,
+  };
+}
+
+const configs: [string, GameConfig][] = [
+  ["X01 61, 2 players, first to 3", x01(["A", "B"], { startScore: 61, legs: 3 })],
+  [
+    "X01 41, 3 players, double in, master out, first to 2",
+    x01(["A", "B", "C"], { startScore: 41, inMode: "double", outMode: "master", legs: 2 }),
+  ],
+  ["X01 21, 1 player, first to 4", x01(["A"], { startScore: 21, legs: 4 })],
+  ["Cricket, 2 players, first to 2", { ...cricket(["A", "B"]), legs: 2 }],
+  ["Cricket cut-throat, 3 players, first to 2", { ...cricket(["A", "B", "C"], "cutthroat"), legs: 2 }],
+];
+
+describe("leg windows", () => {
+  it.each(configs)("give the same state as the whole log at every step: %s", (_name, config) => {
+    let legs = 0;
+    let undoneLegs = 0;
+    for (const seed of [1, 2, 3]) {
+      let prevLeg = 0;
+      for (const log of randomGame(config, seed)) {
+        const full = gameState(log);
+        const s = windowState(legWindow(log));
+        expect(view(s)).toEqual(view(full));
+        expect(s.turns).toEqual(full.turns.slice(full.legStartTurn));
+        expect(s.firstTurn).toBe(full.legStartTurn);
+        legs = Math.max(legs, full.leg);
+        if (full.leg < prevLeg) undoneLegs++;
+        prevLeg = full.leg;
+      }
+    }
+    // The games must reach later legs, and undo back across a leg boundary, for this to mean anything.
+    expect({ legs: legs > 0, undoneLegs: undoneLegs > 0 }).toEqual({ legs: true, undoneLegs: true });
+  });
+
+  it("hold only the current leg, with the turn before it", () => {
+    const log = play(x01(["A", "B"], { startScore: 40, legs: 3 }), "S20 | S1 | D10 | D20 |");
+    const w = legWindow(log);
+    expect(w.firstTurn).toBe(4);
+    expect(w.leg).toBe(2);
+    expect(w.legsWon).toEqual([1, 1]);
+    expect(w.turns).toEqual([[]]);
+    expect(w.previous?.turn).toBe(3);
+    expect(w.previous?.win).toBe(true);
+    // A: S20 and two filled-in misses, then D10. B: S1 and two misses, then D20.
+    expect(w.earlier.map((t) => t.darts)).toEqual([4, 4]);
+    expect(w.earlier.map((t) => t.checkouts)).toEqual([1, 1]);
+  });
+});

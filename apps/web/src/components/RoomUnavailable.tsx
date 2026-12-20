@@ -8,9 +8,22 @@ export function RoomUnavailable({
   status,
 }: {
   code: string;
-  status: Extract<ConnectionStatus, "no-room" | "room-full">;
+  status: Extract<ConnectionStatus, "no-room" | "room-full" | "outdated">;
 }) {
   const [, navigate] = useLocation();
+  if (status === "outdated") {
+    return (
+      <main className="phone" data-testid="room-unavailable" data-reason={status}>
+        <h1 className="phone-title">Knurl was updated</h1>
+        <p className="muted">
+          This page is from before the update. Reload it to rejoin room {code}; the game carries on.
+        </p>
+        <Button variant="primary" size="lg" block onClick={() => location.reload()}>
+          Reload
+        </Button>
+      </main>
+    );
+  }
   return (
     <main className="phone" data-testid="room-unavailable" data-reason={status}>
       {status === "no-room" ? (

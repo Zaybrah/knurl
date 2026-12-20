@@ -260,7 +260,7 @@ test("an invalid room code and a full room show a final screen", async ({ browse
           new Promise<void>((resolve) => {
             const ws = new WebSocket(url);
             keep.push(ws);
-            ws.onopen = () => ws.send(JSON.stringify({ type: "hello", protocol: 0, room, role: "scoreboard" }));
+            ws.onopen = () => ws.send(JSON.stringify({ type: "hello", protocol: 1, room, role: "scoreboard" }));
             ws.onmessage = (e) => {
               if ((JSON.parse(e.data as string) as { type: string }).type === "welcome") resolve();
             };
@@ -548,16 +548,57 @@ test("plays a first-to-2 match: leg won screen, next leg, match over", async ({ 
   await expect(remote.getByRole("button", { name: "Next leg" })).toBeVisible();
   await remote.getByRole("button", { name: "Next leg" }).click();
 
-  // Leg 2: Bob throws first.
+  // Leg 2: Bob throws first. The remote still shows Ann's winning visit from leg 1 as the last visit.
   await expect(scoreboard.getByTestId("leg")).toHaveText(" · Leg 2");
   await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
+  await expect(remote.getByText("Last visit · Ann")).toBeVisible();
+
+  // Undo goes back across the leg boundary: the leg-won screen returns, then the winning dart comes off.
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(scoreboard.getByTestId("leg-winner")).toHaveText("Ann wins leg 1");
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Ann");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("28");
+  await expect(scoreboard.getByTestId("leg")).toHaveText(" · Leg 1");
+  await tap(remote, "D14");
+  await expect(scoreboard.getByTestId("leg-winner")).toHaveText("Ann wins leg 1");
+  await remote.getByRole("button", { name: "Next leg" }).click();
+  await expect(scoreboard.getByTestId("leg")).toHaveText(" · Leg 2");
   await expect(scoreboard.getByTestId("score-0")).toHaveText("301");
+
   await visit(["MISS", "MISS", "MISS"]);
   await visit(["T20", "T20", "T20"]);
+  // A reloaded TV picks up leg 2 where it is: Bob to throw in round 2, Ann on 121 with a leg won.
+  await scoreboard.reload();
+  await expect(scoreboard.getByTestId("leg")).toHaveText(" · Leg 2");
+  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
+  await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("121");
   await visit(["MISS", "MISS", "MISS"]);
-  await visit(["T20", "T11", "D14"], false);
+  await visit(["T20", "S20", "S1"]);
+  await visit(["MISS", "MISS", "MISS"]);
+  await visit(["D20"], false);
   await expect(scoreboard.getByTestId("winner")).toHaveText("Ann wins, 2 legs to 0");
   await expect(scoreboard.getByTestId("legs-0")).toHaveText("2");
+  // Match stats cover both legs: 602 points in 13 darts is 138.9 (leg 2 alone would be 129.0).
+  await expect(scoreboard.getByTestId("avg-0")).toHaveText("138.9");
+  // So does the heatmap: all 13 of Ann's darts were tapped on the board (leg 2 alone has 7).
+  await expect(scoreboard.getByLabel("Heatmap of 13 darts")).toBeVisible();
   await scoreboardContext.close();
   await remoteContext.close();
+});
+
+test("a page from before an update asks for a reload", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const page = await ctx.newPage();
+  const code = await apiRoom(page);
+  // The server closes a hello from another protocol version with 4426.
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    ws.onMessage(() => void ws.close({ code: 4426, reason: "protocol changed" }));
+  });
+  await page.goto(`/r/${code}/remote`);
+  await expect(page.getByTestId("room-unavailable")).toHaveAttribute("data-reason", "outdated");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Knurl was updated");
+  await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
+  await ctx.close();
 });

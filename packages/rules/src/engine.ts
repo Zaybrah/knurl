@@ -32,12 +32,21 @@ export interface ReplayTurn {
   legWinner: number | null;
 }
 
+/** Where a replay starts when it does not start at the beginning of the match: the first turn of a leg. */
+export interface ReplayStart {
+  /** Global index of the first turn. */
+  turn: number;
+  leg: number;
+  /** Legs won per player before this leg. */
+  legsWon: number[];
+}
+
 export interface Replay<B> {
   turns: ReplayTurn[];
   /** Match winner, once someone has won `legsToWin` legs. */
   winner: number | null;
   legsWon: number[];
-  /** 0-based current leg, and the index of its first turn. */
+  /** 0-based current leg, and the global index of its first turn. */
   leg: number;
   legStartTurn: number;
   /** The scorer (and its state) of the current leg. */
@@ -60,24 +69,27 @@ export function replay<B extends { scorer: Scorer }>(
   players: number,
   legsToWin: number,
   newLeg: () => B,
+  start?: ReplayStart,
 ): Replay<B> {
   engineStats.replays++;
   const out: ReplayTurn[] = [];
-  const legsWon = Array<number>(players).fill(0);
+  const legsWon = start ? [...start.legsWon] : Array<number>(players).fill(0);
   let winner: number | null = null;
-  let leg = 0;
-  let legStartTurn = 0;
+  let leg = start?.leg ?? 0;
+  const first = start?.turn ?? 0;
+  let legStartTurn = first;
   let bundle = newLeg();
   const source = turns.length > 0 ? turns : [[]];
-  for (let t = 0; t < source.length && winner === null; t++) {
-    if (t > 0 && out[t - 1]!.win) {
+  for (let i = 0; i < source.length && winner === null; i++) {
+    const t = first + i;
+    if (i > 0 && out[i - 1]!.win) {
       leg++;
       legStartTurn = t;
       bundle = newLeg();
     }
     const scorer = bundle.scorer;
     const player = (leg + t - legStartTurn) % players;
-    const isLast = t === source.length - 1;
+    const isLast = i === source.length - 1;
     const raw: Dart[] = [];
     const darts: DartOutcome[] = [];
     let bust = false;
@@ -100,7 +112,7 @@ export function replay<B extends { scorer: Scorer }>(
         turnWinner = r.winner ?? player;
       } else if (raw.length === DARTS_PER_TURN) closed = true;
     };
-    for (const d of source[t]!) {
+    for (const d of source[i]!) {
       if (closed) break;
       play(d);
     }

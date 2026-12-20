@@ -1,6 +1,6 @@
-# Knurl event protocol v0
+# Knurl event protocol v1
 
-Status: draft. Version 0 can still change; breaking changes bump the version number in `hello`.
+Status: draft. Version 1 can still change; breaking changes bump the version number in `hello`. Version 1 replaced version 0 when `state` started carrying only the current leg.
 
 Knurl's screens (camera, scoreboard, remote) and any third-party detector or display talk to a Knurl server over one WebSocket per screen. Only small JSON events travel, never video. The machine-readable definition is the zod schemas in [`packages/protocol`](../packages/protocol/src/schemas.ts); this document describes them.
 
@@ -27,7 +27,7 @@ Knurl's screens (camera, scoreboard, remote) and any third-party detector or dis
 Must be the first message. Joins a room with a role.
 
 ```json
-{ "type": "hello", "protocol": 0, "room": "K7QP2M", "role": "remote", "name": "Gerrit's phone" }
+{ "type": "hello", "protocol": 1, "room": "K7QP2M", "role": "remote", "name": "Gerrit's phone" }
 ```
 
 The server answers with `welcome`, then `members` and `state`.
@@ -84,7 +84,7 @@ Ends the current game without a winner.
 ### `welcome`
 
 ```json
-{ "type": "welcome", "protocol": 0, "room": "K7QP2M", "clientId": "c_3f9a", "role": "remote" }
+{ "type": "welcome", "protocol": 1, "room": "K7QP2M", "clientId": "c_3f9a", "role": "remote" }
 ```
 
 ### `members`
@@ -116,20 +116,66 @@ Sent on join and after every change. `seq` increases with each change in the roo
       "players": ["Ann", "Bob"],
       "startScore": 501,
       "inMode": "straight",
-      "outMode": "double"
+      "outMode": "double",
+      "legs": 2
     },
+    "firstTurn": 15,
     "turns": [
       [{ "segment": "T20" }, { "segment": "T20" }, { "segment": "S20" }],
       [{ "segment": "S5", "x": -20.1, "y": -80.3 }]
     ],
+    "legs": [{ "winner": 0, "turns": 15 }],
+    "previous": {
+      "turn": 14,
+      "player": 0,
+      "leg": 0,
+      "scored": 40,
+      "bust": false,
+      "win": true,
+      "legWinner": 0,
+      "closed": true,
+      "darts": [{ "segment": "D20", "points": 40, "marks": 0, "remainingBefore": 40 }]
+    },
+    "earlier": [
+      {
+        "darts": 23,
+        "scored": 501,
+        "first9Darts": 9,
+        "first9Scored": 261,
+        "bestTurn": 140,
+        "bestTurnMarks": 0,
+        "tons": 2,
+        "maxes": 0,
+        "checkoutAttempts": 2,
+        "checkouts": 1,
+        "marks": 0
+      },
+      {
+        "darts": 21,
+        "scored": 380,
+        "first9Darts": 9,
+        "first9Scored": 201,
+        "bestTurn": 100,
+        "bestTurnMarks": 0,
+        "tons": 1,
+        "maxes": 0,
+        "checkoutAttempts": 0,
+        "checkouts": 0,
+        "marks": 0
+      }
+    ],
     "summary": {
-      "turnIndex": 1,
-      "currentPlayer": 1,
+      "turnIndex": 16,
+      "currentPlayer": 0,
       "round": 1,
       "turnClosed": false,
       "finished": false,
       "winner": null,
-      "scores": [361, 496]
+      "scores": [496, 361],
+      "legsToWin": 2,
+      "leg": 1,
+      "legsWon": [1, 0],
+      "legWinner": null
     }
   },
   "cause": {
@@ -139,8 +185,15 @@ Sent on join and after every change. `seq` increases with each change in the roo
 }
 ```
 
-- `turns` is the authoritative game: the darts of each turn, where turn `t` belongs to player `t % players.length` and the last turn is the current one. Darts filled in by a takeout carry `"auto": true`.
-- `summary` gives simple consumers the essentials. `scores` holds the remaining score per player for X01, and points per player for Cricket. Anything else (Cricket marks, checkout suggestions, stats) can be derived from `turns` with the rules engine in `packages/rules`.
+A game is a match of one or more legs, and its full record is the darts of every turn, all legs in a row. A state carries only the **current leg**, so its size does not grow with the length of a match:
+
+- `firstTurn` is the global index of the first turn in `turns`, the first turn of the current leg. Turn numbers in commands (`correct`) and in `previous` are global.
+- `turns` holds the darts of each turn of the current leg; the last turn is the current one. Darts filled in by a takeout carry `"auto": true`. In leg `l`, the turn `firstTurn + i` belongs to player `(l + i) % players.length`: the first thrower moves one place along each leg.
+- `legs` lists the legs before the current one: who won each, and in how many turns. Its length is the current leg (0-based).
+- `previous` is the turn before `firstTurn` (the end of the previous leg), with its scored darts, so screens can show and correct the last visit across a leg boundary. It is `null` in the first leg.
+- `earlier` holds each player's totals over the earlier legs (darts, points, first-nine, best turn, tons, 180s, checkout attempts and checkouts, Cricket marks), so match stats need no old darts.
+- `summary` gives simple consumers the essentials. `scores` holds the remaining score per player for X01, and points per player for Cricket, in the current leg. Anything else (Cricket marks, checkout suggestions, stats) can be derived with the rules engine: `windowState(fromSnapshot(game))` from `packages/rules` and `packages/protocol` gives the same state as replaying the whole match.
+- A match's full record, and stats with a heatmap over every leg, come from `GET /api/games/:id`.
 - `cause` is the command that produced this state, and who sent it. It is absent on join.
 
 ### `error`
@@ -161,7 +214,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - A leg can have at most 300 turns, and a whole match at most 1,500. A `takeout` beyond that is rejected with `game-too-long`.
 - Game commands from all connections in a room share a budget of about 10 per second (bursts of up to 30); beyond that they get `rate-limited` ("This room is busy").
 - The server pings every 30 seconds and drops sockets that did not answer the previous ping. Browsers and the `ws` library answer automatically.
-- Close codes: `4400` no `hello` in time, `4404` unknown room, `4429` room full, `1011` internal error.
+- Close codes: `4400` no `hello` in time, `4404` unknown room, `4426` the `hello` is for another protocol version (a page from before an update: reload it), `4429` room full, `1011` internal error.
 
 ## HTTP API
 
@@ -171,7 +224,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 | `POST /api/rooms`                          | `201 { "code": "K7QP2M" }`; at most 10 per minute per IP address (`429` beyond, with `Retry-After` in seconds)                                                                                                                                                 |
 | `GET /api/rooms/:code`                     | live members and the current game snapshot                                                                                                                                                                                                                     |
 | `GET /api/rooms/:code/games`               | the room's 50 most recent games                                                                                                                                                                                                                                |
-| `GET /api/games/:id`                       | a game snapshot with per-player stats                                                                                                                                                                                                                          |
+| `GET /api/games/:id`                       | a game snapshot with per-player stats over the whole match (heatmap included)                                                                                                                                                                                  |
 | `GET /api/rooms/:code/stats/:playerId`     | one player's stats over their 200 most recent games in this room. `playerId` is the name as UTF-8 in base64url without padding (`playerId()` in `@knurl/protocol`), so names with `%` or `/` need no escapes in the path. Names are matched case-insensitively |
 | `GET /api/rooms/:code/players/:name/stats` | the same, by plain name (older form; avoid for names with `%` or `/`)                                                                                                                                                                                          |
 

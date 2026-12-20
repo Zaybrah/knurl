@@ -15,7 +15,7 @@ import { JoinQr } from "../components/JoinQr";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { gameLabel, oneDecimal, slotsFor } from "../format";
+import { currentTurn, gameLabel, oneDecimal, slotsFor } from "../format";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 
@@ -29,7 +29,7 @@ export function Scoreboard({ code }: { code: string }) {
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
-  if (room.status === "no-room" || room.status === "room-full")
+  if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
   const start: typeof send = (c) => {
     if (game && !game.finished && !confirm("Start a new game? The game in progress will be abandoned.")) return;
@@ -70,7 +70,7 @@ export function Scoreboard({ code }: { code: string }) {
       </TvBar>
       {game.finished ? (
         <div style={{ display: "grid", gridTemplateRows: "1fr auto", minHeight: 0 }}>
-          <MatchSummary game={game} code={code} />
+          <MatchSummary game={game} gameId={gameId} code={code} />
           <div style={{ paddingBottom: "calc(var(--k-u) * 48)" }}>
             <Button variant="ghost" className="tv-btn" onClick={() => setSetupFor(gameId)}>
               New game on this screen
@@ -187,7 +187,7 @@ function Device({ Icon, title, meta }: { Icon: typeof Tv; title: string; meta: s
 function X01Stage({ game }: { game: X01State }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
-  const current = game.turns[game.turnIndex]!;
+  const current = currentTurn(game);
   const stats = playerStats(game);
   const thrown = current.darts.length;
   const state = current.bust ? "Bust" : game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`;
@@ -315,7 +315,7 @@ const ORDER = [...SHOWN.filter((t) => t !== 25), 25];
 function CricketStage({ game }: { game: CricketState }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
-  const current = game.turns[game.turnIndex]!;
+  const current = currentTurn(game);
   const idx = (t: number) => CRICKET_TARGETS.indexOf(t as (typeof CRICKET_TARGETS)[number]);
   const closedByAll = (t: number) => game.marks.every((m) => m[idx(t)]! >= 3);
   const thrown = current.darts.length;

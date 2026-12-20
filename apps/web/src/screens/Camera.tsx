@@ -3,7 +3,7 @@ import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PhoneBar } from "../components/Bars";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { slotsFor } from "../format";
+import { currentTurn, slotsFor } from "../format";
 import { useDetector } from "../useDetector";
 import { useRoom } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
@@ -36,10 +36,10 @@ export function Camera({ code }: { code: string }) {
     ),
   );
 
-  if (room.status === "no-room" || room.status === "room-full")
+  if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
   const players = game?.log.config.players ?? [];
-  const current = game && !game.finished ? game.turns[game.turnIndex] : undefined;
+  const current = game && !game.finished ? currentTurn(game) : undefined;
   const connected = room.status === "open";
 
   return (

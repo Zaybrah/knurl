@@ -3,6 +3,7 @@ import {
   CLOSE_CODES,
   PROTOCOL_VERSION,
   ROLE_COMMANDS,
+  isOtherProtocolHello,
   parseClientMessage,
   toSnapshot,
   type ErrorCode,
@@ -156,7 +157,14 @@ export class Hub {
       message: (raw) => {
         if (!allow()) return;
         const parsed = parseClientMessage(raw);
-        if (!parsed.ok) return error("bad-message", parsed.error, parsed.id);
+        if (!parsed.ok) {
+          // A page loaded before an update speaks the old protocol: tell it to reload instead of failing quietly.
+          if (!joined && isOtherProtocolHello(raw)) {
+            error("bad-message", "Knurl was updated. Reload this page.", parsed.id);
+            return conn.close(CLOSE.outdated, "protocol changed");
+          }
+          return error("bad-message", parsed.error, parsed.id);
+        }
         const msg = parsed.value;
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);

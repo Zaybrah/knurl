@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import { engineStats } from "@knurl/rules";
-import { Hub, MAX_TURNS_PER_GAME, ROOM_COMMANDS_PER_SECOND } from "./hub";
+import { Hub, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
 /** Drives the hub without sockets. */
@@ -23,7 +23,7 @@ function setup(options: ConstructorParameters<typeof Hub>[1] = {}) {
   const room = hub.createRoom();
   const join = (role: "remote" | "scoreboard" | "camera" = "remote") => {
     const c = connect(hub);
-    c.send({ type: "hello", protocol: 0, room, role });
+    c.send({ type: "hello", protocol: 1, room, role });
     return c;
   };
   return { store, hub, room, join };
@@ -31,6 +31,38 @@ function setup(options: ConstructorParameters<typeof Hub>[1] = {}) {
 
 const cricket: ClientMessageInput = { type: "game.start", config: { kind: "cricket", players: ["Ann", "Bob"] } };
 
+/**
+ * The heaviest match the limits allow: 6-player Cricket, 4 legs of 295 turns, then a current leg at the
+ * 300-turn cap (1,480 turns in all). Filler darts carry full-precision board positions, as a camera sends.
+ */
+function capLog(earlierLegs = 4) {
+  const players = ["A", "B", "C", "D", "E", "F"];
+  const filler = (i: number) =>
+    [0, 1, 2].map((k) => ({ segment: "S1" as const, x: Math.PI * (i + k) - 150.5, y: 150.5 - Math.E * (i + k) }));
+  const turns: {
+    segment: "S1" | "T20" | "T19" | "T18" | "T17" | "T16" | "T15" | "DB" | "SB";
+    x?: number;
+    y?: number;
+  }[][] = [];
+  for (let leg = 0; leg < earlierLegs; leg++) {
+    for (let i = 0; i < 47 * 6; i++) turns.push(filler(turns.length));
+    // The leg's first thrower closes everything over three visits; the others keep missing.
+    const closing = [
+      [{ segment: "T20" }, { segment: "T19" }, { segment: "T18" }],
+      [{ segment: "T17" }, { segment: "T16" }, { segment: "T15" }],
+      [{ segment: "DB" }, { segment: "SB" }],
+    ] as const;
+    closing.forEach((visit, v) => {
+      turns.push(visit.map((d) => ({ ...d })));
+      if (v < 2) for (let i = 0; i < 5; i++) turns.push(filler(turns.length));
+    });
+  }
+  for (let i = 0; i < MAX_TURNS_PER_LEG - 1; i++) turns.push(filler(turns.length));
+  turns.push([]);
+  return { config: { kind: "cricket" as const, players, mode: "standard" as const, legs: 5 }, turns };
+}
+
+const bytes = (m: unknown) => new TextEncoder().encode(JSON.stringify(m)).length;
 describe("Hub limits", () => {
   it("caps the number of turns in a game", () => {
     const { join } = setup({ maxTurns: 5, maxGameTurns: 1000, roomBurst: 1e9 });
@@ -55,7 +87,9 @@ describe("Hub limits", () => {
     expect(c.lastState().game?.summary.legsWon).toEqual([0, 1]);
     // A new leg starts with its own allowance of turns.
     for (let i = 0; i < 4; i++) c.send({ type: "takeout" });
-    expect(c.lastState().game?.turns).toHaveLength(8);
+    // Leg 2 started at turn 4, and only its turns are sent.
+    expect(c.lastState().game?.firstTurn).toBe(4);
+    expect(c.lastState().game?.turns).toHaveLength(4);
     expect(c.lastState().game?.summary.leg).toBe(1);
   });
   it("still bounds the whole match", () => {
@@ -166,16 +200,12 @@ describe("Hub cost bounds", () => {
 
   it("bounds the CPU one full room can use, even at the match cap", () => {
     const { store, room, join } = setup({ burst: 1e9, roomBurst: 1e9 });
-    const miss = { segment: "MISS" } as const;
-    const turns = Array.from({ length: MAX_TURNS_PER_GAME - 1 }, () => [miss, miss, miss]);
-    store.startGame(
-      room,
-      "g_big",
-      { config: { kind: "cricket", players: ["A", "B", "C", "D"], mode: "standard", legs: 5 }, turns: [...turns, []] },
-      null,
-    );
+    const log = capLog();
+    expect(log.turns.length).toBeLessThanOrEqual(MAX_TURNS_PER_GAME);
+    store.startGame(room, "g_big", log, null);
     const c = join();
-    expect(c.lastState().game?.turns).toHaveLength(MAX_TURNS_PER_GAME);
+    expect(c.lastState().game?.summary.leg).toBe(4);
+    expect(c.lastState().game?.turns).toHaveLength(MAX_TURNS_PER_LEG);
     const commands = 40;
     const replaysBefore = engineStats.replays;
     const started = performance.now();
@@ -189,5 +219,38 @@ describe("Hub cost bounds", () => {
     // The room budget times the cost per command at the cap must stay well under a quarter of a CPU.
     const roomCpuMsPerSecond = ROOM_COMMANDS_PER_SECOND * perCommandMs;
     expect(roomCpuMsPerSecond).toBeLessThan(250);
+  });
+
+  it("sends a state whose size does not grow with the match, even at the cap", () => {
+    const size = (earlierLegs: number) => {
+      const { store, room, join } = setup();
+      store.startGame(room, `g_${earlierLegs}`, capLog(earlierLegs), null);
+      const c = join();
+      // A real broadcast: the state after a command, as every member of the room receives it.
+      c.send({ type: "throw", dart: { segment: "S20", x: 1.25, y: -160.5 } });
+      const state = c.lastState();
+      expect(state.cause?.command.type).toBe("throw");
+      return bytes(state);
+    };
+    const first = size(0);
+    const atCap = size(4);
+    // Four earlier legs of 295 turns add only their results and totals, not their darts.
+    expect(atCap - first).toBeLessThan(1024);
+    // The current leg at its 300-turn cap, with full-precision positions on every dart, stays under 64 KB.
+    expect(atCap).toBeLessThan(64 * 1024);
+  });
+
+  it("gives a device that joins mid-match the same state as the others", () => {
+    const { store, room, join } = setup();
+    store.startGame(room, "g_join", capLog(2), null);
+    const a = join();
+    a.send({ type: "throw", dart: { segment: "T20" } });
+    const b = join();
+    expect(b.lastState().game).toEqual(a.lastState().game);
+    expect(b.lastState().game?.firstTurn).toBe(2 * 295);
+    expect(b.lastState().game?.legs).toEqual([
+      { winner: 0, turns: 295 },
+      { winner: 1, turns: 295 },
+    ]);
   });
 });
