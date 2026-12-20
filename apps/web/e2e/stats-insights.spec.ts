@@ -14,6 +14,19 @@ async function typeDarts(remote: Page, darts: string[]) {
   }
   if (await input.isVisible()) await remote.getByText("Type a dart").click();
 }
+/**
+ * Waits until the server lists this many finished games in the room. The remote shows a game over from its
+ * own prediction as soon as the last dart is tapped; the stats only count what the server has.
+ */
+async function serverFinished(remote: Page, code: string, n: number) {
+  await expect
+    .poll(async () => {
+      const res = await remote.request.get(`/api/rooms/${code}/games`);
+      const { games } = (await res.json()) as { games: { status: string }[] };
+      return games.filter((g) => g.status === "finished").length;
+    })
+    .toBe(n);
+}
 const next = (remote: Page) => remote.getByRole("button", { name: "Next player" }).click();
 const misses = async (remote: Page, n: number) => {
   for (let i = 0; i < n; i++) await remote.getByRole("button", { name: "Miss", exact: true }).click();
@@ -52,6 +65,7 @@ test("a player's stats show progress per game and their hit rate at each double"
   await misses(remote, 1);
   await typeDarts(remote, ["D20"]);
   await expect(remote.getByTestId("winner")).toHaveText("Ann wins");
+  await serverFinished(remote, code, 1);
 
   // Bob's 27, twice: all misses (out on -3); then D1 once and out in round 6 (29 - 4 - 6 - 8 - 10 - 12 = -11).
   await startBobs27(remote);
@@ -60,6 +74,7 @@ test("a player's stats show progress per game and their hit rate at each double"
     if (r < 4) await next(remote);
   }
   await expect(remote.getByTestId("winner")).toHaveText("Ann scored -3");
+  await serverFinished(remote, code, 2);
   await startBobs27(remote);
   await typeDarts(remote, ["D1"]);
   await misses(remote, 2);
@@ -68,6 +83,23 @@ test("a player's stats show progress per game and their hit rate at each double"
     await misses(remote, 3);
   }
   await expect(remote.getByTestId("winner")).toHaveText("Ann scored -11");
+  await serverFinished(remote, code, 3);
+
+  // Bob alone, three misses: with the first game, two X01 games at 0.0.
+  await remote.getByRole("radio", { name: "Match" }).click();
+  await remote.getByRole("radio", { name: "301" }).click();
+  await remote.getByLabel("Player 1 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await misses(remote, 3);
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Visit done. Darts out, then Next player");
+  // The server has his three darts before the page is left.
+  await expect
+    .poll(async () => {
+      const res = await remote.request.get(`/api/rooms/${code}/games`);
+      return ((await res.json()) as { games: { darts: number }[] }).games[0]?.darts;
+    })
+    .toBe(3);
 
   await remote.goto(`/r/${code}/stats/${playerId("Ann")}`);
   // One X01 game makes no chart; two Bob's 27 games do, per game as they were played today.
@@ -90,9 +122,7 @@ test("a player's stats show progress per game and their hit rate at each double"
   expect(g2!.fromTop).toBe(0);
   expect(g2!.height).toBeGreaterThan(g1!.height * 3);
   // One X01 game: no chart yet, and the page says why.
-  await expect(remote.getByTestId("progress-hint")).toHaveText(
-    "A chart appears once there are two results of a kind of game.",
-  );
+  await expect(remote.getByTestId("progress-hint")).toHaveText("A chart appears once there are two games of a kind.");
   await expect(remote.getByTestId("progress-x01")).toHaveCount(0);
 
   // Doubles: D20 1 of 2 (X01); D1 1 of 6 and D2 to D5 0 of 6 (Bob's 27); D6 0 of 3.
@@ -118,5 +148,23 @@ test("a player's stats show progress per game and their hit rate at each double"
   await remote.setViewportSize({ width: 320, height: 568 });
   expect(await remote.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   if (shotsDir) await remote.screenshot({ path: `${shotsDir}/stats-insights-320.png`, fullPage: true });
+
+  // Bob: two X01 games, all misses. 0.0 is a result: the chart shows it, each 0.0 written on the zero line.
+  await remote.goto(`/r/${code}/stats/${playerId("Bob")}`);
+  const x01 = remote.getByTestId("progress-x01");
+  await expect(x01).toContainText("3-dart average");
+  await expect(remote.getByTestId("progress-x01-values").locator("li")).toHaveText(["0.0", "0.0"]);
+  const marks = await remote.getByTestId("progress-x01-bar").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      const plot = el.closest("ol")!.getBoundingClientRect();
+      return { height: r.height, bottomGap: Math.round(plot.bottom - r.bottom) };
+    }),
+  );
+  expect(marks).toEqual([
+    { height: 2, bottomGap: 0 },
+    { height: 2, bottomGap: 0 },
+  ]);
+  await expect(remote.getByTestId("progress-hint")).toHaveCount(0);
   await ctx.close();
 });

@@ -1102,6 +1102,11 @@ a {
 .progress__bars .is-latest .progress__bar {
   background: var(--k-brass);
 }
+/* A value of 0 is a short mark sitting on the zero line, not a bar hanging past it. */
+.progress__bar.is-zero {
+  top: calc(var(--zero) - 2px) !important;
+  height: 2px !important;
+}
 .progress__values li {
   text-align: center;
   font-size: var(--k-text-xs);

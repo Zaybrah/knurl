@@ -159,11 +159,12 @@ export function Stat({ label, value, note }: { label: string; value: string; not
 
 /** One small bar chart per kind of game, oldest on the left. */
 function Progress({ history }: { history: HistoryEntry[] }) {
-  if (history.length === 0) return null;
   const series = progressSeries(history);
+  // Nothing to chart until some kind of game has two results.
+  if (series.length === 0) return null;
   const charted = new Set(series.map((s) => s.kind));
   // A kind with a single result has no chart yet: say so, rather than leave it out silently.
-  const waiting = history.some((h) => !charted.has(h.kind) && history.filter((x) => x.kind === h.kind).length < 2);
+  const waiting = history.some((h) => !charted.has(h.kind));
   return (
     <section className="stack" aria-labelledby="progress-title">
       <h2 id="progress-title" className="remote-name">
@@ -174,7 +175,7 @@ function Progress({ history }: { history: HistoryEntry[] }) {
       ))}
       {waiting && (
         <p className="muted" data-testid="progress-hint">
-          A chart appears once there are two results of a kind of game.
+          A chart appears once there are two games of a kind.
         </p>
       )}
     </section>
@@ -201,7 +202,7 @@ function ProgressChart({ series }: { series: ProgressSeries }) {
         {points.map((p, i) => (
           <li key={i} className={i === points.length - 1 ? "is-latest" : undefined}>
             <span
-              className="progress__bar"
+              className={`progress__bar${p.value === 0 ? " is-zero" : ""}`}
               style={{ top: `${bars[i]!.top}%`, height: `${bars[i]!.height}%` }}
               data-testid={`progress-${series.kind}-bar`}
             />

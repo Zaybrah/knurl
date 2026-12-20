@@ -61,8 +61,6 @@ export function progressSeries(history: readonly HistoryEntry[]): ProgressSeries
     const points = byDay
       ? [...days.values()].map((day) => ({ label: dayLabel(day[0]!.at), value: dayValue(kind, day) }))
       : games.map((g, i) => ({ label: `${i + 1}`, value: g.value }));
-    // A line of zeros (games with no darts scored) says nothing.
-    if (points.every((p) => p.value === 0)) continue;
     out.push({
       kind,
       title: TITLES[kind],
@@ -82,7 +80,8 @@ export function barGeometry(values: readonly number[]): { zero: number; bars: { 
   const hi = Math.max(0, ...values);
   const lo = Math.min(0, ...values);
   const span = hi - lo || 1;
-  const zero = (hi / span) * 100;
+  // With nothing below zero the line is at the bottom, also when every value is 0 (all misses is a result).
+  const zero = lo === 0 ? 100 : (hi / span) * 100;
   return {
     zero,
     bars: values.map((v) => ({ top: v >= 0 ? zero - (v / span) * 100 : zero, height: (Math.abs(v) / span) * 100 })),

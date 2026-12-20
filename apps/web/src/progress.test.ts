@@ -84,11 +84,21 @@ describe("barGeometry", () => {
     ]);
   });
 
-  it("hides a chart of zeros", () => {
+  it("keeps a chart of zeros, on a zero line at the bottom: all misses is a result", () => {
     const zeros: HistoryEntry[] = [
-      { at: day(20, 21), kind: "x01", value: 0, darts: 3 },
-      { at: day(20, 20), kind: "x01", value: 0, darts: 3 },
+      { at: day(20, 21), kind: "cricket", value: 0, darts: 30 },
+      { at: day(20, 20), kind: "cricket", value: 0, darts: 30 },
     ];
-    expect(progressSeries(zeros)).toEqual([]);
+    const [cricket] = progressSeries(zeros);
+    expect(cricket!.points.map((p) => p.value)).toEqual([0, 0]);
+    expect(cricket!.format(0)).toBe("0.00");
+    expect(barGeometry([0, 0])).toEqual({
+      zero: 100,
+      bars: [
+        { top: 100, height: 0 },
+        { top: 100, height: 0 },
+      ],
+    });
+    expect(barGeometry([0, 50]).zero).toBe(100);
   });
 });
