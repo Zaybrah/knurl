@@ -20,13 +20,13 @@ def labels_for(cal, darts):
 
 
 def wilson(k, n, z=1.96):
-    """95% Wilson score interval for k successes out of n."""
+    """95% Wilson score interval for k successes out of n; (0, 1) when there is no data."""
     if n == 0:
-        return (0.0, 0.0)
+        return (0.0, 1.0)
     p = k / n
     c = (p + z * z / (2 * n)) / (1 + z * z / n)
     h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return (float(c - h), float(c + h))
+    return (float(max(0.0, c - h)), float(min(1.0, c + h)))
 
 
 def points_for(labels):
@@ -186,7 +186,7 @@ def main():
             for th in (float(s) for s in args.sweep.split(",")):
                 sub = [dict(r, darts=r["darts"][r["conf"] >= th]) for r in recs]
                 s = evaluate_outputs(sub)
-                res["sweep"][th] = {k: s[k] for k in ("per_dart_acc", "visit_acc", "pcs", "missed_darts", "wrong_segment_darts", "extra_darts")}
+                res["sweep"][th] = {k: s[k] for k in ("per_dart_acc", "per_dart_ci95", "visit_acc", "pcs", "missed_darts", "wrong_segment_darts", "extra_darts")}
         if times:
             res["cpu_ms_median"] = float(np.median(times))
             res["cpu_ms_p90"] = float(np.percentile(times, 90))
