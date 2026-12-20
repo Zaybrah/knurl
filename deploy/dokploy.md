@@ -88,17 +88,6 @@ Dokploy's built-in rollback needs a rollback registry, which this server doesn't
 
 The SQLite volume is kept across all of this. An older build reads the same database, so roll back only to builds that understand its current schema.
 
-## Logs
-
-The container logs to standard output. Dokploy runs it as a Swarm service with Docker's default log settings, and the default `json-file` driver never deletes old lines. Check what the server uses:
-
-```sh
-docker info --format '{{.LoggingDriver}}'
-grep -A3 log-opts /etc/docker/daemon.json
-```
-
-If there are no `max-size` and `max-file` options, ask the server's owner to set them in `/etc/docker/daemon.json` (`"log-opts": { "max-size": "10m", "max-file": "3" }`) and restart Docker; this is a server setting shared with other projects, so don't change it from the Knurl project. Knurl itself bounds its noisiest line, browser error reports, to about 70 MB a day at worst (see [self-hosting](../docs/self-hosting.md#errors-from-browsers)).
-
 ## Data and backups
 
 All state lives in the SQLite file in the `knurl-demo-sqlite` volume. Redeploys keep it; deleting the volume wipes it. To take a consistent copy, stop the application in Dokploy, copy the volume's files, then start it again. On the server:
