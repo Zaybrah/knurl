@@ -1,10 +1,12 @@
 import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
+import { isSegment, turnDarts } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { PhoneBar } from "../components/Bars";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, slotsFor, visitTotal } from "../format";
+import { withPending } from "../pending";
 import { useDetector } from "../useDetector";
 import { useRoom } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
@@ -33,7 +35,18 @@ function savedSource(): Source {
  */
 export function Camera({ code }: { code: string }) {
   const room = useRoom(code, "camera");
-  const { game, send } = room;
+  const { snapshot, pending, ahead, queue } = room;
+  // The game with this phone's darts still on their way, like the remote shows it.
+  const game = useMemo(
+    () =>
+      snapshot
+        ? withPending(
+            snapshot,
+            pending.map((e) => e.command),
+          ).game
+        : null,
+    [snapshot, pending],
+  );
   useWakeLock(true);
   const [source, setSource] = useState<Source>(savedSource);
   // null while checking whether this server has the model file.
@@ -50,17 +63,29 @@ export function Camera({ code }: { code: string }) {
 
   const manual = useMemo(() => manualDetector(), []);
   const model = useMemo(() => cameraModelDetector(), []);
-  // A Darts out tapped by hand already moved on: the model's own takeout for those darts would skip a player.
-  const turnHasDarts = useRef(false);
-  useEffect(() => {
-    turnHasDarts.current = !!game && !game.finished && (currentTurn(game).darts.length > 0 || game.turnClosed);
-  }, [game]);
+  // Darts and takeouts go through the queue with the position they were made for, so one that crosses
+  // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
+  // the next player's visit or skipping a player.
   const onEvent = useCallback(
     (id: string) => (e: DetectorEvent) => {
-      if (e.type === "dart") send({ type: "throw", dart: e.dart, source: id });
-      else if (e.type === "takeout" && (id === manual.id || turnHasDarts.current)) send({ type: "takeout" });
+      const now = ahead();
+      if (!now) return;
+      if (e.type === "dart") {
+        const { segment, x, y, confidence } = e.dart;
+        if (!isSegment(segment)) return;
+        const dart = {
+          segment,
+          ...(x !== undefined && y !== undefined && { x, y }),
+          ...(confidence !== undefined && { confidence }),
+        };
+        queue({ type: "throw", dart, source: id }, now.expect);
+      } else if (e.type === "takeout") {
+        // A Darts out tapped by hand already moved on: the model's own takeout for those darts would skip a player.
+        const current = currentTurn(now.game);
+        if (id === manual.id || turnDarts(current) > 0 || now.game.turnClosed) queue({ type: "takeout" }, now.expect);
+      }
     },
-    [send, manual],
+    [ahead, queue, manual],
   );
   const manualOnEvent = useMemo(() => onEvent(manual.id), [onEvent, manual]);
   const modelOnEvent = useMemo(() => onEvent(model.id), [onEvent, model]);

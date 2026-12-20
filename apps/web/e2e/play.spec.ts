@@ -308,6 +308,46 @@ test("the camera role scores through the manual detector", async ({ browser }) =
   await cameraContext.close();
 });
 
+test("a camera's Darts out that crosses a remote's Next is refused, so no player is skipped", async ({ browser }) => {
+  const remoteCtx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const cameraCtx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+  // Holds the camera's takeout back, as on a slow link, until released.
+  let hold = false;
+  const held: (() => void)[] = [];
+  await cameraCtx.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      if (hold && (JSON.parse(String(m)) as { type: string }).type === "takeout") held.push(() => server.send(m));
+      else server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  const remote = await remoteCtx.newPage();
+  const camera = await cameraCtx.newPage();
+  const code = await apiRoom(remote);
+  await remote.goto(`/r/${code}/remote`);
+  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await camera.goto(`/r/${code}/camera`);
+  await expect(camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  for (const s of ["T20", "T20", "T20"]) await tap(camera, s);
+  await expect(remote.getByTestId("remote-player")).toContainText("321");
+
+  hold = true;
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect.poll(() => held.length).toBe(1);
+  await remote.getByRole("button", { name: "Next player" }).click();
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  held.forEach((send) => send());
+  // The camera's takeout was made for Ann's visit: refused, and Bob is still up.
+  await expect(camera.getByText("The game moved on before this was sent")).toBeVisible();
+  await expect(camera.getByTestId("camera-player")).toHaveText("Bob to throw");
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await remoteCtx.close();
+  await cameraCtx.close();
+});
 test("Start game waits for the room connection instead of dropping the tap", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
   const page = await ctx.newPage();

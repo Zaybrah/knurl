@@ -66,10 +66,11 @@ The file is named after its version in [`packages/detector-onnx/model.json`](../
 
 - **In the image**, mount it read-only into the public folder:
   `docker run ... -v ./knurl-darts-0.1.0.onnx:/app/public/models/knurl-darts-0.1.0.onnx:ro knurl`
+  A file copied into `/app/public/models/` of a running container works too, without a restart.
 - **When building**, fetch it into `apps/web/public/models` first. The script checks the file's SHA-256 and fails on a mismatch:
   `pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models` (or `--from <file>` for a file you already have).
 
-Phones download ONNX Runtime (about 29 MB, from `/ort/`) and the model only when they first use the camera model. Neither is stored for offline use.
+Phones download ONNX Runtime and the model only when they first use the camera model. ONNX Runtime comes from `/ort/<its version>/`, compressed to about 5 MB for browsers that accept Brotli (all of them over HTTPS), and browsers keep it until ONNX Runtime itself is updated, so a Knurl update doesn't download it again. Neither is stored for offline use.
 
 ## Backups
 

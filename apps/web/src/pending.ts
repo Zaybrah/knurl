@@ -11,7 +11,11 @@ export interface Expect {
 }
 
 /** What goes into the queue: a dart, a visit entered as a total, or a Next. */
-export type QueueInput = { type: "throw"; dart: Dart } | { type: "visit"; visit: EnteredVisit } | { type: "takeout" };
+export type QueueInput =
+  /** `source`: a detector's id, for throws it reported (defaults to "manual"). */
+  | { type: "throw"; dart: Dart & { confidence?: number }; source?: string }
+  | { type: "visit"; visit: EnteredVisit }
+  | { type: "takeout" };
 
 /** A throw, visit or takeout on its way to the server: sent but not yet seen applied, or kept while offline. */
 export type QueuedCommand = QueueInput & { id: string; op: string; expect: Expect };

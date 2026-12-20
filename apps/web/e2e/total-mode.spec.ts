@@ -241,6 +241,15 @@ for (const [width, height, needed] of [
       await remote.evaluate(() => document.documentElement.scrollWidth),
       "darts mode: page width",
     ).toBeLessThanOrEqual(width);
+    // A visit closed in Darts mode, then Total: the slots and the action row show instead of the pad.
+    for (let i = 0; i < 3; i++) await remote.getByRole("button", { name: "Miss", exact: true }).click();
+    await remote.getByRole("radio", { name: "Total" }).click();
+    await expect(remote.getByRole("button", { name: "Next player" })).toBeVisible();
+    expect(
+      await remote.evaluate(() => document.documentElement.scrollWidth),
+      "closed visit in Total mode: page width",
+    ).toBeLessThanOrEqual(width);
+    await shot(remote, `fit-${width}x${height}-closed-visit`);
     await ctx.close();
   });
 }

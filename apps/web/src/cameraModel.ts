@@ -5,7 +5,7 @@ import type * as Ort from "onnxruntime-web";
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
 export const MODEL_URL = `/models/${manifest.file}`;
 /** ONNX Runtime's browser files, copied next to the app at build time (see vite.config.ts). */
-const ORT_DIR = "/ort/";
+const ORT_DIR = __KNURL_ORT_DIR__;
 const ORT_MODULE = `${ORT_DIR}ort.webgpu.bundle.min.mjs`;
 
 /** The source id on throws from the camera model. */

@@ -12,7 +12,7 @@ import {
 import { windowState, type GameState } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
-import type { Expect, QueueInput, QueuedCommand } from "./pending";
+import { expectFrom, withPending, type Expect, type QueueInput, type QueuedCommand } from "./pending";
 
 /** "no-room", "room-full" and "outdated" (this page is older than the server) are final: the hook stops reconnecting. */
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "no-room" | "room-full" | "outdated";
@@ -48,6 +48,12 @@ export interface RoomConnection {
   queue: (command: QueueInput, expect: Expect) => boolean;
   /** MAX_QUEUED commands are waiting: no more until some have been sent. */
   queueFull: boolean;
+  /**
+   * The game as it will be once the queue is applied, and where the next queued command goes. Read at the
+   * moment of the call, so commands queued one right after another (two darts a detector saw in one frame)
+   * each get their own position. Null before the first state.
+   */
+  ahead: () => { game: GameState; expect: Expect } | null;
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
@@ -87,7 +93,12 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const [status, setStatus] = useState<ConnectionStatus>(valid ? "connecting" : "no-room");
   const [members, setMembers] = useState<Member[]>([]);
   const [clientId, setClientId] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
+  const [snapshot, setSnapshotState] = useState<GameSnapshot | null>(null);
+  const snapshotRef = useRef<GameSnapshot | null>(null);
+  const setSnapshot = useCallback((s: GameSnapshot | null) => {
+    snapshotRef.current = s;
+    setSnapshotState(s);
+  }, []);
   // `at` makes a repeated message a new state, so its timer restarts.
   const [error, setError] = useState<{ message: string; at: number } | null>(null);
   // What a page from before an update could not send comes back after the reload (see keptQueue).
@@ -265,7 +276,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
       document.removeEventListener("visibilitychange", onVisible);
       ws.current?.close();
     };
-  }, [code, role, valid, commit, flush]);
+  }, [code, role, valid, commit, flush, setSnapshot]);
 
   // Read once on start (a state initialiser must stay pure); from here on it lives in memory.
   useEffect(() => forgetKeptQueue(code), [code]);
@@ -304,6 +315,16 @@ export function useRoom(code: string, role: Role): RoomConnection {
     [commit],
   );
 
+  const ahead = useCallback(() => {
+    const s = snapshotRef.current;
+    if (!s) return null;
+    const { game } = withPending(
+      s,
+      pendingRef.current.map((e) => e.command),
+    );
+    return { game, expect: expectFrom(s.id, game) };
+  }, []);
+
   const unqueueLast = useCallback(() => {
     const last = pendingRef.current.at(-1);
     if (!last || last.sent) return null;
@@ -322,6 +343,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
     pending,
     queue,
     queueFull: pending.length >= MAX_QUEUED,
+    ahead,
     unqueueLast,
     dropped,
     send,

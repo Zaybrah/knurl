@@ -1,8 +1,9 @@
 import { execSync } from "node:child_process";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, constants as zlib } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
@@ -37,40 +38,56 @@ function version(): string {
 }
 
 /**
- * Serves ONNX Runtime's browser files at /ort/, for the camera model. They are loaded at runtime rather
- * than bundled: only phones that use the model download them (the WASM file is about 29 MB).
+ * Serves ONNX Runtime's browser files at /ort/<its version>/, for the camera model. They are loaded at
+ * runtime rather than bundled: only phones that use the model download them. The path changes only with
+ * the ONNX Runtime version, so the server can let browsers cache it for good, across deploys. Each file
+ * also gets a Brotli copy next to it, which the server sends to browsers that accept it: the WASM file
+ * is 29 MB as is and about 5 MB compressed.
  */
-function onnxRuntime(): Plugin {
+function onnxRuntime(): { plugin: Plugin; dir: string } {
   // The WebGPU bundle, with the WASM build it loads for its CPU fallback.
   const files = [
     "ort.webgpu.bundle.min.mjs",
     "ort-wasm-simd-threaded.asyncify.mjs",
     "ort-wasm-simd-threaded.asyncify.wasm",
   ];
-  const dir = dirname(createRequire(import.meta.url).resolve("onnxruntime-web"));
-  for (const f of files) if (!existsSync(join(dir, f))) throw new Error(`onnxruntime-web has no ${f} in ${dir}`);
-  return {
+  const src = dirname(createRequire(import.meta.url).resolve("onnxruntime-web"));
+  for (const f of files) if (!existsSync(join(src, f))) throw new Error(`onnxruntime-web has no ${f} in ${src}`);
+  const { version } = JSON.parse(readFileSync(join(src, "..", "package.json"), "utf8")) as { version: string };
+  const dir = `/ort/${version}/`;
+  const plugin: Plugin = {
     name: "knurl-onnxruntime",
     configureServer(server) {
-      server.middlewares.use("/ort/", (req, res, next) => {
+      server.middlewares.use(dir, (req, res, next) => {
         const file = (req.url ?? "").replace(/^\//, "").split("?")[0]!;
         if (!files.includes(file)) return next();
         res.setHeader("Content-Type", file.endsWith(".wasm") ? "application/wasm" : "text/javascript");
-        createReadStream(join(dir, file)).pipe(res);
+        createReadStream(join(src, file)).pipe(res);
       });
     },
     writeBundle(options) {
-      const out = join(options.dir!, "ort");
+      const out = join(options.dir!, dir);
       mkdirSync(out, { recursive: true });
-      for (const f of files) copyFileSync(join(dir, f), join(out, f));
+      for (const f of files) {
+        const data = readFileSync(join(src, f));
+        writeFileSync(join(out, f), data);
+        // Quality 9: 5.1 MB for the WASM in about 4 s; 11 saves 0.7 MB more but takes ten times as long.
+        const br = brotliCompressSync(data, {
+          params: { [zlib.BROTLI_PARAM_QUALITY]: 9, [zlib.BROTLI_PARAM_SIZE_HINT]: data.length },
+        });
+        writeFileSync(join(out, `${f}.br`), br);
+      }
     },
   };
+  return { plugin, dir };
 }
+
+const ort = onnxRuntime();
 export default defineConfig({
-  define: { __KNURL_VERSION__: JSON.stringify(version()) },
+  define: { __KNURL_VERSION__: JSON.stringify(version()), __KNURL_ORT_DIR__: JSON.stringify(ort.dir) },
   plugins: [
     react(),
-    onnxRuntime(),
+    ort.plugin,
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg"],
