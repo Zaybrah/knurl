@@ -1,6 +1,6 @@
-# Knurl event protocol v1
+# Knurl event protocol v2
 
-Status: draft. Version 1 can still change; breaking changes bump the version number in `hello`. Version 1 replaced version 0 when `state` started carrying only the current leg.
+Status: draft. Version 2 can still change; breaking changes bump the version number in `hello`. Version 1 replaced version 0 when `state` started carrying only the current leg. Version 2 added visits entered as a total (`visit`), which changed the shape of a turn in `state`.
 
 Knurl's screens (camera, scoreboard, remote) and any third-party detector or display talk to a Knurl server over one WebSocket per screen. Only small JSON events travel, never video. The machine-readable definition is the zod schemas in [`packages/protocol`](../packages/protocol/src/schemas.ts); this document describes them.
 
@@ -27,10 +27,10 @@ Knurl's screens (camera, scoreboard, remote) and any third-party detector or dis
 Must be the first message. Joins a room with a role.
 
 ```json
-{ "type": "hello", "protocol": 1, "room": "K7QP2M", "role": "remote", "name": "Gerrit's phone" }
+{ "type": "hello", "protocol": 2, "room": "K7QP2M", "role": "remote", "name": "Gerrit's phone" }
 ```
 
-The server answers with `welcome`, then `members` and `state`. A client that has throws or takeouts still on their way adds `"pending": ["<op>", …]` (see [Queued commands](#queued-commands-op-and-expect)).
+The server answers with `welcome`, then `members` and `state`. A client that has throws, visits or takeouts still on their way adds `"pending": ["<op>", …]` (see [Queued commands](#queued-commands-op-and-expect)).
 
 ### `ping`
 
@@ -57,6 +57,26 @@ One dart, for the current player.
 
 `source` is `manual` (the default) for taps, or the id of the detector that saw the dart. A turn takes at most three darts. After three darts or a bust, the turn is closed and further throws are rejected with `turn-closed` until a `takeout`. A checkout ends the game: after it, throws and takeouts are rejected with `game-finished`.
 
+### `visit`
+
+The current player's whole visit as a total, for players who score a visit as one number ("100") instead of dart by dart. X01 only, and only in a turn with no darts yet.
+
+```json
+{ "type": "visit", "visit": { "total": 100, "darts": 3 } }
+{ "type": "visit", "visit": { "total": 40, "darts": 2 } }
+{ "type": "visit", "visit": { "total": 0, "darts": 3, "bust": true } }
+```
+
+`darts` is 3, or fewer for a checkout. The turn is then closed, as after three darts: a `takeout` moves on. The server refuses, with `invalid-visit` and a message for the player, a total that cannot be what happened:
+
+- a total no three darts score (163, 166, 169, 172, 173, 175, 176, 178, 179, anything over 180);
+- a total that does not finish but has fewer than 3 darts;
+- a total that would bust (send `"bust": true` with total 0 instead), or a bust where none is possible (from 182 or more);
+- a checkout that the given darts cannot make under the game's out rule (170 in 2 darts, 100 in 1), including bogey numbers (159, 162, 163, 165, 166, 168, 169 on a double out);
+- with double in, a total that cannot start with a double.
+
+Which darts hit is not known, so an entered visit counts toward darts thrown, points, averages, best visit, tons and 180s, but not toward segment counts, the heatmap, checkout attempts or checkouts. If correcting an earlier dart leaves a score that an entered checkout no longer finishes, or that an entered total would bust, that visit becomes a bust.
+
 ### `takeout`
 
 The darts were pulled from the board: the turn ends and the next player is up. Darts not thrown in the turn count as misses.
@@ -77,7 +97,7 @@ The game is recomputed from the corrected darts. If a corrected dart now busts o
 
 ### `undo`
 
-Removes the last dart, or, at the start of a turn, undoes the takeout (and the misses it filled in).
+Removes the last dart or entered visit, or, at the start of a turn, undoes the takeout (and the misses it filled in). Darts inside an entered visit cannot be corrected.
 
 ### `game.abandon`
 
@@ -85,7 +105,7 @@ Ends the current game without a winner.
 
 ### Queued commands: `op` and `expect`
 
-A phone keeps scoring while its connection is gone, and sends its throws and takeouts once it is back. So that such a command is never applied twice, and never lands somewhere other than where it was meant to go, `throw` and `takeout` may carry two extra fields:
+A phone keeps scoring while its connection is gone, and sends its throws, visits and takeouts once it is back. So that such a command is never applied twice, and never lands somewhere other than where it was meant to go, `throw`, `visit` and `takeout` may carry two extra fields:
 
 ```json
 {
@@ -98,7 +118,7 @@ A phone keeps scoring while its connection is gone, and sends its throws and tak
 ```
 
 - `op` is the command's own id, the same every time it is sent. The server remembers the last 128 ops of each game, also after everyone has left the room. A command with an op it already applied changes nothing; the server answers `{ "type": "ack", "op": "…" }`.
-- `expect` is where the command was made: the game, the turn (global index) and the darts already in that turn. If the game has moved on (another device threw, undid or started a new game), the command is refused with `game-moved`. `after` is the op of the command it was queued after: it is refused unless that one was applied, so everything queued behind a refused command is refused too, even where its position happens to fit again.
+- `expect` is where the command was made: the game, the turn (global index) and the darts already in that turn (for an entered visit, its `darts`). If the game has moved on (another device threw, undid or started a new game), the command is refused with `game-moved`. `after` is the op of the command it was queued after: it is refused unless that one was applied, so everything queued behind a refused command is refused too, even where its position happens to fit again.
 - In `hello`, `pending` lists the ops the client sent without seeing them applied. Only the last 64 are checked (a longer list is trimmed, never refused); older ones are acked when sent again. The first `state` then carries `applied`: those that were. The client drops them, sends the others again in order, and shows anything refused.
 - A state produced by a command with an op carries it in `cause.command.op`.
 
@@ -147,6 +167,7 @@ Sent on join and after every change. `seq` increases with each change in the roo
     "firstTurn": 15,
     "turns": [
       [{ "segment": "T20" }, { "segment": "T20" }, { "segment": "S20" }],
+      { "total": 100, "darts": 3 },
       [{ "segment": "S5", "x": -20.1, "y": -80.3 }]
     ],
     "legs": [{ "winner": 0, "turns": 15 }],
@@ -190,13 +211,13 @@ Sent on join and after every change. `seq` increases with each change in the roo
       }
     ],
     "summary": {
-      "turnIndex": 16,
-      "currentPlayer": 0,
+      "turnIndex": 17,
+      "currentPlayer": 1,
       "round": 1,
       "turnClosed": false,
       "finished": false,
       "winner": null,
-      "scores": [496, 361],
+      "scores": [401, 356],
       "legsToWin": 2,
       "leg": 1,
       "legsWon": [1, 0],
@@ -210,10 +231,10 @@ Sent on join and after every change. `seq` increases with each change in the roo
 }
 ```
 
-A game is a match of one or more legs, and its full record is the darts of every turn, all legs in a row. A state carries only the **current leg**, so its size does not grow with the length of a match:
+A game is a match of one or more legs, and its full record is every turn (its darts, or an entered visit), all legs in a row. A state carries only the **current leg**, so its size does not grow with the length of a match:
 
 - `firstTurn` is the global index of the first turn in `turns`, the first turn of the current leg. Turn numbers in commands (`correct`) and in `previous` are global.
-- `turns` holds the darts of each turn of the current leg; the last turn is the current one. Darts filled in by a takeout carry `"auto": true`. In leg `l`, the turn `firstTurn + i` belongs to player `(l + i) % players.length`: the first thrower moves one place along each leg.
+- `turns` holds each turn of the current leg, the last one being the current turn: a list of darts, or an entered visit `{ "total", "darts", "bust"? }` (see [`visit`](#visit)). Darts filled in by a takeout carry `"auto": true`. A turn summary (`previous`) of an entered visit has no `darts` and carries it in `entered`. In leg `l`, the turn `firstTurn + i` belongs to player `(l + i) % players.length`: the first thrower moves one place along each leg.
 - `legs` lists the legs before the current one: who won each, and in how many turns. Its length is the current leg (0-based).
 - `previous` is the turn before `firstTurn` (the end of the previous leg), with its scored darts, so screens can show and correct the last visit across a leg boundary. It is `null` in the first leg.
 - `earlier` holds each player's totals over the earlier legs (darts, points, first-nine, best turn, tons, 180s, checkout attempts and checkouts, Cricket marks), so match stats need no old darts.
@@ -233,7 +254,7 @@ A game is a match of one or more legs, and its full record is the darts of every
 
 If a message fails validation, the error still echoes its `id` when it had one (a string of up to 64 characters).
 
-Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too-long`, `rate-limited`, `game-moved` (a queued command whose game moved on, see [Queued commands](#queued-commands-op-and-expect)), `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`.
+Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too-long`, `rate-limited`, `game-moved` (a queued command whose game moved on, see [Queued commands](#queued-commands-op-and-expect)), `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`, `invalid-visit`.
 
 ## Limits and connection behaviour
 

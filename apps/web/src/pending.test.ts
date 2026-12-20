@@ -22,6 +22,11 @@ const queue = (snapshotId: string) => {
       out.push({ type: "throw", id: `o${++n}`, op: `o${n}`, dart: { segment: segment as "T20" }, expect: at() });
       return this;
     },
+    v(total: number, darts = 3, bust = false) {
+      const visit = bust ? { total: 0, darts, bust: true as const } : { total, darts };
+      out.push({ type: "visit", id: `o${++n}`, op: `o${n}`, visit, expect: at() });
+      return this;
+    },
     next() {
       out.push({ type: "takeout", id: `o${++n}`, op: `o${n}`, expect: at() });
       return this;
@@ -68,11 +73,31 @@ describe("withPending", () => {
     });
   });
 
+  it("shows queued visits entered as totals, and counts their darts in the next position", () => {
+    const snap = toSnapshot("g5", newGame(x01()));
+    const { game, waiting } = withPending(snap, queue("g5").v(100).next().v(0, 3, true).out);
+    const s = game as X01State;
+    expect(s.remaining).toEqual([401, 501]);
+    expect(s.turns.map((t) => t.entered)).toEqual([
+      { total: 100, darts: 3 },
+      { total: 0, darts: 3, bust: true },
+    ]);
+    expect(waiting(0, 0)).toBe(true);
+    expect(expectFrom("g5", game)).toEqual({ game: "g5", turn: 1, darts: 3 });
+    // A dart queued after a visit, which the server would refuse, is left out.
+    const after = withPending(snap, queue("g5").v(60).t("T20").out).game;
+    expect(after.turns.at(-1)).toMatchObject({ darts: [], entered: { total: 60, darts: 3 } });
+  });
+
   it("names and counts queued commands for the screen", () => {
     const q = queue("g").t("T20").t("S5").next().out;
     expect(listQueued(q)).toBe("T20, S5 and Next player");
     expect(countQueued(q)).toBe("2 darts and Next player");
     expect(countQueued(queue("g").t("T20").out)).toBe("1 dart");
     expect(listQueued(queue("g").next().next().out)).toBe("Next player 2×");
+    const visits = queue("g").v(60).next().v(0, 3, true).out;
+    expect(listQueued(visits)).toBe("visit of 60, Bust and Next player");
+    expect(countQueued(visits)).toBe("2 visits and Next player");
+    expect(countQueued(queue("g").t("S1").v(60).out)).toBe("1 dart, 1 visit");
   });
 });

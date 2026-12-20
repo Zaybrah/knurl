@@ -6,9 +6,9 @@ describe("stored board positions", () => {
   it("rounds positions to 0.1 mm when a dart is stored, and keeps the segment the scorer sent", () => {
     // A camera reports a full-precision point; its segment was decided from that exact point.
     let log = throwDart(newGame(x01()), { segment: "S20", x: 1.23456789, y: -170.98765 });
-    expect(log.turns[0]![0]).toEqual({ segment: "S20", x: 1.2, y: -171 });
+    expect(log.turns[0]).toEqual([{ segment: "S20", x: 1.2, y: -171 }]);
     log = correctDart(log, 0, 0, { segment: "T19", x: -28.04999, y: 99.95001 });
-    expect(log.turns[0]![0]).toEqual({ segment: "T19", x: -28, y: 100 });
+    expect(log.turns[0]).toEqual([{ segment: "T19", x: -28, y: 100 }]);
     // Scoring comes from the segment, never from the stored point.
     expect(gameState(log).turns[0]!.darts[0]!.points).toBe(57);
   });

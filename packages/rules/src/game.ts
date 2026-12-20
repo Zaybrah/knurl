@@ -1,5 +1,6 @@
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
+import { visitProblem } from "./visit";
 import { x01Scorer } from "./x01";
 import {
   DARTS_PER_TURN,
@@ -9,12 +10,17 @@ import {
   MAX_START_SCORE,
   MIN_START_SCORE,
   MIN_PLAYERS,
+  dartsIn,
+  isEntered,
   type Dart,
+  type EnteredVisit,
   type GameConfig,
   type GameLog,
   type GameState,
   type LegWindow,
+  type Turn,
   type TurnSummary,
+  type X01Config,
 } from "./types";
 
 export function validateConfig(config: GameConfig): void {
@@ -76,7 +82,7 @@ export function windowState(window: LegWindow): GameState {
   return state;
 }
 
-function compute(config: GameConfig, turns: Dart[][], window: LegWindow | null): GameState {
+function compute(config: GameConfig, turns: Turn[], window: LegWindow | null): GameState {
   const n = config.players.length;
   const legsToWin = config.legs ?? 1;
   const start = window ? { turn: window.firstTurn, leg: window.leg, legsWon: window.legsWon } : undefined;
@@ -86,7 +92,7 @@ function compute(config: GameConfig, turns: Dart[][], window: LegWindow | null):
     const base = common(config, r, window);
     const last = r.turns[r.turns.length - 1]!;
     const checkout =
-      base.finished || base.turnClosed ? null : x.checkoutFor(base.currentPlayer, DARTS_PER_TURN - last.raw.length);
+      base.finished || base.turnClosed ? null : x.checkoutFor(base.currentPlayer, DARTS_PER_TURN - dartsIn(last.raw));
     return { kind: "x01", ...base, remaining: x.remaining, opened: x.opened, checkout };
   }
   const r = replay(turns, n, legsToWin, () => cricketScorer(config), start);
@@ -101,6 +107,7 @@ function common<B>(config: GameConfig, r: Replay<B>, window: LegWindow | null) {
     player: t.player,
     leg: t.leg,
     darts: t.darts,
+    ...(t.entered && { entered: t.entered }),
     scored: t.scored,
     bust: t.bust,
     win: t.win,
@@ -150,8 +157,33 @@ export function throwDart(log: GameLog, dart: Dart): GameLog {
   const s = gameState(log);
   if (s.finished) throw new GameError("game-finished", "The game is over");
   if (s.turnClosed) throw new GameError("turn-closed", "This turn is complete; take the darts out first");
-  const turns = s.log.turns.map((t) => [...t]);
-  turns[turns.length - 1]!.push(cleanDart(dart));
+  const turns = [...s.log.turns];
+  // An open turn is always a list of darts: an entered visit closes its turn.
+  turns[turns.length - 1] = [...(turns[turns.length - 1] as Dart[]), cleanDart(dart)];
+  return gameState({ config: log.config, turns }).log;
+}
+
+/**
+ * Records the current player's whole visit as a total (X01 only), in a turn with no darts yet. The turn
+ * is then complete, like after three darts: a takeout moves on. Refuses totals that cannot be what
+ * happened (see visitProblem), including ones that would bust: those are entered as a bust.
+ */
+export function enterVisit(log: GameLog, visit: EnteredVisit): GameLog {
+  const s = gameState(log);
+  if (s.finished) throw new GameError("game-finished", "The game is over");
+  if (s.turnClosed) throw new GameError("turn-closed", "This turn is complete; take the darts out first");
+  if (s.kind !== "x01") throw new GameError("invalid-visit", "Totals can only be entered in X01 games");
+  const turns = [...s.log.turns];
+  if (dartsIn(turns[turns.length - 1]!) > 0) {
+    throw new GameError("invalid-visit", "This visit already has darts; enter the rest dart by dart");
+  }
+  const config = s.log.config as X01Config;
+  const p = s.currentPlayer;
+  const problem = visitProblem({ remaining: s.remaining[p]!, opened: s.opened[p]!, config }, visit);
+  if (problem) throw new GameError("invalid-visit", problem);
+  turns[turns.length - 1] = visit.bust
+    ? { total: 0, darts: visit.darts, bust: true }
+    : { total: visit.total, darts: visit.darts };
   return gameState({ config: log.config, turns }).log;
 }
 
@@ -166,24 +198,32 @@ export function takeout(log: GameLog): GameLog {
 export function correctDart(log: GameLog, turn: number, index: number, dart: Dart): GameLog {
   const s = gameState(log);
   const t = s.log.turns[turn];
-  if (!t || index < 0 || index >= t.length)
+  if (!t || !Array.isArray(t) || index < 0 || index >= t.length)
     throw new GameError("no-such-dart", `No dart ${index + 1} in turn ${turn + 1}`);
-  const turns = s.log.turns.map((x) => [...x]);
-  turns[turn]![index] = cleanDart(dart);
+  const turns = [...s.log.turns];
+  const fixed = [...t];
+  fixed[index] = cleanDart(dart);
+  turns[turn] = fixed;
   return gameState({ config: log.config, turns }).log;
 }
 
-/** Removes the last dart, or undoes the last takeout (including the misses it filled in). */
+/** Removes the last dart or entered visit, or undoes the last takeout (including the misses it filled in). */
 export function undo(log: GameLog): GameLog {
   const s = gameState(log);
-  const turns = s.log.turns.map((t) => [...t]);
+  const turns = [...s.log.turns];
   const last = turns[turns.length - 1]!;
-  if (last.length > 0) {
-    last.pop();
+  if (isEntered(last)) {
+    turns[turns.length - 1] = [];
+  } else if (last.length > 0) {
+    turns[turns.length - 1] = last.slice(0, -1);
   } else if (turns.length > 1) {
     turns.pop();
     const prev = turns[turns.length - 1]!;
-    while (prev.length > 0 && prev[prev.length - 1]!.auto) prev.pop();
+    if (!isEntered(prev)) {
+      let end = prev.length;
+      while (end > 0 && prev[end - 1]!.auto) end--;
+      turns[turns.length - 1] = prev.slice(0, end);
+    }
   } else {
     throw new GameError("nothing-to-undo", "Nothing to undo");
   }

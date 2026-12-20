@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
+import { PROTOCOL_VERSION, ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { engineStats, roundPosition } from "@knurl/rules";
 import { CLOSE, Hub, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
@@ -23,7 +23,7 @@ function setup(options: ConstructorParameters<typeof Hub>[1] = {}) {
   const room = hub.createRoom();
   const join = (role: "remote" | "scoreboard" | "camera" = "remote") => {
     const c = connect(hub);
-    c.send({ type: "hello", protocol: 1, room, role });
+    c.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role });
     return c;
   };
   return { store, hub, room, join };
@@ -301,17 +301,78 @@ describe("Hub and pages from before protocol 1", () => {
     }
   });
 
-  it("still closes a hello for any other version with 4426, which pages from protocol 1 on understand", () => {
-    const { hub, room } = setup();
-    const closes: number[] = [];
-    const inbox: unknown[] = [];
-    const s = hub.open({ send: (m) => inbox.push(m), close: (code) => void closes.push(code) });
-    s.message(JSON.stringify({ type: "hello", protocol: 2, room, role: "remote" }));
-    expect(closes).toEqual([CLOSE.outdated]);
-    expect(inbox).toEqual([expect.objectContaining({ message: "Knurl was updated. Reload this page." })]);
-  });
+  it.each([1, PROTOCOL_VERSION + 1])(
+    "still closes a hello for any other version (%i) with 4426, which pages from protocol 1 on understand",
+    (protocol) => {
+      const { hub, room } = setup();
+      const closes: number[] = [];
+      const inbox: unknown[] = [];
+      const s = hub.open({ send: (m) => inbox.push(m), close: (code) => void closes.push(code) });
+      s.message(JSON.stringify({ type: "hello", protocol, room, role: "remote" }));
+      expect(closes).toEqual([CLOSE.outdated]);
+      expect(inbox).toEqual([expect.objectContaining({ message: "Knurl was updated. Reload this page." })]);
+    },
+  );
 });
 
+describe("Hub visits entered as totals", () => {
+  const x01: ClientMessageInput = {
+    type: "game.start",
+    config: { kind: "x01", players: ["Ann", "Bob"], startScore: 501 },
+  };
+  const expectAt = (game: string, turn: number, darts: number, after?: string) => ({
+    game,
+    turn,
+    darts,
+    ...(after && { after }),
+  });
+
+  it("queues a visit and the takeout after it, counting the visit's darts, and saves it", () => {
+    const { join, store, hub, room } = setup();
+    const phone = join();
+    phone.send(x01);
+    const game = phone.lastState().game!.id;
+    phone.send({ type: "visit", op: "v1", visit: { total: 100, darts: 3 }, expect: expectAt(game, 0, 0) });
+    expect(phone.lastState().game?.turns).toEqual([{ total: 100, darts: 3 }]);
+    expect(phone.lastState().game?.summary).toMatchObject({ scores: [401, 501], turnClosed: true });
+    phone.send({ type: "takeout", op: "t1", expect: expectAt(game, 0, 3, "v1") });
+    expect(phone.lastState().game?.summary.currentPlayer).toBe(1);
+    // Sent again after a lost connection: confirmed, not applied twice.
+    phone.send({ type: "visit", op: "v1", visit: { total: 100, darts: 3 }, expect: expectAt(game, 0, 0) });
+    expect(phone.inbox.at(-1)).toEqual({ type: "ack", op: "v1" });
+    expect(store.getGame(game)?.log.turns).toEqual([{ total: 100, darts: 3 }, []]);
+    expect(hub.roomInfo(room)?.game?.log.turns).toEqual([{ total: 100, darts: 3 }, []]);
+  });
+
+  it("refuses an impossible total with the reason, and a visit into a turn that has darts", () => {
+    const { join } = setup();
+    const phone = join();
+    phone.send(x01);
+    phone.send({ type: "visit", id: "a", visit: { total: 179, darts: 3 } });
+    expect(phone.errors().at(-1)).toMatchObject({
+      code: "invalid-visit",
+      id: "a",
+      message: "No three darts score 179",
+    });
+    phone.send({ type: "throw", dart: { segment: "T20" } });
+    phone.send({ type: "visit", id: "b", visit: { total: 60, darts: 3 } });
+    expect(phone.errors().at(-1)).toMatchObject({ code: "invalid-visit", id: "b" });
+    expect(phone.lastState().game?.turns).toEqual([[{ segment: "T20" }]]);
+  });
+
+  it("refuses a queued visit when another device threw first", () => {
+    const { join } = setup();
+    const phone = join();
+    const camera = join("camera");
+    phone.send(x01);
+    const game = phone.lastState().game!.id;
+    camera.send({ type: "throw", dart: { segment: "S20" } });
+    phone.send({ type: "visit", id: "v", op: "v", visit: { total: 60, darts: 3 }, expect: expectAt(game, 0, 0) });
+    expect(phone.errors().at(-1)).toMatchObject({ code: "game-moved", id: "v" });
+    camera.send({ type: "visit", id: "c", visit: { total: 60, darts: 3 } });
+    expect(camera.errors().at(-1)).toMatchObject({ code: "forbidden", id: "c" });
+  });
+});
 describe("Hub board positions", () => {
   it("stores and broadcasts positions to 0.1 mm, the echoed command included", () => {
     const { join } = setup();
@@ -403,7 +464,7 @@ describe("Hub queued commands", () => {
     a.session.close();
     expect(hub.liveRooms()).not.toContain(room);
     const b = connect(hub);
-    b.send({ type: "hello", protocol: 1, room, role: "remote", pending: ["x1", "x2"] });
+    b.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", pending: ["x1", "x2"] });
     expect(b.lastState().applied).toEqual(["x1"]);
     expect(b.lastState().game?.turns[0]).toEqual([{ segment: "T20" }]);
     // Sending x1 again is harmless.
@@ -419,7 +480,7 @@ describe("Hub queued commands", () => {
     for (let i = 0; i < 65; i++) a.send({ type: "takeout", op: `p${i}` });
     const ops = Array.from({ length: 65 }, (_, i) => `p${i}`);
     const b = connect(hub);
-    b.send({ type: "hello", protocol: 1, room, role: "remote", pending: ops });
+    b.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", pending: ops });
     expect(b.inbox.map((m) => m.type)).toEqual(["welcome", "members", "state"]);
     expect(b.lastState().applied).toEqual(ops.slice(1));
     b.send({ type: "takeout", op: "p0" });
@@ -438,7 +499,7 @@ describe("Hub queued commands", () => {
     const tv = join("scoreboard");
     tv.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 40 } });
     const phone = connect(hub);
-    phone.send({ type: "hello", protocol: 1, room, role: "remote", pending: ["w1"] });
+    phone.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", pending: ["w1"] });
     expect(phone.lastState().applied).toEqual(["w1"]);
     phone.send({ type: "throw", id: "w1", op: "w1", dart: { segment: "D20" }, expect: expectAt(first, 0, 0) });
     expect(phone.inbox.at(-1)).toEqual({ type: "ack", op: "w1" });
@@ -452,7 +513,7 @@ describe("Hub queued commands", () => {
     a.send(cricket);
     a.send({ type: "throw", op: "shared", dart: { segment: "T20" } });
     const b = connect(one.hub);
-    b.send({ type: "hello", protocol: 1, room: roomB, role: "remote", pending: ["shared"] });
+    b.send({ type: "hello", protocol: PROTOCOL_VERSION, room: roomB, role: "remote", pending: ["shared"] });
     expect(b.lastState().applied).toEqual([]);
     b.send(cricket);
     b.send({ type: "throw", op: "shared", dart: { segment: "S5" } });
@@ -465,7 +526,7 @@ describe("Hub queued commands", () => {
     a.send(cricket);
     for (let i = 0; i < 129; i++) a.send({ type: "takeout", op: `t${i}` });
     const b = connect(hub);
-    b.send({ type: "hello", protocol: 1, room, role: "remote", pending: ["t0", "t1", "t128"] });
+    b.send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", pending: ["t0", "t1", "t128"] });
     expect(b.lastState().applied).toEqual(["t1", "t128"]);
   });
 });

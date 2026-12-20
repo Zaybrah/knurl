@@ -1,5 +1,5 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
-import { windowState, type Dart, type GameState } from "@knurl/rules";
+import { dartsIn, turnDarts, windowState, type Dart, type EnteredVisit, type GameState } from "@knurl/rules";
 
 /** Where a queued command was meant to go: the game, and the turn and darts in it when it was made. */
 export interface Expect {
@@ -10,10 +10,11 @@ export interface Expect {
   after?: string;
 }
 
-/** A throw or takeout on its way to the server: sent but not yet seen applied, or kept while offline. */
-export type QueuedCommand =
-  | { type: "throw"; id: string; op: string; dart: Dart; expect: Expect }
-  | { type: "takeout"; id: string; op: string; expect: Expect };
+/** What goes into the queue: a dart, a visit entered as a total, or a Next. */
+export type QueueInput = { type: "throw"; dart: Dart } | { type: "visit"; visit: EnteredVisit } | { type: "takeout" };
+
+/** A throw, visit or takeout on its way to the server: sent but not yet seen applied, or kept while offline. */
+export type QueuedCommand = QueueInput & { id: string; op: string; expect: Expect };
 
 /**
  * The game as it will be once the queued commands are applied in order, as the server will apply them,
@@ -23,36 +24,52 @@ export function withPending(snapshot: GameSnapshot, pending: readonly QueuedComm
   const window = fromSnapshot(snapshot);
   const mine = pending.filter((c) => c.expect.game === snapshot.id);
   if (mine.length === 0) return { game: windowState(window), waiting: () => false };
-  const turns = window.turns.map((t) => [...t]);
+  const turns = [...window.turns];
   for (const c of mine) {
-    if (c.type === "throw") turns[turns.length - 1]!.push(c.dart);
-    else turns.push([]);
+    const last = turns.length - 1;
+    const current = turns[last]!;
+    // A dart after an entered visit, or a visit after darts, is refused by the server: left out here too.
+    if (c.type === "throw") {
+      if (Array.isArray(current)) turns[last] = [...current, c.dart];
+    } else if (c.type === "visit") {
+      if (dartsIn(current) === 0) turns[last] = c.visit;
+    } else turns.push([]);
   }
   const game = windowState({ ...window, turns });
   const serverTurn = snapshot.summary.turnIndex;
-  const serverDarts = snapshot.turns[snapshot.turns.length - 1]?.length ?? 0;
+  const serverLast = snapshot.turns[snapshot.turns.length - 1];
+  const serverDarts = serverLast ? dartsIn(serverLast) : 0;
   const waiting = (turn: number, index: number) => turn > serverTurn || (turn === serverTurn && index >= serverDarts);
   return { game, waiting };
 }
 
 /** Where the next command goes, in the game as it will be. */
 export function expectFrom(gameId: string, game: GameState): Expect {
-  return { game: gameId, turn: game.turnIndex, darts: game.turns[game.turns.length - 1]!.darts.length };
+  return { game: gameId, turn: game.turnIndex, darts: turnDarts(game.turns[game.turns.length - 1]!) };
 }
 
-/** The darts and Nexts of some queued commands, by name: "T20, S5 and Next player". */
+const visitName = (v: EnteredVisit) => (v.bust ? "Bust" : `visit of ${v.total}`);
+
+/** The darts, visits and Nexts of some queued commands, by name: "T20, S5 and Next player". */
 export function listQueued(commands: readonly QueuedCommand[]): string {
-  const darts = commands.flatMap((c) => (c.type === "throw" ? [c.dart.segment] : []));
-  return joinParts(darts.join(", "), commands.length - darts.length);
+  const named = commands.flatMap((c) =>
+    c.type === "throw" ? [c.dart.segment] : c.type === "visit" ? [visitName(c.visit)] : [],
+  );
+  return joinParts(named.join(", "), commands.length - named.length);
 }
 
-/** How many darts and Nexts are queued: "2 darts and Next player". */
+/** How many darts, visits and Nexts are queued: "2 darts and Next player". */
 export function countQueued(commands: readonly QueuedCommand[]): string {
   const darts = commands.filter((c) => c.type === "throw").length;
-  return joinParts(darts === 0 ? "" : darts === 1 ? "1 dart" : `${darts} darts`, commands.length - darts);
+  const visits = commands.filter((c) => c.type === "visit").length;
+  const parts = [
+    darts === 0 ? "" : darts === 1 ? "1 dart" : `${darts} darts`,
+    visits === 0 ? "" : visits === 1 ? "1 visit" : `${visits} visits`,
+  ].filter(Boolean);
+  return joinParts(parts.join(", "), commands.length - darts - visits);
 }
 
-function joinParts(darts: string, nexts: number): string {
+function joinParts(items: string, nexts: number): string {
   const next = nexts === 0 ? "" : nexts === 1 ? "Next player" : `Next player ${nexts}×`;
-  return [darts, next].filter(Boolean).join(" and ");
+  return [items, next].filter(Boolean).join(" and ");
 }

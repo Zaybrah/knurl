@@ -9,9 +9,9 @@ import {
   type Member,
   type Role,
 } from "@knurl/protocol";
-import { windowState, type Dart, type GameState } from "@knurl/rules";
+import { windowState, type GameState } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Expect, QueuedCommand } from "./pending";
+import type { Expect, QueueInput, QueuedCommand } from "./pending";
 
 /** "no-room", "room-full" and "outdated" (this page is older than the server) are final: the hook stops reconnecting. */
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "no-room" | "room-full" | "outdated";
@@ -38,13 +38,13 @@ export interface RoomConnection {
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
   error: string | null;
-  /** Throws and Nexts on their way, in order: sent but not yet seen applied, or kept while offline. */
+  /** Throws, visits and Nexts on their way, in order: sent but not yet seen applied, or kept while offline. */
   pending: readonly PendingEntry[];
   /**
-   * Sends a throw or Next through the queue: now when connected, otherwise once the connection is back.
+   * Sends a throw, visit or Next through the queue: now when connected, otherwise once the connection is back.
    * False when the queue is full (see queueFull): the command is not taken.
    */
-  queue: (command: { type: "throw"; dart: Dart } | { type: "takeout" }, expect: Expect) => boolean;
+  queue: (command: QueueInput, expect: Expect) => boolean;
   /** MAX_QUEUED commands are waiting: no more until some have been sent. */
   queueFull: boolean;
   /** Takes back the last queued command if it was never sent (undo while offline). */
@@ -182,7 +182,8 @@ export function useRoom(code: string, role: Role): RoomConnection {
           // Commands this state includes leave the queue in the same render, so nothing shows twice.
           const done = new Set(m.applied);
           const cmd = m.cause?.command;
-          if (cmd && (cmd.type === "throw" || cmd.type === "takeout") && cmd.op) done.add(cmd.op);
+          if (cmd && (cmd.type === "throw" || cmd.type === "visit" || cmd.type === "takeout") && cmd.op)
+            done.add(cmd.op);
           if (done.size) commit(pendingRef.current.filter((x) => !done.has(x.command.op)));
           setSnapshot(m.game);
           if (!synced.current) {

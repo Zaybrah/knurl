@@ -3,6 +3,7 @@ import {
   MAX_LEGS,
   MAX_PLAYERS,
   MAX_START_SCORE,
+  MAX_VISIT,
   MIN_PLAYERS,
   MIN_START_SCORE,
   SEGMENT_PATTERN,
@@ -10,7 +11,8 @@ import {
 } from "@knurl/rules";
 import { z } from "zod";
 
-export const PROTOCOL_VERSION = 1;
+/** 2: a turn can be a visit entered as a total (the "visit" command). */
+export const PROTOCOL_VERSION = 2;
 
 /** WebSocket close codes the server uses. `outdated`: the client speaks another protocol version (reload). */
 export const CLOSE_CODES = { helloTimeout: 4400, noRoom: 4404, outdated: 4426, roomFull: 4429 } as const;
@@ -33,6 +35,13 @@ export const DartSchema = z
     message: "x and y must be given together",
     path: ["x"],
   });
+
+/** A visit entered as its total (X01): what the rules engine stores for it. */
+export const EnteredVisitSchema = z.object({
+  total: z.number().int().min(0).max(MAX_VISIT),
+  darts: z.number().int().min(1).max(3),
+  bust: z.literal(true).optional(),
+});
 
 export const RoleSchema = z.enum(["scoreboard", "remote", "camera"]);
 export type Role = z.infer<typeof RoleSchema>;
@@ -79,7 +88,7 @@ const ExpectSchema = z.object({
   after: OpSchema.optional(),
 });
 
-/** Throws and takeouts may carry an op and the position they expect (see "Queued commands" in docs/protocol.md). */
+/** Throws, visits and takeouts may carry an op and the position they expect (see "Queued commands" in docs/protocol.md). */
 const queued = { op: OpSchema.optional(), expect: ExpectSchema.optional() };
 
 export const HelloSchema = z.object({
@@ -110,6 +119,8 @@ export const ThrowSchema = z.object({
   source: z.string().min(1).max(40).default("manual"),
   ...queued,
 });
+/** The current player's whole visit as a total, in a turn with no darts yet (X01). */
+export const VisitSchema = z.object({ type: z.literal("visit"), ...id, visit: EnteredVisitSchema, ...queued });
 export const TakeoutSchema = z.object({ type: z.literal("takeout"), ...id, ...queued });
 export const CorrectSchema = z.object({
   type: z.literal("correct"),
@@ -124,6 +135,7 @@ export const GameCommandSchema = z.discriminatedUnion("type", [
   StartGameSchema,
   AbandonGameSchema,
   ThrowSchema,
+  VisitSchema,
   TakeoutSchema,
   CorrectSchema,
   UndoSchema,
@@ -145,8 +157,8 @@ export type GameCommandInput = z.input<typeof GameCommandSchema>;
 
 /** Which game commands each role may send. Hello is always allowed. */
 export const ROLE_COMMANDS: Record<Role, readonly GameCommand["type"][]> = {
-  scoreboard: ["game.start", "game.abandon", "throw", "takeout", "correct", "undo"],
-  remote: ["game.start", "game.abandon", "throw", "takeout", "correct", "undo"],
+  scoreboard: ["game.start", "game.abandon", "throw", "visit", "takeout", "correct", "undo"],
+  remote: ["game.start", "game.abandon", "throw", "visit", "takeout", "correct", "undo"],
   camera: ["throw", "takeout"],
 };
 
@@ -156,6 +168,9 @@ const StoredDartSchema = z.object({
   y: z.number().optional(),
   auto: z.boolean().optional(),
 });
+
+/** A turn in a log: its darts, or a visit entered as a total. */
+const StoredTurnSchema = z.union([z.array(StoredDartSchema), EnteredVisitSchema]);
 
 const TurnSummarySchema = z.object({
   turn: z.number().int(),
@@ -168,6 +183,7 @@ const TurnSummarySchema = z.object({
       remainingBefore: z.number().optional(),
     }),
   ),
+  entered: EnteredVisitSchema.optional(),
   scored: z.number(),
   bust: z.boolean(),
   win: z.boolean(),
@@ -198,8 +214,8 @@ export const GameSnapshotSchema = z.object({
   config: GameConfigSchema,
   /** Global index of turns[0], the first turn of the current leg. */
   firstTurn: z.number().int().min(0),
-  /** Darts per turn of the current leg; the last turn is the current one. */
-  turns: z.array(z.array(StoredDartSchema)),
+  /** The turns of the current leg (darts, or an entered visit); the last turn is the current one. */
+  turns: z.array(StoredTurnSchema),
   /** The legs before the current one, in order: who won each, and in how many turns. */
   legs: z.array(z.object({ winner: z.number().int(), turns: z.number().int() })),
   /** The turn before firstTurn (the end of the previous leg), for "last visit" and corrections. */
