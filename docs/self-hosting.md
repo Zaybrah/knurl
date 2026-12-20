@@ -82,8 +82,8 @@ The database schema migrates automatically on start.
 
 When a screen fails in a browser, the page reports it to the server, which writes one `client error` warning to its log: the error message and stack, the route pattern (such as `/r/:code/remote`, never the room code itself), the app version and the browser's user agent. Room codes, player ids and names in paths are replaced with placeholders, no IP address is logged for these reports, and each field is capped. The server accepts at most 10 reports a minute from one address and 60 a minute in total.
 
-The app version is the `KNURL_VERSION` build argument; pass the commit you deploy so reports say which build they came from:
+The app version is the commit the image was built from: the build reads it from the `.git` files in the checkout (`.dockerignore` keeps only `HEAD`, `packed-refs` and `refs/heads`), so a plain `docker build` or a deploy tool that clones the repository gets it without extra settings. To set it yourself, pass the `KNURL_VERSION` build argument:
 
 ```sh
-docker build --build-arg KNURL_VERSION=$(git rev-parse --short HEAD) -t knurl .
+docker build --build-arg KNURL_VERSION=2026.12.1 -t knurl .
 ```

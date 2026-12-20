@@ -3,7 +3,11 @@
 **/coverage
 **/test-results
 **/playwright-report
+# Only the files that name the commit, so the build can put it in client error reports.
 .git
+!.git/HEAD
+!.git/packed-refs
+!.git/refs/heads
 .github
 data
 *.db

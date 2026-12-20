@@ -1,23 +1,38 @@
 import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { gitVersion } from "./src/gitVersion";
 
 // In development the Knurl server runs separately (pnpm --filter @knurl/server dev).
 const api = process.env.KNURL_SERVER ?? "http://localhost:8080";
 
-/** The version in client error reports: KNURL_VERSION (the Docker build sets it), else the git commit, else "dev". */
+/**
+ * The version in client error reports: KNURL_VERSION if set, else the git commit. Without the git command
+ * (the Docker image) it is read from the .git files the build context keeps (see .dockerignore).
+ */
 function version(): string {
   if (process.env.KNURL_VERSION) return process.env.KNURL_VERSION;
   try {
-    return (
-      execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] })
-        .toString()
-        .trim() || "dev"
-    );
+    const sha = execSync("git rev-parse --short=7 HEAD", { stdio: ["ignore", "pipe", "ignore"] })
+      .toString()
+      .trim();
+    if (sha) return sha;
   } catch {
-    return "dev";
+    // no git command, or not a checkout
   }
+  const dotGit = fileURLToPath(new URL("../../.git/", import.meta.url));
+  const read = (path: string) => {
+    try {
+      return readFileSync(join(dotGit, path), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  return gitVersion(read) ?? "dev";
 }
 
 export default defineConfig({
