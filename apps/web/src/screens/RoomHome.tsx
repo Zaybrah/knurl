@@ -1,5 +1,6 @@
-import { Camera, ChevronRight, Smartphone, Tv } from "lucide-react";
+import { Camera, ChevronRight, History, Smartphone, Tv } from "lucide-react";
 import { Link } from "wouter";
+import { gamesPath } from "../routes";
 
 const ROLES = [
   { role: "remote", title: "Remote", meta: "Enter scores by tapping the board.", Icon: Smartphone },
@@ -38,6 +39,16 @@ export function RoomHome({ code }: { code: string }) {
           </Link>
         ))}
       </nav>
+      <Link href={gamesPath(code)} className="k-row">
+        <span className="k-row__icon">
+          <History aria-hidden="true" />
+        </span>
+        <span>
+          <span className="k-row__title">Past games</span>
+          <span className="k-row__meta">Results, stats and heatmaps of the games played in this room.</span>
+        </span>
+        <ChevronRight aria-hidden="true" className="muted" />
+      </Link>
     </main>
   );
 }

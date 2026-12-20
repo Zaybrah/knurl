@@ -983,3 +983,40 @@ a {
   border-radius: var(--k-radius-md);
   background: var(--k-surface);
 }
+
+/* Recent players on the setup form, and quiet links to past games. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--k-space-2);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-height: 44px;
+  padding: 0 var(--k-space-4) 0 var(--k-space-3);
+  border: 0;
+  border-radius: 999px;
+  background: var(--k-raise);
+  color: var(--k-ink);
+  font: var(--k-weight-medium) var(--k-text-md) var(--k-font);
+  cursor: pointer;
+}
+.chip svg {
+  width: 18px;
+  height: 18px;
+  color: var(--k-brass);
+}
+.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.link-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--k-tap);
+  color: var(--k-ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

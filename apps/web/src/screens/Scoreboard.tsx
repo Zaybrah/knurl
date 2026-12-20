@@ -10,6 +10,7 @@ import {
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useState } from "react";
+import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
 import { DeviceDots, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
@@ -19,6 +20,7 @@ import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
+import { gamesPath } from "../routes";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 
@@ -168,6 +170,7 @@ function Lobby({
                 previous={previous}
                 onStart={onStart}
                 disabled={room.status !== "open"}
+                code={code}
               />
             </div>
           ) : (
@@ -176,6 +179,9 @@ function Lobby({
               <Button variant="ghost" className="tv-btn" onClick={onSetup}>
                 or set one up here
               </Button>
+              <Link href={gamesPath(code)} className="tv-text link-more">
+                Past games
+              </Link>
             </div>
           )}
         </div>

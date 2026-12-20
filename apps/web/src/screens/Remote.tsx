@@ -9,6 +9,7 @@ import {
 import { Board, Button, DartSlots, Legs, Score, spokenSegment, type BoardSelection } from "@knurl/ui";
 import { Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link } from "wouter";
 import { PhoneBar } from "../components/Bars";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
@@ -18,6 +19,7 @@ import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTot
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
+import { gamesPath } from "../routes";
 
 /** "Bust." or "Scored 100." for a visit entered as its total. */
 const spokenTotal = (t: TurnSummary) => (t.bust ? "Bust." : `Scored ${t.entered!.total}.`);
@@ -185,7 +187,16 @@ export function Remote({ code }: { code: string }) {
               )}
             </section>
           )}
-          <GameSetup key={snapshot?.id ?? "none"} previous={game?.log.config} onStart={send} disabled={!connected} />
+          <GameSetup
+            key={snapshot?.id ?? "none"}
+            previous={game?.log.config}
+            onStart={send}
+            disabled={!connected}
+            code={code}
+          />
+          <Link href={gamesPath(code)} className="link-more">
+            Past games in this room
+          </Link>
         </main>
       </>
     );

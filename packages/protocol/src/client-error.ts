@@ -10,6 +10,8 @@ export const ROUTE_PATTERNS = [
   "/r/:code/remote",
   "/r/:code/camera",
   "/r/:code/stats/:id",
+  "/r/:code/games",
+  "/r/:code/games/:id",
   "other",
 ] as const;
 export type RoutePattern = (typeof ROUTE_PATTERNS)[number];
@@ -23,6 +25,8 @@ export function routePattern(pathname: string): RoutePattern {
   const screen = /^\/r\/[^/]+\/(scoreboard|remote|camera)\/?$/.exec(pathname);
   if (screen) return `/r/:code/${screen[1] as "scoreboard" | "remote" | "camera"}`;
   if (/^\/r\/[^/]+\/stats\/[^/]+\/?$/.test(pathname)) return "/r/:code/stats/:id";
+  if (/^\/r\/[^/]+\/games\/?$/.test(pathname)) return "/r/:code/games";
+  if (/^\/r\/[^/]+\/games\/[^/]+\/?$/.test(pathname)) return "/r/:code/games/:id";
   return "other";
 }
 

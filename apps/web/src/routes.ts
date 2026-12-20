@@ -3,6 +3,10 @@ import { playerId, playerName } from "@knurl/protocol";
 /** The stats page of a player in a room. The name travels as a player id, never as a raw path segment. */
 export const statsPath = (code: string, name: string) => `/r/${code}/stats/${playerId(name)}`;
 
+/** A room's past games, and one of them. */
+export const gamesPath = (code: string) => `/r/${code}/games`;
+export const gamePath = (code: string, id: string) => `/r/${code}/games/${encodeURIComponent(id)}`;
+
 /** The raw last segment of a stats page path, still percent-encoded. */
 export const statsSegment = (pathname = location.pathname) => pathname.split("/")[4] ?? "";
 

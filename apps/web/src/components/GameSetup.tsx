@@ -3,6 +3,7 @@ import { MAX_LEGS, MAX_PLAYERS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { Seg } from "./Seg";
 
 type Game = number | "cricket";
@@ -14,12 +15,15 @@ export function GameSetup({
   onStart,
   onCancel,
   disabled = false,
+  code,
 }: {
   previous?: GameConfig | undefined;
   onStart: (c: GameCommandInput) => void;
   /** Shown as a Cancel button when given. */
   onCancel?: () => void;
   disabled?: boolean;
+  /** The room, to offer its recent players as one-tap choices. */
+  code?: string;
 }) {
   const [game, setGame] = useState<Game>(previous?.kind === "cricket" ? "cricket" : (previous?.startScore ?? 501));
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
@@ -27,6 +31,16 @@ export function GameSetup({
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
   const [legs, setLegs] = useState(previous?.legs ?? 1);
   const [players, setPlayers] = useState<string[]>(previous?.players ?? ["Player 1", "Player 2"]);
+
+  const { load } = useJson<{ games: GameItem[] }>(code ? roomGamesUrl(code) : null);
+  const key = (n: string) => n.trim().toLocaleLowerCase("en");
+  const taken = new Set(players.map(key));
+  const offered = load.kind === "done" ? recentPlayers(load.data.games).filter((n) => !taken.has(key(n))) : [];
+  // A recent player takes the first empty or "Player 2"-style place, else a new one.
+  const free = players.findIndex((p) => p.trim() === "" || /^Player \d+$/i.test(p.trim()));
+  const addRecent = (name: string) =>
+    setPlayers(free >= 0 ? players.map((p, i) => (i === free ? name : p)) : [...players, name]);
+  const canAdd = free >= 0 || players.length < MAX_PLAYERS;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -121,6 +135,15 @@ export function GameSetup({
       </div>
       <div className="stack" style={{ gap: "var(--k-space-2)" }}>
         <span className="label">Players, in throwing order</span>
+        {offered.length > 0 && (
+          <div className="chips" role="group" aria-label="Recent players">
+            {offered.map((n) => (
+              <button key={n} type="button" className="chip" disabled={!canAdd} onClick={() => addRecent(n)}>
+                <Plus aria-hidden="true" /> {n}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="players">
           {players.map((p, i) => (
             <div key={i} className="player-row">
