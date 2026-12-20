@@ -1,5 +1,6 @@
-import { gameState, playerStats, type HeatPoint, type Segment } from "@knurl/rules";
+import type { HeatPoint, Segment } from "@knurl/rules";
 import type { GameRecord } from "./store";
+import { gameFacts, type GameFacts } from "./summaries";
 
 export interface PlayerSummary {
   name: string;
@@ -27,7 +28,11 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 export const MAX_HEAT_POINTS = 2000;
 
 /** All-time stats for one player name (case-insensitive) over the given games. */
-export function summarisePlayer(name: string, games: GameRecord[]): PlayerSummary {
+export function summarisePlayer(
+  name: string,
+  games: GameRecord[],
+  factsOf: (g: GameRecord) => GameFacts = gameFacts,
+): PlayerSummary {
   const out: PlayerSummary = {
     name,
     games: 0,
@@ -50,14 +55,13 @@ export function summarisePlayer(name: string, games: GameRecord[]): PlayerSummar
   };
   const key = name.toLowerCase();
   for (const g of games) {
-    const state = gameState(g.log);
-    const stats = playerStats(state);
+    const { stats, winner } = factsOf(g);
     g.log.config.players.forEach((player, seat) => {
       if (player.toLowerCase() !== key) return;
       const s = stats[seat]!;
       if (s.darts === 0) return;
       out.games++;
-      if (state.winner === seat) out.wins++;
+      if (winner === seat) out.wins++;
       if (g.log.config.kind === "x01") {
         const x = out.x01;
         x.games++;

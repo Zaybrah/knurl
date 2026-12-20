@@ -31,15 +31,19 @@ export function routePattern(pathname: string): RoutePattern {
 }
 
 /**
- * Replaces room codes, player ids and player names in paths inside free text (an error message or
+ * Replaces room codes, player ids, game ids and player names in paths inside free text (an error message or
  * stack) with placeholders, so a report carries no personal data from the URL.
  */
 export function scrubPaths(text: string): string {
-  return text
-    .replace(/\/players\/[^/\s"'?#]+/g, "/players/:name")
-    .replace(/\/stats\/[^/\s"'?#)]+/g, "/stats/:id")
-    .replace(/\/(r|rooms)\/[A-Za-z0-9]{4,12}(?=[/\s"'?#)]|$)/g, "/$1/:code")
-    .replace(/\?[^\s"')]*/g, "");
+  return (
+    text
+      .replace(/\/players\/[^/\s"'?#]+/g, "/players/:name")
+      .replace(/\/stats\/[^/\s"'?#)]+/g, "/stats/:id")
+      // Game ids are random, but a hand-typed one can be anything, a name included.
+      .replace(/\/games\/[^/\s"'?#)]+/g, "/games/:id")
+      .replace(/\/(r|rooms)\/[A-Za-z0-9]{4,12}(?=[/\s"'?#)]|$)/g, "/$1/:code")
+      .replace(/\?[^\s"')]*/g, "")
+  );
 }
 
 export const CLIENT_ERROR_LIMITS = { message: 500, stack: 2000, version: 64, userAgent: 300 } as const;

@@ -397,6 +397,29 @@ describe("server", () => {
     expect((await app.inject({ url: "/api/rooms/ZZZZ" })).statusCode).toBe(404);
   });
 
+  it("limits history and stats requests per IP address", async () => {
+    const app = await start(undefined, { readsPerMinute: 3 });
+    const room = await createRoom(app);
+    const urls = [
+      `/api/rooms/${room}/games`,
+      `/api/rooms/${room}/games/g_nope`,
+      `/api/rooms/${room}/stats/QW5u`,
+      `/api/rooms/${room}/players/Ann/stats`,
+      "/api/games/g_nope",
+    ];
+    const codes = [];
+    for (const url of urls) codes.push((await app.inject({ url })).statusCode);
+    expect(codes).toEqual([200, 404, 200, 429, 429]);
+    const limited = await app.inject({ url: `/api/rooms/${room}/games` });
+    expect(limited.statusCode).toBe(429);
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThanOrEqual(1);
+    // Another address has its own allowance; the live room view isn't limited.
+    expect(
+      (await app.inject({ url: `/api/rooms/${room}/games`, headers: { "x-forwarded-for": "203.0.113.9" } })).statusCode,
+    ).toBe(200);
+    expect((await app.inject({ url: `/api/rooms/${room}` })).statusCode).toBe(200);
+  });
+
   it("limits room creation per IP address", async () => {
     const app = await start(undefined, { roomsPerMinute: 2 });
     expect((await app.inject({ method: "POST", url: "/api/rooms" })).statusCode).toBe(201);
@@ -666,13 +689,16 @@ describe("request log", () => {
     await app.inject({ url: `/api/rooms/${code}` });
     await app.inject({ url: `/api/rooms/${code}/games/g_0123456789ab` });
     await app.inject({ url: `/r/${code}/games` });
+    // A hand-typed game id can be anything, a name included.
+    await app.inject({ url: `/r/${code}/games/AnnSmith` });
     expect(requests().map((r) => r.url)).toEqual([
       "/api/rooms",
       "/api/rooms/:code/stats/:id",
       "/api/rooms/:code/players/:name/stats",
       "/api/rooms/:code",
-      "/api/rooms/:code/games/g_0123456789ab",
+      "/api/rooms/:code/games/:id",
       "/r/:code/games",
+      "/r/:code/games/:id",
     ]);
     expect(lines.join("\n")).not.toContain(code);
     expect(lines.join("\n")).not.toMatch(/Ann|from=link|QW5u/);

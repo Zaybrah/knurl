@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { apiRoom, expectOpen } from "./helpers";
 
 const shotsDir = process.env.SHOTS;
 const shot = async (page: Page, name: string) => {
@@ -8,13 +9,12 @@ const shot = async (page: Page, name: string) => {
 async function roomWithTv(browser: Browser) {
   const tvCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const tv = await tvCtx.newPage();
-  const res = await tv.request.post("/api/rooms");
-  const { code } = (await res.json()) as { code: string };
+  const code = await apiRoom(tv);
   await tv.goto(`/r/${code}/scoreboard`);
   const phoneCtx = await browser.newContext({ viewport: { width: 412, height: 900 } });
   const remote = await phoneCtx.newPage();
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   return { tv, remote, code, close: () => Promise.all([tvCtx.close(), phoneCtx.close()]) };
 }
 
@@ -139,10 +139,9 @@ test("darts still waiting when Knurl is updated are kept and sent after the relo
     server.onMessage((m) => ws.send(m));
   });
   const remote = await ctx.newPage();
-  const res = await remote.request.post("/api/rooms");
-  const { code } = (await res.json()) as { code: string };
+  const code = await apiRoom(remote);
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await start301(remote);
 
   await ctx.setOffline(true);
@@ -160,7 +159,7 @@ test("darts still waiting when Knurl is updated are kept and sent after the relo
 
   mode = "pass";
   await remote.reload();
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   // Applied by the server: Bob is up, with nothing left waiting.
   await expect(remote.getByTestId("remote-player")).toContainText("Bob");
   await expect(remote.getByTestId("remote-hint")).toHaveText("Tap where the dart landed");
@@ -182,10 +181,9 @@ for (const [width, height, needed] of [
   test(`the Total pad fits a ${width}×${height} screen without scrolling`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width, height } });
     const remote = await ctx.newPage();
-    const res = await remote.request.post("/api/rooms");
-    const { code } = (await res.json()) as { code: string };
+    const code = await apiRoom(remote);
     await remote.goto(`/r/${code}/remote`);
-    await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+    await expectOpen(remote);
     await start301(remote);
     await remote.getByRole("radio", { name: "Total" }).click();
     const onScreen = async (state: string) => {

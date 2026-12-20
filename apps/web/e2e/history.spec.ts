@@ -1,5 +1,6 @@
 import { parseSegment, segmentCenter } from "@knurl/rules";
 import { expect, test, type Page } from "@playwright/test";
+import { apiRoom, expectOpen } from "./helpers";
 
 const shotsDir = process.env.SHOTS;
 const shot = async (page: Page, name: string) => {
@@ -24,8 +25,7 @@ async function tap(page: Page, segment: string) {
 test("past games list a room's games, and a game shows each player's stats and heatmap", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 412, height: 900 } });
   const remote = await ctx.newPage();
-  const res = await remote.request.post("/api/rooms");
-  const { code } = (await res.json()) as { code: string };
+  const code = await apiRoom(remote);
 
   // Before any game: the history says so.
   await remote.goto(`/r/${code}`);
@@ -35,7 +35,7 @@ test("past games list a room's games, and a game shows each player's stats and h
 
   // Ann and Bob play 301: Ann 180, Bob 60, Ann checks out 121 (T20 T11 D14). Every dart on the board.
   await remote.goto(`/r/${code}/remote`);
-  await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await expectOpen(remote);
   await remote.getByRole("radio", { name: "301" }).click();
   await remote.getByLabel("Player 1 name").fill("Ann");
   await remote.getByLabel("Player 2 name").fill("Bob");
@@ -77,11 +77,19 @@ test("past games list a room's games, and a game shows each player's stats and h
     remote.getByTestId("game-player-1").getByRole("img", { name: "Heatmap of 3 darts by Bob" }),
   ).toBeVisible();
   await shot(remote, "history-game");
-  await ann.getByRole("link", { name: "Ann" }).click();
+  // The whole player heading is the link: a full-size target.
+  const annLink = ann.getByRole("link", { name: /^Ann/ });
+  expect((await annLink.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await annLink.click();
   await expect(remote.getByRole("heading", { level: 1 })).toHaveText("Ann");
 
   // A game id from nowhere, or from another room, is not found here.
   await remote.goto(`/r/${code}/games/g_000000000000`);
-  await expect(remote.getByText("Game not found")).toBeVisible();
+  await expect(remote.getByRole("heading", { name: "Game not found" })).toBeVisible();
+  // A malformed id (not valid percent-encoding) is not found either, instead of breaking the page.
+  await remote.goto(`/r/${code}/games/%E0`);
+  await expect(remote.getByRole("heading", { name: "Game not found" })).toBeVisible();
+  await remote.getByRole("link", { name: `Past games in room ${code}` }).click();
+  await expect(remote.getByRole("heading", { name: "Past games" })).toBeVisible();
   await ctx.close();
 });

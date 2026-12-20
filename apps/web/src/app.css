@@ -662,8 +662,90 @@ a {
   font-size: var(--k-tv-label);
   color: var(--k-ok);
 }
+/* The new-game form on a TV: settings and Start on the left, players on the right, at TV sizes. */
+.setup-part {
+  display: contents;
+}
 .tv-setup {
-  max-width: 480px;
+  min-height: 0;
+  overflow: auto;
+  padding: calc(var(--k-u) * 32) 0;
+  font-size: var(--k-tv-text);
+}
+.tv-setup .setup-form {
+  grid-template-columns: 1fr 1fr;
+  grid-template-areas:
+    "settings players"
+    "actions players";
+  grid-template-rows: auto 1fr;
+  column-gap: var(--k-tv-gutter);
+  row-gap: calc(var(--k-u) * 32);
+  align-items: start;
+}
+.tv-setup .setup-part {
+  display: grid;
+  gap: calc(var(--k-u) * 24);
+  align-content: start;
+}
+.tv-setup .setup-settings {
+  grid-area: settings;
+}
+.tv-setup .setup-players {
+  grid-area: players;
+}
+.tv-setup .setup-actions {
+  grid-area: actions;
+  grid-template-columns: 2fr 1fr;
+}
+.tv-setup .phone-title {
+  font-size: var(--k-tv-title);
+}
+.tv-setup .label {
+  font-size: var(--k-tv-label);
+}
+.tv-setup .stack {
+  gap: calc(var(--k-u) * 10) !important;
+}
+.tv-setup .k-seg {
+  padding: calc(var(--k-u) * 6);
+  gap: calc(var(--k-u) * 6);
+}
+.tv-setup .k-seg button {
+  min-height: calc(var(--k-u) * 80);
+  font-size: var(--k-tv-text);
+}
+.tv-setup .players {
+  gap: calc(var(--k-u) * 14);
+}
+.tv-setup .player-row {
+  grid-template-columns: calc(var(--k-u) * 44) 1fr auto;
+  gap: calc(var(--k-u) * 16);
+  padding-left: calc(var(--k-u) * 24);
+  font-size: var(--k-tv-text);
+}
+.tv-setup .input {
+  min-height: calc(var(--k-u) * 80);
+  font-size: var(--k-tv-text);
+}
+.tv-setup .icon-btn {
+  width: calc(var(--k-u) * 80);
+  height: calc(var(--k-u) * 80);
+}
+.tv-setup .icon-btn svg,
+.tv-setup .k-btn svg,
+.tv-setup .chip svg {
+  width: calc(var(--k-u) * 36);
+  height: calc(var(--k-u) * 36);
+}
+.tv-setup .k-btn {
+  min-height: calc(var(--k-u) * 88);
+  padding-inline: calc(var(--k-u) * 40);
+  font-size: var(--k-tv-text);
+}
+.tv-setup .chip {
+  min-height: calc(var(--k-u) * 72);
+  padding-inline: calc(var(--k-u) * 20) calc(var(--k-u) * 28);
+  font-size: var(--k-tv-label);
 }
 
 /* Leg won */
@@ -1019,4 +1101,65 @@ a {
   color: var(--k-ink-muted);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/* A past game: per player, the heading links to their stats; the heatmap sits beside the stats when there's room. */
+.nowrap {
+  white-space: nowrap;
+}
+.game-player {
+  display: grid;
+  gap: var(--k-space-3);
+  padding-top: var(--k-space-4);
+  border-top: 1px solid var(--k-line);
+}
+.game-player__head {
+  margin: 0;
+}
+.game-player__link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-3);
+  min-height: var(--k-tap);
+  color: var(--k-ink);
+  font-size: var(--k-text-xl);
+  font-weight: var(--k-weight-medium);
+  text-decoration: none;
+}
+.game-player__more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  color: var(--k-ink-muted);
+  font-size: var(--k-text-sm);
+  font-weight: normal;
+}
+.game-player__more svg {
+  width: 18px;
+  height: 18px;
+}
+.game-player__board {
+  width: 60%;
+  margin: 0 auto;
+  text-align: center;
+}
+@media (min-width: 640px) {
+  .game-player {
+    grid-template-columns: 1fr 240px;
+    grid-template-areas:
+      "head head"
+      "stats board";
+    align-items: start;
+  }
+  .game-player__head {
+    grid-area: head;
+  }
+  .game-player .stat-grid {
+    grid-area: stats;
+  }
+  .game-player__board {
+    grid-area: board;
+    width: 100%;
+  }
 }

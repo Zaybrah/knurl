@@ -10,6 +10,7 @@ const app = await buildApp({
   logger: { level: config.logLevel },
   trustProxy: config.trustProxy,
   roomsPerMinute: config.roomsPerMinute,
+  readsPerMinute: config.readsPerMinute,
   logClientAddress: config.logClientAddress,
   roomTtlMs: config.roomTtlDays * 24 * 60 * 60 * 1000,
 });
