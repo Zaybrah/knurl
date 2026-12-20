@@ -184,6 +184,9 @@
 .k-slot.is-selected b {
   color: var(--k-on-brass);
 }
+.k-slot--total {
+  grid-column: 1 / -1;
+}
 .k-slot.is-bust b {
   color: var(--k-bad);
   text-decoration: line-through;

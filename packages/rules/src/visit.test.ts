@@ -77,6 +77,13 @@ describe("visit totals: what can be entered", () => {
     expect(visitProblem(at(182), bust)).toBe("You can't bust from 182");
     expect(visitProblem(at(501), bust)).toBe("You can't bust from 501");
     expect(visitProblem(at(100), { total: 20, darts: 3, bust: true })).toBe("A bust scores nothing");
+    // The darts of a bust: the last one busts.
+    expect(visitProblem(at(100), { total: 0, darts: 1, bust: true })).toBe("You can't bust from 100 with 1 dart");
+    expect(visitProblem(at(100), { total: 0, darts: 2, bust: true })).toBeNull(); // T20 T20
+    expect(visitProblem(at(62), { total: 0, darts: 1, bust: true })).toBe("You can't bust from 62 with 1 dart");
+    expect(visitProblem(at(60), { total: 0, darts: 1, bust: true })).toBeNull(); // T20 finishes on a treble
+    expect(visitProblem(at(50), { total: 0, darts: 1, bust: true })).toBeNull(); // T17
+    expect(visitProblem(at(2), { total: 0, darts: 1, bust: true })).toBeNull(); // S1 leaves 1
   });
 
   it("knows double in starts scoring with a double", () => {
@@ -147,6 +154,21 @@ describe("visit totals in a game", () => {
     expect(s.turns[1]).toMatchObject({ bust: true, scored: 0 });
     // Darts can't be corrected inside an entered visit.
     expect(code(() => correctDart(log, 1, 0, { segment: "D20" }))).toBe("no-such-dart");
+  });
+
+  it("turn into a bust when a correction leaves a double-in player not open for a total that needs a double", () => {
+    // Ann opens with D20, then enters 180; her D20 is corrected to S20, so she was never open.
+    const config = x01(["Ann"], { inMode: "double" });
+    let log = takeout(enterVisit(takeout(play(config, "D20 MISS MISS")), v(180)));
+    expect(st(log).remaining).toEqual([281]);
+    log = correctDart(log, 0, 0, { segment: "S20" });
+    const s = st(log);
+    expect(s.turns[1]).toMatchObject({ bust: true, scored: 0 });
+    expect(s.remaining).toEqual([501]);
+    // A total that can start with a double still counts: 170 is DB T20 T20.
+    let ok = takeout(enterVisit(takeout(play(config, "D20 MISS MISS")), v(170)));
+    ok = correctDart(ok, 0, 0, { segment: "S20" });
+    expect(st(ok).remaining).toEqual([331]);
   });
 
   it("count toward darts and averages but not segments, the heatmap or checkout rates", () => {

@@ -10,6 +10,15 @@ export interface DartSlot {
   bust?: boolean;
 }
 
+/** A visit entered as one number instead of dart by dart. */
+export interface VisitTotal {
+  points: number;
+  darts: number;
+  bust?: boolean;
+  /** Replaces the darts line, such as "Waiting" while offline. */
+  note?: string;
+}
+
 export interface DartSlotsProps {
   /** Up to three darts of the current visit, in order. */
   darts: readonly (DartSlot | undefined)[];
@@ -20,10 +29,27 @@ export interface DartSlotsProps {
   /** Makes thrown darts tappable, to start a correction. */
   onSlotClick?: (index: number) => void;
   label?: string;
+  /** A visit entered as its total: one wide slot instead of the three darts. */
+  total?: VisitTotal;
 }
 
 /** The three darts of a visit. Tap a thrown dart, then the board, to correct it. */
-export function DartSlots({ darts, current, selected, onSlotClick, label = "This visit" }: DartSlotsProps) {
+export function DartSlots({ darts, current, selected, onSlotClick, label = "This visit", total }: DartSlotsProps) {
+  if (total) {
+    const line = total.note ?? `Total · ${total.darts === 1 ? "1 dart" : `${total.darts} darts`}`;
+    return (
+      <div className="k-slots" role="group" aria-label={label}>
+        <span
+          className={cx("k-slot", "k-slot--total", total.bust && "is-bust")}
+          role="img"
+          aria-label={`${total.bust ? "Bust" : `${total.points} points`}, ${line.toLowerCase()}`}
+        >
+          <b>{total.points}</b>
+          {total.bust ? `Bust · ${line}` : line}
+        </span>
+      </div>
+    );
+  }
   return (
     <div className="k-slots" role="group" aria-label={label}>
       {[0, 1, 2].map((i) => {

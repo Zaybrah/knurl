@@ -11,6 +11,7 @@ import {
 } from "@knurl/protocol";
 import { windowState, type GameState } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
 import type { Expect, QueueInput, QueuedCommand } from "./pending";
 
 /** "no-room", "room-full" and "outdated" (this page is older than the server) are final: the hook stops reconnecting. */
@@ -89,11 +90,13 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   // `at` makes a repeated message a new state, so its timer restarts.
   const [error, setError] = useState<{ message: string; at: number } | null>(null);
-  const [pending, setPending] = useState<readonly PendingEntry[]>([]);
+  // What a page from before an update could not send comes back after the reload (see keptQueue).
+  const [kept] = useState<readonly PendingEntry[]>(() => (valid ? keptQueue(code) : []));
+  const [pending, setPending] = useState<readonly PendingEntry[]>(kept);
   const [dropped, setDropped] = useState<Dropped | null>(null);
   const ws = useRef<WebSocket | null>(null);
   // The socket handlers need the queue as it is now, not as it was when they were created.
-  const pendingRef = useRef<readonly PendingEntry[]>([]);
+  const pendingRef = useRef<readonly PendingEntry[]>(kept);
   // Commands go out only once the server has sent this connection its state (and said what it already has).
   const synced = useRef(false);
   // After a rate-limited reply, everything waits for one resend of the whole queue, in order.
@@ -224,7 +227,11 @@ export function useRoom(code: string, role: Role): RoomConnection {
         if (stopped) return;
         if (e.code === CLOSE_CODES.noRoom) return setStatus("no-room");
         if (e.code === CLOSE_CODES.roomFull) return setStatus("room-full");
-        if (e.code === CLOSE_CODES.outdated) return setStatus("outdated");
+        if (e.code === CLOSE_CODES.outdated) {
+          // This page is about to be reloaded: keep what it could not send for the new one.
+          keepQueue(code, pendingRef.current);
+          return setStatus("outdated");
+        }
         lost(socket);
       };
     };
@@ -259,6 +266,9 @@ export function useRoom(code: string, role: Role): RoomConnection {
       ws.current?.close();
     };
   }, [code, role, valid, commit, flush]);
+
+  // Read once on start (a state initialiser must stay pure); from here on it lives in memory.
+  useEffect(() => forgetKeptQueue(code), [code]);
 
   useEffect(() => {
     if (!error) return;

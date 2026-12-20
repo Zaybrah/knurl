@@ -233,6 +233,82 @@ a {
 .remote-actions .k-btn {
   min-height: var(--k-tap-lg);
 }
+/* Total mode: the visit's score as one number instead of the board. */
+.phone--total {
+  gap: var(--k-space-3);
+}
+.remote-board--total {
+  flex: 0 0 auto;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: 0;
+}
+.remote-hint.is-problem {
+  color: var(--k-bad);
+}
+.remote-actions--total {
+  grid-template-columns: 1fr 1.6fr;
+}
+.total-pad {
+  display: grid;
+  gap: var(--k-space-2);
+  width: 100%;
+}
+.total-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-3);
+  min-height: var(--k-tap-lg);
+  padding: 0 var(--k-space-4);
+  border-radius: var(--k-radius-md);
+  box-shadow: inset 0 0 0 2px var(--k-brass);
+}
+.total-value {
+  font-size: var(--k-text-xl);
+  font-weight: var(--k-weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--k-tap-lg);
+}
+.total-placeholder {
+  color: var(--k-ink-dim);
+  font-weight: normal;
+}
+.total-left {
+  color: var(--k-ink-muted);
+  font-size: var(--k-text-sm);
+}
+.total-quick {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--k-space-2);
+}
+.total-quick .k-btn {
+  min-height: var(--k-tap);
+  padding: 0;
+}
+.total-keys {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--k-space-2);
+}
+.total-keys .k-btn {
+  min-height: var(--k-tap);
+  font-size: var(--k-text-lg);
+}
+.total-question {
+  margin: 0;
+  font-size: var(--k-text-lg);
+  font-weight: var(--k-weight-bold);
+}
+.total-darts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--k-space-2);
+}
+.total-darts .k-btn {
+  min-height: var(--k-tap-lg);
+}
 .typed {
   display: grid;
   grid-template-columns: 1fr auto;

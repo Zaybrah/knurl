@@ -18,7 +18,7 @@ import { JoinQr } from "../components/JoinQr";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { currentTurn, gameLabel, oneDecimal, slotsFor } from "../format";
+import { currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 
@@ -231,6 +231,7 @@ function X01Stage({ game }: { game: X01State }) {
         <div className="tv-foot">
           <DartSlots
             darts={slotsFor(current, "x01")}
+            total={visitTotal(current)}
             current={game.turnClosed ? undefined : thrown}
             label="This visit"
           />

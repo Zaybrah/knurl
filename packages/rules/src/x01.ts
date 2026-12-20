@@ -2,7 +2,7 @@ import { suggestCheckout, isValidFinish } from "./checkout";
 import type { Scorer } from "./engine";
 import { isDouble, segmentValue } from "./segment";
 import type { X01Config } from "./types";
-import { canCheckOut } from "./visit";
+import { canCheckOut, canScore } from "./visit";
 
 export function x01Scorer(config: X01Config) {
   const n = config.players.length;
@@ -33,11 +33,14 @@ export function x01Scorer(config: X01Config) {
       if (v.bust) return bust;
       const minLeft = config.outMode === "straight" ? 0 : 2;
       const after = before - v.total;
-      // Checked again here, not only on entry: correcting an earlier dart can change what was left.
+      // Checked again here, not only on entry: correcting an earlier dart can change what was left, and
+      // whether the player had already opened a double-in game.
+      const at = { remaining: before, opened: opened[p]!, config };
       if (
         after < 0 ||
         (after > 0 && after < minLeft) ||
-        (after === 0 && !canCheckOut({ remaining: before, opened: opened[p]!, config }, v.darts))
+        (after === 0 && !canCheckOut(at, v.darts)) ||
+        (after > 0 && v.total > 0 && !opened[p] && config.inMode === "double" && !canScore(at, v.total))
       ) {
         return bust;
       }

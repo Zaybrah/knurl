@@ -9,8 +9,11 @@ export function Seg<T extends string | number>({
   value,
   options,
   onChange,
+  hideLabel = false,
 }: {
   label: string;
+  /** Keeps the label for screen readers only, where the choice explains itself. */
+  hideLabel?: boolean;
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (v: T) => void;
@@ -30,7 +33,7 @@ export function Seg<T extends string | number>({
   };
   return (
     <div className="stack" style={{ gap: "var(--k-space-2)" }}>
-      <span className="label" id={`seg-${label}`}>
+      <span className={hideLabel ? "k-sr" : "label"} id={`seg-${label}`}>
         {label}
       </span>
       <div className="k-seg" role="radiogroup" aria-labelledby={`seg-${label}`} ref={group} onKeyDown={onKeyDown}>

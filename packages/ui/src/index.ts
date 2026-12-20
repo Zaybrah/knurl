@@ -1,6 +1,6 @@
 /** Knurl design system: import "@knurl/ui/styles.css" once at the app root, then use these primitives. */
 export { Board, selectionAt, type BoardMark, type BoardProps, type BoardSelection } from "./Board";
-export { DartSlots, type DartSlot, type DartSlotsProps } from "./DartSlots";
+export { DartSlots, type DartSlot, type DartSlotsProps, type VisitTotal } from "./DartSlots";
 export {
   Banner,
   Button,

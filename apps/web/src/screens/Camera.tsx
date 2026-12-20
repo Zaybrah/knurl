@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { PhoneBar } from "../components/Bars";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { currentTurn, slotsFor } from "../format";
+import { currentTurn, slotsFor, visitTotal } from "../format";
 import { useDetector } from "../useDetector";
 import { useRoom } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
@@ -143,6 +143,7 @@ export function Camera({ code }: { code: string }) {
           </h2>
           <DartSlots
             darts={slotsFor(current, game.kind)}
+            total={visitTotal(current)}
             current={game.turnClosed ? undefined : current?.darts.length}
             label="This visit"
           />
