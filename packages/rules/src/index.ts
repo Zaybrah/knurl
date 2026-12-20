@@ -6,6 +6,7 @@ export { isOneDartFinish, isValidFinish, suggestCheckout } from "./checkout";
 export { engineStats } from "./engine";
 export {
   correctDart,
+  enterVisit,
   gameState,
   newGame,
   rematchConfig,
@@ -16,4 +17,5 @@ export {
   validateConfig,
   windowState,
 } from "./game";
+export { MAX_VISIT, canCheckOut, visitProblem } from "./visit";
 export { addTotals, legWindow, playerStats, playerTotals, type HeatPoint, type PlayerStats } from "./stats";

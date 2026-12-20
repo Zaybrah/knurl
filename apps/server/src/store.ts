@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Dart, GameConfig, GameLog } from "@knurl/rules";
+import type { GameConfig, GameLog, Turn } from "@knurl/rules";
 
 export type GameStatus = "active" | "finished" | "abandoned";
 
@@ -161,7 +161,7 @@ export class Store {
     });
   }
 
-  updateGame(id: string, turns: Dart[][], status: GameStatus, winner: number | null): void {
+  updateGame(id: string, turns: Turn[], status: GameStatus, winner: number | null): void {
     this.db
       .prepare("UPDATE games SET turns = ?, status = ?, winner = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(turns), status, winner, this.now(), id);
@@ -219,7 +219,7 @@ function toRecord(row: GameRow): GameRecord {
   return {
     id: row.id,
     room: row.room,
-    log: { config: JSON.parse(row.config) as GameConfig, turns: JSON.parse(row.turns) as Dart[][] },
+    log: { config: JSON.parse(row.config) as GameConfig, turns: JSON.parse(row.turns) as Turn[] },
     status: row.status,
     winner: row.winner,
     createdAt: row.created_at,

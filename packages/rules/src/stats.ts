@@ -1,7 +1,15 @@
 import { isOneDartFinish } from "./checkout";
 import { gameState } from "./game";
 import type { Segment } from "./segment";
-import type { GameConfig, GameLog, GameState, LegWindow, PlayerTotals, TurnSummary } from "./types";
+import {
+  turnDarts,
+  type GameConfig,
+  type GameLog,
+  type GameState,
+  type LegWindow,
+  type PlayerTotals,
+  type TurnSummary,
+} from "./types";
 
 export interface HeatPoint {
   x: number;
@@ -84,17 +92,19 @@ export function playerTotals(config: GameConfig, turns: readonly TurnSummary[]):
     const nth = seen.get(key) ?? 0;
     seen.set(key, nth + 1);
     const marks = t.darts.reduce((a, d) => a + d.marks, 0);
-    p.darts += t.darts.length;
+    const darts = turnDarts(t);
+    p.darts += darts;
     p.scored += t.scored;
     if (nth < 3) {
-      p.first9Darts += t.darts.length;
+      p.first9Darts += darts;
       p.first9Scored += t.scored;
     }
     p.bestTurn = Math.max(p.bestTurn, t.scored);
     p.bestTurnMarks = Math.max(p.bestTurnMarks, marks);
     if (t.scored >= 100) p.tons++;
     if (t.scored === 180) p.maxes++;
-    if (t.win) p.checkouts++;
+    // Checkout rates only cover visits entered dart by dart: an entered total doesn't say how many darts went at a double.
+    if (t.win && !t.entered) p.checkouts++;
     p.marks += marks;
     if (config.kind === "x01") {
       p.checkoutAttempts += t.darts.filter(

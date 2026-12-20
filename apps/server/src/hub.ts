@@ -17,6 +17,8 @@ import {
 import {
   GameError,
   correctDart,
+  dartsIn,
+  enterVisit,
   gameState,
   newGame,
   roundPosition,
@@ -239,7 +241,7 @@ export class Hub {
         if (!ROLE_COMMANDS[member.role].includes(msg.type)) {
           return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
         }
-        const op = (msg.type === "throw" || msg.type === "takeout") && msg.op !== undefined ? msg.op : null;
+        const op = isQueueable(msg) && msg.op !== undefined ? msg.op : null;
         // Sent again after a lost connection, but already applied: confirm it, change nothing.
         if (op !== null && this.opGames.get(op)?.room === room.code) return conn.send({ type: "ack", op });
         if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
@@ -355,10 +357,10 @@ export class Hub {
       room.game = null;
       return;
     }
-    if ((cmd.type === "throw" || cmd.type === "takeout") && cmd.expect) {
+    if (isQueueable(cmd) && cmd.expect) {
       // A command made offline (or while another device was quicker) only applies where it was meant to go.
       const s = gameState(game.log);
-      const darts = s.log.turns[s.turnIndex]!.length;
+      const darts = dartsIn(s.log.turns[s.turnIndex]!);
       // Made on top of a command that was not applied (refused, or lost): its position may fit by chance.
       const afterMissing = cmd.expect.after !== undefined && !this.opApplied(game.id, cmd.expect.after);
       if (
@@ -374,6 +376,9 @@ export class Hub {
     switch (cmd.type) {
       case "throw":
         log = throwDart(game.log, cmd.dart);
+        break;
+      case "visit":
+        log = enterVisit(game.log, cmd.visit);
         break;
       case "takeout":
         if (game.log.turns.length >= this.maxGameTurns) {
@@ -417,6 +422,11 @@ export class Hub {
   private broadcast(room: Room, message: ServerMessage): void {
     for (const { conn } of room.members.values()) conn.send(message);
   }
+}
+
+/** Commands a phone can queue while offline: they carry an op, and may carry the position they expect. */
+function isQueueable(c: GameCommand): c is Extract<GameCommand, { type: "throw" | "visit" | "takeout" }> {
+  return c.type === "throw" || c.type === "visit" || c.type === "takeout";
 }
 
 /** A command as the log stores it: board positions to 0.1 mm, so the echo matches the dart in the state. */

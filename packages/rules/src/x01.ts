@@ -2,6 +2,7 @@ import { suggestCheckout, isValidFinish } from "./checkout";
 import type { Scorer } from "./engine";
 import { isDouble, segmentValue } from "./segment";
 import type { X01Config } from "./types";
+import { canCheckOut } from "./visit";
 
 export function x01Scorer(config: X01Config) {
   const n = config.players.length;
@@ -25,6 +26,25 @@ export function x01Scorer(config: X01Config) {
       }
       remaining[p] = after;
       return { points, marks: 0, remainingBefore: before, outcome: after === 0 ? "win" : "ok" };
+    },
+    visit(p, v) {
+      const before = remaining[p]!;
+      const bust = { points: 0, marks: 0, remainingBefore: before, outcome: "bust" } as const;
+      if (v.bust) return bust;
+      const minLeft = config.outMode === "straight" ? 0 : 2;
+      const after = before - v.total;
+      // Checked again here, not only on entry: correcting an earlier dart can change what was left.
+      if (
+        after < 0 ||
+        (after > 0 && after < minLeft) ||
+        (after === 0 && !canCheckOut({ remaining: before, opened: opened[p]!, config }, v.darts))
+      ) {
+        return bust;
+      }
+      // A total scored from a closed double-in includes the opening double.
+      if (v.total > 0) opened[p] = true;
+      remaining[p] = after;
+      return { points: v.total, marks: 0, remainingBefore: before, outcome: after === 0 ? "win" : "ok" };
     },
     endTurn(p, bust) {
       if (bust) {

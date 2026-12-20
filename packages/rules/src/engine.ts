@@ -1,4 +1,4 @@
-import { DARTS_PER_TURN, type Dart, type DartOutcome } from "./types";
+import { DARTS_PER_TURN, type Dart, type DartOutcome, type EnteredVisit, type Turn } from "./types";
 
 export type DartResult = {
   points: number;
@@ -13,13 +13,17 @@ export type DartResult = {
 export interface Scorer {
   startTurn(player: number): void;
   dart(player: number, dart: Dart): DartResult;
+  /** A whole visit entered as a total. Without this, an entered visit scores nothing. */
+  visit?(player: number, visit: EnteredVisit): DartResult;
   /** Called once per turn after its last dart; `bust` reverts the turn. Returns the turn's score. */
   endTurn(player: number, bust: boolean): number;
 }
 
 export interface ReplayTurn {
   darts: DartOutcome[];
-  raw: Dart[];
+  /** The turn as the log holds it, without darts that no longer count. */
+  raw: Turn;
+  entered?: EnteredVisit;
   scored: number;
   bust: boolean;
   /** This turn won its leg. */
@@ -65,7 +69,7 @@ export const engineStats = { replays: 0 };
  * by one player each leg.
  */
 export function replay<B extends { scorer: Scorer }>(
-  turns: Dart[][],
+  turns: Turn[],
   players: number,
   legsToWin: number,
   newLeg: () => B,
@@ -112,19 +116,43 @@ export function replay<B extends { scorer: Scorer }>(
         turnWinner = r.winner ?? player;
       } else if (raw.length === DARTS_PER_TURN) closed = true;
     };
-    for (const d of source[i]!) {
-      if (closed) break;
-      play(d);
-    }
-    if (!closed && !isLast) {
-      while (!closed) play(MISS);
+    const turn = source[i]!;
+    let entered: EnteredVisit | undefined;
+    if (Array.isArray(turn)) {
+      for (const d of turn) {
+        if (closed) break;
+        play(d);
+      }
+      if (!closed && !isLast) {
+        while (!closed) play(MISS);
+      }
+    } else {
+      entered = turn;
+      closed = true;
+      const r = scorer.visit?.(player, turn);
+      if (r?.outcome === "bust") bust = true;
+      else if (r?.outcome === "win") {
+        win = true;
+        turnWinner = r.winner ?? player;
+      }
     }
     const scored = scorer.endTurn(player, bust);
     if (win) {
       legsWon[turnWinner]!++;
       if (legsWon[turnWinner]! >= legsToWin) winner = turnWinner;
     }
-    out.push({ darts, raw, scored, bust, win, closed, player, leg, legWinner: win ? turnWinner : null });
+    out.push({
+      darts,
+      raw: entered ?? raw,
+      ...(entered && { entered }),
+      scored,
+      bust,
+      win,
+      closed,
+      player,
+      leg,
+      legWinner: win ? turnWinner : null,
+    });
   }
   return { turns: out, winner, legsWon, leg, legStartTurn, bundle };
 }

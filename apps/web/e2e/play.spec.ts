@@ -1,4 +1,4 @@
-import { playerId } from "@knurl/protocol";
+import { PROTOCOL_VERSION, playerId } from "@knurl/protocol";
 import { parseSegment, segmentCenter } from "@knurl/rules";
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
@@ -250,24 +250,27 @@ test("an invalid room code and a full room show a final screen", async ({ browse
   const code = await apiRoom(page);
   await page.goto(`/r/${code}/scoreboard`);
   // The scoreboard is one member; fill the other 15 places with raw protocol clients.
-  await page.evaluate(async (room) => {
-    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
-    const keep = ((window as unknown as { keep: WebSocket[] }).keep = [] as WebSocket[]);
-    await Promise.all(
-      Array.from(
-        { length: 15 },
-        () =>
-          new Promise<void>((resolve) => {
-            const ws = new WebSocket(url);
-            keep.push(ws);
-            ws.onopen = () => ws.send(JSON.stringify({ type: "hello", protocol: 1, room, role: "scoreboard" }));
-            ws.onmessage = (e) => {
-              if ((JSON.parse(e.data as string) as { type: string }).type === "welcome") resolve();
-            };
-          }),
-      ),
-    );
-  }, code);
+  await page.evaluate(
+    async ({ room, protocol }) => {
+      const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+      const keep = ((window as unknown as { keep: WebSocket[] }).keep = [] as WebSocket[]);
+      await Promise.all(
+        Array.from(
+          { length: 15 },
+          () =>
+            new Promise<void>((resolve) => {
+              const ws = new WebSocket(url);
+              keep.push(ws);
+              ws.onopen = () => ws.send(JSON.stringify({ type: "hello", protocol, room, role: "scoreboard" }));
+              ws.onmessage = (e) => {
+                if ((JSON.parse(e.data as string) as { type: string }).type === "welcome") resolve();
+              };
+            }),
+        ),
+      );
+    },
+    { room: code, protocol: PROTOCOL_VERSION },
+  );
   const phone = await ctx.newPage();
   await phone.goto(`/r/${code}/remote`);
   await expect(phone.getByTestId("room-unavailable")).toHaveAttribute("data-reason", "room-full");

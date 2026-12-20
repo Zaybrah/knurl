@@ -31,6 +31,26 @@ export interface CricketConfig {
 
 export type GameConfig = X01Config | CricketConfig;
 
+/**
+ * A visit entered as its total instead of dart by dart (X01 only). Which darts hit is not known, so it
+ * adds nothing to segment counts, the heatmap or checkout rates.
+ */
+export interface EnteredVisit {
+  /** Points scored; 0 for a bust. */
+  total: number;
+  /** Darts thrown: 3, or fewer when the visit won the leg. */
+  darts: number;
+  bust?: true;
+}
+
+/** One visit in a log: the darts as thrown, or a total entered in one go. */
+export type Turn = Dart[] | EnteredVisit;
+
+export const isEntered = (t: Turn): t is EnteredVisit => !Array.isArray(t);
+
+/** Darts thrown in a turn so far. */
+export const dartsIn = (t: Turn): number => (Array.isArray(t) ? t.length : t.darts);
+
 export interface Dart {
   segment: Segment;
   /** Board position in mm when known (camera, or where the board was tapped). */
@@ -47,7 +67,7 @@ export interface Dart {
  */
 export interface GameLog {
   config: GameConfig;
-  turns: Dart[][];
+  turns: Turn[];
 }
 
 export interface DartOutcome extends Dart {
@@ -64,7 +84,10 @@ export interface TurnSummary {
   player: number;
   /** 0-based leg. */
   leg: number;
+  /** The darts as thrown; empty for a visit entered as a total. */
   darts: DartOutcome[];
+  /** Set for a visit entered as a total. */
+  entered?: EnteredVisit;
   /** X01: points deducted this turn (0 on a bust). Cricket: points scored (standard) or given to opponents (cut-throat). */
   scored: number;
   bust: boolean;
@@ -74,6 +97,9 @@ export interface TurnSummary {
   /** False only for the current turn while it can still take darts. */
   closed: boolean;
 }
+
+/** Darts thrown in a turn, also for a visit entered as a total. */
+export const turnDarts = (t: Pick<TurnSummary, "darts" | "entered">): number => t.entered?.darts ?? t.darts.length;
 
 /** One player's totals over a set of turns: enough to build PlayerStats without the turns themselves. */
 export interface PlayerTotals {
@@ -88,7 +114,7 @@ export interface PlayerTotals {
   /** Turns scoring 100 or more, and exactly 180. */
   tons: number;
   maxes: number;
-  /** X01 darts thrown at a one-dart finish, and turns that won a leg. */
+  /** X01 darts thrown at a one-dart finish, and turns that won a leg; visits entered as totals are left out. */
   checkoutAttempts: number;
   checkouts: number;
   marks: number;
@@ -106,7 +132,7 @@ export interface LegWindow {
   leg: number;
   legsWon: number[];
   /** Darts per turn from firstTurn on; the last turn is the current one. */
-  turns: Dart[][];
+  turns: Turn[];
   /** The turn before firstTurn (the end of the previous leg), if any. */
   previous: TurnSummary | null;
   /** Each player's totals over the turns before firstTurn. */
@@ -170,6 +196,7 @@ export const GAME_ERROR_CODES = [
   "turn-closed",
   "no-such-dart",
   "nothing-to-undo",
+  "invalid-visit",
 ] as const;
 export type GameErrorCode = (typeof GAME_ERROR_CODES)[number];
 

@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_SEGMENTS,
+  GameError,
+  enterVisit,
   gameState,
   legWindow,
   newGame,
   playerStats,
   takeout,
   throwDart,
+  turnDarts,
   undo,
   windowState,
+  type EnteredVisit,
   type GameConfig,
   type GameLog,
   type GameState,
@@ -34,7 +38,18 @@ function aim(s: GameState, r: () => number): Segment {
   return ALL_SEGMENTS[Math.floor(r() * ALL_SEGMENTS.length)]!;
 }
 
-/** Plays a game at random: darts, takeouts, and undos (also back across leg boundaries). */
+/** A visit total to try entering: mostly sensible, sometimes impossible (refused, then a dart is thrown). */
+function randomVisit(s: GameState, r: () => number): EnteredVisit {
+  const roll = r();
+  if (s.kind === "x01" && roll < 0.3) return { total: s.remaining[s.currentPlayer]!, darts: 1 + Math.floor(r() * 3) };
+  if (roll < 0.4) return { total: 0, darts: 3, bust: true };
+  const most = s.kind === "x01" ? Math.min(180, s.remaining[s.currentPlayer]!) : 180;
+  return { total: Math.floor(r() * (most + 1)), darts: 3 };
+}
+
+let enteredVisits = 0;
+
+/** Plays a game at random: darts, entered visits (X01), takeouts, and undos (also back across leg boundaries). */
 function randomGame(config: GameConfig, seed: number, maxSteps = 400): GameLog[] {
   const r = rng(seed);
   let log = newGame(config);
@@ -44,11 +59,19 @@ function randomGame(config: GameConfig, seed: number, maxSteps = 400): GameLog[]
     if (s.finished) break;
     const roll = r();
     // Right after a new leg starts, often undo back into the leg that was just won.
-    const legJustStarted = s.leg > 0 && s.turnIndex === s.legStartTurn && s.turns.at(-1)!.darts.length === 0;
-    const canUndo = s.turnIndex > 0 || s.turns[0]!.darts.length > 0;
+    const legJustStarted = s.leg > 0 && s.turnIndex === s.legStartTurn && turnDarts(s.turns.at(-1)!) === 0;
+    const canUndo = s.turnIndex > 0 || turnDarts(s.turns[0]!) > 0;
     if (canUndo && (roll < 0.08 || (legJustStarted && roll < 0.5))) log = undo(log);
     else if (s.turnClosed || roll < 0.12) log = takeout(log);
-    else log = throwDart(log, { segment: aim(s, r) });
+    else if (s.kind === "x01" && turnDarts(s.turns.at(-1)!) === 0 && roll < 0.3) {
+      try {
+        log = enterVisit(log, randomVisit(s, r));
+        enteredVisits++;
+      } catch (e) {
+        if (!(e instanceof GameError) || e.code !== "invalid-visit") throw e;
+        log = throwDart(log, { segment: aim(s, r) });
+      }
+    } else log = throwDart(log, { segment: aim(s, r) });
     out.push(log);
   }
   return out;
@@ -95,7 +118,8 @@ describe("leg windows", () => {
   it.each(configs)("give the same state as the whole log at every step: %s", (_name, config) => {
     let legs = 0;
     let undoneLegs = 0;
-    for (const seed of [1, 2, 3]) {
+    enteredVisits = 0;
+    for (const seed of [1, 2, 3, 4, 5]) {
       let prevLeg = 0;
       for (const log of randomGame(config, seed)) {
         const full = gameState(log);
@@ -110,6 +134,7 @@ describe("leg windows", () => {
     }
     // The games must reach later legs, and undo back across a leg boundary, for this to mean anything.
     expect({ legs: legs > 0, undoneLegs: undoneLegs > 0 }).toEqual({ legs: true, undoneLegs: true });
+    if (config.kind === "x01") expect(enteredVisits).toBeGreaterThan(5);
   });
 
   it("hold only the current leg, with the turn before it", () => {
