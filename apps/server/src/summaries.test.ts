@@ -1,7 +1,7 @@
 import { engineStats, newGame, takeout, throwDart, type GameLog } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import type { GameRecord } from "./store";
-import { GameFactsCache } from "./summaries";
+import { GameFactsCache, factsBytes, gameFacts } from "./summaries";
 
 function record(id: string, status: GameRecord["status"], updatedAt: number): GameRecord {
   let log: GameLog = newGame({
@@ -56,5 +56,45 @@ describe("GameFactsCache", () => {
     expect(engineStats.replays - mark).toBe(0);
     cache.get(read(b!));
     expect(engineStats.replays - mark).toBe(1);
+  });
+
+  it("keeps about its byte limit too, dropping the least recently used games first", () => {
+    const [a, b, c] = ["a", "b", "c"].map((id) => record(id, "finished", 1));
+    const one = factsBytes(gameFacts(a!));
+    // Room for two games' facts, not three.
+    const cache = new GameFactsCache(200, one * 2 + 10);
+    cache.get(read(a!));
+    cache.get(read(b!));
+    expect(cache.size).toBe(2);
+    expect(cache.bytes).toBe(one * 2);
+    cache.get(read(c!)); // a goes
+    expect(cache.size).toBe(2);
+    expect(cache.bytes).toBeLessThanOrEqual(one * 2 + 10);
+    const mark = engineStats.replays;
+    cache.get(read(b!));
+    cache.get(read(c!));
+    expect(engineStats.replays - mark).toBe(0);
+    cache.get(read(a!));
+    expect(engineStats.replays - mark).toBe(1);
+    // A game bigger than the whole limit is worked out but not kept; a changed game replaces its entry.
+    const tiny = new GameFactsCache(200, one - 1);
+    tiny.get(read(a!));
+    expect(tiny.size).toBe(0);
+    cache.get(read({ ...a!, updatedAt: 2 }));
+    expect(cache.size).toBe(2);
+    expect(cache.bytes).toBeLessThanOrEqual(one * 2 + 10);
+  });
+
+  it("estimates more bytes for more heatmap points", () => {
+    let log: GameLog = newGame({
+      kind: "x01",
+      players: ["Ann"],
+      startScore: 501,
+      inMode: "straight",
+      outMode: "double",
+    });
+    const bare = factsBytes(gameFacts({ ...record("x", "active", 1), log }));
+    for (let i = 0; i < 3; i++) log = throwDart(log, { segment: "T20", x: 0, y: -100 });
+    expect(factsBytes(gameFacts({ ...record("x", "active", 1), log }))).toBeGreaterThan(bare + 3 * 60);
   });
 });

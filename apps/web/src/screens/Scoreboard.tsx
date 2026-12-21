@@ -150,6 +150,14 @@ function Lobby({
             onStart={onStart}
             disabled={room.status !== "open"}
             code={code}
+            aside={
+              <div className="setup-join">
+                <JoinQr code={code} />
+                <span className="tv-label">
+                  Scan to join room <b data-testid="setup-room-code">{code}</b>
+                </span>
+              </div>
+            }
           />
         </div>
       </div>
