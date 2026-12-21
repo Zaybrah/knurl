@@ -10,6 +10,7 @@ import { withPending } from "../pending";
 import { useDetector } from "../useDetector";
 import { useRoom } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
+import { GameResult } from "../components/GameResult";
 
 const STATUS_TEXT = {
   starting: "Starting",
@@ -158,9 +159,7 @@ export function Camera({ code }: { code: string }) {
       {!game ? (
         <p className="muted">Waiting for a game to start on the scoreboard or a remote…</p>
       ) : game.finished ? (
-        <h2 className="phone-title" data-testid="winner">
-          {players[game.winner!]} wins
-        </h2>
+        <GameResult game={game} as="h2" className="phone-title" />
       ) : (
         <>
           <h2 className="remote-name" data-testid="camera-player">

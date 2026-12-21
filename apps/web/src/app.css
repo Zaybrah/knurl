@@ -670,6 +670,11 @@ a {
 .tv-foot > :not(.k-slots) {
   flex: none;
 }
+/* As wide as a three-dart route ("T20 T19 D12") all visit long, so the slots don't widen dart by dart as
+   the route gets shorter. */
+.tv-foot__checkout {
+  min-width: calc(var(--k-u) * 540);
+}
 .tv-foot {
   display: flex;
   align-items: flex-end;
@@ -1118,11 +1123,35 @@ a {
   min-height: 0;
   overflow: auto;
 }
+/* The column never grows past its share: a long result or name stays inside it. */
+.tv-won {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .tv-won h1 {
-  font-size: calc(var(--k-u) * 120);
+  font-size: calc(var(--k-u) * 96);
   font-weight: var(--k-weight-bold);
   line-height: 1.05;
   margin: calc(var(--k-u) * 16) 0 calc(var(--k-u) * 48);
+}
+/* A finished game's headline: who on a small line (cut short when long), then what happened. On the TV
+   that is one big line; on a phone it may wrap rather than be cut. */
+.game-result__who,
+.game-result__what {
+  display: block;
+}
+.game-result__who,
+.tv-won .game-result__what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-result__who {
+  font-size: var(--k-text-lg);
+  font-weight: var(--k-weight-medium);
+}
+.tv-won .game-result__who {
+  font-size: var(--k-tv-name);
+  margin-bottom: calc(var(--k-u) * 8);
 }
 .tv-won .k-board {
   width: calc(var(--k-u) * 440);

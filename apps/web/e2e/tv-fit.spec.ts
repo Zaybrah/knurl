@@ -55,6 +55,17 @@ for (const [width, height] of [
     expect(await pastTheEdge(tv), "with a three-dart route").toEqual([]);
     if (process.env.SHOTS) await tv.screenshot({ path: `${process.env.SHOTS}/tv-x01-route-${width}.png` });
     expect(await tv.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // The slots keep their width through the visit as the route gets shorter.
+    const slotsWidth = () =>
+      tv.locator(".tv-foot .k-slots").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+    const widths = [await slotsWidth()];
+    for (const d of ["T20", "T19"]) {
+      await phone.getByLabel("Type a dart").fill(d);
+      await phone.getByRole("button", { name: "Enter" }).click();
+      await expect(tv.getByTestId("checkout")).toHaveText(d === "T20" ? "T19 D12" : "D12");
+      widths.push(await slotsWidth());
+    }
+    expect(new Set(widths).size, `slot widths through the visit: ${widths.join(", ")}`).toBe(1);
     // The rail's scores are fully on screen.
     for (const i of [1, 2]) {
       const box = (await tv.getByTestId(`score-${i}`).boundingBox())!;

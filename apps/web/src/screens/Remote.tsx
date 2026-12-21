@@ -28,6 +28,7 @@ import {
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
+import { GameResult } from "../components/GameResult";
 import { gamesPath } from "../routes";
 
 /** "Bust." or "Scored 100." for a visit entered as its total. */
@@ -178,9 +179,7 @@ export function Remote({ code }: { code: string }) {
           <PhoneBar code={code} room={room} />
           {game?.finished && (
             <section className="stack" aria-label="Result">
-              <h2 className="phone-title" data-testid="winner">
-                {isPractice(game) ? practiceResult(game) : `${game.log.config.players[game.winner!]} wins`}
-              </h2>
+              <GameResult game={game} as="h2" className="phone-title" />
               <p className="muted">
                 {playerStats(game)
                   .map((s) =>

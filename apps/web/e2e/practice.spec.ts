@@ -85,6 +85,12 @@ test("Around the Clock: the target is the big number, each hit moves it on, and 
   await expect(remote.getByText(/Ann 20 of 22 darts hit/)).not.toBeVisible();
   await expect(remote.getByText(/Ann 21 of 22 darts hit/)).toBeVisible();
   await expect(tv.getByTestId("winner")).toHaveText("Ann went round in 22 darts");
+  // The longest result fits on one line on the TV, uncut.
+  const what = tv.locator(".tv-won .game-result__what");
+  expect(await what.evaluate((el) => el.scrollWidth > el.clientWidth + 0.5)).toBe(false);
+  expect(
+    await what.evaluate((el) => el.getBoundingClientRect().height < parseFloat(getComputedStyle(el).fontSize) * 1.6),
+  ).toBe(true);
   await expect(tv.getByTestId("hits-0")).toHaveText("21");
   await shot(tv, "clock-tv-end");
   await close();

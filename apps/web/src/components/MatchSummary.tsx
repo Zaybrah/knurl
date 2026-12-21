@@ -3,7 +3,7 @@ import { Board } from "@knurl/ui";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { currentTurn, oneDecimal } from "../format";
-import { isPractice, practiceResult } from "../practice";
+import { GameResult } from "./GameResult";
 import { statsPath } from "../routes";
 
 /** End-of-game results: one row per player, with the basis of every rate shown. */
@@ -12,18 +12,12 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
   const x01 = game.kind === "x01";
   const match = game.legsToWin > 1;
   const heat = useMatchHeat(gameId, game) ?? stats.flatMap((s) => s.heat);
-  const won = game.legsWon[game.winner!]!;
-  const best = Math.max(0, ...game.legsWon.filter((_, i) => i !== game.winner));
   const top = gameTie(game)?.players ?? [game.winner];
   return (
     <div className="tv-won">
       <section aria-label="Result">
         <span className="tv-state">{match ? "Match over" : "Game over"}</span>
-        <h1 data-testid="winner">
-          {isPractice(game) && !match
-            ? practiceResult(game)
-            : `${game.log.config.players[game.winner!]} wins${match ? `, ${won} ${won === 1 ? "leg" : "legs"} to ${best}` : ""}`}
-        </h1>
+        <GameResult game={game} legs />
         <table className="tv-table" aria-label="Game stats">
           <thead>
             <tr>

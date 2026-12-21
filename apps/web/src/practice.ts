@@ -81,23 +81,33 @@ export function practiceNote(game: PracticeState, p: number, short = false): str
 }
 
 /**
- * The headline when a practice game ends: "Ann scored 497", "Ann wins with 120", "Ann and Bob tie on 85",
- * "Ann went round in 42 darts", "Ann checked out 6 of 10".
+ * A finished game's result in two parts: who (the winner, or the players who tie) and what happened.
+ * "Ann" + "wins" ("wins, 3 legs to 1" with `legs` in a match), and for practice: "scored 497",
+ * "wins with 120", "went round in 42 darts", "checked out 6 of 10", or "Ann and Bob" + "tie on 85".
  */
-export function practiceResult(game: PracticeState): string {
+export function gameResult(game: GameState, legs = false): { who: string; what: string } {
   const players = game.log.config.players;
   const w = game.winner!;
-  const tie = gameTie(game);
-  if (tie) return `${joinNames(tie.players.map((p) => players[p]!))} tie on ${tie.score}`;
-  if (game.kind === "checkout") {
-    const of = `${game.made[w]} of ${game.targets.length}`;
-    return players.length === 1 ? `${players[w]} checked out ${of}` : `${players[w]} wins with ${of}`;
+  if (isPractice(game) && game.legsToWin <= 1) {
+    const tie = gameTie(game);
+    if (tie) return { who: joinNames(tie.players.map((p) => players[p]!)), what: `tie on ${tie.score}` };
+    const solo = players.length === 1;
+    if (game.kind === "checkout") {
+      const of = `${game.made[w]} of ${game.targets.length}`;
+      return { who: players[w]!, what: solo ? `checked out ${of}` : `wins with ${of}` };
+    }
+    if (game.kind === "bobs27")
+      return { who: players[w]!, what: solo ? `scored ${game.scores[w]}` : `wins with ${game.scores[w]}` };
+    if (solo) return { who: players[w]!, what: `went round in ${playerStats(game)[w]!.darts} darts` };
   }
-  if (game.kind === "bobs27") {
-    return players.length === 1
-      ? `${players[w]} scored ${game.scores[w]}`
-      : `${players[w]} wins with ${game.scores[w]}`;
-  }
-  const darts = playerStats(game)[w]!.darts;
-  return players.length === 1 ? `${players[w]} went round in ${darts} darts` : `${players[w]} wins`;
+  if (!legs || game.legsToWin <= 1) return { who: players[w]!, what: "wins" };
+  const won = game.legsWon[w]!;
+  const best = Math.max(0, ...game.legsWon.filter((_, i) => i !== w));
+  return { who: players[w]!, what: `wins, ${won} ${won === 1 ? "leg" : "legs"} to ${best}` };
+}
+
+/** The headline as one sentence: "Ann scored 497", "Ann and Bob tie on 85". */
+export function practiceResult(game: PracticeState): string {
+  const { who, what } = gameResult(game);
+  return `${who} ${what}`;
 }
