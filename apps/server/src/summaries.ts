@@ -39,8 +39,8 @@ export function gameFacts(g: GameRecord): GameFacts {
 /**
  * Facts of finished and abandoned games, which never change, so the history and stats pages don't replay
  * the same games on every request (a room of long matches costs a few hundred ms of CPU). A game in
- * progress is worked out each time. Keyed by id and last update; at most `max` games and about
- * `maxBytes` in all, least recently used first out: a long match's heatmap points make one entry up to a
+ * progress is worked out each time. Keyed by id and last update; at most `max` games and at most
+ * `maxBytes` by factsBytes' upper estimate, least recently used first out: a long match's heatmap points make one entry up to a
  * few hundred KB, so the count alone doesn't bound the memory.
  */
 export class GameFactsCache {
@@ -81,19 +81,22 @@ export class GameFactsCache {
     return this.entries.size;
   }
 
-  /** Estimated bytes held. */
+  /** Bytes held, by factsBytes' upper estimate. */
   get bytes(): number {
     return this.total;
   }
 }
 
 /**
- * About how much memory a game's facts take, without serialising them: heatmap points are most of it,
- * then segment counts and doubles. An estimate, kept cheap because it runs for every game cached.
+ * An upper estimate of the heap a game's facts retain, without serialising them (it runs for every game
+ * cached). Measured with node --expose-gc over 60 games of each shape (x01 with and without positions,
+ * 4-player Cricket, Around the Clock, Bob's 27, short games), the retained heap was 7.5 to 99 KB per
+ * game: a heatmap point costs about 90 to 100 bytes, and each player about 3 to 4 KB before any. These
+ * constants stay above every measured case, so a 16 MB cap holds at most about 16 MB.
  */
 export function factsBytes(f: GameFacts): number {
-  let n = 512;
-  for (const s of f.stats) n += 400 + s.heat.length * 64 + Object.keys(s.segments).length * 32;
-  for (const d of f.doubles) n += Object.keys(d).length * 48;
+  let n = 1024;
+  for (const s of f.stats) n += 4096 + s.heat.length * 112 + Object.keys(s.segments).length * 48;
+  for (const d of f.doubles) n += Object.keys(d).length * 64;
   return n;
 }

@@ -66,6 +66,9 @@ for (const [width, height] of [
     await check("practice");
     await tv.getByRole("radio", { name: "Bob's 27" }).click();
     await check("bobs27");
+    await tv.getByRole("radio", { name: "Checkouts" }).click();
+    await tv.getByRole("radio", { name: "101–170" }).click();
+    await check("checkouts");
     await cancel.click();
     await expect(tv.getByTestId("room-code")).toHaveText(code);
     await ctx.close();

@@ -85,7 +85,7 @@ describe("GameFactsCache", () => {
     expect(cache.bytes).toBeLessThanOrEqual(one * 2 + 10);
   });
 
-  it("estimates more bytes for more heatmap points", () => {
+  it("estimates at least the measured costs: about 4 KB a player and over 100 bytes a heatmap point", () => {
     let log: GameLog = newGame({
       kind: "x01",
       players: ["Ann"],
@@ -94,7 +94,40 @@ describe("GameFactsCache", () => {
       outMode: "double",
     });
     const bare = factsBytes(gameFacts({ ...record("x", "active", 1), log }));
+    expect(bare).toBeGreaterThanOrEqual(1024 + 4096);
     for (let i = 0; i < 3; i++) log = throwDart(log, { segment: "T20", x: 0, y: -100 });
-    expect(factsBytes(gameFacts({ ...record("x", "active", 1), log }))).toBeGreaterThan(bare + 3 * 60);
+    expect(factsBytes(gameFacts({ ...record("x", "active", 1), log }))).toBeGreaterThanOrEqual(bare + 3 * 100);
+  });
+
+  it("estimates well above the size of the facts as JSON, for long games of each kind", () => {
+    // The retained heap is larger than the JSON (objects, keys and numbers all cost more in memory): the
+    // estimate keeps a wide margin over it, whatever the kind of game.
+    const at = (i: number) => ({ x: (i % 17) - 8, y: (i % 13) - 6 });
+    const long = (config: Parameters<typeof newGame>[0], turns: number, segment: "S1" | "S20") => {
+      let log = newGame(config);
+      for (let t = 0; t < turns; t++) {
+        try {
+          for (let d = 0; d < 3; d++) log = throwDart(log, { segment, ...at(t * 3 + d) });
+          log = takeout(log);
+        } catch {
+          break;
+        }
+      }
+      return gameFacts({ ...record("g", "active", 1), log });
+    };
+    const games = [
+      long({ kind: "cricket", players: ["A", "B", "C", "D"], mode: "standard" }, 300, "S20"),
+      long({ kind: "clock", players: ["A"], mode: "any" }, 300, "S20"),
+      long(
+        { kind: "x01", players: ["A", "B", "C"], startScore: 9999, inMode: "straight", outMode: "double" },
+        300,
+        "S1",
+      ),
+      long({ kind: "bobs27", players: ["A", "B"] }, 60, "S1"),
+    ];
+    for (const f of games) {
+      expect(f.stats.some((s) => s.heat.length > 0)).toBe(true);
+      expect(factsBytes(f)).toBeGreaterThan(JSON.stringify(f).length * 2);
+    }
   });
 });
