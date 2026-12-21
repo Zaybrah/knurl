@@ -264,7 +264,7 @@ function X01Stage({ game }: { game: X01State }) {
             current={game.turnClosed ? undefined : thrown}
             label="This visit"
           />
-          <div>
+          <div className="tv-foot__checkout">
             {current.bust ? (
               <span className="tv-bust">Bust</span>
             ) : game.checkout ? (

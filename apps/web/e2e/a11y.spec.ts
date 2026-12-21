@@ -7,6 +7,11 @@ import { apiRoom, expectOpen } from "./helpers";
  * critical findings. Exceptions are listed in EXCEPTIONS, each with its reason.
  */
 const EXCEPTIONS: Record<string, string> = {};
+/**
+ * Rules axe marks experimental, which the WCAG tags don't turn on, checked on every screen as well.
+ * label-content-name-mismatch: a control's name starts with its visible text, so speech input can target it.
+ */
+const EXPERIMENTAL = ["label-content-name-mismatch"];
 
 const findings: string[] = [];
 /** Moderate and minor findings: logged, not failed on. */
@@ -17,7 +22,8 @@ async function audit(page: Page, screen: string) {
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .disableRules(Object.keys(EXCEPTIONS))
     .analyze();
-  for (const v of result.violations) {
+  const experimental = await new AxeBuilder({ page }).withRules(EXPERIMENTAL).analyze();
+  for (const v of [...result.violations, ...experimental.violations]) {
     if (v.impact !== "serious" && v.impact !== "critical") {
       lesser.push(`${screen}: ${v.id} (${v.impact}, ${v.nodes.length})`);
       continue;
@@ -137,4 +143,14 @@ test("the accessibility check catches a known problem", async ({ page }) => {
   );
   const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(result.violations.map((v) => v.id).sort()).toEqual(expect.arrayContaining(["button-name", "color-contrast"]));
+});
+
+test("the experimental check catches a name that doesn't match the visible text", async ({ page }) => {
+  await page.setContent(
+    '<main><h1>Test</h1><button aria-label="Dart 1, next to throw"><b aria-hidden="true">–</b>Dart 1</button><button aria-label="Next to throw">Dart 2</button></main>',
+  );
+  const result = await new AxeBuilder({ page }).withRules(EXPERIMENTAL).analyze();
+  expect(result.violations.flatMap((v) => v.nodes.map((n) => `${v.id} ${n.html}`))).toEqual([
+    'label-content-name-mismatch <button aria-label="Next to throw">Dart 2</button>',
+  ]);
 });
