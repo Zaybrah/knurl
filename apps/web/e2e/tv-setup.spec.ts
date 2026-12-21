@@ -42,8 +42,8 @@ for (const [width, height] of [
       const code = (await tv.locator(".setup-join .k-qr svg").boundingBox())!;
       expect(code.width / qr.width, `${state}: QR fill`).toBeGreaterThan(0.85);
       expect(code.width, `${state}: QR size`).toBeGreaterThanOrEqual((190 * height) / 1080);
-      // Every choice on the form (Play, Game, Finish, Start, Drill, Finishes…): each label has room inside its
-      // button, and each button sits inside the choice's background.
+      // Every choice on the form (Play, Game, Finish, Start, Drill, Finishes…): each label is on one line with
+      // room inside its button, and each button sits inside the choice's background.
       const groups = await tv.locator(".setup-form [role=radiogroup]").evaluateAll((els) =>
         els.map((g) => {
           const outer = g.getBoundingClientRect();
@@ -59,6 +59,7 @@ for (const [width, height] of [
               const box = b.getBoundingClientRect();
               return {
                 label: b.textContent ?? "",
+                lines: new Set([...r.getClientRects()].map((l) => Math.round(l.top))).size,
                 padding: Math.min(text.left - box.left, box.right - text.right),
                 outside: Math.max(outer.left - box.left, box.right - outer.right),
               };
@@ -72,6 +73,7 @@ for (const [width, height] of [
           expect(b.padding, `${state}: ${g.name} "${b.label}" label padding`).toBeGreaterThanOrEqual(
             (16 * height) / 1080,
           );
+          expect(b.lines, `${state}: ${g.name} "${b.label}" on one line`).toBe(1);
           expect(b.outside, `${state}: ${g.name} "${b.label}" inside the choice`).toBeLessThanOrEqual(0.5);
         }
       if (shotsDir) await tv.screenshot({ path: `${shotsDir}/tv-setup-${width}-${state}.png` });
