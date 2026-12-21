@@ -1,4 +1,13 @@
-import { gameState, newGame, takeout, throwDart, type GameConfig, type GameLog } from "@knurl/rules";
+import {
+  checkoutTargets,
+  gameState,
+  newGame,
+  suggestCheckout,
+  takeout,
+  throwDart,
+  type GameConfig,
+  type GameLog,
+} from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import { summarisePlayer } from "./stats";
 import type { GameRecord } from "./store";
@@ -73,5 +82,22 @@ describe("summarisePlayer", () => {
       { at: 3, kind: "x01", value: 100, darts: 3 },
       { at: 1, kind: "clock", value: 67, darts: 3 },
     ]);
+  });
+
+  it("lists a finished checkout practice game as the share of finishes checked out", () => {
+    const config = { kind: "checkout", players: ["Ann"], range: "low", rounds: 2, seed: 9 } as const;
+    const [f1, f2] = checkoutTargets({ ...config, players: ["Ann"] });
+    let log = newGame({ ...config, players: ["Ann"] });
+    for (const d of suggestCheckout(f1!, 3, "double")!) log = throwDart(log, { segment: d });
+    log = takeout(log);
+    const open = summarisePlayer("Ann", [record("k", log)]);
+    expect(open.history).toEqual([]);
+    for (let i = 0; i < 3; i++) log = throwDart(log, { segment: "MISS" });
+    expect(gameState(log).finished).toBe(true);
+    const done = summarisePlayer("Ann", [{ ...record("k", log), status: "finished", createdAt: 5 }]);
+    expect(done.history).toEqual([
+      { at: 5, kind: "checkout", value: 50, darts: suggestCheckout(f1!, 3, "double")!.length + 3 },
+    ]);
+    expect(f2).toBeGreaterThan(0);
   });
 });

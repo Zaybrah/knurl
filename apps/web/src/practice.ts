@@ -5,17 +5,23 @@ import {
   gameTie,
   playerStats,
   type Bobs27State,
+  type CheckoutState,
   type ClockState,
   type GameState,
 } from "@knurl/rules";
 import { joinNames } from "./format";
 
-/** Practice games: Around the Clock and Bob's 27. */
-export type PracticeState = ClockState | Bobs27State;
-export const isPractice = (g: GameState): g is PracticeState => g.kind === "clock" || g.kind === "bobs27";
+/** Practice games: Around the Clock, Bob's 27 and checkout practice. */
+export type PracticeState = ClockState | Bobs27State | CheckoutState;
+export const isPractice = (g: GameState): g is PracticeState =>
+  g.kind === "clock" || g.kind === "bobs27" || g.kind === "checkout";
 
-/** What a player aims at now ("7", "D7", "T7", "Bull", "Double bull"), or null when they're done or out. */
+/**
+ * What a player aims at now ("7", "D7", "T7", "Bull", "Double bull"; for checkout practice the thrower's
+ * route, "T20 D10"), or null when they're done or out.
+ */
 export function aimFor(game: PracticeState, p: number): string | null {
+  if (game.kind === "checkout") return p === game.currentPlayer && game.route ? game.route.join(" ") : null;
   if (game.kind === "clock") {
     const target = CLOCK_TARGETS[game.next[p]!];
     if (target === undefined) return null;
@@ -34,6 +40,8 @@ export function aimFor(game: PracticeState, p: number): string | null {
  */
 export function practiceValue(game: PracticeState, p: number): number | string {
   if (game.kind === "bobs27") return game.scores[p]!;
+  // Checkout practice: the thrower's finish (what the visit has left); everyone else's checkouts.
+  if (game.kind === "checkout") return p === game.currentPlayer ? game.left : game.made[p]!;
   const aim = aimFor(game, p);
   return aim === null ? "Done" : aim === "Double bull" ? "Bull" : aim;
 }
@@ -45,14 +53,28 @@ export const clockProgress = (game: ClockState, p: number) => `${game.next[p]} o
 export function practiceLabel(game: PracticeState, p: number): string {
   const name = game.log.config.players[p];
   if (game.kind === "bobs27") return `${name}, ${game.scores[p]} points`;
+  if (game.kind === "checkout")
+    return p === game.currentPlayer
+      ? `${name}, ${game.left} to finish, ${game.made[p]} checked out`
+      : `${name}, ${game.made[p]} checked out`;
   const aim = aimFor(game, p);
   return `${name}, ${aim ? `aim at ${aim}, ` : ""}${clockProgress(game, p)}`;
 }
 
-/** Under the big value: "6 of 21 hit" ("Double bull, 20 of 21 hit"), or "Round 5 of 21", "Out", "Done". */
-export function practiceNote(game: PracticeState, p: number): string {
+/** Under the big value (`short` for compact headers: "3 of 10 · 2 out"): "6 of 21 hit" ("Double bull, 20 of 21 hit"), or "Round 5 of 21", "Out", "Done". */
+export function practiceNote(game: PracticeState, p: number, short = false): string {
   if (game.kind === "clock")
     return aimFor(game, p) === "Double bull" ? `Double bull, ${clockProgress(game, p)}` : clockProgress(game, p);
+  if (game.kind === "checkout") {
+    const rounds = game.targets.length;
+    const made = short ? `${game.made[p]} out` : `${game.made[p]} checked out`;
+    // Others: next to their checkouts (the big number), how many finishes they have had.
+    if (p !== game.currentPlayer) return `of ${game.played[p]} so far`;
+    if (game.played[p]! >= rounds && !game.turnClosed) return `Done · ${made}`;
+    // The visit just ended has already been counted as had.
+    const n = game.turnClosed ? game.played[p]! : game.played[p]! + 1;
+    return short ? `${n} of ${rounds} · ${made}` : `Finish ${n} of ${rounds} · ${made}`;
+  }
   if (game.out[p]) return "Out";
   if (game.rounds[p]! >= BOBS27_ROUNDS) return "Done";
   return `Round ${game.rounds[p]! + 1} of ${BOBS27_ROUNDS}`;
@@ -60,13 +82,17 @@ export function practiceNote(game: PracticeState, p: number): string {
 
 /**
  * The headline when a practice game ends: "Ann scored 497", "Ann wins with 120", "Ann and Bob tie on 85",
- * "Ann went round in 42 darts".
+ * "Ann went round in 42 darts", "Ann checked out 6 of 10".
  */
 export function practiceResult(game: PracticeState): string {
   const players = game.log.config.players;
   const w = game.winner!;
   const tie = gameTie(game);
   if (tie) return `${joinNames(tie.players.map((p) => players[p]!))} tie on ${tie.score}`;
+  if (game.kind === "checkout") {
+    const of = `${game.made[w]} of ${game.targets.length}`;
+    return players.length === 1 ? `${players[w]} checked out ${of}` : `${players[w]} wins with ${of}`;
+  }
   if (game.kind === "bobs27") {
     return players.length === 1
       ? `${players[w]} scored ${game.scores[w]}`

@@ -26,8 +26,9 @@ export interface PlayerSummary {
   doubles: DoubleRecords;
   /**
    * One entry per game the player threw in, newest first, for progress over time. `value` is the X01
-   * 3-dart average, Cricket marks per round, the Bob's 27 score (finished games only), or the Around the
-   * Clock hit rate in percent.
+   * 3-dart average, Cricket marks per round, the Bob's 27 score (finished games only), the Around the
+   * Clock hit rate in percent, or the share of finishes checked out in checkout practice, in percent
+   * (finished games only).
    */
   history: HistoryEntry[];
 }
@@ -96,17 +97,24 @@ export function summarisePlayer(
         out.cricket.marks += s.marks;
       }
       addDoubles(out.doubles, doubles[seat] ?? {});
-      const kind = g.log.config.kind;
+      const config = g.log.config;
+      const kind = config.kind;
+      // A Bob's 27 score or a checkout count is a result only once the game is over.
+      const finished = g.status === "finished";
       const value =
         kind === "x01"
           ? s.threeDartAverage
           : kind === "cricket"
             ? s.marksPerRound
             : kind === "bobs27"
-              ? g.status === "finished"
+              ? finished
                 ? s.points
                 : null
-              : Math.round((s.marks / s.darts) * 100);
+              : config.kind === "checkout"
+                ? finished
+                  ? Math.round((s.points / config.rounds) * 100)
+                  : null
+                : Math.round((s.marks / s.darts) * 100);
       if (value !== null) out.history.push({ at: g.createdAt, kind, value, darts: s.darts });
       for (const [seg, n] of Object.entries(s.segments) as [Segment, number][]) {
         out.segments[seg] = (out.segments[seg] ?? 0) + n;

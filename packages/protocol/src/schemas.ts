@@ -1,5 +1,7 @@
 import {
+  CHECKOUT_ROUNDS,
   GAME_ERROR_CODES,
+  MAX_CHECKOUT_ROUNDS,
   MAX_LEGS,
   MAX_PLAYERS,
   MAX_START_SCORE,
@@ -11,8 +13,11 @@ import {
 } from "@knurl/rules";
 import { z } from "zod";
 
-/** 2: a turn can be a visit entered as a total (the "visit" command). 3: practice games (clock, bobs27). */
-export const PROTOCOL_VERSION = 3;
+/**
+ * 2: a turn can be a visit entered as a total (the "visit" command). 3: practice games (clock, bobs27).
+ * 4: checkout practice (checkout).
+ */
+export const PROTOCOL_VERSION = 4;
 
 /** WebSocket close codes the server uses. `outdated`: the client speaks another protocol version (reload). */
 export const CLOSE_CODES = { helloTimeout: 4400, noRoom: 4404, outdated: 4426, roomFull: 4429 } as const;
@@ -74,6 +79,15 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
   }),
   // Always a single leg.
   z.object({ kind: z.literal("bobs27"), players: PlayersSchema, legs: z.number().int().min(1).max(1).default(1) }),
+  // Always a single leg. The seed deals the finishes (checkoutTargets in @knurl/rules).
+  z.object({
+    kind: z.literal("checkout"),
+    players: PlayersSchema,
+    range: z.enum(["low", "mid", "high"]).default("low"),
+    rounds: z.number().int().min(1).max(MAX_CHECKOUT_ROUNDS).default(CHECKOUT_ROUNDS),
+    seed: z.number().int().min(0).max(0xffffffff),
+    legs: z.number().int().min(1).max(1).default(1),
+  }),
 ]);
 
 /** Optional request id; the server echoes it in an error caused by the message. */
@@ -239,7 +253,7 @@ export const GameSnapshotSchema = z.object({
     winner: z.number().int().nullable(),
     /**
      * In the current leg, per player. X01: remaining. Cricket: points. Around the Clock: targets done
-     * (21 at the end). Bob's 27: the score.
+     * (21 at the end). Bob's 27: the score. Checkout practice: checkouts made.
      */
     scores: z.array(z.number()),
     /** First to this many legs; the current leg (0-based); legs won per player. */

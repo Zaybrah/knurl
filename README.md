@@ -20,7 +20,7 @@ Open `http://<this machine>:8080` on a TV or laptop and press **Create room**. S
 
 ## Status
 
-Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus Around the Clock and Bob's 27 for practice, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station. Camera scoring is in development.
+Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus Around the Clock, Bob's 27 and checkout practice, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station. Camera scoring is in development.
 
 - Research: [`docs/research/`](docs/research/), starting with [Autodarts Lens and open-source alternatives](docs/research/autodarts-lens.md).
 - Decisions: [`docs/decisions/`](docs/decisions/), covering the name, licenses, first-version scope and steel-tip focus.
