@@ -61,18 +61,19 @@ export function practiceLabel(game: PracticeState, p: number): string {
   return `${name}, ${aim ? `aim at ${aim}, ` : ""}${clockProgress(game, p)}`;
 }
 
-/** Under the big value: "6 of 21 hit" ("Double bull, 20 of 21 hit"), or "Round 5 of 21", "Out", "Done". */
-export function practiceNote(game: PracticeState, p: number): string {
+/** Under the big value (`short` for compact headers: "3 of 10 · 2 out"): "6 of 21 hit" ("Double bull, 20 of 21 hit"), or "Round 5 of 21", "Out", "Done". */
+export function practiceNote(game: PracticeState, p: number, short = false): string {
   if (game.kind === "clock")
     return aimFor(game, p) === "Double bull" ? `Double bull, ${clockProgress(game, p)}` : clockProgress(game, p);
   if (game.kind === "checkout") {
     const rounds = game.targets.length;
-    const made = `${game.made[p]} checked out`;
-    if (p !== game.currentPlayer) return made;
+    const made = short ? `${game.made[p]} out` : `${game.made[p]} checked out`;
+    // Others: next to their checkouts (the big number), how many finishes they have had.
+    if (p !== game.currentPlayer) return `of ${game.played[p]} so far`;
     if (game.played[p]! >= rounds && !game.turnClosed) return `Done · ${made}`;
     // The visit just ended has already been counted as had.
     const n = game.turnClosed ? game.played[p]! : game.played[p]! + 1;
-    return `Finish ${n} of ${rounds} · ${made}`;
+    return short ? `${n} of ${rounds} · ${made}` : `Finish ${n} of ${rounds} · ${made}`;
   }
   if (game.out[p]) return "Out";
   if (game.rounds[p]! >= BOBS27_ROUNDS) return "Done";

@@ -65,8 +65,13 @@ export function Scoreboard({ code }: { code: string }) {
           {!game.finished && (
             <>
               {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
-              {" · "}
-              <span data-testid="round">Round {game.round}</span>
+              {/* Checkout practice counts finishes on the stage; a round number would only crowd the bar. */}
+              {game.kind !== "checkout" && (
+                <>
+                  {" · "}
+                  <span data-testid="round">Round {game.round}</span>
+                </>
+              )}
             </>
           )}
         </span>

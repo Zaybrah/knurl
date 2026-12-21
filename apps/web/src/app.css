@@ -165,6 +165,35 @@ a {
   font-stretch: var(--k-num-stretch);
   font-weight: var(--k-weight-bold);
   line-height: 1;
+  white-space: nowrap;
+}
+/* A route always on one line beside the name and score; a long name is cut short instead. */
+.remote-checkout {
+  flex: none;
+}
+.remote-head > :first-child {
+  min-width: 0;
+}
+.remote-name__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Holds the route's place when there's none (between finishes), so nothing below moves. */
+.remote-checkout.is-empty {
+  visibility: hidden;
+}
+.remote-progress {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--k-text-sm);
+  color: var(--k-ink-muted);
+}
+.remote-progress__short {
+  display: none;
 }
 /* The remote fills the screen; the board takes whatever height is left and stays square. */
 .phone--fill {
@@ -409,12 +438,14 @@ a {
     flex: none;
     white-space: nowrap;
   }
-  .phone--fill .remote-checkout {
-    flex: none;
-  }
   .phone--fill .remote-checkout b {
     font-size: 24px;
-    white-space: nowrap;
+  }
+  .phone--fill .remote-progress__long {
+    display: none;
+  }
+  .phone--fill .remote-progress__short {
+    display: inline;
   }
   .phone--fill .k-score--phone {
     font-size: 56px;
@@ -523,6 +554,8 @@ a {
 /* TV and laptop */
 .tv {
   display: grid;
+  /* One column, never wider than the screen: an auto column grows to the widest content (a long bar label). */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: calc(var(--k-u) * 104) 1fr;
   height: 100dvh;
   padding: 0 calc(var(--k-u) * 72);
@@ -536,6 +569,20 @@ a {
   border-bottom: 1px solid var(--k-line);
   font-size: var(--k-tv-label);
   color: var(--k-ink-muted);
+}
+/* Only the game label gives way, with an ellipsis: the room, the devices and the caller stay on screen. */
+.tv-bar > .row {
+  min-width: 0;
+}
+.tv-bar > .row > * {
+  flex: none;
+}
+.tv-bar [data-testid="game-label"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tv-bar strong {
   color: var(--k-ink);

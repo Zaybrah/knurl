@@ -1,3 +1,4 @@
+import { suggestCheckout } from "@knurl/rules";
 import { expect, test, type Page } from "@playwright/test";
 import { apiRoom, expectOpen } from "./helpers";
 
@@ -173,6 +174,63 @@ for (const [width, height] of [
     await expect(bar).not.toHaveClass(/is-offline/);
     await expect(bar).toContainText(`Room ${code}`);
     expect(await top()).toBe(tops[0]);
+    await ctx.close();
+  });
+}
+
+for (const [width, height] of [
+  [390, 844],
+  [320, 568],
+] as const) {
+  test(`Checkouts at ${width}×${height}: one-line name, route and progress, and the board stays put across finishes`, async ({
+    browser,
+  }) => {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const remote = await ctx.newPage();
+    const code = await apiRoom(remote);
+    await remote.goto(`/r/${code}/remote`);
+    await expectOpen(remote);
+    await remote.getByRole("radio", { name: "Practice" }).click();
+    await remote.getByRole("radio", { name: "Checkouts" }).click();
+    await remote.getByRole("radio", { name: "101–170" }).click();
+    await remote.getByLabel("Player 1 name").fill("Maximiliaan van der Berg");
+    await remote.getByRole("button", { name: "Remove player 2" }).click();
+    await remote.getByRole("button", { name: "Start game" }).click();
+    const finish = remote.getByRole("img", { name: /to finish/ });
+    await expect(finish).toBeVisible();
+    const top = () => remote.locator("svg.k-board").evaluate((b) => Math.round(b.getBoundingClientRect().top));
+    const oneLine = (selector: string) =>
+      remote.locator(selector).evaluate((el) => {
+        const lh = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.2;
+        return el.getBoundingClientRect().height < lh * 1.6;
+      });
+    const tops: number[] = [];
+    const check = async (state: string) => {
+      tops.push(await top());
+      expect(await oneLine(".remote-progress"), `${state}: progress on one line`).toBe(true);
+      expect(await oneLine(".remote-checkout b"), `${state}: route on one line`).toBe(true);
+      expect(await oneLine(".remote-name__text"), `${state}: name on one line`).toBe(true);
+      await expectFits(remote, width, height, `checkouts-${width}-${state}`);
+    };
+    // A three-dart finish (101 to 170), its route shown and taken out.
+    await check("finish-1");
+    const left = Number(await finish.innerText());
+    const route = suggestCheckout(left, 3, "double")!;
+    await expect(remote.getByTestId("aim")).toHaveText(route.join(" "));
+    await remote.getByText("Type a dart").click();
+    for (const d of route) {
+      await remote.getByLabel("Type a dart").fill(d);
+      await remote.getByRole("button", { name: "Enter" }).click();
+    }
+    await remote.getByText("Type a dart").click();
+    await expect(remote.getByTestId("remote-hint")).toHaveText("Checked out. Darts out, then Next player");
+    await check("checked-out");
+    await remote.getByRole("button", { name: "Next player" }).click();
+    await expect(remote.getByTestId("remote-progress")).toContainText(width > 360 ? "Finish 2 of 10" : "2 of 10");
+    await check("finish-2");
+    for (let i = 0; i < 3; i++) await remote.getByRole("button", { name: "Miss", exact: true }).click();
+    await check("missed");
+    expect(new Set(tops).size, `board top across finishes: ${tops.join(", ")}`).toBe(1);
     await ctx.close();
   });
 }

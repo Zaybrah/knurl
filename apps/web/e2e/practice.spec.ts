@@ -66,7 +66,7 @@ test("Around the Clock: the target is the big number, each hit moves it on, and 
   await expect(tv.getByText("2 of 21 hit")).toBeVisible();
   await expect(tv.getByTestId("aim")).toHaveCount(0);
   await expect(remote.getByRole("img", { name: "Ann, aim at 3, 2 of 21 hit" })).toHaveText("3");
-  await expect(remote.getByTestId("remote-player")).toContainText("2 of 21 hit");
+  await expect(remote.getByTestId("remote-progress")).toContainText("2 of 21 hit");
   await expect(remote.getByTestId("aim")).toHaveCount(0);
   await shot(tv, "clock-tv");
   await shot(remote, "clock-remote");
@@ -162,7 +162,7 @@ test("Checkout practice: the finish is the big number, a checkout ends the visit
 }) => {
   const { tv, remote, close } = await room(browser);
   await start(remote, "Checkouts", ["Ann"], "61–100");
-  await expect(remote.getByTestId("remote-player")).toContainText("Finish 1 of 10");
+  await expect(remote.getByTestId("remote-progress")).toContainText("Finish 1 of 10");
   // Finish 1: the suggested route, shown in the Checkout box, checks out.
   const firstFinish = await finishOn(tv);
   const { left } = firstFinish;
@@ -175,17 +175,17 @@ test("Checkout practice: the finish is the big number, a checkout ends the visit
   await expect(remote.getByTestId("remote-hint")).toHaveText("Checked out. Darts out, then Next player");
   await expect(tv.getByTestId("score-0")).toHaveText("0");
   await expect(tv.getByText("Checked out · take the darts out")).toBeVisible();
-  await expect(remote.getByTestId("remote-player")).toContainText("1 checked out");
+  await expect(remote.getByTestId("remote-progress")).toContainText("1 checked out");
   await shot(tv, "checkout-tv");
   await next(remote);
   // Finish 2: three misses, no checkout.
-  await expect(remote.getByTestId("remote-player")).toContainText("Finish 2 of 10");
+  await expect(remote.getByTestId("remote-progress")).toContainText("Finish 2 of 10");
   for (let i = 0; i < 3; i++) await tap(remote, "MISS");
   await expect(remote.getByTestId("remote-hint")).toHaveText("Visit done. Darts out, then Next player");
   await next(remote);
   // Finishes 3 to 10: each taken out on its route.
   for (let f = 3; f <= 10; f++) {
-    await expect(remote.getByTestId("remote-player")).toContainText(`Finish ${f} of 10`);
+    await expect(remote.getByTestId("remote-progress")).toContainText(`Finish ${f} of 10`);
     ({ route } = await finishOn(tv));
     for (const d of route) await tap(remote, d);
     if (f < 10) await next(remote);
@@ -195,7 +195,7 @@ test("Checkout practice: the finish is the big number, a checkout ends the visit
   await expect(tv.getByTestId("checkouts-0")).toHaveText("9 of 10");
   await expect(tv.getByText("A rematch deals 10 new finishes.")).toBeVisible();
   await remote.getByRole("button", { name: "Rematch" }).click();
-  await expect(remote.getByTestId("remote-player")).toContainText("Finish 1 of 10");
+  await expect(remote.getByTestId("remote-progress")).toContainText("Finish 1 of 10");
   await shot(tv, "checkout-tv-end");
   await close();
 });
@@ -213,7 +213,7 @@ test("Checkout practice with two players: same finishes, and the rail counts the
   await expect(tv.getByTestId("current-player")).toHaveText("Bob");
   await expect(tv.getByTestId("score-1")).toHaveText(String(first.left));
   await expect(tv.getByTestId("score-0")).toHaveText("1");
-  await expect(tv.getByRole("complementary", { name: "Other players" })).toContainText("1 checked out");
+  await expect(tv.getByRole("complementary", { name: "Other players" })).toContainText("of 1 so far");
   await shot(tv, "checkout-tv-two");
   await close();
 });
@@ -240,3 +240,38 @@ test("the setup form with Practice fits a 320 px screen", async ({ browser }) =>
   await shot(remote, "practice-setup-320");
   await ctx.close();
 });
+
+for (const [width, height] of [
+  [1920, 1080],
+  [1280, 720],
+] as const) {
+  test(`Checkouts at ${width}×${height}: the TV bar keeps the caller on screen and has no round`, async ({
+    browser,
+  }) => {
+    const tvCtx = await browser.newContext({ viewport: { width, height } });
+    const tv = await tvCtx.newPage();
+    const code = await apiRoom(tv);
+    await tv.goto(`/r/${code}/scoreboard`);
+    const phoneCtx = await browser.newContext({ viewport: { width: 412, height: 900 } });
+    const remote = await phoneCtx.newPage();
+    await remote.goto(`/r/${code}/remote`);
+    await expectOpen(remote);
+    await start(remote, "Checkouts", ["Maximiliaan van der Berg"], "101–170");
+    await expect(tv.getByTestId("game-label")).toHaveText("Checkouts · 101–170");
+    await expect(tv.getByTestId("round")).toHaveCount(0);
+    const caller = (await tv.getByRole("button", { name: /Caller/ }).boundingBox())!;
+    expect(caller.x + caller.width).toBeLessThanOrEqual(width);
+    expect(await tv.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // The label stays on one line, cut short with an ellipsis if it must.
+    const label = await tv.getByTestId("game-label").evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        height: r.height,
+        line: parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.3,
+      };
+    });
+    expect(label.height).toBeLessThan(label.line * 1.6);
+    await shot(tv, `checkout-tv-bar-${width}`);
+    await Promise.all([tvCtx.close(), phoneCtx.close()]);
+  });
+}

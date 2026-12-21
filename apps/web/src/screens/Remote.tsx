@@ -361,7 +361,6 @@ export function Remote({ code }: { code: string }) {
                     : `${players[game.currentPlayer]}, ${score} points`
               }
             />
-            {isPractice(game) && <span className="label">{practiceNote(game, game.currentPlayer)}</span>}
           </div>
           {game.kind === "x01" && game.checkout && (
             <div className="remote-checkout">
@@ -369,15 +368,33 @@ export function Remote({ code }: { code: string }) {
               <b>{game.checkout.join(" ")}</b>
             </div>
           )}
-          {(game.kind === "bobs27" || game.kind === "checkout") &&
-            aimFor(game, game.currentPlayer) &&
-            !game.turnClosed && (
-              <div className="remote-checkout">
-                <span className="label">{game.kind === "checkout" ? "Checkout" : "Aim"}</span>
-                <b data-testid="aim">{aimFor(game, game.currentPlayer)}</b>
-              </div>
-            )}
+          {game.kind === "bobs27" && aimFor(game, game.currentPlayer) && !game.turnClosed && (
+            <div className="remote-checkout">
+              <span className="label">Aim</span>
+              <b data-testid="aim">{aimFor(game, game.currentPlayer)}</b>
+            </div>
+          )}
+          {/* Always there, so the header's height (and the board under it) doesn't change between finishes. */}
+          {game.kind === "checkout" && (
+            <div className={`remote-checkout${game.route && !game.turnClosed ? "" : " is-empty"}`}>
+              <span className="label">Checkout</span>
+              {game.route && !game.turnClosed ? (
+                <b data-testid="aim">{game.route.join(" ")}</b>
+              ) : (
+                <b aria-hidden="true">–</b>
+              )}
+            </div>
+          )}
         </div>
+        {/* Practice progress on its own line: it never shares the header row with the name and the route. */}
+        {isPractice(game) && (
+          <p className="remote-progress" data-testid="remote-progress">
+            <span className="remote-progress__long">{practiceNote(game, game.currentPlayer)}</span>
+            <span className="remote-progress__short" aria-hidden="true">
+              {practiceNote(game, game.currentPlayer, true)}
+            </span>
+          </p>
+        )}
         {game.kind === "x01" && (
           <Seg
             label="Score by"
