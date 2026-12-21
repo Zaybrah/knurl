@@ -15,16 +15,12 @@ a {
 }
 
 /* Shared bits */
-/* One column that never grows past its container: a line that doesn't wrap (cut short with an ellipsis)
-   would otherwise widen the whole stack, and the page. */
 .stack {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: var(--k-space-3);
 }
 .stack-lg {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: var(--k-space-6);
 }
 .row {
@@ -1141,6 +1137,11 @@ a {
 }
 /* A finished game's headline: who on a small line (cut short when long), then what happened. On the TV
    that is one big line; on a phone it may wrap rather than be cut. */
+/* Lets a grid or flex parent make the heading narrower than its names line, so that line is cut short
+   instead of widening the parent (and the page). */
+.game-result {
+  min-width: 0;
+}
 .game-result__who,
 .game-result__what {
   display: block;

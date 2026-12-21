@@ -42,20 +42,38 @@ for (const [width, height] of [
       const code = (await tv.locator(".setup-join .k-qr svg").boundingBox())!;
       expect(code.width / qr.width, `${state}: QR fill`).toBeGreaterThan(0.85);
       expect(code.width, `${state}: QR size`).toBeGreaterThanOrEqual((190 * height) / 1080);
-      // The Play choice's labels have room inside their buttons.
-      const gaps = await tv
-        .getByRole("radiogroup", { name: "Play" })
-        .getByRole("radio")
-        .evaluateAll((els) =>
-          els.map((b) => {
-            const r = document.createRange();
-            r.selectNodeContents(b);
-            const text = r.getBoundingClientRect();
-            const box = b.getBoundingClientRect();
-            return Math.min(text.left - box.left, box.right - text.right);
-          }),
-        );
-      expect(Math.min(...gaps), `${state}: Play label padding`).toBeGreaterThanOrEqual((16 * height) / 1080);
+      // Every choice on the form (Play, Game, Finish, Start, Drill, Finishes…): each label has room inside its
+      // button, and each button sits inside the choice's background.
+      const groups = await tv.locator(".setup-form [role=radiogroup]").evaluateAll((els) =>
+        els.map((g) => {
+          const outer = g.getBoundingClientRect();
+          return {
+            name:
+              g.getAttribute("aria-label") ??
+              document.getElementById(g.getAttribute("aria-labelledby") ?? "")?.textContent ??
+              "",
+            buttons: [...g.querySelectorAll("[role=radio]")].map((b) => {
+              const r = document.createRange();
+              r.selectNodeContents(b);
+              const text = r.getBoundingClientRect();
+              const box = b.getBoundingClientRect();
+              return {
+                label: b.textContent ?? "",
+                padding: Math.min(text.left - box.left, box.right - text.right),
+                outside: Math.max(outer.left - box.left, box.right - outer.right),
+              };
+            }),
+          };
+        }),
+      );
+      expect(groups.length, `${state}: choices`).toBeGreaterThanOrEqual(2);
+      for (const g of groups)
+        for (const b of g.buttons) {
+          expect(b.padding, `${state}: ${g.name} "${b.label}" label padding`).toBeGreaterThanOrEqual(
+            (16 * height) / 1080,
+          );
+          expect(b.outside, `${state}: ${g.name} "${b.label}" inside the choice`).toBeLessThanOrEqual(0.5);
+        }
       if (shotsDir) await tv.screenshot({ path: `${shotsDir}/tv-setup-${width}-${state}.png` });
     };
     await check("two-players");
