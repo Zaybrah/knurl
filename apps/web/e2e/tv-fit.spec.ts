@@ -66,6 +66,12 @@ for (const [width, height] of [
       widths.push(await slotsWidth());
     }
     expect(new Set(widths).size, `slot widths through the visit: ${widths.join(", ")}`).toBe(1);
+    // Each slot keeps at least 160 units.
+    const slot = await tv
+      .locator(".tv-foot .k-slot")
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().width);
+    expect(slot).toBeGreaterThanOrEqual((160 * height) / 1080 - 0.5);
     // The rail's scores are fully on screen.
     for (const i of [1, 2]) {
       const box = (await tv.getByTestId(`score-${i}`).boundingBox())!;

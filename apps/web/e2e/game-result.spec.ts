@@ -43,3 +43,44 @@ for (const [width, height] of [
     await Promise.all([tvCtx.close(), phoneCtx.close()]);
   });
 }
+
+for (const [width, height] of [
+  [390, 844],
+  [320, 568],
+] as const) {
+  test(`the game-over heading on a ${width}×${height} remote: long names cut short, nothing past the edge`, async ({
+    browser,
+  }) => {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const phone = await ctx.newPage();
+    const code = await apiRoom(phone);
+    await phone.goto(`/r/${code}/remote`);
+    await expectOpen(phone);
+    await phone.getByRole("radio", { name: "Practice" }).click();
+    await phone.getByRole("radio", { name: "Bob's 27" }).click();
+    await phone.getByLabel("Player 1 name").fill("Maximiliaan van der Berg");
+    await phone.getByLabel("Player 2 name").fill("Alexandra Vandenbroucke");
+    await phone.getByRole("button", { name: "Start game" }).click();
+    for (let v = 0; v < 10; v++) {
+      for (let d = 0; d < 3; d++) await phone.getByRole("button", { name: "Miss", exact: true }).click();
+      if (v < 9) await phone.getByRole("button", { name: "Next player" }).click();
+    }
+    await expect(phone.getByTestId("winner")).toHaveText(
+      "Maximiliaan van der Berg and Alexandra Vandenbroucke tie on -3",
+    );
+    await phone.evaluate(() => window.scrollTo(0, 0));
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth), "page width").toBeLessThanOrEqual(width);
+    // The names are cut short on their line; the result and Rematch are fully on screen.
+    expect(
+      await phone.locator(".game-result__who").evaluate((el) => el.scrollWidth > el.clientWidth),
+      "names cut short",
+    ).toBe(true);
+    for (const target of [phone.locator(".game-result__what"), phone.getByRole("button", { name: "Rematch" })]) {
+      const box = (await target.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/remote-result-tie-${width}.png` });
+    await ctx.close();
+  });
+}

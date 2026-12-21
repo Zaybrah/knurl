@@ -15,12 +15,16 @@ a {
 }
 
 /* Shared bits */
+/* One column that never grows past its container: a line that doesn't wrap (cut short with an ellipsis)
+   would otherwise widen the whole stack, and the page. */
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--k-space-3);
 }
 .stack-lg {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--k-space-6);
 }
 .row {
@@ -665,7 +669,8 @@ a {
 /* The dart slots give way (down to 160 units each) to a three-dart checkout route beside them. */
 .tv-foot .k-slots {
   flex: 0 1 calc(var(--k-u) * 720);
-  min-width: calc(var(--k-u) * 480);
+  /* Three slots of 160 units and their gaps. */
+  min-width: calc(var(--k-u) * 496);
 }
 .tv-foot > :not(.k-slots) {
   flex: none;
@@ -673,7 +678,7 @@ a {
 /* As wide as a three-dart route ("T20 T19 D12") all visit long, so the slots don't widen dart by dart as
    the route gets shorter. */
 .tv-foot__checkout {
-  min-width: calc(var(--k-u) * 540);
+  min-width: calc(var(--k-u) * 530);
 }
 .tv-foot {
   display: flex;
@@ -683,6 +688,7 @@ a {
 }
 .tv .k-slots {
   width: calc(var(--k-u) * 720);
+  gap: calc(var(--k-u) * 8);
 }
 .tv .k-slot {
   min-height: calc(var(--k-u) * 156);
