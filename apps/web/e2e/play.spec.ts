@@ -304,6 +304,8 @@ test("a camera's Darts out that crosses a remote's Next is refused, so no player
   for (const s of ["T20", "T20", "T20"]) await tap(camera, s);
   await expect(remote.getByTestId("remote-player")).toContainText("321");
 
+  // The camera's own state has the three darts too (its Darts out is made from it), not only the remote's.
+  await expect(camera.getByRole("button", { name: "Darts out" })).toHaveClass(/k-btn--primary/);
   hold = true;
   await camera.getByRole("button", { name: "Darts out" }).click();
   await expect.poll(() => held.length).toBe(1);
@@ -721,7 +723,9 @@ async function cuttableSocket(page: Page) {
   let cutAfterThrow = false;
   const open: { close: (o: { code: number }) => Promise<void> }[] = [];
   await page.routeWebSocket(/\/ws$/, (ws) => {
-    if (offline) return void ws.close({ code: 1001 });
+    // Deaf: the open socket goes silent, and a new one fails at once (as on a dead link), so the page keeps
+    // retrying until restore() instead of waiting out a handshake whose welcome would be swallowed.
+    if (offline || deaf) return void ws.close({ code: 1001 });
     const server = ws.connectToServer();
     open.push(ws);
     ws.onMessage((m) => {

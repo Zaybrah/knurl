@@ -602,12 +602,14 @@ a {
   flex: 1;
   font-size: var(--k-tv-text);
 }
+/* The thrower's column never grows past its share (an auto minimum would push the rail off the screen). */
 .tv-stage {
   display: grid;
-  grid-template-columns: 1fr calc(var(--k-u) * 600);
+  grid-template-columns: minmax(0, 1fr) calc(var(--k-u) * 600);
   min-height: 0;
 }
 .tv-thrower {
+  min-width: 0;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -627,9 +629,16 @@ a {
   opacity: 0.85;
 }
 .tv-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--k-tv-title);
   font-weight: var(--k-weight-medium);
   line-height: 1.1;
+}
+.tv-head > :not(.tv-name) {
+  flex: none;
 }
 .tv-state {
   font-size: var(--k-tv-text);
@@ -652,6 +661,14 @@ a {
   display: flex;
   align-items: baseline;
   gap: calc(var(--k-u) * 32);
+}
+/* The dart slots give way (down to 160 units each) to a three-dart checkout route beside them. */
+.tv-foot .k-slots {
+  flex: 0 1 calc(var(--k-u) * 720);
+  min-width: calc(var(--k-u) * 480);
+}
+.tv-foot > :not(.k-slots) {
+  flex: none;
 }
 .tv-foot {
   display: flex;
