@@ -61,7 +61,9 @@ function liveText(game: GameState): string {
       : isPractice(game)
         ? game.kind === "clock"
           ? `${aim ? `Aim ${aim}. ` : ""}${clockProgress(game, game.currentPlayer)}.`
-          : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
+          : game.kind === "checkout"
+            ? `${game.left} to finish.${aim ? ` Checkout ${aim}.` : ""}`
+            : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
         : `${score} points.`;
   const checkout =
     game.kind === "x01" && game.checkout ? ` Checkout ${game.checkout.map(spokenSegment).join(", ")}.` : "";
@@ -202,7 +204,8 @@ export function Remote({ code }: { code: string }) {
               </Button>
               {game.log.config.players.length > 1 && (
                 <p className="muted">
-                  Same game, {game.log.config.players[1]} throws first. Or set up a new one below.
+                  {game.kind === "checkout" ? "New finishes" : "Same game"}, {game.log.config.players[1]} throws first.
+                  Or set up a new one below.
                 </p>
               )}
             </section>
@@ -366,12 +369,14 @@ export function Remote({ code }: { code: string }) {
               <b>{game.checkout.join(" ")}</b>
             </div>
           )}
-          {game.kind === "bobs27" && aimFor(game, game.currentPlayer) && !game.turnClosed && (
-            <div className="remote-checkout">
-              <span className="label">Aim</span>
-              <b data-testid="aim">{aimFor(game, game.currentPlayer)}</b>
-            </div>
-          )}
+          {(game.kind === "bobs27" || game.kind === "checkout") &&
+            aimFor(game, game.currentPlayer) &&
+            !game.turnClosed && (
+              <div className="remote-checkout">
+                <span className="label">{game.kind === "checkout" ? "Checkout" : "Aim"}</span>
+                <b data-testid="aim">{aimFor(game, game.currentPlayer)}</b>
+              </div>
+            )}
         </div>
         {game.kind === "x01" && (
           <Seg
@@ -465,7 +470,9 @@ export function Remote({ code }: { code: string }) {
                         : current.bust
                           ? "Bust. Darts out, then Next player"
                           : game.turnClosed
-                            ? "Visit done. Darts out, then Next player"
+                            ? game.kind === "checkout" && current.darts.at(-1)?.marks
+                              ? "Checked out. Darts out, then Next player"
+                              : "Visit done. Darts out, then Next player"
                             : totalMode
                               ? lastDart
                                 ? "This visit has darts: finish it on the board (Darts)"

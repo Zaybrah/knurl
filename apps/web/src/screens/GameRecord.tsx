@@ -1,4 +1,4 @@
-import type { PlayerStats } from "@knurl/rules";
+import type { GameConfig, PlayerStats } from "@knurl/rules";
 import { Banner, Board, Button } from "@knurl/ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
@@ -97,7 +97,7 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
             ) : game.kind === "cricket" ? (
               <CricketStats s={s} />
             ) : (
-              <PracticeStats s={s} bobs27={game.kind === "bobs27"} />
+              <PracticeStats s={s} config={game.config} />
             )}
           </div>
           {s.heat.length > 0 ? (
@@ -145,7 +145,20 @@ function CricketStats({ s }: { s: PlayerStats }) {
   );
 }
 
-function PracticeStats({ s, bobs27 }: { s: PlayerStats; bobs27: boolean }) {
+function PracticeStats({ s, config }: { s: PlayerStats; config: GameConfig }) {
+  if (config.kind === "checkout") {
+    return (
+      <>
+        <Stat label="Checkouts" value={`${s.checkouts} of ${config.rounds}`} note="finishes taken out" />
+        <Stat
+          label="At a finishing double"
+          value={s.checkoutRate === null ? "–" : `${Math.round(s.checkoutRate * 100)}%`}
+          note={`${s.checkouts} of ${s.checkoutAttempts} darts`}
+        />
+      </>
+    );
+  }
+  const bobs27 = config.kind === "bobs27";
   return (
     <>
       <Stat

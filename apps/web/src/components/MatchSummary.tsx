@@ -43,6 +43,11 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
                   <th>Marks per round</th>
                   <th>Points</th>
                 </>
+              ) : game.kind === "checkout" ? (
+                <>
+                  <th>Checkouts</th>
+                  <th>At a finishing double</th>
+                </>
               ) : (
                 <>
                   <th>Hits</th>
@@ -86,6 +91,21 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
                     <td>{s.marksPerRound.toFixed(2)}</td>
                     <td>{s.points}</td>
                   </>
+                ) : game.kind === "checkout" ? (
+                  <>
+                    <td data-testid={`checkouts-${s.player}`}>
+                      {s.checkouts} <small>of {game.targets.length}</small>
+                    </td>
+                    <td>
+                      {s.checkoutRate === null ? (
+                        "–"
+                      ) : (
+                        <>
+                          {Math.round(s.checkoutRate * 100)}% <small>{`${s.checkouts}/${s.checkoutAttempts}`}</small>
+                        </>
+                      )}
+                    </td>
+                  </>
                 ) : (
                   <>
                     <td data-testid={`hits-${s.player}`}>{s.marks}</td>
@@ -103,9 +123,11 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
           </tbody>
         </table>
         <p className="tv-text" style={{ marginTop: "calc(var(--k-u) * 32)" }}>
-          {game.log.config.players.length > 1
-            ? `In a rematch, ${game.log.config.players[1]} throws first.`
-            : "Rematch to play the same game again."}
+          {game.kind === "checkout"
+            ? `A rematch deals 10 new finishes${game.log.config.players.length > 1 ? `, and ${game.log.config.players[1]} throws first` : ""}.`
+            : game.log.config.players.length > 1
+              ? `In a rematch, ${game.log.config.players[1]} throws first.`
+              : "Rematch to play the same game again."}
         </p>
       </section>
       {heat.length > 0 && (

@@ -448,14 +448,20 @@ function CricketStage({ game }: { game: CricketState }) {
 
 /**
  * Practice games. Around the Clock: the target big, progress under it. Bob's 27: the score big, the
- * target in the Aim box. Everyone else in the rail.
+ * target in the Aim box. Checkout practice: the finish big (what the visit has left), the route in the
+ * Checkout box, and the others' checkouts in the rail.
  */
 function PracticeStage({ game }: { game: PracticeState }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const thrown = current.darts.length;
-  const state = game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`;
+  const checkedOut = game.kind === "checkout" && game.turnClosed && current.darts.at(-1)?.marks === 1;
+  const state = checkedOut
+    ? "Checked out · take the darts out"
+    : game.turnClosed
+      ? "Take the darts out"
+      : `Dart ${thrown + 1} of 3`;
   const aim = aimFor(game, p);
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   return (
@@ -478,9 +484,9 @@ function PracticeStage({ game }: { game: PracticeState }) {
             current={game.turnClosed ? undefined : thrown}
             label="This visit"
           />
-          {game.kind === "bobs27" && aim && !game.turnClosed && (
+          {game.kind !== "clock" && aim && !game.turnClosed && (
             <div>
-              <span className="tv-label">Aim</span>
+              <span className="tv-label">{game.kind === "checkout" ? "Checkout" : "Aim"}</span>
               <span className="tv-checkout" data-testid="aim">
                 {aim}
               </span>

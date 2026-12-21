@@ -1,7 +1,10 @@
 import type { DartSlot, VisitTotal } from "@knurl/ui";
 import type { GameConfig, GameState, TurnSummary } from "@knurl/rules";
 
-/** "501 · Double out · First to 3 legs", "Cricket · Cut-throat". */
+/** Checkout practice's finishes, as the setup form and labels name them. */
+export const CHECKOUT_RANGE_LABELS = { low: "Up to 60", mid: "61–100", high: "101–170" } as const;
+
+/** "501 · Double out · First to 3 legs", "Cricket · Cut-throat", "Checkouts · 61–100". */
 export function gameLabel(config: GameConfig): string {
   const legs = (config.legs ?? 1) > 1 ? ` · First to ${config.legs} legs` : "";
   if (config.kind === "cricket") return (config.mode === "cutthroat" ? "Cricket · Cut-throat" : "Cricket") + legs;
@@ -9,6 +12,7 @@ export function gameLabel(config: GameConfig): string {
     return `Around the clock${config.mode === "any" ? "" : config.mode === "doubles" ? " · Doubles" : " · Trebles"}${legs}`;
   }
   if (config.kind === "bobs27") return "Bob's 27";
+  if (config.kind === "checkout") return `Checkouts · ${CHECKOUT_RANGE_LABELS[config.range]}`;
   const out = { double: "Double out", master: "Master out", straight: "Straight out" }[config.outMode];
   return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}${legs}`;
 }
@@ -21,7 +25,10 @@ export function slotsFor(
 ): (DartSlot | undefined)[] {
   if (!turn) return [];
   return turn.darts.map((d, i) => {
-    const slot: DartSlot = { segment: d.segment, points: kind === "x01" || kind === "bobs27" ? d.points : d.marks };
+    const slot: DartSlot = {
+      segment: d.segment,
+      points: kind === "x01" || kind === "bobs27" || kind === "checkout" ? d.points : d.marks,
+    };
     // Practice: whether the dart hit what the player aimed at.
     if (kind === "clock") slot.note = d.marks > 0 ? "Hit" : "–";
     if (kind === "bobs27" && d.marks === 0) slot.note = "–";
@@ -44,10 +51,14 @@ export function visitTotal(turn: TurnSummary | undefined): VisitTotal | undefine
   return { points: e.total, darts: e.darts, ...(turn.bust && { bust: true }) };
 }
 
-/** Score shown for a player: remaining (X01), points (Cricket), targets done (Around the Clock) or score (Bob's 27). */
+/**
+ * Score shown for a player: remaining (X01), points (Cricket), targets done (Around the Clock), score
+ * (Bob's 27) or checkouts made (checkout practice).
+ */
 export function scoreOf(game: GameState, player: number): number {
   if (game.kind === "x01") return game.remaining[player]!;
   if (game.kind === "cricket") return game.points[player]!;
+  if (game.kind === "checkout") return game.made[player]!;
   return game.kind === "clock" ? game.next[player]! : game.scores[player]!;
 }
 

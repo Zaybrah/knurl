@@ -92,7 +92,9 @@ function view(s: GameState) {
         ? { marks: s.marks, points: s.points }
         : s.kind === "clock"
           ? { next: s.next }
-          : { scores: s.scores, rounds: s.rounds, out: s.out };
+          : s.kind === "checkout"
+            ? { made: s.made, played: s.played, left: s.left, route: s.route }
+            : { scores: s.scores, rounds: s.rounds, out: s.out };
   return {
     turnIndex: s.turnIndex,
     currentPlayer: s.currentPlayer,
@@ -122,6 +124,7 @@ const configs: [string, GameConfig][] = [
   ["Cricket, 2 players, first to 2", { ...cricket(["A", "B"]), legs: 2 }],
   ["Around the Clock, 2 players, first to 2", { kind: "clock", players: ["A", "B"], mode: "any", legs: 2 }],
   ["Bob's 27, 2 players", { kind: "bobs27", players: ["A", "B"] }],
+  ["Checkout practice, 2 players", { kind: "checkout", players: ["A", "B"], range: "mid", rounds: 6, seed: 3 }],
   ["Cricket cut-throat, 3 players, first to 2", { ...cricket(["A", "B", "C"], "cutthroat"), legs: 2 }],
 ];
 
@@ -144,8 +147,8 @@ describe("leg windows", () => {
       }
     }
     // The games must reach later legs, and undo back across a leg boundary, for this to mean anything.
-    // Bob's 27 is a single leg: nothing to cross.
-    if (config.kind !== "bobs27") {
+    // Bob's 27 and checkout practice are single legs: nothing to cross.
+    if (config.kind !== "bobs27" && config.kind !== "checkout") {
       expect({ legs: legs > 0, undoneLegs: undoneLegs > 0 }).toEqual({ legs: true, undoneLegs: true });
     }
     if (config.kind === "x01") expect(enteredVisits).toBeGreaterThan(5);

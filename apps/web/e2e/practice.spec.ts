@@ -1,4 +1,4 @@
-import { parseSegment, segmentCenter } from "@knurl/rules";
+import { parseSegment, segmentCenter, suggestCheckout } from "@knurl/rules";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { apiRoom, expectOpen } from "./helpers";
 
@@ -34,9 +34,15 @@ async function room(browser: Browser) {
   return { tv, remote, close: () => Promise.all([tvCtx.close(), phoneCtx.close()]) };
 }
 
-async function start(remote: Page, drill: "Around the clock" | "Bob's 27", players: string[]) {
+async function start(
+  remote: Page,
+  drill: "Around the clock" | "Bob's 27" | "Checkouts",
+  players: string[],
+  range?: string,
+) {
   await remote.getByRole("radio", { name: "Practice" }).click();
   await remote.getByRole("radio", { name: drill }).click();
+  if (range) await remote.getByRole("radio", { name: range }).click();
   await remote.getByLabel("Player 1 name").fill(players[0]!);
   if (players[1]) await remote.getByLabel("Player 2 name").fill(players[1]);
   else await remote.getByRole("button", { name: "Remove player 2" }).click();
@@ -145,6 +151,73 @@ test("Bob's 27 alone ends when the player is out, with the score", async ({ brow
   await close();
 });
 
+/** The finish the TV shows for the thrower, and the route the rules engine suggests for it. */
+async function finishOn(tv: Page) {
+  const left = Number(await tv.getByTestId("score-0").innerText());
+  return { left, route: suggestCheckout(left, 3, "double")! };
+}
+
+test("Checkout practice: the finish is the big number, a checkout ends the visit, and the result counts them", async ({
+  browser,
+}) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "Checkouts", ["Ann"], "61–100");
+  await expect(remote.getByTestId("remote-player")).toContainText("Finish 1 of 10");
+  // Finish 1: the suggested route, shown in the Checkout box, checks out.
+  const firstFinish = await finishOn(tv);
+  const { left } = firstFinish;
+  let { route } = firstFinish;
+  expect(left).toBeGreaterThanOrEqual(61);
+  expect(left).toBeLessThanOrEqual(100);
+  await expect(tv.getByTestId("aim")).toHaveText(route.join(" "));
+  await expect(remote.getByTestId("aim")).toHaveText(route.join(" "));
+  for (const d of route) await tap(remote, d);
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Checked out. Darts out, then Next player");
+  await expect(tv.getByTestId("score-0")).toHaveText("0");
+  await expect(tv.getByText("Checked out · take the darts out")).toBeVisible();
+  await expect(remote.getByTestId("remote-player")).toContainText("1 checked out");
+  await shot(tv, "checkout-tv");
+  await next(remote);
+  // Finish 2: three misses, no checkout.
+  await expect(remote.getByTestId("remote-player")).toContainText("Finish 2 of 10");
+  for (let i = 0; i < 3; i++) await tap(remote, "MISS");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Visit done. Darts out, then Next player");
+  await next(remote);
+  // Finishes 3 to 10: each taken out on its route.
+  for (let f = 3; f <= 10; f++) {
+    await expect(remote.getByTestId("remote-player")).toContainText(`Finish ${f} of 10`);
+    ({ route } = await finishOn(tv));
+    for (const d of route) await tap(remote, d);
+    if (f < 10) await next(remote);
+  }
+  await expect(remote.getByTestId("winner")).toHaveText("Ann checked out 9 of 10");
+  await expect(tv.getByTestId("winner")).toHaveText("Ann checked out 9 of 10");
+  await expect(tv.getByTestId("checkouts-0")).toHaveText("9 of 10");
+  await expect(tv.getByText("A rematch deals 10 new finishes.")).toBeVisible();
+  await remote.getByRole("button", { name: "Rematch" }).click();
+  await expect(remote.getByTestId("remote-player")).toContainText("Finish 1 of 10");
+  await shot(tv, "checkout-tv-end");
+  await close();
+});
+
+test("Checkout practice with two players: same finishes, and the rail counts the other's checkouts", async ({
+  browser,
+}) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "Checkouts", ["Ann", "Bob"]);
+  const first = await finishOn(tv);
+  expect(first.left).toBeLessThanOrEqual(60);
+  for (const d of first.route) await tap(remote, d);
+  await next(remote);
+  // Bob gets the same first finish; Ann's checkout shows in the rail.
+  await expect(tv.getByTestId("current-player")).toHaveText("Bob");
+  await expect(tv.getByTestId("score-1")).toHaveText(String(first.left));
+  await expect(tv.getByTestId("score-0")).toHaveText("1");
+  await expect(tv.getByRole("complementary", { name: "Other players" })).toContainText("1 checked out");
+  await shot(tv, "checkout-tv-two");
+  await close();
+});
+
 test("the setup form with Practice fits a 320 px screen", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 } });
   const remote = await ctx.newPage();
@@ -158,7 +231,7 @@ test("the setup form with Practice fits a 320 px screen", async ({ browser }) =>
     );
   expect(await narrowest(), "Match").toBeGreaterThanOrEqual(56);
   await remote.getByRole("radio", { name: "Practice" }).click();
-  for (const drill of ["Around the clock", "Bob's 27"]) {
+  for (const drill of ["Around the clock", "Bob's 27", "Checkouts"]) {
     await remote.getByRole("radio", { name: drill }).click();
     expect(await remote.evaluate(() => document.documentElement.scrollWidth), drill).toBeLessThanOrEqual(320);
     expect(await narrowest(), drill).toBeGreaterThanOrEqual(56);
