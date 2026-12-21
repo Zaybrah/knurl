@@ -35,6 +35,7 @@ def main():
     ap.add_argument("--max_steps", type=int, default=0, help="stop early (pilot runs)")
     ap.add_argument("--resume", default=None)
     ap.add_argument("--init", default=None, help="start from these weights (fine-tuning)")
+    ap.add_argument("--init_ssl", default=None, help="start from pretrain.py weights (all but the output heads)")
     ap.add_argument("--device", default="cpu", help="cpu or xpu (Intel GPU)")
     ap.add_argument("--from_scratch", action="store_true",
                     help="random initialisation instead of torchvision's ImageNet weights (whose terms derive from ImageNet's)")
@@ -56,7 +57,12 @@ def main():
                         drop_last=True, persistent_workers=True, worker_init_fn=worker_init)
     dev = torch.device(args.device)
 
-    net = DartNet(pretrained=args.init is None and args.resume is None and not args.from_scratch)
+    net = DartNet(pretrained=args.init is None and args.resume is None and args.init_ssl is None and not args.from_scratch)
+    if args.init_ssl:
+        ssl = {k: v for k, v in torch.load(args.init_ssl, map_location="cpu")["model"].items()
+               if not k.startswith(("heat.", "off."))}
+        missing, unexpected = net.load_state_dict(ssl, strict=False)
+        assert not unexpected and all(k.startswith(("heat.", "off.")) for k in missing), (missing, unexpected)
     if args.init:
         net.load_state_dict(torch.load(args.init, map_location="cpu")["model"])
     net = net.to(dev).to(memory_format=torch.channels_last)
