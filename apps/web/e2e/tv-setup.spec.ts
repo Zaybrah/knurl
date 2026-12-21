@@ -16,6 +16,8 @@ for (const [width, height] of [
     const start = tv.getByRole("button", { name: "Start game" });
     // Enabled once the room connection is open.
     await expect(start).toBeEnabled();
+    await expect(tv.getByTestId("setup-room-code")).toHaveText(code);
+    await expect(tv.getByRole("img", { name: /QR code for/ })).toBeVisible();
     const cancel = tv.getByRole("button", { name: "Cancel" });
     const check = async (state: string) => {
       for (const button of [start, cancel]) {
@@ -29,6 +31,31 @@ for (const [width, height] of [
       ).toBeLessThanOrEqual(height);
       const size = await start.evaluate((b) => parseFloat(getComputedStyle(b).fontSize));
       expect(size, `${state}: Start game text`).toBeGreaterThanOrEqual((30 * height) / 1080);
+      // The room's QR code stays on screen, so phones can still join, below the last player without overlap.
+      const qr = (await tv.locator(".setup-join .k-qr").boundingBox())!;
+      expect(qr.y + qr.height, `${state}: QR bottom`).toBeLessThanOrEqual(height);
+      const rows = await tv
+        .locator(".setup-players .player-row")
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
+      expect(qr.y, `${state}: QR below the players`).toBeGreaterThanOrEqual(Math.max(...rows));
+      // The code fills its white square (the quiet zone is part of the code), big enough to scan across a room.
+      const code = (await tv.locator(".setup-join .k-qr svg").boundingBox())!;
+      expect(code.width / qr.width, `${state}: QR fill`).toBeGreaterThan(0.85);
+      expect(code.width, `${state}: QR size`).toBeGreaterThanOrEqual((190 * height) / 1080);
+      // The Play choice's labels have room inside their buttons.
+      const gaps = await tv
+        .getByRole("radiogroup", { name: "Play" })
+        .getByRole("radio")
+        .evaluateAll((els) =>
+          els.map((b) => {
+            const r = document.createRange();
+            r.selectNodeContents(b);
+            const text = r.getBoundingClientRect();
+            const box = b.getBoundingClientRect();
+            return Math.min(text.left - box.left, box.right - text.right);
+          }),
+        );
+      expect(Math.min(...gaps), `${state}: Play label padding`).toBeGreaterThanOrEqual((16 * height) / 1080);
       if (shotsDir) await tv.screenshot({ path: `${shotsDir}/tv-setup-${width}-${state}.png` });
     };
     await check("two-players");
@@ -39,6 +66,9 @@ for (const [width, height] of [
     await check("practice");
     await tv.getByRole("radio", { name: "Bob's 27" }).click();
     await check("bobs27");
+    await tv.getByRole("radio", { name: "Checkouts" }).click();
+    await tv.getByRole("radio", { name: "101–170" }).click();
+    await check("checkouts");
     await cancel.click();
     await expect(tv.getByTestId("room-code")).toHaveText(code);
     await ctx.close();

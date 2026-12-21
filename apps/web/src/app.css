@@ -848,6 +848,27 @@ a {
 }
 .tv-setup .setup-players {
   grid-area: players;
+  /* The players at the top, the room's QR code at the bottom of the column. */
+  align-self: stretch;
+  align-content: space-between;
+}
+.setup-join {
+  display: none;
+}
+.tv-setup .setup-join {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--k-u) * 24);
+}
+/* The QR's padding is a percentage of its parent's width (this whole row), so it is set in units here. */
+.tv-setup .setup-join .k-qr {
+  width: calc(var(--k-u) * 220);
+  height: calc(var(--k-u) * 220);
+  padding: calc(var(--k-u) * 10);
+  flex: none;
+}
+.tv-setup .setup-join b {
+  color: var(--k-ink);
 }
 .tv-setup .setup-actions {
   grid-area: actions;
@@ -868,6 +889,7 @@ a {
 }
 .tv-setup .k-seg button {
   min-height: calc(var(--k-u) * 80);
+  padding-inline: calc(var(--k-u) * 24);
   font-size: var(--k-tv-text);
 }
 .tv-setup .players {

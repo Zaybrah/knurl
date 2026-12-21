@@ -2,7 +2,7 @@ import type { GameCommandInput } from "@knurl/protocol";
 import { MAX_LEGS, MAX_PLAYERS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { CHECKOUT_RANGE_LABELS } from "../format";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { Seg } from "./Seg";
@@ -23,6 +23,7 @@ export function GameSetup({
   onCancel,
   disabled = false,
   code,
+  aside,
   primary = true,
 }: {
   previous?: GameConfig | undefined;
@@ -32,6 +33,8 @@ export function GameSetup({
   disabled?: boolean;
   /** The room, to offer its recent players as one-tap choices. */
   code?: string;
+  /** Shown under the players (the TV puts the room's QR code there, so phones can still join). */
+  aside?: ReactNode;
   /** false when the screen already has its main action (Rematch): Start game is then a plain button. */
   primary?: boolean;
 }) {
@@ -272,6 +275,7 @@ export function GameSetup({
             )}
           </div>
         </div>
+        {aside}
       </div>
       <div className="setup-part setup-actions">
         <Button type="submit" variant={primary ? "primary" : "secondary"} size="lg" block disabled={disabled}>
