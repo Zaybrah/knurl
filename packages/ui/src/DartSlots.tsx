@@ -84,13 +84,12 @@ export function DartSlots({ darts, current, selected, onSlotClick, label = "This
             key={i}
             type="button"
             className={cx("k-slot", isSelected && "is-selected", dart.bust && "is-bust")}
-            aria-label={`${dart.segment}, ${shown}, dart ${n}, ${spoken}${onSlotClick && !isSelected ? ". Tap to change." : ""}`}
+            aria-label={`${dart.segment} ${shown}, dart ${n}, ${spoken}${onSlotClick && !isSelected ? ". Tap to change." : ""}`}
             aria-pressed={onSlotClick ? isSelected : undefined}
             disabled={!onSlotClick}
             onClick={onSlotClick ? () => onSlotClick(i) : undefined}
           >
-            <b>{dart.segment}</b>
-            {isSelected ? "Changing" : dart.bust ? "Bust" : (dart.note ?? dart.points)}
+            <b>{dart.segment}</b> {isSelected ? "Changing" : dart.bust ? "Bust" : (dart.note ?? dart.points)}
           </button>
         );
       })}
