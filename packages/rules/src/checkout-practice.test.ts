@@ -167,4 +167,18 @@ describe("checkout practice", () => {
     expect(doubleAttempts(s)[0]![last]).toMatchObject({ hits: 1 });
     expect(f2).toBeGreaterThan(0);
   });
+
+  it("marks a bust on the last visit as a bust, as well as the end of the game", () => {
+    // One finish (the seed deals 2); T20 busts it and ends the game.
+    const config = cfg({ rounds: 1, seed: 7 });
+    expect(checkoutTargets(config)).toEqual([2]);
+    const s = st(throwDart(newGame(config), { segment: "T20" }));
+    expect(s.finished).toBe(true);
+    expect(s.turns[0]).toMatchObject({ bust: true, win: true, closed: true });
+    expect(s.made).toEqual([0]);
+  });
+
+  it("refuses an unknown range", () => {
+    expect(code(() => newGame(cfg({ range: "huge" as "low" })))).toBe("invalid-config");
+  });
 });

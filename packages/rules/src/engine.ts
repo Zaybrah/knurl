@@ -8,6 +8,8 @@ export type DartResult = {
   outcome: "ok" | "bust" | "win" | "done";
   /** Who won, when outcome is "win"; defaults to the thrower. */
   winner?: number;
+  /** With outcome "win": the dart also busted (checkout practice's last visit can end the game on a bust). */
+  bust?: boolean;
 };
 
 /** One game type's scoring for one leg. The driver calls startTurn, then dart for each dart, then endTurn. */
@@ -128,6 +130,7 @@ export function replay<B extends { scorer: Scorer }>(
       else if (r.outcome === "win") {
         win = closed = true;
         turnWinner = r.winner ?? player;
+        if (r.bust) bust = true;
       } else if (raw.length === DARTS_PER_TURN) closed = true;
     };
     const turn = source[i]!;

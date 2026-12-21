@@ -24,11 +24,22 @@ function generator(seed: number) {
   };
 }
 
+/** The numbers a range can deal, worked out once per range (finding routes for 101 to 170 takes a few ms). */
+const pools = new Map<CheckoutConfig["range"], number[]>();
+function poolFor(range: CheckoutConfig["range"]): number[] {
+  let pool = pools.get(range);
+  if (!pool) {
+    const { from, to } = CHECKOUT_RANGES[range];
+    pool = [];
+    for (let v = from; v <= to; v++) if (suggestCheckout(v, DARTS_PER_TURN, "double")) pool.push(v);
+    pools.set(range, pool);
+  }
+  return pool;
+}
+
 /** The finishes a game deals, in order: from the seed, never the same twice in a row. Pure. */
 export function checkoutTargets(config: CheckoutConfig): number[] {
-  const { from, to } = CHECKOUT_RANGES[config.range];
-  const pool: number[] = [];
-  for (let v = from; v <= to; v++) if (suggestCheckout(v, DARTS_PER_TURN, "double")) pool.push(v);
+  const pool = poolFor(config.range);
   const next = generator(config.seed);
   const out: number[] = [];
   while (out.length < config.rounds) {
@@ -77,7 +88,9 @@ export function checkoutScorer(config: CheckoutConfig) {
       const base = { points, remainingBefore: before };
       if (bust) {
         const won = end(p);
-        return won ? { ...base, marks: 0, outcome: "win", winner: leader() } : { ...base, marks: 0, outcome: "bust" };
+        return won
+          ? { ...base, marks: 0, outcome: "win", winner: leader(), bust: true }
+          : { ...base, marks: 0, outcome: "bust" };
       }
       left.value = after;
       if (after === 0) {

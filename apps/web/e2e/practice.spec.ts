@@ -151,9 +151,14 @@ test("Bob's 27 alone ends when the player is out, with the score", async ({ brow
   await close();
 });
 
-/** The finish the TV shows for the thrower, and the route the rules engine suggests for it. */
-async function finishOn(tv: Page) {
-  const left = Number(await tv.getByTestId("score-0").innerText());
+/**
+ * The finish the phone shows for finish `n` (its own state, which the taps go to), and the route the rules
+ * engine suggests for it. Waits for the phone to be on that finish first: after Next, the old one shows
+ * until the server's state arrives, and over a real network that can take a moment.
+ */
+async function finishOn(remote: Page, n: number) {
+  await expect(remote.getByTestId("remote-progress")).toContainText(`Finish ${n} of 10`);
+  const left = Number(await remote.getByRole("img", { name: /to finish/ }).innerText());
   return { left, route: suggestCheckout(left, 3, "double")! };
 }
 
@@ -162,13 +167,13 @@ test("Checkout practice: the finish is the big number, a checkout ends the visit
 }) => {
   const { tv, remote, close } = await room(browser);
   await start(remote, "Checkouts", ["Ann"], "61–100");
-  await expect(remote.getByTestId("remote-progress")).toContainText("Finish 1 of 10");
   // Finish 1: the suggested route, shown in the Checkout box, checks out.
-  const firstFinish = await finishOn(tv);
+  const firstFinish = await finishOn(remote, 1);
   const { left } = firstFinish;
   let { route } = firstFinish;
   expect(left).toBeGreaterThanOrEqual(61);
   expect(left).toBeLessThanOrEqual(100);
+  await expect(tv.getByTestId("score-0")).toHaveText(String(left));
   await expect(tv.getByTestId("aim")).toHaveText(route.join(" "));
   await expect(remote.getByTestId("aim")).toHaveText(route.join(" "));
   for (const d of route) await tap(remote, d);
@@ -185,8 +190,7 @@ test("Checkout practice: the finish is the big number, a checkout ends the visit
   await next(remote);
   // Finishes 3 to 10: each taken out on its route.
   for (let f = 3; f <= 10; f++) {
-    await expect(remote.getByTestId("remote-progress")).toContainText(`Finish ${f} of 10`);
-    ({ route } = await finishOn(tv));
+    ({ route } = await finishOn(remote, f));
     for (const d of route) await tap(remote, d);
     if (f < 10) await next(remote);
   }
@@ -205,7 +209,7 @@ test("Checkout practice with two players: same finishes, and the rail counts the
 }) => {
   const { tv, remote, close } = await room(browser);
   await start(remote, "Checkouts", ["Ann", "Bob"]);
-  const first = await finishOn(tv);
+  const first = await finishOn(remote, 1);
   expect(first.left).toBeLessThanOrEqual(60);
   for (const d of first.route) await tap(remote, d);
   await next(remote);

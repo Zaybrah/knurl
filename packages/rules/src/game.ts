@@ -1,5 +1,5 @@
 import { bobs27Scorer } from "./bobs27";
-import { MAX_CHECKOUT_ROUNDS, checkoutScorer } from "./checkout-practice";
+import { CHECKOUT_RANGES, MAX_CHECKOUT_ROUNDS, checkoutScorer } from "./checkout-practice";
 import { clockScorer } from "./clock";
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
@@ -41,6 +41,8 @@ export function validateConfig(config: GameConfig): void {
   }
   if (config.kind === "checkout") {
     if (legs !== 1) throw new GameError("invalid-config", "Checkout practice is a single leg");
+    if (!Object.hasOwn(CHECKOUT_RANGES, config.range))
+      throw new GameError("invalid-config", "The finishes must be low, mid or high");
     const { rounds } = config;
     if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_CHECKOUT_ROUNDS)
       throw new GameError("invalid-config", `Checkout practice has 1 to ${MAX_CHECKOUT_ROUNDS} finishes`);
