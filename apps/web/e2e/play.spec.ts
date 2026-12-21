@@ -91,12 +91,12 @@ test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) 
   // Turn 2, Bob: S20, a wrong S1 fixed with a two-tap correction to S5, then S5.
   await tap(remote, "S20");
   await tap(remote, "S1");
-  await expect(slot(remote, 1)).toHaveAccessibleName(/^S1,/);
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S1 /);
   await slot(remote, 1).click();
   await shot(remote, "remote-correcting");
   await shot(scoreboard, "scoreboard-mid-game");
   await tap(remote, "S5");
-  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5,/);
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5 /);
   await tap(remote, "S5");
   await expect(scoreboard.getByTestId("score-1")).toHaveText("471");
   await next();
@@ -187,7 +187,7 @@ test("a correction selection does not outlive its dart", async ({ browser }) => 
   await remote.getByRole("button", { name: "Start game" }).click();
   await tap(remote, "S20");
   await tap(remote, "S5");
-  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5,/);
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5 /);
   // Select dart 2 for correction, then undo it: the selection must go with it.
   await slot(remote, 1).click();
   await expect(remote.getByTestId("remote-hint")).toContainText("dart 2 really landed");
@@ -197,7 +197,7 @@ test("a correction selection does not outlive its dart", async ({ browser }) => 
   await expect(remote.getByRole("status").filter({ hasText: "Removed S5" })).toBeVisible();
   // The next tap is a new throw, not a failed correction.
   await tap(remote, "T20");
-  await expect(slot(remote, 1)).toHaveAccessibleName(/^T20,/);
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^T20 /);
   await expect(remote.getByTestId("remote-player")).toContainText("421");
   await expect(remote.getByTestId("remote-hint")).toHaveText("Tap where the dart landed");
   await expect(remote.getByRole("alert")).toHaveCount(0);
@@ -205,7 +205,7 @@ test("a correction selection does not outlive its dart", async ({ browser }) => 
   await remote.getByText("Type a dart").click();
   await remote.getByLabel("Type a dart").fill("25");
   await remote.getByRole("button", { name: "Enter" }).click();
-  await expect(slot(remote, 2)).toHaveAccessibleName(/^SB,/);
+  await expect(slot(remote, 2)).toHaveAccessibleName(/^SB /);
   await expect(remote.getByTestId("remote-player")).toContainText("396");
   await ctx.close();
 });
@@ -491,12 +491,12 @@ test("Put back only restores a dart into the turn it came from", async ({ browse
   await expectOpen(remote);
   await remote.getByRole("button", { name: "Start game" }).click();
   await tap(remote, "T20");
-  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20 /);
   await remote.getByRole("button", { name: "Undo" }).click();
   await expect(remote.getByRole("button", { name: "Put back" })).toBeVisible();
   // Put back works within the same turn...
   await remote.getByRole("button", { name: "Put back" }).click();
-  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20 /);
   await remote.getByRole("button", { name: "Undo" }).click();
   await expect(remote.getByRole("button", { name: "Put back" })).toBeVisible();
   // ...but not once another device has moved the game on.
@@ -538,7 +538,7 @@ test("a stats id that is not a player shows Player not found, and an old name li
   await page.getByLabel("Player 1 name").fill("Ann");
   await page.getByRole("button", { name: "Start game" }).click();
   await tap(page, "T20");
-  await expect(slot(page, 0)).toHaveAccessibleName(/^T20,/);
+  await expect(slot(page, 0)).toHaveAccessibleName(/^T20 /);
   await page.goto(`/r/${code}/stats/Ann`);
   await expect(page).toHaveURL(`/r/${code}/stats/${playerId("Ann")}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ann");
@@ -574,7 +574,7 @@ test("when the server refuses Next player, the board closes again and the error 
   // The refusal takes the Next back: the visit is closed again, and the phone says what was not added and why.
   await expect(remote.getByText("Not added: Next player. A leg can have at most 300 turns.")).toBeVisible();
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
-  await expect(slot(remote, 2)).toHaveAccessibleName(/^S1,/);
+  await expect(slot(remote, 2)).toHaveAccessibleName(/^S1 /);
   await ctx.close();
 });
 
@@ -608,7 +608,7 @@ test("a Next the server answers with rate-limited is kept and sent again, not re
   await tap(remote, "T20");
   await expect(remote.getByTestId("remote-player")).toContainText("Player 2");
   await expect(remote.getByTestId("remote-player")).toContainText("441");
-  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20, 60 points/, { timeout: 10_000 });
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20 60 points/, { timeout: 10_000 });
   expect(limited).toBe(1);
   await expect(remote.getByText(/Not added/)).toHaveCount(0);
   const room = (await (await remote.request.get(`/api/rooms/${code}`)).json()) as {
@@ -670,7 +670,7 @@ test("a tap right after Next player counts on a slow network", async ({ browser 
   await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "false");
   await tap(remote, "T20");
   await expect(remote.getByTestId("remote-player")).toContainText("Player 2");
-  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20 /);
   await expect(remote.getByTestId("remote-player")).toContainText("441");
   await ctx.close();
 });
@@ -709,7 +709,7 @@ test("taps keep counting when the phone is a whole visit behind", async ({ brows
   await tap(remote, "T20");
   expect(await remote.evaluate(() => (window as unknown as { closedCount: number }).closedCount)).toBe(0);
   await expect(remote.getByTestId("remote-player")).toContainText("Player 1");
-  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20,/);
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^T20 /);
   await expect(remote.getByTestId("remote-player")).toContainText("441");
   await ctx.close();
 });
@@ -777,7 +777,7 @@ test("offline mid-visit, taps and Next are kept and sent in order when the conne
   await expect(remote.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
   await tap(remote, "T20");
   await tap(remote, "T20");
-  await expect(slot(remote, 1)).toHaveAccessibleName(/^T20, waiting/);
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^T20 waiting/);
   await expect(remote.getByTestId("remote-hint")).toHaveText("Kept, and sent once you're back online");
   await expect(remote.getByTestId("phone-bar")).toContainText("Offline · 2 waiting");
   await remote.getByRole("button", { name: "Next player" }).click();
@@ -798,7 +798,7 @@ test("offline mid-visit, taps and Next are kept and sent in order when the conne
   await expect(scoreboard.getByTestId("current-player")).toHaveText("Bob");
   await expect(scoreboard.getByTestId("score-1")).toHaveText("500");
   await expect(scoreboard.getByTestId("score-0")).toHaveText("321");
-  await expect(slot(remote, 0)).toHaveAccessibleName(/^S1, 1 points/);
+  await expect(slot(remote, 0)).toHaveAccessibleName(/^S1 1 points/);
   await expect(remote.getByText(/waiting/)).toHaveCount(0);
   await scoreboardContext.close();
   await remoteContext.close();
@@ -831,7 +831,7 @@ test("darts kept offline are refused visibly when another device moved the game 
   await expect(phone.getByText("Not added: T19, T18. The game moved on before this was sent.")).toBeVisible();
   await shot(phone, "remote-queued-refused");
   // The phone shows the game as it is: T20 and the other phone's S1.
-  await expect(slot(phone, 1)).toHaveAccessibleName(/^S1, 1 points/);
+  await expect(slot(phone, 1)).toHaveAccessibleName(/^S1 1 points/);
   await expect(phone.getByTestId("remote-player")).toContainText("440");
   await expect(other.getByTestId("remote-player")).toContainText("440");
   await phoneContext.close();
@@ -850,11 +850,11 @@ test("a dart that reached the server before the connection died is not added twi
   socket.cutAfterNextThrow();
   await tap(phone, "T20");
   await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting");
-  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, waiting/);
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20 waiting/);
   socket.restore();
   await expectOpen(phone, 20_000);
   // The server says it already has it: no second T20, and no refusal.
-  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, 60 points/);
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20 60 points/);
   await expect(slot(phone, 1)).toHaveAccessibleName(/^Dart 2/);
   await expect(phone.getByTestId("remote-player")).toContainText("441");
   await expect(phone.getByText(/Not added/)).toHaveCount(0);
@@ -1250,10 +1250,10 @@ test("the phone shows offline as soon as the browser loses the network, keeps sc
   await ctx.setOffline(true);
   await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting", { timeout: 2000 });
   await tap(phone, "T20");
-  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, waiting/);
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20 waiting/);
   await ctx.setOffline(false);
   await expectOpen(phone, 5000);
-  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20, 60 points/);
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^T20 60 points/);
   await ctx.close();
 });
 
@@ -1272,10 +1272,10 @@ test("a connection that silently stops answering counts as lost within seconds",
   await expect(phone.getByTestId("connection")).toHaveAttribute("data-status", "reconnecting", { timeout: 15_000 });
   expect(Date.now() - lostAt).toBeLessThan(13_000);
   await tap(phone, "S5");
-  await expect(slot(phone, 0)).toHaveAccessibleName(/^S5, waiting/);
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^S5 waiting/);
   socket.restore();
   await expectOpen(phone, 20_000);
-  await expect(slot(phone, 0)).toHaveAccessibleName(/^S5, 5 points/);
+  await expect(slot(phone, 0)).toHaveAccessibleName(/^S5 5 points/);
   await ctx.close();
 });
 
