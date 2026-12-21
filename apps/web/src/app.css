@@ -910,6 +910,9 @@ a {
 .tv-setup .k-seg {
   padding: calc(var(--k-u) * 6);
   gap: calc(var(--k-u) * 6);
+  /* Equal options while they fit; a longer label ("Around the clock") takes the width it needs on one line
+     and the others share the rest. */
+  grid-auto-columns: minmax(max-content, 1fr);
 }
 .tv-setup .k-seg button {
   min-height: calc(var(--k-u) * 80);
