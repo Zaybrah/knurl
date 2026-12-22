@@ -94,6 +94,8 @@ def main():
         sched.load_state_dict(ck["sched"])
         start, best = ck["epoch"] + 1, ck.get("best", -1.0)
         it0, agg0, sec0 = ck.get("it", 0), ck.get("agg", agg0), ck.get("sec", 0.0)
+        if it0 and not args.save_every:
+            ap.error(f"{args.resume} was saved {it0} steps into an epoch; resume it with --thread_loader --save_every N")
         torch.manual_seed(start * 100000 + it0)  # otherwise a resumed run replays the samples and augmentation of epoch 0
 
     print(f"train images/epoch={len(train_ds)} steps/epoch={len(loader)}", flush=True)
