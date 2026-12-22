@@ -58,6 +58,16 @@ python failures.py --ckpt ../../../knurl-work/runs/run2/best.pt --out ../../../k
 python make_samples.py                     # test images + labels for the browser benchmark
 ```
 
+**Self-supervised pretraining** replaces the ImageNet head start using only DeepDarts photos: `pretrain.py` hides random patches of the training photos and teaches the network to fill them in, without labels. It never sees validation or test photos. Fine-tune from it instead of `--from_scratch`:
+
+```powershell
+python pretrain.py --out ../../../knurl-work/runs/ssl1 --epochs 20 --epoch_size 6000
+python train.py --out ../../../knurl-work/runs/run6 --init_ssl ../../../knurl-work/runs/ssl1/ssl.pt --epochs 40 --epoch_size 6000
+python train.py --out ../../../knurl-work/runs/run7 --size 640 --init ../../../knurl-work/runs/run6/best.pt --lr 1e-3 --d2_repeat 6 --epochs 12 --epoch_size 6000
+```
+
+On the test photos this scored 94.9% of darts correctly (95% interval 94.3-95.6), against 94.0% (93.2-94.6) from random weights with the same training schedule.
+
 On a PC without an NVIDIA GPU, an Intel integrated GPU trains about 2.5x faster than the CPU: install the XPU build of PyTorch (`--index-url https://download.pytorch.org/whl/xpu`) and pass `--device xpu --amp`. The first training step compiles GPU kernels and takes several minutes.
 
 An integrated GPU uses system memory, so on Windows a 640 px run with 5 worker processes commits about 17 GB. This setup brings it down to about 5 GB with the same batch size and about the same speed:
