@@ -23,7 +23,7 @@ The exported ONNX model includes the sigmoid and a 3x3 peak suppression, so a cl
 The model weights are released as Apache-2.0 (decision 0003). Model files (`*.onnx`, `*.pt`) are not committed; they are published separately as GitHub Release assets.
 
 - **Training data:** William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-xs69](https://dx.doi.org/10.21227/05e7-xs69), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The method follows McNally et al., "DeepDarts: Modeling Keypoints as Objects for Automatic Scorekeeping in Darts using a Single Camera" (CVPR Workshops 2021).
-- **No ImageNet initialisation in released weights.** torchvision's pretrained weights "may have their own licenses or terms and conditions derived from the dataset used for training", and ImageNet's terms allow only non-commercial research and education. Released models are therefore trained with `--from_scratch` (random initialisation). ImageNet-initialised runs are fine for experiments, not for release.
+- **No ImageNet initialisation in released weights.** torchvision's pretrained weights "may have their own licenses or terms and conditions derived from the dataset used for training", and ImageNet's terms allow only non-commercial research and education. Released models therefore start from random weights: either `pretrain.py` and then `--init_ssl` (model 0.1.0), or `--from_scratch`. ImageNet-initialised runs are fine for experiments, not for release.
 
 ## Training and evaluation
 
