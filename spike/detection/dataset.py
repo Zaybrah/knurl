@@ -1,12 +1,15 @@
 """DeepDarts dataset loading, augmentation and CenterNet-style targets."""
 import math
 import os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 
 import cv2
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, default_collate
 
 # DeepDarts train/val/test splits (folder names), as used in the DeepDarts paper; the folder
 # lists come from the paper's code repository (facts needed for comparable results, not code).
@@ -92,6 +95,42 @@ def draw_gaussian(heat, cx, cy, sigma):
     ys, xs = np.mgrid[y0:y1, x0:x1]
     g = np.exp(-((xs - cx) ** 2 + (ys - cy) ** 2) / (2 * sigma**2))
     heat[y0:y1, x0:x1] = np.maximum(heat[y0:y1, x0:x1], g)
+
+
+class ThreadLoader:
+    """Shuffled batches prepared by threads in this process. On Windows every DataLoader worker
+    process loads its own torch (about 1.8 GB of commit each with the XPU build); threads share one.
+    OpenCV and NumPy release the GIL for the heavy work, so threads still run in parallel.
+
+    A yielded batch is overwritten once the next one is requested. Fresh batches would be allocated
+    in a loader thread and freed in the main thread, which PyTorch's allocator only does in bursts."""
+
+    def __init__(self, ds, batch_size, sampler, workers):
+        self.ds, self.batch_size, self.sampler, self.workers = ds, batch_size, sampler, workers
+
+    def __len__(self):
+        return len(self.sampler) // self.batch_size
+
+    def _batch(self, idx, buf=None):
+        if buf is None:
+            return default_collate([self.ds[i] for i in idx])
+        img, tgt = buf
+        for j, i in enumerate(idx):
+            x, t = self.ds[i]
+            img[j].copy_(x)
+            for k, v in t.items():
+                tgt[k][j].copy_(v)
+        return buf
+
+    def __iter__(self):
+        order = list(self.sampler)
+        batches = (order[k * self.batch_size:(k + 1) * self.batch_size] for k in range(len(self)))
+        with ThreadPoolExecutor(self.workers) as pool:
+            queue = deque(pool.submit(self._batch, b) for b in islice(batches, self.workers + 1))
+            while queue:
+                batch = queue.popleft().result()
+                yield batch
+                queue.extend(pool.submit(self._batch, b, batch) for b in islice(batches, 1))
 
 
 class DartsDataset(Dataset):
