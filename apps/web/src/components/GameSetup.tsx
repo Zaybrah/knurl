@@ -2,13 +2,18 @@ import type { GameCommandInput } from "@knurl/protocol";
 import { MAX_LEGS, MAX_PLAYERS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { CHECKOUT_RANGE_LABELS } from "../format";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { Seg } from "./Seg";
 
 type Play = "match" | "practice";
 type Game = number | "cricket";
-type Drill = "clock" | "bobs27";
+type Drill = "clock" | "bobs27" | "checkout";
+type Range = "low" | "mid" | "high";
+
+/** A new seed for checkout practice's finishes. */
+const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
 /** The new-game form: match or practice, game or drill, rules, players in throwing order. */
 /** `disabled` while the room connection is not open, so a tap on Start is never lost. */
@@ -18,6 +23,7 @@ export function GameSetup({
   onCancel,
   disabled = false,
   code,
+  aside,
   primary = true,
 }: {
   previous?: GameConfig | undefined;
@@ -27,18 +33,23 @@ export function GameSetup({
   disabled?: boolean;
   /** The room, to offer its recent players as one-tap choices. */
   code?: string;
+  /** Shown under the players (the TV puts the room's QR code there, so phones can still join). */
+  aside?: ReactNode;
   /** false when the screen already has its main action (Rematch): Start game is then a plain button. */
   primary?: boolean;
 }) {
   const [play, setPlay] = useState<Play>(
-    previous?.kind === "clock" || previous?.kind === "bobs27" ? "practice" : "match",
+    previous?.kind === "clock" || previous?.kind === "bobs27" || previous?.kind === "checkout" ? "practice" : "match",
   );
   const [game, setGame] = useState<Game>(
     previous?.kind === "cricket" ? "cricket" : previous?.kind === "x01" ? previous.startScore : 501,
   );
-  const [drill, setDrill] = useState<Drill>(previous?.kind === "bobs27" ? "bobs27" : "clock");
+  const [drill, setDrill] = useState<Drill>(
+    previous?.kind === "bobs27" || previous?.kind === "checkout" ? previous.kind : "clock",
+  );
+  const [range, setRange] = useState<Range>(previous?.kind === "checkout" ? previous.range : "low");
   const [clockMode, setClockMode] = useState(previous?.kind === "clock" ? previous.mode : "any");
-  const singleLeg = play === "practice" && drill === "bobs27";
+  const singleLeg = play === "practice" && drill !== "clock";
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
@@ -66,7 +77,9 @@ export function GameSetup({
         play === "practice"
           ? drill === "bobs27"
             ? { kind: "bobs27", players: names, legs: 1 }
-            : { kind: "clock", players: names, mode: clockMode, legs }
+            : drill === "checkout"
+              ? { kind: "checkout", players: names, range, rounds: 10, seed: newSeed(), legs: 1 }
+              : { kind: "clock", players: names, mode: clockMode, legs }
           : game === "cricket"
             ? { kind: "cricket", players: names, mode, legs }
             : { kind: "x01", players: names, startScore: game, outMode, inMode, legs },
@@ -114,6 +127,7 @@ export function GameSetup({
               options={[
                 { value: "clock", label: "Around the clock" },
                 { value: "bobs27", label: "Bob's 27" },
+                { value: "checkout", label: "Checkouts" },
               ]}
             />
             {drill === "clock" ? (
@@ -127,6 +141,21 @@ export function GameSetup({
                   { value: "trebles", label: "Trebles" },
                 ]}
               />
+            ) : drill === "checkout" ? (
+              <>
+                <Seg<Range>
+                  label="Finishes"
+                  value={range}
+                  onChange={setRange}
+                  options={(["low", "mid", "high"] as const).map((r) => ({
+                    value: r,
+                    label: CHECKOUT_RANGE_LABELS[r],
+                  }))}
+                />
+                <p className="muted">
+                  10 random finishes, the same for everyone, one visit each. Finish on a double, as in 501.
+                </p>
+              </>
             ) : (
               <p className="muted">
                 21 rounds at D1 to D20, then the bull, starting on 27. A hit adds the double; a round without one takes
@@ -246,6 +275,7 @@ export function GameSetup({
             )}
           </div>
         </div>
+        {aside}
       </div>
       <div className="setup-part setup-actions">
         <Button type="submit" variant={primary ? "primary" : "secondary"} size="lg" block disabled={disabled}>

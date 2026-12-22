@@ -58,7 +58,27 @@ python failures.py --ckpt ../../../knurl-work/runs/run2/best.pt --out ../../../k
 python make_samples.py                     # test images + labels for the browser benchmark
 ```
 
+**Self-supervised pretraining** replaces the ImageNet head start using only DeepDarts photos: `pretrain.py` hides random patches of the training photos and teaches the network to fill them in, without labels. It never sees validation or test photos. Fine-tune from it instead of `--from_scratch`:
+
+```powershell
+python pretrain.py --out ../../../knurl-work/runs/ssl1 --epochs 20 --epoch_size 6000
+python train.py --out ../../../knurl-work/runs/run6 --init_ssl ../../../knurl-work/runs/ssl1/ssl.pt --epochs 40 --epoch_size 6000
+python train.py --out ../../../knurl-work/runs/run7 --size 640 --init ../../../knurl-work/runs/run6/best.pt --lr 1e-3 --d2_repeat 6 --epochs 12 --epoch_size 6000
+```
+
+On the test photos this scored 94.9% of darts correctly (95% interval 94.3-95.6), against 94.0% (93.2-94.6) from random weights with the same training schedule.
+
 On a PC without an NVIDIA GPU, an Intel integrated GPU trains about 2.5x faster than the CPU: install the XPU build of PyTorch (`--index-url https://download.pytorch.org/whl/xpu`) and pass `--device xpu --amp`. The first training step compiles GPU kernels and takes several minutes.
+
+An integrated GPU uses system memory, so on Windows a 640 px run with 5 worker processes commits about 17 GB. This setup brings it down to about 5 GB with the same batch size and about the same speed:
+
+```powershell
+$env:OMP_NUM_THREADS = "1"; $env:MKL_NUM_THREADS = "1"
+$env:PYTORCH_ALLOC_CONF = "expandable_segments:True"; $env:MIMALLOC_PURGE_DELAY = "0"
+python train.py --device xpu --amp --thread_loader --workers 2 --threads 1 --grad_checkpoint --size 640 ...
+```
+
+If a run is killed, start it again with the same arguments plus `--resume <out>/last.pt`; it continues after the last finished epoch, or after the last `--save_every N` steps if you passed that.
 
 The test split is the official DeepDarts split (folders listed in `dataset.py`): D1 has 2,000 face-on test images of one board, D2 has 150 images of a second board from varied angles. One model is trained on both training sets.
 

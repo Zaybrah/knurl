@@ -28,12 +28,14 @@ const TITLES: Record<GameConfig["kind"], string> = {
   cricket: "Marks per round",
   bobs27: "Bob's 27 score",
   clock: "Around the Clock hit rate",
+  checkout: "Checkouts",
 };
 const FORMATS: Record<GameConfig["kind"], (v: number) => string> = {
   x01: (v) => v.toFixed(1),
   cricket: (v) => v.toFixed(2),
   bobs27: (v) => String(Math.round(v)),
   clock: (v) => `${Math.round(v)}%`,
+  checkout: (v) => `${Math.round(v)}%`,
 };
 
 /** At most this many bars per chart: the most recent days or games. */
@@ -52,7 +54,7 @@ const dayLabel = (ms: number) => new Date(ms).toLocaleDateString(undefined, { da
  */
 export function progressSeries(history: readonly HistoryEntry[]): ProgressSeries[] {
   const out: ProgressSeries[] = [];
-  for (const kind of ["x01", "cricket", "bobs27", "clock"] as const) {
+  for (const kind of ["x01", "cricket", "bobs27", "clock", "checkout"] as const) {
     const games = history.filter((h) => h.kind === kind).reverse();
     if (games.length < 2) continue;
     const days = new Map<string, HistoryEntry[]>();
@@ -89,7 +91,8 @@ export function barGeometry(values: readonly number[]): { zero: number; bars: { 
 }
 
 function dayValue(kind: GameConfig["kind"], games: HistoryEntry[]): number {
-  if (kind === "bobs27") return games.reduce((a, g) => a + g.value, 0) / games.length;
+  // A game's result, not a per-dart rate: the mean.
+  if (kind === "bobs27" || kind === "checkout") return games.reduce((a, g) => a + g.value, 0) / games.length;
   const darts = games.reduce((a, g) => a + g.darts, 0);
   return darts ? games.reduce((a, g) => a + g.value * g.darts, 0) / darts : 0;
 }

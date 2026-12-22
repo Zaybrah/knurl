@@ -165,6 +165,35 @@ a {
   font-stretch: var(--k-num-stretch);
   font-weight: var(--k-weight-bold);
   line-height: 1;
+  white-space: nowrap;
+}
+/* A route always on one line beside the name and score; a long name is cut short instead. */
+.remote-checkout {
+  flex: none;
+}
+.remote-head > :first-child {
+  min-width: 0;
+}
+.remote-name__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Holds the route's place when there's none (between finishes), so nothing below moves. */
+.remote-checkout.is-empty {
+  visibility: hidden;
+}
+.remote-progress {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--k-text-sm);
+  color: var(--k-ink-muted);
+}
+.remote-progress__short {
+  display: none;
 }
 /* The remote fills the screen; the board takes whatever height is left and stays square. */
 .phone--fill {
@@ -409,12 +438,14 @@ a {
     flex: none;
     white-space: nowrap;
   }
-  .phone--fill .remote-checkout {
-    flex: none;
-  }
   .phone--fill .remote-checkout b {
     font-size: 24px;
-    white-space: nowrap;
+  }
+  .phone--fill .remote-progress__long {
+    display: none;
+  }
+  .phone--fill .remote-progress__short {
+    display: inline;
   }
   .phone--fill .k-score--phone {
     font-size: 56px;
@@ -523,6 +554,8 @@ a {
 /* TV and laptop */
 .tv {
   display: grid;
+  /* One column, never wider than the screen: an auto column grows to the widest content (a long bar label). */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: calc(var(--k-u) * 104) 1fr;
   height: 100dvh;
   padding: 0 calc(var(--k-u) * 72);
@@ -536,6 +569,20 @@ a {
   border-bottom: 1px solid var(--k-line);
   font-size: var(--k-tv-label);
   color: var(--k-ink-muted);
+}
+/* Only the game label gives way, with an ellipsis: the room, the devices and the caller stay on screen. */
+.tv-bar > .row {
+  min-width: 0;
+}
+.tv-bar > .row > * {
+  flex: none;
+}
+.tv-bar [data-testid="game-label"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tv-bar strong {
   color: var(--k-ink);
@@ -555,12 +602,14 @@ a {
   flex: 1;
   font-size: var(--k-tv-text);
 }
+/* The thrower's column never grows past its share (an auto minimum would push the rail off the screen). */
 .tv-stage {
   display: grid;
-  grid-template-columns: 1fr calc(var(--k-u) * 600);
+  grid-template-columns: minmax(0, 1fr) calc(var(--k-u) * 600);
   min-height: 0;
 }
 .tv-thrower {
+  min-width: 0;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -580,9 +629,16 @@ a {
   opacity: 0.85;
 }
 .tv-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--k-tv-title);
   font-weight: var(--k-weight-medium);
   line-height: 1.1;
+}
+.tv-head > :not(.tv-name) {
+  flex: none;
 }
 .tv-state {
   font-size: var(--k-tv-text);
@@ -606,6 +662,20 @@ a {
   align-items: baseline;
   gap: calc(var(--k-u) * 32);
 }
+/* The dart slots give way (down to 160 units each) to a three-dart checkout route beside them. */
+.tv-foot .k-slots {
+  flex: 0 1 calc(var(--k-u) * 720);
+  /* Three slots of 160 units and their gaps. */
+  min-width: calc(var(--k-u) * 496);
+}
+.tv-foot > :not(.k-slots) {
+  flex: none;
+}
+/* As wide as a three-dart route ("T20 T19 D12") all visit long, so the slots don't widen dart by dart as
+   the route gets shorter. */
+.tv-foot__checkout {
+  min-width: calc(var(--k-u) * 530);
+}
 .tv-foot {
   display: flex;
   align-items: flex-end;
@@ -614,6 +684,7 @@ a {
 }
 .tv .k-slots {
   width: calc(var(--k-u) * 720);
+  gap: calc(var(--k-u) * 8);
 }
 .tv .k-slot {
   min-height: calc(var(--k-u) * 156);
@@ -801,6 +872,27 @@ a {
 }
 .tv-setup .setup-players {
   grid-area: players;
+  /* The players at the top, the room's QR code at the bottom of the column. */
+  align-self: stretch;
+  align-content: space-between;
+}
+.setup-join {
+  display: none;
+}
+.tv-setup .setup-join {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--k-u) * 24);
+}
+/* The QR's padding is a percentage of its parent's width (this whole row), so it is set in units here. */
+.tv-setup .setup-join .k-qr {
+  width: calc(var(--k-u) * 220);
+  height: calc(var(--k-u) * 220);
+  padding: calc(var(--k-u) * 10);
+  flex: none;
+}
+.tv-setup .setup-join b {
+  color: var(--k-ink);
 }
 .tv-setup .setup-actions {
   grid-area: actions;
@@ -818,9 +910,13 @@ a {
 .tv-setup .k-seg {
   padding: calc(var(--k-u) * 6);
   gap: calc(var(--k-u) * 6);
+  /* Equal options while they fit; a longer label ("Around the clock") takes the width it needs on one line
+     and the others share the rest. */
+  grid-auto-columns: minmax(max-content, 1fr);
 }
 .tv-setup .k-seg button {
   min-height: calc(var(--k-u) * 80);
+  padding-inline: calc(var(--k-u) * 24);
   font-size: var(--k-tv-text);
 }
 .tv-setup .players {
@@ -1032,11 +1128,40 @@ a {
   min-height: 0;
   overflow: auto;
 }
+/* The column never grows past its share: a long result or name stays inside it. */
+.tv-won {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .tv-won h1 {
-  font-size: calc(var(--k-u) * 120);
+  font-size: calc(var(--k-u) * 96);
   font-weight: var(--k-weight-bold);
   line-height: 1.05;
   margin: calc(var(--k-u) * 16) 0 calc(var(--k-u) * 48);
+}
+/* A finished game's headline: who on a small line (cut short when long), then what happened. On the TV
+   that is one big line; on a phone it may wrap rather than be cut. */
+/* Lets a grid or flex parent make the heading narrower than its names line, so that line is cut short
+   instead of widening the parent (and the page). */
+.game-result {
+  min-width: 0;
+}
+.game-result__who,
+.game-result__what {
+  display: block;
+}
+.game-result__who,
+.tv-won .game-result__what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-result__who {
+  font-size: var(--k-text-lg);
+  font-weight: var(--k-weight-medium);
+}
+.tv-won .game-result__who {
+  font-size: var(--k-tv-name);
+  margin-bottom: calc(var(--k-u) * 8);
 }
 .tv-won .k-board {
   width: calc(var(--k-u) * 440);

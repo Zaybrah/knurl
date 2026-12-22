@@ -1,4 +1,5 @@
 import { bobs27Scorer } from "./bobs27";
+import { CHECKOUT_RANGES, MAX_CHECKOUT_ROUNDS, checkoutScorer } from "./checkout-practice";
 import { clockScorer } from "./clock";
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
@@ -38,6 +39,16 @@ export function validateConfig(config: GameConfig): void {
   if (config.kind === "bobs27" && legs !== 1) {
     throw new GameError("invalid-config", "Bob's 27 is a single leg");
   }
+  if (config.kind === "checkout") {
+    if (legs !== 1) throw new GameError("invalid-config", "Checkout practice is a single leg");
+    if (!Object.hasOwn(CHECKOUT_RANGES, config.range))
+      throw new GameError("invalid-config", "The finishes must be low, mid or high");
+    const { rounds } = config;
+    if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_CHECKOUT_ROUNDS)
+      throw new GameError("invalid-config", `Checkout practice has 1 to ${MAX_CHECKOUT_ROUNDS} finishes`);
+    if (!Number.isInteger(config.seed) || config.seed < 0 || config.seed > 0xffffffff)
+      throw new GameError("invalid-config", "The seed must be a whole number from 0 to 4294967295");
+  }
   if (
     config.kind === "x01" &&
     (!Number.isInteger(config.startScore) || config.startScore < MIN_START_SCORE || config.startScore > MAX_START_SCORE)
@@ -49,10 +60,16 @@ export function validateConfig(config: GameConfig): void {
   }
 }
 
-/** The same game again with the next player throwing first: everyone moves along one place. */
+/**
+ * The same game again with the next player throwing first: everyone moves along one place. Checkout
+ * practice deals new finishes (the next seed), so a rematch isn't a replay of the same numbers.
+ */
 export function rematchConfig(config: GameConfig): GameConfig {
   const [first, ...rest] = config.players;
-  return { ...config, players: first === undefined ? [] : [...rest, first] };
+  const players = first === undefined ? [] : [...rest, first];
+  if (config.kind === "checkout")
+    return { ...config, players, seed: (Math.imul(config.seed, 1103515245) + 12345) >>> 0 };
+  return { ...config, players };
 }
 
 export function newGame(config: GameConfig): GameLog {
@@ -108,6 +125,14 @@ function compute(config: GameConfig, turns: Turn[], window: LegWindow | null): G
     const r = replay(turns, n, legsToWin, () => bobs27Scorer(config), start);
     const b = r.bundle;
     return { kind: "bobs27", ...common(config, r, window), scores: b.scores, rounds: b.rounds, out: b.out };
+  }
+  if (config.kind === "checkout") {
+    const r = replay(turns, n, legsToWin, () => checkoutScorer(config), start);
+    const c = r.bundle;
+    const base = common(config, r, window);
+    const last = r.turns[r.turns.length - 1]!;
+    const route = base.finished || base.turnClosed ? null : c.routeFor(DARTS_PER_TURN - dartsIn(last.raw));
+    return { kind: "checkout", ...base, targets: c.targets, made: c.made, played: c.played, left: c.left.value, route };
   }
   const r = replay(turns, n, legsToWin, () => cricketScorer(config), start);
   return { kind: "cricket", ...common(config, r, window), marks: r.bundle.marks, points: r.bundle.points };
@@ -233,11 +258,15 @@ export function correctDart(log: GameLog, turn: number, index: number, dart: Dar
 /** A turn closed without darts or an entered visit: one a player sat out. */
 const satOut = (t: TurnSummary) => t.closed && t.darts.length === 0 && !t.entered;
 
-/** A finished game whose top score is shared (Bob's 27): who shares it, and the score. Null otherwise. */
+/**
+ * A finished game whose top score is shared (Bob's 27, checkout practice): who shares it, and the score
+ * (checkouts made). Null otherwise.
+ */
 export function gameTie(s: GameState): { players: number[]; score: number } | null {
-  if (s.kind !== "bobs27" || !s.finished) return null;
-  const score = Math.max(...s.scores);
-  const players = s.scores.flatMap((v, i) => (v === score ? [i] : []));
+  if ((s.kind !== "bobs27" && s.kind !== "checkout") || !s.finished) return null;
+  const scores = s.kind === "bobs27" ? s.scores : s.made;
+  const score = Math.max(...scores);
+  const players = scores.flatMap((v, i) => (v === score ? [i] : []));
   return players.length > 1 ? { players, score } : null;
 }
 

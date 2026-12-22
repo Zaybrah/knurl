@@ -39,12 +39,17 @@ export function gameFacts(g: GameRecord): GameFacts {
 /**
  * Facts of finished and abandoned games, which never change, so the history and stats pages don't replay
  * the same games on every request (a room of long matches costs a few hundred ms of CPU). A game in
- * progress is worked out each time. Keyed by id and last update; at most `max` games, least recently
- * used first out (a long match's heatmap points make an entry up to a few hundred KB).
+ * progress is worked out each time. Keyed by id and last update; at most `max` games and at most
+ * `maxBytes` by factsBytes' upper estimate, least recently used first out: a long match's heatmap points make one entry up to a
+ * few hundred KB, so the count alone doesn't bound the memory.
  */
 export class GameFactsCache {
-  private readonly entries = new Map<string, { updatedAt: number; facts: GameFacts }>();
-  constructor(private readonly max = 200) {}
+  private readonly entries = new Map<string, { updatedAt: number; facts: GameFacts; bytes: number }>();
+  private total = 0;
+  constructor(
+    private readonly max = 200,
+    private readonly maxBytes = 16 * 1024 * 1024,
+  ) {}
 
   get(g: GameRecord): GameFacts {
     if (g.status === "active") return gameFacts(g);
@@ -55,13 +60,43 @@ export class GameFactsCache {
       return hit.facts;
     }
     const facts = gameFacts(g);
-    this.entries.delete(g.id);
-    this.entries.set(g.id, { updatedAt: g.updatedAt, facts });
-    if (this.entries.size > this.max) this.entries.delete(this.entries.keys().next().value!);
+    this.remove(g.id);
+    const bytes = factsBytes(facts);
+    // One game too big for the whole cache isn't kept.
+    if (bytes > this.maxBytes) return facts;
+    this.entries.set(g.id, { updatedAt: g.updatedAt, facts, bytes });
+    this.total += bytes;
+    while (this.entries.size > this.max || this.total > this.maxBytes) this.remove(this.entries.keys().next().value!);
     return facts;
+  }
+
+  private remove(id: string) {
+    const e = this.entries.get(id);
+    if (!e) return;
+    this.entries.delete(id);
+    this.total -= e.bytes;
   }
 
   get size(): number {
     return this.entries.size;
   }
+
+  /** Bytes held, by factsBytes' upper estimate. */
+  get bytes(): number {
+    return this.total;
+  }
+}
+
+/**
+ * An upper estimate of the heap a game's facts retain, without serialising them (it runs for every game
+ * cached). Measured with node --expose-gc over 60 games of each shape (x01 with and without positions,
+ * 4-player Cricket, Around the Clock, Bob's 27, short games), the retained heap was 7.5 to 99 KB per
+ * game: a heatmap point costs about 90 to 100 bytes, and each player about 3 to 4 KB before any. These
+ * constants stay above every measured case, so a 16 MB cap holds at most about 16 MB.
+ */
+export function factsBytes(f: GameFacts): number {
+  let n = 1024;
+  for (const s of f.stats) n += 4096 + s.heat.length * 112 + Object.keys(s.segments).length * 48;
+  for (const d of f.doubles) n += Object.keys(d).length * 64;
+  return n;
 }

@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   GAME_ERROR_CODES,
+  checkoutTargets,
   enterVisit,
   gameState,
   newGame,
   playerStats,
+  suggestCheckout,
   throwDart,
   takeout,
   windowState,
+  type CheckoutConfig,
   type Segment,
   type X01State,
 } from "@knurl/rules";
@@ -180,6 +183,17 @@ describe("snapshots", () => {
       mode: "any",
       legs: 1,
     });
+    const checkout = parseClientMessage(
+      JSON.stringify({ type: "game.start", config: { kind: "checkout", players: ["A"], seed: 42 } }),
+    );
+    expect(checkout.ok && checkout.value.type === "game.start" && checkout.value.config).toEqual({
+      kind: "checkout",
+      players: ["A"],
+      range: "low",
+      rounds: 10,
+      seed: 42,
+      legs: 1,
+    });
     const bobs = parseClientMessage(JSON.stringify({ type: "game.start", config: { kind: "bobs27", players: ["A"] } }));
     expect(bobs.ok && bobs.value.type === "game.start" && bobs.value.config).toEqual({
       kind: "bobs27",
@@ -189,6 +203,10 @@ describe("snapshots", () => {
     for (const config of [
       { kind: "bobs27", players: ["A"], legs: 2 },
       { kind: "clock", players: ["A"], mode: "quads" },
+      { kind: "checkout", players: ["A"] },
+      { kind: "checkout", players: ["A"], seed: 1, legs: 2 },
+      { kind: "checkout", players: ["A"], seed: 1, rounds: 31 },
+      { kind: "checkout", players: ["A"], seed: 1, range: "huge" },
     ]) {
       expect(parseClientMessage(JSON.stringify({ type: "game.start", config })).ok).toBe(false);
     }
@@ -198,6 +216,11 @@ describe("snapshots", () => {
     let clock = newGame({ kind: "clock", players: ["A", "B"], mode: "any" });
     clock = throwDart(throwDart(clock, { segment: "S1" }), { segment: "S2" });
     expect(toSnapshot("c", clock).summary.scores).toEqual([2, 0]);
+    const config: CheckoutConfig = { kind: "checkout", players: ["A", "B"], range: "low", rounds: 3, seed: 5 };
+    const first = checkoutTargets(config)[0]!;
+    let check = newGame(config);
+    for (const d of suggestCheckout(first, 3, "double")!) check = throwDart(check, { segment: d });
+    expect(toSnapshot("k", check).summary.scores).toEqual([1, 0]);
     let bobs = newGame({ kind: "bobs27", players: ["A"] });
     bobs = takeout(throwDart(bobs, { segment: "D1" }));
     const snap = toSnapshot("b", bobs);

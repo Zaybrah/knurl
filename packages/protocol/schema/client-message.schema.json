@@ -1,7 +1,7 @@
 {
   "$id": "https://github.com/Zaybrah/knurl/blob/main/packages/protocol/schema/client-message.schema.json",
   "title": "Knurl client message",
-  "description": "Knurl event protocol 3. Generated from packages/protocol/src/schemas.ts; see docs/protocol.md.",
+  "description": "Knurl event protocol 4. Generated from packages/protocol/src/schemas.ts; see docs/protocol.md.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "oneOf": [
     {
@@ -17,7 +17,7 @@
         },
         "protocol": {
           "type": "number",
-          "const": 3
+          "const": 4
         },
         "room": {
           "type": "string",
@@ -230,6 +230,56 @@
               "required": [
                 "kind",
                 "players"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "checkout"
+                },
+                "players": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  }
+                },
+                "range": {
+                  "default": "low",
+                  "type": "string",
+                  "enum": [
+                    "low",
+                    "mid",
+                    "high"
+                  ]
+                },
+                "rounds": {
+                  "default": 10,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 30
+                },
+                "seed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "legs": {
+                  "default": 1,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "kind",
+                "players",
+                "seed"
               ]
             }
           ]

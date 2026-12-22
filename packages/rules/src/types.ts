@@ -47,7 +47,24 @@ export interface Bobs27Config {
   legs?: number;
 }
 
-export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config;
+/**
+ * Practice for finishing: the same random finishes for every player, one visit each, under double out.
+ * Always a single leg.
+ */
+export interface CheckoutConfig {
+  kind: "checkout";
+  players: string[];
+  /** Which finishes: up to 60, 61 to 100, or 101 to 170 (see CHECKOUT_RANGES). */
+  range: "low" | "mid" | "high";
+  /** How many finishes each player gets (the protocol's default is CHECKOUT_ROUNDS, 10). */
+  rounds: number;
+  /** Deals the finishes (see checkoutTargets): the same seed gives the same finishes everywhere. */
+  seed: number;
+  /** Always 1: validateConfig refuses anything else. */
+  legs?: number;
+}
+
+export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config | CheckoutConfig;
 
 /** Around the Clock's targets in order: 1 to 20, then the bull. */
 export const CLOCK_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25] as const;
@@ -96,9 +113,9 @@ export interface GameLog {
 export interface DartOutcome extends Dart {
   /** Points this dart scored before any bust (X01), or extra points it earned (Cricket). */
   points: number;
-  /** Cricket: marks on a cricket number, including marks beyond closing. Practice games: 1 for a hit on the target. */
+  /** Cricket: marks on a cricket number, including marks beyond closing. Practice games: 1 for a hit on the target (checkout practice: the dart that checked out). */
   marks: number;
-  /** X01: remaining score before this dart. */
+  /** X01 and checkout practice: what was left before this dart. */
   remainingBefore?: number;
 }
 
@@ -226,7 +243,21 @@ export interface Bobs27State extends GameStateBase {
   out: boolean[];
 }
 
-export type GameState = X01State | CricketState | ClockState | Bobs27State;
+export interface CheckoutState extends GameStateBase {
+  kind: "checkout";
+  /** The finishes in order, the same for every player. */
+  targets: number[];
+  /** Checkouts per player. */
+  made: number[];
+  /** Finishes each player has had (targets.length when done). */
+  played: number[];
+  /** What the current visit has left to finish (0 once it checked out; after a bust, what it had before). */
+  left: number;
+  /** A route for it with the darts left in the visit, or null. */
+  route: Segment[] | null;
+}
+
+export type GameState = X01State | CricketState | ClockState | Bobs27State | CheckoutState;
 
 export const GAME_ERROR_CODES = [
   "invalid-config",

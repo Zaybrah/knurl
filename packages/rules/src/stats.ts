@@ -106,7 +106,7 @@ export function playerTotals(config: GameConfig, turns: readonly TurnSummary[]):
     // Checkout rates only cover visits entered dart by dart: an entered total doesn't say how many darts went at a double.
     if (t.win && !t.entered) p.checkouts++;
     p.marks += marks;
-    if (config.kind === "x01") {
+    if (config.kind === "x01" || config.kind === "checkout") {
       p.checkoutAttempts += t.darts.filter(
         (d) => d.remainingBefore !== undefined && isOneDartFinish(d.remainingBefore, outMode),
       ).length;
@@ -125,7 +125,16 @@ export function playerStats(state: GameState): PlayerStats[] {
     // Cricket turn scores in cut-throat are points given to opponents, so use the scoreboard. Bob's 27:
     // the score. Around the Clock: a turn's score is its hits.
     const points =
-      state.kind === "cricket" ? state.points[player]! : state.kind === "bobs27" ? state.scores[player]! : t.scored;
+      state.kind === "cricket"
+        ? state.points[player]!
+        : state.kind === "bobs27"
+          ? state.scores[player]!
+          : state.kind === "checkout"
+            ? state.made[player]!
+            : t.scored;
+    // Checkout practice: a checkout is a visit whose dart finished it (marks 1).
+    const checkouts = x01 ? t.checkouts : config.kind === "checkout" ? t.marks : 0;
+    const finishing = x01 || config.kind === "checkout";
     const segments: Partial<Record<Segment, number>> = {};
     const heat: HeatPoint[] = [];
     for (const turn of state.turns) {
@@ -148,8 +157,8 @@ export function playerStats(state: GameState): PlayerStats[] {
       tons: x01 ? t.tons : 0,
       maxes: x01 ? t.maxes : 0,
       checkoutAttempts: t.checkoutAttempts,
-      checkouts: x01 ? t.checkouts : 0,
-      checkoutRate: x01 && t.checkoutAttempts ? round2(t.checkouts / t.checkoutAttempts) : null,
+      checkouts,
+      checkoutRate: finishing && t.checkoutAttempts ? round2(checkouts / t.checkoutAttempts) : null,
       marks: x01 ? 0 : t.marks,
       marksPerRound: config.kind === "cricket" && t.darts ? round2((t.marks / t.darts) * 3) : 0,
       segments,

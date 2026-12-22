@@ -8,7 +8,7 @@
  */
 
 /** The protocol version this client speaks. A server on another version closes with 4426. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Close codes after which reconnecting can't help. */
 const FINAL = { 4404: "Room not found", 4426: "The server speaks another protocol version", 4429: "The room is full" };

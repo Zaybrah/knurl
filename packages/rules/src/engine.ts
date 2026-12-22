@@ -4,9 +4,12 @@ export type DartResult = {
   points: number;
   marks: number;
   remainingBefore?: number;
-  outcome: "ok" | "bust" | "win";
+  /** "done": the turn is over (as after its third dart), without a bust or a win. */
+  outcome: "ok" | "bust" | "win" | "done";
   /** Who won, when outcome is "win"; defaults to the thrower. */
   winner?: number;
+  /** With outcome "win": the dart also busted (checkout practice's last visit can end the game on a bust). */
+  bust?: boolean;
 };
 
 /** One game type's scoring for one leg. The driver calls startTurn, then dart for each dart, then endTurn. */
@@ -123,9 +126,11 @@ export function replay<B extends { scorer: Scorer }>(
         ...(r.remainingBefore !== undefined && { remainingBefore: r.remainingBefore }),
       });
       if (r.outcome === "bust") bust = closed = true;
+      else if (r.outcome === "done") closed = true;
       else if (r.outcome === "win") {
         win = closed = true;
         turnWinner = r.winner ?? player;
+        if (r.bust) bust = true;
       } else if (raw.length === DARTS_PER_TURN) closed = true;
     };
     const turn = source[i]!;
