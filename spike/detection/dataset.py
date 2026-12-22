@@ -107,6 +107,7 @@ class ThreadLoader:
 
     def __init__(self, ds, batch_size, sampler, workers):
         self.ds, self.batch_size, self.sampler, self.workers = ds, batch_size, sampler, workers
+        self.skip = 0  # batches of the next pass already done before a mid-epoch resume
 
     def __len__(self):
         return len(self.sampler) // self.batch_size
@@ -124,7 +125,8 @@ class ThreadLoader:
 
     def __iter__(self):
         order = list(self.sampler)
-        batches = (order[k * self.batch_size:(k + 1) * self.batch_size] for k in range(len(self)))
+        batches = (order[k * self.batch_size:(k + 1) * self.batch_size] for k in range(self.skip, len(self)))
+        self.skip = 0
         with ThreadPoolExecutor(self.workers) as pool:
             queue = deque(pool.submit(self._batch, b) for b in islice(batches, self.workers + 1))
             while queue:

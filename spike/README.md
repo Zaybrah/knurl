@@ -68,7 +68,7 @@ $env:PYTORCH_ALLOC_CONF = "expandable_segments:True"; $env:MIMALLOC_PURGE_DELAY 
 python train.py --device xpu --amp --thread_loader --workers 2 --threads 1 --grad_checkpoint --size 640 ...
 ```
 
-If a run is killed, start it again with the same arguments plus `--resume <out>/last.pt`; it continues after the last finished epoch.
+If a run is killed, start it again with the same arguments plus `--resume <out>/last.pt`; it continues after the last finished epoch, or after the last `--save_every N` steps if you passed that.
 
 The test split is the official DeepDarts split (folders listed in `dataset.py`): D1 has 2,000 face-on test images of one board, D2 has 150 images of a second board from varied angles. One model is trained on both training sets.
 
