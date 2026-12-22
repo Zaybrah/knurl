@@ -60,6 +60,16 @@ python make_samples.py                     # test images + labels for the browse
 
 On a PC without an NVIDIA GPU, an Intel integrated GPU trains about 2.5x faster than the CPU: install the XPU build of PyTorch (`--index-url https://download.pytorch.org/whl/xpu`) and pass `--device xpu --amp`. The first training step compiles GPU kernels and takes several minutes.
 
+An integrated GPU uses system memory, so on Windows a 640 px run with 5 worker processes commits about 17 GB. This setup brings it down to about 5 GB with the same batch size and about the same speed:
+
+```powershell
+$env:OMP_NUM_THREADS = "1"; $env:MKL_NUM_THREADS = "1"
+$env:PYTORCH_ALLOC_CONF = "expandable_segments:True"; $env:MIMALLOC_PURGE_DELAY = "0"
+python train.py --device xpu --amp --thread_loader --workers 2 --threads 1 --grad_checkpoint --size 640 ...
+```
+
+If a run is killed, start it again with the same arguments plus `--resume <out>/last.pt`; it continues after the last finished epoch.
+
 The test split is the official DeepDarts split (folders listed in `dataset.py`): D1 has 2,000 face-on test images of one board, D2 has 150 images of a second board from varied angles. One model is trained on both training sets.
 
 ## The test page
