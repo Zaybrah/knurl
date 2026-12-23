@@ -28,6 +28,32 @@ export async function modelInstalled(): Promise<boolean> {
 }
 
 /**
+ * Compares 64 x 64 points, spread over the square the model starts from, with those of the picture before. Single
+ * pixels, so the noise that every live camera has isn't averaged away: only a frozen picture is exactly the same.
+ */
+function pictureCheck(): (video: HTMLVideoElement) => boolean {
+  const SIDE = 64;
+  let context: CanvasRenderingContext2D | null = null;
+  let before: Uint8ClampedArray | null = null;
+  return (video) => {
+    if (!context) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = SIDE;
+      context = canvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (!context) return true;
+    const side = Math.min(video.videoWidth, video.videoHeight);
+    const [x, y] = [(video.videoWidth - side) / 2, (video.videoHeight - side) / 2];
+    context.imageSmoothingEnabled = false;
+    context.drawImage(video, x, y, side, side, 0, 0, SIDE, SIDE);
+    const now = context.getImageData(0, 0, SIDE, SIDE).data;
+    const same = before?.every((value, i) => value === now[i]) ?? false;
+    before = now;
+    return !same;
+  };
+}
+
+/**
  * The camera model as a Detector. ONNX Runtime and the model are only downloaded when it first starts,
  * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
  * when it sees the board without darts for a few frames.
@@ -45,6 +71,7 @@ export function cameraModelDetector(onEmptyBoard: () => void): Detector<HTMLVide
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
+      hasNewPicture: pictureCheck(),
       detector: {
         async detect(video) {
           const r = await model.detect(video);

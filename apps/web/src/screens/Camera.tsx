@@ -24,6 +24,9 @@ const STATUS_TEXT = {
 type Source = "manual" | "model";
 const SOURCE_KEY = "knurl.cameraSource";
 
+/** When something keeps pausing the video, the page starts it again at most this often. */
+const PLAY_EVERY_MS = 1000;
+
 /**
  * Browsers often give 640x480 when no size is asked for. The model looks at a 640 px square with the board's
  * double ring about 483 px across; at 1080p the board has that detail once it fills about 45% of the short
@@ -229,8 +232,14 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
     // Not the autoplay attribute: browsers pause such a video when it is scrolled out of view, and the model would
     // look at a frozen picture. It is only for a browser that doesn't allow play() without a tap.
     const v = video.current;
+    let nextPlay = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const play = () => {
+      clearTimeout(retry);
       if (cancelled || !v?.srcObject || document.visibilityState !== "visible") return;
+      const wait = nextPlay - performance.now();
+      if (wait > 0) return void (retry = setTimeout(() => v.paused && play(), wait));
+      nextPlay = performance.now() + PLAY_EVERY_MS;
       v.play().catch((e: unknown) => {
         if (e instanceof DOMException && e.name === "NotAllowedError") v.autoplay = true;
       });
@@ -254,6 +263,7 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
       });
     return () => {
       cancelled = true;
+      clearTimeout(retry);
       v?.removeEventListener("pause", play);
       document.removeEventListener("visibilitychange", play);
       onVideo(null);

@@ -140,6 +140,127 @@ test("a frozen camera picture shows as paused, and scoring starts once it moves"
   await ctx.close();
 });
 
+test("in a browser that doesn't report frames, a frozen picture confirms no dart, and a moving one does", async ({
+  browser,
+}) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const model = moment();
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()), { sendModel: model.wait });
+  const video = camera.getByTestId("camera-video");
+  await camera.evaluate(() => {
+    HTMLVideoElement.prototype.requestVideoFrameCallback = () => 1;
+    HTMLVideoElement.prototype.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0 }) as VideoPlaybackQuality;
+  });
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
+  // The picture stands still, but the video says that it is playing.
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.play = () => new Promise(() => {});
+    v.pause();
+    Object.defineProperty(v, "paused", { get: () => false, configurable: true });
+    Object.defineProperty(v, "currentTime", { get: () => performance.now() / 1000, configurable: true });
+  });
+  model.come();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Camera paused", { timeout: 30_000 });
+  await camera.waitForTimeout(2000);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
+  await video.evaluate((v: HTMLVideoElement) => {
+    for (const key of ["play", "paused", "currentTime"]) Reflect.deleteProperty(v, key);
+    return v.play();
+  });
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
+  await camera.context().close();
+  await ctx.close();
+});
+
+/**
+ * A camera page in a browser that doesn't report frames, with a drawn picture for a camera. `draw` puts a dart of 60
+ * pixels in it, well away from the middle; `noise` changes about 1% of the picture all the time.
+ */
+async function cameraWithDrawing(browser: Browser, code: string, noise: boolean) {
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  await camera.evaluate((withNoise) => {
+    HTMLVideoElement.prototype.requestVideoFrameCallback = () => 1;
+    HTMLVideoElement.prototype.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0 }) as VideoPlaybackQuality;
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [1920, 1080];
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#246";
+    context.fillRect(0, 0, 1920, 1080);
+    const page = window as unknown as { drawDart: (x: number) => void };
+    page.drawDart = (x) => {
+      context.fillStyle = "#fff";
+      context.fillRect(x, 850, 60, 60);
+    };
+    if (withNoise) {
+      setInterval(() => {
+        for (let i = 0; i < 200; i++) {
+          context.fillStyle = `rgb(36 ${60 + Math.floor(Math.random() * 16)} 102)`;
+          context.fillRect(Math.random() * 1920, Math.random() * 1080, 10, 10);
+        }
+      }, 100);
+    }
+    navigator.mediaDevices.getUserMedia = () => Promise.resolve(canvas.captureStream(10));
+  }, noise);
+  await camera.getByLabel("Scoring source").selectOption("model");
+  return {
+    camera,
+    draw: (x: number) =>
+      camera.evaluate((at) => (window as unknown as { drawDart: (x: number) => void }).drawDart(at), x),
+  };
+}
+
+test("in a browser that doesn't report frames, a change anywhere on the board is looked at", async ({ browser }) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const { camera, draw } = await cameraWithDrawing(browser, code, false);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Camera paused", { timeout: 30_000 });
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
+  // One look for each new picture, and a dart counts after three.
+  for (const x of [600, 670, 740]) {
+    await draw(x);
+    await camera.waitForTimeout(800);
+  }
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("in a browser that doesn't report frames, a still board with a little noise keeps scoring", async ({
+  browser,
+}) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const { camera } = await cameraWithDrawing(browser, code, true);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
+  for (let i = 0; i < 5; i++) {
+    await camera.waitForTimeout(1000);
+    await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 1 });
+  }
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("a video that keeps being paused is started again at most once a second", async ({ browser }) => {
+  const { ctx, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  const tries = await camera.getByTestId("camera-video").evaluate(async (v: HTMLVideoElement) => {
+    let count = 0;
+    v.play = () => {
+      count++;
+      setTimeout(() => v.dispatchEvent(new Event("pause")));
+      return Promise.resolve();
+    };
+    v.pause();
+    await new Promise((done) => setTimeout(done, 4500));
+    return count;
+  });
+  expect(tries).toBeGreaterThanOrEqual(3);
+  expect(tries).toBeLessThanOrEqual(6);
+  await camera.context().close();
+  await ctx.close();
+});
+
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));
