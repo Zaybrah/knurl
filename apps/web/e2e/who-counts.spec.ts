@@ -278,11 +278,11 @@ for (const [size, viewport] of Object.entries(SIZES))
     await expect(p.status).toHaveText("Starting");
     await expect(p.line).toHaveText("Darts don't count yet.");
     const name = await place();
-    await expect(p.status).toHaveText("Take the darts out", { timeout: 30_000 });
-    await expect(p.line).toHaveText("Then the camera counts.");
+    await expect(p.status).toHaveText("Tap this turn", { timeout: 30_000 });
+    await expect(p.line).toHaveText("The camera counts the next one.");
     expect(await place()).toBe(name);
-    await noProblems(p.camera, "take the darts out");
-    await shot(p.camera, `take-out-${size}`);
+    await noProblems(p.camera, "tap this turn");
+    await shot(p.camera, `tap-turn-${size}`);
     await p.camera.waitForTimeout(2500);
     await expect(score).toHaveText("421");
 
@@ -299,15 +299,19 @@ for (const [size, viewport] of Object.entries(SIZES))
     await shot(p.camera, `counting-${size}`);
 
     // After a reload in the middle of a turn, someone taps the other two darts.
-    const reload = async () => {
+    const reload = async (says: string) => {
       await p.camera.reload();
-      await expect(p.status).toHaveText("Take the darts out", { timeout: 30_000 });
+      await expect(p.status).toHaveText(says, { timeout: 30_000 });
     };
     const miss = p.camera.getByRole("button", { name: "Miss", exact: true });
-    await reload();
+    await reload("Tap this turn");
     await expect(p.tv.getByTestId("score-1")).toHaveText("451");
     await miss.click();
     await miss.click();
+    await expect(p.status).toHaveText("Take the darts out");
+    await expect(p.line).toHaveText("Then the camera counts.");
+    expect(await place()).toBe(name);
+    await shot(p.camera, `take-out-${size}`);
     await putDart(p.camera, false);
     await expect(player).toHaveText("Player 1 to throw");
     await expect(p.status).toHaveText("Counting darts");
@@ -317,15 +321,20 @@ for (const [size, viewport] of Object.entries(SIZES))
     // Someone presses Darts out first, before the reload or after it: then no turn is skipped.
     await p.camera.getByRole("button", { name: "Darts out" }).click();
     await expect(player).toHaveText("Player 2 to throw");
-    await reload();
+    await reload("Take old darts out");
+    await expect(p.line).toHaveText("Tap new ones below.");
+    expect(await place()).toBe(name);
+    await shot(p.camera, `old-darts-${size}`);
     await putDart(p.camera, false);
     await expect(p.status).toHaveText("Counting darts");
     await expect(player).toHaveText("Player 2 to throw");
+    await expect(p.tv.getByText("Dart 1 of 3")).toBeVisible();
     await putDart(p.camera, true);
     await expect(p.tv.getByTestId("score-1")).toHaveText("401");
-    await reload();
+    await reload("Tap this turn");
     await p.camera.getByRole("button", { name: "Darts out" }).click();
     await expect(player).toHaveText("Player 1 to throw");
+    await expect(p.status).toHaveText("Take old darts out");
     await putDart(p.camera, false);
     await expect(p.status).toHaveText("Counting darts");
     await expect(player).toHaveText("Player 1 to throw");

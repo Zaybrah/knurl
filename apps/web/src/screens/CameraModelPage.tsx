@@ -1,5 +1,5 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
-import type { GameState } from "@knurl/rules";
+import { turnDarts, type GameState } from "@knurl/rules";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
@@ -13,6 +13,7 @@ import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { countingText, SETTLE_MS, useAfter } from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
+import { currentTurn } from "../format";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
@@ -123,7 +124,12 @@ export function CameraModelPage({
   const settled = useAfter(waiting === null ? null : String(waiting), SETTLE_MS, status === "ready");
   // On a test evening it would tell what the camera counted.
   const counting =
-    playing && !testEvening ? countingText({ status, waiting: waiting !== null, settling: !settled }) : null;
+    playing && !testEvening
+      ? countingText({
+          ...{ status, waiting: waiting !== null, settling: !settled },
+          ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed },
+        })
+      : null;
   const tone = counting?.unsure ? "neutral" : TONE[status];
   const signs = <CameraSigns log={log} training={training} />;
 

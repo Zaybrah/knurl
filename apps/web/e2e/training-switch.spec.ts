@@ -1,6 +1,7 @@
 /** What people see of training pictures: the switch and the signs on the phone, and the line on the TV. SHOTS=<folder> */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { putDart } from "./drawn-dart";
 import { trainingPhone, PICTURES } from "./training-phone";
 import { TRAINING_URL, trainingServer } from "./training-server";
 
@@ -177,11 +178,13 @@ test.describe("the switch for training pictures", () => {
     await p.go();
     await p.remote({ type: "throw", dart: { segment: "T20" } });
     await p.camera.waitForTimeout(3000);
-    await expect(camera(board)).toHaveText("Camera");
+    // It hasn't heard that this phone uses the camera model at all.
+    await expect(camera(board)).toHaveText("Camera: not counting");
     expect(p.sent).toEqual([]);
     // A dart that was seen meanwhile gives no pictures any more, so start afresh.
     hold = false;
     await p.go(true);
+    await putDart(p.camera, true);
     await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
     await expect(camera(board)).toHaveText("Camera saves pictures");
     await p.ctx.close();
@@ -248,7 +251,8 @@ test.describe("the switch for training pictures", () => {
     await p.camera.getByRole("button", { name: "Try again" }).click();
     await expect(sign(p)).toHaveText("Saving pictures");
     await expect(camera(board)).toHaveText("Camera saves pictures");
-    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
+    // The empty board, and the dart too if it came after the stop.
+    await expect.poll(async () => (await p.stored()).length, { timeout: 15_000 }).toBeGreaterThan(0);
     // After a stop no dart is trusted until the board was empty. So start afresh.
     await p.go(true);
     await settings(p);
@@ -317,10 +321,16 @@ test.describe("the switch for training pictures", () => {
     await expect(line(board)).toBeVisible();
     await shot(board, "tv-setup-1280");
 
-    // Two players, two legs, and a second phone that only watches.
+    // Two players, two legs, a second camera that saves nothing, and a phone on which people can tap.
     const second = await p.ctx.browser()!.newContext({ permissions: ["camera"] });
     const other = await second.newPage();
     await other.goto(`${TRAINING_URL}/r/${p.room}/camera`);
+    await other.evaluate(async (room) => {
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "camera" }));
+      ws.send(JSON.stringify({ type: "camera.status", status: "watching", view: "second" }));
+    }, p.room);
     await p.remote({
       type: "game.start",
       config: { kind: "x01", players: ["Maximiliaan van der Berg", "Bob"], startScore: 101, legs: 2 },
