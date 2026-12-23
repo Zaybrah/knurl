@@ -9,6 +9,7 @@
 import { segmentAt } from "@knurl/rules";
 import { expect, it } from "vitest";
 import { mergeRules, type MergeRules } from "./rules";
+import { gapMm, type Sighting } from "./sighting";
 import {
   errors,
   pairUp,
@@ -161,8 +162,8 @@ function causeOf(
   const seen = cameras.flatMap((c) => (c.readings[i] ? [{ id: c.id, ...c.readings[i] }] : []));
   if (seen.length === 0) return "unseen";
   /** Where the camera put this dart, give or take the jitter between frames. */
-  const isThis = (s: { x: number; y: number }, r: { dx: number; dy: number }) =>
-    Math.hypot(darts[i]!.x + r.dx - s.x, darts[i]!.y + r.dy - s.y) < 3;
+  const isThis = (s: Sighting, r: { dx: number; dy: number }) =>
+    (gapMm(s, { x: darts[i]!.x + r.dx, y: darts[i]!.y + r.dy }) ?? Infinity) < 3;
   const sent = seen.filter((r) => reports.some((p) => p.camera === r.id && isThis(p.sighting, r)));
   if (sent.length === 0) return "notSent";
   const reasons = merge.heldDarts.filter((h) => sent.some((r) => isThis(h.dart, r))).map((h) => h.reason);

@@ -35,7 +35,11 @@ const inBurst = ({ sighting, sameCamera }: Unconfirmed) =>
 /** A detector that gives no confidence is trusted. */
 const isWeak = ({ sighting }: Unconfirmed) => (sighting.confidence ?? 1) < WEAK_CONFIDENCE;
 
+/** `holdWeak` also holds real darts that no other camera can see, so it is off. */
 export const mergeRules = (o: { holdBursts?: boolean; holdWeak?: boolean; oneEach?: boolean }): MergeRules => ({
   countUnconfirmed: (dart) => !(o.holdBursts && inBurst(dart)) && !(o.holdWeak && isWeak(dart)),
   oneEach: o.oneEach ?? false,
 });
+
+/** The rules in use; random-run.test.ts compares them with the others. */
+export const RULES = mergeRules({ holdBursts: true, oneEach: true, holdWeak: false });

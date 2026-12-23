@@ -2,13 +2,14 @@ import { segmentAt } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import type { Sighting } from "./sighting";
 import { errors, play, reportsOf, type Reading, type SimulatedCamera, type Thrown } from "./simulated";
-import { mergeRules } from "./rules";
+import { RULES, mergeRules } from "./rules";
 import { SETTLE_MS, VisitMerge } from "./visit-merge";
 
 const countAll = mergeRules({});
 const holdBursts = mergeRules({ holdBursts: true });
 const holdWeak = mergeRules({ holdWeak: true });
 const oneEach = mergeRules({ oneEach: true });
+const chosen = RULES;
 const everything = mergeRules({ holdBursts: true, holdWeak: true, oneEach: true });
 
 const seen = (x: number, y: number, at: number, confidence = 0.9): Sighting => ({
@@ -18,7 +19,10 @@ const seen = (x: number, y: number, at: number, confidence = 0.9): Sighting => (
   confidence,
   at,
 });
-const at = (darts: readonly Sighting[]) => darts.map((d) => [d.x, d.y]);
+/** Whether another camera is watching. */
+const others = { othersWatching: true };
+const alone = { othersWatching: false };
+const at = (darts: readonly { x?: number; y?: number }[]) => darts.map((d) => [d.x, d.y]);
 
 const good: Reading = { dx: 0, dy: 0, confidence: 0.9 };
 const camera = (id: string, readings: Reading[], more: Partial<SimulatedCamera> = {}): SimulatedCamera => ({
@@ -49,10 +53,10 @@ const orders = <T>(items: T[]): T[][] =>
 describe("one camera", () => {
   it("counts everything it reports at once, whatever the rule would say", () => {
     const m = new VisitMerge(everything);
-    expect(m.report("a", seen(0, -102, 0), false).changes).toHaveLength(1);
-    expect(m.report("a", seen(4, -102, 10, 0.3), false).changes).toHaveLength(1);
-    expect(m.report("a", seen(60, 60, 20, 0.3), false).changes).toHaveLength(1);
-    expect(m.report("a", seen(-60, 60, 30), false)).toEqual({ changes: [], outcome: "held" });
+    expect(m.report("a", seen(0, -102, 0), alone).changes).toHaveLength(1);
+    expect(m.report("a", seen(4, -102, 10, 0.3), alone).changes).toHaveLength(1);
+    expect(m.report("a", seen(60, 60, 20, 0.3), alone).changes).toHaveLength(1);
+    expect(m.report("a", seen(-60, 60, 30), alone)).toEqual({ changes: [], outcome: "held" });
     expect(m.darts).toHaveLength(3);
   });
 });
@@ -61,9 +65,9 @@ describe("the same dart from several cameras", () => {
   it("counts it once, at the first report, and keeps the first reading", () => {
     const m = new VisitMerge(countAll);
     const first = seen(1.8, -102.4, 0);
-    expect(m.report("a", first, true)).toEqual({ changes: [{ type: "add", dart: first }], outcome: "counted" });
-    expect(m.report("b", seen(3.6, -101.5, 300), true)).toEqual({ changes: [], outcome: "merged" });
-    expect(m.report("c", seen(0, -104, 5000), true)).toEqual({ changes: [], outcome: "merged" });
+    expect(m.report("a", first, others)).toEqual({ changes: [{ type: "add", dart: first }], outcome: "counted" });
+    expect(m.report("b", seen(3.6, -101.5, 300), others)).toEqual({ changes: [], outcome: "merged" });
+    expect(m.report("c", seen(0, -104, 5000), others)).toEqual({ changes: [], outcome: "merged" });
     expect(m.darts).toEqual([first]);
   });
 
@@ -94,7 +98,7 @@ describe("darts close together", () => {
     ];
     for (const order of orders(reports)) {
       const m = new VisitMerge(everything);
-      order.forEach((r, i) => m.report(r.camera, { ...r.sighting, at: i * 2000 }, true));
+      order.forEach((r, i) => m.report(r.camera, { ...r.sighting, at: i * 2000 }, others));
       expect(m.darts, order.map((r) => `${r.camera}${r.sighting.x}`).join(" ")).toHaveLength(2);
       expect(m.heldDarts).toHaveLength(0);
     }
@@ -122,16 +126,16 @@ describe("darts close together", () => {
 
   it("moves an early pairing when a better one appears", () => {
     const m = new VisitMerge(countAll);
-    m.report("a", seen(0, 0, 0), true);
+    m.report("a", seen(0, 0, 0), others);
     // b missed the first dart: its first report is the second one, which a hasn't reported yet.
-    expect(m.report("b", seen(9, 0, 3000), true).outcome).toBe("merged");
-    m.report("a", seen(8, 0, 3400), true);
+    expect(m.report("b", seen(9, 0, 3000), others).outcome).toBe("merged");
+    m.report("a", seen(8, 0, 3400), others);
     expect(at(m.darts)).toEqual([
       [0, 0],
       [8, 0],
     ]);
     // Now b sees the first one after all: still two darts.
-    expect(m.report("b", seen(0, 1, 6000), true).outcome).toBe("merged");
+    expect(m.report("b", seen(0, 1, 6000), others).outcome).toBe("merged");
     expect(m.darts).toHaveLength(2);
   });
 });
@@ -163,19 +167,21 @@ describe("a dart only one camera sees", () => {
 
   it("swaps when the other camera confirms the held dart and not the first one", () => {
     const m = new VisitMerge(holdBursts);
-    m.report("a", seen(-30, -110, 0), true);
+    m.report("a", seen(-30, -110, 0), others);
     const real = seen(0, -102, 50);
-    expect(m.report("a", real, true).outcome).toBe("held");
-    expect(m.report("b", seen(1, -102, 400), true).changes).toEqual([{ type: "replace", index: 0, dart: real }]);
+    expect(m.report("a", real, others).outcome).toBe("held");
+    expect(m.report("b", seen(1, -102, 400), others).changes).toEqual([{ type: "replace", index: 0, dart: real }]);
     expect(at(m.darts)).toEqual([[0, -102]]);
     expect(at(m.heldDarts.map((h) => h.dart))).toEqual([[-30, -110]]);
   });
 
   it("no longer swaps once the first dart has settled, and counts both", () => {
     const m = new VisitMerge(holdBursts);
-    m.report("a", seen(-30, -110, 0), true);
-    m.report("a", seen(0, -102, 50), true);
-    expect(m.report("b", seen(1, -102, SETTLE_MS + 1), true).changes).toMatchObject([{ type: "add", dart: { x: 0 } }]);
+    m.report("a", seen(-30, -110, 0), others);
+    m.report("a", seen(0, -102, 50), others);
+    expect(m.report("b", seen(1, -102, SETTLE_MS + 1), others).changes).toMatchObject([
+      { type: "add", dart: { x: 0 } },
+    ]);
     expect(m.darts).toHaveLength(2);
   });
 
@@ -205,10 +211,10 @@ describe("holding weak darts", () => {
   it("holds one that came alone, and counts it when another camera confirms it", () => {
     const m = new VisitMerge(holdWeak);
     const weak = seen(0, -102, 0, 0.5);
-    expect(m.report("a", weak, true)).toEqual({ changes: [], outcome: "held" });
+    expect(m.report("a", weak, others)).toEqual({ changes: [], outcome: "held" });
     expect(m.heldDarts).toEqual([{ dart: weak, reason: "unconfirmed" }]);
     // Even when the second camera isn't sure either.
-    expect(m.report("b", seen(2, -102, 5000, 0.4), true)).toEqual({
+    expect(m.report("b", seen(2, -102, 5000, 0.4), others)).toEqual({
       changes: [{ type: "add", dart: weak }],
       outcome: "counted",
     });
@@ -216,9 +222,9 @@ describe("holding weak darts", () => {
 
   it("counts a weak dart at once when no other camera is watching, or without a confidence", () => {
     const m = new VisitMerge(holdWeak);
-    expect(m.report("a", seen(0, -102, 0, 0.4), false).outcome).toBe("counted");
+    expect(m.report("a", seen(0, -102, 0, 0.4), alone).outcome).toBe("counted");
     const { confidence: _, ...plain } = seen(60, 60, 3000);
-    expect(m.report("a", plain, true).outcome).toBe("counted");
+    expect(m.report("a", plain, others).outcome).toBe("counted");
   });
 });
 
@@ -227,39 +233,39 @@ describe("one new dart each, 15 to 30 mm apart", () => {
     const real = seen(0, -102, 0, 0.9);
     const wrongSpot = seen(20, -102, 400, 0.7);
     const a = new VisitMerge(oneEach);
-    a.report("right", real, true);
-    expect(a.report("left", wrongSpot, true)).toEqual({ changes: [], outcome: "merged" });
+    a.report("right", real, others);
+    expect(a.report("left", wrongSpot, others)).toEqual({ changes: [], outcome: "merged" });
     expect(a.darts).toEqual([real]);
 
     const b = new VisitMerge(oneEach);
-    b.report("left", { ...wrongSpot, at: 0 }, true);
+    b.report("left", { ...wrongSpot, at: 0 }, others);
     const late = { ...real, at: 400 };
-    expect(b.report("right", late, true).changes).toEqual([{ type: "replace", index: 0, dart: late }]);
+    expect(b.report("right", late, others).changes).toEqual([{ type: "replace", index: 0, dart: late }]);
     expect(b.darts).toEqual([late]);
   });
 
   it("counts both once one camera reports both", () => {
     const m = new VisitMerge(oneEach);
-    m.report("a", seen(0, -102, 0), true);
-    m.report("b", seen(20, -102, 400), true);
+    m.report("a", seen(0, -102, 0), others);
+    m.report("b", seen(20, -102, 400), others);
     expect(m.darts).toHaveLength(1);
-    expect(m.report("a", seen(21, -101, 3000), true).changes).toHaveLength(1);
+    expect(m.report("a", seen(21, -101, 3000), others).changes).toHaveLength(1);
     expect(m.darts).toHaveLength(2);
     expect(m.heldDarts).toHaveLength(0);
   });
 
   it("lets a third camera decide which of the two is right", () => {
     const m = new VisitMerge(oneEach);
-    m.report("a", seen(0, -102, 0, 0.8), true);
-    m.report("b", seen(20, -102, 400, 0.7), true);
-    m.report("c", seen(21, -102, 600, 0.9), true);
+    m.report("a", seen(0, -102, 0, 0.8), others);
+    m.report("b", seen(20, -102, 400, 0.7), others);
+    m.report("c", seen(21, -102, 600, 0.9), others);
     expect(at(m.darts)).toEqual([[20, -102]]);
   });
 
   it("counts both when they are further apart, seconds apart, or one camera saw more at that moment", () => {
     const count = (...reports: [string, Sighting][]) => {
       const m = new VisitMerge(oneEach);
-      for (const [c, s] of reports) m.report(c, s, true);
+      for (const [c, s] of reports) m.report(c, s, others);
       return m.darts.length;
     };
     expect(count(["a", seen(0, 0, 0)], ["b", seen(31, 0, 400)])).toBe(2);
@@ -269,12 +275,59 @@ describe("one new dart each, 15 to 30 mm apart", () => {
 
   it("counts one when both readings are weak and would be held on their own", () => {
     const m = new VisitMerge(everything);
-    m.report("a", seen(0, -102, 0, 0.6), true);
-    expect(m.report("b", seen(20, -102, 400, 0.5), true).changes).toHaveLength(1);
+    m.report("a", seen(0, -102, 0, 0.6), others);
+    expect(m.report("b", seen(20, -102, 400, 0.5), others).changes).toHaveLength(1);
     expect(at(m.darts)).toEqual([[0, -102]]);
   });
 });
 
+describe("the 2 seconds in which a camera may change a dart", () => {
+  it("are over for a third camera that reports a minute later", () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", seen(0, 0, 0, 0.8), others);
+    m.report("b", seen(20, 0, 400, 0.7), others);
+    expect(m.report("c", seen(21, 0, 60_000), others)).toEqual({ changes: [], outcome: "merged" });
+    expect(at(m.darts)).toEqual([[0, 0]]);
+  });
+
+  it("don't start again after a change", () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", seen(0, 0, 0, 0.5), others);
+    // More confident, so it takes over; the dart has been in the score since 0.
+    expect(m.report("b", seen(20, 0, 1500, 0.7), others).changes).toMatchObject([{ type: "replace" }]);
+    expect(m.report("c", seen(0, 1, 2500, 0.9), others).changes).toEqual([]);
+    expect(at(m.darts)).toEqual([[20, 0]]);
+  });
+
+  it.each([2, 3])("hold for %i cameras whatever the order and timing of their reports", (cameras) => {
+    let seed = 7;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    let changes = 0;
+    for (let visit = 0; visit < 5000; visit++) {
+      const m = new VisitMerge(chosen);
+      const darts = [0, 1, 2].map(() => ({ x: random() * 60, y: random() * 60 }));
+      const reports = Array.from({ length: cameras }, (_, c) => darts.map((d) => ({ c, d })))
+        .flat()
+        .map((r) => ({ ...r, order: random() }))
+        .sort((a, b) => a.order - b.order);
+      const since: number[] = [];
+      let now = 0;
+      for (const { c, d } of reports) {
+        now += random() * 1500;
+        const off = () => (random() - 0.5) * (random() < 0.2 ? 50 : 6);
+        const result = m.report(`${c}`, seen(d.x + off(), d.y + off(), now, 0.3 + random() * 0.7), others);
+        for (const change of result.changes) {
+          if (change.type === "add") since.push(now);
+          else {
+            changes++;
+            expect(now - since[change.index]!).toBeLessThanOrEqual(SETTLE_MS);
+          }
+        }
+      }
+    }
+    expect(changes).toBeGreaterThan(100);
+  });
+});
 describe("joining late and dropping out", () => {
   it("counts nothing twice when a camera first sees the board with darts in it", () => {
     const late = camera("b", [good, good, good], { blind: [{ from: 0, to: 4500 }] });
@@ -295,16 +348,16 @@ describe("joining late and dropping out", () => {
 describe("limits", () => {
   it("never counts more than three darts, and holds the fourth", () => {
     const m = new VisitMerge(countAll);
-    [0, 1, 2].forEach((i) => m.report("a", seen(i * 40, 0, i * 3000), true));
-    expect(m.report("b", seen(0, 100, 9000), true)).toEqual({ changes: [], outcome: "held" });
-    expect(m.report("c", seen(0, 101, 9100), true)).toEqual({ changes: [], outcome: "held" });
+    [0, 1, 2].forEach((i) => m.report("a", seen(i * 40, 0, i * 3000), others));
+    expect(m.report("b", seen(0, 100, 9000), others)).toEqual({ changes: [], outcome: "held" });
+    expect(m.report("c", seen(0, 101, 9100), others)).toEqual({ changes: [], outcome: "held" });
     expect(m.darts).toHaveLength(3);
   });
 
   it("stays quick when 16 clients send as much as they can", () => {
     const m = new VisitMerge(countAll);
     const start = performance.now();
-    for (let i = 0; i < 320; i++) m.report(`c${i % 16}`, seen((i % 7) * 2, (i % 5) * 2, i), true);
+    for (let i = 0; i < 320; i++) m.report(`c${i % 16}`, seen((i % 7) * 2, (i % 5) * 2, i), others);
     expect(m.darts).toHaveLength(3);
     expect(performance.now() - start).toBeLessThan(500);
   });
