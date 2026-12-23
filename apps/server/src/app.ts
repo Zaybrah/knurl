@@ -11,7 +11,6 @@ import {
   scrubPaths,
   toSnapshot,
 } from "@knurl/protocol";
-import { gameState, playerStats } from "@knurl/rules";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
 import { addressKey, truncateAddress } from "./address";
@@ -276,13 +275,6 @@ export async function buildApp(o: AppOptions) {
     return { ...gameItem(g), stats: facts.get(g).stats };
   });
 
-  app.get<{ Params: { id: string } }>("/api/games/:id", (req, reply) => {
-    if (!readAllowed(req, reply)) return reply;
-    const g = store.getGame(req.params.id);
-    if (!g) return reply.code(404).send({ error: "Game not found" });
-    return { game: toSnapshot(g.id, g.log), status: g.status, stats: playerStats(gameState(g.log)) };
-  });
-
   // Stats are per room: names are not accounts, so one "Ann" must not see another room's "Ann".
   const roomPlayerStats = (code: string, name: string, reply: FastifyReply) => {
     const room = RoomCodeSchema.safeParse(code);
@@ -410,7 +402,6 @@ const KNOWN_PATHS = [
   /^\/(join|privacy)?$/,
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
-  /^\/api\/games\/:id$/,
   /^\/api\/client-errors$/,
   /^\/(ws|healthz)$/,
   /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,

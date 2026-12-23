@@ -324,7 +324,7 @@ test("on a 320 px screen the label of a full log fits beside the settings, and t
   await camera.evaluate(
     () =>
       new Promise<void>((resolve, reject) => {
-        const r = indexedDB.open("knurl-camera-log", 1);
+        const r = indexedDB.open("knurl-camera-log-2", 1);
         r.onupgradeneeded = () => r.result.createObjectStore("pieces");
         r.onerror = () => reject(new Error("IndexedDB failed"));
         r.onsuccess = () => {

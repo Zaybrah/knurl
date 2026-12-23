@@ -127,11 +127,6 @@ describe("server", () => {
     expect(s.game.summary.winner).toBe(0);
     expect(s.game.summary.scores).toEqual([0, 483]);
 
-    const gameRes = await app.inject({ url: `/api/games/${s.game.id}` });
-    const body = gameRes.json<{ status: string; stats: { threeDartAverage: number }[] }>();
-    expect(body.status).toBe("finished");
-    expect(body.stats[0]!.threeDartAverage).toBe(167);
-
     const ann = (await app.inject({ url: `/api/rooms/${room}/players/ann/stats` })).json<{
       wins: number;
       x01: { threeDartAverage: number; checkoutRate: number };
@@ -157,9 +152,10 @@ describe("server", () => {
     expect(one.statusCode).toBe(200);
     expect(one.json<{ id: string; winner: number; stats: { name: string; darts: number }[] }>()).toMatchObject({
       id: s.game.id,
+      status: "finished",
       winner: 0,
       stats: [
-        { name: "Ann", darts: 9 },
+        { name: "Ann", darts: 9, threeDartAverage: 167 },
         { name: "Bob", darts: 6 },
       ],
     });
@@ -167,6 +163,10 @@ describe("server", () => {
     expect((await app.inject({ url: `/api/rooms/${other}/games/${s.game.id}` })).statusCode).toBe(404);
     expect((await app.inject({ url: `/api/rooms/${room}/games/g_nope` })).statusCode).toBe(404);
     expect((await app.inject({ url: `/api/rooms/ZZZZ99/games/${s.game.id}` })).statusCode).toBe(404);
+    // The id alone shows nothing.
+    const alone = await app.inject({ url: `/api/games/${s.game.id}` });
+    expect(alone.statusCode).toBe(404);
+    expect(alone.body).not.toMatch(/Ann|Bob/);
   });
 
   it("corrects and undoes darts", async () => {
@@ -412,7 +412,7 @@ describe("server", () => {
       `/api/rooms/${room}/games/g_nope`,
       `/api/rooms/${room}/stats/QW5u`,
       `/api/rooms/${room}/players/Ann/stats`,
-      "/api/games/g_nope",
+      `/api/rooms/${room}/games/g_nope`,
     ];
     const codes = [];
     for (const url of urls) codes.push((await app.inject({ url })).statusCode);

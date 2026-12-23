@@ -13,7 +13,7 @@ With several phones, record on each of them and save each file.
 
 - **It is off** until you start it, and **Stop recording** turns it off again. It goes on after a reload of the page, and a new tab starts without it.
 - **It stays on the phone** until you save it as a file. It isn't sent to the Knurl server or anywhere else.
-- **It has no pictures, player names or room code.**
+- **It has no pictures, player names or room code,** and no ids with which someone could look them up: games and commands are only numbered.
 - **It keeps at most 20 MB,** about 4 hours. After that, new parts replace the oldest ones, and the page says so ("Recording (full)").
 - **If the phone can't store it,** for example because its storage is full, recording stops and the page says "Log stopped". Scoring goes on.
 
@@ -21,17 +21,17 @@ With several phones, record on each of them and save each file.
 
 One JSON object per line. `t` is the phone's clock in milliseconds since 1970. Positions are in mm from the bull, `y` downwards, as in the [protocol](protocol.md).
 
-| `type`    | What happened                           | Fields                                                                                                                                                                                                                                 |
-| --------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start`   | Recording started, or the page reloaded | `format` (1), `version` of Knurl, `model` file                                                                                                                                                                                         |
-| `camera`  | The size of the camera's picture        | `width`, `height`                                                                                                                                                                                                                      |
-| `frame`   | The model looked at a frame             | `ms` it took, `board` (found or not), `tips`: a list of `[x, y, segment, confidence]`                                                                                                                                                  |
-| `sent`    | The phone sent a dart or a takeout      | `what` (`throw` or `takeout`), `op`, `dart`, `source` (`manual` for a tap), `visit` and `nth` (the camera's own count: `view.visit` and `view.dart`), `seq` (the last `state` it had when it saw this), `turn` and `darts` it expected |
-| `answer`  | The server's `ack`                      | `op`, `result`                                                                                                                                                                                                                         |
-| `refused` | The server's `error`                    | `op`, `code`                                                                                                                                                                                                                           |
-| `state`   | The game changed, by anyone             | `seq`, `game`, `turn`, `player` (0 for the first), `darts` in the turn, `cause` (the command) and `by` (the role that sent it)                                                                                                         |
-| `stop`    | Recording stopped                       |                                                                                                                                                                                                                                        |
+| `type`    | What happened                           | Fields                                                                                                                                                                                                                                            |
+| --------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start`   | Recording started, or the page reloaded | `format` (2), `version` of Knurl, `model` file                                                                                                                                                                                                    |
+| `camera`  | The size of the camera's picture        | `width`, `height`                                                                                                                                                                                                                                 |
+| `frame`   | The model looked at a frame             | `ms` it took, `board` (found or not), `tips`: a list of `[x, y, segment, confidence]`                                                                                                                                                             |
+| `sent`    | The phone sent a dart or a takeout      | `what` (`throw` or `takeout`), `op` (a number), `dart`, `source` (`manual` for a tap), `visit` and `nth` (the camera's own count: `view.visit` and `view.dart`), `seq` (the last `state` it had when it saw this), `turn` and `darts` it expected |
+| `answer`  | The server's `ack`                      | `op`, `result`                                                                                                                                                                                                                                    |
+| `refused` | The server's `error`                    | `op`, `code`                                                                                                                                                                                                                                      |
+| `state`   | The game changed, by anyone             | `seq`, `game` (a number), `turn`, `player` (0 for the first), `darts` in the turn, `cause` (the command) and `by` (the role that sent it)                                                                                                         |
+| `stop`    | Recording stopped                       |                                                                                                                                                                                                                                                   |
 
-A dart that is sent again after a lost connection has a second `sent` with the same `op`.
+Games and commands are numbered from 1, and again from 1 after each `start`. A dart that is sent again after a lost connection has a second `sent` with the same `op`. A `cause` with an `op` came from this phone; one without came from another phone or the TV. A `source` of `other` is a detector that isn't Knurl's.
 
 **Lining up two phones:** their clocks differ. Everyone in the room gets the same `state` messages, so compare the `t` of the same `seq` in both files. `seq` starts again when the server restarts.
