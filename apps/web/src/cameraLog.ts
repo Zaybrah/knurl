@@ -1,5 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
-import type { ServerMessage } from "@knurl/protocol";
+import type { GameCommand, ServerMessage } from "@knurl/protocol";
+import { MODEL_SOURCE } from "./cameraModel";
 import type { QueuedCommand } from "./pending";
 
 /** Where the log is kept: in pieces, so the oldest can go without rewriting the rest. */
@@ -30,10 +31,26 @@ const STORE_EVERY_MS = 5000;
 
 const round = (n: number, digits: number) => Number(n.toFixed(digits));
 
+type Dart = Extract<GameCommand, { type: "throw" }>["dart"];
+const dartOf = ({ segment, x, y, confidence }: Dart) => ({ segment, x, y, confidence });
+/** Other detectors choose their own name, so it can be anything. */
+const sourceOf = (source: string | undefined) =>
+  source === undefined || source === "manual" || source === MODEL_SOURCE ? source : "other";
+
+const visitOf = (v: Extract<GameCommand, { type: "visit" }>["visit"] | undefined) =>
+  v && { total: v.total, darts: v.darts, bust: v.bust };
+/** The same number for the same id, counting from 1. */
+const numberOf = (numbers: Map<string, number>, id: string): number => {
+  if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
+  return numbers.get(id)!;
+};
+
 /**
  * What the camera model saw and what this phone sent, so a mistake can be looked up afterwards. Only while the
  * player records, and only on this phone: it leaves it as a file the player saves. One JSON object per line; see
- * docs/camera-log.md. Never put pictures, player names, the room code or `view.id` in it: people share these files.
+ * docs/camera-log.md. People share these files, so no pictures, names or room code, and no id of a game, a command, a
+ * camera or a person: with one, somebody could look up the rest. Write each field by name; never copy a message or a
+ * part of it, which may hold more than you expect.
  */
 export class CameraLog {
   private state: LogState = { recording: false, size: 0, full: false, problem: null };
@@ -43,6 +60,9 @@ export class CameraLog {
   private storedAt = 0;
   private stored: { id: number; size: number }[] = [];
   private frameSize = "";
+  /** The games and the commands of this phone since recording started, which the log calls 1, 2, 3 and so on. */
+  private games = new Map<string, number>();
+  private ops = new Map<string, number>();
   /** Everything that touches the pieces, one after another. */
   private work: Promise<void>;
 
@@ -71,8 +91,10 @@ export class CameraLog {
     if (this.state.recording) return;
     this.storedAt = this.now();
     this.frameSize = "";
+    this.games = new Map();
+    this.ops = new Map();
     this.update({ recording: true, problem: null });
-    this.write({ type: "start", format: 1, ...about });
+    this.write({ type: "start", format: 2, ...about });
   }
 
   stop(): Promise<void> {
@@ -95,13 +117,13 @@ export class CameraLog {
   }
 
   sent(c: QueuedCommand): void {
-    if (c.type !== "throw" && c.type !== "takeout") return;
+    if (!this.state.recording || (c.type !== "throw" && c.type !== "takeout")) return;
     const { op, expect, view } = c;
     this.write({
       type: "sent",
       what: c.type,
-      op,
-      ...(c.type === "throw" && { dart: c.dart, source: c.source }),
+      op: numberOf(this.ops, op),
+      ...(c.type === "throw" && { dart: dartOf(c.dart), source: sourceOf(c.source) }),
       ...(view && { visit: view.visit, nth: view.dart, seq: view.seq }),
       turn: expect?.turn,
       darts: expect?.darts,
@@ -109,24 +131,45 @@ export class CameraLog {
   }
 
   received(m: ServerMessage): void {
-    if (m.type === "ack") this.write({ type: "answer", op: m.op, result: m.result });
-    else if (m.type === "error") this.write({ type: "refused", op: m.id, code: m.code });
+    if (!this.state.recording) return;
+    if (m.type === "ack") this.write({ type: "answer", op: this.ops.get(m.op), result: m.result });
+    else if (m.type === "error") this.write({ type: "refused", op: this.ops.get(m.id ?? ""), code: m.code });
     else if (m.type === "state") {
-      const command = m.cause?.command;
       const turn = m.game?.turns.at(-1);
       this.write({
         type: "state",
         seq: m.seq,
         ...(m.game && {
-          game: m.game.id,
+          game: numberOf(this.games, m.game.id),
           turn: m.game.summary.turnIndex,
           player: m.game.summary.currentPlayer,
-          darts: Array.isArray(turn) ? turn.map((d) => d.segment) : turn,
+          darts: Array.isArray(turn) ? turn.map((d) => d.segment) : visitOf(turn),
         }),
-        // A new game's settings hold the player names.
-        ...(command && { cause: command.type === "game.start" ? { type: command.type } : command }),
+        cause: m.cause && this.cause(m.cause.command),
         by: m.cause?.by.role,
       });
+    }
+  }
+
+  private cause(c: GameCommand): Record<string, unknown> {
+    // Another phone's command has no number here.
+    const queued = (q: Extract<GameCommand, { type: "throw" | "visit" | "takeout" }>) => ({
+      op: this.ops.get(q.op ?? ""),
+      expect: q.expect && { turn: q.expect.turn, darts: q.expect.darts },
+    });
+    switch (c.type) {
+      case "throw":
+        return { type: c.type, dart: dartOf(c.dart), source: sourceOf(c.source), ...queued(c) };
+      case "visit":
+        return { type: c.type, visit: visitOf(c.visit), ...queued(c) };
+      case "takeout":
+        return { type: c.type, ...queued(c) };
+      case "correct":
+        return { type: c.type, turn: c.turn, index: c.index, dart: dartOf(c.dart) };
+      case "game.start":
+      case "game.abandon":
+      case "undo":
+        return { type: c.type };
     }
   }
 
@@ -200,7 +243,9 @@ export function storedPieces(): Pieces {
   let db: Promise<IDBDatabase> | null = null;
   const open = () => {
     db ??= new Promise<IDBDatabase>((resolve) => {
-      const r = indexedDB.open("knurl-camera-log", 1);
+      // The first version put game ids in the log. A new name, because an open tab would hold up a new version.
+      indexedDB.deleteDatabase("knurl-camera-log");
+      const r = indexedDB.open("knurl-camera-log-2", 1);
       r.onupgradeneeded = () => r.result.createObjectStore(STORE);
       resolve(done(r));
     });

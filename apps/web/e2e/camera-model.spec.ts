@@ -348,6 +348,107 @@ test("a camera log records only when asked, goes on after a reload, and is saved
   await ctx.close();
 });
 
+test("a saved camera log of two games has nothing in it to look up the games, the room or the people", async ({
+  browser,
+}) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  // A log from the first version, which held game ids.
+  await camera.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const r = indexedDB.open("knurl-camera-log", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("pieces").add('{"game":"g_old"}\n', [1, 17]);
+        r.onsuccess = () => {
+          r.result.close();
+          resolve();
+        };
+      }),
+  );
+  /** Every id, name and code that goes over the camera's connection. */
+  const secrets = new Set<string>([code]);
+  const collect = (value: unknown, key = ""): void => {
+    if (Array.isArray(value)) value.forEach((v) => collect(v, key));
+    else if (value !== null && typeof value === "object") Object.entries(value).forEach(([k, v]) => collect(v, k));
+    else if (typeof value === "string" && /^(id|op|after|game|view|clientId|name|players|room|pending)$/.test(key))
+      secrets.add(value);
+  };
+  camera.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => collect(JSON.parse(String(payload))));
+    socket.on("framereceived", ({ payload }) => collect(JSON.parse(String(payload))));
+  });
+  await camera.reload();
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  expect(await camera.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).toEqual([
+    "knurl-camera-log-2",
+  ]);
+  await camera.getByText("Camera log", { exact: true }).click();
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  await camera.getByRole("button", { name: "Miss", exact: true }).click();
+
+  // Someone else's program in the room, with its own ids and names in everything it can fill in.
+  const games = await scoreboard.evaluate(async (roomCode) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((resolve) => (ws.onopen = resolve));
+    const seen: string[] = [];
+    let next = () => {};
+    let last: { id: string; summary: { turnIndex: number } } | null = null;
+    ws.onmessage = ({ data }) => {
+      const m = JSON.parse(String(data)) as { type: string; game?: typeof last };
+      if (m.type !== "state") return;
+      last = m.game ?? null;
+      if (last && seen.at(-1) !== last.id) seen.push(last.id);
+      next();
+    };
+    const send = (m: object) =>
+      new Promise<void>((resolve) => {
+        next = resolve;
+        ws.send(JSON.stringify(m));
+      });
+    await send({ type: "hello", protocol: 4, room: roomCode, role: "remote", name: "Zoes phone" });
+    await send({ type: "takeout", id: "zoe-1", op: "zoe-1" });
+    await send({ type: "game.start", id: "zoe-2", config: { kind: "x01", players: ["Zoe", "Bob"], startScore: 301 } });
+    const at = (darts: number) => ({ game: last!.id, turn: 0, darts });
+    const dart = { segment: "S5" };
+    await send({ type: "throw", id: "zoe-3", op: "zoe-3", dart, source: "zoe-camera", expect: at(0) });
+    await send({ type: "correct", id: "zoe-4", turn: 0, index: 0, dart: { segment: "S1" } });
+    await send({ type: "undo", id: "zoe-5" });
+    ws.close();
+    return seen;
+  }, code);
+  expect(games).toHaveLength(2);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("301");
+  await camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(camera.locator(".k-slot").first()).toContainText("Miss", { ignoreCase: true });
+
+  await camera.getByRole("button", { name: "Stop recording" }).click();
+  const download = camera.waitForEvent("download");
+  await camera.getByRole("button", { name: /Save log/ }).click();
+  const text = await readFile(await (await download).path(), "utf8");
+  const lines = text
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as { type: string; game?: number; cause?: { type: string; source?: string } });
+  // Both games are in it, and everything that was done.
+  expect([...new Set(lines.flatMap((l) => l.game ?? []))]).toEqual([1, 2]);
+  const causes = lines.flatMap((l) => l.cause?.type ?? []);
+  for (const type of ["throw", "takeout", "game.start", "correct"]) expect(causes).toContain(type);
+  expect(lines.flatMap((l) => l.cause?.source ?? [])).toContain("other");
+
+  for (const secret of [...games, "Zoe", "Zoes phone", "zoe-3", "Bob", "Ann"]) expect([...secrets]).toContain(secret);
+  // As a whole word: a name of a few letters can be a part of another word.
+  const words = new Set(text.match(/[\w-]+/g));
+  for (const secret of secrets) for (const word of secret.split(/\s+/)) expect(words).not.toContain(word);
+  // Nor anything else that looks like an id. The times are only digits.
+  expect(text).not.toMatch(/zoe|g_|\b(?=\d*[a-f])[0-9a-f]{12,}\b/i);
+
+  // The old address, which needed no room code, is gone. The page itself uses the room's.
+  for (const id of games) expect((await camera.request.get(`/api/games/${id}`)).status()).toBe(404);
+  await camera.context().close();
+  await ctx.close();
+});
+
 test("a camera log that can't be stored says so, and scoring goes on", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));

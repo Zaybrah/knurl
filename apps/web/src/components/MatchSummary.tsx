@@ -11,7 +11,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
   const stats = playerStats(game);
   const x01 = game.kind === "x01";
   const match = game.legsToWin > 1;
-  const heat = useMatchHeat(gameId, game) ?? stats.flatMap((s) => s.heat);
+  const heat = useMatchHeat(code, gameId, game) ?? stats.flatMap((s) => s.heat);
   const top = gameTie(game)?.players ?? [game.winner];
   return (
     <div className="tv-won">
@@ -138,7 +138,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
  * The state only holds the last leg's darts, so for a match the heatmap of every leg comes from the
  * server. Null until it arrives (or for a single leg, or if it fails): then the last leg's darts are used.
  */
-function useMatchHeat(gameId: string, game: GameState): HeatPoint[] | null {
+function useMatchHeat(code: string, gameId: string, game: GameState): HeatPoint[] | null {
   const [heat, setHeat] = useState<{ key: string; points: HeatPoint[] } | null>(null);
   // An undo after the match ended can lead to a different finish, so the key includes the final turn.
   const key = `${gameId}:${game.turnIndex}:${currentTurn(game).darts.length}`;
@@ -146,7 +146,7 @@ function useMatchHeat(gameId: string, game: GameState): HeatPoint[] | null {
   useEffect(() => {
     if (!wanted) return;
     let cancelled = false;
-    fetch(`/api/games/${encodeURIComponent(gameId)}`)
+    fetch(`/api/rooms/${encodeURIComponent(code)}/games/${encodeURIComponent(gameId)}`)
       .then((res) => (res.ok ? (res.json() as Promise<{ stats: PlayerStats[] }>) : null))
       .then(
         (r) => r && !cancelled && setHeat({ key, points: r.stats.flatMap((s) => s.heat) }),
@@ -155,6 +155,6 @@ function useMatchHeat(gameId: string, game: GameState): HeatPoint[] | null {
     return () => {
       cancelled = true;
     };
-  }, [gameId, key, wanted]);
+  }, [code, gameId, key, wanted]);
   return wanted && heat?.key === key ? heat.points : null;
 }
