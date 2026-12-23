@@ -422,6 +422,7 @@ test("a saved camera log of two games has nothing in it to look up the games, th
   expect(await camera.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).toEqual([
     "knurl-camera-log-2",
   ]);
+  await expect(camera.locator(".k-slot").first()).toContainText("DB");
   await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await camera.getByRole("button", { name: "Start recording" }).click();

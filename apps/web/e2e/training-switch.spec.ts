@@ -48,10 +48,10 @@ test.describe("the switch for training pictures", () => {
     await expect(board.getByTestId("round")).toHaveCount(0);
     await shot(board, "tv-game-1280");
     await noProblems(board, "TV");
-    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
+    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(2);
     await settings(p);
     await expect(toggle(p)).toBeChecked();
-    await expect(progress(p)).toHaveText("1 sent · 0 waiting");
+    await expect(progress(p)).toHaveText("2 sent · 0 waiting");
     expect((await toggle(p).locator("..").boundingBox())!.height).toBeGreaterThanOrEqual(48);
     await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
     await noProblems(p.camera, "on");
@@ -100,11 +100,11 @@ test.describe("the switch for training pictures", () => {
   test("deletes this phone's pictures, those that wait and those on the server", async ({ browser }) => {
     const p = await trainingPhone(browser);
     await p.go();
-    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
+    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(2);
     await p.camera.route(PICTURES, (route) => route.abort());
     await p.remote({ type: "throw", dart: { segment: "T20" } });
     await settings(p);
-    await expect(progress(p)).toContainText("1 sent · 1 waiting");
+    await expect(progress(p)).toContainText("2 sent · 1 waiting");
     await expect(p.camera.getByText("Turning this off deletes the picture that is waiting.")).toBeVisible();
     const button = p.camera.getByRole("button", { name: "Delete this phone's pictures" });
     const answer = () =>
@@ -123,12 +123,12 @@ test.describe("the switch for training pictures", () => {
       "The waiting pictures are deleted. The ones on the server aren't: there's no connection. Try again.",
     );
     await expect(progress(p)).toContainText("0 waiting");
-    expect(await p.stored()).toHaveLength(1);
+    expect(await p.stored()).toHaveLength(2);
     await noProblems(p.camera, "not deleted");
     await p.camera.unroute("**/api/training/phone**");
     question = answer();
     await button.click();
-    expect(await question).toContain("also the 1 already sent?");
+    expect(await question).toContain("also the 2 already sent?");
     await expect(p.camera.getByTestId("training-said")).toHaveText("Deleted. New pictures will still be saved.");
     expect(await p.stored()).toEqual([]);
     await p.camera.unroute(PICTURES);
@@ -140,7 +140,7 @@ test.describe("the switch for training pictures", () => {
   test("makes no picture without a connection to the room", async ({ browser }) => {
     const p = await trainingPhone(browser);
     await p.go();
-    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
+    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(2);
     await p.ctx.setOffline(true);
     await expect(p.camera.getByTestId("phone-bar")).toContainText("Offline");
     // Long enough for a picture of the whole view, if it could.
@@ -151,7 +151,7 @@ test.describe("the switch for training pictures", () => {
     await expect(p.camera.getByTestId("connection")).toHaveText("Connected", { timeout: 15_000 });
     await settings(p);
     await expect(progress(p)).toContainText("0 waiting");
-    expect(await p.stored()).toHaveLength(1);
+    expect(await p.stored()).toHaveLength(2);
     await p.ctx.close();
   });
 
@@ -180,12 +180,13 @@ test.describe("the switch for training pictures", () => {
     const p = await trainingPhone(browser);
     await p.camera.route(PICTURES, (route) => route.abort());
     await p.go();
-    await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
     await settings(p);
+    await expect(progress(p)).toContainText("2 waiting");
     await p.camera.getByLabel("Scoring source").selectOption("manual");
     await expect(toggle(p)).toBeChecked();
     await expect(p.camera.getByText("While you score by tapping, this phone makes no new pictures.")).toBeVisible();
-    await expect(progress(p)).toContainText("1 waiting");
+    await expect(progress(p)).toContainText("2 waiting");
     await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
     await noProblems(p.camera, "tapping");
     await shot(p.camera, "tapping-390");
@@ -216,7 +217,7 @@ test.describe("the switch for training pictures", () => {
     await expect(sign(p)).toHaveText("Saving pictures");
     await expect(camera(board)).toHaveText("Camera saves pictures");
     await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
-    // After a stop no dart is trusted until the board was empty, and this model always sees one. So start afresh.
+    // After a stop no dart is trusted until the board was empty. So start afresh.
     await p.go(true);
     await settings(p);
     // The owner removes the phone.

@@ -15,7 +15,10 @@ async function emptyRoom(page: Page): Promise<string> {
   return ((await (await page.request.post(`${TRAINING_URL}/api/rooms`)).json()) as { code: string }).code;
 }
 
-/** A phone that scores with the model, with a drawn board for a camera, in a room where a game goes on. */
+/**
+ * A phone that scores with the model, with a drawn board for a camera, in a room where a game goes on. Then it makes a picture
+ * of the empty board, and then of a dart in the bull.
+ */
 export async function trainingPhone(
   browser: Browser,
   { saving = true, playing = true, viewport = { width: 390, height: 844 } } = {},
@@ -40,7 +43,8 @@ export async function trainingPhone(
     },
     [phone, saving] as const,
   );
-  await dartsInScene(ctx);
+  // Long enough for a picture of the empty board first.
+  await dartsInScene(ctx, playing, 1500);
   await ctx.addInitScript(({ outer, inner }) => {
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [1920, 1080];
