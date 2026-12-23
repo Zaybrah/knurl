@@ -362,3 +362,31 @@ describe("limits", () => {
     expect(performance.now() - start).toBeLessThan(500);
   });
 });
+
+describe("times that say nothing, and doubles", () => {
+  it("only replaces a dart that was reported at the same moment, not one from a queue that arrived then", () => {
+    const m = new VisitMerge(RULES);
+    const others = { othersWatching: true };
+    m.report("a", { segment: "T20", x: 0, y: -102, at: 1000, queued: true }, others);
+    m.report("a", { segment: "D3", x: 0, y: 165, at: 1200 }, others);
+    const landed = { segment: "S11", x: -130, y: 0, at: 1300 } as const;
+    expect(m.report("a", landed, others).outcome).toBe("held");
+    expect(m.report("b", { ...landed, at: 1500 }, others).changes).toEqual([
+      { type: "replace", index: 1, dart: landed },
+    ]);
+  });
+
+  it("keeps a dart out that someone took back, also when it was near one the camera sees again", () => {
+    const m = new VisitMerge(RULES);
+    const others = { othersWatching: true };
+    m.report("a", { segment: "T20", x: 0, y: -102, at: 1000 }, others);
+    m.report("b", { segment: "T20", x: 0, y: -102, at: 1100 }, others);
+    m.tookOut();
+    const near = { segment: "T20", x: 9, y: -102 } as const;
+    expect(m.report("reloaded", { ...near, at: 5000 }, { othersWatching: false }).outcome).toBe("counted");
+    m.undoLast();
+    // Another camera is a bit later with it. Much later, it is a new dart.
+    expect(m.report("b", { ...near, at: 6000 }, others)).toEqual({ changes: [], outcome: "merged" });
+    expect(m.report("a", { ...near, at: 9000 }, others).outcome).toBe("counted");
+  });
+});

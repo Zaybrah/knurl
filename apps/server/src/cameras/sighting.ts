@@ -9,6 +9,8 @@ export interface Sighting {
   confidence?: number;
   /** When the server received it, in ms. */
   at: number;
+  /** Made while the camera was offline: `at` is when it arrived, which says nothing about when it was seen. */
+  queued?: boolean;
 }
 
 type Place = Pick<Sighting, "x" | "y">;
