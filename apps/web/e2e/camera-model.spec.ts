@@ -43,6 +43,11 @@ test("with the model file on the server, the camera model scores darts and the c
   // ONNX Runtime and the model load, then the stand-in model reports the board and one dart in the bull.
   await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
+  // The page asks for 1080p; without a size, this camera gives 640x480.
+  const size = await camera
+    .getByTestId("camera-video")
+    .evaluate((v: HTMLVideoElement) => [v.videoWidth, v.videoHeight]);
+  expect(size).toEqual([1920, 1080]);
   // The same tip in later frames is the same dart.
   await camera.waitForTimeout(1500);
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451");

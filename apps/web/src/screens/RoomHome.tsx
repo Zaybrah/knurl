@@ -7,7 +7,7 @@ const ROLES = [
   {
     role: "camera",
     title: "Camera",
-    meta: "Sits by the board and reports darts. Tap scoring for now; automatic scoring is experimental.",
+    meta: "Sits by the board and reports darts. You tap them in; automatic scoring is experimental.",
     Icon: Camera,
   },
   {
