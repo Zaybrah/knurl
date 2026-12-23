@@ -4,7 +4,7 @@ A phone that scores with the [camera model](self-hosting.md#camera-model-experim
 
 ## Recording one
 
-1. On the camera page, choose **Camera model** as the scoring source.
+1. On the camera page, choose **Try the camera**.
 2. Open **Camera settings**, then **Camera log**, and press **Start recording**. The page shows "Recording log" next to Camera settings, also when those are closed. With the phone on its side it is at the top.
 3. Play. Correct wrong darts on a remote: the log then also holds what they should have been.
 4. Press **Save log as a file**, and share the file if you want to. **Delete log** removes it from the phone.

@@ -1,3 +1,4 @@
+import type { Member } from "@knurl/protocol";
 import {
   CRICKET_TARGETS,
   playerStats,
@@ -9,10 +10,10 @@ import {
 } from "@knurl/rules";
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, PicturesLine, picturesText, savesPictures, TvBar } from "../components/Bars";
+import { DeviceDots, PicturesLine, isIdle, picturesText, savesPictures, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
@@ -193,8 +194,7 @@ function Lobby({
                 key={m.clientId}
                 Icon={icon[m.role]}
                 title={m.name ?? m.role[0]!.toUpperCase() + m.role.slice(1)}
-                meta={m.role}
-                pictures={savesPictures(m)}
+                meta={m.role === "camera" ? <CameraLine member={m} /> : m.role}
               />
             ))}
             {others.length === 0 && (
@@ -216,18 +216,34 @@ function Lobby({
   );
 }
 
-/** `pictures`: it saves training pictures. Here people look when they come in, so it says what that means. */
-function Device({
-  Icon,
-  title,
-  meta,
-  pictures = false,
-}: {
-  Icon: typeof Tv;
-  title: string;
-  meta: string;
-  pictures?: boolean;
-}) {
+/** Someone who walks past the board doesn't change what the TV says. */
+const LOST_MS = 5000;
+const CAMERA_LINE = {
+  watching: { text: "Counts darts once a game starts" },
+  "no-board": { text: "Can't see the board", ink: true },
+  starting: { text: "Getting ready" },
+  error: { text: "Not working. Check the phone.", ink: true },
+};
+
+/** What a camera can do now. Here people look when they come in, so one that saves pictures says what that means. */
+function CameraLine({ member: m }: { member: Member }) {
+  const status = m.camera?.status;
+  const [shown, setShown] = useState(status);
+  if (status !== "no-board" && shown !== status) setShown(status);
+  const lost = status === "no-board" && shown !== "no-board";
+  useEffect(() => {
+    if (!lost) return;
+    const timer = setTimeout(() => setShown("no-board"), LOST_MS);
+    return () => clearTimeout(timer);
+  }, [lost]);
+  if (savesPictures(m)) return <span className="ink">Saves pictures of the board. You can get in them.</span>;
+  if (isIdle(m)) return "Doesn't count darts by itself";
+  if (!shown) return "Camera";
+  const line: { text: string; ink?: boolean } = CAMERA_LINE[shown];
+  return line.ink ? <span className="ink">{line.text}</span> : line.text;
+}
+
+function Device({ Icon, title, meta }: { Icon: typeof Tv; title: string; meta: ReactNode }) {
   return (
     <div className="tv-device">
       <span className="tv-device__icon">
@@ -235,13 +251,9 @@ function Device({
       </span>
       <span>
         <span className="tv-device__title">{title}</span>
-        {pictures ? (
-          <span className="tv-label tv-device__pictures">Saves pictures of the board. You can get in them.</span>
-        ) : (
-          <span className="tv-label tv-device__role">{meta}</span>
-        )}
+        <span className="tv-label tv-device__role">{meta}</span>
       </span>
-      <span className="tv-device__state">Ready</span>
+      <span className="tv-device__state">Connected</span>
     </div>
   );
 }
