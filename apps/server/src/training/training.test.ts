@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app";
 import { Store } from "../store";
 import { fakeJpeg, segment } from "./fake-jpeg";
-import type { DiskSpace } from "./training-store";
+import { TrainingStore, type DiskSpace } from "./training-store";
 
 const CODE = "a-Long-Random-Code-4711";
 const HOUR = 3_600_000;
@@ -46,6 +46,9 @@ function unzip(file: Buffer): Map<string, Buffer> {
   expect(at).toBe(end);
   return out;
 }
+
+type Darts = { segment: string; auto?: true }[];
+const darts = (all: Darts) => all.map((d) => d.segment + (d.auto ? "*" : "")).join(" ");
 
 interface Options {
   code?: string;
@@ -165,6 +168,16 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
   return {
     ...{ app, base, clock, ask, owner, addPhone, send, stop, files },
     overview: async () => (await owner("GET", "/")).json<Overview>(),
+    /** The visits in a download of everything: the darts, `complete` and `check`. */
+    download: async () => {
+      const { url } = (await owner("POST", "/download")).json<{ url: string }>();
+      const files = [...unzip((await app.inject({ url })).rawPayload)];
+      const visits = files.filter(([name]) => name.endsWith("visits.jsonl")).map(([, data]) => data.toString());
+      return visits
+        .flatMap((text) => text.trim().split("\n"))
+        .map((line) => JSON.parse(line) as { darts: Darts; complete: boolean; check: boolean })
+        .map((v) => [darts(v.darts), v.complete, v.check]);
+    },
     rows: () => {
       const db = new DatabaseSync(join(base, "training", "training.db"));
       const rows = db.prepare("SELECT * FROM pictures ORDER BY rowid").all() as Record<string, unknown>[];
@@ -642,12 +655,7 @@ describe("the score beside the pictures", () => {
       const db = new DatabaseSync(join(s.base, "training", "training.db"));
       const rows = db.prepare("SELECT * FROM visits ORDER BY evening, game, turn").all() as Record<string, string>[];
       db.close();
-      const show = (json: string | null) =>
-        json === null
-          ? null
-          : (JSON.parse(json) as { segment: string; auto?: true }[])
-              .map((d) => d.segment + (d.auto ? "*" : ""))
-              .join(" ");
+      const show = (json: string | null) => (json === null ? null : darts(JSON.parse(json) as Darts));
       return rows.map((v) => [v.game, v.turn, show(v.darts!), show(v.camera!), v.complete]);
     };
     return { ...s, ...p, a, b, id, visits };
@@ -690,7 +698,141 @@ describe("the score beside the pictures", () => {
       [1, 1, "", "S1", 1],
     ]);
     await g.remote({ type: "undo" });
-    expect(g.visits()).toEqual([[1, 0, "T20", "T20 MISS* MISS*", 0]]);
+    expect(g.visits()).toEqual([
+      [1, 0, "T20", "T20 MISS* MISS*", 0],
+      [1, 1, "", "S1", 0],
+    ]);
+  });
+
+  it("remembers that a turn was undone, so that its older pictures don't go with the new darts", async () => {
+    const g = await game();
+    const tips = (segment: string) => [{ x: 500, y: 300, segment, confidence: 0.9 }] as TrainingPicture["tips"];
+    await g.camera({ type: "takeout" });
+    await g.seen("T20", 0, -102);
+    await g.send(g.a.key, { game: g.id, turn: 1, tips: tips("T20") });
+    await g.remote({ type: "undo" });
+    await g.remote({ type: "undo" });
+    await g.remote({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    // Also when the camera sees exactly what is in the score now.
+    await g.send(g.a.key, { game: g.id, turn: 1, tips: tips("S1") });
+    expect(await g.download()).toEqual([
+      ["T20 MISS* MISS*", false, true],
+      ["S1", false, true],
+    ]);
+    // A picture of a turn in which nothing was counted.
+    await g.camera({ type: "takeout" });
+    await g.send(g.a.key, { game: g.id, turn: 2, tips: tips("S7") });
+    await g.remote({ type: "undo" });
+    await g.remote({ type: "takeout" });
+    await g.seen("S7", 40, 120);
+    expect((await g.download())[2]).toEqual(["S7", false, true]);
+  });
+
+  it("knows of a change that came while the first picture was being written", async () => {
+    let release: (() => void) | undefined;
+    let hold = false;
+    const s = await start({
+      diskSpace: async () => {
+        if (hold) await new Promise<void>((resolve) => (release = resolve));
+        return { free: 100e9, total: 200e9 };
+      },
+    });
+    const { key } = await s.addPhone();
+    const p = await playing(s);
+    const id = await p.newGame();
+    await p.seen("T20", 0, -102);
+    hold = true;
+    const sending = s.send(key, { game: id });
+    await expect.poll(() => release).toBeDefined();
+    await p.remote({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" } });
+    release!();
+    expect((await sending).statusCode).toBe(201);
+    // At once, not only when a download compares it with the game.
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    const [visit] = db.prepare("SELECT darts, complete FROM visits").all();
+    db.close();
+    expect([darts(JSON.parse(String(visit!.darts)) as Darts), visit!.complete]).toEqual(["S1", 0]);
+    expect(await s.download()).toEqual([["S1", false, true]]);
+  });
+
+  it("finds changes that were made while there was no code, at the start and before forgetting the game", async () => {
+    const g = await game();
+    await g.seen("S5", -43, -126);
+    await g.camera({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    await g.stop();
+    const off = await start({ dir: g.base, code: "" });
+    const p = await playing(off);
+    await p.remote({ type: "correct", turn: 1, index: 0, dart: { segment: "T1" } });
+    expect(g.visits()[1]).toEqual([1, 1, "S1", null, 1]);
+    await off.stop();
+    const on = await start({ dir: g.base });
+    expect(await on.download()).toEqual([
+      ["T20 S5 MISS*", false, true],
+      ["T1", false, true],
+    ]);
+    await on.stop();
+    // Without a code all the time: found when the link to the game goes.
+    const again = await start({ dir: g.base, code: "" });
+    const q = await playing(again);
+    await q.remote({ type: "correct", turn: 1, index: 0, dart: { segment: "S18" } });
+    await again.stop();
+    await (await start({ dir: g.base, code: "", now: START + 49 * HOUR })).stop();
+    expect(g.visits()[1]).toEqual([1, 1, "S18", null, 0]);
+  });
+
+  it("finds a change that couldn't be written down, before a download and at the next one", async () => {
+    const g = await game();
+    await g.camera({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    /** Writing down the score fails during this. */
+    const failing = async (change: () => Promise<unknown>) => {
+      const db = new DatabaseSync(join(g.base, "training", "training.db"));
+      db.exec("CREATE TRIGGER no_visits BEFORE UPDATE ON visits BEGIN SELECT RAISE(ABORT, 'no'); END");
+      await change();
+      db.exec("DROP TRIGGER no_visits");
+      db.close();
+    };
+    await failing(() => g.remote({ type: "correct", turn: 1, index: 0, dart: { segment: "T1" } }));
+    expect(g.visits()[1]).toEqual([1, 1, "S1", null, 1]);
+    expect((await g.download())[1]).toEqual(["T1", false, true]);
+
+    await g.camera({ type: "takeout" });
+    await g.seen("S2", 60, 90);
+    await failing(() => g.remote({ type: "correct", turn: 2, index: 0, dart: { segment: "S15" } }));
+    // The next change comes from a camera. That doesn't mean that nobody changed anything.
+    await g.seen("S3", 0, 120);
+    expect(g.visits()[2]).toEqual([1, 2, "S15 S3", null, 0]);
+    // From then on it is followed again.
+    await g.camera({ type: "takeout" });
+    await g.seen("S4", 80, -80);
+    expect(g.visits()[3]).toEqual([1, 3, "S4", null, 1]);
+  });
+
+  it("also forgets the room and the games when a score can't be compared", async () => {
+    const g = await game();
+    await g.stop();
+    const store = new TrainingStore({
+      ...{ dir: join(g.base, "training"), code: undefined, maxBytes: 1e6, now: () => START + 49 * HOUR },
+      turnsOf: () => {
+        throw new Error("unreadable");
+      },
+    });
+    expect(allFiles(g.base)).toContain("ROOM22");
+    expect(() => store.cleanup()).toThrow("unreadable");
+    store.close();
+    expect(allFiles(g.base)).not.toContain("ROOM22");
+  });
+
+  it("doesn't call an evening changed when nothing was", async () => {
+    const g = await game();
+    await g.download();
+    const downloaded = async () => (await g.overview()).evenings[0]!.downloaded;
+    expect(await downloaded()).toBe(true);
+    await g.stop();
+    const again = await start({ dir: g.base });
+    expect((await again.overview()).evenings[0]!.downloaded).toBe(true);
   });
 
   it("writes down nothing for games without pictures, and each game that has them apart", async () => {

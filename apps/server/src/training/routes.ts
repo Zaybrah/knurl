@@ -4,7 +4,6 @@ import {
   TRAINING_REQUEST_BYTES,
   unpackPicture,
 } from "@knurl/protocol/training";
-import type { Turn } from "@knurl/rules";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
@@ -26,8 +25,6 @@ const LINK_MS = MINUTE;
 
 interface TrainingRoutes {
   store: TrainingStore;
-  /** The turns of a game, or null when it wasn't played in this room. */
-  turnsOf: (room: string, game: string) => readonly Turn[] | null;
   now: () => number;
 }
 
@@ -60,7 +57,7 @@ function counter(windowMs: number, now: () => number) {
  * - `Authorization: Code …`, the private code: everything.
  * - `Authorization: Bearer …`, a phone's own key: send pictures, and delete that phone's.
  */
-export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
+export function trainingRoutes({ store, now }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
   const perMinute = counter(MINUTE, now);
   const perDay = counter(DAY, now);
@@ -127,9 +124,8 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
         if (!jpeg || Math.max(jpeg.width, jpeg.height) > TRAINING_PICTURE_SIDE)
           return reply.code(400).send({ error: "Not a training picture" });
         const { info } = picture;
-        const turns = turnsOf(info.room, info.game);
-        if (info.age > MAX_AGE_MS || !turns) return reply.code(410).send({ error: "That game is gone" });
-        const saved = await store.save(phoneOf(req), info, jpeg, deletions.get(req)!, turns);
+        const saved = info.age > MAX_AGE_MS ? "gone" : await store.save(phoneOf(req), info, jpeg, deletions.get(req)!);
+        if (saved === "gone") return reply.code(410).send({ error: "That game is gone" });
         if (saved === "deleted") return reply.code(410).send({ error: "Deleted while it was being sent" });
         if (saved !== "saved") return reply.code(507).send({ error: "No room for more pictures", storage: saved });
         perDay.add(phoneOf(req));
@@ -223,6 +219,7 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
       const versions = new Map<string, number>();
       function* evenings() {
         for (const id of ids) {
+          store.compareScores(id);
           versions.set(id, store.versionOf(id));
           const e = store.evening(id);
           if (e) yield e;

@@ -45,7 +45,8 @@ const MIGRATIONS = [
   );
   CREATE INDEX pictures_evening ON pictures(evening, taken_at);
   CREATE INDEX pictures_phone ON pictures(phone);`,
-  // The score beside the pictures. `camera`: the darts before a person first changed them.
+  // The score beside the pictures. `camera`: the darts before a person first changed them. `complete`: every change was
+  // written down when it was made; otherwise the pictures can be from before one that nobody knows of.
   `CREATE TABLE visits (
     evening TEXT NOT NULL REFERENCES evenings(id) ON DELETE CASCADE,
     game INTEGER NOT NULL,
@@ -73,11 +74,13 @@ export interface TrainingOptions {
   code: string | undefined;
   maxBytes: number;
   now?: () => number;
+  /** A game's turns as they are now, or null when it isn't a game of this room, or no longer. */
+  turnsOf: (room: string, game: string) => readonly Turn[] | null;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
 }
 
 export type Storage = "ok" | "full" | "disk-full";
-export type Saved = "saved" | "full" | "disk-full" | "deleted";
+export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone";
 
 export interface EveningInfo {
   id: string;
@@ -125,6 +128,8 @@ export class TrainingStore {
   private readonly now: () => number;
   private readonly diskSpace: (dir: string) => Promise<DiskSpace>;
   private readonly codeHash: Buffer | undefined;
+  /** Games of which a change couldn't be written down. */
+  private readonly missed = new Set<string>();
   /** Of pictures that are being written, so that many at once can't go over the maximum. */
   private reserved = 0;
   /** How often each phone's pictures were deleted, and everyone's. */
@@ -146,7 +151,6 @@ export class TrainingStore {
       this.transaction(() => this.db.exec(`${MIGRATIONS[v]!} PRAGMA user_version = ${v + 1};`));
     if (o.code !== undefined) this.forgetPhonesOfOldCode(o.code);
     this.repair();
-    this.cleanup();
   }
 
   close(): void {
@@ -206,8 +210,17 @@ export class TrainingStore {
     this.dropEmptyEvenings();
   }
 
-  /** Forgets which room and games the pictures of a while ago are from. */
+  /** Forgets which room and games the pictures of a while ago are from. For at the start, and every hour. */
   cleanup(): void {
+    try {
+      // After this it can't be done any more. Without a code nothing was written down in the meantime.
+      this.compareScores();
+    } finally {
+      this.forgetOldLinks();
+    }
+  }
+
+  private forgetOldLinks(): void {
     const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
     const start = changes();
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
@@ -287,9 +300,9 @@ export class TrainingStore {
     info: TrainingPicture,
     jpeg: { data: Buffer; width: number; height: number },
     deletions: number,
-    /** The game's turns now. */
-    turns: readonly Turn[],
   ): Promise<Saved> {
+    const turnsNow = () => this.o.turnsOf(info.room, info.game);
+    if (!turnsNow()) return "gone";
     const bytes = onDisk(jpeg.data.length);
     if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
     const id = randomBytes(16).toString("hex");
@@ -303,6 +316,12 @@ export class TrainingStore {
       if (deletions !== this.deletionsOf(phone) || !this.isOn(phone)) {
         await rm(path, { force: true });
         return "deleted";
+      }
+      // Not from before the file was written: until the game has a picture, its changes aren't written down.
+      const turns = turnsNow();
+      if (!turns) {
+        await rm(path, { force: true });
+        return "gone";
       }
       this.insert(id, phone, info, jpeg, turns);
       return "saved";
@@ -368,28 +387,54 @@ export class TrainingStore {
     )[0]!;
     this.run("INSERT INTO evening_games VALUES (?, ?, ?)", evening, next, game);
     // What was thrown before this picture. From here on every change is written down.
-    this.updateVisits(evening, next, turns, { byPerson: false, complete: false });
+    this.updateVisits(evening, next, turns, { byPerson: false, followed: false });
     return next;
   }
 
   /** The score of a game changed. Does nothing for a game without pictures. */
   scoreChanged({ game, turns, byPerson }: { game: string; turns: readonly Turn[]; byPerson: boolean }): void {
-    const at = this.all<{ evening: string; number: number }>(
-      "SELECT evening, number FROM evening_games WHERE game = ?",
-      game,
-    );
-    if (at.length === 0) return;
-    this.transaction(() => {
-      for (const { evening, number } of at) this.updateVisits(evening, number, turns, { byPerson, complete: true });
-    });
+    try {
+      const at = this.all<{ evening: string; number: number }>(
+        "SELECT evening, number FROM evening_games WHERE game = ?",
+        game,
+      );
+      if (at.length === 0) return;
+      const followed = !this.missed.has(game);
+      this.transaction(() => {
+        for (const { evening, number } of at) this.updateVisits(evening, number, turns, { byPerson, followed });
+      });
+      this.missed.delete(game);
+    } catch (e) {
+      this.missed.add(game);
+      throw e;
+    }
   }
 
+  /**
+   * Looks for changes that were never written down, in one evening or in all: made while there was no code, or when
+   * writing failed. Only for as long as it is known which games the pictures are from.
+   */
+  compareScores(evening?: string): void {
+    const games = this.all<{ evening: string; number: number; game: string; room: string }>(
+      `SELECT g.evening, g.number, g.game, e.room FROM evening_games g JOIN evenings e ON e.id = g.evening
+       WHERE g.game IS NOT NULL AND e.room IS NOT NULL AND (?1 IS NULL OR e.id = ?1)`,
+      evening ?? null,
+    );
+    for (const g of games) {
+      const turns = this.o.turnsOf(g.room, g.game);
+      if (turns)
+        this.transaction(() => this.updateVisits(g.evening, g.number, turns, { byPerson: false, followed: false }));
+    }
+  }
+
+  /** `followed`: this is the only change since the last one. Otherwise nobody knows what happened to what differs. */
   private updateVisits(
     evening: string,
     game: number,
     turns: readonly Turn[],
-    { byPerson, complete }: { byPerson: boolean; complete: boolean },
+    { byPerson, followed }: { byPerson: boolean; followed: boolean },
   ): void {
+    let changes = 0;
     const known = new Map(
       this.all<{ turn: number; darts: string }>(
         "SELECT turn, darts FROM visits WHERE evening = ? AND game = ?",
@@ -401,15 +446,26 @@ export class TrainingStore {
       const darts = JSON.stringify(turn);
       const before = known.get(i);
       if (before === darts || (before === undefined && darts === "[]")) return;
-      this.run(
+      changes += this.run(
         `INSERT INTO visits VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT DO UPDATE SET darts = excluded.darts, camera = COALESCE(camera, excluded.camera)`,
-        ...[evening, game, i, darts, byPerson ? (before ?? "[]") : null, complete ? 1 : 0],
+         ON CONFLICT DO UPDATE SET darts = excluded.darts, camera = COALESCE(camera, excluded.camera),
+           complete = MIN(complete, excluded.complete)`,
+        ...[evening, game, i, darts, byPerson ? (before ?? "[]") : null, followed ? 1 : 0],
       );
     });
-    // A turn that was undone.
-    this.run("DELETE FROM visits WHERE evening = ? AND game = ? AND turn >= ?", evening, game, turns.length);
-    this.changed(evening);
+    // Turns that were undone. Remembered for good: their pictures are from before, whatever is thrown in them next.
+    const undone = [evening, game, turns.length];
+    changes += this.run(
+      `UPDATE visits SET darts = '[]', complete = 0
+       WHERE evening = ? AND game = ? AND turn >= ? AND (complete = 1 OR darts <> '[]')`,
+      ...undone,
+    );
+    changes += this.run(
+      `INSERT OR IGNORE INTO visits SELECT DISTINCT evening, game, turn, '[]', NULL, 0 FROM pictures
+       WHERE evening = ? AND game = ? AND turn >= ?`,
+      ...undone,
+    );
+    if (changes > 0) this.changed(evening);
   }
 
   private changed(evening: string): void {
