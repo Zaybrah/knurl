@@ -1,0 +1,36 @@
+# Camera log
+
+A phone that scores with the [camera model](self-hosting.md#camera-model-experimental) can record what the model saw. It is meant for testing: with it you can find out afterwards why a dart was missed, scored wrong or counted twice.
+
+## Recording one
+
+1. On the camera page, choose **Camera model** as the scoring source.
+2. Open **Camera log** at the bottom and press **Start recording**. The page shows "Recording log" at the top.
+3. Play. Correct wrong darts on a remote: the log then also holds what they should have been.
+4. Press **Save log as a file**, and share the file if you want to. **Delete log** removes it from the phone.
+
+With several phones, record on each of them and save each file.
+
+- **It is off** until you start it, and **Stop recording** turns it off again. It goes on after a reload of the page, and a new tab starts without it.
+- **It stays on the phone** until you save it as a file. It isn't sent to the Knurl server or anywhere else.
+- **It has no pictures, player names or room code.**
+- **It keeps at most 20 MB,** about 4 hours. After that, new parts replace the oldest ones, and the page says so ("Recording log (full)" at the top).
+
+## The file
+
+One JSON object per line. `t` is the phone's clock in milliseconds since 1970. Positions are in mm from the bull, `y` downwards, as in the [protocol](protocol.md).
+
+| `type`    | What happened                           | Fields                                                                                                                                                                                                                                 |
+| --------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start`   | Recording started, or the page reloaded | `format` (1), `version` of Knurl, `model` file                                                                                                                                                                                         |
+| `camera`  | The size of the camera's picture        | `width`, `height`                                                                                                                                                                                                                      |
+| `frame`   | The model looked at a frame             | `ms` it took, `board` (found or not), `tips`: a list of `[x, y, segment, confidence]`                                                                                                                                                  |
+| `sent`    | The phone sent a dart or a takeout      | `what` (`throw` or `takeout`), `op`, `dart`, `source` (`manual` for a tap), `visit` and `nth` (the camera's own count: `view.visit` and `view.dart`), `seq` (the last `state` it had when it saw this), `turn` and `darts` it expected |
+| `answer`  | The server's `ack`                      | `op`, `result`                                                                                                                                                                                                                         |
+| `refused` | The server's `error`                    | `op`, `code`                                                                                                                                                                                                                           |
+| `state`   | The game changed, by anyone             | `seq`, `game`, `turn`, `player` (0 for the first), `darts` in the turn, `cause` (the command) and `by` (the role that sent it)                                                                                                         |
+| `stop`    | Recording stopped                       |                                                                                                                                                                                                                                        |
+
+A dart that is sent again after a lost connection has a second `sent` with the same `op`.
+
+**Lining up two phones:** their clocks differ. Everyone in the room gets the same `state` messages, so compare the `t` of the same `seq` in both files. `seq` starts again when the server restarts.

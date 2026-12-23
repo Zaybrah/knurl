@@ -1,3 +1,4 @@
+import type { DetectionResult } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
@@ -61,9 +62,12 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
 /**
  * The camera model as a Detector. ONNX Runtime and the model are only downloaded when it first starts,
  * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
- * when it sees the board without darts for a few frames.
+ * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame.
  */
-export function cameraModelDetector(onEmptyBoard: () => void): CameraModelDetector {
+export function cameraModelDetector(
+  onEmptyBoard: () => void,
+  onFrame: (result: DetectionResult, width: number, height: number) => void,
+): CameraModelDetector {
   let emptyFrames = 0;
   let lastFrame = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
@@ -82,6 +86,7 @@ export function cameraModelDetector(onEmptyBoard: () => void): CameraModelDetect
         async detect(video) {
           const r = await model.detect(video);
           lastFrame = Date.now();
+          onFrame(r, video.videoWidth, video.videoHeight);
           emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           return {

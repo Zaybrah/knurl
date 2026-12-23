@@ -1394,6 +1394,12 @@ a {
   gap: var(--k-space-2);
   flex-wrap: wrap;
 }
+.camera-log {
+  padding-top: var(--k-space-2);
+}
+.camera-log__saved {
+  overflow-wrap: anywhere;
+}
 .pill {
   display: inline-flex;
   align-items: center;
