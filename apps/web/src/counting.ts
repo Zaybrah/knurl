@@ -1,4 +1,5 @@
 import type { DetectorEvent } from "@knurl/protocol/detector";
+import type { GameState } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
 import type { ShownStatus } from "./shownStatus";
 import type { SpotHint } from "./spotHints";
@@ -15,20 +16,42 @@ export interface Counted {
   darts: readonly (Place | null)[];
   /** The last game in which it counted one. */
   game: string | null;
+  /** The visit in which it last counted a dart, or began to count. */
+  upTo: Place | null;
   /** The darts of a visit that a person ended, for when that is undone (see visitEnds). */
   taken?: readonly (Place | null)[] | undefined;
 }
 
-export const NOTHING_COUNTED: Counted = { darts: [], game: null };
+export const NOTHING_COUNTED: Counted = { darts: [], game: null, upTo: null };
 
-/** `e`: what the camera saw, or that a person ended the visit or took that back. `place`: null without a game. */
-export function countedAfter(before: Counted, e: DetectorEvent | "over" | "back", place: Place | null = null): Counted {
-  const { darts, game, taken } = before;
-  if (e === "over") return { darts: [], game, taken: taken ?? darts };
-  if (e === "back") return { darts: taken ?? darts, game };
-  if (e.type === "dart") return { darts: [...darts, place], game: place?.game ?? game };
+/**
+ * `e`: what the camera saw, that it began to count (see EmptyFirst), or that a person ended the visit or took that back.
+ * `place`: null without a game.
+ */
+export function countedAfter(
+  before: Counted,
+  e: DetectorEvent | "counts" | "over" | "back",
+  place: Place | null = null,
+): Counted {
+  const { darts, game, upTo, taken } = before;
+  if (e === "counts") return { ...before, upTo: place };
+  if (e === "over") return { darts: [], game, upTo, taken: taken ?? darts };
+  if (e === "back") return { darts: taken ?? darts, game, upTo };
+  if (e.type === "dart") return { darts: [...darts, place], game: place?.game ?? game, upTo: place };
   // When it starts, it looks from scratch: what is still in the board is new to it.
-  return e.type === "takeout" || e.status === "starting" ? { darts: [], game } : before;
+  return e.type === "takeout" || e.status === "starting" ? { darts: [], game, upTo } : before;
+}
+
+/**
+ * Whether people entered the darts of a visit that is over, while the camera counted nothing in it and nothing since. Not
+ * for a visit that someone skipped: its misses were filled in.
+ */
+export function missedVisit(id: string, game: GameState, { upTo }: Counted): boolean {
+  if (upTo?.game !== id) return false;
+  return [game.previousTurn, ...game.turns].some(
+    (t) =>
+      t && t.turn > upTo.turn && t.turn < game.turnIndex && (t.entered !== undefined || t.darts.some((d) => !d.auto)),
+  );
 }
 
 /** After the camera is ready it needs a moment to see that the board is empty. No need to ask for anything yet. */
@@ -53,7 +76,7 @@ export interface CountingText {
 }
 
 const NOTHING_SEEN = {
-  none: "No darts seen yet. Tap them below.",
+  none: "No darts seen? Tap them below.",
   far: "Tap darts below, or move the phone closer.",
   steep: "Tap darts below, or move the phone to the front.",
 };
@@ -80,7 +103,7 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * `waiting`: it hasn't seen an empty board yet (see EmptyFirst). `settling`: it only just started to look.
  * `darts`: how many the turn has in the score. `over`: nothing can be added to it. `counted`: what the camera counted for
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
- * for a minute of this game. `hint`: what would make the camera see better.
+ * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better.
  */
 function text({
   status,
@@ -88,10 +111,12 @@ function text({
   settling,
   darts,
   over,
+  connected,
   counted,
   place,
   pulling,
   longWithout,
+  missed,
   hint,
 }: {
   status: ShownStatus;
@@ -99,10 +124,12 @@ function text({
   settling: boolean;
   darts: number;
   over: boolean;
+  connected: boolean;
   counted: Counted;
   place: Place;
   pulling: boolean;
   longWithout: boolean;
+  missed: boolean;
   hint: SpotHint | null;
 }): CountingText {
   if (status === "starting" || (status === "ready" && waiting && settling))
@@ -113,6 +140,7 @@ function text({
     if (over || darts >= 3) return { status: "Take the darts out", line: "Then the camera counts.", ...asks };
     if (darts === 0) return { status: "Take old darts out", line: "Tap new ones below.", ...asks };
     // Not to take them out: that ends the turn, and the rest of it would be lost.
+    if (!connected) return { status: "Not counting yet", unsure: true };
     return { status: "Tap this turn", line: "The camera counts the next one.", unsure: true };
   }
   if (over) return { status: "Take the darts out" };
@@ -120,8 +148,10 @@ function text({
   const fromBefore = counted.darts.some((d) => d?.game !== place.game || (d.turn !== place.turn && !pulling));
   if (fromBefore) return { status: "Take all darts out", line: "Not counted? Tap below.", unsure: true, asks: true };
   // Only until it counts one: a phone that works shouldn't be moved.
-  if (counted.game === place.game || !longWithout) return { status: "Counting darts" };
-  return { status: "Counting darts", line: NOTHING_SEEN[hint ?? "none"] };
+  const nothingYet = counted.game !== place.game && longWithout;
+  if (!nothingYet && !missed) return { status: "Counting darts" };
+  const line = hint === null && nothingYet ? "No darts seen yet. Tap them below." : NOTHING_SEEN[hint ?? "none"];
+  return { status: "Counting darts", line };
 }
 
 /** True once `ms` have passed for this key, counting only the time while `runs`. Another key starts again. */

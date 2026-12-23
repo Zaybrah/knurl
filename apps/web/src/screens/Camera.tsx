@@ -122,7 +122,14 @@ export function Camera({ code }: { code: string }) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
-  const emptyFirst = useMemo(() => new EmptyFirst(turn, setWaiting, modelViews.emptyBoard), [turn, modelViews]);
+  const emptyFirst = useMemo(() => {
+    const onWait = (start: number | null) => {
+      setWaiting(start);
+      // What people tapped in while it waited says nothing about the camera.
+      if (start === null) setCounted((c) => countedAfter(c, "counts", ahead()?.expect));
+    };
+    return new EmptyFirst(turn, onWait, modelViews.emptyBoard);
+  }, [turn, ahead, modelViews]);
   const drawn = useMemo(() => new DrawnBoard(), []);
   const drawingFailed = useCallback(
     (e: unknown) => {
