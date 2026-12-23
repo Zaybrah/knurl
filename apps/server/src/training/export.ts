@@ -52,6 +52,8 @@ pictures.jsonl: one line per picture.
   tips: the darts the model saw, in pixels
   moved: the camera stands somewhere else than at the picture before
   model and app: the versions
+  check: an empty board at the start of a game. The phone takes it for empty because the model sees no darts, so one
+         that the model misses can still be in it. Don't train on it before someone has looked at it
 
 visits.jsonl: one line per visit in the score.
   game and turn: the same numbers as for the pictures
@@ -68,6 +70,8 @@ A visit that nobody changed isn't always right: a mistake may not have been noti
 `;
 
 const isDarts = (turn: Turn): turn is Extract<Turn, readonly unknown[]> => Array.isArray(turn);
+/** Later on, the camera has seen the darts come out before it calls the board empty. Not in a game's first turn. */
+const perhapsEmpty = ({ why, turn }: StoredPicture) => why === "empty" && turn === 0;
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** Whether these darts may not be the ones in the pictures: then someone has to look first. */
@@ -112,7 +116,7 @@ export async function* exportEntries(
       yield { name: `${folder}/${file}`, data };
       const seconds = Math.round((takenAt - e.from) / 1000);
       const info = { file, phone: letter, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
-      lines.push(JSON.stringify({ ...info, board, tips, moved, model, app }));
+      lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: perhapsEmpty(p) }));
     }
     const visits = e.visits.map((v) => {
       const mine = e.pictures.filter((p) => p.game === v.game && p.turn === v.turn);
