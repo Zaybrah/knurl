@@ -11,6 +11,8 @@ const ORT_MODULE = `${ORT_DIR}ort.webgpu.bundle.min.mjs`;
 
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
+/** More than a visit has: print on the board can look like a dart, and must not take the place of a real one. */
+const MAX_TIPS = 10;
 
 /** The source id on throws from the camera model. */
 export const MODEL_SOURCE = "knurl-onnx";
@@ -77,7 +79,7 @@ export function cameraModelDetector(
     const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
     ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
-    const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true });
+    const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true, maxDarts: MAX_TIPS });
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
