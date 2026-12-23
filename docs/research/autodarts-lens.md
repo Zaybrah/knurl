@@ -3,6 +3,8 @@
 *Research for Knurl (working name at the time: Tungsten), December 2026. Author: research agent for the DartsMachine workstream. Every product claim links to its source. Prices are as published in late 2026 and change often.*
 
 > **Update, 19 December 2026:** Gerrit chose the name **Knurl**, Apache-2.0 for the model with a CC BY 4.0 dataset, steel-tip only, and a first version with local play, self-hosting and a public demo site. The decisions are recorded in `docs/decisions/` in the Knurl repository. The section below is kept as it was written.
+>
+> **Update, 23 December 2026:** if Knurl collects training pictures itself, they will not be published after all ([decision 0007](../decisions/0007-own-pictures-private.md)). Where this research proposes an open or public dataset of corrections, that no longer applies.
 
 ## What you need to decide
 

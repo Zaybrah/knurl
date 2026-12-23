@@ -4,7 +4,7 @@ An open-source, self-hostable darts website with your phone as the companion.
 
 ## Vision
 
-Knurl aims to make automatic dart scoring available to anyone with a steel-tip dartboard and a phone. The phone you already own watches the board and scores your throws, or acts as a remote and scoreboard, while the website runs the games, tracks your stats and lets you play others. Everything is open: the code, the detection model, the training data and the game protocol, so you can run it on your own hardware and the community can improve it together. Knurl is the grip pattern machined into a tungsten dart barrel, hence the name.
+Knurl aims to make automatic dart scoring available to anyone with a steel-tip dartboard and a phone. The phone you already own watches the board and scores your throws, or acts as a remote and scoreboard, while the website runs the games, tracks your stats and lets you play others. The code, the detection model and the game protocol are open, so you can run it on your own hardware and the community can improve it together. Knurl is the grip pattern machined into a tungsten dart barrel, hence the name.
 
 ## Quick start
 
@@ -107,4 +107,4 @@ What Knurl stores and logs, and what self-hosters control: [docs/privacy.md](doc
 
 Knurl's code is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). If you run a modified version of Knurl as a network service, you must offer its source code to the people who use it.
 
-The [detection model](https://github.com/Zaybrah/knurl/releases/tag/model-v0.1.0) is released under Apache-2.0. Knurl's own training dataset will be released under CC BY 4.0; see [decision 0003](docs/decisions/0003-model-apache-dataset-cc-by.md).
+The [detection model](https://github.com/Zaybrah/knurl/releases/tag/model-v0.1.0) is released under Apache-2.0. It is trained on the [DeepDarts dataset](https://dx.doi.org/10.21227/05e7-xs69) by William McNally (CC BY 4.0). Knurl has not collected any pictures of its own. If it does, with permission, they are only used for training and testing the model and are not published; see [decision 0007](docs/decisions/0007-own-pictures-private.md).
