@@ -3,9 +3,10 @@ import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { crc32 } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app";
 import { Store } from "../store";
 import { fakeJpeg, segment } from "./fake-jpeg";
@@ -63,14 +64,12 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
   const app = await buildApp({
     store,
     now: () => clock.now,
-    ...(code && {
-      training: {
-        dir: join(base, "training"),
-        code,
-        maxBytes,
-        diskSpace: diskSpace ?? (() => Promise.resolve({ free: 100e9, total: 200e9 })),
-      },
-    }),
+    training: {
+      dir: join(base, "training"),
+      code: code || undefined,
+      maxBytes,
+      diskSpace: diskSpace ?? (() => Promise.resolve({ free: 100e9, total: 200e9 })),
+    },
   });
   await app.ready();
   let open = true;
@@ -115,7 +114,13 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
     ask(method, path, `Code ${code}`, body);
   const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string }>();
   const point = { x: 540, y: 200, confidence: 0.9 };
-  const send = async (key: string, info: Partial<TrainingPicture> = {}, jpeg: Uint8Array = fakeJpeg(1080, 1080)) => {
+  /** With `half`, the second half of it is only sent after that. */
+  const send = async (
+    key: string,
+    info: Partial<TrainingPicture> = {},
+    jpeg: Uint8Array = fakeJpeg(1080, 1080),
+    half?: () => Promise<unknown>,
+  ) => {
     const all: TrainingPicture = {
       ...{
         room: "ROOM22",
@@ -127,11 +132,17 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
       },
       ...{ tips: [], moved: false, model: "knurl-darts-0.1.0.onnx", app: "abc1234", ...info },
     };
+    const body = Buffer.from(packPicture(all, jpeg));
+    async function* parts() {
+      yield body.subarray(0, body.length / 2);
+      await half!();
+      yield body.subarray(body.length / 2);
+    }
     return app.inject({
       method: "POST",
       url: "/api/training/pictures",
       headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_CONTENT_TYPE },
-      payload: Buffer.from(packPicture(all, jpeg)),
+      payload: half ? Readable.from(parts()) : body,
     });
   };
   interface Overview {
@@ -162,6 +173,13 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
     },
   };
 }
+
+/** All that is on the disk about training pictures. */
+const allFiles = (base: string) =>
+  readdirSync(join(base, "training"), { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile())
+    .map((f) => readFileSync(join(f.parentPath, f.name), "latin1"))
+    .join("\n");
 
 it("doesn't exist on a server without a code", async () => {
   const s = await start({ code: "" });
@@ -311,11 +329,7 @@ describe("what is stored", () => {
       s.clock.now += 1000;
     }
     await s.send(key, { game: "g_second" });
-    const everything = () => {
-      const dir = join(s.base, "training");
-      const names = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
-      return names.map((f) => readFileSync(join(f.parentPath, f.name), "latin1")).join("\n");
-    };
+    const everything = () => allFiles(s.base);
     for (const never of ["Annemarie", key, CODE, "127.0.0.1"]) expect(everything()).not.toContain(never);
     await s.stop();
     // Until then it has to know them, so that a phone can send later and corrections are found.
@@ -327,6 +341,45 @@ describe("what is stored", () => {
     const { evenings } = await after.overview();
     expect(evenings.map((e) => e.pictures)).toEqual([21]);
     expect(new Set(after.rows().map((r) => r.game))).toEqual(new Set([1, 2]));
+  });
+
+  it("also forgets the room and the games when the code was taken away, at the start and every hour", async () => {
+    const s = await start();
+    const { key } = await s.addPhone();
+    await s.send(key);
+    await s.stop();
+    const known = ["ROOM22", "g_first"];
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    cleanup.push(() => void vi.useRealTimers());
+    const off = await start({ dir: s.base, code: "", now: START + 47 * HOUR });
+    for (const [method, path, auth] of [
+      ["GET", "/", `Code ${CODE}`],
+      ["GET", "/phone", `Bearer ${key}`],
+      ["DELETE", "/pictures", `Code ${CODE}`],
+    ] as const)
+      expect((await off.ask(method, path, auth)).statusCode).toBe(404);
+    expect((await off.send(key)).statusCode).toBe(404);
+    for (const id of known) expect(allFiles(s.base)).toContain(id);
+    off.clock.now += 2 * HOUR;
+    vi.advanceTimersByTime(HOUR);
+    for (const id of known) expect(allFiles(s.base)).not.toContain(id);
+    await off.stop();
+    // The picture and the phone are still there when the code is back.
+    const on = await start({ dir: s.base, now: START + 50 * HOUR });
+    expect((await on.overview()).evenings.map((e) => e.pictures)).toEqual([1]);
+    expect((await on.send(key)).statusCode).toBe(201);
+    await on.stop();
+    const later = await start({ dir: s.base, code: "", now: START + 100 * HOUR });
+    for (const id of known) expect(allFiles(s.base)).not.toContain(id);
+    await later.stop();
+  });
+
+  it("doesn't tell a phone where things are on the server when that fails", async () => {
+    const s = await start();
+    const { key } = await s.addPhone();
+    rmSync(join(s.base, "training", "pictures"), { recursive: true });
+    const res = await s.send(key);
+    expect([res.statusCode, res.json()]).toEqual([500, { error: "The server couldn't do that" }]);
   });
 
   it("takes only a whole picture that belongs to a game of that room, and nothing extra", async () => {
@@ -512,6 +565,27 @@ describe("deleting", () => {
     expect((await sending).statusCode).toBe(410);
     expect(s.files()).toEqual([]);
     expect((await s.overview()).evenings).toEqual([]);
+  });
+
+  it("also deletes a picture that is halfway in, but not another phone's", async () => {
+    const s = await start();
+    const [a, b] = [await s.addPhone(), await s.addPhone()];
+    const sent = async (meanwhile: () => Promise<{ statusCode: number }>) => {
+      let deleted = 0;
+      const res = await s.send(a.key, {}, fakeJpeg(1080, 1080), async () => {
+        deleted = (await meanwhile()).statusCode;
+      });
+      expect(deleted).toBe(200);
+      return res.statusCode;
+    };
+    expect(await sent(() => s.owner("DELETE", "/pictures"))).toBe(410);
+    expect(await sent(() => s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`))).toBe(410);
+    expect(s.files()).toEqual([]);
+    expect(await sent(() => s.ask("DELETE", "/phone/pictures", `Bearer ${b.key}`))).toBe(201);
+    // One single picture is never the one that is on its way.
+    const [row] = s.rows();
+    expect(await sent(() => s.owner("DELETE", `/pictures/${String(row!.id)}`))).toBe(201);
+    expect(s.files()).toHaveLength(1);
   });
 
   it("marks an evening as test only, until that is changed", async () => {

@@ -5,7 +5,7 @@ import {
   unpackPicture,
 } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { addressKey } from "../address";
@@ -87,6 +87,8 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
   };
   const phones = new WeakMap<FastifyRequest, number>();
   const phoneOf = (req: FastifyRequest) => phones.get(req)!;
+  /** The phone's deletes when it started sending. */
+  const deletions = new WeakMap<FastifyRequest, number>();
   const withKey = async (req: FastifyRequest, reply: FastifyReply) => {
     const key = credential(req, "Bearer");
     const phone = key === null ? null : store.phoneOf(key);
@@ -96,6 +98,12 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
 
   return (app: FastifyInstance, _options: object, done: () => void) => {
     app.addHook("onRequest", async (_req, reply) => void reply.header("cache-control", "no-store"));
+    // What goes wrong here names files and folders of the server: that is for its log.
+    app.setErrorHandler<FastifyError>((err, req, reply) => {
+      if ((err.statusCode ?? 500) < 500) return reply.send(err);
+      req.log.error({ err }, "training pictures: a request failed");
+      return reply.code(500).send({ error: "The server couldn't do that" });
+    });
     app.addContentTypeParser(TRAINING_CONTENT_TYPE, { parseAs: "buffer" }, (_req, body, parsed) => parsed(null, body));
 
     // Before the picture itself is read, so that nobody else can make the server take one in.
@@ -108,6 +116,7 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
       if (perMinute.count(phone) >= PICTURES_PER_MINUTE)
         return tooMany(reply, perMinute.left(phone), "Too many pictures at once");
       perMinute.add(phone);
+      deletions.set(req, store.deletionsOf(phone));
     };
     app.post<{ Body: unknown }>(
       "/pictures",
@@ -120,7 +129,7 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
         const { info } = picture;
         const turns = turnsOf(info.room, info.game);
         if (info.age > MAX_AGE_MS || !turns) return reply.code(410).send({ error: "That game is gone" });
-        const saved = await store.save(phoneOf(req), info, jpeg, turns);
+        const saved = await store.save(phoneOf(req), info, jpeg, deletions.get(req)!, turns);
         if (saved === "deleted") return reply.code(410).send({ error: "Deleted while it was being sent" });
         if (saved !== "saved") return reply.code(507).send({ error: "No room for more pictures", storage: saved });
         perDay.add(phoneOf(req));
