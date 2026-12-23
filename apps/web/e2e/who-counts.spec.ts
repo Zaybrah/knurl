@@ -111,7 +111,10 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await expect(answers).toHaveText(["Tap in the darts myself", "Try the camera"]);
     await expect(answers.first()).toHaveClass(/k-btn--primary/);
     await expect(answers.last()).not.toHaveClass(/k-btn--primary/);
-    await expect(answers.last()).toHaveAccessibleDescription(/it's experimental.*check every dart/);
+    await expect(answers.last()).toHaveAccessibleDescription(
+      /it's experimental.*more than half of them wrong, so check every dart/,
+    );
+    expect(await p.camera.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(viewport.height);
     await noProblems(p.camera, "question");
     await shot(p.camera, `question-${size}`);
     await p.camera.waitForTimeout(500);
