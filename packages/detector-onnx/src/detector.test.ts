@@ -162,7 +162,7 @@ describe("a first find that a closer look doesn't confirm", () => {
     await d.detect(frame);
     const r = await d.detect(frame);
     expect(r.boardFound).toBe(true);
-    expect(r.view!.fill).toBeCloseTo(0.6, 1);
+    expect(boardView(r.calibration, W, H)!.fill).toBeCloseTo(0.6, 1);
   });
 });
 
@@ -197,7 +197,7 @@ describe("points that can't be a board", () => {
     let model: Model = () => ({ points });
     const d = await detector(() => model);
     const r = await d.detect(frame);
-    expect(r).toMatchObject({ boardFound: false, darts: [], view: null });
+    expect(r).toMatchObject({ boardFound: false, darts: [] });
     looks = [];
     model = () => ({ points: good });
     expect((await d.detect(frame)).boardFound).toBe(true);
@@ -230,13 +230,5 @@ describe("boardView", () => {
   it("measures against the short side, whichever way the phone is held", () => {
     const upright = seen(0, 0.5).map((p) => ({ x: p.x - 420, y: p.y + 420 }));
     expect(boardView(upright, H, W)!.fill).toBeCloseTo(0.5, 2);
-  });
-
-  it("comes with each result", async () => {
-    const points = seen(30, 0.6);
-    const d = await detector(() => () => ({ points }));
-    const r = await d.detect(frame);
-    expect(r.view!.oval).toBeCloseTo(0.866, 1);
-    expect(r.view!.fill).toBeCloseTo(0.6, 1);
   });
 });

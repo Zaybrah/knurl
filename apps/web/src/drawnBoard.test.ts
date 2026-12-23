@@ -1,6 +1,6 @@
 import { CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
 import { polar } from "@knurl/rules";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { boardLines, hasRoom } from "./boardLines";
 import { DrawnBoard, drawingLast } from "./drawnBoard";
 import { SpotHints } from "./spotHints";
@@ -310,6 +310,26 @@ it("lets the room hear a dart before the drawing does, and also when the drawing
     ...["room T20", "drawing T20", "Error: no drawing"],
     ...["room S5", "drawing S5", "Error: no drawing"],
   ]);
+});
+
+it("takes the drawing away when measuring the board fails, after the room got its result", () => {
+  const { board, see, lines, visible } = results();
+  see(camera(0), { times: 5 });
+  expect(visible()).toBe(true);
+  vi.spyOn(board.hints, "seen").mockImplementation(() => {
+    throw new Error("no measurement");
+  });
+  const room: string[] = [];
+  const result = drawingLast(
+    () => room.push("result"),
+    () => see(camera(0), { times: 1 }),
+    () => board.takeAway(),
+  );
+  result();
+  result();
+  expect(room).toEqual(["result", "result"]);
+  expect(lines()).toBeNull();
+  expect(board.hints.current()).toBeNull();
 });
 
 describe("the darts", () => {

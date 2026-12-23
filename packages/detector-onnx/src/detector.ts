@@ -5,8 +5,6 @@
 import type * as OrtNs from "onnxruntime-web";
 import {
   applyHomography,
-  boardView,
-  type BoardView,
   CALIBRATION_MM,
   homography,
   isBoard,
@@ -45,8 +43,6 @@ export interface DetectionResult {
   /** Dart tips, most confident first. Empty when the board was not found. */
   darts: Dart[];
   crop: Crop;
-  /** How the camera sees the board; null when it was not found. */
-  view: BoardView | null;
   /** Model run time and total time (crop + preprocess + model + decode), in ms. */
   inferenceMs: number;
   totalMs: number;
@@ -246,9 +242,7 @@ export class Detector {
       this.calThreshold,
       this.maxDarts,
     );
-    const { width, height } = frameSize(frame);
-    const view = result.boardFound ? boardView(result.calibration, width, height) : null;
-    return { ...result, crop, view, inferenceMs, totalMs: performance.now() - t0 };
+    return { ...result, crop, inferenceMs, totalMs: performance.now() - t0 };
   }
 
   async dispose(): Promise<void> {
@@ -312,7 +306,7 @@ export function decodeOutputs(
   dartThreshold: number,
   calThreshold: number,
   maxDarts: number,
-): Omit<DetectionResult, "crop" | "view" | "inferenceMs" | "totalMs"> {
+): Omit<DetectionResult, "crop" | "inferenceMs" | "totalMs"> {
   const plane = g * g;
   const toFrame = (idx: number): Point => {
     const y = Math.floor(idx / g);
