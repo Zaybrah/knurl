@@ -44,7 +44,14 @@ export function manualDetector(): ManualDetector {
 export interface VideoLike {
   requestVideoFrameCallback?(cb: () => void): number;
   cancelVideoFrameCallback?(handle: number): void;
+  getVideoPlaybackQuality?(): { totalVideoFrames: number };
+  readonly paused?: boolean;
 }
+
+/** Browsers can hold back frame callbacks for a video that isn't on screen: then look for a new frame this often. */
+const FRAME_WAIT_MS = 300;
+/** Without a new frame for this long, the detector says it is paused. */
+const PAUSED_AFTER_MS = 3000;
 
 export interface FrameDetectorOptions<Frame extends VideoLike> extends TurnTrackerOptions {
   id: string;
@@ -66,7 +73,8 @@ const timers = globalThis as unknown as {
 /**
  * Wraps a frame-level model as a Detector: runs it on camera frames (never two at once, at most
  * maxFps) and turns the results into dart and takeout events with a TurnTracker. Starting again
- * stops the previous loop; nothing is emitted after stop() or after the signal aborts.
+ * stops the previous loop; nothing is emitted after stop() or after the signal aborts. A frozen picture is not
+ * looked at again, and after a few seconds the status is "paused" until a new frame comes in.
  */
 export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptions<Frame>): Detector<Frame> {
   const now = o.now ?? (() => timers.performance?.now() ?? Date.now());
@@ -84,10 +92,15 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
 
       const tracker = new TurnTracker(o);
       let last = -Infinity;
+      let lastDone = now();
       let running = true;
-      let failing = false;
+      /** The status now is "error" or "paused", which the tracker doesn't know about. */
+      let replaced: "error" | "paused" | null = null;
       let frameHandle: number | undefined;
       let timerHandle: unknown;
+      let watchHandle: unknown;
+      /** The video's frame count at the last pass. */
+      let seen: number | undefined;
       const emit = (e: DetectorEvent) => {
         if (running) ctx.emit(e);
       };
@@ -96,23 +109,49 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
         running = false;
         if (frameHandle !== undefined) video.cancelVideoFrameCallback?.(frameHandle);
         timers.clearTimeout(timerHandle);
+        timers.clearTimeout(watchHandle);
         ctx.signal.removeEventListener("abort", teardown);
         if (stopCurrent === teardown) stopCurrent = null;
       };
+      // 0 or absent: this browser doesn't count them.
+      const frameCount = () => video.getVideoPlaybackQuality?.().totalVideoFrames || undefined;
+      const hasNewFrame = () => {
+        const count = frameCount();
+        return count === undefined ? !video.paused : count !== seen;
+      };
+      /** One pass at the next frame: at its callback, or when a timer finds one first. */
       const schedule = () => {
         if (!running) return;
-        if (video.requestVideoFrameCallback) frameHandle = video.requestVideoFrameCallback(tick);
-        else timerHandle = timers.setTimeout(tick, minGap);
+        const next = (isNew: boolean) => {
+          if (frameHandle !== undefined) video.cancelVideoFrameCallback?.(frameHandle);
+          timers.clearTimeout(timerHandle);
+          if (isNew) tick();
+          else schedule();
+        };
+        frameHandle = video.requestVideoFrameCallback?.(() => next(true));
+        timerHandle = timers.setTimeout(() => next(hasNewFrame()), frameHandle === undefined ? minGap : FRAME_WAIT_MS);
+      };
+      const watch = () => {
+        if (!replaced && now() - lastDone > PAUSED_AFTER_MS) {
+          replaced = "paused";
+          try {
+            emit({ type: "status", status: "paused" });
+          } catch {
+            // The host's emit failed; the next frame reports that.
+          }
+        }
+        watchHandle = timers.setTimeout(watch, PAUSED_AFTER_MS / 6);
       };
       const tick = () => {
         if (!running) return;
         if (now() - last < minGap) return schedule();
         last = now();
+        seen = frameCount();
         // A failed frame, or a host emit callback that throws, reports an error and keeps the loop going.
         const fail = (err: unknown) => {
           if (!running) return;
-          if (!failing) {
-            failing = true;
+          if (replaced !== "error") {
+            replaced = "error";
             try {
               emit({ type: "status", status: "error", message: String(err) });
             } catch {
@@ -125,10 +164,11 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
           .detect(video)
           .then((frame) => {
             if (!running) return;
+            lastDone = now();
             const events = tracker.update(frame);
-            if (failing) {
-              failing = false;
-              // The tracker only reports status changes, so restore the status the error replaced.
+            if (replaced) {
+              replaced = null;
+              // The tracker only reports status changes, so restore the status that was replaced.
               if (!events.some((e) => e.type === "status")) {
                 emit({ type: "status", status: frame.boardFound ? "ready" : "no-board" });
               }
@@ -142,6 +182,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       ctx.signal.addEventListener("abort", teardown);
       emit({ type: "status", status: "starting" });
       schedule();
+      watch();
       return Promise.resolve();
     },
     stop() {
