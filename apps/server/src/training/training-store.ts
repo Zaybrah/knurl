@@ -1,7 +1,7 @@
 import type { TrainingPicture } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { readFile, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -45,7 +45,8 @@ const MIGRATIONS = [
   );
   CREATE INDEX pictures_evening ON pictures(evening, taken_at);
   CREATE INDEX pictures_phone ON pictures(phone);`,
-  // The score beside the pictures. `camera`: the darts before a person first changed them.
+  // The score beside the pictures. `camera`: the darts before a person first changed them. `complete`: every change was
+  // written down when it was made; otherwise the pictures can be from before one that nobody knows of.
   `CREATE TABLE visits (
     evening TEXT NOT NULL REFERENCES evenings(id) ON DELETE CASCADE,
     game INTEGER NOT NULL,
@@ -69,16 +70,19 @@ export interface DiskSpace {
 export interface TrainingOptions {
   /** A folder of its own, on a disk that survives an update of the server. */
   dir: string;
-  code: string;
+  /** Without one, nobody gets in. */
+  code: string | undefined;
   maxBytes: number;
   /** How much must stay free on the disk; 5 GB or a tenth of it, whichever is more, unless this says otherwise. */
   minFreeBytes?: number;
   now?: () => number;
+  /** A game's turns as they are now, or null when it isn't a game of this room, or no longer. */
+  turnsOf: (room: string, game: string) => readonly Turn[] | null;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
 }
 
 export type Storage = "ok" | "full" | "disk-full";
-export type Saved = "saved" | "full" | "disk-full" | "deleted";
+export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone";
 
 export interface EveningInfo {
   id: string;
@@ -103,6 +107,10 @@ export interface PhoneInfo {
   last: number | null;
 }
 
+const database = (dir: string) => join(dir, "training.db");
+/** Whether there are, or were, training pictures here. */
+export const hasTraining = (dir: string) => existsSync(database(dir));
+
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 const onDisk = (bytes: number) => Math.ceil(bytes / BLOCK) * BLOCK;
 const defaultDiskSpace = async (dir: string): Promise<DiskSpace> => {
@@ -121,29 +129,30 @@ export class TrainingStore {
   private readonly maxBytes: number;
   private readonly now: () => number;
   private readonly diskSpace: (dir: string) => Promise<DiskSpace>;
-  private readonly codeHash: Buffer;
+  private readonly codeHash: Buffer | undefined;
+  /** Games of which a change couldn't be written down. */
+  private readonly missed = new Set<string>();
   /** Of pictures that are being written, so that many at once can't go over the maximum. */
   private reserved = 0;
-  /** Goes up at each delete: a picture that was still being written then is deleted too. */
-  private deletions = 0;
+  /** How often each phone's pictures were deleted, and everyone's. */
+  private readonly deletions = new Map<number | "everyone", number>();
 
   constructor(private readonly o: TrainingOptions) {
     this.maxBytes = o.maxBytes;
     this.now = o.now ?? Date.now;
     this.diskSpace = o.diskSpace ?? defaultDiskSpace;
-    this.codeHash = sha256(o.code);
+    this.codeHash = o.code === undefined ? undefined : sha256(o.code);
     this.files = join(o.dir, "pictures");
     mkdirSync(this.files, { recursive: true });
-    this.db = new DatabaseSync(join(o.dir, "training.db"));
+    this.db = new DatabaseSync(database(o.dir));
     this.db.exec(
       "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;",
     );
     const { user_version } = this.db.prepare("PRAGMA user_version").get() as { user_version: number };
     for (let v = user_version; v < MIGRATIONS.length; v++)
       this.transaction(() => this.db.exec(`${MIGRATIONS[v]!} PRAGMA user_version = ${v + 1};`));
-    this.forgetPhonesOfOldCode();
+    if (o.code !== undefined) this.forgetPhonesOfOldCode(o.code);
     this.repair();
-    this.cleanup();
   }
 
   close(): void {
@@ -171,11 +180,11 @@ export class TrainingStore {
   }
 
   /** With another code, the phones that were let in with the old one are out. Their pictures stay. */
-  private forgetPhonesOfOldCode(): void {
+  private forgetPhonesOfOldCode(code: string): void {
     const setting = (name: string) =>
       this.all<{ value: string }>("SELECT value FROM settings WHERE name = ?", name)[0]?.value;
     const salt = setting("salt") ?? randomBytes(16).toString("hex");
-    const check = sha256(salt + this.o.code).toString("hex");
+    const check = sha256(salt + code).toString("hex");
     if (setting("code") === check) return;
     this.transaction(() => {
       this.run("UPDATE phones SET key_hash = NULL");
@@ -203,8 +212,17 @@ export class TrainingStore {
     this.dropEmptyEvenings();
   }
 
-  /** Forgets which room and games the pictures of a while ago are from. */
+  /** Forgets which room and games the pictures of a while ago are from. For at the start, and every hour. */
   cleanup(): void {
+    try {
+      // After this it can't be done any more. Without a code nothing was written down in the meantime.
+      this.compareScores();
+    } finally {
+      this.forgetOldLinks();
+    }
+  }
+
+  private forgetOldLinks(): void {
     const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
     const start = changes();
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
@@ -223,7 +241,7 @@ export class TrainingStore {
   }
 
   isCode(code: string): boolean {
-    return timingSafeEqual(sha256(code), this.codeHash);
+    return this.codeHash !== undefined && timingSafeEqual(sha256(code), this.codeHash);
   }
 
   /** Lets a phone in. Only the phone gets its key; the server keeps a hash. */
@@ -274,16 +292,21 @@ export class TrainingStore {
     return (await this.diskIsFull()) ? "disk-full" : "ok";
   }
 
+  /** For `save`, from the moment a phone starts sending: a delete after that also counts for what is on its way. */
+  deletionsOf(phone: number): number {
+    return (this.deletions.get("everyone") ?? 0) + (this.deletions.get(phone) ?? 0);
+  }
+
   async save(
     phone: number,
     info: TrainingPicture,
     jpeg: { data: Buffer; width: number; height: number },
-    /** The game's turns now. */
-    turns: readonly Turn[],
+    deletions: number,
   ): Promise<Saved> {
+    const turnsNow = () => this.o.turnsOf(info.room, info.game);
+    if (!turnsNow()) return "gone";
     const bytes = onDisk(jpeg.data.length);
     if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
-    const { deletions } = this;
     const id = randomBytes(16).toString("hex");
     const path = join(this.files, `${id}.jpg`);
     const part = join(this.files, `${id}.part`);
@@ -292,9 +315,15 @@ export class TrainingStore {
       if (await this.diskIsFull()) return "disk-full";
       await writeFile(part, jpeg.data, { flag: "wx" });
       await rename(part, path);
-      if (deletions !== this.deletions || !this.isOn(phone)) {
+      if (deletions !== this.deletionsOf(phone) || !this.isOn(phone)) {
         await rm(path, { force: true });
         return "deleted";
+      }
+      // Not from before the file was written: until the game has a picture, its changes aren't written down.
+      const turns = turnsNow();
+      if (!turns) {
+        await rm(path, { force: true });
+        return "gone";
       }
       this.insert(id, phone, info, jpeg, turns);
       return "saved";
@@ -360,28 +389,54 @@ export class TrainingStore {
     )[0]!;
     this.run("INSERT INTO evening_games VALUES (?, ?, ?)", evening, next, game);
     // What was thrown before this picture. From here on every change is written down.
-    this.updateVisits(evening, next, turns, { byPerson: false, complete: false });
+    this.updateVisits(evening, next, turns, { byPerson: false, followed: false });
     return next;
   }
 
   /** The score of a game changed. Does nothing for a game without pictures. */
   scoreChanged({ game, turns, byPerson }: { game: string; turns: readonly Turn[]; byPerson: boolean }): void {
-    const at = this.all<{ evening: string; number: number }>(
-      "SELECT evening, number FROM evening_games WHERE game = ?",
-      game,
-    );
-    if (at.length === 0) return;
-    this.transaction(() => {
-      for (const { evening, number } of at) this.updateVisits(evening, number, turns, { byPerson, complete: true });
-    });
+    try {
+      const at = this.all<{ evening: string; number: number }>(
+        "SELECT evening, number FROM evening_games WHERE game = ?",
+        game,
+      );
+      if (at.length === 0) return;
+      const followed = !this.missed.has(game);
+      this.transaction(() => {
+        for (const { evening, number } of at) this.updateVisits(evening, number, turns, { byPerson, followed });
+      });
+      this.missed.delete(game);
+    } catch (e) {
+      this.missed.add(game);
+      throw e;
+    }
   }
 
+  /**
+   * Looks for changes that were never written down, in one evening or in all: made while there was no code, or when
+   * writing failed. Only for as long as it is known which games the pictures are from.
+   */
+  compareScores(evening?: string): void {
+    const games = this.all<{ evening: string; number: number; game: string; room: string }>(
+      `SELECT g.evening, g.number, g.game, e.room FROM evening_games g JOIN evenings e ON e.id = g.evening
+       WHERE g.game IS NOT NULL AND e.room IS NOT NULL AND (?1 IS NULL OR e.id = ?1)`,
+      evening ?? null,
+    );
+    for (const g of games) {
+      const turns = this.o.turnsOf(g.room, g.game);
+      if (turns)
+        this.transaction(() => this.updateVisits(g.evening, g.number, turns, { byPerson: false, followed: false }));
+    }
+  }
+
+  /** `followed`: this is the only change since the last one. Otherwise nobody knows what happened to what differs. */
   private updateVisits(
     evening: string,
     game: number,
     turns: readonly Turn[],
-    { byPerson, complete }: { byPerson: boolean; complete: boolean },
+    { byPerson, followed }: { byPerson: boolean; followed: boolean },
   ): void {
+    let changes = 0;
     const known = new Map(
       this.all<{ turn: number; darts: string }>(
         "SELECT turn, darts FROM visits WHERE evening = ? AND game = ?",
@@ -393,15 +448,26 @@ export class TrainingStore {
       const darts = JSON.stringify(turn);
       const before = known.get(i);
       if (before === darts || (before === undefined && darts === "[]")) return;
-      this.run(
+      changes += this.run(
         `INSERT INTO visits VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT DO UPDATE SET darts = excluded.darts, camera = COALESCE(camera, excluded.camera)`,
-        ...[evening, game, i, darts, byPerson ? (before ?? "[]") : null, complete ? 1 : 0],
+         ON CONFLICT DO UPDATE SET darts = excluded.darts, camera = COALESCE(camera, excluded.camera),
+           complete = MIN(complete, excluded.complete)`,
+        ...[evening, game, i, darts, byPerson ? (before ?? "[]") : null, followed ? 1 : 0],
       );
     });
-    // A turn that was undone.
-    this.run("DELETE FROM visits WHERE evening = ? AND game = ? AND turn >= ?", evening, game, turns.length);
-    this.changed(evening);
+    // Turns that were undone. Remembered for good: their pictures are from before, whatever is thrown in them next.
+    const undone = [evening, game, turns.length];
+    changes += this.run(
+      `UPDATE visits SET darts = '[]', complete = 0
+       WHERE evening = ? AND game = ? AND turn >= ? AND (complete = 1 OR darts <> '[]')`,
+      ...undone,
+    );
+    changes += this.run(
+      `INSERT OR IGNORE INTO visits SELECT DISTINCT evening, game, turn, '[]', NULL, 0 FROM pictures
+       WHERE evening = ? AND game = ? AND turn >= ?`,
+      ...undone,
+    );
+    if (changes > 0) this.changed(evening);
   }
 
   private changed(evening: string): void {
@@ -493,7 +559,11 @@ export class TrainingStore {
 
   /** Deletes the pictures that fit all that is given, and returns how many: with nothing given, all of them. */
   async delete(which: { id?: string; evening?: string; phone?: number } = {}): Promise<number> {
-    this.deletions++;
+    // One that is on its way has no id yet, so it is never the one that is deleted by its id.
+    if (which.id === undefined) {
+      const whose = which.phone ?? "everyone";
+      this.deletions.set(whose, (this.deletions.get(whose) ?? 0) + 1);
+    }
     const parts = Object.entries(which).filter(([, v]) => v !== undefined);
     const where = parts.length ? `WHERE ${parts.map(([k]) => `${k} = ?`).join(" AND ")}` : "";
     const values = parts.map(([, v]) => v as SQLInputValue);

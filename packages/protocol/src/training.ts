@@ -2,14 +2,16 @@ import { z } from "zod";
 import { RoomCodeSchema, SegmentSchema } from "./schemas";
 
 /**
- * Training pictures: what a camera phone sends when its owner lets it save pictures of the board (see
- * docs/privacy.md). Knurl's own camera page is the only sender, so this isn't part of the open event protocol.
+ * Training pictures: what a camera phone sends when its owner lets it save pictures of the board.
+ * Knurl's own camera page is the only sender, so this isn't part of the open event protocol.
  */
 
 /** The longest side of a picture, in pixels. */
 export const TRAINING_PICTURE_SIDE = 1080;
 /** The most bytes of one request: the picture and what belongs to it. */
 export const TRAINING_REQUEST_BYTES = 1_500_000;
+/** The most bytes of the JSON in it: a real one has about 2,000. Reading a much larger one would hold up the server. */
+const INFO_BYTES = 64_000;
 export const TRAINING_CONTENT_TYPE = "application/x-knurl-picture";
 
 /**
@@ -66,7 +68,7 @@ export function packPicture(info: z.input<typeof TrainingPictureSchema>, jpeg: U
 export function unpackPicture(body: Uint8Array): { info: TrainingPicture; jpeg: Uint8Array } | null {
   if (body.length < 4) return null;
   const length = new DataView(body.buffer, body.byteOffset, 4).getUint32(0);
-  if (length > body.length - 4) return null;
+  if (length > INFO_BYTES || length > body.length - 4) return null;
   let json: unknown;
   try {
     json = JSON.parse(Array.from(body.subarray(4, 4 + length), (c) => String.fromCharCode(c)).join(""));

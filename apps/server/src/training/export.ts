@@ -20,7 +20,10 @@ export interface StoredVisit {
   darts: Turn;
   /** What the cameras had made of it before a person changed it; null when nobody did. */
   camera: Turn | null;
-  /** False when the first picture came later than its first dart: then nobody knows who entered what. */
+  /**
+   * False when not every change was followed: saving started halfway, a change was missed, or the turn was undone. Then
+   * nobody knows who entered what, and a picture can be from before.
+   */
   complete: boolean;
 }
 
@@ -53,9 +56,12 @@ visits.jsonl: one line per visit in the score.
   game and turn: the same numbers as for the pictures
   darts: how the visit ended up in the score, with positions in mm from the bull where they are known (y down), or a
          total. "auto" marks a miss that was filled in when the visit ended
-  camera: what the cameras had made of it before a person changed it; null when nobody did
-  complete: false when saving started halfway, so it isn't known whether a person entered these darts
-  check: what a camera saw last doesn't match the score. Look at these first
+  camera: what the cameras had made of it before a person changed it; null when nobody did, or when that isn't known
+  complete: false when not every change was followed: saving started halfway, a change was missed, or the turn was
+            undone and maybe played again. Then it isn't known who entered these darts, and some of the pictures may
+            show other ones
+  check: it isn't certain that these darts belong to the pictures, because complete is false, or because what a camera
+         saw last isn't what is in the score. Don't train on these before someone has looked at them
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
 `;
@@ -63,9 +69,9 @@ A visit that nobody changed isn't always right: a mistake may not have been noti
 const isDarts = (turn: Turn): turn is Extract<Turn, readonly unknown[]> => Array.isArray(turn);
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** Whether what a camera saw last in this visit is something else than what is in the score. */
+/** Whether these darts may not be the ones in the pictures: then someone has to look first. */
 function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
-  if (!isDarts(visit.darts)) return true;
+  if (!visit.complete || !isDarts(visit.darts)) return true;
   const inScore = visit.darts
     .filter((d) => !(d as { auto?: boolean }).auto)
     .map((d) => d.segment)

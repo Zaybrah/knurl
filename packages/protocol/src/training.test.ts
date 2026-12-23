@@ -31,6 +31,16 @@ it("refuses a request that is cut off or isn't one", () => {
   const packed = packPicture(info as unknown as Info, new Uint8Array());
   for (const end of [0, 3, 4, 40, packed.length - 1]) expect(unpackPicture(packed.subarray(0, end))).toBeNull();
   expect(unpackPicture(Uint8Array.from([0xff, 0xff, 0xff, 0xff, 1]))).toBeNull();
+  // Spaces don't change what it says, but reading a very large one holds up the server.
+  const spaces = (n: number) => {
+    const json = Uint8Array.from(JSON.stringify(info).padEnd(n), (c) => c.charCodeAt(0));
+    const out = new Uint8Array(4 + n);
+    new DataView(out.buffer).setUint32(0, n);
+    out.set(json, 4);
+    return out;
+  };
+  expect(unpackPicture(spaces(60_000))?.info).toEqual(info);
+  expect(unpackPicture(spaces(70_000))).toBeNull();
 });
 
 it("takes nothing that isn't listed, and no text that could hold a name", () => {

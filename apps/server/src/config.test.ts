@@ -40,8 +40,9 @@ describe("loadConfig", () => {
 
   it("has training pictures only with a long code, beside the database", () => {
     const code = "a-Long-Random-Code-4711";
-    expect(loadConfig({}).training).toBeUndefined();
-    expect(loadConfig({ TRAINING_CODE: " ", TRAINING_MAX_MB: "50" }).training).toBeUndefined();
+    expect(loadConfig({}).training?.code).toBeUndefined();
+    expect(loadConfig({ DATABASE_PATH: ":memory:" }).training).toBeUndefined();
+    expect(loadConfig({ TRAINING_CODE: " ", TRAINING_MAX_MB: "50" }).training?.code).toBeUndefined();
     expect(loadConfig({ DATABASE_PATH: "/data/knurl.db", TRAINING_CODE: code }).training).toEqual({
       dir: join(resolve("/data"), "training"),
       code,
