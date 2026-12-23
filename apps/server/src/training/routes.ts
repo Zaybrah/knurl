@@ -4,8 +4,7 @@ import {
   TRAINING_REQUEST_BYTES,
   unpackPicture,
 } from "@knurl/protocol/training";
-import type { Turn } from "@knurl/rules";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { addressKey } from "../address";
@@ -26,8 +25,6 @@ const LINK_MS = MINUTE;
 
 interface TrainingRoutes {
   store: TrainingStore;
-  /** The turns of a game, or null when it wasn't played in this room. */
-  turnsOf: (room: string, game: string) => readonly Turn[] | null;
   now: () => number;
 }
 
@@ -60,7 +57,7 @@ function counter(windowMs: number, now: () => number) {
  * - `Authorization: Code …`, the private code: everything.
  * - `Authorization: Bearer …`, a phone's own key: send pictures, and delete that phone's.
  */
-export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
+export function trainingRoutes({ store, now }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
   const perMinute = counter(MINUTE, now);
   const perDay = counter(DAY, now);
@@ -87,6 +84,8 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
   };
   const phones = new WeakMap<FastifyRequest, number>();
   const phoneOf = (req: FastifyRequest) => phones.get(req)!;
+  /** The phone's deletes when it started sending. */
+  const deletions = new WeakMap<FastifyRequest, number>();
   const withKey = async (req: FastifyRequest, reply: FastifyReply) => {
     const key = credential(req, "Bearer");
     const phone = key === null ? null : store.phoneOf(key);
@@ -96,6 +95,12 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
 
   return (app: FastifyInstance, _options: object, done: () => void) => {
     app.addHook("onRequest", async (_req, reply) => void reply.header("cache-control", "no-store"));
+    // What goes wrong here names files and folders of the server: that is for its log.
+    app.setErrorHandler<FastifyError>((err, req, reply) => {
+      if ((err.statusCode ?? 500) < 500) return reply.send(err);
+      req.log.error({ err }, "training pictures: a request failed");
+      return reply.code(500).send({ error: "The server couldn't do that" });
+    });
     app.addContentTypeParser(TRAINING_CONTENT_TYPE, { parseAs: "buffer" }, (_req, body, parsed) => parsed(null, body));
 
     // Before the picture itself is read, so that nobody else can make the server take one in.
@@ -108,6 +113,7 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
       if (perMinute.count(phone) >= PICTURES_PER_MINUTE)
         return tooMany(reply, perMinute.left(phone), "Too many pictures at once");
       perMinute.add(phone);
+      deletions.set(req, store.deletionsOf(phone));
     };
     app.post<{ Body: unknown }>(
       "/pictures",
@@ -118,9 +124,8 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
         if (!jpeg || Math.max(jpeg.width, jpeg.height) > TRAINING_PICTURE_SIDE)
           return reply.code(400).send({ error: "Not a training picture" });
         const { info } = picture;
-        const turns = turnsOf(info.room, info.game);
-        if (info.age > MAX_AGE_MS || !turns) return reply.code(410).send({ error: "That game is gone" });
-        const saved = await store.save(phoneOf(req), info, jpeg, turns);
+        const saved = info.age > MAX_AGE_MS ? "gone" : await store.save(phoneOf(req), info, jpeg, deletions.get(req)!);
+        if (saved === "gone") return reply.code(410).send({ error: "That game is gone" });
         if (saved === "deleted") return reply.code(410).send({ error: "Deleted while it was being sent" });
         if (saved !== "saved") return reply.code(507).send({ error: "No room for more pictures", storage: saved });
         perDay.add(phoneOf(req));
@@ -214,6 +219,7 @@ export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
       const versions = new Map<string, number>();
       function* evenings() {
         for (const id of ids) {
+          store.compareScores(id);
           versions.set(id, store.versionOf(id));
           const e = store.evening(id);
           if (e) yield e;
