@@ -59,6 +59,10 @@ interface Options {
   now?: number;
 }
 
+let nth = 0;
+/** Every picture is another one, unless it is given. */
+const another = () => fakeJpeg(1080, 1080, { scans: [[1, 2, 3, ++nth % 251, Math.floor(nth / 251)]] });
+
 /** A server that takes training pictures, with a room in which two games were played. */
 async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, dir, now = START }: Options = {}) {
   const base = dir ?? mkdtempSync(join(tmpdir(), "knurl-training-"));
@@ -119,9 +123,6 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, di
     ask(method, path, `Code ${code}`, body);
   const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string }>();
   const point = { x: 540, y: 200, confidence: 0.9 };
-  /** Every picture is another one, unless it is given. */
-  let nth = 0;
-  const another = () => fakeJpeg(1080, 1080, { scans: [[1, 2, 3, ++nth % 251, Math.floor(nth / 251)]] });
   /** With `half`, the second half of it is only sent after that. */
   const send = async (
     key: string,
@@ -129,7 +130,10 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, di
     jpeg: Uint8Array = another(),
     half?: () => Promise<unknown>,
   ) => {
+    // A phone that has heard of every delete, unless something else is given.
+    const deletes = info.deletes ?? (await ask("GET", "/phone", `Bearer ${key}`)).json<{ deletes?: number }>().deletes;
     const all: TrainingPicture = {
+      deletes: deletes ?? 0,
       ...{
         room: "ROOM22",
         game: "g_first",
@@ -237,7 +241,9 @@ describe("who may do what", () => {
     const [a, b] = [await s.addPhone(), await s.addPhone()];
     expect((await s.send(a.key)).statusCode).toBe(201);
     expect((await s.send(b.key)).statusCode).toBe(201);
-    expect((await s.ask("GET", "/phone", `Bearer ${a.key}`)).json()).toEqual({ id: a.id, pictures: 1, storage: "ok" });
+    expect((await s.ask("GET", "/phone", `Bearer ${a.key}`)).json()).toEqual({
+      ...{ id: a.id, pictures: 1, deletes: 0, storage: "ok" },
+    });
     for (const auth of [undefined, `Bearer ${a.key}`, `Code ${a.key}`, `Bearer ${CODE}`, "Code", CODE]) {
       for (const [method, path] of [
         ["GET", "/"],
@@ -249,7 +255,7 @@ describe("who may do what", () => {
     }
     for (const auth of [undefined, `Code ${CODE}`, `Bearer ${CODE}`, "Bearer x"])
       expect((await s.ask("DELETE", "/phone/pictures", auth)).statusCode).toBe(401);
-    expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`)).json()).toEqual({ deleted: 1 });
+    expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`)).json()).toEqual({ deleted: 1, deletes: 1 });
     expect((await s.overview()).phones.map((p) => p.pictures)).toEqual([0, 1]);
   });
 
@@ -438,7 +444,8 @@ describe("what is stored", () => {
 });
 
 describe("room on the disk", () => {
-  const picture = (bytes: number) => fakeJpeg(1080, 1080, { scans: [Array<number>(bytes).fill(7)] });
+  const picture = (bytes: number, nth = 0) =>
+    fakeJpeg(1080, 1080, { scans: [[nth, ...Array<number>(bytes - 1).fill(7)]] });
   const onDisk = (base: string) => {
     const dir = join(base, "training", "pictures");
     return readdirSync(dir).reduce((sum, f) => sum + readFileSync(join(dir, f)).length, 0);
@@ -451,7 +458,7 @@ describe("room on the disk", () => {
     const codes = await Promise.all(
       Array.from(
         { length: 40 },
-        async (_, i) => (await s.send(phones[i % 4]!.key, { turn: i }, picture(150_000))).statusCode,
+        async (_, i) => (await s.send(phones[i % 4]!.key, {}, picture(150_000, i))).statusCode,
       ),
     );
     const saved = codes.filter((c) => c === 201).length;
@@ -466,8 +473,7 @@ describe("room on the disk", () => {
     // Nothing was deleted to make room.
     expect((await s.overview()).evenings[0]!.pictures).toBe(saved);
     await s.owner("DELETE", `/phones/${phones[0]!.id}/pictures`);
-    s.clock.now += 11_000;
-    expect((await s.send(phones[1]!.key, {}, picture(150_000))).statusCode).toBe(201);
+    expect((await s.send(phones[1]!.key, {}, picture(150_000, 99))).statusCode).toBe(201);
   });
 
   it("stops when the disk itself is nearly full, however little it uses", async () => {
@@ -542,8 +548,7 @@ describe("deleting", () => {
     expect(await s.counts()).toEqual({ evenings: [2], phones: [0, 2] });
     await s.owner("DELETE", "/pictures");
     expect(await s.counts()).toEqual({ evenings: [], phones: [0, 0] });
-    // The phones can go on, once it is certain that a picture isn't from before.
-    s.clock.now += 11_000;
+    // The phones can go on, as soon as they have heard of it.
     expect((await s.send(s.a.key)).statusCode).toBe(201);
   });
 
@@ -580,10 +585,10 @@ describe("deleting", () => {
     });
     const { key } = await s.addPhone();
     hold = true;
-    const sending = s.send(key);
+    const sending = s.send(key, { deletes: 0 });
     await expect.poll(() => release.toString()).not.toBe("() => {}");
     hold = false;
-    expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${key}`)).json()).toEqual({ deleted: 0 });
+    expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${key}`)).json()).toMatchObject({ deleted: 0 });
     release();
     expect((await sending).statusCode).toBe(410);
     expect(s.files()).toEqual([]);
@@ -596,8 +601,8 @@ describe("deleting", () => {
     let n = 0;
     const sent = async (meanwhile: () => Promise<{ statusCode: number }>) => {
       let deleted = 0;
-      s.clock.now += 11_000;
-      const res = await s.send(a.key, {}, fakeJpeg(1080, 1080, { scans: [[++n]] }), async () => {
+      const known = (await s.ask("GET", "/phone", `Bearer ${a.key}`)).json<{ deletes: number }>().deletes;
+      const res = await s.send(a.key, { deletes: known }, fakeJpeg(1080, 1080, { scans: [[++n]] }), async () => {
         deleted = (await meanwhile()).statusCode;
         // The rest takes its time.
         s.clock.now += 20_000;
@@ -615,81 +620,103 @@ describe("deleting", () => {
     expect(s.files()).toHaveLength(1);
   });
 
-  it("never takes back what was deleted when a phone sends it later or again, also after a restart", async () => {
+  it("takes nothing from before a delete, whatever the clocks say, also after a restart", async () => {
     const s = await filled();
-    const { game, turn, ...rest } = { game: "g_first", turn: 3, room: "ROOM22" };
-    /** Made so long ago, by this phone. */
-    const late = async (on: Awaited<ReturnType<typeof start>>, key: string, age: number, more = {}) =>
-      (await on.send(key, { game, turn, ...rest, age, ...more })).statusCode;
-    // One phone's pictures: only what that phone made before it.
+    const send = async (on: Pick<typeof s, "send">, key: string, info: Partial<TrainingPicture>) => {
+      const res = await on.send(key, info);
+      return [res.statusCode, res.json<{ deletes: number }>().deletes];
+    };
+    // One phone's pictures. That phone doesn't know yet, and it says that this one was only just made.
     await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
+    expect(await send(s, s.a.key, { deletes: 0, age: 0 })).toEqual([410, 1]);
+    expect(await send(s, s.b.key, { deletes: 0, age: 0 })).toEqual([201, 0]);
+    // From the answer it knows, and what it makes from then on is welcome.
+    expect(await send(s, s.a.key, { deletes: 1 })).toEqual([201, 1]);
+    await s.owner("DELETE", "/pictures");
+    await s.stop();
+    const again = await start({ dir: s.base, now: s.clock.now + 30 * 24 * HOUR });
+    expect(await send(again, s.a.key, { deletes: 1, age: 0 })).toEqual([410, 2]);
+    expect(await send(again, s.b.key, { deletes: 0, age: 0 })).toEqual([410, 1]);
+    expect(again.files()).toEqual([]);
+    expect(await send(again, s.b.key, { deletes: 1 })).toEqual([201, 1]);
+  });
+
+  it("never takes back a picture that it had, however it was deleted and whatever the phone says about it", async () => {
+    for (const how of ["one", "evening", "phone", "everything"] as const) {
+      const s = await start();
+      const { id, key } = await s.addPhone();
+      const person = fakeJpeg(1000, 1000);
+      expect((await s.send(key, { turn: 2 }, person)).statusCode).toBe(201);
+      // The phone never heard that it arrived, and its clock was set. It is stored once.
+      expect((await s.send(key, { turn: 2, age: 2 * HOUR }, person)).statusCode).toBe(201);
+      expect(s.files()).toHaveLength(1);
+      const [evening] = (await s.overview()).evenings;
+      const path = {
+        one: `/pictures/${String(s.rows()[0]!.id)}`,
+        evening: `/evenings/${evening!.id}`,
+        phone: `/phones/${id}/pictures`,
+        everything: "/pictures",
+      }[how];
+      expect((await s.owner("DELETE", path)).json(), how).toEqual({ deleted: 1 });
+      const back = async (on: Pick<typeof s, "send">, more: Partial<TrainingPicture>) =>
+        (await on.send(key, { turn: 2, ...more }, person)).statusCode;
+      // Another version of the app, another turn or game, another age.
+      for (const more of [{}, { app: "newer" }, { turn: 9 }, { game: "g_second" }, { age: HOUR }])
+        expect(await back(s, more), `${how} ${JSON.stringify(more)}`).toBe(410);
+      await s.stop();
+      const later = await start({ dir: s.base, now: s.clock.now + 364 * 24 * HOUR });
+      expect(await back(later, { age: HOUR }), how).toBe(410);
+      expect((await later.send(key)).statusCode).toBe(201);
+      await later.stop();
+      const db = new DatabaseSync(join(s.base, "training", "training.db"));
+      const prints = () => db.prepare("SELECT * FROM deleted_prints").all().length;
+      expect(prints()).toBe(1);
+      await (await start({ dir: s.base, now: s.clock.now + 366 * 24 * HOUR })).stop();
+      expect(prints()).toBe(0);
+      db.close();
+    }
+  });
+
+  it("refuses what is made in an evening that was deleted, and nothing of another one", async () => {
+    // Yesterday from 19:00, and tonight from 7:00 on this clock, in the same room.
+    const s = await filled();
+    const tonight = START + 12 * HOUR;
+    s.clock.now = tonight + HOUR;
+    const made = async (key: string, at: number, info: Partial<TrainingPicture> = {}) =>
+      (await s.send(key, { age: s.clock.now - at, ...info })).statusCode;
+    await s.owner("DELETE", `/evenings/${s.first}`);
+    expect(await made(s.a.key, START + 1000)).toBe(410);
+    expect(await made(s.a.key, START + 5 * HOUR)).toBe(410);
+    // Another room at that moment, and tonight in the same room, from before the delete.
+    expect(await made(s.a.key, START + 1000, { room: "OTHER2", game: "g_other" })).toBe(201);
+    expect(await made(s.a.key, s.clock.now - 5 * 60_000)).toBe(201);
+
+    // Tonight, but only one phone's.
+    await s.owner("DELETE", `/evenings/${s.last}?phone=${s.a.id}`);
+    const deleted = s.clock.now;
     s.clock.now += 60_000;
-    expect(await late(s, s.a.key, 61_000)).toBe(410);
-    expect(await late(s, s.a.key, 40 * HOUR)).toBe(410);
-    expect(await late(s, s.b.key, 61_000)).toBe(201);
-    expect(await late(s, s.a.key, 30_000)).toBe(201);
-    // An evening: only that room, and not the evening before.
-    const { evenings } = await s.overview();
-    await s.owner("DELETE", `/evenings/${evenings[0]!.id}`);
-    s.clock.now += 60_000;
-    expect(await late(s, s.b.key, 70_000)).toBe(410);
-    expect(await late(s, s.b.key, 70_000, { room: "OTHER2", game: "g_other" })).toBe(201);
-    expect(await late(s, s.b.key, 25 * HOUR)).toBe(201);
-    // Everything, and the server starts again.
+    expect(await made(s.a.key, deleted - 1000)).toBe(410);
+    expect(await made(s.b.key, deleted - 1000)).toBe(201);
+    // The way to the server took a few seconds: it can't be told from one that was made just before.
+    expect(await made(s.a.key, deleted + 5000)).toBe(410);
+    expect(await made(s.a.key, deleted + 11_000)).toBe(201);
+    // Again and again leaves one row for each phone, and none about what doesn't exist.
+    for (let i = 0; i < 20; i++) {
+      await s.owner("DELETE", `/evenings/${s.last}?phone=${s.a.id}`);
+      await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
+      await made(s.a.key, s.clock.now);
+      s.clock.now += 60_000;
+    }
+    for (const path of ["/evenings/nope", "/phones/x/pictures", `/evenings/${s.last}?phone=x`, "/pictures/nope"])
+      expect((await s.owner("DELETE", path)).json()).toEqual({ deleted: 0 });
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    const rows = db.prepare("SELECT phone, room FROM deleted_evenings ORDER BY at").all();
+    db.close();
+    expect(rows.map((r) => r.phone)).toEqual([null, s.a.id]);
+    // Still welcome: none of that was about phone B, or about everything.
+    expect(await made(s.b.key, s.clock.now, { deletes: 0 })).toBe(201);
     await s.owner("DELETE", "/pictures");
     expect(allFiles(s.base)).not.toContain("ROOM22");
-    await s.stop();
-    const again = await start({ dir: s.base, now: s.clock.now + HOUR });
-    for (const { key } of [s.a, s.b]) {
-      expect(await late(again, key, HOUR + 1000)).toBe(410);
-      // The way to the server took a few seconds: it can't be told from one that was made just before.
-      expect(await late(again, key, HOUR - 5000)).toBe(410);
-      expect(await late(again, key, HOUR - 11_000)).toBe(201);
-    }
-    expect(again.files()).toHaveLength(2);
-  });
-
-  it("covers one phone in one evening, and nothing when what is deleted doesn't exist", async () => {
-    const s = await filled();
-    await s.owner("DELETE", `/evenings/${s.last}?phone=${s.a.id}`);
-    for (const path of ["/evenings/nope", "/phones/x/pictures", `/evenings/${s.last}?phone=x`, "/pictures/nope"])
-      await s.owner("DELETE", path);
-    s.clock.now += 60_000;
-    const age = 12 * HOUR;
-    expect((await s.send(s.a.key, { age })).statusCode).toBe(410);
-    expect((await s.send(s.b.key, { age })).statusCode).toBe(201);
-    expect((await s.send(s.a.key, { age: 24 * HOUR })).statusCode).toBe(201);
-  });
-
-  it("never takes back one picture that was deleted, and has none twice", async () => {
-    const s = await start();
-    const { key } = await s.addPhone();
-    const [person, board] = [fakeJpeg(1000, 1000), fakeJpeg(900, 900)];
-    const made = s.clock.now;
-    const send = async (jpeg: Uint8Array, on: Pick<typeof s, "send" | "clock"> = s) =>
-      (await on.send(key, { turn: 2, age: on.clock.now - made }, jpeg)).statusCode;
-    expect([await send(person), await send(board)]).toEqual([201, 201]);
-    // The phone never heard that it arrived.
-    s.clock.now += 20_000;
-    expect(await send(person)).toBe(201);
-    expect(s.rows()).toHaveLength(2);
-    expect(s.files()).toHaveLength(2);
-    await s.owner("DELETE", `/pictures/${String(s.rows()[0]!.id)}`);
-    s.clock.now += 20_000;
-    expect([await send(person), await send(board)]).toEqual([410, 201]);
-    await s.stop();
-    const again = await start({ dir: s.base, now: s.clock.now + HOUR });
-    expect(await send(person, again)).toBe(410);
-    expect(again.rows().map((r) => r.width)).toEqual([900]);
-    // Other pictures of the same moment are still welcome.
-    expect(await send(fakeJpeg(800, 800), again)).toBe(201);
-    await again.stop();
-    // Forgotten when nothing so old is taken any more.
-    const later = await start({ dir: s.base, now: s.clock.now + 50 * HOUR });
-    const db = new DatabaseSync(join(s.base, "training", "training.db"));
-    expect(db.prepare("SELECT * FROM deletes").all()).toEqual([]);
-    db.close();
-    expect(await send(person, later)).toBe(410);
   });
 
   it("marks an evening as test only, until that is changed", async () => {
@@ -834,7 +861,7 @@ describe("the score beside the pictures", () => {
     const id = await p.newGame();
     await p.seen("T20", 0, -102);
     hold = true;
-    const sending = s.send(key, { game: id });
+    const sending = s.send(key, { game: id, deletes: 0 });
     await expect.poll(() => release).toBeDefined();
     await p.remote({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" } });
     release!();

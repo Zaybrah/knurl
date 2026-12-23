@@ -14,11 +14,11 @@ export const EVENING_GAP_MS = 6 * HOUR;
 export const LINKED_MS = 48 * HOUR;
 /**
  * A picture says how old it is, and the way to the server takes time on top of that. So one that seems to be made this
- * soon after a delete can be from before it. Deleting wins.
+ * soon after an evening was deleted can be from before it. Deleting wins.
  */
 const DELETE_MARGIN_MS = 10_000;
-/** Sent again, a picture can seem to be made this much earlier or later. */
-const SAME_WITHIN_MS = 60_000;
+/** A phone can come back after a long time, with a clock that is wrong. */
+const PRINTS_KEPT_MS = 365 * 24 * HOUR;
 /** What a file takes on the disk, more or less: whole blocks. */
 const BLOCK = 4096;
 /** The rest of the server needs room too. */
@@ -67,11 +67,21 @@ const MIGRATIONS = [
   -- Goes up with each new picture and each change of the score; and what it was at the last whole download.
   ALTER TABLE evenings ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE evenings ADD COLUMN downloaded INTEGER NOT NULL DEFAULT -1;`,
-  // What was deleted, so that a phone can't bring it back by sending it later or again. Forgotten after two days: nothing
-  // older is taken. Without a phone or a room it is about all of them. `print` stands for one single picture.
-  `CREATE TABLE deletes (at INTEGER NOT NULL, since INTEGER NOT NULL, phone INTEGER, room TEXT, print TEXT);
-  ALTER TABLE pictures ADD COLUMN print TEXT;
-  CREATE INDEX pictures_print ON pictures(print);`,
+  // What was deleted, so that a phone can't bring it back by sending it later or again.
+  // - `print`: of the file itself. It says nothing about what is on it.
+  // - `deletes`: how often all of a phone's pictures were deleted, so that it needs no clock.
+  // - deleted_evenings: when an evening was, for pictures of it that hadn't been sent yet.
+  `ALTER TABLE pictures ADD COLUMN print TEXT;
+  CREATE INDEX pictures_print ON pictures(print);
+  CREATE TABLE deleted_prints (print TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
+  ALTER TABLE phones ADD COLUMN deletes INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE deleted_evenings (
+    at INTEGER NOT NULL,
+    room TEXT NOT NULL,
+    phone INTEGER,
+    since INTEGER NOT NULL,
+    until INTEGER NOT NULL
+  );`,
 ];
 
 export interface DiskSpace {
@@ -231,7 +241,9 @@ export class TrainingStore {
   }
 
   private forgetOldLinks(): void {
-    this.run("DELETE FROM deletes WHERE at < ?", this.now() - LINKED_MS);
+    // Nothing older is taken.
+    this.run("DELETE FROM deleted_evenings WHERE at < ?", this.now() - LINKED_MS);
+    this.run("DELETE FROM deleted_prints WHERE at < ?", this.now() - PRINTS_KEPT_MS);
     const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
     const start = changes();
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
@@ -321,9 +333,11 @@ export class TrainingStore {
       await writeFile(part, jpeg.data, { flag: "wx" });
       await rename(part, path);
       const taken = from - info.age;
-      const print = this.printOf(info, jpeg.data);
-      const known = this.isKnown(phone, print, taken);
-      if (known || this.isDeleted(phone, info.room, taken, print) || !this.isOn(phone)) {
+      // Two pictures of a camera are never the same to the last byte: this one is sent again, because the phone never
+      // heard that it arrived. Stored twice, it could be deleted once.
+      const print = createHash("sha256").update(jpeg.data).digest("base64url");
+      const known = this.all("SELECT 1 FROM pictures WHERE print = ?", print).length > 0;
+      if (known || this.isDeleted(phone, info, taken, print) || !this.isOn(phone)) {
         await rm(path, { force: true });
         return known ? "saved" : "deleted";
       }
@@ -343,34 +357,26 @@ export class TrainingStore {
     }
   }
 
-  /** The same for the same picture, however often it is sent. Says nothing about what is on it. */
-  private printOf({ age: _, ...info }: TrainingPicture, jpeg: Buffer): string {
-    return createHash("sha256").update(JSON.stringify(info)).update(jpeg).digest("base64url");
+  /** How often everything of this phone was deleted. */
+  deletesOf(phone: number): number {
+    return this.all<{ deletes: number }>("SELECT deletes FROM phones WHERE id = ?", phone)[0]?.deletes ?? 0;
   }
 
-  /** The phone sends it again because it never heard that it arrived. Twice in the list, it could be deleted once. */
-  private isKnown(phone: number, print: string, taken: number): boolean {
+  private isDeleted(phone: number, { room, deletes }: TrainingPicture, taken: number, print: string): boolean {
+    if (deletes < this.deletesOf(phone)) return true;
+    if (this.all("SELECT 1 FROM deleted_prints WHERE print = ?", print).length > 0) return true;
     return (
       this.all(
-        "SELECT 1 FROM pictures WHERE print = ? AND phone = ? AND ABS(taken_at - ?) <= ?",
-        ...[print, phone, taken, SAME_WITHIN_MS],
+        `SELECT 1 FROM deleted_evenings
+         WHERE room = ? AND (phone IS NULL OR phone = ?) AND ? BETWEEN since AND until + ${DELETE_MARGIN_MS}`,
+        ...[this.hidden(room), phone, taken],
       ).length > 0
     );
   }
 
-  private isDeleted(phone: number, room: string, taken: number, print: string): boolean {
-    return (
-      this.all(
-        `SELECT 1 FROM deletes WHERE print = ?1 OR (print IS NULL AND ?2 BETWEEN since AND at + ${DELETE_MARGIN_MS}
-           AND (phone IS NULL OR phone = ?3) AND (room IS NULL OR room = ?4))`,
-        ...[print, taken, phone, this.hidden(room)],
-      ).length > 0
-    );
-  }
-
-  /** To know a room again without its code in the file. */
+  /** To know a room again without its code in the file, or anything there to find it with. */
   private hidden(room: string): string {
-    return sha256(`${this.setting("salt") ?? ""} ${room}`).toString("base64url");
+    return sha256(`${this.setting("salt") ?? ""} ${this.o.code ?? ""} ${room}`).toString("base64url");
   }
 
   private setting(name: string): string | undefined {
@@ -388,7 +394,7 @@ export class TrainingStore {
     jpeg: { data: Buffer; width: number; height: number },
     { turns, taken: at, print }: { turns: readonly Turn[]; taken: number; print: string },
   ) {
-    const { room, game, turn, dart, why, age: _, ...seen } = info;
+    const { room, game, turn, dart, why, age: _, deletes: __, ...seen } = info;
     // Whole seconds are enough, and say less.
     const taken = Math.floor(at / 1000) * 1000;
     this.transaction(() => {
@@ -604,8 +610,15 @@ export class TrainingStore {
     const parts = Object.entries(which).filter(([, v]) => v !== undefined);
     const where = parts.length ? `WHERE ${parts.map(([k]) => `${k} = ?`).join(" AND ")}` : "";
     const values = parts.map(([, v]) => v as SQLInputValue);
+    // Not a number: nothing fits it, and for SQLite it would be the same as not given.
+    if (Number.isNaN(which.phone)) return 0;
     const ids = this.transaction(() => {
       this.rememberDelete(which);
+      this.run(
+        `INSERT INTO deleted_prints SELECT DISTINCT print, ? FROM pictures ${where ? `${where} AND` : "WHERE"} print IS NOT NULL
+         ON CONFLICT DO UPDATE SET at = excluded.at`,
+        ...[this.now(), ...values],
+      );
       const found = this.all<{ id: string }>(`SELECT id FROM pictures ${where}`, ...values);
       this.run(`DELETE FROM pictures ${where}`, ...values);
       this.dropEmptyEvenings();
@@ -618,23 +631,28 @@ export class TrainingStore {
     return ids.length;
   }
 
+  /** For what is still on its way, or waits on a phone. */
   private rememberDelete({ id, evening, phone }: { id?: string; evening?: string; phone?: number }): void {
-    const [now, whose] = [this.now(), phone ?? null];
-    const add = "INSERT INTO deletes (at, since, phone, room, print)";
-    // Never a row without a print: that would be about every picture.
-    if (id !== undefined)
-      this.run(`${add} SELECT ?, 0, NULL, NULL, print FROM pictures WHERE id = ? AND print IS NOT NULL`, now, id);
-    else if (Number.isNaN(phone)) return;
-    else if (evening === undefined) this.run(`${add} VALUES (?, 0, ?, NULL, NULL)`, now, whose);
-    else {
-      const [e] = this.all<{ room: string; since: number }>(
-        `SELECT e.room, MIN(p.taken_at) - ${EVENING_GAP_MS} AS since FROM evenings e JOIN pictures p ON p.evening = e.id
-         WHERE e.id = ? AND e.room IS NOT NULL GROUP BY e.id`,
-        evening,
-      );
-      // Without a room its pictures are too old to be sent again.
-      if (e) this.run(`${add} VALUES (?, ?, ?, ?, NULL)`, now, e.since, whose, this.hidden(e.room));
+    if (id !== undefined) return;
+    if (evening === undefined) {
+      this.run("UPDATE phones SET deletes = deletes + 1 WHERE ?1 IS NULL OR id = ?1", phone ?? null);
+      return;
     }
+    const [e] = this.all<{ room: string; since: number; until: number }>(
+      `SELECT e.room, MIN(p.taken_at) - ${EVENING_GAP_MS} AS since, MAX(p.taken_at) + ${EVENING_GAP_MS} AS until
+       FROM evenings e JOIN pictures p ON p.evening = e.id WHERE e.id = ? AND e.room IS NOT NULL GROUP BY e.id`,
+      evening,
+    );
+    // Without a room its pictures are too old to be sent.
+    if (!e) return;
+    // The same evening again, for one phone after another or because more came in: one row is enough.
+    const about = [this.hidden(e.room), phone ?? null, e.since, Math.min(e.until, this.now())];
+    this.run("DELETE FROM deleted_evenings WHERE room = ? AND phone IS ? AND since >= ? AND until <= ?", ...about);
+    this.run(
+      "INSERT INTO deleted_evenings (at, room, phone, since, until) VALUES (?, ?, ?, ?, ?)",
+      this.now(),
+      ...about,
+    );
   }
 
   private dropEmptyEvenings(): void {

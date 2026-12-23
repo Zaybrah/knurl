@@ -108,6 +108,20 @@ export async function drawnPicture(page: Page, text: string, side = 480): Promis
   return Uint8Array.from(bytes);
 }
 
+let nth = 0;
+/** The same picture with something changed near its end, because the server stores one that it knows only once. */
+function another(jpeg: Uint8Array): Uint8Array {
+  const out = Uint8Array.from(jpeg);
+  nth++;
+  for (let i = out.length - 100, digits = nth; digits > 0; i--) {
+    // Next to an ff it would be a marker.
+    if ([i - 1, i, i + 1].some((n) => out[n] === 0xff)) continue;
+    out[i] = 1 + (digits % 250);
+    digits = Math.floor(digits / 250);
+  }
+  return out;
+}
+
 export interface Sent {
   turn?: number;
   why?: TrainingReason;
@@ -131,12 +145,12 @@ export async function sendPicture(
   ].map(([x, y]) => ({ x: x!, y: y!, confidence: 0.9 }));
   const info = {
     ...{ room, game, turn, why, age: Math.round(hours * 3_600_000) },
-    ...{ board: whole ? null : board, tips: [], moved: false },
+    ...{ board: whole ? null : board, tips: [], deletes: 0, moved: false },
   };
   const res = await fetch(`${TRAINING_URL}/api/training/pictures`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/x-knurl-picture" },
-    body: packPicture({ ...info, model: "knurl-darts-0.1.0.onnx", app: "e2e" }, jpeg),
+    body: packPicture({ ...info, model: "knurl-darts-0.1.0.onnx", app: "e2e" }, another(jpeg)),
   });
   return res.status;
 }

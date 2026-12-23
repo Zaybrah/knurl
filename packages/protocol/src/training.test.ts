@@ -11,6 +11,7 @@ const info = {
   age: 120,
   board: [point, point, point, point],
   tips: [{ x: 500, y: 300, segment: "T20", confidence: 0.91 }],
+  deletes: 0,
   moved: false,
   model: "knurl-darts-0.1.0.onnx",
   app: "d374dbc",

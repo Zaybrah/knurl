@@ -125,25 +125,29 @@ export function trainingRoutes({ store, now }: TrainingRoutes) {
           return reply.code(400).send({ error: "Not a training picture" });
         const { info } = picture;
         const saved = info.age > MAX_AGE_MS ? "gone" : await store.save(phoneOf(req), info, jpeg, from.get(req)!);
-        if (saved === "gone") return reply.code(410).send({ error: "That game is gone" });
-        if (saved === "deleted") return reply.code(410).send({ error: "Made before its pictures were deleted" });
+        // In every answer: from then on the phone's pictures are from after its last delete.
+        const deletes = store.deletesOf(phoneOf(req));
+        if (saved === "gone") return reply.code(410).send({ error: "That game is gone", deletes });
+        if (saved === "deleted") return reply.code(410).send({ error: "Deleted", deletes });
         if (saved !== "saved") return reply.code(507).send({ error: "No room for more pictures", storage: saved });
         perDay.add(phoneOf(req));
-        return reply.code(201).send({});
+        return reply.code(201).send({ deletes });
       },
     );
 
     app.get("/phone", { onRequest: withKey }, async (req) => {
       const me = store.phones().find((p) => p.id === phoneOf(req))!;
-      return { id: me.id, pictures: me.pictures, storage: await store.storage() };
+      const deletes = store.deletesOf(me.id);
+      return { id: me.id, pictures: me.pictures, deletes, storage: await store.storage() };
     });
     app.delete("/phone", { onRequest: withKey }, (req, reply) => {
       store.removePhone(phoneOf(req));
       return reply.code(204).send();
     });
-    app.delete("/phone/pictures", { onRequest: withKey }, async (req) => ({
-      deleted: await store.delete({ phone: phoneOf(req) }),
-    }));
+    app.delete("/phone/pictures", { onRequest: withKey }, async (req) => {
+      const deleted = await store.delete({ phone: phoneOf(req) });
+      return { deleted, deletes: store.deletesOf(phoneOf(req)) };
+    });
 
     app.get("/", { onRequest: withCode }, async () => ({
       ...store.usage(),

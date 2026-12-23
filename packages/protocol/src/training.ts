@@ -50,6 +50,11 @@ export const TrainingPictureSchema = z.strictObject({
     .length(4)
     .nullable(),
   tips: z.array(z.strictObject({ x: place, y: place, segment: SegmentSchema, confidence })).max(20),
+  /**
+   * How often this phone's pictures had been deleted when it was made, as far as the phone knew: the server says so in
+   * each answer. An older number means that it can be from before a delete, whatever the clocks say.
+   */
+  deletes: z.number().int().min(0),
   /** The camera stands somewhere else than at the picture before. */
   moved: z.boolean(),
   /** The model's file, and the version of the app. */
