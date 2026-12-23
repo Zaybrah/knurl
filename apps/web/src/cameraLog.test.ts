@@ -297,10 +297,36 @@ it("doesn't start again by itself when someone had stopped it", async () => {
   log.start({});
   void log.stop();
   await vi.advanceTimersByTimeAsync(STORE_LIMIT_MS);
-  expect(log.current().problem).not.toBeNull();
+  expect(log.current().problem).toContain("respond");
+  expect(log.current().problem).not.toContain("goes on by itself");
   answer();
   await vi.advanceTimersByTimeAsync(0);
   expect(log.current()).toMatchObject({ recording: false, problem: null });
+});
+
+it("doesn't start again when someone deletes the log while the storage doesn't answer", async () => {
+  vi.useFakeTimers();
+  const { kept, answer, pieces } = stuck();
+  const log = new CameraLog(pieces);
+  log.start({});
+  void log.store();
+  log.frame(seen(), 640, 480);
+  await vi.advanceTimersByTimeAsync(STORE_LIMIT_MS);
+  expect(log.current().problem).toContain("goes on by itself");
+  const deleted = log.clear().catch(() => "too late");
+  expect(log.current().problem).not.toContain("goes on by itself");
+  // Also when the page has already said that it couldn't be deleted.
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await deleted).toBe("too late");
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log.current()).toMatchObject({ recording: false, problem: null, size: 0 });
+  log.frame(seen(), 640, 480);
+  await log.store();
+  expect(kept.size).toBe(0);
+  // Until someone starts it.
+  log.start({});
+  expect((await lines(log)).map((l) => l.type)).toEqual(["start"]);
 });
 
 it("says so again when someone starts it while the storage still doesn't answer", async () => {

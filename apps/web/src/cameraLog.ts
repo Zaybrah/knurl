@@ -35,6 +35,8 @@ export const STORE_LIMIT_MS = 10_000;
 const ANSWER_LIMIT_MS = 30_000;
 const NO_ANSWER =
   "Recording stopped: this phone's storage doesn't respond. Recording goes on by itself when it does. If this stays, reload the page.";
+/** For someone who had already stopped recording, or deleted the log. */
+const NO_ANSWER_STOPPED = "This phone's storage doesn't respond. If this stays, reload the page.";
 
 const inTime = <T>(work: Promise<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -201,7 +203,7 @@ export class CameraLog {
       const late = setTimeout(() => {
         this.goOn ||= this.state.recording;
         // Not recording, so what waits in memory doesn't grow.
-        this.update({ recording: false, problem: NO_ANSWER });
+        this.update({ recording: false, problem: this.goOn ? NO_ANSWER : NO_ANSWER_STOPPED });
       }, STORE_LIMIT_MS);
       this.work = this.work.then(async () => {
         try {
@@ -216,7 +218,7 @@ export class CameraLog {
           if (old.length) await this.pieces.remove(old);
           this.update({ full: this.state.full || old.length > 0 });
           if (this.goOn) this.start(this.about);
-          else if (this.state.problem === NO_ANSWER) this.update({ problem: null });
+          else if (this.state.problem === NO_ANSWER_STOPPED) this.update({ problem: null });
         } catch {
           this.lines = [];
           this.length = 0;
@@ -236,7 +238,15 @@ export class CameraLog {
     return new Blob(parts, { type: "application/x-ndjson" });
   }
 
+  /** Also ends the recording: after this nothing is stored until someone starts it again. */
   clear(): Promise<void> {
+    this.goOn = false;
+    this.lines = [];
+    this.length = 0;
+    this.update({
+      recording: false,
+      problem: this.state.problem === NO_ANSWER ? NO_ANSWER_STOPPED : this.state.problem,
+    });
     return inTime(
       this.store().then(async () => {
         await this.pieces.remove(this.stored.map((p) => p.id));
