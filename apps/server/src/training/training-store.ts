@@ -1,6 +1,6 @@
 import type { TrainingPicture } from "@knurl/protocol/training";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { rename, rm, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -52,7 +52,8 @@ export interface DiskSpace {
 export interface TrainingOptions {
   /** A folder of its own, on a disk that survives an update of the server. */
   dir: string;
-  code: string;
+  /** Without one, nobody gets in. */
+  code: string | undefined;
   maxBytes: number;
   now?: () => number;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
@@ -82,6 +83,10 @@ export interface PhoneInfo {
   last: number | null;
 }
 
+const database = (dir: string) => join(dir, "training.db");
+/** Whether there are, or were, training pictures here. */
+export const hasTraining = (dir: string) => existsSync(database(dir));
+
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 const onDisk = (bytes: number) => Math.ceil(bytes / BLOCK) * BLOCK;
 const defaultDiskSpace = async (dir: string): Promise<DiskSpace> => {
@@ -100,26 +105,26 @@ export class TrainingStore {
   private readonly maxBytes: number;
   private readonly now: () => number;
   private readonly diskSpace: (dir: string) => Promise<DiskSpace>;
-  private readonly codeHash: Buffer;
+  private readonly codeHash: Buffer | undefined;
   /** Of pictures that are being written, so that many at once can't go over the maximum. */
   private reserved = 0;
-  /** Goes up at each delete: a picture that was still being written then is deleted too. */
-  private deletions = 0;
+  /** How often each phone's pictures were deleted, and everyone's. */
+  private readonly deletions = new Map<number | "everyone", number>();
 
   constructor(private readonly o: TrainingOptions) {
     this.maxBytes = o.maxBytes;
     this.now = o.now ?? Date.now;
     this.diskSpace = o.diskSpace ?? defaultDiskSpace;
-    this.codeHash = sha256(o.code);
+    this.codeHash = o.code === undefined ? undefined : sha256(o.code);
     this.files = join(o.dir, "pictures");
     mkdirSync(this.files, { recursive: true });
-    this.db = new DatabaseSync(join(o.dir, "training.db"));
+    this.db = new DatabaseSync(database(o.dir));
     this.db.exec(
       "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;",
     );
     const { user_version } = this.db.prepare("PRAGMA user_version").get() as { user_version: number };
     if (user_version === 0) this.transaction(() => this.db.exec(`${SCHEMA} PRAGMA user_version = 1;`));
-    this.forgetPhonesOfOldCode();
+    if (o.code !== undefined) this.forgetPhonesOfOldCode(o.code);
     this.repair();
     this.cleanup();
   }
@@ -149,11 +154,11 @@ export class TrainingStore {
   }
 
   /** With another code, the phones that were let in with the old one are out. Their pictures stay. */
-  private forgetPhonesOfOldCode(): void {
+  private forgetPhonesOfOldCode(code: string): void {
     const setting = (name: string) =>
       this.all<{ value: string }>("SELECT value FROM settings WHERE name = ?", name)[0]?.value;
     const salt = setting("salt") ?? randomBytes(16).toString("hex");
-    const check = sha256(salt + this.o.code).toString("hex");
+    const check = sha256(salt + code).toString("hex");
     if (setting("code") === check) return;
     this.transaction(() => {
       this.run("UPDATE phones SET key_hash = NULL");
@@ -201,7 +206,7 @@ export class TrainingStore {
   }
 
   isCode(code: string): boolean {
-    return timingSafeEqual(sha256(code), this.codeHash);
+    return this.codeHash !== undefined && timingSafeEqual(sha256(code), this.codeHash);
   }
 
   /** Lets a phone in. Only the phone gets its key; the server keeps a hash. */
@@ -246,14 +251,19 @@ export class TrainingStore {
     return (await this.diskIsFull()) ? "disk-full" : "ok";
   }
 
+  /** For `save`, from the moment a phone starts sending: a delete after that also counts for what is on its way. */
+  deletionsOf(phone: number): number {
+    return (this.deletions.get("everyone") ?? 0) + (this.deletions.get(phone) ?? 0);
+  }
+
   async save(
     phone: number,
     info: TrainingPicture,
     jpeg: { data: Buffer; width: number; height: number },
+    deletions: number,
   ): Promise<Saved> {
     const bytes = onDisk(jpeg.data.length);
     if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
-    const { deletions } = this;
     const id = randomBytes(16).toString("hex");
     const path = join(this.files, `${id}.jpg`);
     const part = join(this.files, `${id}.part`);
@@ -262,7 +272,7 @@ export class TrainingStore {
       if (await this.diskIsFull()) return "disk-full";
       await writeFile(part, jpeg.data, { flag: "wx" });
       await rename(part, path);
-      if (deletions !== this.deletions || !this.isOn(phone)) {
+      if (deletions !== this.deletionsOf(phone) || !this.isOn(phone)) {
         await rm(path, { force: true });
         return "deleted";
       }
@@ -363,7 +373,11 @@ export class TrainingStore {
 
   /** Deletes the pictures that fit all that is given, and returns how many: with nothing given, all of them. */
   async delete(which: { id?: string; evening?: string; phone?: number } = {}): Promise<number> {
-    this.deletions++;
+    // One that is on its way has no id yet, so it is never the one that is deleted by its id.
+    if (which.id === undefined) {
+      const whose = which.phone ?? "everyone";
+      this.deletions.set(whose, (this.deletions.get(whose) ?? 0) + 1);
+    }
     const parts = Object.entries(which).filter(([, v]) => v !== undefined);
     const where = parts.length ? `WHERE ${parts.map(([k]) => `${k} = ?`).join(" AND ")}` : "";
     const values = parts.map(([, v]) => v as SQLInputValue);

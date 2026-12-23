@@ -21,8 +21,8 @@ export interface Config {
   readsPerMinute: number;
   /** How the request log shows client addresses: truncated (default), none, or full. */
   logClientAddress: LogClientAddress;
-  /** Training pictures (see docs/privacy.md); without a code there are none. */
-  training: { dir: string; code: string; maxBytes: number } | undefined;
+  /** Training pictures. Without a code no phone can send any, and the server only looks after those it has. */
+  training: { dir: string; code: string | undefined; maxBytes: number } | undefined;
 }
 
 export type LogClientAddress = "truncated" | "none" | "full";
@@ -62,11 +62,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
 /** The pictures go beside the database, so they are on the same disk that survives an update. */
 function training(code: string | undefined, databasePath: string, maxMb: number): Config["training"] {
-  if (code === undefined) return undefined;
   // Not in the message: it ends up in the log.
-  if (!/^[\x21-\x7e]{20,200}$/.test(code))
+  if (code !== undefined && !/^[\x21-\x7e]{20,200}$/.test(code))
     throw new Error("TRAINING_CODE must be at least 20 characters, without spaces or accents");
-  if (databasePath === ":memory:") throw new Error("TRAINING_CODE needs a DATABASE_PATH that is a file");
+  if (databasePath === ":memory:") {
+    if (code === undefined) return undefined;
+    throw new Error("TRAINING_CODE needs a DATABASE_PATH that is a file");
+  }
   return { dir: join(dirname(databasePath), "training"), code, maxBytes: maxMb * 1e6 };
 }
 

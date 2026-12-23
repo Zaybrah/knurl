@@ -21,11 +21,14 @@ import { summarisePlayer } from "./stats";
 import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
 import { trainingRoutes } from "./training/routes";
-import { TrainingStore, type TrainingOptions } from "./training/training-store";
+import { hasTraining, TrainingStore, type TrainingOptions } from "./training/training-store";
 
 export interface AppOptions {
   store: Store;
-  /** Pictures for training the camera model, from phones let in with this code. Without it there are none. */
+  /**
+   * Pictures for training the camera model, from phones let in with this code. Without a code nobody can send, see or
+   * delete any; those of before still lose what links them to a room.
+   */
   training?: Omit<TrainingOptions, "now"> | undefined;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
@@ -129,7 +132,8 @@ export async function buildApp(o: AppOptions) {
       return undefined;
     }
   };
-  const training = o.training && openTraining(o.training);
+  const training =
+    o.training && (o.training.code !== undefined || hasTraining(o.training.dir)) ? openTraining(o.training) : undefined;
   const cleanup = () => {
     const t = Date.now();
     try {
@@ -321,7 +325,7 @@ export async function buildApp(o: AppOptions) {
     readAllowed(req, reply) ? roomPlayerStats(req.params.code, req.params.name, reply) : reply,
   );
 
-  if (training) {
+  if (training && o.training?.code !== undefined) {
     const isGameOf = (room: string, game: string) => store.getGame(game)?.room === room;
     await app.register(trainingRoutes({ store: training, isGameOf, now }), { prefix: "/api/training" });
   }
