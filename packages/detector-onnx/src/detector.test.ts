@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyHomography, boardView, CALIBRATION_MM, homography, isBoard, type Point } from "./board";
-import { centreSquare, type Crop, Detector, nextCrop } from "./detector";
+import { centreSquare, type Crop, Detector, nextCrop, decodeOutputs } from "./detector";
 
 const [W, H] = [1920, 1080];
 const INPUT = 640;
@@ -512,5 +512,41 @@ describe("the picture of the camera", () => {
     await next;
     expect(pictures).toEqual([7, 7, 7]);
     vi.useRealTimers();
+  });
+});
+
+describe("Tips that don't count", () => {
+  const g = 160;
+  const plane = g * g;
+  /** The board in the middle, with tips at these places of the output, by confidence. */
+  function outputs(tips: [number, number, number][]) {
+    const peaks = new Float32Array(5 * plane);
+    const [c, r] = [80, 60];
+    [-9, 171, 261, 81].forEach((deg, i) => {
+      const a = (deg * Math.PI) / 180;
+      peaks[i * plane + Math.round(c - r * Math.cos(a)) * g + Math.round(c + r * Math.sin(a))] = 0.9;
+    });
+    for (const [x, y, confidence] of tips) peaks[4 * plane + y * g + x] = confidence;
+    return decodeOutputs(peaks, new Float32Array(2 * plane), g, 1, { x: 0, y: 0, size: 640 }, 0.3, 0.2, 3);
+  }
+  const at = (list: { confidence: number }[]) => list.map((d) => Number(d.confidence.toFixed(2)));
+
+  it("are kept apart: too weak, or more than fit in a visit", () => {
+    const r = outputs([
+      [60, 60, 0.25],
+      [70, 60, 0.9],
+      [80, 60, 0.5],
+      [90, 60, 0.4],
+      [100, 60, 0.35],
+      [60, 90, 0.05],
+    ]);
+    expect(at(r.darts)).toEqual([0.9, 0.5, 0.4]);
+    expect(at(r.others)).toEqual([0.35, 0.25]);
+  });
+
+  it("are at most five, the most confident first", () => {
+    const r = outputs(Array.from({ length: 9 }, (_, i) => [40 + 8 * i, 90, 0.11 + 0.01 * i]));
+    expect(r.darts).toEqual([]);
+    expect(at(r.others)).toEqual([0.19, 0.18, 0.17, 0.16, 0.15]);
   });
 });

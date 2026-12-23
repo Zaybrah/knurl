@@ -21,6 +21,10 @@ export class EmptyFirst {
   /** The darts it saw meanwhile: those have to come out. */
   private darts = 0;
   private empty = 0;
+  /** The looks at the board since the start. */
+  private looks = 0;
+  /** It stopped waiting because a person ended the visit. */
+  private ended = false;
   private starts = 0;
   /** Whether the last event counted. */
   passed = true;
@@ -39,11 +43,30 @@ export class EmptyFirst {
   /** Each look of the model, before the events that follow from it. */
   look({ boardFound, darts }: Look): void {
     if (!this.waits()) return;
+    if (boardFound) this.looks++;
     // Outside the double ring it can be print on the board, which never goes away. Darts there score nothing.
     this.empty = boardFound && darts.every((d) => d.segment === "MISS") ? this.empty + 1 : 0;
     if (this.darts > 0 || this.empty < EMPTY_LOOKS) return;
     this.stop();
     this.onEmpty();
+  }
+
+  /**
+   * A person ended the visit. What the camera sees now is old and doesn't count (see TurnTracker), so it can begin, also
+   * with something in the board that never goes away. Not when it has hardly looked: then it doesn't know what is old.
+   */
+  visitOver(): void {
+    if (!this.waits() || this.looks < EMPTY_LOOKS) return;
+    this.ended = true;
+    this.stop();
+  }
+
+  /** That was undone: the darts in the board are those of the visit again, and somebody may have tapped them in. */
+  visitBack(): void {
+    if (!this.ended) return;
+    this.ended = false;
+    this.waiting = true;
+    this.onWait(this.starts);
   }
 
   /** Whether this event counts. */
@@ -57,7 +80,10 @@ export class EmptyFirst {
       if (e.status === "starting") this.start();
       return true;
     }
-    if (!this.waits()) return true;
+    if (!this.waits()) {
+      this.ended = false;
+      return true;
+    }
     if (e.type === "dart") {
       this.darts++;
       return false;
@@ -70,7 +96,8 @@ export class EmptyFirst {
   }
 
   private start(): void {
-    this.darts = this.empty = 0;
+    this.darts = this.empty = this.looks = 0;
+    this.ended = false;
     this.from = this.turn();
     this.waiting = this.from !== false;
     this.onWait(this.waiting ? ++this.starts : null);

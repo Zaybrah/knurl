@@ -6,6 +6,15 @@ import type { DetectorEvent, FrameDart, FrameResult } from "./detector-types";
  * frames with nothing inside the ring count, because the model sees less in print while there are darts in the board.
  */
 const SETTLE_FRAMES = 10;
+/**
+ * An old dart that is out of sight for less than this can still be there, behind a hand or another dart. Nobody has
+ * taken it out and thrown a new one in the same place by then.
+ */
+const OLD_GONE_MS = 5000;
+/** With nothing else in the board either, they are out: a hand doesn't hide them all for this long. */
+const EMPTY_MS = 2000;
+/** For a host that doesn't say when a frame was: 10 frames a second. */
+const FRAME_MS = 100;
 
 export interface TurnTrackerOptions {
   /** Frames a new tip must be seen in before it counts as a dart. */
@@ -38,6 +47,14 @@ interface Candidate extends Point {
   seen: number;
 }
 
+/** A tip that was in the board when a person ended the visit. */
+interface Old extends Point {
+  /** When it was last seen. */
+  seenAt: number;
+  /** Frames in a row without it. */
+  unseen: number;
+}
+
 /**
  * Turns per-frame tip positions into dart and takeout events. Pure and synchronous, so any
  * frame-level detector gets the same turn logic.
@@ -58,6 +75,19 @@ export class TurnTracker {
   /** Places there where a tip was seen and lost again before it counted. It can still be a dart that is hard to see. */
   private lost: (Point & { unseen: number })[] = [];
   private settling = SETTLE_FRAMES;
+  /** A person ended the visit of the known darts, and no dart has been counted since. */
+  private over = false;
+  private old: Old[] = [];
+  /** What was old before that, for when it is undone. */
+  private oldBefore: Old[] = [];
+  /** Every tip of the last seconds, also the weak ones, frame by frame. */
+  private recent: { at: number; tips: FrameDart[] }[] = [];
+  /** The last frame, on the host's clock. */
+  private frameAt = 0;
+  /** The time that the board has been in view. It stands still while someone is in front of it. */
+  private at = 0;
+  /** Since when the board has been in view with nothing in it, and for how many frames. */
+  private empty: { since: number; frames: number } | null = null;
 
   constructor(options: TurnTrackerOptions = {}) {
     // Field by field, so an option passed as undefined keeps its default.
@@ -82,45 +112,95 @@ export class TurnTracker {
     this.reported = 0;
     this.candidates = [];
     this.emptyFrames = 0;
+    this.over = false;
+    this.old = [];
   }
 
-  update(frame: FrameResult): DetectorEvent[] {
+  /**
+   * A person ended the visit, with or without darts still in the board. What was seen in the last frames is old: it
+   * doesn't count as long as it stays, nor for a while after that. When in doubt it is old: a dart that has to be tapped
+   * in is better than one for the wrong player. The next new dart starts a new visit. An empty board is still a takeout.
+   */
+  visitOver(): void {
+    if (!this.over) this.oldBefore = this.old;
+    this.over = true;
+    this.candidates = [];
+    const old = [...this.old];
+    const seen = [this.known, ...this.recent.map((r) => r.tips.map((t) => ({ x: t.boardX, y: t.boardY })))];
+    for (const points of seen) {
+      const tips = points.map(({ x, y }) => ({ boardX: x, boardY: y, segment: "", confidence: 1 }));
+      matchTips(tips, old, old.length, this.o.matchRadiusMm).forEach((j, i) => {
+        if (j < 0) old.push({ ...points[i]!, seenAt: this.at, unseen: 0 });
+      });
+    }
+    this.old = old.map(({ x, y, seenAt, unseen }) => ({ x, y, seenAt, unseen }));
+  }
+
+  /** The visit goes on after all, unless something was counted or taken out in the meantime. */
+  visitBack(): void {
+    if (!this.over) return;
+    this.over = false;
+    this.old = this.oldBefore;
+    this.candidates = [];
+  }
+
+  /** `at`: when the frame was made, in ms on any clock. */
+  update(frame: FrameResult, at = this.frameAt + FRAME_MS): DetectorEvent[] {
+    if (frame.boardFound && this.boardVisible) this.at += at - this.frameAt;
+    this.frameAt = at;
     const events: DetectorEvent[] = [];
     if (frame.boardFound !== this.boardVisible) {
       this.boardVisible = frame.boardFound;
       events.push({ type: "status", status: frame.boardFound ? "ready" : "no-board" });
     }
-    if (!frame.boardFound) return events;
+    if (!frame.boardFound) {
+      // Someone stands in front of it: that says nothing about the darts.
+      this.empty = null;
+      return events;
+    }
 
+    const everything = [...frame.darts, ...(frame.others ?? [])];
+    this.recent = [...this.recent, { at: this.at, tips: everything }].filter(
+      (r, i, all) => this.at - r.at < OLD_GONE_MS || i >= all.length - this.o.emptyFramesForTakeout,
+    );
+    this.followOld(everything);
     const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
     this.learnPrinted(seen);
     const tips = seen
       .filter((tip) => !this.isPrinted(tip))
       .sort((a, b) => b.confidence - a.confidence)
-      .slice(0, this.o.maxDartsPerTurn);
-    if (tips.length === 0) {
+      .slice(0, this.o.maxDartsPerTurn + this.old.length);
+    this.forgetWhenEmpty(tips);
+
+    // Counted darts keep the position they were counted at: following their tip would let a new dart
+    // that hides an old one take its place.
+    const fixed = [...this.old, ...(this.over ? [] : this.known)];
+    const match = matchTips(tips, [...fixed, ...this.candidates], fixed.length, this.o.matchRadiusMm);
+    const near = (tip: FrameDart, points: Point[]) => points.some((p) => dist(p, tip) <= this.o.matchRadiusMm);
+    const isOld = (tip: FrameDart, i: number) =>
+      (match[i]! >= 0 && match[i]! < this.old.length) ||
+      (match[i]! < 0 && tip.confidence < this.o.closeMinConfidence && near(tip, this.old));
+    // Until the next dart, what is old can be the darts of the visit that a person ended: they still have to come out.
+    if (this.over ? tips.length === 0 : tips.every(isOld)) {
       this.candidates = [];
       if (this.known.length > 0 && ++this.emptyFrames >= this.o.emptyFramesForTakeout) {
+        const { old } = this;
         this.reset();
+        this.old = old;
         events.push({ type: "takeout" });
       }
       return events;
     }
     this.emptyFrames = 0;
 
-    // Counted darts keep the position they were counted at: following their tip would let a new dart
-    // that hides an old one take its place.
-    const tracks = [...this.known, ...this.candidates];
-    const match = matchTips(tips, tracks, this.known.length, this.o.matchRadiusMm);
     const fresh = tips
       .map((tip, i) => ({ tip, track: match[i]! }))
-      .filter(({ track }) => track < 0 || track >= this.known.length)
+      .filter(({ track }) => track < 0 || track >= fixed.length)
       .sort((a, b) => b.tip.confidence - a.tip.confidence);
     const next: Candidate[] = [];
     for (const { tip, track } of fresh) {
-      const close = [...this.known, ...next].some((p) => dist(p, tip) <= this.o.matchRadiusMm);
-      if (close && tip.confidence < this.o.closeMinConfidence) continue;
-      const seen = track >= 0 ? this.candidates[track - this.known.length]!.seen + 1 : 1;
+      if (near(tip, [...fixed, ...next]) && tip.confidence < this.o.closeMinConfidence) continue;
+      const seen = track >= 0 ? this.candidates[track - fixed.length]!.seen + 1 : 1;
       next.push({ x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen });
     }
     this.candidates = [];
@@ -129,12 +209,19 @@ export class TurnTracker {
         this.candidates.push(c);
         continue;
       }
+      const newVisit = this.over && this.known.length > 0;
+      if (this.over) {
+        this.over = false;
+        this.known = [];
+        this.reported = 0;
+      }
       if (this.known.length >= this.o.maxDartsPerTurn && !isOutside(c)) this.missesWerePrint();
       if (this.known.length >= this.o.maxDartsPerTurn) continue;
       this.known.push({ x: c.x, y: c.y });
       if (this.reported >= this.o.maxDartsPerTurn) continue;
       this.reported++;
-      events.push({ type: "dart", dart: { segment: c.segment, x: c.x, y: c.y, confidence: c.confidence } });
+      const dart = { segment: c.segment, x: c.x, y: c.y, confidence: c.confidence };
+      events.push({ type: "dart", dart, ...(newVisit && { newVisit }) });
     }
     return events;
   }
@@ -170,6 +257,43 @@ export class TurnTracker {
     this.known = this.known.filter((k) => !isOutside(k));
   }
 
+  /** Once the board is really empty, nothing is old: the next player may aim at the same place. */
+  private forgetWhenEmpty(tips: FrameDart[]): void {
+    // An old dart that is only faintly visible is still there.
+    if (tips.length > 0 || this.old.some((o) => o.unseen === 0)) {
+      this.empty = null;
+      return;
+    }
+    this.empty = { since: this.empty?.since ?? this.at, frames: (this.empty?.frames ?? 0) + 1 };
+    if (this.empty.frames < this.o.emptyFramesForTakeout || this.at - this.empty.since < EMPTY_MS) return;
+    this.old = [];
+    this.recent = [];
+  }
+
+  /** What has been gone for a while isn't old any more, so a new dart in the same place counts. */
+  private followOld(tips: FrameDart[]): void {
+    const { matchRadiusMm, minConfidence, emptyFramesForTakeout } = this.o;
+    const pairs = matchTips(tips, this.old, this.old.length, matchRadiusMm);
+    const hidden = this.old.filter((_, i) => !pairs.includes(i));
+    // Someone who takes a dart out can push the one beside it aside. Before the first dart of the next visit, a tip too
+    // many close to an old dart that is out of sight is that dart.
+    const moved =
+      this.over || this.known.length === 0
+        ? tips.filter(
+            (t, i) =>
+              pairs[i]! < 0 && t.confidence >= minConfidence && hidden.some((o) => dist(o, t) <= 2 * matchRadiusMm),
+          )
+        : [];
+    this.old = [
+      ...this.old.map((o) =>
+        tips.some((t) => dist(o, t) <= matchRadiusMm)
+          ? { ...o, seenAt: this.at, unseen: 0 }
+          : { ...o, unseen: o.unseen + 1 },
+      ),
+      ...moved.map((t) => ({ x: t.boardX, y: t.boardY, seenAt: this.at, unseen: 0 })),
+    ].filter((o) => o.unseen < emptyFramesForTakeout || this.at - o.seenAt < OLD_GONE_MS);
+  }
+
   /** A counted dart can be measured a little further out later on: a tip nearer to it than to the print is the dart. */
   private isPrinted({ boardX: x, boardY: y }: FrameDart): boolean {
     const nearest = (points: Point[]) => Math.min(...points.map((p) => apart(p, { x, y })));
@@ -182,7 +306,7 @@ const isOutside = ({ x, y }: Point) => Math.hypot(x, y) > BOARD.doubleOuter;
 const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
- * Pairs tips with tracks (counted darts first, then candidates) one to one, within the radius. It pairs
+ * Pairs tips with tracks (old and counted darts first, then candidates) one to one, within the radius. It pairs
  * as many counted darts as possible, then as many candidates, then picks the smallest total distance.
  * Returns the track index per tip, or -1 for a new tip.
  */

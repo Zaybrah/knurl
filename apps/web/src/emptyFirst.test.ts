@@ -118,3 +118,43 @@ it("waits for nothing without a game, and again after each start during one", ()
   expect(waits.at(-1)).toBe(3);
   expect(look(5, T20)).toEqual([]);
 });
+
+/** A person presses Next: the tracker and this hear it, in that order. */
+function next() {
+  tracker.visitOver();
+  first.visitOver();
+}
+
+it("counts after a Next, also when something in the board never goes away, but not what was there", () => {
+  expect(look(20, S6)).toEqual([]);
+  next();
+  expect([waits, emptied]).toEqual([[1, null], 0]);
+  expect(look(60, S6)).toEqual([]);
+  expect(look(5, S6, T20)).toEqual(["T20"]);
+  expect(look(5, S6)).toEqual(["takeout"]);
+});
+
+it("goes on waiting after a Next when it has hardly looked, because then it doesn't know what is old", () => {
+  first.look({ boardFound: false, darts: [] });
+  look(EMPTY_LOOKS - 1, S6);
+  next();
+  expect(waits).toEqual([1]);
+  expect(look(10, S6)).toEqual([]);
+  next();
+  expect(waits).toEqual([1, null]);
+});
+
+it("waits again when that Next is undone, unless it has counted since", () => {
+  look(20, S6);
+  next();
+  tracker.visitBack();
+  first.visitBack();
+  expect(waits).toEqual([1, null, 1]);
+  expect(look(10, S6, T20)).toEqual([]);
+
+  next();
+  look(60, S6, T20);
+  expect(look(5, S6, T20, D3)).toEqual(["D3"]);
+  first.visitBack();
+  expect(waits).toEqual([1, null, 1, null]);
+});

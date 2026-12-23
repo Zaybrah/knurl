@@ -334,9 +334,13 @@ for (const [size, viewport] of Object.entries(SIZES))
     await reload("Tap this turn");
     await p.camera.getByRole("button", { name: "Darts out" }).click();
     await expect(player).toHaveText("Player 1 to throw");
-    await expect(p.status).toHaveText("Take old darts out");
-    await putDart(p.camera, false);
+    // Now the camera knows that what it sees is old: new darts count, and this one doesn't.
     await expect(p.status).toHaveText("Counting darts");
+    await p.camera.waitForTimeout(1000);
+    await putDart(p.camera, false);
+    // A new dart in the same place counts once the board was empty for 2 seconds.
+    await p.camera.waitForTimeout(3000);
+    await expect(score).toHaveText("371");
     await expect(player).toHaveText("Player 1 to throw");
     await putDart(p.camera, true);
     await expect(score).toHaveText("321");

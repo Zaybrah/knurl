@@ -41,6 +41,11 @@ export function cameraViews(newId: () => string) {
         darts = 0;
       }
       if (e.type === "dart") {
+        // A person ended the visit before, so there was no takeout.
+        if (e.newVisit) {
+          view = { ...view, visit: view.visit + 1 };
+          darts = 0;
+        }
         sawDarts = true;
         return { ...view, ...(now && { dart: ++darts }), ...seq };
       }

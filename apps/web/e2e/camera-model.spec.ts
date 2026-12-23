@@ -1,7 +1,7 @@
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { dartsInScene } from "./drawn-dart";
+import { dartsInScene, putDart } from "./drawn-dart";
 import { fakeModel } from "./fake-model";
 import { apiRoom, expectOpen, SEES_BOARD, letCameraCount } from "./helpers";
 
@@ -122,6 +122,49 @@ test("the camera model scores with the camera picture scrolled out of view", asy
   await camera.waitForTimeout(4000);
   await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
   await expect(video).not.toBeInViewport();
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("Darts out clears the camera's own count, and doesn't count a dart again that is still there", async ({
+  browser,
+}) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
+  await letCameraCount(camera);
+  const rings = camera.locator(".camera-lines__dart");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
+  await expect(rings).toHaveCount(1);
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
+  await expect(rings).toHaveCount(0);
+  await camera.waitForTimeout(2000);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
+  await expect(rings).toHaveCount(0);
+  // Taken out, and a while later a new dart in the same place.
+  await putDart(camera, false);
+  await camera.waitForTimeout(6000);
+  await putDart(camera, true);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("401");
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("something that always looks like a dart doesn't keep the camera from counting after Darts out", async ({
+  browser,
+}) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  await letCameraCount(camera);
+  const status = camera.getByTestId("detector-status");
+  await expect(status).toHaveText("Take old darts out", { timeout: 30_000 });
+  await camera.waitForTimeout(3000);
+  await expect(status).toHaveText("Take old darts out");
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(status).toHaveText("Counting darts");
+  await camera.waitForTimeout(2000);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
+  await expect(status).toHaveText("Counting darts");
   await camera.context().close();
   await ctx.close();
 });
@@ -672,7 +715,12 @@ test("after deleting a camera log while the storage doesn't answer, nothing is r
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));
+  const reported = camera.waitForRequest((r) => r.url().endsWith("/api/client-errors"));
   await letCameraCount(camera);
+  const report = (await reported).postDataJSON() as { message: string; route: string };
+  expect(report.message).toMatch(/^Camera model: starting the model failed \((has|no) WebGPU\): no execution provider/);
+  expect(report.route).toBe("/r/:code/camera");
+  expect(JSON.stringify(report)).not.toContain(code);
   await expect(camera.getByTestId("detector-status")).toHaveText("Detector error", { timeout: 30_000 });
   // The runtime loaded and tried the file: the error is about the model, not a missing script.
   await expect(camera.getByTestId("detector-message")).toContainText("no execution provider worked");
