@@ -3,7 +3,7 @@ import { polar } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import { boardLines, hasRoom } from "./boardLines";
 import { DrawnBoard, drawingLast } from "./drawnBoard";
-import { boardShape, SpotHints } from "./spotHints";
+import { SpotHints } from "./spotHints";
 
 const FRAME = { width: 1920, height: 1080 };
 const MIDDLE = { x: 960, y: 540 };
@@ -320,13 +320,6 @@ describe("the darts", () => {
 });
 
 describe("hints for a better spot", () => {
-  it.each([0, 25, 45, 60, -45])("measures how large and how round the board is from %i degrees", (angle) => {
-    const { size, oval } = boardShape(CALIBRATION_MM.map(camera(angle, { metres: 2 })), FRAME)!;
-    // From the side the board gets narrower, not less high.
-    expect(size).toBeCloseTo((1200 * 340) / 2000 / 1080, 6);
-    expect(oval).toBeCloseTo(Math.cos((angle * Math.PI) / 180), 6);
-  });
-
   /** At `size` of the picture, seen from `angle` degrees. */
   const hints = () => {
     const h = new SpotHints();

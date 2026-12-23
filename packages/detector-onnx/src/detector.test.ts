@@ -214,7 +214,9 @@ describe("boardView", () => {
   it("gives the flatness of the oval and how much of the picture the double ring fills", () => {
     for (const [deg, oval] of [
       [0, 1],
+      [25, 0.906],
       [30, 0.866],
+      [45, 0.707],
       [-45, 0.707],
       [60, 0.5],
     ] as const) {

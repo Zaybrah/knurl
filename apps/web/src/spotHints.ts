@@ -1,4 +1,4 @@
-import { BOARD, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
+import { boardView, type Point } from "@knurl/detector-onnx";
 import type { FrameSize } from "./cameraPicture";
 
 /** What would make the camera see the board better. */
@@ -10,21 +10,6 @@ export const TOO_FAR = { below: 0.35, until: 0.38 };
 export const TOO_STEEP = { below: 0.7, until: 0.74 };
 export const HINT_AFTER_MS = 2000;
 export const NO_HINT_AFTER_MS = 1000;
-
-/** How large and how round the board is around the bull, from the four calibration points. */
-export function boardShape(points: Point[], frame: FrameSize): { size: number; oval: number } | null {
-  const h = homography(CALIBRATION_MM, points);
-  if (!h) return null;
-  // The derivative at the bull, where the board is at 0, 0: pixels per mm in each direction.
-  const [h0, h1, h2, h3, h4, h5, h6, h7] = h as [number, number, number, number, number, number, number, number];
-  const [a, b, c, d] = [h0 - h2 * h6, h1 - h2 * h7, h3 - h5 * h6, h4 - h5 * h7];
-  // Its singular values: the longest and the shortest pixels per mm.
-  const [p, q] = [Math.hypot(a + d, b - c) / 2, Math.hypot(a - d, b + c) / 2];
-  return {
-    size: ((p + q) * 2 * BOARD.doubleOuter) / Math.min(frame.width, frame.height),
-    oval: Math.abs(p - q) / (p + q),
-  };
-}
 
 /** Goes on after a while below its limit, and off after a while at or above a slightly higher one. */
 class Limit {
@@ -60,10 +45,10 @@ export class SpotHints {
   readonly current = (): SpotHint | null => this.hint;
 
   seen(points: Point[], frame: FrameSize, at: number): void {
-    const shape = boardShape(points, frame);
-    if (!shape) return;
-    this.far.next(shape.size, at);
-    this.steep.next(shape.oval, at);
+    const view = boardView(points, frame.width, frame.height);
+    if (!view) return;
+    this.far.next(view.fill, at);
+    this.steep.next(view.oval, at);
     this.show(this.far.on ? "far" : this.steep.on ? "steep" : null);
   }
 
