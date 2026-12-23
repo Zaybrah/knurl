@@ -40,6 +40,10 @@ export interface ReportOptions {
   open?: boolean;
   /** Only match it with a known dart: never add one. */
   confirmOnly?: boolean;
+  /** A person changed the visit after the camera saw this: match it with what is in the score, add nothing. */
+  outdated?: boolean;
+  /** Made while the camera was offline: when it arrives says nothing about when it was seen. */
+  queued?: boolean;
 }
 
 /** A dart on the board as far as the cameras can tell. */
@@ -188,9 +192,10 @@ export class VisitMerge {
     const extra = options.othersWatching ? this.pair(key, known) : this.matchAlone(key, sighting, known);
     const changes: Change[] = [];
     if (extra) {
-      const added = options.confirmOnly ? null : this.addTrack(key, extra, sighting.at, known, options);
+      const added =
+        options.confirmOnly || options.outdated ? null : this.addTrack(key, extra, sighting.at, known, options);
       if (!added) {
-        mine.pop();
+        mine.splice(options.othersWatching ? -1 : mine.indexOf(extra), 1);
         if (options.othersWatching) this.pair(key, known);
         return { changes, outcome: "late" };
       }
@@ -221,13 +226,14 @@ export class VisitMerge {
    * here, because the server restarted or they were scored in a turn that was undone.
    */
   private candidates(key: string, options: ReportOptions, missing: number): Track[] {
-    const possible = [...this.counted, ...this.held, ...this.removed].filter((t) =>
-      this.mayBe(t, key, options, missing),
-    );
+    // A held dart would count once it is confirmed, now or at a later report.
+    const held = options.outdated ? [] : this.held;
+    const possible = [...this.counted, ...held, ...this.removed].filter((t) => this.mayBe(t, key, options, missing));
     if (missing === 0) return possible;
-    // It has already reported as many as there are, so this one isn't any of them.
-    const open = possible.filter((t) => !t.by.has(key));
-    return open.length <= missing ? possible.filter((t) => t.by.has(key)) : possible;
+    // What it reported before can only be darts that nobody else is known to have reported or tapped here. It has
+    // already reported as many as there are, so this one isn't any of them.
+    const isUnknown = (t: Track & Pick<Counted, "tapped">) => t.by.size === 0 && !t.tapped;
+    return possible.filter(isUnknown).length <= missing ? possible.filter((t) => !isUnknown(t)) : possible;
   }
 
   /**
@@ -295,7 +301,7 @@ export class VisitMerge {
 
     if (!open && this.counted.length < DARTS_PER_TURN) return null;
     const sameCamera = this.sightings.get(key)!.filter((s) => s !== dart);
-    const count = !othersWatching || this.rules.countUnconfirmed({ sighting: dart, sameCamera });
+    const count = !othersWatching || options.queued || this.rules.countUnconfirmed({ sighting: dart, sameCamera });
     if (count && this.counted.length < DARTS_PER_TURN) {
       this.counted.push({ ...track, since: now });
       return [{ type: "add", dart }];
@@ -333,8 +339,10 @@ export class VisitMerge {
   }
 
   /**
-   * For a camera that is alone: only the new sighting is looked at, and the darts it reported before stay as they
-   * are. Returns it when it is a new dart.
+   * For a camera that is alone: the darts it added before stay as they are. Returns the sighting that is a new
+   * dart, if any: this one, or one from a moment before that was taken for a dart this one fits better. After a
+   * reload a camera reports the whole board at once, and a new dart can come before the one next to it that is in
+   * the score.
    */
   private matchAlone(key: string, sighting: Sighting, known: readonly Track[]): Sighting | undefined {
     const [fit] = known
@@ -342,7 +350,18 @@ export class VisitMerge {
       .map((track) => ({ track, mm: fitMm(sighting, track) ?? Infinity }))
       .filter((f) => f.mm < Infinity)
       .sort((a, b) => a.mm - b.mm);
-    if (!fit) return sighting;
+    if (!fit) {
+      const better = known.find((t) => {
+        const earlier = t.by.get(key);
+        // Only one it was matched with, not one it added itself.
+        if (!earlier || sighting.at - earlier.at > BURST_MS || (t.by.size === 1 && t.seen === earlier)) return false;
+        return (fitMm(sighting, t) ?? Infinity) < (fitMm(earlier, t) ?? Infinity);
+      });
+      if (!better) return sighting;
+      const earlier = better.by.get(key);
+      better.by.set(key, sighting);
+      return earlier;
+    }
     fit.track.by.set(key, sighting);
     fit.track.seen ??= sighting;
     return undefined;

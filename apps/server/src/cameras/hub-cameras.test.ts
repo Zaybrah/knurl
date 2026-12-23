@@ -38,28 +38,45 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
   };
   const phone = join("remote");
   phone.send({ type: "game.start", config });
-  /** A camera that sends `view`, as Knurl's camera page does. */
-  const camera = (id: string) => {
+  /** A camera that sends `view`, as Knurl's camera page does. `old`: from before `view.seq`. */
+  const camera = (id: string, { old = false } = {}) => {
     const c = join("camera");
+    /** What it made while offline, and what that will do to the game. */
+    let queue: ClientMessageInput[] | null = null;
+    let ahead = { turns: 0, darts: 0 };
     let visit = 0;
     /** Darts reported in this visit. */
     let dart = 0;
     const at = () => {
       const { id: game, summary, turns } = c.lastState().game!;
       const current = turns.at(-1)!;
-      return { game, turn: summary.turnIndex, darts: Array.isArray(current) ? current.length : current.darts };
+      const darts = Array.isArray(current) ? current.length : current.darts;
+      return { game, turn: summary.turnIndex + ahead.turns, darts: ahead.turns ? ahead.darts : darts + ahead.darts };
+    };
+    const answer = () => {
+      const last = c.inbox.at(-1)!;
+      return last.type === "ack" ? (last.result ?? "acked") : last.type === "error" ? last.code : "changed";
+    };
+    const post = (m: ClientMessageInput) => {
+      if (!queue) {
+        c.send(m);
+        return answer();
+      }
+      const after = (queue.at(-1) as { op?: string } | undefined)?.op;
+      queue.push(after ? ({ ...m, expect: { ...(m as { expect: object }).expect, after } } as ClientMessageInput) : m);
+      ahead = m.type === "takeout" ? { turns: ahead.turns + 1, darts: 0 } : { ...ahead, darts: ahead.darts + 1 };
+      return "queued";
     };
     const send = (m: { type: "throw"; dart: object; source: string } | { type: "takeout" }, expectAt = at()) => {
       const op = `op${ops++}`;
-      c.send({
+      const seq = old ? undefined : c.lastState().seq;
+      return post({
         ...m,
         id: op,
         op,
-        view: { id, visit, ...(m.type === "throw" && { dart: ++dart }) },
+        view: { id, visit, ...(m.type === "throw" && { dart: ++dart }), ...(seq !== undefined && { seq }) },
         expect: expectAt,
       } as ClientMessageInput);
-      const last = c.inbox.at(-1)!;
-      return last.type === "ack" ? (last.result ?? "acked") : last.type === "error" ? last.code : "changed";
     };
     return {
       ...c,
@@ -77,6 +94,29 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
         id += "+";
         visit = 0;
         dart = 0;
+      },
+      /** Darts it saw before the game started, still in the board. */
+      practised: (darts: number) => (dart = darts),
+      /** Someone taps a dart on this phone. */
+      tap: (segment: Segment) => {
+        const op = `op${ops++}`;
+        const m = { type: "throw" as const, dart: { segment, ...segmentCenter(segment) } };
+        return post({ ...m, id: op, op, view: { id, visit }, expect: at() });
+      },
+      goOffline: () => {
+        c.leave();
+        queue = [];
+      },
+      /** Connects again and sends its queue. Returns the answers. */
+      comeBack: () => {
+        c.rejoin();
+        const waiting = queue ?? [];
+        queue = null;
+        ahead = { turns: 0, darts: 0 };
+        return waiting.map((m) => {
+          c.send(m);
+          return answer();
+        });
       },
     };
   };
@@ -469,6 +509,17 @@ describe("joining, leaving and coming back", () => {
     expect(g.turn()).toBe("T20 D3 S11");
   });
 
+  it("adds the right one of two close darts when a reloaded page reports the new one first", () => {
+    const g = setup();
+    const a = g.camera("a");
+    a.sees(0, -102);
+    a.restart();
+    // Close enough to be the first dart, until that one is reported too.
+    expect(a.sees(8, -109)).toBe("merged");
+    expect(a.sees(1, -102)).toBe("changed");
+    expect(g.turn()).toBe("T20 S20");
+  });
+
   it("knows a camera's darts again after a reconnect", () => {
     const g = setup();
     const [a, b] = [g.camera("a"), g.camera("b")];
@@ -549,6 +600,201 @@ describe("joining, leaving and coming back", () => {
     expect(a.sees(...D3)).toBe("late");
     expect(a.takeout()).toBe("late");
     expect([...a.errors(), ...b.errors()]).toEqual([]);
+  });
+});
+
+describe("a phone that was offline", () => {
+  /** Ann has an S11 that every camera saw; then `a` loses its connection. The others don't see what comes next. */
+  const start = (cameras: number, options?: { old: boolean }) => {
+    const g = setup();
+    const a = g.camera("a", options);
+    const b = cameras > 1 ? g.camera("b") : undefined;
+    a.sees(...S11);
+    b?.sees(...S11);
+    g.clock.now += 5000;
+    a.goOffline();
+    return { ...g, a };
+  };
+
+  describe.each([1, 2])("%i camera(s)", (cameras) => {
+    it("has its darts counted and its takeout ends the visit when nobody touched it", () => {
+      const g = start(cameras);
+      g.a.sees(...T20);
+      g.a.sees(...D3);
+      g.a.takeout();
+      g.clock.now += 5000;
+      expect(g.a.comeBack()).toEqual(["changed", "changed", "changed"]);
+      expect(g.turn(-2)).toBe("S11 T20 D3");
+      expect(g.player()).toBe(1);
+    });
+
+    it.each<[string, (g: ReturnType<typeof start>) => void, string]>([
+      ["tapped a dart, in another segment", (g) => g.tap("S20"), "S11 S20"],
+      ["corrected a dart", (g) => g.correct(0, "S8"), "S8"],
+      ["undid a dart", (g) => g.undo(), ""],
+      ["undid a dart and tapped another", (g) => (g.undo(), g.tap("S8")), "S8"],
+    ])("adds nothing after someone %s, and doesn't end the visit", (_, touch, turn) => {
+      const g = start(cameras);
+      g.a.sees(...T20);
+      g.a.takeout();
+      g.clock.now += 5000;
+      touch(g);
+      // Also right after it: the darts were made long before.
+      expect(g.a.comeBack()).toEqual(["late", "late"]);
+      expect(g.turn()).toBe(turn);
+      expect(g.player()).toBe(0);
+      expect(g.a.errors()).toEqual([]);
+      // It isn't stuck: after Next its darts count for the next player.
+      g.next();
+      expect(g.a.sees(...D3)).toBe("changed");
+      g.clock.now += 3000;
+      expect(g.a.sees(...T20)).toBe("changed");
+      expect(g.turn()).toBe("D3 T20");
+      expect(g.a.takeout()).toBe("changed");
+      expect(g.player()).toBe(0);
+    });
+
+    it.each<[string, (g: ReturnType<typeof start>) => void]>([
+      ["a tap", (g) => g.tap("S20")],
+      ["an undo", (g) => g.undo()],
+    ])("isn't stuck after %s either when it sees the next dart before someone presses Next", (_, touch) => {
+      const g = start(cameras);
+      g.a.sees(...T20);
+      g.a.takeout();
+      touch(g);
+      g.a.comeBack();
+      g.clock.now += 5000;
+      g.a.sees(...D3);
+      g.next();
+      expect(g.a.sees(...S11)).toBe("changed");
+      expect(g.turn()).toBe("S11");
+      expect(g.a.takeout()).toBe("changed");
+      expect(g.player()).toBe(0);
+    });
+
+    it("confirms what someone tapped, over two visits, and then ends the last one", () => {
+      const g = start(cameras);
+      g.a.sees(...T20);
+      g.a.takeout();
+      g.a.sees(...D3);
+      g.a.takeout();
+      g.tap("T20");
+      g.next();
+      g.tap("D3");
+      g.clock.now += 5000;
+      expect(g.a.comeBack()).toEqual(["late", "late", "merged", "changed"]);
+      expect(g.turn(-2)).toBe("D3 MISS MISS");
+      expect(g.turn(-3)).toBe("S11 T20 MISS");
+      expect(g.player()).toBe(0);
+    });
+
+    it("counts what it sees once it is back, also right after a refused dart", () => {
+      const g = start(cameras);
+      g.a.sees(...T20);
+      g.tap("S20");
+      g.a.comeBack();
+      expect(g.a.sees(...D3)).toBe("changed");
+      expect(g.turn()).toBe("S11 S20 D3");
+    });
+
+    it("ends a complete visit: there is no dart missing", () => {
+      const g = start(cameras);
+      g.a.sees(...T20);
+      g.a.sees(...D3);
+      g.a.takeout();
+      g.tap("S20");
+      g.tap("D3");
+      g.clock.now += 5000;
+      expect(g.a.comeBack()).toEqual(["late", "merged", "changed"]);
+      expect(g.turn(-2)).toBe("S11 S20 D3");
+      expect(g.player()).toBe(1);
+    });
+
+    it("counts a dart it saw after someone tapped one on that phone itself", () => {
+      const g = start(cameras);
+      g.a.tap("S20");
+      g.a.sees(...T20);
+      g.clock.now += 5000;
+      expect(g.a.comeBack()).toEqual(["changed", "changed"]);
+      expect(g.turn()).toBe("S11 S20 T20");
+    });
+
+    it("scores as before when it doesn't send `view.seq`", () => {
+      const g = start(cameras, { old: true });
+      g.a.sees(...T20);
+      g.tap("S20");
+      g.clock.now += 5000;
+      expect(g.a.comeBack()).toEqual(["changed"]);
+      expect(g.turn()).toBe("S11 S20 T20");
+    });
+
+    it("loses no dart that only crosses a tap, while it is connected", () => {
+      const g = setup();
+      const a = g.camera("a");
+      if (cameras > 1) g.camera("b").sees(...S11);
+      a.sees(...S11);
+      g.clock.now += 5000;
+      const { seq } = a.lastState();
+      const live = (dart: number, [x, y]: readonly [number, number]) => {
+        const view = { id: "a", visit: 0, dart, seq };
+        a.send({ type: "throw", op: `x${dart}`, source: "knurl-onnx", dart: { segment: segmentAt(x, y), x, y }, view });
+        return a.inbox.at(-1);
+      };
+      g.tap("S20");
+      g.clock.now += 300;
+      expect(live(2, T20)).toMatchObject({ type: "state" });
+      expect(g.turn()).toBe("S11 S20 T20");
+      g.undo();
+      // It has been silent for longer than a message takes: someone may have tapped this very dart.
+      g.clock.now += 5000;
+      expect(live(3, D3)).toMatchObject({ type: "ack", result: "late" });
+      expect(g.turn()).toBe("S11 S20");
+    });
+  });
+
+  it("doesn't bring in a held dart after someone tapped it as something else", () => {
+    const g = start(2);
+    const b = g.camera("c");
+    b.sees(...T20);
+    // Within a second, so it is held.
+    b.sees(...D3);
+    g.a.sees(...T20);
+    g.a.sees(...D3);
+    g.tap("S3");
+    g.clock.now += 5000;
+    expect(g.a.comeBack()).toEqual(["merged", "late"]);
+    expect(g.turn()).toBe("S11 T20 S3");
+  });
+});
+
+describe("the camera's own count of its darts", () => {
+  it("doesn't count a dart twice when practice darts were still in the board at the start", () => {
+    const g = setup();
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    a.practised(2);
+    b.practised(2);
+    expect(a.sees(...T20)).toBe("changed");
+    expect(b.sees(...T20)).toBe("merged");
+    g.clock.now += 3000;
+    g.tap("D3");
+    expect([b.sees(...D3), a.sees(...D3)]).toEqual(["merged", "merged"]);
+    expect(g.turn()).toBe("T20 D3");
+  });
+
+  it("tells two close darts apart after a server restart", () => {
+    const g = setup();
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    a.sees(0, -102);
+    b.sees(0, -102);
+    g.restartServer();
+    g.clock.now += 3000;
+    expect(a.sees(8, -102)).toBe("changed");
+    // It reads the second dart nearer to the first one, which it had reported before the restart.
+    expect(b.sees(3, -102)).toBe("merged");
+    g.clock.now += 3000;
+    // Hidden from the other camera.
+    expect(b.sees(12, -102)).toBe("changed");
+    expect(g.turn()).toBe("T20 T20 T20");
   });
 });
 

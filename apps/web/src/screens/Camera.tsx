@@ -3,7 +3,7 @@ import { isSegment, turnDarts } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
-import { cameraViews, type CameraView } from "../cameraView";
+import { cameraViews, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, slotsFor, visitTotal } from "../format";
@@ -45,16 +45,17 @@ function savedSource(): Source {
 export function Camera({ code }: { code: string }) {
   const room = useRoom(code, "camera");
   const { snapshot, pending, ahead, queue } = room;
+  const manual = useMemo(() => manualDetector(), []);
   // The game with this phone's darts still on their way, like the remote shows it. Not the model's darts that
   // are with the server: another camera may have reported them already, and they would show twice for a moment.
   const game = useMemo(() => {
     if (!snapshot) return null;
-    const shown = pending.filter((e) => !(e.sent && e.command.type === "throw" && e.command.view));
+    const shown = pending.filter((e) => !(e.sent && e.command.type === "throw" && e.command.source !== manual.id));
     return withPending(
       snapshot,
       shown.map((e) => e.command),
     ).game;
-  }, [snapshot, pending]);
+  }, [snapshot, pending, manual]);
   useWakeLock(true);
   const [source, setSource] = useState<Source>(savedSource);
   // null while checking whether this server has the model file.
@@ -69,16 +70,15 @@ export function Camera({ code }: { code: string }) {
   const useModel = source === "model" && installed === true;
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
-  const manual = useMemo(() => manualDetector(), []);
   const modelViews = useMemo(() => cameraViews(newOp), []);
   const model = useMemo(() => cameraModelDetector(modelViews.emptyBoard), [modelViews]);
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
   // the next player's visit or skipping a player.
   const onEvent = useCallback(
-    (id: string, viewOf?: (e: DetectorEvent) => CameraView) => (e: DetectorEvent) => {
-      const view = viewOf?.(e);
+    (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
       const now = ahead();
+      const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
       if (!now) return;
       if (e.type === "dart") {
         const { segment, x, y, confidence } = e.dart;
@@ -98,7 +98,11 @@ export function Camera({ code }: { code: string }) {
     },
     [ahead, queue, manual],
   );
-  const manualOnEvent = useMemo(() => onEvent(manual.id), [onEvent, manual]);
+  // Not on Darts out: without it that is a person's choice, not something the camera saw.
+  const manualOnEvent = useMemo(
+    () => onEvent(manual.id, (e) => (e.type === "dart" ? modelViews.ofTap() : undefined)),
+    [onEvent, manual, modelViews],
+  );
   const modelOnEvent = useMemo(() => onEvent(model.id, modelViews.of), [onEvent, model, modelViews]);
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.

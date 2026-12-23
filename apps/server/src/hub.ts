@@ -45,7 +45,8 @@ export interface Session {
 
 interface Room {
   code: string;
-  members: Map<string, { conn: Connection; member: Member }>;
+  /** `joined`: the `seq` of the state each got when it connected. */
+  members: Map<string, { conn: Connection; member: Member; joined: number }>;
   game: { id: string; log: GameLog } | null;
   cameras: CameraVisits;
   seq: number;
@@ -226,7 +227,9 @@ export class Hub {
             return conn.close(CLOSE.roomFull, "room full");
           }
           const member: Member = { clientId: this.ids.client(), role: msg.role, ...(msg.name && { name: msg.name }) };
-          room.members.set(member.clientId, { conn, member });
+          // A new number, so what a camera made before this is always older.
+          room.seq++;
+          room.members.set(member.clientId, { conn, member, joined: room.seq });
           joined = { room, member };
           this.store.touchRoom(room.code);
           conn.send({
@@ -263,7 +266,9 @@ export class Hub {
             const before = room.game && gameState(room.game.log);
             this.apply(room, msg);
             if (msg.type === "game.start") room.cameras.newGame();
-            else if (before && room.game) room.cameras.changed(msg, before, gameState(room.game.log));
+            else if (before && room.game) {
+              room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
+            }
             if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op);
           }
         } catch (e) {
@@ -443,23 +448,38 @@ export class Hub {
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
     const s = gameState(game.log);
-    if (cmd.type === "takeout") room.cameras.tookOut();
     if (cmd.type === "takeout" && !cmd.view) {
       // Also "Darts out" tapped on a camera page, so it doesn't make that phone a camera that is watching.
+      room.cameras.tookOut(s.turnIndex);
       this.apply(room, cmd);
+      room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
+    const now = this.now();
     const othersWatching = room.cameras.othersWatching(member, game.id, (id) => room.members.has(id));
     const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     const { expect } = cmd;
-    const afterMissing = expect?.after !== undefined && !this.opApplied(game.id, expect.after);
+    const joined = room.members.get(member)?.joined ?? 0;
+    const seen = cmd.view?.seq;
+    const queued = seen !== undefined && seen < joined;
+    // One made since it connected had this game on its screen: then a refused report before it says nothing.
+    const afterMissing =
+      (seen === undefined || queued) && expect?.after !== undefined && !this.opApplied(game.id, expect.after);
+    if (cmd.type === "takeout") room.cameras.tookOut(visit.turn);
     if (cmd.view && visit.turn !== s.turnIndex) return { result: "late" };
+    const outdated = room.cameras.isOutdated(cmd.view, s.turnIndex, joined, now);
 
     if (cmd.type === "takeout") {
+      if (outdated && !s.turnClosed && room.cameras.hasTurnedAway(visit.camera)) {
+        // The dart that wasn't added would become a miss, and the next player would be up.
+        room.cameras.leftToPerson(visit.camera, s.turnIndex);
+        return { result: "late" };
+      }
       // Without darts there is nothing to take out: they were undone, or the visit was ended by hand.
       if (s.finished || (!s.turnClosed && dartsIn(s.log.turns[s.turnIndex]!) === 0)) return { result: "late" };
       // The darts it saw are gone however many the game has by now, so `expect.darts` doesn't matter.
       this.apply(room, { type: "takeout" });
+      room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
 
@@ -471,16 +491,19 @@ export class Hub {
     const open = !s.finished && !s.turnClosed;
     const { changes, outcome } = merge.report(
       visit.camera,
-      { ...cmd.dart, at: this.now() },
+      { ...cmd.dart, at: now },
       {
         open,
         othersWatching,
         confirmOnly: crossed || afterMissing,
+        outdated,
+        queued,
         visit: visit.visit,
         named: cmd.view !== undefined,
         ...(cmd.view?.dart !== undefined && { dart: cmd.view.dart }),
       },
     );
+    if (outdated && open && outcome === "late") room.cameras.turnAway(visit.camera);
     if (changes.length === 0) {
       if (cmd.view || outcome === "merged" || (open && outcome === "held")) {
         return { result: outcome === "counted" ? "merged" : outcome };
