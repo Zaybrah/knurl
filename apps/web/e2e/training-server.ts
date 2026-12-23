@@ -1,0 +1,131 @@
+import { packPicture, type TrainingReason } from "@knurl/protocol/training";
+import type { Page } from "@playwright/test";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const TRAINING_CODE = "e2e-Private-Code-123456";
+const PORT = Number(process.env.E2E_PORT ?? 18732) + 1;
+export const TRAINING_URL = `http://127.0.0.1:${PORT}`;
+
+/** A Knurl of its own that collects training pictures: the usual test server has no code, like most servers. */
+export async function trainingServer(maxMb = 2000) {
+  const dir = mkdtempSync(join(tmpdir(), "knurl-e2e-training-"));
+  const server = spawn(process.execPath, ["../server/dist/main.js"], {
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      HOST: "127.0.0.1",
+      DATABASE_PATH: join(dir, "knurl.db"),
+      PUBLIC_DIR: "dist",
+      LOG_LEVEL: "warn",
+      ROOMS_PER_MINUTE: "1000",
+      READS_PER_MINUTE: "100000",
+      TRAINING_CODE,
+      TRAINING_MAX_MB: String(maxMb),
+      // The computer that runs the tests may have a fuller disk.
+      TRAINING_MIN_FREE_GB: "1",
+    },
+    stdio: "ignore",
+  });
+  for (let i = 0; ; i++) {
+    if (
+      await fetch(`${TRAINING_URL}/healthz`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      break;
+    if (i > 100) throw new Error("The server for training pictures didn't start");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return {
+    stop: async () => {
+      const gone = new Promise((r) => server.once("exit", r));
+      server.kill();
+      await gone;
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    },
+  };
+}
+
+export const asOwner = (method: string, path = "") =>
+  fetch(`${TRAINING_URL}/api/training${path}`, { method, headers: { authorization: `Code ${TRAINING_CODE}` } });
+
+export async function addPhone(): Promise<{ id: number; key: string }> {
+  return (await (await asOwner("POST", "/phones")).json()) as { id: number; key: string };
+}
+
+/** A room with a running game, made over the WebSocket. */
+export async function playedRoom(page: Page): Promise<{ room: string; game: string }> {
+  if (!page.url().startsWith(TRAINING_URL)) await page.goto(`${TRAINING_URL}/privacy`);
+  return page.evaluate(async () => {
+    const { code } = (await (await fetch("/api/rooms", { method: "POST" })).json()) as { code: string };
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    const game = new Promise<string>((resolve) => {
+      ws.onmessage = ({ data }) => {
+        const m = JSON.parse(String(data)) as { type: string; game?: { id: string } | null };
+        if (m.type === "state" && m.game) resolve(m.game.id);
+      };
+    });
+    ws.send(JSON.stringify({ type: "hello", protocol: 4, room: code, role: "remote" }));
+    ws.send(JSON.stringify({ type: "game.start", config: { kind: "x01", players: ["Annemarie"], startScore: 501 } }));
+    return { room: code, game: await game };
+  });
+}
+
+/** A JPEG of a drawn board, with `text` on it. */
+export async function drawnPicture(page: Page, text: string, side = 480): Promise<Uint8Array> {
+  const bytes = await page.evaluate(
+    async ([label, size]) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const c = canvas.getContext("2d")!;
+      c.fillStyle = "#4b3c30";
+      c.fillRect(0, 0, size, size);
+      for (const [r, colour] of [
+        [0.45, "#111"],
+        [0.3, "#e8dcc0"],
+        [0.19, "#b8332a"],
+        [0.17, "#e8dcc0"],
+        [0.03, "#2a8a52"],
+      ] as const) {
+        c.beginPath();
+        c.arc(size / 2, size / 2, r * size, 0, 7);
+        c.fillStyle = colour;
+        c.fill();
+      }
+      c.fillStyle = "#fff";
+      c.font = `${size / 12}px sans-serif`;
+      c.fillText(label, size / 20, size / 10);
+      const blob = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), "image/jpeg", 0.9));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    },
+    [text, side] as const,
+  );
+  return Uint8Array.from(bytes);
+}
+
+export interface Sent {
+  turn?: number;
+  why?: TrainingReason;
+  /** Hours ago. */
+  hours?: number;
+}
+
+export async function sendPicture(
+  key: string,
+  { room, game }: { room: string; game: string },
+  jpeg: Uint8Array,
+  { turn = 0, why = "dart", hours = 0 }: Sent = {},
+): Promise<number> {
+  const info = { room, game, turn, why, age: hours * 3_600_000, board: null, tips: [], moved: false };
+  const res = await fetch(`${TRAINING_URL}/api/training/pictures`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/x-knurl-picture" },
+    body: packPicture({ ...info, model: "knurl-darts-0.1.0.onnx", app: "e2e" }, jpeg),
+  });
+  return res.status;
+}

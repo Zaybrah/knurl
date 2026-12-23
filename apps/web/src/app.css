@@ -1851,3 +1851,81 @@ a {
     width: 100%;
   }
 }
+
+/* /training, for the owner of the server: the same page on a phone and on a PC. */
+.training {
+  gap: var(--k-space-6);
+  max-width: 960px;
+}
+.training h2 {
+  font-size: var(--k-text-xl);
+  line-height: var(--k-leading-tight);
+}
+.training h3 {
+  font-size: var(--k-text-md);
+}
+/* They get the focus after a delete. With a keyboard the ring shows where that is. */
+.training :is(h1, h2, h3):focus:not(:focus-visible) {
+  outline: none;
+}
+.training-text {
+  max-width: 60ch;
+}
+.training-text ul {
+  display: grid;
+  gap: var(--k-space-2);
+  margin: 0;
+  padding-left: var(--k-space-5);
+}
+.training p {
+  max-width: 60ch;
+}
+.training-check {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-3);
+  min-height: var(--k-tap);
+  cursor: pointer;
+}
+.training-check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--k-brass);
+}
+.training-block {
+  display: grid;
+  gap: var(--k-space-2) var(--k-space-5);
+  padding-top: var(--k-space-3);
+  border-top: 1px solid var(--k-line);
+}
+.training-block__text {
+  display: grid;
+  gap: var(--k-space-1);
+}
+.training-block__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--k-space-2);
+}
+.training-delete-all {
+  margin-top: var(--k-space-3);
+}
+/* In view wherever the button was, also on a long page. */
+.training-said {
+  position: sticky;
+  bottom: var(--k-space-3);
+}
+.training-said p:not(:empty) {
+  width: fit-content;
+  padding: var(--k-space-3) var(--k-space-4);
+  border-radius: var(--k-radius-md);
+  background: var(--k-raise);
+}
+@media (min-width: 720px) {
+  .training-block {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+}

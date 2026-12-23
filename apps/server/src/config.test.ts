@@ -49,6 +49,8 @@ describe("loadConfig", () => {
       maxBytes: 2_000_000_000,
     });
     expect(loadConfig({ TRAINING_CODE: code, TRAINING_MAX_MB: "50" }).training?.maxBytes).toBe(50_000_000);
+    expect(loadConfig({ TRAINING_CODE: code, TRAINING_MIN_FREE_GB: "20" }).training?.minFreeBytes).toBe(20e9);
+    expect(() => loadConfig({ TRAINING_CODE: code, TRAINING_MIN_FREE_GB: "0" })).toThrow("TRAINING_MIN_FREE_GB");
     // The message ends up in the log, so the code isn't in it.
     for (const wrong of ["too-short", "with a space in the middle of it", "é".repeat(30)])
       expect(() => loadConfig({ TRAINING_CODE: wrong })).toThrow(/^TRAINING_CODE must be at least 20 characters/);

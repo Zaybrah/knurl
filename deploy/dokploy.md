@@ -106,7 +106,7 @@ The SQLite volume is kept across all of this. An older build reads the same data
 
 ## Data and backups
 
-All state lives in the SQLite file in the `knurl-demo-sqlite` volume. Redeploys keep it; deleting the volume wipes it. To take a consistent copy, stop the application in Dokploy, copy the volume's files, then start it again. On the server:
+All state lives in the SQLite file in the `knurl-demo-sqlite` volume. Redeploys keep it; deleting the volume wipes it, and so does a cleanup of unused volumes in Dokploy while the application is stopped. Training pictures, if you collect them, are in the same volume and are not in the copy below: [download them](../docs/self-hosting.md#training-pictures). To take a consistent copy, stop the application in Dokploy, copy the volume's files, then start it again. On the server:
 
 ```sh
 docker run --rm -v knurl-demo-sqlite:/data -v "$PWD":/backup alpine sh -c 'cp /data/knurl.db* /backup/'
