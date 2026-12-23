@@ -1653,10 +1653,10 @@ a {
 .camera-settings .source-choice > select {
   min-height: 48px;
 }
-/* The longest choice has to fit beside the arrow on a screen of 320 px. */
+/* The longest choice has to fit beside the arrow on a screen of 320 px. Not in smaller letters: iPhones zoom in then. */
 @media (max-width: 340px) {
-  .camera-settings .source-choice > select {
-    font-size: var(--k-text-sm);
+  .camera-settings .source-choice {
+    padding-inline: 6px;
   }
 }
 .camera-hint {
