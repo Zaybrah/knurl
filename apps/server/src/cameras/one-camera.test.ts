@@ -15,13 +15,14 @@ interface Spot {
   x: number;
   y: number;
 }
-/** The camera page sends `view`; an outside detector doesn't, and may not know positions. */
 /**
  * `misread`: after a reload a dart was taken for another. Known, and rare: after a takeout that was undone, a server
  * restart, or with darts a few millimetres apart.
  */
 type Result = "same" | "tapped" | "reordered" | "misread" | "wrong";
-type Kind = "page" | "detector" | "segments only";
+/** The camera page sends `view` and its status; an outside detector doesn't, and may not know positions. */
+type Kind = "page" | "page without status" | "detector" | "segments only";
+const isPage = (kind: Kind) => kind === "page" || kind === "page without status";
 
 /**
  * A room with a phone and one camera. `merging: false` sends what the camera saw as if it was entered by hand,
@@ -51,6 +52,11 @@ function table(kind: Kind, merging: boolean, clock: { now: number }) {
   const game = () => inbox.filter((m): m is State => m.type === "state").at(-1)!.game!;
   const darts = () => game().turns.at(-1) as { segment: Segment }[];
   let ops = 0;
+  const status = (view: object) => {
+    if (merging && kind === "page") {
+      camera.message(JSON.stringify({ type: "camera.status", status: "watching", view: (view as { id: string }).id }));
+    }
+  };
   const report = (m: object) => {
     const op = `op${ops++}`;
     const at = { game: game().id, turn: game().summary.turnIndex, darts: darts().length };
@@ -60,17 +66,18 @@ function table(kind: Kind, merging: boolean, clock: { now: number }) {
     game,
     darts,
     send,
+    status,
     sees: ({ x, y }: Spot, view: object) =>
       report({
         type: "throw",
         source: merging ? "rig" : "manual",
         dart: { segment: segmentAt(x, y), ...(kind !== "segments only" && { x, y, confidence: 0.8 }) },
-        ...(merging && kind === "page" && { view: { ...view, seq } }),
+        ...(merging && isPage(kind) && { view: { ...view, seq } }),
       }),
     takeout: (view: object) => {
       // The camera page never sent one for a visit without darts.
-      if (kind === "page" && !merging && darts().length === 0) return;
-      report({ type: "takeout", ...(merging && kind === "page" && { view: { ...view, seq } }) });
+      if (isPage(kind) && !merging && darts().length === 0) return;
+      report({ type: "takeout", ...(merging && isPage(kind) && { view: { ...view, seq } }) });
     },
     reconnect: () => {
       camera.close();
@@ -191,6 +198,7 @@ function playBoth(kind: Kind, seed: number) {
     clock.now += between(200, 4000);
     // The camera page notices an empty board also before its first dart.
     if (board.length === 0 && view.visit === 0 && dart === 0) view = { ...view, visit: 1 };
+    for (const t of both) t.status(view);
     const action = random();
     let result: Result = "same";
     if (action < 0.45 && board.length < 3) {
@@ -232,7 +240,7 @@ function playBoth(kind: Kind, seed: number) {
     } else if (action < 0.96) {
       log.push("server restart");
       for (const t of both) t.restart();
-    } else if (kind === "page") {
+    } else if (isPage(kind)) {
       log.push("page reloaded");
       view = { id: `k${step + 1}`, visit: 0 };
       dart = 0;
@@ -245,19 +253,22 @@ function playBoth(kind: Kind, seed: number) {
   return { result: "same" as const, log, reloads };
 }
 
-it.each<Kind>(["page", "detector", "segments only"])("scores as before with one camera: %s", (kind) => {
-  const count = { same: 0, tapped: 0, reordered: 0, misread: 0, wrong: 0, reloads: 0 };
-  for (let seed = 1; seed <= 400; seed++) {
-    const { result, log, reloads } = playBoth(kind, seed * 7919);
-    if (result === "wrong") expect.fail(`game ${seed} differs after:\n${log.join("\n")}`);
-    count[result]++;
-    count.reloads += reloads;
-  }
-  // Most games are the same to the end, and both exceptions happen.
-  expect(count.same).toBeGreaterThan(100);
-  expect(count.tapped).toBeGreaterThan(100);
-  if (kind === "page") {
-    expect(count.reloads).toBeGreaterThan(200);
-    expect(count.misread).toBeLessThan(count.reloads * 0.03);
-  }
-});
+it.each<Kind>(["page", "page without status", "detector", "segments only"])(
+  "scores as before with one camera: %s",
+  (kind) => {
+    const count = { same: 0, tapped: 0, reordered: 0, misread: 0, wrong: 0, reloads: 0 };
+    for (let seed = 1; seed <= 400; seed++) {
+      const { result, log, reloads } = playBoth(kind, seed * 7919);
+      if (result === "wrong") expect.fail(`game ${seed} differs after:\n${log.join("\n")}`);
+      count[result]++;
+      count.reloads += reloads;
+    }
+    // Most games are the same to the end, and both exceptions happen.
+    expect(count.same).toBeGreaterThan(100);
+    expect(count.tapped).toBeGreaterThan(100);
+    if (isPage(kind)) {
+      expect(count.reloads).toBeGreaterThan(200);
+      expect(count.misread).toBeLessThan(count.reloads * 0.03);
+    }
+  },
+);

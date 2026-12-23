@@ -376,12 +376,27 @@ describe("times that say nothing, and doubles", () => {
     ]);
   });
 
+  it.each<[string, (m: VisitMerge) => void]>([
+    [
+      "another camera reported",
+      (m) => void m.report("b", { segment: "D3", x: 0, y: 165, at: 2000 }, { othersWatching: true }),
+    ],
+    ["someone tapped", (m) => m.tapped({ segment: "D3", x: 0, y: 165 })],
+  ])("doesn't take a queued dart for its own from before a restart because of one that %s", (_, other) => {
+    const m = new VisitMerge(RULES);
+    m.align([{ segment: "T20", x: 0, y: -102 }]);
+    other(m);
+    // Its second dart. The first one is the T20, so this is another one close to it.
+    const second = { segment: "T20", x: 9, y: -102, at: 9000, queued: true } as const;
+    expect(m.report("a", second, { othersWatching: false, visit: 1, dart: 2, named: true }).outcome).toBe("counted");
+  });
+
   it("keeps a dart out that someone took back, also when it was near one the camera sees again", () => {
     const m = new VisitMerge(RULES);
     const others = { othersWatching: true };
     m.report("a", { segment: "T20", x: 0, y: -102, at: 1000 }, others);
     m.report("b", { segment: "T20", x: 0, y: -102, at: 1100 }, others);
-    m.tookOut();
+    m.boardIsEmpty();
     const near = { segment: "T20", x: 9, y: -102 } as const;
     expect(m.report("reloaded", { ...near, at: 5000 }, { othersWatching: false }).outcome).toBe("counted");
     m.undoLast();

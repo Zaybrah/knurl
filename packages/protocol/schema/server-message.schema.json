@@ -64,6 +64,24 @@
               },
               "name": {
                 "type": "string"
+              },
+              "camera": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "starting",
+                      "watching",
+                      "no-board",
+                      "error"
+                    ]
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -1310,6 +1328,24 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "camera": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "watching",
+                        "no-board",
+                        "error"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

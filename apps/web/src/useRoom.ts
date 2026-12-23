@@ -4,7 +4,7 @@ import {
   parseServerMessage,
   PROTOCOL_VERSION,
   RoomCodeSchema,
-  type GameCommandInput,
+  type ClientMessageInput,
   type GameSnapshot,
   type Member,
   type Role,
@@ -57,7 +57,8 @@ export interface RoomConnection {
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
-  send: (command: GameCommandInput) => void;
+  /** `quiet`: no message when it can't be sent, for something the user didn't do. */
+  send: (command: ClientMessageInput, quiet?: boolean) => void;
 }
 
 function wsUrl(): string {
@@ -305,11 +306,12 @@ export function useRoom(code: string, role: Role): RoomConnection {
     return () => clearTimeout(t);
   }, [error]);
 
-  const send = useCallback((command: GameCommandInput) => {
+  const send = useCallback((command: ClientMessageInput, quiet = false) => {
     const socket = ws.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command));
     // Never drop a command silently: say it was not sent (the screens also disable input until connected).
-    else setError({ message: "Not sent: not connected to the room yet. Try again in a moment.", at: Date.now() });
+    else if (!quiet)
+      setError({ message: "Not sent: not connected to the room yet. Try again in a moment.", at: Date.now() });
   }, []);
 
   const queue = useCallback<RoomConnection["queue"]>(

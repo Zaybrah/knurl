@@ -108,6 +108,8 @@ describe("client messages", () => {
 
   it("only lets the camera throw and take out", () => {
     expect(ROLE_COMMANDS.camera).toEqual(["throw", "takeout"]);
+    expect(parseClientMessage('{"type":"camera.status","status":"watching","view":"k1"}').ok).toBe(true);
+    expect(parseClientMessage('{"type":"camera.status","status":"asleep"}').ok).toBe(false);
     expect(ROLE_COMMANDS.remote).toContain("correct");
   });
 });

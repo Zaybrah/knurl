@@ -1,7 +1,8 @@
-import type { GameCommand } from "@knurl/protocol";
+import type { CameraStatus, GameCommand } from "@knurl/protocol";
 import type { Dart, GameState } from "@knurl/rules";
 import { RULES } from "./rules";
-import { VisitMerge, type Change } from "./visit-merge";
+import type { Sighting } from "./sighting";
+import { VisitMerge } from "./visit-merge";
 
 type FromCamera = Extract<GameCommand, { type: "throw" | "takeout" }>;
 
@@ -11,6 +12,14 @@ interface View {
   game: string;
   visit: number;
   turn: number;
+  /** When it saw these darts come out. */
+  out?: number;
+  /** The turn whose darts it saw come out before these, and when. */
+  before?: { turn: number; out: number };
+  /** That ends its turn, at once or after waiting for another camera. */
+  waits?: boolean;
+  /** These are the darts of the turn before, still in the board: it thought that it was empty. */
+  seenAgain?: boolean;
   /** A dart of this visit wasn't added, because a person had changed the visit since. */
   turnedAway?: boolean;
   /** The turn whose darts it saw come out, without ending it: what it sees next is for the turn after that. */
@@ -33,6 +42,15 @@ const MAX_VIEWS = 64;
 const MAX_TOUCHES = 100;
 /** A report on its way can cross what a person does, by about this much. */
 export const CROSSED_MS = 2000;
+/**
+ * How long a takeout waits for another camera that still sees darts. A camera that was wrong sees them again well
+ * before this; after it the takeout was real, and the other one sees a dart that isn't there.
+ */
+export const TAKEOUT_WAIT_MS = 5000;
+/** Cameras repeat their status every 3 seconds; one that is silent for this long isn't watching. */
+export const STATUS_STALE_MS = 8000;
+/** A camera that thought the board was empty reports the darts in it again within this time. */
+export const SEEN_AGAIN_MS = 5000;
 
 /** The darts of the current turn; none for a visit entered as a total. */
 const dartsOf = (s: GameState): readonly Dart[] => {
@@ -41,13 +59,17 @@ const dartsOf = (s: GameState): readonly Dart[] => {
 };
 
 /**
- * What a room's cameras have reported in the current and the previous turn, and which turn each camera is
- * looking at. In memory only: after a restart a camera's earlier darts are matched by position alone.
+ * What a room's cameras have reported in the current and the previous turn, which turn each camera is looking at
+ * and whether it can see the board. In memory only: after a restart a camera's earlier darts are matched by
+ * position alone.
  */
 export class CameraVisits {
   private readonly merges = new Map<number, VisitMerge>();
   private readonly views = new Map<string, View>();
   private touches: Touch[] = [];
+  /** By connection. One that switched its camera off stays here: it isn't one that never says what it sees. */
+  private readonly statuses = new Map<string, { status: CameraStatus | "off"; at: number }>();
+  private turn = { index: -1, since: 0 };
 
   /**
    * The camera's visit this command belongs to, and its turn (-1 when that is over for good). With several
@@ -58,17 +80,24 @@ export class CameraVisits {
   visitOf(member: string, cmd: FromCamera, game: string, current: number, alone: boolean) {
     if (!cmd.view) {
       this.remember(member, { member, game, visit: 0, turn: current });
-      return { camera: member, visit: 0, turn: current };
+      return { camera: member, visit: 0, turn: current, isNew: false };
     }
     const { id: camera, visit } = cmd.view;
     // Without `expect` a camera means now; made for another game, it is too late.
-    const expected = cmd.expect === undefined ? current : cmd.expect.game === game ? cmd.expect.turn : -1;
-    const known = this.views.get(camera);
-    if (known && visit <= known.visit && !alone) {
+    let expected = cmd.expect === undefined ? current : cmd.expect.game === game ? cmd.expect.turn : -1;
+    const last = this.views.get(camera);
+    // In a new game it starts afresh, also when darts of the old one are still in the board.
+    const known = last?.game === game || expected === -1 ? last : undefined;
+    if (known && visit <= known.visit && (!alone || known.seenAgain)) {
       known.member = member;
-      // A visit from before the one we know, or one that began in a game that has since been replaced, is over.
-      return { camera, visit, turn: visit === known.visit && known.game === game ? known.turn : -1 };
+      // A visit from before the one we know is over, and so is one made for a game that has since been replaced.
+      const isOver = visit !== known.visit || expected === -1;
+      return { camera, visit, turn: isOver ? -1 : known.turn, isNew: false };
     }
+    // It saw the darts of that turn come out. It may not know yet that the turn is over, or not know that it isn't.
+    const tookThemOut = known?.game === game && visit > known.visit && known.out !== undefined;
+    if (tookThemOut && known.waits && expected === known.turn && known.turn < current) expected++;
+    else if (tookThemOut && known.waits && expected === current + 1 && known.turn === current) expected = current;
     const sameVisit = known?.game === game && known.visit === visit && known.turn === expected;
     this.remember(camera, {
       member,
@@ -76,23 +105,150 @@ export class CameraVisits {
       visit,
       turn: expected,
       ...(sameVisit && known.turnedAway && { turnedAway: true }),
+      ...(tookThemOut && { before: { turn: known.turn, out: known.out! } }),
       ...(known?.game === game && known.sawOut !== undefined && { sawOut: known.sawOut }),
     });
-    return { camera, visit, turn: expected };
+    return { camera, visit, turn: expected, isNew: !known || visit > known.visit };
   }
 
   private remember(id: string, view: View): void {
-    // Re-inserting keeps the map in order of use, so the longest unused one is dropped first.
+    // A phone looks through one camera: what it reported before a restart no longer says what it sees now.
+    for (const [other, v] of this.views) if (v.member === view.member) this.views.delete(other);
     this.views.delete(id);
     this.views.set(id, view);
     if (this.views.size > MAX_VIEWS) this.views.delete(this.views.keys().next().value!);
   }
 
-  /** Whether another connected camera has reported a dart in this turn or the one before. */
-  othersWatching(member: string, game: string, connected: (member: string) => boolean): boolean {
+  setStatus(member: string, status: CameraStatus | "off", view: string | undefined, now: number): void {
+    // After a reconnect the same camera has a new connection.
+    const known = view === undefined ? undefined : this.views.get(view);
+    if (known) known.member = member;
+    this.statuses.set(member, { status, at: now });
+  }
+
+  /** A phone that only taps says so when it connects. One that hasn't said anything yet may well be a camera. */
+  isOff(member: string): boolean {
+    return this.statuses.get(member)?.status === "off";
+  }
+
+  left(member: string): void {
+    this.statuses.delete(member);
+  }
+
+  private isWatching(member: string, now: number): boolean {
+    const s = this.statuses.get(member);
+    return s?.status === "watching" && now - s.at <= STATUS_STALE_MS;
+  }
+
+  /**
+   * Whether another camera can see the board. One that never says so counts when it is connected and reported a
+   * dart in this turn or the one before.
+   */
+  othersWatching(member: string, game: string, now: number, connected: (member: string) => boolean): boolean {
+    if ([...this.statuses.keys()].some((m) => m !== member && this.isWatching(m, now))) return true;
     return [...this.views.values()].some(
-      (v) => v.member !== member && v.game === game && this.merges.has(v.turn) && connected(v.member),
+      (v) =>
+        v.member !== member &&
+        v.game === game &&
+        !this.statuses.has(v.member) &&
+        // -1: its takeout was undone, or ended nothing.
+        (v.turn === -1 || this.merges.has(v.turn)) &&
+        connected(v.member),
     );
+  }
+
+  /** Whether a camera that can see the board reported darts in this turn and hasn't seen them come out. */
+  private stillSeesDarts(turn: number, game: string): boolean {
+    return [...this.views.values()].some(
+      (v) =>
+        v.game === game && v.turn === turn && v.out === undefined && this.statuses.get(v.member)?.status === "watching",
+    );
+  }
+
+  /** This camera saw the darts of its visit come out. `waits`: that ends the current turn, now or in a moment. */
+  tookOut(view: { id: string; visit: number }, now: number, waits: boolean): void {
+    const known = this.views.get(view.id);
+    if (known?.visit === view.visit) Object.assign(known, { out: now, waits });
+  }
+
+  /** The takeout just seen was for a turn without darts, so it must not end that turn once it has some. */
+  nothingToEnd(view: { id: string }): void {
+    const known = this.views.get(view.id);
+    if (known) known.turn = -1;
+  }
+
+  /**
+   * The camera whose takeout ends the current turn now, if any. A complete visit ends at the first one. An
+   * unfinished one waits a few seconds while another camera still sees darts: ending it too early would give the
+   * rest of this player's darts to the next.
+   */
+  takeoutDue(state: GameState, game: string, now: number): { member: string } | undefined {
+    if (state.finished) return undefined;
+    const isDue = (out: number) =>
+      state.turnClosed || now - out >= TAKEOUT_WAIT_MS || !this.stillSeesDarts(state.turnIndex, game);
+    return [...this.views.values()].find((v) => this.isWaiting(v, state, game) && isDue(v.out!));
+  }
+
+  /** When the first takeout that waits no longer has to, if any does. */
+  waitsUntil(state: GameState, game: string): number | undefined {
+    const outs = [...this.views.values()].filter((v) => this.isWaiting(v, state, game)).map((v) => v.out!);
+    return outs.length ? Math.min(...outs) + TAKEOUT_WAIT_MS : undefined;
+  }
+
+  private isWaiting(v: View, state: GameState, game: string): boolean {
+    return v.game === game && v.turn === state.turnIndex && v.waits === true;
+  }
+
+  /**
+   * Whether a camera whose takeout waits now sees a dart that nobody saw in that visit. A camera that was wrong sees
+   * the same darts again first, so this one is the next player's.
+   */
+  isNextPlayers(view: FromCamera["view"], sighting: Sighting, state: GameState, game: string): boolean {
+    const known = view && this.views.get(view.id);
+    if (!known || view.visit <= known.visit || !this.isWaiting(known, state, game)) return false;
+    return !this.current(state).knows(sighting);
+  }
+
+  /**
+   * Whether a camera's first dart of a visit is one from the turn that just ended, still in the board: another
+   * camera that is here saw it too, and never saw it come out, even if it can't see the board just now. Then the
+   * camera's visit is that one, and its takeout ends nothing.
+   */
+  isFromLastTurn(view: string, sighting: Sighting, state: GameState, game: string): boolean {
+    const now = sighting.at;
+    const known = this.views.get(view);
+    if (this.turn.index !== state.turnIndex || !known) return false;
+    const last = Math.max(...[...this.merges.keys()].filter((t) => t < state.turnIndex));
+    // A page that starts at visit 1 saw an empty board first.
+    if (!known.before && known.visit > 0) return false;
+    // Without a takeout of its own, someone pressed Next while the darts were still in the board.
+    const since = known.before?.turn === last ? known.before.out : this.turn.since;
+    if (now - since > SEEN_AGAIN_MS || this.current(state).knows(sighting)) return false;
+    if (!this.merges.get(last)?.knows(sighting)) return false;
+    const other = [...this.views.values()].some(
+      (v) =>
+        v.member !== known.member &&
+        v.game === game &&
+        v.turn === last &&
+        v.out === undefined &&
+        (this.statuses.get(v.member)?.status ?? "off") !== "off",
+    );
+    if (!other) return false;
+    Object.assign(known, { turn: last, seenAgain: true });
+    return true;
+  }
+
+  /**
+   * Whether a takeout from a detector without `view` is for darts whose turn is already over: another camera
+   * was first. Without this the next player would be passed over.
+   */
+  alreadyEnded(member: string, state: GameState, game: string, connected: (member: string) => boolean): boolean {
+    const mine = this.views.get(member);
+    if (!mine || mine.game !== game || mine.turn === state.turnIndex) return false;
+    const others = [...this.views.values()].some(
+      (v) => v.member !== member && v.game === game && v.turn === mine.turn && connected(v.member),
+    );
+    return others && !state.turnClosed && dartsOf(state).length === 0;
   }
 
   /** The merged visit of the current turn. */
@@ -107,9 +263,9 @@ export class CameraVisits {
     return merge;
   }
 
-  /** A camera saw an empty board after this turn's darts, whether or not that ends the turn. */
-  tookOut(turn: number): void {
-    for (const [t, merge] of this.merges) if (t <= turn) merge.tookOut();
+  /** The board is empty after this turn's darts: a camera says so, and none that is watching still sees them. */
+  boardIsEmpty(turn: number): void {
+    for (const [t, merge] of this.merges) if (t <= turn) merge.boardIsEmpty();
   }
 
   /**
@@ -122,21 +278,6 @@ export class CameraVisits {
     if (seen === undefined) return false;
     return this.touches.some(
       (t) => t.turn === turn && t.seq > seen && t.camera !== view!.id && (seen < joined || now - t.at > CROSSED_MS),
-    );
-  }
-
-  /**
-   * The held darts of the current turn that count now, because no other camera is left to confirm them: then the
-   * rules for one camera apply. Not when a person changed the visit since: they have seen what was missing.
-   */
-  release(state: GameState, now: number, watching: (except: string) => boolean): Change[] {
-    const merge = this.merges.get(state.turnIndex);
-    if (!merge || state.finished || state.turnClosed) return [];
-    return merge.release(
-      (camera, held) =>
-        !this.touches.some((t) => t.turn === state.turnIndex && t.at >= held.at) &&
-        !watching(this.views.get(camera)?.member ?? camera),
-      now,
     );
   }
 
@@ -153,7 +294,7 @@ export class CameraVisits {
   /** This camera saw the darts of a turn come out, but a person has to end that turn. */
   leftToPerson(camera: string, turn: number): void {
     const view = this.views.get(camera);
-    if (view) view.sawOut = turn;
+    if (view) Object.assign(view, { sawOut: turn, waits: false });
   }
 
   turnEnded(turn: number): void {
@@ -163,6 +304,12 @@ export class CameraVisits {
   newGame(): void {
     this.merges.clear();
     this.touches = [];
+    this.turn = { index: -1, since: 0 };
+  }
+
+  /** The game changed: notes when a turn begins. */
+  turnIs(index: number, now: number): void {
+    if (index !== this.turn.index) this.turn = { index, since: now };
   }
 
   /** Something other than a camera's report changed the game. `seq`: the state that follows from it. */
@@ -181,7 +328,11 @@ export class CameraVisits {
     if (cmd.type === "correct" && cmd.turn === before.turnIndex) this.current(before);
     if (cmd.type === "throw") this.current(before).tapped(cmd.dart);
     else if (cmd.type === "correct") this.merges.get(cmd.turn)?.corrected(cmd.index, cmd.dart);
-    else if (cmd.type === "undo" && after.turnIndex === before.turnIndex) this.merges.get(before.turnIndex)?.undoLast();
+    else if (cmd.type === "undo") {
+      if (after.turnIndex === before.turnIndex) this.merges.get(before.turnIndex)?.undoLast();
+      // Someone wants to go on with this visit: a takeout from before that no longer ends it.
+      for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;
+    }
     // A turn that was undone doesn't exist any more: what the cameras see now belongs to the one that is back.
     for (const v of this.views.values()) if (v.turn > after.turnIndex) v.turn = after.turnIndex;
     for (const turn of this.merges.keys()) if (turn > after.turnIndex) this.merges.delete(turn);

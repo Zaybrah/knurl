@@ -68,6 +68,38 @@
       "properties": {
         "type": {
           "type": "string",
+          "const": "camera.status"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "starting",
+            "watching",
+            "no-board",
+            "error",
+            "off"
+          ]
+        },
+        "view": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "type",
+        "status"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
           "const": "game.start"
         },
         "id": {

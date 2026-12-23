@@ -54,6 +54,7 @@ export function cameraViews(newId: () => string) {
     },
     /** For a dart tapped on this phone: which camera it is. */
     ofTap: (): CameraView => view,
+    id: () => view.id,
     /** The camera sees the board, without darts. */
     emptyBoard: () => {
       if (view.visit === 0 && !sawDarts) view = { ...view, visit: 1 };

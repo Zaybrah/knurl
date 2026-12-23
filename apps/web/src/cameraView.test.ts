@@ -9,7 +9,7 @@ it("counts a camera's visits by its takeouts, and starts afresh when the detecto
   const dart = { type: "dart", dart: { segment: "T20" } } as const;
   view({ type: "status", status: "starting" });
   const first = view(dart);
-  expect(first).toEqual({ id: first.id, visit: 0, dart: 1, seq: 7 });
+  expect(first).toEqual({ id: views.id(), visit: 0, dart: 1, seq: 7 });
   // Losing the board for a moment is still the same run.
   view({ type: "status", status: "no-board" });
   view({ type: "status", status: "ready" });
