@@ -404,7 +404,7 @@ describe("server", () => {
     expect((await app.inject({ url: "/api/rooms/ZZZZ" })).statusCode).toBe(404);
   });
 
-  it("limits history and stats requests per IP address", async () => {
+  it("limits requests about rooms, past games and stats per IP address", async () => {
     const app = await start(undefined, { readsPerMinute: 3 });
     const room = await createRoom(app);
     const urls = [
@@ -420,11 +420,47 @@ describe("server", () => {
     const limited = await app.inject({ url: `/api/rooms/${room}/games` });
     expect(limited.statusCode).toBe(429);
     expect(Number(limited.headers["retry-after"])).toBeGreaterThanOrEqual(1);
-    // Another address has its own allowance; the live room view isn't limited.
+    // Another address has its own allowance.
     expect(
       (await app.inject({ url: `/api/rooms/${room}/games`, headers: { "x-forwarded-for": "203.0.113.9" } })).statusCode,
     ).toBe(200);
-    expect((await app.inject({ url: `/api/rooms/${room}` })).statusCode).toBe(200);
+  });
+
+  it("limits guesses at a room's code per IP address, and still lets others in", async () => {
+    const app = await start(undefined, { readsPerMinute: 3 });
+    const room = await createRoom(app);
+    const look = async (code: string, address?: string) =>
+      (await app.inject({ url: `/api/rooms/${code}`, ...(address && { headers: { "x-forwarded-for": address } }) }))
+        .statusCode;
+    expect([
+      await look("AAAA22"),
+      await look("AAAA23"),
+      await look(room),
+      await look(room),
+      await look("AAAA24"),
+    ]).toEqual([404, 404, 200, 429, 429]);
+    expect(await look(room, "203.0.113.9")).toBe(200);
+    // Who is in the room already plays on.
+    const phone = await joinRoom(app, room, "remote");
+    expect(phone.welcome.room).toBe(room);
+  });
+
+  it("lets a TV and nine phones behind one address join by code and look at the stats within a minute", async () => {
+    const app = await start();
+    const room = await createRoom(app);
+    const answers = new Set<number>();
+    const get = async (path = "") => answers.add((await app.inject({ url: `/api/rooms/${room}${path}` })).statusCode);
+    for (let device = 0; device < 10; device++) {
+      // A mistyped code first, then the right one.
+      await app.inject({ url: "/api/rooms/AAAA22" });
+      await get();
+      // The names of recent players, for a new game.
+      await get("/games");
+      // Everyone looks up the last games and four players' stats at the same time.
+      await get("/games");
+      for (const id of ["QW5u", "Qm9i", "Q2FyYQ", "RGFu"]) await get(`/stats/${id}`);
+    }
+    expect([...answers]).toEqual([200]);
   });
 
   it("caps the sockets one address has open before hello, and frees a place when one joins or closes", async () => {

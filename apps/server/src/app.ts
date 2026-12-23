@@ -39,7 +39,7 @@ export interface AppOptions {
   heartbeatMs?: number;
   /** Rooms a single IP address may create per minute. */
   roomsPerMinute?: number;
-  /** Requests to the history and stats endpoints a single IP address may make per minute. */
+  /** Requests about rooms, past games and stats a single IP address may make per minute. */
   readsPerMinute?: number;
   /** Client error reports a single IP address (or IPv6 /64) may send per minute. */
   clientErrorsPerMinute?: number;
@@ -107,7 +107,7 @@ export async function buildApp(o: AppOptions) {
 
   // Room creation limit per IP, in fixed one-minute windows.
   const created = new Map<string, { count: number; since: number }>();
-  // History and stats requests per IP: each can replay many games, so they are limited like room creation.
+  // Requests about rooms, past games and stats per IP: each can replay many games, or be a guess at a room's code.
   const reads = new Map<string, { count: number; since: number }>();
   const cleanup = () => {
     const t = Date.now();
@@ -211,14 +211,7 @@ export async function buildApp(o: AppOptions) {
     app.log.warn({ clientError }, "client error");
     return reply.code(204).send();
   });
-  app.get<{ Params: { code: string } }>("/api/rooms/:code", (req, reply) => {
-    const code = RoomCodeSchema.safeParse(req.params.code);
-    const info = code.success ? hub.roomInfo(code.data) : undefined;
-    if (!code.success || !info) return reply.code(404).send({ error: "Room not found" });
-    return { code: code.data, members: info.members, game: info.game ? toSnapshot(info.game.id, info.game.log) : null };
-  });
-
-  /** False (and a 429 sent) when this address has used up its history and stats requests for the minute. */
+  /** False (and a 429 sent) when this address has used up its requests for the minute. */
   const readAllowed = (req: FastifyRequest, reply: FastifyReply): boolean => {
     const t = Date.now();
     const key = addressKey(req.ip);
@@ -237,6 +230,14 @@ export async function buildApp(o: AppOptions) {
     w.count++;
     return true;
   };
+  app.get<{ Params: { code: string } }>("/api/rooms/:code", (req, reply) => {
+    if (!readAllowed(req, reply)) return reply;
+    const code = RoomCodeSchema.safeParse(req.params.code);
+    const info = code.success ? hub.roomInfo(code.data) : undefined;
+    if (!code.success || !info) return reply.code(404).send({ error: "Room not found" });
+    return { code: code.data, members: info.members, game: info.game ? toSnapshot(info.game.id, info.game.log) : null };
+  });
+
   const facts = new GameFactsCache();
 
   /** What a list of past games shows about one: its settings, result and size, without the darts. */

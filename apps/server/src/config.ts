@@ -17,7 +17,7 @@ export interface Config {
   helloTimeoutSeconds: number;
   /** WebSockets, across all addresses, that may be open without having sent hello. */
   pendingSocketsTotal: number;
-  /** History and stats requests one address may make per minute. */
+  /** Requests about rooms, past games and stats one address may make per minute. */
   readsPerMinute: number;
   /** How the request log shows client addresses: truncated (default), none, or full. */
   logClientAddress: LogClientAddress;
