@@ -5,13 +5,18 @@ export interface TurnTrackerOptions {
   stableFrames?: number;
   /**
    * How far (mm) a tip may be from a dart's earlier position and still be that dart. Each dart takes at
-   * most one tip per frame, so a second tip in range is another dart.
+   * most one tip per frame, so a second tip in range can be another dart (see closeMinConfidence).
    */
   matchRadiusMm?: number;
   /** Consecutive empty frames (board visible, no tips) that mean the darts were taken out. */
   emptyFramesForTakeout?: number;
   /** Tips below this confidence are ignored. */
   minConfidence?: number;
+  /**
+   * A new tip within matchRadiusMm of a counted dart, or of a stronger new tip, needs this confidence in
+   * every one of its stableFrames. Models often report a flight or barrel as a weak second tip there.
+   */
+  closeMinConfidence?: number;
   maxDartsPerTurn?: number;
 }
 
@@ -41,6 +46,7 @@ export class TurnTracker {
       matchRadiusMm: options.matchRadiusMm ?? 10,
       emptyFramesForTakeout: options.emptyFramesForTakeout ?? 5,
       minConfidence: options.minConfidence ?? 0.3,
+      closeMinConfidence: options.closeMinConfidence ?? 0.65,
       maxDartsPerTurn: options.maxDartsPerTurn ?? 3,
     };
   }
@@ -80,13 +86,17 @@ export class TurnTracker {
     // that hides an old one take its place.
     const tracks = [...this.known, ...this.candidates];
     const match = matchTips(tips, tracks, this.known.length, this.o.matchRadiusMm);
+    const fresh = tips
+      .map((tip, i) => ({ tip, track: match[i]! }))
+      .filter(({ track }) => track < 0 || track >= this.known.length)
+      .sort((a, b) => b.tip.confidence - a.tip.confidence);
     const next: Candidate[] = [];
-    tips.forEach((tip, i) => {
-      const track = match[i]!;
-      if (track >= 0 && track < this.known.length) return;
+    for (const { tip, track } of fresh) {
+      const close = [...this.known, ...next].some((p) => dist(p, tip) <= this.o.matchRadiusMm);
+      if (close && tip.confidence < this.o.closeMinConfidence) continue;
       const seen = track >= 0 ? this.candidates[track - this.known.length]!.seen + 1 : 1;
       next.push({ x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen });
-    });
+    }
     this.candidates = [];
     for (const c of next) {
       if (c.seen >= this.o.stableFrames && this.known.length < this.o.maxDartsPerTurn) {

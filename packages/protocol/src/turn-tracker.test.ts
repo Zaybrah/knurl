@@ -126,3 +126,67 @@ describe("TurnTracker with darts closer than the match radius", () => {
     expect(segments(show(t, 3, a))).toEqual(["T20"]);
   });
 });
+
+describe("TurnTracker confidence guard for close tips", () => {
+  const dart = tip(0, -103, "T20", 0.8);
+  const beside = (confidence: number) => tip(7, -103, "T20", confidence);
+
+  it("does not count a steady weak tip beside a counted dart", () => {
+    const t = new TurnTracker();
+    show(t, 3, dart);
+    expect(segments(show(t, 30, dart, beside(0.5)))).toEqual([]);
+  });
+
+  it("counts a close dart at or above the limit", () => {
+    const t = new TurnTracker();
+    show(t, 3, dart);
+    expect(segments(show(t, 3, dart, beside(0.65)))).toEqual(["T20"]);
+  });
+
+  it("starts over after one weak frame", () => {
+    const t = new TurnTracker();
+    show(t, 3, dart);
+    const strong = [dart, beside(0.8)];
+    expect(segments(run(t, [strong, strong, [dart, beside(0.6)], strong, strong]))).toEqual([]);
+    expect(segments(run(t, [strong]))).toEqual(["T20"]);
+  });
+
+  it("counts only the stronger of two close tips first seen together when the other is weak", () => {
+    const strong = tip(0, -103, "T20", 0.6);
+    const weak = tip(3, -96, "S20", 0.5);
+    for (const tips of [
+      [strong, weak],
+      [weak, strong],
+    ]) {
+      const t = new TurnTracker();
+      expect(segments(show(t, 20, ...tips))).toEqual(["T20"]);
+    }
+  });
+
+  it("counts both of two close tips first seen together, the stronger first, when both are above the limit", () => {
+    const strong = tip(0, -103, "T20", 0.9);
+    const other = tip(3, -96, "S20", 0.7);
+    for (const tips of [
+      [strong, other],
+      [other, strong],
+    ]) {
+      const t = new TurnTracker();
+      expect(segments(show(t, 20, ...tips))).toEqual(["T20", "S20"]);
+    }
+  });
+
+  it("keeps the normal limit for a weak tip further away", () => {
+    const t = new TurnTracker();
+    show(t, 3, dart);
+    expect(segments(show(t, 3, dart, tip(11, -103, "S1", 0.35)))).toEqual(["S1"]);
+  });
+
+  it("takes the limit from the options", () => {
+    const t = new TurnTracker({ closeMinConfidence: 0.4 });
+    show(t, 3, dart);
+    expect(segments(show(t, 3, dart, beside(0.5)))).toEqual(["T20"]);
+    const defaults = new TurnTracker({ closeMinConfidence: undefined });
+    show(defaults, 3, dart);
+    expect(segments(show(defaults, 3, dart, beside(0.5)))).toEqual([]);
+  });
+});
