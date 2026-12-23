@@ -167,6 +167,8 @@ test.describe("on a server with a code", () => {
       .getByRole("heading")
       .evaluate((h) => getComputedStyle(h).outlineStyle);
     expect(ring).not.toBe("none");
+    await expect(said(page)).toHaveText("Deleted.");
+    await expect(said(page)).toBeEmpty({ timeout: 8000 });
     await shot(page, "evenings-1280");
     await ctx.close();
   });

@@ -277,6 +277,12 @@ function Overview({
     const next = heads[Math.min(focus.index, heads.length - 1)];
     (next ?? page.current!.querySelector<HTMLElement>(`[data-list="${focus.list}"] h2`))?.focus();
   }, [focus]);
+  // It lies over the page, so it goes again. What went wrong stays.
+  useEffect(() => {
+    if (!said || said.bad) return;
+    const gone = setTimeout(() => setSaid(null), 5000);
+    return () => clearTimeout(gone);
+  }, [said]);
   // A download goes on by itself; when someone comes back to the page, it is up to date.
   useEffect(() => {
     const look = () => {
