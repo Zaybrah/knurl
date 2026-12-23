@@ -11,6 +11,8 @@ const SETTLE_FRAMES = 10;
  * taken it out and thrown a new one in the same place by then.
  */
 const OLD_GONE_MS = 5000;
+/** With nothing else in the board either, they are out: a hand doesn't hide them all for this long. */
+const EMPTY_MS = 2000;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
@@ -80,7 +82,12 @@ export class TurnTracker {
   private oldBefore: Old[] = [];
   /** Every tip of the last seconds, also the weak ones, frame by frame. */
   private recent: { at: number; tips: FrameDart[] }[] = [];
+  /** The last frame, on the host's clock. */
+  private frameAt = 0;
+  /** The time that the board has been in view. It stands still while someone is in front of it. */
   private at = 0;
+  /** Since when the board has been in view with nothing in it, and for how many frames. */
+  private empty: { since: number; frames: number } | null = null;
 
   constructor(options: TurnTrackerOptions = {}) {
     // Field by field, so an option passed as undefined keeps its default.
@@ -138,18 +145,23 @@ export class TurnTracker {
   }
 
   /** `at`: when the frame was made, in ms on any clock. */
-  update(frame: FrameResult, at = this.at + FRAME_MS): DetectorEvent[] {
-    this.at = at;
+  update(frame: FrameResult, at = this.frameAt + FRAME_MS): DetectorEvent[] {
+    if (frame.boardFound && this.boardVisible) this.at += at - this.frameAt;
+    this.frameAt = at;
     const events: DetectorEvent[] = [];
     if (frame.boardFound !== this.boardVisible) {
       this.boardVisible = frame.boardFound;
       events.push({ type: "status", status: frame.boardFound ? "ready" : "no-board" });
     }
-    if (!frame.boardFound) return events;
+    if (!frame.boardFound) {
+      // Someone stands in front of it: that says nothing about the darts.
+      this.empty = null;
+      return events;
+    }
 
     const everything = [...frame.darts, ...(frame.others ?? [])];
-    this.recent = [...this.recent, { at, tips: everything }].filter(
-      (r, i, all) => at - r.at < OLD_GONE_MS || i >= all.length - this.o.emptyFramesForTakeout,
+    this.recent = [...this.recent, { at: this.at, tips: everything }].filter(
+      (r, i, all) => this.at - r.at < OLD_GONE_MS || i >= all.length - this.o.emptyFramesForTakeout,
     );
     this.followOld(everything);
     const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
@@ -158,6 +170,7 @@ export class TurnTracker {
       .filter((tip) => !this.isPrinted(tip))
       .sort((a, b) => b.confidence - a.confidence)
       .slice(0, this.o.maxDartsPerTurn + this.old.length);
+    this.forgetWhenEmpty(tips);
 
     // Counted darts keep the position they were counted at: following their tip would let a new dart
     // that hides an old one take its place.
@@ -242,6 +255,19 @@ export class TurnTracker {
   private missesWerePrint(): void {
     this.printed.push(...this.known.filter(isOutside));
     this.known = this.known.filter((k) => !isOutside(k));
+  }
+
+  /** Once the board is really empty, nothing is old: the next player may aim at the same place. */
+  private forgetWhenEmpty(tips: FrameDart[]): void {
+    // An old dart that is only faintly visible is still there.
+    if (tips.length > 0 || this.old.some((o) => o.unseen === 0)) {
+      this.empty = null;
+      return;
+    }
+    this.empty = { since: this.empty?.since ?? this.at, frames: (this.empty?.frames ?? 0) + 1 };
+    if (this.empty.frames < this.o.emptyFramesForTakeout || this.at - this.empty.since < EMPTY_MS) return;
+    this.old = [];
+    this.recent = [];
   }
 
   /** What has been gone for a while isn't old any more, so a new dart in the same place counts. */

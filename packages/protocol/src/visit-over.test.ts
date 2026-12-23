@@ -114,8 +114,38 @@ describe("TurnTracker when a person ends the visit", () => {
     t.visitOver();
     expect(darts(show(t, 12, []))).toEqual(["takeout"]);
     expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
-    show(t, 50, []);
-    expect(darts(show(t, 3, [a]))).toEqual(["S20"]);
+    // Nor when someone stands in front of the board, or the darts are only faintly visible.
+    for (let i = 0; i < 40; i++) t.update({ boardFound: false, darts: [] });
+    show(t, 15, []);
+    for (let i = 0; i < 40; i++) t.update({ boardFound: false, darts: [] });
+    expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
+    show(
+      t,
+      40,
+      [],
+      [a, b, c].map((d) => ({ ...d, confidence: 0.15 })),
+    );
+    expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
+  });
+
+  it("counts a new dart in the same place soon after the board was empty, for a quick next player", () => {
+    for (const nextFirst of [true, false])
+      for (const [ms, frames] of [
+        [100, 25],
+        [200, 13],
+        [1000, 5],
+      ] as const) {
+        const t = new TurnTracker();
+        let at = 0;
+        const look = (times: number, ...d: Tip[]) =>
+          Array.from({ length: times }, () => t.update({ boardFound: true, darts: d }, (at += ms))).flat();
+        look(5, a, b, c);
+        if (nextFirst) t.visitOver();
+        else look(6);
+        if (!nextFirst) t.visitOver();
+        look(nextFirst ? frames : Math.max(0, frames - 6));
+        expect(darts(look(4, a))).toEqual(["S20"]);
+      }
   });
 
   it("doesn't count a dart again that was pushed aside when the one beside it came out", () => {

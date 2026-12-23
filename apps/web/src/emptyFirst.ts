@@ -10,14 +10,15 @@ interface Look {
 }
 
 /**
- * A camera that starts during a game only counts once it has seen an empty board. Someone may have tapped in what is
- * there, and then it would count twice; or it is from the player before.
+ * A camera that starts during a game only counts darts once it has seen an empty board. Someone may have tapped in what
+ * is there, and then it would count twice; or it is from the player before. When those darts come out, that ends the turn
+ * in which the camera started: otherwise the next player's darts would go to that turn.
  */
 export class EmptyFirst {
   private waiting = false;
-  /** It started before it was known whether there is a game: then it waits, until it hears that there is none. */
-  private unsure = false;
-  /** The darts it counted meanwhile: those have to come out. */
+  /** The turn it started in. Null when it started before that was known: then it waits until it hears of no game. */
+  private from: string | false | null = false;
+  /** The darts it saw meanwhile: those have to come out. */
   private darts = 0;
   private empty = 0;
   /** The looks at the board since the start. */
@@ -29,11 +30,12 @@ export class EmptyFirst {
   passed = true;
 
   /**
-   * `playing`: whether a game is going on now, or null when that isn't known yet. `onWait`: which start it is that waits, or null when it no longer does.
-   * `onEmpty`: the board is empty, so what comes next is new.
+   * `turn`: which turn it is now, false without a game, or null when that isn't known yet. `onWait`: which start it is
+   * that waits, or null when it no longer does. `onEmpty`: the board is empty, so what comes next is new. Not for a
+   * takeout that counts, which says so itself.
    */
   constructor(
-    private readonly playing: () => boolean | null,
+    private readonly turn: () => string | false | null,
     private readonly onWait: (start: number | null) => void,
     private readonly onEmpty: () => void,
   ) {}
@@ -44,7 +46,9 @@ export class EmptyFirst {
     if (boardFound) this.looks++;
     // Outside the double ring it can be print on the board, which never goes away. Darts there score nothing.
     this.empty = boardFound && darts.every((d) => d.segment === "MISS") ? this.empty + 1 : 0;
-    if (this.darts === 0 && this.empty >= EMPTY_LOOKS) this.done();
+    if (this.darts > 0 || this.empty < EMPTY_LOOKS) return;
+    this.stop();
+    this.onEmpty();
   }
 
   /**
@@ -53,9 +57,8 @@ export class EmptyFirst {
    */
   visitOver(): void {
     if (!this.waits() || this.looks < EMPTY_LOOKS) return;
-    this.waiting = false;
     this.ended = true;
-    this.onWait(null);
+    this.stop();
   }
 
   /** That was undone: the darts in the board are those of the visit again, and somebody may have tapped them in. */
@@ -81,35 +84,35 @@ export class EmptyFirst {
       this.ended = false;
       return true;
     }
-    if (e.type === "dart") this.darts++;
-    else this.done();
-    return false;
+    if (e.type === "dart") {
+      this.darts++;
+      return false;
+    }
+    // Someone may have ended that turn already. The next one has no darts in the board.
+    const ends = this.turn() === this.from;
+    this.stop();
+    if (!ends) this.onEmpty();
+    return ends;
   }
 
   private start(): void {
     this.darts = this.empty = this.looks = 0;
     this.ended = false;
-    const playing = this.playing();
-    this.waiting = playing !== false;
-    this.unsure = playing === null;
+    this.from = this.turn();
+    this.waiting = this.from !== false;
     this.onWait(this.waiting ? ++this.starts : null);
   }
 
   private waits(): boolean {
-    if (this.waiting && this.unsure) {
-      const playing = this.playing();
-      this.unsure = playing === null;
-      if (playing === false) {
-        this.waiting = false;
-        this.onWait(null);
-      }
+    if (this.waiting && this.from === null) {
+      this.from = this.turn();
+      if (this.from === false) this.stop();
     }
     return this.waiting;
   }
 
-  private done(): void {
+  private stop(): void {
     this.waiting = false;
     this.onWait(null);
-    this.onEmpty();
   }
 }
