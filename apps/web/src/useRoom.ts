@@ -8,6 +8,7 @@ import {
   type GameSnapshot,
   type Member,
   type Role,
+  type ServerMessage,
 } from "@knurl/protocol";
 import { windowState, type GameState } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -61,6 +62,12 @@ export interface RoomConnection {
   send: (command: ClientMessageInput, quiet?: boolean) => void;
 }
 
+/** Sees what goes over the connection. Must stay the same object: another one means a new connection. */
+export interface RoomObserver {
+  sent: (command: QueuedCommand) => void;
+  received: (message: ServerMessage) => void;
+}
+
 function wsUrl(): string {
   return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
 }
@@ -97,7 +104,7 @@ export const newOp = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Joins a room with a role and keeps the connection alive. */
-export function useRoom(code: string, role: Role): RoomConnection {
+export function useRoom(code: string, role: Role, observer?: RoomObserver): RoomConnection {
   const valid = RoomCodeSchema.safeParse(code).success;
   const [status, setStatus] = useState<ConnectionStatus>(valid ? "connecting" : "no-room");
   const [members, setMembers] = useState<Member[]>([]);
@@ -133,9 +140,12 @@ export function useRoom(code: string, role: Role): RoomConnection {
     const socket = ws.current;
     holding.current = false;
     if (!socket || socket.readyState !== WebSocket.OPEN || !synced.current) return;
-    for (const e of pendingRef.current) socket.send(JSON.stringify(e.command));
+    for (const e of pendingRef.current) {
+      socket.send(JSON.stringify(e.command));
+      observer?.sent(e.command);
+    }
     if (pendingRef.current.some((e) => !e.sent)) commit(pendingRef.current.map((e) => ({ ...e, sent: true })));
-  }, [commit]);
+  }, [commit, observer]);
 
   useEffect(() => {
     if (!valid) return;
@@ -209,6 +219,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
         const parsed = parseServerMessage(e.data);
         if (!parsed.ok) return;
         const m = parsed.value;
+        observer?.received(m);
         if (m.type === "welcome") {
           retries = 0;
           setClientId(m.clientId);
@@ -295,7 +306,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
       document.removeEventListener("visibilitychange", onVisible);
       ws.current?.close();
     };
-  }, [code, role, valid, commit, flush, setSnapshot]);
+  }, [code, role, valid, commit, flush, setSnapshot, observer]);
 
   // Read once on start (a state initialiser must stay pure); from here on it lives in memory.
   useEffect(() => forgetKeptQueue(code), [code]);
@@ -328,11 +339,12 @@ export function useRoom(code: string, role: Role): RoomConnection {
       const socket = ws.current;
       if (socket?.readyState === WebSocket.OPEN && synced.current && !holding.current) {
         socket.send(JSON.stringify(entry.command));
+        observer?.sent(entry.command);
         commit(pendingRef.current.map((e) => (e === entry ? { ...e, sent: true } : e)));
       }
       return true;
     },
-    [commit],
+    [commit, observer],
   );
 
   const ahead = useCallback(() => {

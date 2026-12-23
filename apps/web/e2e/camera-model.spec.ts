@@ -1,5 +1,6 @@
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { fakeModel } from "./fake-model";
 import { apiRoom, expectOpen } from "./helpers";
 
@@ -297,6 +298,80 @@ test("the camera page tells the room whether it sees the board, and says so when
   await expect.poll(() => sent.at(-1)).toBe("no-board");
   await camera.getByLabel("Scoring source").selectOption("manual");
   await expect.poll(() => sent.at(-1)).toBe("off");
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("a camera log records only when asked, goes on after a reload, and is saved and deleted by hand", async ({
+  browser,
+}) => {
+  const { ctx, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  await expect(camera.getByTestId("camera-log")).toHaveCount(0);
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(camera.getByTestId("log-recording")).toHaveCount(0);
+  await camera.getByText("Camera log", { exact: true }).click();
+  await expect(camera.getByRole("button", { name: /Save log/ })).toHaveCount(0);
+
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  await expect(camera.getByTestId("log-recording")).toBeVisible();
+  await camera.getByRole("button", { name: "Miss", exact: true }).click();
+  // Stored every few seconds.
+  await expect(camera.getByRole("button", { name: /Save log/ })).toBeVisible({ timeout: 10_000 });
+  await camera.reload();
+  await expect(camera.getByTestId("log-recording")).toBeVisible();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await camera.getByText("Camera log", { exact: true }).click();
+  await camera.getByRole("button", { name: "Stop recording" }).click();
+  await expect(camera.getByTestId("log-recording")).toHaveCount(0);
+
+  const download = camera.waitForEvent("download");
+  await camera.getByRole("button", { name: /Save log/ }).click();
+  await expect(camera.getByText(/in your downloads/)).toBeVisible();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/^knurl-camera-log-[\d-]+\.jsonl$/);
+  const text = await readFile(await file.path(), "utf8");
+  const types = text
+    .trim()
+    .split("\n")
+    .map((line) => (JSON.parse(line) as { type: string }).type);
+  expect(types.filter((t) => t === "start")).toHaveLength(2);
+  for (const type of ["camera", "frame", "sent", "state", "stop"]) expect(types).toContain(type);
+  expect(text).not.toContain("Ann");
+  expect(text).not.toContain(code);
+
+  camera.on("dialog", (d) => void d.accept());
+  await camera.getByRole("button", { name: "Delete log" }).click();
+  await expect(camera.getByRole("button", { name: /Save log/ })).toHaveCount(0);
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("a camera log that can't be stored says so, and scoring goes on", async ({ browser }) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  await camera.evaluate(() => {
+    IDBObjectStore.prototype.add = () => {
+      throw new DOMException("The storage is full", "QuotaExceededError");
+    };
+  });
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
+  await camera.getByText("Camera log", { exact: true }).click();
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  await expect(camera.getByTestId("log-recording")).toHaveText("Recording log");
+  await expect(camera.getByTestId("log-recording")).toHaveText("Log stopped", { timeout: 10_000 });
+  await expect(camera.getByTestId("camera-log").getByRole("alert")).toContainText("this phone can't store the log");
+  await expect(camera.getByRole("button", { name: "Start recording" })).toBeVisible();
+
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
+  // The model sees its dart as before, now in the next visit or not at all; the page itself still works.
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
   await camera.context().close();
   await ctx.close();
 });

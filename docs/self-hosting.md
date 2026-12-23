@@ -75,6 +75,8 @@ The file is named after its version in [`packages/detector-onnx/model.json`](../
 
 Phones download ONNX Runtime and the model only when they first use the camera model. ONNX Runtime comes from `/ort/<its version>/`, compressed to about 5 MB for browsers that accept Brotli (all of them over HTTPS), and browsers keep it until ONNX Runtime itself is updated, so a Knurl update doesn't download it again. The model (about 12.5 MB) is kept the same way, until a new model version. Neither is stored for offline use.
 
+To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone.
+
 ## Backups
 
 Everything lives in `/data/knurl.db` (plus its `-wal` file while running). To take a consistent backup while Knurl runs, use Node's built-in SQLite backup inside the container, then copy the file out:

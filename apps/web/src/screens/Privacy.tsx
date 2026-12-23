@@ -45,6 +45,12 @@ export function Privacy() {
           on a remote, whether it scores dart by dart or by visit totals. The app's own files are cached, so it starts
           quickly and keeps working offline.
         </li>
+        <li>
+          A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong.
+          It is off until you start it. It holds the darts found in each frame, what the phone sent and the score, but
+          no pictures, player names or room code. It stays in the browser's storage on that phone until you delete it,
+          and is never sent to the server: you save it as a file yourself.
+        </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>
           If Knurl is updated while a phone still has darts waiting to be sent, the phone keeps those darts in the tab's

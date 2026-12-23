@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { cameraViews, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
+import { CameraLogPanel, RecordingPill, useCameraLog } from "../components/CameraLogPanel";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending } from "../pending";
@@ -48,7 +49,8 @@ function savedSource(): Source {
  * camera model runs alongside it when this server has the model file and the phone chose it.
  */
 export function Camera({ code }: { code: string }) {
-  const room = useRoom(code, "camera");
+  const log = useCameraLog();
+  const room = useRoom(code, "camera", log);
   const { snapshot, pending, ahead, queue } = room;
   const manual = useMemo(() => manualDetector(), []);
   // The game with this phone's darts still on their way, like the remote shows it. Not what the model
@@ -78,7 +80,10 @@ export function Camera({ code }: { code: string }) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
-  const model = useMemo(() => cameraModelDetector(modelViews.emptyBoard), [modelViews]);
+  const model = useMemo(
+    () => cameraModelDetector(modelViews.emptyBoard, (...frame) => log.frame(...frame)),
+    [modelViews, log],
+  );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
   // the next player's visit or skipping a player.
@@ -138,6 +143,7 @@ export function Camera({ code }: { code: string }) {
           />
           <span data-testid="detector-status">{STATUS_TEXT[detector.status]}</span>
         </span>
+        <RecordingPill log={log} />
         <label className="pill">
           <span className="k-sr">Scoring source</span>
           <select
@@ -219,6 +225,7 @@ export function Camera({ code }: { code: string }) {
         </>
       )}
       <CameraView required={useModel} onVideo={setVideo} />
+      <CameraLogPanel log={log} available={useModel} />
     </main>
   );
 }
