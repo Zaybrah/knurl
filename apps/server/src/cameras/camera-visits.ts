@@ -1,7 +1,7 @@
 import type { GameCommand } from "@knurl/protocol";
 import type { Dart, GameState } from "@knurl/rules";
 import { RULES } from "./rules";
-import { VisitMerge } from "./visit-merge";
+import { VisitMerge, type Change } from "./visit-merge";
 
 type FromCamera = Extract<GameCommand, { type: "throw" | "takeout" }>;
 
@@ -125,6 +125,21 @@ export class CameraVisits {
     );
   }
 
+  /**
+   * The held darts of the current turn that count now, because no other camera is left to confirm them: then the
+   * rules for one camera apply. Not when a person changed the visit since: they have seen what was missing.
+   */
+  release(state: GameState, now: number, watching: (except: string) => boolean): Change[] {
+    const merge = this.merges.get(state.turnIndex);
+    if (!merge || state.finished || state.turnClosed) return [];
+    return merge.release(
+      (camera, held) =>
+        !this.touches.some((t) => t.turn === state.turnIndex && t.at >= held.at) &&
+        !watching(this.views.get(camera)?.member ?? camera),
+      now,
+    );
+  }
+
   /** A dart of this camera's visit wasn't added because of what a person did. */
   turnAway(camera: string): void {
     const view = this.views.get(camera);
@@ -159,7 +174,11 @@ export class CameraVisits {
       this.touches.push({ turn, seq, at, camera: cmd.type === "throw" ? cmd.view?.id : undefined });
       this.touches = this.touches.slice(-MAX_TOUCHES);
     }
+    // What someone changed in a turn that was undone doesn't matter for the turn that comes in its place.
+    this.touches = this.touches.filter((t) => t.turn <= after.turnIndex);
     if (cmd.type === "takeout") this.turnEnded(before.turnIndex);
+    // So it knows where a corrected dart was, also when no camera has reported anything since a server restart.
+    if (cmd.type === "correct" && cmd.turn === before.turnIndex) this.current(before);
     if (cmd.type === "throw") this.current(before).tapped(cmd.dart);
     else if (cmd.type === "correct") this.merges.get(cmd.turn)?.corrected(cmd.index, cmd.dart);
     else if (cmd.type === "undo" && after.turnIndex === before.turnIndex) this.merges.get(before.turnIndex)?.undoLast();

@@ -173,7 +173,7 @@ Any number of cameras can watch the same board. The server compares where each o
 What the server does when more cameras watch:
 
 - **The first report of a dart counts at once.** Another camera's report of the same dart changes nothing. Two reports are the same dart when they are within 15 mm and this camera hasn't used that dart for an earlier report, so two darts close together still count as two.
-- **A second new dart from the same camera within a second** is held while another camera is watching, until that one reports it too: it is often a flight or barrel.
+- **A second new dart from the same camera within a second** is held while another camera is watching, until that one reports it too: it is often a flight or barrel. If no other camera is watching any more, it counts after all, unless a person has changed the visit since.
 - **If two cameras each report one new dart within 2 seconds, 15 to 30 mm apart,** they count as one, at the more confident reading, until one camera has reported both.
 - **A camera may change a dart only in the first 2 seconds after it was first counted.** The `state` then has a `correct` as its `cause`.
 - **People go first.** A dart someone tapped, corrected or undid is never changed or added again by a camera. A tapped dart that a camera also reports counts once.
@@ -189,6 +189,8 @@ Darts and takeouts that a camera saw while it was offline still count when they 
 - **If a person tapped, corrected or undid a dart of the visit after the camera saw its dart,** the camera's dart can confirm one that is in the score, but it isn't added (`late`).
 - **If a dart of the visit was turned away like that,** the camera's takeout from that time doesn't end the visit (`late`), unless the visit is complete. Someone presses Next. What the camera sees after that is for the next player.
 - **What the camera sees once it is back** counts as usual.
+
+They all arrive at once, so the rules above that look at time ("within a second", "within 2 seconds") don't apply to them. Changes in a turn that was undone afterwards don't count as changes.
 
 This needs `view.seq`. The server compares it with the `seq` of the person's change:
 

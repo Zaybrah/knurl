@@ -285,8 +285,9 @@ export class Hub {
         const { room, member } = joined;
         joined = null;
         room.members.delete(member.clientId);
-        if (room.members.size === 0) this.rooms.delete(room.code);
-        else this.broadcastMembers(room);
+        if (room.members.size === 0) return void this.rooms.delete(room.code);
+        this.broadcastMembers(room);
+        this.releaseHeld(room);
       },
     };
   }
@@ -462,9 +463,9 @@ export class Hub {
     const joined = room.members.get(member)?.joined ?? 0;
     const seen = cmd.view?.seq;
     const queued = seen !== undefined && seen < joined;
-    // One made since it connected had this game on its screen: then a refused report before it says nothing.
-    const afterMissing =
-      (seen === undefined || queued) && expect?.after !== undefined && !this.opApplied(game.id, expect.after);
+    // With `view.seq` the server knows what people did since. Then a refused report before this one says nothing: a
+    // takeout is also refused when another camera's was first.
+    const afterMissing = seen === undefined && expect?.after !== undefined && !this.opApplied(game.id, expect.after);
     if (cmd.type === "takeout") room.cameras.tookOut(visit.turn);
     if (cmd.view && visit.turn !== s.turnIndex) return { result: "late" };
     const outdated = room.cameras.isOutdated(cmd.view, s.turnIndex, joined, now);
@@ -491,13 +492,12 @@ export class Hub {
     const open = !s.finished && !s.turnClosed;
     const { changes, outcome } = merge.report(
       visit.camera,
-      { ...cmd.dart, at: now },
+      { ...cmd.dart, at: now, ...(queued && { queued }) },
       {
         open,
         othersWatching,
         confirmOnly: crossed || afterMissing,
         outdated,
-        queued,
         visit: visit.visit,
         named: cmd.view !== undefined,
         ...(cmd.view?.dart !== undefined && { dart: cmd.view.dart }),
@@ -513,19 +513,38 @@ export class Hub {
       throwDart(game.log, cmd.dart);
       return { result: "late" };
     }
-    const before = game.log;
-    try {
-      this.save(game, applyChanges(before, s.turnIndex, changes));
-    } finally {
-      const turn = gameState(game.log).log.turns[s.turnIndex];
-      merge.align(Array.isArray(turn) ? turn : []);
-    }
+    this.saveChanges(room, game, changes);
     const [change] = changes as [Change];
     const dart = asDart(change.dart);
     if (change.type === "replace") {
       return { cause: { type: "correct", turn: s.turnIndex, index: change.index, dart }, result: "merged" };
     }
     return { cause: { ...cmd, dart } };
+  }
+
+  /** Saves what the cameras made of the current turn. */
+  private saveChanges(room: Room, game: { id: string; log: GameLog }, changes: readonly Change[]): void {
+    const s = gameState(game.log);
+    const merge = room.cameras.current(s);
+    try {
+      this.save(game, applyChanges(game.log, s.turnIndex, changes));
+    } finally {
+      const turn = gameState(game.log).log.turns[s.turnIndex];
+      merge.align(Array.isArray(turn) ? turn : []);
+    }
+  }
+
+  /** Counts darts that were held for another camera, once none is left that could confirm them. */
+  private releaseHeld(room: Room): void {
+    const game = room.game;
+    if (!game) return;
+    const changes = room.cameras.release(gameState(game.log), this.now(), (member) =>
+      room.cameras.othersWatching(member, game.id, (id) => room.members.has(id)),
+    );
+    if (changes.length === 0) return;
+    this.saveChanges(room, game, changes);
+    room.seq++;
+    this.broadcast(room, this.stateMessage(room));
   }
 
   private stateMessage(room: Room, cause?: { command: GameCommand; by: Member }): ServerMessage {
