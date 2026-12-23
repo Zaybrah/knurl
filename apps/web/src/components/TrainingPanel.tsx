@@ -1,7 +1,5 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { GameState } from "@knurl/rules";
-import { currentTurn } from "../format";
 import { isSaving, type Training, type TrainingState } from "../training/useTraining";
 import type { RoomConnection } from "../useRoom";
 import "./training-panel.css";
@@ -14,6 +12,7 @@ export function progressText({
   waiting,
   thrownAway,
   trouble,
+  paused,
 }: TrainingState): [numbers: string, problem: string] {
   const numbers = [...(sent === null ? [] : [`${count(sent)} sent`]), `${count(waiting)} waiting`].join(" · ");
   switch (trouble) {
@@ -27,6 +26,7 @@ export function progressText({
       return ["", "Stopped: a part of the app couldn't be loaded. Scoring goes on. Reload the page to try again."];
     case "failing":
     case null:
+      if (paused) return [`${numbers}. `, "Paused: no connection to the room. Pictures go on when it's back."];
       if (thrownAway) return [`${numbers}. `, "There's no room for more, so some are thrown away."];
       return trouble ? [`${numbers}. `, "Sending doesn't work right now. This phone keeps trying."] : [numbers, ""];
   }
@@ -36,9 +36,8 @@ export function progressText({
 export const deleteQuestion = (sent: number | null) =>
   `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone.`;
 
-/** Whether a dart was thrown in a game that isn't over: then people and cameras don't change places any more. */
-const hasBegun = (game: GameState | null) =>
-  game !== null && !game.finished && (game.turnIndex > 0 || game.turnClosed || currentTurn(game).darts.length > 0);
+const START_TEST =
+  "Start a test evening for everyone in this room? No camera scores then: people enter every dart on a remote.";
 
 /** The switch for training pictures under Camera settings, on a phone that was turned on at /training. */
 export default function TrainingPanel({
@@ -78,7 +77,8 @@ export default function TrainingPanel({
             },
       );
     });
-  const [numbers, problem] = progressText(state);
+  const [numbers, problem] = progressText({ ...state, paused: state.paused && !tapping });
+  const playing = room.game !== null && !room.game.finished;
   if (!known) return null;
   return (
     <section className="training-panel stack" aria-label="Training pictures" data-testid="training-panel">
@@ -129,12 +129,13 @@ export default function TrainingPanel({
               type="checkbox"
               role="switch"
               checked={room.testEvening}
-              disabled={busy || hasBegun(room.game) || room.status !== "open"}
+              disabled={busy || playing || room.status !== "open"}
               aria-describedby="test-evening-about"
               onChange={(e) => {
                 const on = e.target.checked;
+                if (on && !confirm(START_TEST)) return;
                 void during(() =>
-                  training.testEvening(on).catch(() =>
+                  training.testEvening(on, room.clientId).catch(() =>
                     setSaid({
                       text: "That didn't work. Check the connection, and try again between games.",
                       bad: true,
@@ -149,8 +150,8 @@ export default function TrainingPanel({
           </label>
           <p className="muted" id="test-evening-about">
             {room.testEvening &&
-              "Its darts don't count. Score every dart by hand on a remote. This turns itself off after this evening. "}
-            {hasBegun(room.game) && "You can change this between games."}
+              "Its darts don't count. Score every dart by hand on a remote. It ends 2 hours after the last picture, or when no phone saves pictures any more. "}
+            {playing && "You can change this between games."}
           </p>
         </div>
       )}

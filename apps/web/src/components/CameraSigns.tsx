@@ -9,9 +9,12 @@ interface Sign {
 }
 
 function picturesSign(s: TrainingState): Sign | null {
+  const testId = "saving-pictures";
   if (!s.saving || s.control === "gone") return null;
-  const text = !isSaving(s) ? "Pictures stopped" : s.late ? "Saving, not sent" : "Saving pictures";
-  return { text, bad: text !== "Saving pictures", testId: "saving-pictures" };
+  if (!isSaving(s)) return { text: "Pictures stopped", bad: true, testId };
+  // It goes on by itself, and the top line already says that the connection is gone.
+  if (s.paused) return { text: "Pictures paused", bad: false, testId };
+  return s.late ? { text: "Saving, not sent", bad: true, testId } : { text: "Saving pictures", bad: false, testId };
 }
 
 const never = () => () => undefined;

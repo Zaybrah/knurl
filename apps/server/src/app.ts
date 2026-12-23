@@ -109,9 +109,9 @@ export async function buildApp(o: AppOptions) {
     },
     testEvenings: {
       state: (room) => orElse(null, () => training?.testEvening(room) ?? null),
-      turn: (room, on, game) =>
+      turn: (room, on) =>
         orElse(false, () => {
-          training?.turnTestEvening(room, on, game);
+          training?.turnTestEvening(room, on);
           return training !== undefined;
         }),
       gameStarted: (game) => orElse(undefined, () => training?.testGame(game)),
@@ -359,7 +359,7 @@ export async function buildApp(o: AppOptions) {
 
   if (training && o.training?.code !== undefined)
     await app.register(
-      trainingRoutes({ store: training, now, turnTestEvening: (room, on) => hub.turnTestEvening(room, on) }),
+      trainingRoutes({ store: training, now, turnTestEvening: (room, by, on) => hub.turnTestEvening(room, by, on) }),
       { prefix: "/api/training" },
     );
 

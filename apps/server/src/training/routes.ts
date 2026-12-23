@@ -8,6 +8,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { addressKey } from "../address";
+import type { Hub } from "../hub";
 import { exportEntries } from "./export";
 import { cleanJpeg } from "./jpeg";
 import type { TrainingStore } from "./training-store";
@@ -26,7 +27,7 @@ const LINK_MS = MINUTE;
 interface TrainingRoutes {
   store: TrainingStore;
   now: () => number;
-  turnTestEvening: (room: string, on: boolean) => "done" | "no-room" | "playing" | "failed";
+  turnTestEvening: Hub["turnTestEvening"];
 }
 
 /** Counts per key in fixed windows. */
@@ -151,11 +152,11 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     });
 
     app.post<{ Body: unknown }>("/test-evening", { onRequest: withKey }, (req, reply) => {
-      const { room, on } = (req.body ?? {}) as { room?: unknown; on?: unknown };
-      if (typeof room !== "string" || typeof on !== "boolean")
-        return reply.code(400).send({ error: "room must be a room code, and on true or false" });
-      const done = turnTestEvening(room.toUpperCase(), on);
-      if (done === "no-room") return reply.code(404).send({ error: "Nobody is in that room" });
+      const { room, clientId, on } = (req.body ?? {}) as { room?: unknown; clientId?: unknown; on?: unknown };
+      if (typeof room !== "string" || typeof clientId !== "string" || typeof on !== "boolean")
+        return reply.code(400).send({ error: "It takes a room, this phone's clientId there, and on: true or false" });
+      const done = turnTestEvening(room.toUpperCase(), clientId, on);
+      if (done === "not-there") return reply.code(403).send({ error: "Only for a phone that saves pictures there" });
       if (done === "playing") return reply.code(409).send({ error: "Only between games" });
       if (done === "failed") return reply.code(500).send({ error: "The server couldn't do that" });
       return reply.code(204).send();
@@ -180,9 +181,10 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     app.patch<{ Params: { id: string }; Body: unknown }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
       const testOnly = (req.body as { testOnly?: unknown } | null | undefined)?.testOnly;
       if (typeof testOnly !== "boolean") return reply.code(400).send({ error: "testOnly must be true or false" });
-      return store.setTestOnly(req.params.id, testOnly)
-        ? reply.code(204).send()
-        : reply.code(404).send({ error: "Evening not found" });
+      const done = store.setTestOnly(req.params.id, testOnly);
+      if (done === "gone") return reply.code(404).send({ error: "Evening not found" });
+      if (done === "fixed") return reply.code(409).send({ error: "This was a test evening" });
+      return reply.code(204).send();
     });
     /** `?phone=2`: only that phone's. */
     app.delete<{ Params: { id: string }; Querystring: { phone?: string } }>(

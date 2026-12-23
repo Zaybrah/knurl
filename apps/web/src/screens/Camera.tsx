@@ -70,7 +70,7 @@ export function Camera({ code }: { code: string }) {
     ).game;
   }, [snapshot, pending, manual]);
   useScoringFirst(training, pending.length > 0, game);
-  useInRoom(training, room.status === "open");
+  useInRoom(training, room);
   useWakeLock(true);
   const [source, setSource] = useState<Source>(savedSource);
   // null while checking whether this server has the model file.
@@ -136,10 +136,10 @@ export function Camera({ code }: { code: string }) {
         queue({ type: "throw", dart, source: id, ...(view && { view }) }, now.expect);
       } else if (e.type === "takeout") {
         // The server knows which darts the model saw, so its takeout never ends another player's visit.
-        queue({ type: "takeout", ...(view && { view }) }, now.expect);
+        queue({ type: "takeout", ...(id === manual.id && { source: id }), ...(view && { view }) }, now.expect);
       }
     },
-    [ahead, queue, model],
+    [ahead, queue, model, manual],
   );
   // Not on Darts out: without it that is a person's choice, not something the camera saw.
   const manualOnEvent = useMemo(

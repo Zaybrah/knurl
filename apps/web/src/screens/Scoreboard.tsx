@@ -186,7 +186,10 @@ function Lobby({
             </p>
           </div>
           <div className="tv-devices" aria-label="In this room">
-            <span className="tv-label">In this room</span>
+            <span className="tv-label">
+              In this room
+              {room.testEvening && <b className="tv-devices__test"> · Test evening: enter every dart on a remote</b>}
+            </span>
             <Device Icon={Tv} title="This screen" meta="Scoreboard" />
             {others.map((m) => (
               <Device

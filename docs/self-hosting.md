@@ -106,9 +106,9 @@ To train the camera model on your own board, phones that you choose can save pic
 
 ### Test evenings
 
-To find out how good the camera model is, you need games in which people entered every dart themselves. Under "Save training pictures", turn on **Test evening** before the first dart of a game. For everyone in that room, no camera scores then: enter every dart on a remote. The camera pages and the TV say so.
+To find out how good the camera model is, you need games in which people entered every dart themselves. Under "Save training pictures", turn on **Test evening** between games. For everyone in that room, no camera scores then: enter every dart on a remote. The camera pages and the TV say so.
 
-It goes off when you turn it off between games, when the last phone stops saving pictures, or after 2 hours without a picture, but never during a game. The pictures become an evening of their own at `/training`, marked "Test only", and are in a separate folder in the download.
+It goes off when you turn it off between games, when no phone saves pictures any more, or after 2 hours without a picture, but never during a game. A phone that is only gone for a moment doesn't end it; after 5 minutes it does. The pictures become an evening of their own at `/training`, which always stays "Test only", and are in a separate folder in the download.
 
 ## Updating
 

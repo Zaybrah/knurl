@@ -89,7 +89,7 @@ function start({ load = () => Promise.resolve() }: { load?: () => Promise<void> 
     },
     (e) => failures.push(e),
   );
-  training.inRoom(true);
+  training.inRoom({ told: true, paused: false });
   training.control("shown");
   return { training, said, failures, allowed, made: () => made, outbox: () => outboxes.at(-1)! };
 }
@@ -191,8 +191,8 @@ describe("the switch", () => {
     const t = start();
     await t.training.start();
     expect(t.allowed).toEqual([true]);
-    t.training.inRoom(false);
-    t.training.inRoom(true);
+    t.training.inRoom({ told: false, paused: false });
+    t.training.inRoom({ told: true, paused: false });
     expect(t.allowed).toEqual([true, false, true]);
     // The TV isn't told either.
     expect(isSaving(t.training.current())).toBe(true);
@@ -205,7 +205,7 @@ describe("the switch", () => {
     }
     // Before its code has come.
     const early = start();
-    early.training.inRoom(false);
+    early.training.inRoom({ told: false, paused: false });
     await early.training.start();
     expect(early.allowed).toEqual([false]);
   });
@@ -332,6 +332,7 @@ describe("the words", () => {
     thrownAway: false,
     trouble: null,
     late: false,
+    paused: false,
     control: "shown" as const,
   };
   const said = (s: Parameters<typeof progressText>[0]) => progressText(s).join("");
@@ -342,6 +343,12 @@ describe("the words", () => {
     expect(said({ ...state, trouble: "failing" })).toBe(
       "1,212 sent · 38 waiting. Sending doesn't work right now. This phone keeps trying.",
     );
+    const paused = { ...state, paused: true };
+    expect(said(paused)).toBe(
+      "1,212 sent · 38 waiting. Paused: no connection to the room. Pictures go on when it's back.",
+    );
+    expect(said({ ...paused, trouble: "failing" })).toContain("Paused");
+    expect(said({ ...paused, trouble: "no-room" })).toContain("Stopped");
     expect(said({ ...state, thrownAway: true })).toContain("There's no room for more, so some are thrown away.");
     for (const [trouble, text] of [
       ["no-room", "Stopped: the server has no room"],

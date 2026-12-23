@@ -125,6 +125,8 @@ export interface EveningInfo {
   /** In the order they were added; the screens call them A, B and so on. */
   phones: number[];
   testOnly: boolean;
+  /** People scored by hand here, so it stays test only. */
+  test: boolean;
   going: boolean;
   /** `changed`: a picture or a change of the score came after the last whole download. */
   downloaded: "yes" | "changed" | "no";
@@ -393,14 +395,9 @@ export class TrainingStore {
     return test ? (this.now() - test.last < TEST_ENDS_MS ? "on" : "old") : null;
   }
 
-  turnTestEvening(room: string, on: boolean, game: string | null): void {
-    this.transaction(() => {
-      if (on) this.run("INSERT OR REPLACE INTO test_rooms VALUES (?, ?)", this.hidden(room), this.now());
-      else this.run("DELETE FROM test_rooms WHERE room = ?", this.hidden(room));
-      if (game === null) return;
-      if (on) this.testGame(game);
-      else this.run("DELETE FROM test_games WHERE game = ?", this.hidden(game));
-    });
+  turnTestEvening(room: string, on: boolean): void {
+    if (on) this.run("INSERT OR REPLACE INTO test_rooms VALUES (?, ?)", this.hidden(room), this.now());
+    else this.run("DELETE FROM test_rooms WHERE room = ?", this.hidden(room));
   }
 
   /** This game is played on a test evening. */
@@ -626,22 +623,24 @@ export class TrainingStore {
     const rows = this.all<{
       id: string;
       test_only: number;
+      test: number;
       downloaded: EveningInfo["downloaded"];
       from: number;
       to: number;
       pictures: number;
       bytes: number;
     }>(
-      `SELECT e.id, e.test_only, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
+      `SELECT e.id, e.test_only, e.test, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
          SUM(p.size) AS bytes FROM evenings e JOIN pictures p ON p.evening = e.id GROUP BY e.id ORDER BY "from" DESC`,
     );
-    return rows.map(({ test_only, ...e }) => ({
+    return rows.map(({ test_only, test, ...e }) => ({
       ...e,
       phones: this.all<{ phone: number }>(
         "SELECT DISTINCT phone FROM pictures WHERE evening = ? ORDER BY phone",
         e.id,
       ).map((p) => p.phone),
       testOnly: test_only === 1,
+      test: test === 1,
       going: this.now() - e.to < EVENING_GAP_MS,
     }));
   }
@@ -657,8 +656,13 @@ export class TrainingStore {
     return { used: this.used(), max: this.maxBytes };
   }
 
-  setTestOnly(evening: string, testOnly: boolean): boolean {
-    return this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening) > 0;
+  /** `fixed`: a real test evening. Its pictures in the training would make the test worth nothing. */
+  setTestOnly(evening: string, testOnly: boolean): "done" | "gone" | "fixed" {
+    const [e] = this.all<{ test: number }>("SELECT test FROM evenings WHERE id = ?", evening);
+    if (!e) return "gone";
+    if (e.test && !testOnly) return "fixed";
+    this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening);
+    return "done";
   }
 
   /** Deletes the pictures that fit all that is given, and returns how many: with nothing given, all of them. */

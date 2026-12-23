@@ -608,12 +608,12 @@ a {
   white-space: nowrap;
 }
 /* For everyone in the room, so it stands out from the rest of the bar and is never cut short. */
-.tv-bar .device--pictures {
+.tv-bar .device--ink {
   max-width: 16em;
   color: var(--k-ink);
   font-weight: var(--k-weight-medium);
 }
-.tv-bar .device--pictures svg {
+.tv-bar .device--ink svg {
   width: calc(var(--k-u) * 30);
   height: calc(var(--k-u) * 30);
   margin-right: 0.3em;
@@ -851,6 +851,10 @@ a {
   font-size: var(--k-tv-name);
   font-weight: var(--k-weight-medium);
   line-height: 1.1;
+}
+.tv-devices__test {
+  font-weight: inherit;
+  color: var(--k-ink);
 }
 .tv-device__role {
   text-transform: capitalize;

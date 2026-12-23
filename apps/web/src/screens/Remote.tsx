@@ -1,3 +1,4 @@
+import type { Member } from "@knurl/protocol";
 import {
   playerStats,
   rematchConfig,
@@ -75,6 +76,13 @@ function savedInput(): Input {
   }
 }
 
+/** Tapping cameras have no status: they don't score by themselves. */
+function testEnded(members: Member[]): string {
+  const cameras = members.filter((m) => m.role === "camera" && m.camera).length;
+  const again = ["", " The camera scores again."][cameras] ?? " The cameras score again.";
+  return `The test evening has ended.${again}`;
+}
+
 interface SlotRef {
   turn: number;
   index: number;
@@ -130,6 +138,14 @@ export function Remote({ code }: { code: string }) {
       ? selection
       : null;
   if (selection && !selected) setSelection(null);
+  // Otherwise people would go on entering darts that the camera counts too. Until the next game starts.
+  const [test, setTest] = useState({ on: room.testEvening, ended: false, game: snapshot?.id });
+  if (room.testEvening !== test.on) {
+    // With a game open there is no place for the banner.
+    const playing = game !== null && !game.finished;
+    setTest({ on: room.testEvening, ended: test.on && !playing, game: snapshot?.id });
+    if (test.on && playing) setToast({ text: testEnded(room.members), long: true });
+  } else if (test.ended && snapshot && snapshot.id !== test.game) setTest({ ...test, ended: false });
   // Commands the server refused (another device moved the game on first): say which, and why.
   const [seenDropped, setSeenDropped] = useState(room.dropped);
   if (room.dropped !== seenDropped) {
@@ -170,9 +186,11 @@ export function Remote({ code }: { code: string }) {
         {region}
         <main className="phone">
           <PhoneBar code={code} room={room} />
-          {room.testEvening && (
+          {(room.testEvening || test.ended) && (
             <Banner tone="info">
-              Test evening: the camera only watches and its darts don't count. Enter every dart here.
+              {room.testEvening
+                ? "Test evening: the camera only watches and its darts don't count. Enter every dart here."
+                : testEnded(room.members)}
             </Banner>
           )}
           {game?.finished && (

@@ -83,7 +83,7 @@ export function PicturesLine({ room }: { room: RoomConnection }) {
   const text = picturesText(room.members, room.testEvening);
   if (!text) return null;
   return (
-    <span className="device device--pictures" data-testid="device-pictures">
+    <span className="device device--ink" data-testid="device-pictures">
       <Camera aria-hidden="true" />
       {text}
     </span>
@@ -106,12 +106,15 @@ export function DeviceDots({ room: { members, testEvening } }: { room: RoomConne
     <>
       {(["camera", "remote"] as const).map((role) => {
         const on = has(role);
-        const name = role === "camera" ? cameraName : "Remote";
         const saves = role === "camera" && pictures !== null;
+        // Where people look when a dart isn't counted, so it says who scores.
+        const scores = role === "remote" && testEvening;
+        const name = role === "camera" ? cameraName : scores ? "Score on a remote" : "Remote";
+        const none = scores ? "No remote to score on" : `No ${role}`;
         return (
           <span
             key={role}
-            className={`device${on ? "" : " dim"}${saves ? " device--pictures" : ""}`}
+            className={`device${saves || scores ? " device--ink" : on ? "" : " dim"}`}
             data-testid={`device-${role}`}
             title={on && role === "camera" && named ? cameraName : undefined}
           >
@@ -120,7 +123,7 @@ export function DeviceDots({ room: { members, testEvening } }: { room: RoomConne
             ) : (
               <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
             )}
-            {on ? name : `No ${role}`}
+            {on ? name : none}
           </span>
         );
       })}

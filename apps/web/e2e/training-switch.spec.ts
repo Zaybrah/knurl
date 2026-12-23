@@ -74,6 +74,8 @@ test.describe("the switch for training pictures", () => {
     await settings(p);
     await expect(toggle(p)).not.toBeChecked();
     await expect(sign(p)).toHaveCount(0);
+    // This model counts its dart first: one seen while nothing may be made gives no pictures until the board is empty.
+    await p.camera.waitForTimeout(1500);
     await toggle(p).check();
     await expect(camera(board)).toHaveText("Camera saves pictures");
     await p.remote({ type: "undo" });
@@ -143,15 +145,45 @@ test.describe("the switch for training pictures", () => {
     await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
     await p.ctx.setOffline(true);
     await expect(p.camera.getByTestId("phone-bar")).toContainText("Offline");
+    await expect(sign(p)).toHaveText("Pictures paused");
+    await settings(p);
+    await expect(progress(p)).toHaveText(
+      "1 sent · 0 waiting. Paused: no connection to the room. Pictures go on when it's back.",
+    );
+    await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
+    await shot(p.camera, "paused-390");
     // Long enough for a picture of the whole view, if it could.
     await p.away(true);
     await p.camera.waitForTimeout(14_000);
     await p.away(false);
     await p.ctx.setOffline(false);
     await expect(p.camera.getByTestId("connection")).toHaveText("Connected", { timeout: 15_000 });
-    await settings(p);
-    await expect(progress(p)).toContainText("0 waiting");
+    await expect(sign(p)).toHaveText("Saving pictures");
+    await expect(progress(p)).toHaveText("1 sent · 0 waiting");
     expect(await p.stored()).toHaveLength(1);
+    await p.ctx.close();
+  });
+
+  test("makes no picture before the room knows that it saves them", async ({ browser }) => {
+    const p = await trainingPhone(browser);
+    const board = await tv(p);
+    let hold = true;
+    await p.camera.routeWebSocket(/\/ws$/, (page) => {
+      const server = page.connectToServer();
+      page.onMessage((m) => {
+        if (!hold || !String(m).includes('"camera.status"')) server.send(m);
+      });
+    });
+    await p.go();
+    await p.remote({ type: "throw", dart: { segment: "T20" } });
+    await p.camera.waitForTimeout(3000);
+    await expect(camera(board)).toHaveText("Camera");
+    expect(p.sent).toEqual([]);
+    // With this model a dart that was seen meanwhile stays in the board, so start afresh.
+    hold = false;
+    await p.go(true);
+    await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(camera(board)).toHaveText("Camera saves pictures");
     await p.ctx.close();
   });
 
