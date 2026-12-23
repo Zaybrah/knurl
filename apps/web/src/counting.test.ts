@@ -169,7 +169,7 @@ it("knows when a visit was entered by hand and the camera counted nothing in it"
 it("asks for the darts it missed at once, or for a better place", () => {
   const line = (o: Parameters<typeof says>[0]) =>
     says({ missed: true, counted: after([dart, at(0)]), pulling: true, ...o }).line;
-  expect(line({})).toBe("No darts seen? Tap them below.");
+  expect(line({})).toBe("No darts seen lately. Tap them below.");
   expect(line({ hint: "far" })).toBe("Tap darts below, or move the phone closer.");
   expect(line({ over: true })).toBeUndefined();
 });

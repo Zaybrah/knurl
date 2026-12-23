@@ -76,7 +76,7 @@ export interface CountingText {
 }
 
 const NOTHING_SEEN = {
-  none: "No darts seen? Tap them below.",
+  none: "No darts seen lately. Tap them below.",
   far: "Tap darts below, or move the phone closer.",
   steep: "Tap darts below, or move the phone to the front.",
 };

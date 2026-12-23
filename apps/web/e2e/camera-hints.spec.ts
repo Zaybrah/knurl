@@ -247,7 +247,7 @@ test("says that it saw no darts after a turn that people entered by hand, until 
   await press("Darts out");
   await expect(player).toHaveText("Player 2 to throw");
   await expect(p.status).toHaveText("Counting darts");
-  await expect(p.line).toHaveText("No darts seen? Tap them below.");
+  await expect(p.line).toHaveText("No darts seen lately. Tap them below.");
   expect(await p.nameAt()).toBeCloseTo(name, 0);
   await noProblems(p.camera, "a missed turn");
   await shot(p.camera, "missed-turn-320x568");
