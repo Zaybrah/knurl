@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export interface Config {
   port: number;
@@ -21,6 +21,8 @@ export interface Config {
   readsPerMinute: number;
   /** How the request log shows client addresses: truncated (default), none, or full. */
   logClientAddress: LogClientAddress;
+  /** Training pictures (see docs/privacy.md); without a code there are none. */
+  training: { dir: string; code: string; maxBytes: number } | undefined;
 }
 
 export type LogClientAddress = "truncated" | "none" | "full";
@@ -40,10 +42,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   const db = get("DATABASE_PATH");
   const publicDir = get("PUBLIC_DIR");
+  const databasePath = db === ":memory:" ? ":memory:" : resolve(db ?? "data/knurl.db");
   return {
     port: int("PORT", 8080, 0, 65535),
     host: get("HOST") ?? "0.0.0.0",
-    databasePath: db === ":memory:" ? ":memory:" : resolve(db ?? "data/knurl.db"),
+    databasePath,
     publicDir: publicDir ? resolve(publicDir) : undefined,
     logLevel: get("LOG_LEVEL") ?? "info",
     trustProxy: trustProxy(get("TRUST_PROXY")),
@@ -53,7 +56,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     helloTimeoutSeconds: int("HELLO_TIMEOUT_SECONDS", 30, 5, 300),
     pendingSocketsTotal: int("PENDING_SOCKETS_TOTAL", 500, 20, 100000),
     logClientAddress: logClientAddress(get("LOG_CLIENT_ADDRESS")),
+    training: training(get("TRAINING_CODE"), databasePath, int("TRAINING_MAX_MB", 2000, 10, 1_000_000)),
   };
+}
+
+/** The pictures go beside the database, so they are on the same disk that survives an update. */
+function training(code: string | undefined, databasePath: string, maxMb: number): Config["training"] {
+  if (code === undefined) return undefined;
+  // Not in the message: it ends up in the log.
+  if (!/^[\x21-\x7e]{20,200}$/.test(code))
+    throw new Error("TRAINING_CODE must be at least 20 characters, without spaces or accents");
+  if (databasePath === ":memory:") throw new Error("TRAINING_CODE needs a DATABASE_PATH that is a file");
+  return { dir: join(dirname(databasePath), "training"), code, maxBytes: maxMb * 1e6 };
 }
 
 function logClientAddress(raw: string | undefined): LogClientAddress {

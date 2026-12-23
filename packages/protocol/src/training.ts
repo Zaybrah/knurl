@@ -1,0 +1,78 @@
+import { z } from "zod";
+import { RoomCodeSchema, SegmentSchema } from "./schemas";
+
+/**
+ * Training pictures: what a camera phone sends when its owner lets it save pictures of the board (see
+ * docs/privacy.md). Knurl's own camera page is the only sender, so this isn't part of the open event protocol.
+ */
+
+/** The longest side of a picture, in pixels. */
+export const TRAINING_PICTURE_SIDE = 1080;
+/** The most bytes of one request: the picture and what belongs to it. */
+export const TRAINING_REQUEST_BYTES = 1_500_000;
+export const TRAINING_CONTENT_TYPE = "application/x-knurl-picture";
+
+/**
+ * Why a picture was made: the camera counted a dart, saw the darts come out, or saw an empty board; a person changed
+ * the score; or the board couldn't be found, and then it is the whole middle of the camera's view.
+ */
+export const TrainingReasonSchema = z.enum(["dart", "out", "empty", "person", "no-board"]);
+export type TrainingReason = z.infer<typeof TrainingReasonSchema>;
+
+const place = z
+  .number()
+  .min(-TRAINING_PICTURE_SIDE)
+  .max(2 * TRAINING_PICTURE_SIDE);
+const confidence = z.number().min(0).max(1);
+/** Only what a version or a file name needs: nobody can put a name or a sentence in it. */
+const version = z.string().regex(/^[\w.-]{1,40}$/);
+
+/** Strict, so that nothing is ever stored that isn't listed here. Points are in the picture's own pixels. */
+export const TrainingPictureSchema = z.strictObject({
+  /** Only to find the evening it belongs to. Never stored with the picture. */
+  room: RoomCodeSchema,
+  game: z.string().regex(/^[\w-]{1,64}$/),
+  /** Whose darts are in it: the turn's number in the game. */
+  turn: z.number().int().min(0).max(10_000),
+  /** For a dart the camera counted: which one of the visit. */
+  dart: z.number().int().min(1).max(9).optional(),
+  why: TrainingReasonSchema,
+  /** How long ago it was made, in ms: a phone that was offline sends it later. */
+  age: z.number().int().min(0),
+  /** Where the model saw the board's four points: top, bottom, left and right. Null when it didn't. */
+  board: z
+    .array(z.strictObject({ x: place, y: place, confidence }))
+    .length(4)
+    .nullable(),
+  tips: z.array(z.strictObject({ x: place, y: place, segment: SegmentSchema, confidence })).max(20),
+  /** The camera stands somewhere else than at the picture before. */
+  moved: z.boolean(),
+  /** The model's file, and the version of the app. */
+  model: version,
+  app: version,
+});
+export type TrainingPicture = z.output<typeof TrainingPictureSchema>;
+
+/** One request: the length of the JSON in 4 bytes, the JSON, and the JPEG. Everything in the JSON is plain ASCII. */
+export function packPicture(info: z.input<typeof TrainingPictureSchema>, jpeg: Uint8Array): Uint8Array<ArrayBuffer> {
+  const json = Uint8Array.from(JSON.stringify(info), (c) => c.charCodeAt(0));
+  const out = new Uint8Array(4 + json.length + jpeg.length);
+  new DataView(out.buffer).setUint32(0, json.length);
+  out.set(json, 4);
+  out.set(jpeg, 4 + json.length);
+  return out;
+}
+
+export function unpackPicture(body: Uint8Array): { info: TrainingPicture; jpeg: Uint8Array } | null {
+  if (body.length < 4) return null;
+  const length = new DataView(body.buffer, body.byteOffset, 4).getUint32(0);
+  if (length > body.length - 4) return null;
+  let json: unknown;
+  try {
+    json = JSON.parse(Array.from(body.subarray(4, 4 + length), (c) => String.fromCharCode(c)).join(""));
+  } catch {
+    return null;
+  }
+  const info = TrainingPictureSchema.safeParse(json);
+  return info.success ? { info: info.data, jpeg: body.subarray(4 + length) } : null;
+}

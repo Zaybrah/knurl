@@ -1,0 +1,391 @@
+import type { TrainingPicture } from "@knurl/protocol/training";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { rename, rm, statfs, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+const HOUR = 3_600_000;
+/** Without a picture for this long, the next one starts another evening. */
+export const EVENING_GAP_MS = 6 * HOUR;
+/** How long the server remembers which room and games an evening's pictures are from. */
+export const LINKED_MS = 48 * HOUR;
+/** What a file takes on the disk, more or less: whole blocks. */
+const BLOCK = 4096;
+/** The rest of the server needs room too. */
+const MIN_FREE_BYTES = 5e9;
+const MIN_FREE_PART = 0.1;
+
+const SCHEMA = `
+  CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE phones (id INTEGER PRIMARY KEY AUTOINCREMENT, key_hash TEXT UNIQUE, added_at INTEGER NOT NULL);
+  CREATE TABLE evenings (id TEXT PRIMARY KEY, room TEXT, test_only INTEGER NOT NULL DEFAULT 0);
+  CREATE INDEX evenings_room ON evenings(room);
+  CREATE TABLE evening_games (
+    evening TEXT NOT NULL REFERENCES evenings(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,
+    game TEXT,
+    PRIMARY KEY (evening, number)
+  );
+  CREATE TABLE pictures (
+    id TEXT PRIMARY KEY,
+    evening TEXT NOT NULL REFERENCES evenings(id) ON DELETE CASCADE,
+    phone INTEGER NOT NULL REFERENCES phones(id),
+    game INTEGER NOT NULL,
+    turn INTEGER NOT NULL,
+    dart INTEGER,
+    why TEXT NOT NULL,
+    taken_at INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    seen TEXT NOT NULL
+  );
+  CREATE INDEX pictures_evening ON pictures(evening, taken_at);
+  CREATE INDEX pictures_phone ON pictures(phone);`;
+
+export interface DiskSpace {
+  free: number;
+  total: number;
+}
+
+export interface TrainingOptions {
+  /** A folder of its own, on a disk that survives an update of the server. */
+  dir: string;
+  code: string;
+  maxBytes: number;
+  now?: () => number;
+  diskSpace?: (dir: string) => Promise<DiskSpace>;
+}
+
+export type Storage = "ok" | "full" | "disk-full";
+export type Saved = "saved" | "full" | "disk-full" | "deleted";
+
+export interface EveningInfo {
+  id: string;
+  from: number;
+  to: number;
+  pictures: number;
+  bytes: number;
+  /** In the order they were added; the screens call them A, B and so on. */
+  phones: number[];
+  testOnly: boolean;
+  going: boolean;
+}
+
+export interface PhoneInfo {
+  id: number;
+  addedAt: number;
+  /** False once it was removed: then it is only here for its pictures. */
+  on: boolean;
+  pictures: number;
+  last: number | null;
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest();
+const onDisk = (bytes: number) => Math.ceil(bytes / BLOCK) * BLOCK;
+const defaultDiskSpace = async (dir: string): Promise<DiskSpace> => {
+  const s = await statfs(dir);
+  return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+};
+
+/**
+ * The training pictures, with a small database of their own beside them: apart from the games, so that a copy of those
+ * never holds pictures, and deleting everything here touches nothing else. Files have random names; what the pictures
+ * show is only in the database.
+ */
+export class TrainingStore {
+  private readonly db: DatabaseSync;
+  private readonly files: string;
+  private readonly maxBytes: number;
+  private readonly now: () => number;
+  private readonly diskSpace: (dir: string) => Promise<DiskSpace>;
+  private readonly codeHash: Buffer;
+  /** Of pictures that are being written, so that many at once can't go over the maximum. */
+  private reserved = 0;
+  /** Goes up at each delete: a picture that was still being written then is deleted too. */
+  private deletions = 0;
+
+  constructor(private readonly o: TrainingOptions) {
+    this.maxBytes = o.maxBytes;
+    this.now = o.now ?? Date.now;
+    this.diskSpace = o.diskSpace ?? defaultDiskSpace;
+    this.codeHash = sha256(o.code);
+    this.files = join(o.dir, "pictures");
+    mkdirSync(this.files, { recursive: true });
+    this.db = new DatabaseSync(join(o.dir, "training.db"));
+    this.db.exec(
+      "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;",
+    );
+    const { user_version } = this.db.prepare("PRAGMA user_version").get() as { user_version: number };
+    if (user_version === 0) this.transaction(() => this.db.exec(`${SCHEMA} PRAGMA user_version = 1;`));
+    this.forgetPhonesOfOldCode();
+    this.repair();
+    this.cleanup();
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private transaction<T>(work: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = work();
+      this.db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  private run(sql: string, ...values: SQLInputValue[]): number {
+    return Number(this.db.prepare(sql).run(...values).changes);
+  }
+
+  private all<T>(sql: string, ...values: SQLInputValue[]): T[] {
+    return this.db.prepare(sql).all(...values) as T[];
+  }
+
+  /** With another code, the phones that were let in with the old one are out. Their pictures stay. */
+  private forgetPhonesOfOldCode(): void {
+    const setting = (name: string) =>
+      this.all<{ value: string }>("SELECT value FROM settings WHERE name = ?", name)[0]?.value;
+    const salt = setting("salt") ?? randomBytes(16).toString("hex");
+    const check = sha256(salt + this.o.code).toString("hex");
+    if (setting("code") === check) return;
+    this.transaction(() => {
+      this.run("UPDATE phones SET key_hash = NULL");
+      for (const [name, value] of Object.entries({ salt, code: check }))
+        this.run(
+          "INSERT INTO settings VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+          name,
+          value,
+        );
+    });
+  }
+
+  /** After a crash: half-written files go, and so does whatever has no file or no row. */
+  private repair(): void {
+    const sizes = new Map(
+      this.all<{ id: string; size: number }>("SELECT id, size FROM pictures").map((p) => [p.id, p.size]),
+    );
+    for (const name of readdirSync(this.files)) {
+      const id = name.endsWith(".jpg") ? name.slice(0, -4) : "";
+      const path = join(this.files, name);
+      if (sizes.get(id) === statSync(path).size) sizes.delete(id);
+      else rmSync(path, { force: true, recursive: true });
+    }
+    for (const id of sizes.keys()) this.run("DELETE FROM pictures WHERE id = ?", id);
+    this.dropEmptyEvenings();
+  }
+
+  /** Forgets which room and games the pictures of a while ago are from. */
+  cleanup(): void {
+    const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
+    const start = changes();
+    const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.evening = e.id AND p.taken_at > ?)`;
+    this.transaction(() => {
+      const before = this.now() - LINKED_MS;
+      this.run(`UPDATE evening_games SET game = NULL WHERE evening IN (${old})`, before);
+      this.run(`UPDATE evenings SET room = NULL WHERE id IN (${old})`, before);
+    });
+    if (changes() > start) this.emptyLog();
+  }
+
+  /** The database's own log still holds what was deleted or forgotten. */
+  private emptyLog(): void {
+    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  }
+
+  isCode(code: string): boolean {
+    return timingSafeEqual(sha256(code), this.codeHash);
+  }
+
+  /** Lets a phone in. Only the phone gets its key; the server keeps a hash. */
+  addPhone(): { id: number; key: string } {
+    const key = randomBytes(32).toString("base64url");
+    const { lastInsertRowid } = this.db
+      .prepare("INSERT INTO phones (key_hash, added_at) VALUES (?, ?)")
+      .run(sha256(key).toString("hex"), this.now());
+    return { id: Number(lastInsertRowid), key };
+  }
+
+  phoneOf(key: string): number | null {
+    const hash = sha256(key).toString("hex");
+    return this.all<{ id: number }>("SELECT id FROM phones WHERE key_hash = ?", hash)[0]?.id ?? null;
+  }
+
+  /** Its key stops working. Its pictures stay. */
+  removePhone(id: number): boolean {
+    const removed = this.run("UPDATE phones SET key_hash = NULL WHERE id = ? AND key_hash IS NOT NULL", id) > 0;
+    this.dropGonePhones();
+    return removed;
+  }
+
+  private used(): number {
+    const { bytes } = this.all<{ bytes: number }>(
+      `SELECT COALESCE(SUM((size + ${BLOCK - 1}) / ${BLOCK} * ${BLOCK}), 0) AS bytes FROM pictures`,
+    )[0]!;
+    const { page_count } = this.db.prepare("PRAGMA page_count").get() as { page_count: number };
+    const { page_size } = this.db.prepare("PRAGMA page_size").get() as { page_size: number };
+    return bytes + page_count * page_size;
+  }
+
+  private async diskIsFull(): Promise<boolean> {
+    const { free, total } = await this.diskSpace(this.o.dir);
+    return free < MIN_FREE_BYTES || free < total * MIN_FREE_PART;
+  }
+
+  /** Whether there is room for more pictures. */
+  async storage(): Promise<Storage> {
+    // Room for one large picture: otherwise it would say "ok" and refuse the next one.
+    if (this.used() + 500_000 > this.maxBytes) return "full";
+    return (await this.diskIsFull()) ? "disk-full" : "ok";
+  }
+
+  async save(
+    phone: number,
+    info: TrainingPicture,
+    jpeg: { data: Buffer; width: number; height: number },
+  ): Promise<Saved> {
+    const bytes = onDisk(jpeg.data.length);
+    if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
+    const { deletions } = this;
+    const id = randomBytes(16).toString("hex");
+    const path = join(this.files, `${id}.jpg`);
+    const part = join(this.files, `${id}.part`);
+    this.reserved += bytes;
+    try {
+      if (await this.diskIsFull()) return "disk-full";
+      await writeFile(part, jpeg.data, { flag: "wx" });
+      await rename(part, path);
+      if (deletions !== this.deletions || !this.isOn(phone)) {
+        await rm(path, { force: true });
+        return "deleted";
+      }
+      this.insert(id, phone, info, jpeg);
+      return "saved";
+    } catch (e) {
+      await Promise.all([part, path].map((p) => rm(p, { force: true }).catch(() => undefined)));
+      throw e;
+    } finally {
+      this.reserved -= bytes;
+    }
+  }
+
+  private isOn(phone: number): boolean {
+    return this.all("SELECT 1 FROM phones WHERE id = ? AND key_hash IS NOT NULL", phone).length > 0;
+  }
+
+  private insert(
+    id: string,
+    phone: number,
+    info: TrainingPicture,
+    jpeg: { data: Buffer; width: number; height: number },
+  ) {
+    const { room, game, turn, dart, why, age, ...seen } = info;
+    // Whole seconds are enough, and say less.
+    const taken = Math.floor((this.now() - age) / 1000) * 1000;
+    this.transaction(() => {
+      const evening = this.eveningOf(room, taken);
+      this.run(
+        "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ...[id, evening, phone, this.gameNumber(evening, game), turn, dart ?? null, why, taken],
+        ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen)],
+      );
+    });
+  }
+
+  /** The room's evening at that time, or a new one. */
+  private eveningOf(room: string, taken: number): string {
+    const [evening] = this.all<{ id: string }>(
+      `SELECT e.id FROM evenings e JOIN pictures p ON p.evening = e.id WHERE e.room = ?
+       GROUP BY e.id HAVING ? BETWEEN MIN(p.taken_at) - ${EVENING_GAP_MS} AND MAX(p.taken_at) + ${EVENING_GAP_MS}
+       ORDER BY MAX(p.taken_at) DESC LIMIT 1`,
+      room,
+      taken,
+    );
+    if (evening) return evening.id;
+    const id = randomBytes(6).toString("hex");
+    this.run("INSERT INTO evenings (id, room) VALUES (?, ?)", id, room);
+    return id;
+  }
+
+  /** Games are only numbered: 1 for the first of the evening that has a picture. */
+  private gameNumber(evening: string, game: string): number {
+    const known = this.all<{ number: number }>(
+      "SELECT number FROM evening_games WHERE evening = ? AND game = ?",
+      evening,
+      game,
+    )[0];
+    if (known) return known.number;
+    const { next } = this.all<{ next: number }>(
+      "SELECT COALESCE(MAX(number), 0) + 1 AS next FROM evening_games WHERE evening = ?",
+      evening,
+    )[0]!;
+    this.run("INSERT INTO evening_games VALUES (?, ?, ?)", evening, next, game);
+    return next;
+  }
+
+  evenings(): EveningInfo[] {
+    const rows = this.all<{ id: string; test_only: number; from: number; to: number; pictures: number; bytes: number }>(
+      `SELECT e.id, e.test_only, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
+         SUM(p.size) AS bytes FROM evenings e JOIN pictures p ON p.evening = e.id GROUP BY e.id ORDER BY "from" DESC`,
+    );
+    return rows.map(({ test_only, ...e }) => ({
+      ...e,
+      phones: this.all<{ phone: number }>(
+        "SELECT DISTINCT phone FROM pictures WHERE evening = ? ORDER BY phone",
+        e.id,
+      ).map((p) => p.phone),
+      testOnly: test_only === 1,
+      going: this.now() - e.to < EVENING_GAP_MS,
+    }));
+  }
+
+  phones(): PhoneInfo[] {
+    return this.all<Omit<PhoneInfo, "on"> & { on: number }>(
+      `SELECT f.id, f.added_at AS addedAt, f.key_hash IS NOT NULL AS "on", COUNT(p.id) AS pictures,
+         MAX(p.taken_at) AS last FROM phones f LEFT JOIN pictures p ON p.phone = f.id GROUP BY f.id ORDER BY f.id`,
+    ).map((p) => ({ ...p, on: p.on === 1 }));
+  }
+
+  usage(): { used: number; max: number } {
+    return { used: this.used(), max: this.maxBytes };
+  }
+
+  setTestOnly(evening: string, testOnly: boolean): boolean {
+    return this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening) > 0;
+  }
+
+  /** Deletes the pictures that fit all that is given, and returns how many: with nothing given, all of them. */
+  async delete(which: { id?: string; evening?: string; phone?: number } = {}): Promise<number> {
+    this.deletions++;
+    const parts = Object.entries(which).filter(([, v]) => v !== undefined);
+    const where = parts.length ? `WHERE ${parts.map(([k]) => `${k} = ?`).join(" AND ")}` : "";
+    const values = parts.map(([, v]) => v as SQLInputValue);
+    const ids = this.transaction(() => {
+      const found = this.all<{ id: string }>(`SELECT id FROM pictures ${where}`, ...values);
+      this.run(`DELETE FROM pictures ${where}`, ...values);
+      this.dropEmptyEvenings();
+      return found.map((p) => p.id);
+    });
+    this.dropGonePhones();
+    // One that can't be removed now goes at the next start, because it has no row any more.
+    await Promise.all(ids.map((id) => rm(join(this.files, `${id}.jpg`), { force: true }).catch(() => undefined)));
+    if (ids.length > 0) this.emptyLog();
+    return ids.length;
+  }
+
+  private dropEmptyEvenings(): void {
+    this.run("DELETE FROM evenings WHERE id NOT IN (SELECT evening FROM pictures)");
+  }
+
+  /** A removed phone is only remembered for as long as it has pictures. */
+  private dropGonePhones(): void {
+    this.run("DELETE FROM phones WHERE key_hash IS NULL AND id NOT IN (SELECT phone FROM pictures)");
+  }
+}
