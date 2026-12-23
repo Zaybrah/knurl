@@ -22,7 +22,7 @@ export interface Config {
   /** How the request log shows client addresses: truncated (default), none, or full. */
   logClientAddress: LogClientAddress;
   /** Training pictures (see docs/privacy.md); without a code there are none. */
-  training: { dir: string; code: string; maxBytes: number } | undefined;
+  training: { dir: string; code: string; maxBytes: number; minFreeBytes?: number } | undefined;
 }
 
 export type LogClientAddress = "truncated" | "none" | "full";
@@ -56,18 +56,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     helloTimeoutSeconds: int("HELLO_TIMEOUT_SECONDS", 30, 5, 300),
     pendingSocketsTotal: int("PENDING_SOCKETS_TOTAL", 500, 20, 100000),
     logClientAddress: logClientAddress(get("LOG_CLIENT_ADDRESS")),
-    training: training(get("TRAINING_CODE"), databasePath, int("TRAINING_MAX_MB", 2000, 10, 1_000_000)),
+    training: training(get("TRAINING_CODE"), databasePath, {
+      maxMb: int("TRAINING_MAX_MB", 2000, 10, 1_000_000),
+      minFreeGb: get("TRAINING_MIN_FREE_GB") && int("TRAINING_MIN_FREE_GB", 5, 1, 1_000_000),
+    }),
   };
 }
 
 /** The pictures go beside the database, so they are on the same disk that survives an update. */
-function training(code: string | undefined, databasePath: string, maxMb: number): Config["training"] {
+function training(
+  code: string | undefined,
+  databasePath: string,
+  { maxMb, minFreeGb }: { maxMb: number; minFreeGb: number | "" | undefined },
+): Config["training"] {
   if (code === undefined) return undefined;
   // Not in the message: it ends up in the log.
   if (!/^[\x21-\x7e]{20,200}$/.test(code))
     throw new Error("TRAINING_CODE must be at least 20 characters, without spaces or accents");
   if (databasePath === ":memory:") throw new Error("TRAINING_CODE needs a DATABASE_PATH that is a file");
-  return { dir: join(dirname(databasePath), "training"), code, maxBytes: maxMb * 1e6 };
+  return {
+    dir: join(dirname(databasePath), "training"),
+    code,
+    maxBytes: maxMb * 1e6,
+    ...(minFreeGb && { minFreeBytes: minFreeGb * 1e9 }),
+  };
 }
 
 function logClientAddress(raw: string | undefined): LogClientAddress {

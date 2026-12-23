@@ -71,6 +71,8 @@ export interface TrainingOptions {
   dir: string;
   code: string;
   maxBytes: number;
+  /** How much must stay free on the disk; 5 GB or a tenth of it, whichever is more, unless this says otherwise. */
+  minFreeBytes?: number;
   now?: () => number;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
 }
@@ -88,8 +90,8 @@ export interface EveningInfo {
   phones: number[];
   testOnly: boolean;
   going: boolean;
-  /** Everything of it, as it is now. */
-  downloaded: boolean;
+  /** `changed`: a picture or a change of the score came after the last whole download. */
+  downloaded: "yes" | "changed" | "no";
 }
 
 export interface PhoneInfo {
@@ -262,7 +264,7 @@ export class TrainingStore {
   /** The disk these pictures are on, and how much must stay free on it. */
   async disk(): Promise<DiskSpace & { neededFree: number }> {
     const { free, total } = await this.diskSpace(this.o.dir);
-    return { free, total, neededFree: Math.max(MIN_FREE_BYTES, total * MIN_FREE_PART) };
+    return { free, total, neededFree: this.o.minFreeBytes ?? Math.max(MIN_FREE_BYTES, total * MIN_FREE_PART) };
   }
 
   /** Whether there is room for more pictures. */
@@ -454,18 +456,17 @@ export class TrainingStore {
     const rows = this.all<{
       id: string;
       test_only: number;
-      downloaded: number;
+      downloaded: EveningInfo["downloaded"];
       from: number;
       to: number;
       pictures: number;
       bytes: number;
     }>(
-      `SELECT e.id, e.test_only, e.downloaded = e.version AS downloaded, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
+      `SELECT e.id, e.test_only, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
          SUM(p.size) AS bytes FROM evenings e JOIN pictures p ON p.evening = e.id GROUP BY e.id ORDER BY "from" DESC`,
     );
-    return rows.map(({ test_only, downloaded, ...e }) => ({
+    return rows.map(({ test_only, ...e }) => ({
       ...e,
-      downloaded: downloaded === 1,
       phones: this.all<{ phone: number }>(
         "SELECT DISTINCT phone FROM pictures WHERE evening = ? ORDER BY phone",
         e.id,

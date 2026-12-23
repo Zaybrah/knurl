@@ -1,0 +1,470 @@
+import { Banner, Button } from "@knurl/ui";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { NotFound } from "../components/NotFound";
+import {
+  askTraining,
+  TrainingError,
+  trainingExists,
+  type TrainingEvening,
+  type TrainingOverview,
+} from "../training/api";
+import { savedKey, saveKey, type TrainingKey } from "../training/phone";
+import {
+  codeProblem,
+  diskText,
+  eveningDay,
+  eveningMeta,
+  eveningTitle,
+  phoneText,
+  pictures,
+  spaceText,
+  storageWarning,
+} from "../training/words";
+
+const asTrainingError = (e: unknown) => (e instanceof TrainingError ? e : new TrainingError("failed"));
+
+/**
+ * /training: for the owner of this server, to turn on phones that save pictures for training the camera model, and to
+ * download and delete those. Nothing links to it. The code is only kept in memory.
+ */
+export function Training() {
+  const [exists, setExists] = useState<boolean | null>(null);
+  const [code, setCode] = useState<string | null>(null);
+  const [overview, setOverview] = useState<TrainingOverview | null>(null);
+  const [phone, setPhone] = useState(savedKey);
+  useEffect(() => {
+    let live = true;
+    trainingExists().then(
+      (e) => live && setExists(e),
+      // Not known: then the form says that there is no connection.
+      () => live && setExists(true),
+    );
+    // It may have been removed here in the meantime, or the code was changed.
+    const mine = savedKey();
+    if (mine)
+      askTraining({ key: mine.key }, "GET", "/phone").catch((e: unknown) => {
+        if (asTrainingError(e).problem !== "code") return;
+        saveKey(null);
+        if (live) setPhone(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (exists === null) return <main className="phone" aria-busy="true" />;
+  if (!exists) return <NotFound />;
+  const known = code !== null && overview !== null;
+  const thisPhone = (
+    <ThisPhone
+      phone={phone}
+      code={known ? code : null}
+      onChange={(next, after) => {
+        setPhone(next);
+        if (after) setOverview(after);
+      }}
+    />
+  );
+  return (
+    <main className="phone training">
+      <h1 className="phone-title">Training pictures</h1>
+      {(known || phone) && thisPhone}
+      {known ? (
+        <Overview
+          code={code}
+          overview={overview}
+          phone={phone}
+          onChange={setOverview}
+          onLocked={() => {
+            setCode(null);
+            setOverview(null);
+          }}
+        />
+      ) : (
+        <CodeForm
+          onOpen={(c, o) => {
+            setCode(c);
+            setOverview(o);
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+function CodeForm({ onOpen }: { onOpen: (code: string, overview: TrainingOverview) => void }) {
+  const [code, setCode] = useState("");
+  const [shown, setShown] = useState(false);
+  const [state, setState] = useState<{ busy: boolean; problem: TrainingError | null }>({ busy: false, problem: null });
+  const open = (e: FormEvent) => {
+    e.preventDefault();
+    const typed = code.trim();
+    setState({ busy: true, problem: null });
+    askTraining<TrainingOverview>({ code: typed }, "GET").then(
+      (o) => onOpen(typed, o),
+      (err: unknown) => setState({ busy: false, problem: asTrainingError(err) }),
+    );
+  };
+  return (
+    <form className="stack training-text" onSubmit={open}>
+      <p>Enter your private code to see the pictures or to turn on this phone.</p>
+      <label className="label" htmlFor="training-code">
+        Private code
+      </label>
+      <input
+        id="training-code"
+        className="input"
+        type={shown ? "text" : "password"}
+        value={code}
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        onChange={(e) => setCode(e.target.value)}
+      />
+      <label className="training-check">
+        <input type="checkbox" checked={shown} onChange={(e) => setShown(e.target.checked)} /> Show code
+      </label>
+      {state.problem && <Banner tone="bad">{codeProblem(state.problem)}</Banner>}
+      <Button type="submit" variant="primary" disabled={state.busy || code.trim() === ""}>
+        Continue
+      </Button>
+    </form>
+  );
+}
+
+function ThisPhone({
+  phone,
+  code,
+  onChange,
+}: {
+  phone: TrainingKey | null;
+  /** Null before it was entered: turning off needs none. */
+  code: string | null;
+  onChange: (phone: TrainingKey | null, overview: TrainingOverview | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const change = async (work: () => Promise<TrainingKey | null>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const next = await work();
+      const overview = code === null ? null : await askTraining<TrainingOverview>({ code }, "GET").catch(() => null);
+      onChange(next, overview);
+    } catch (e) {
+      setProblem(e instanceof TrainingError ? "That didn't work. Nothing was changed. Try again." : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const turnOn = () =>
+    change(async () => {
+      const { id, key } = await askTraining<{ id: number; key: string }>({ code: code! }, "POST", "/phones");
+      const next = { id, key, saving: true };
+      if (saveKey(next)) return next;
+      await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
+      // eslint-disable-next-line @typescript-eslint/only-throw-error
+      throw "This browser keeps nothing, so it would forget this. Turn off private browsing and try again.";
+    });
+  const turnOff = () => {
+    if (
+      !confirm(
+        "Turn off for this phone? Pictures that haven't been sent are deleted. Pictures already sent stay on the server.",
+      )
+    )
+      return;
+    void change(async () => {
+      // Off on this phone in any case; without a connection its key just stays unused.
+      await askTraining({ key: phone!.key }, "DELETE", "/phone").catch(() => undefined);
+      saveKey(null);
+      return null;
+    });
+  };
+  return (
+    <section className="stack training-text">
+      <h2>This phone</h2>
+      {phone ? (
+        <>
+          <p>
+            {phone.saving
+              ? "This phone is on. It saves pictures during games."
+              : "This phone is set up, but saving is off under Camera settings."}
+          </p>
+          <Button onClick={turnOff} disabled={busy}>
+            Turn off for this phone
+          </Button>
+        </>
+      ) : (
+        <>
+          <p>
+            While this is on, this phone saves a picture of the board after each dart in a game, together with the
+            score.
+          </p>
+          <ul>
+            <li>
+              <b>People can get in a picture:</b> an arm, a hand or a face. If the phone can't find the board, it may
+              save the whole middle of its view.
+            </li>
+            <li>
+              <b>The pictures go to this server.</b> They are only for training and testing the camera model, and aren't
+              published.
+            </li>
+            <li>
+              <b>You can stop and delete</b> at any time, under Camera settings or on this page.
+            </li>
+          </ul>
+          <p>
+            <b>Tell the people you play with.</b> The TV shows it too.
+          </p>
+          <Button variant="primary" onClick={() => void turnOn()} disabled={busy}>
+            Turn on for this phone
+          </Button>
+        </>
+      )}
+      {problem && <Banner tone="bad">{problem}</Banner>}
+    </section>
+  );
+}
+
+/** Where the focus goes after something was deleted. */
+type FocusOn = { list: "evenings" | "phones" | "everything"; index: number };
+
+function Overview({
+  code,
+  overview,
+  phone,
+  onChange,
+  onLocked,
+}: {
+  code: string;
+  overview: TrainingOverview;
+  phone: TrainingKey | null;
+  onChange: (overview: TrainingOverview) => void;
+  onLocked: () => void;
+}) {
+  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** The evening whose file is being made, or "all". */
+  const [preparing, setPreparing] = useState<string | null>(null);
+  /** An evening whose "Test only" is being saved: it shows at once, and goes back when that fails. */
+  const [marking, setMarking] = useState<string | null>(null);
+  const [focus, setFocus] = useState<FocusOn | null>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const [now] = useState(() => Date.now());
+  const warning = storageWarning(overview);
+  const total = overview.evenings.reduce((sum, e) => sum + e.pictures, 0);
+  const refresh = async () => onChange(await askTraining<TrainingOverview>({ code }, "GET"));
+
+  useEffect(() => {
+    if (!focus) return;
+    const heads = page.current!.querySelectorAll<HTMLElement>(`[data-list="${focus.list}"] h3`);
+    const next = heads[Math.min(focus.index, heads.length - 1)];
+    (next ?? page.current!.querySelector<HTMLElement>(`[data-list="${focus.list}"] h2`))?.focus();
+  }, [focus]);
+  // A download goes on by itself; when someone comes back to the page, it is up to date.
+  useEffect(() => {
+    const look = () => {
+      if (document.visibilityState === "visible") refresh().catch(() => undefined);
+    };
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  });
+
+  const act = async (work: () => Promise<unknown>, done: string, nothing: "deleted" | "changed", then?: FocusOn) => {
+    setBusy(true);
+    setSaid(null);
+    try {
+      await work();
+      await refresh();
+      setSaid({ text: done, bad: false });
+      if (then) setFocus({ ...then });
+    } catch (e) {
+      if (asTrainingError(e).problem === "code") return onLocked();
+      setSaid({ text: `That didn't work. Nothing was ${nothing}. Try again.`, bad: true });
+    } finally {
+      setMarking(null);
+      setBusy(false);
+    }
+  };
+  const remove = (question: string, path: string, then: FocusOn, done = "Deleted.") => {
+    if (confirm(question)) void act(() => askTraining({ code }, "DELETE", path), done, "deleted", then);
+  };
+  const download = async (id: string) => {
+    setPreparing(id);
+    setSaid(null);
+    try {
+      const path = id === "all" ? "/download" : `/evenings/${id}/download`;
+      const { url } = await askTraining<{ url: string }>({ code }, "POST", path);
+      // The browser fetches it itself, so a large file doesn't have to fit in this page's memory.
+      location.assign(url);
+      for (let i = 0; i < 5; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        await refresh().catch(() => undefined);
+      }
+    } catch (e) {
+      const { problem } = asTrainingError(e);
+      if (problem === "code") return onLocked();
+      const text =
+        problem === "too-large"
+          ? "That's too much for one file. Download the evenings one by one."
+          : "The file couldn't be made. Try again.";
+      setSaid({ text, bad: true });
+    } finally {
+      setPreparing(null);
+    }
+  };
+  const downloadButton = (id: string, label: string, name?: string) => (
+    <Button onClick={() => void download(id)} disabled={busy || preparing !== null} aria-label={name}>
+      {preparing === id ? "Getting the file ready…" : label}
+    </Button>
+  );
+
+  const evening = (e: TrainingEvening, index: number) => {
+    const { line, download: downloaded } = eveningMeta(e);
+    const date = eveningDay(e, now);
+    const question = `Delete all ${pictures(e.pictures)} of ${date}? This can't be undone.${e.testOnly ? " This is a test evening." : ""}`;
+    return (
+      <article key={e.id} className="training-block" data-testid="training-evening">
+        <div className="training-block__text">
+          <h3 tabIndex={-1}>{eveningTitle(e, now)}</h3>
+          <p>{line}</p>
+          {downloaded && <p className="muted">{downloaded}</p>}
+          <label className="training-check">
+            <input
+              type="checkbox"
+              checked={e.testOnly !== (marking === e.id)}
+              disabled={busy}
+              onChange={() => {
+                setMarking(e.id);
+                const save = () => askTraining({ code }, "PATCH", `/evenings/${e.id}`, { testOnly: !e.testOnly });
+                void act(save, "Saved.", "changed");
+              }}
+            />{" "}
+            Test only: never train on these
+          </label>
+        </div>
+        <div className="training-block__actions">
+          {downloadButton(e.id, "Download", `Download ${date}`)}
+          <Button
+            variant="danger"
+            disabled={busy}
+            aria-label={`Delete ${date}`}
+            onClick={() => remove(question, `/evenings/${e.id}`, { list: "evenings", index })}
+          >
+            Delete
+          </Button>
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <div className="stack-lg" ref={page}>
+      <List name="evenings" title="Evenings">
+        <p>
+          {spaceText(overview)} {diskText(overview)}
+        </p>
+        {warning && <Banner tone={warning.tone}>{warning.text}</Banner>}
+        {overview.evenings.length === 0 && (
+          <p className="muted">No pictures yet. Turn on a phone, open its camera page and start a game.</p>
+        )}
+        {overview.evenings.map(evening)}
+      </List>
+      {overview.phones.length > 0 && (
+        <List name="phones" title="Phones">
+          {overview.phones.map((p, index) => {
+            const text = phoneText(p, now);
+            return (
+              <article key={p.id} className="training-block" data-testid="training-phone">
+                <div className="training-block__text">
+                  <h3 tabIndex={-1}>
+                    {text.added}
+                    {p.id === phone?.id && " · this phone"}
+                  </h3>
+                  <p>{text.pictures}</p>
+                </div>
+                <div className="training-block__actions">
+                  {p.pictures > 0 && (
+                    <Button
+                      variant="danger"
+                      disabled={busy}
+                      aria-label={`Delete its pictures: ${text.added}`}
+                      onClick={() =>
+                        remove(
+                          `Delete all ${pictures(p.pictures)} from this phone, from every evening? This can't be undone.`,
+                          `/phones/${p.id}/pictures`,
+                          { list: "phones", index },
+                        )
+                      }
+                    >
+                      Delete its pictures
+                    </Button>
+                  )}
+                  {p.on && (
+                    <Button
+                      disabled={busy}
+                      aria-label={`Remove phone: ${text.added}`}
+                      onClick={() =>
+                        remove(
+                          "Remove this phone? It stops saving. Its pictures stay until you delete them.",
+                          `/phones/${p.id}`,
+                          { list: "phones", index },
+                          "Phone removed.",
+                        )
+                      }
+                    >
+                      Remove phone
+                    </Button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </List>
+      )}
+      {total > 0 && (
+        <List name="everything" title="Everything">
+          <div className="training-block__actions">
+            {downloadButton("all", "Download everything")}
+            <Button
+              variant="danger"
+              disabled={busy}
+              onClick={() =>
+                remove(
+                  `Delete all ${pictures(total)} from every evening, also the test evenings? This can't be undone.`,
+                  "/pictures",
+                  { list: "evenings", index: 0 },
+                )
+              }
+            >
+              Delete everything
+            </Button>
+          </div>
+          <p className="muted">
+            Deleting doesn't remove copies you downloaded, and doesn't undo training that was already done.
+          </p>
+        </List>
+      )}
+      <div className="training-said">
+        <p role="status" data-testid="training-said">
+          {said && !said.bad && said.text}
+        </p>
+        {said?.bad && <Banner tone="bad">{said.text}</Banner>}
+      </div>
+    </div>
+  );
+}
+
+function List({ name, title, children }: { name: FocusOn["list"]; title: string; children: ReactNode }) {
+  return (
+    <section className="stack" data-list={name} aria-label={title}>
+      <h2 tabIndex={-1}>{title}</h2>
+      {children}
+    </section>
+  );
+}

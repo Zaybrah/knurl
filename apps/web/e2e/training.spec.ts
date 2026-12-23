@@ -1,0 +1,292 @@
+/** /training, where the owner of a server turns on phones and looks after the pictures. SHOTS=<folder> saves screenshots. */
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import {
+  addPhone,
+  asOwner,
+  drawnPicture,
+  playedRoom,
+  sendPicture,
+  TRAINING_CODE,
+  TRAINING_URL,
+  trainingServer,
+} from "./training-server";
+
+const shotsDir = process.env.SHOTS;
+const shot = async (page: Page, name: string) => {
+  if (shotsDir) await page.screenshot({ path: `${shotsDir}/training-${name}.png`, fullPage: true });
+};
+const noProblems = async (page: Page, state: string) => {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(
+    violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`),
+    state,
+  ).toEqual([]);
+};
+
+test("a server without a code has no such page", async ({ page }) => {
+  const res = await page.goto("/training");
+  expect(res!.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  await expect(page.getByLabel("Private code")).toHaveCount(0);
+});
+
+test.describe("on a server with a code", () => {
+  let server: Awaited<ReturnType<typeof trainingServer>>;
+  test.beforeEach(async () => {
+    server = await trainingServer(10);
+  });
+  test.afterEach(() => server.stop());
+
+  async function open(browser: Browser, viewport = { width: 390, height: 844 }) {
+    const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, acceptDownloads: true });
+    const page = await ctx.newPage();
+    const asked: string[] = [];
+    page.on("request", (r) => asked.push(r.url()));
+    await page.goto(`${TRAINING_URL}/training`);
+    return { ctx, page, asked };
+  }
+  async function enter(page: Page, code = TRAINING_CODE) {
+    await page.getByLabel("Private code").fill(code);
+    await page.getByRole("button", { name: "Continue" }).click();
+  }
+  const evenings = (page: Page) => page.getByTestId("training-evening");
+  const said = (page: Page) => page.getByTestId("training-said");
+  /** Answers the next question, and returns what it was. */
+  const answer = (page: Page, yes = true) =>
+    new Promise<string>((resolve) =>
+      page.once("dialog", (d) => {
+        resolve(d.message());
+        void (yes ? d.accept() : d.dismiss());
+      }),
+    );
+  /** Three evenings: two phones now, one phone a day ago, and one almost two days ago. */
+  async function filled(page: Page) {
+    const at = await playedRoom(page);
+    const [a, b] = [await addPhone(), await addPhone()];
+    const jpeg = await drawnPicture(page, "test");
+    for (const [key, hours, n] of [
+      [a.key, 0, 3],
+      [b.key, 0, 2],
+      [a.key, 20, 4],
+      [a.key, 40, 1],
+    ] as const)
+      for (let i = 0; i < n; i++) expect(await sendPicture(key, at, jpeg, { hours, turn: i })).toBe(201);
+    return { a, b };
+  }
+
+  test("lets nobody in without the code, and never puts it in an address", async ({ browser }) => {
+    const { ctx, page, asked } = await open(browser, { width: 320, height: 568 });
+    await expect(page.getByRole("heading", { name: "Training pictures" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Turn on for this phone" })).toHaveCount(0);
+    const field = page.getByLabel("Private code");
+    await expect(field).toHaveAttribute("type", "password");
+    await page.getByLabel("Show code").check();
+    await expect(field).toHaveAttribute("type", "text");
+    await enter(page, "wrong code");
+    await expect(page.getByRole("alert")).toHaveText("That code isn't right. Check it and try again.");
+    await expect(field).toHaveValue("wrong code");
+    await noProblems(page, "wrong code");
+    await shot(page, "code-320x568");
+    await ctx.setOffline(true);
+    await enter(page);
+    await expect(page.getByRole("alert")).toHaveText("No connection to the server. Try again.");
+    await ctx.setOffline(false);
+    for (let i = 0; i < 5; i++) {
+      await enter(page, `wrong-${i}`);
+      await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
+    }
+    await enter(page);
+    await expect(page.getByRole("alert")).toHaveText(/^Too many wrong codes\. Try again in \d+ seconds?\.$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    expect(asked.filter((url) => url.includes(TRAINING_CODE) || url.includes("wrong"))).toEqual([]);
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("wrong");
+    await ctx.close();
+  });
+
+  test("turns a phone on and off, and off also without the code", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    await enter(page);
+    await expect(page.getByText("No pictures yet.")).toBeVisible();
+    await shot(page, "empty-390");
+    await page.getByRole("button", { name: "Turn on for this phone" }).click();
+    await expect(page.getByText("This phone is on. It saves pictures during games.")).toBeVisible();
+    await expect(page.getByTestId("training-phone").getByRole("heading")).toHaveText(/^Added .+ · this phone$/);
+    const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("knurl.training") ?? "null") as unknown);
+    expect(await kept()).toMatchObject({ saving: true });
+    expect(JSON.stringify(await kept())).not.toContain(TRAINING_CODE);
+    // After a reload the code is gone, and turning off works without it.
+    await page.reload();
+    await expect(page.getByLabel("Private code")).toBeVisible();
+    await expect(page.getByText("This phone is on.")).toBeVisible();
+    const question = answer(page);
+    await page.getByRole("button", { name: "Turn off for this phone" }).click();
+    expect(await question).toContain("Pictures already sent stay on the server.");
+    await expect(page.getByText("This phone is on.")).toHaveCount(0);
+    expect(await kept()).toBeNull();
+    const { phones } = (await (await asOwner("GET")).json()) as { phones: unknown[] };
+    expect(phones).toEqual([]);
+    await ctx.close();
+  });
+
+  test("a phone that was removed somewhere else is no longer on", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    const { id, key } = await addPhone();
+    await page.evaluate((k) => localStorage.setItem("knurl.training", JSON.stringify(k)), { id, key, saving: false });
+    await page.reload();
+    await expect(page.getByText("This phone is set up, but saving is off under Camera settings.")).toBeVisible();
+    await asOwner("DELETE", `/phones/${id}`);
+    await page.reload();
+    await expect(page.getByLabel("Private code")).toBeVisible();
+    await expect(page.getByText("This phone is set up")).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test("lists the evenings, and downloads one of them as a ZIP", async ({ browser }) => {
+    const { ctx, page, asked } = await open(browser);
+    await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(evenings(page)).toHaveCount(3);
+    await expect(evenings(page).nth(0)).toContainText("5 pictures · 1 MB · phones A and B · still going");
+    await expect(evenings(page).nth(1)).toContainText("4 pictures · 1 MB · phone A");
+    await expect(
+      page.getByText(/^\d+ MB of 10 MB used\. The server's disk has [\d,]+ GB free of [\d,]+ GB\.$/),
+    ).toBeVisible();
+    for (let i = 0; i < 3; i++) await expect(evenings(page).nth(i)).toContainText("Not downloaded yet");
+    await noProblems(page, "evenings");
+    await shot(page, "evenings-390");
+
+    const downloading = page.waitForEvent("download");
+    await evenings(page)
+      .nth(1)
+      .getByRole("button", { name: /^Download/ })
+      .click();
+    await expect(
+      evenings(page)
+        .nth(1)
+        .getByRole("button", { name: /^Download/ }),
+    ).toHaveText("Getting the file ready…");
+    const file = await downloading;
+    expect(file.suggestedFilename()).toMatch(/^knurl-training-\d{4}-\d\d-\d\d-[0-9a-f]{12}\.zip$/);
+    const zip = await readFile(await file.path());
+    expect(zip.toString("latin1", 0, 4)).toBe("PK\x03\x04");
+    expect(zip.toString("latin1").match(/-A-dart\.jpg/g)).toHaveLength(4 * 2 + 4);
+    await expect(evenings(page).nth(1)).not.toContainText("Not downloaded yet");
+    await expect(evenings(page).nth(0)).toContainText("Not downloaded yet");
+    // Still the same page, and the code in no address.
+    await expect(page.getByRole("heading", { name: "Training pictures" })).toBeVisible();
+    expect(asked.filter((url) => url.includes(TRAINING_CODE))).toEqual([]);
+    await ctx.close();
+  });
+
+  test("marks an evening as test only, and deletes one evening, one phone's pictures, or everything", async ({
+    browser,
+  }) => {
+    const { ctx, page } = await open(browser);
+    await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    const last = evenings(page).nth(2);
+    await last.getByLabel("Test only: never train on these").check();
+    await expect(said(page)).toHaveText("Saved.");
+    await expect(last.getByLabel("Test only: never train on these")).toBeChecked();
+    // Not saved, so it goes back.
+    await ctx.setOffline(true);
+    await last.getByLabel("Test only: never train on these").uncheck();
+    await expect(page.getByRole("alert")).toHaveText("That didn't work. Nothing was changed. Try again.");
+    await expect(last.getByLabel("Test only: never train on these")).toBeChecked();
+    await ctx.setOffline(false);
+
+    let question = answer(page, false);
+    await last.getByRole("button", { name: /^Delete/ }).click();
+    expect(await question).toMatch(/^Delete all 1 picture of .+\? This can't be undone\. This is a test evening\.$/);
+    await expect(evenings(page)).toHaveCount(3);
+
+    question = answer(page);
+    await evenings(page)
+      .nth(1)
+      .getByRole("button", { name: /^Delete/ })
+      .click();
+    expect(await question).toMatch(/^Delete all 4 pictures of .+\? This can't be undone\.$/);
+    await expect(evenings(page)).toHaveCount(2);
+    await expect(said(page)).toHaveText("Deleted.");
+    // The focus goes to the evening that took its place.
+    await expect(evenings(page).nth(1).getByRole("heading")).toBeFocused();
+
+    question = answer(page);
+    await page
+      .getByTestId("training-phone")
+      .nth(1)
+      .getByRole("button", { name: /^Delete its pictures/ })
+      .click();
+    expect(await question).toContain("Delete all 2 pictures from this phone, from every evening?");
+    await expect(evenings(page).nth(0)).toContainText("3 pictures");
+    question = answer(page);
+    await page
+      .getByTestId("training-phone")
+      .nth(1)
+      .getByRole("button", { name: /^Remove phone/ })
+      .click();
+    expect(await question).toContain("Its pictures stay until you delete them.");
+    await expect(page.getByTestId("training-phone")).toHaveCount(1);
+    await expect(said(page)).toHaveText("Phone removed.");
+
+    question = answer(page);
+    await page.getByRole("button", { name: "Delete everything" }).click();
+    expect(await question).toContain("Delete all 4 pictures from every evening, also the test evenings?");
+    await expect(page.getByText("No pictures yet.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Download everything" })).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test("says when phones have stopped saving because the storage is full, and when nothing was deleted", async ({
+    browser,
+  }) => {
+    const { ctx, page } = await open(browser, { width: 1280, height: 900 });
+    const at = await playedRoom(page);
+    const { key } = await addPhone();
+    // Noise doesn't get smaller, so a few of these fill the 10 MB.
+    const large = await page.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1080;
+      const c = canvas.getContext("2d")!;
+      const noise = c.createImageData(1080, 1080);
+      for (let i = 0; i < noise.data.length; i++) noise.data[i] = i % 4 === 3 ? 255 : Math.random() * 255;
+      c.putImageData(noise, 0, 0);
+      const blob = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), "image/jpeg", 0.8));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    });
+    let status = 201;
+    let n = 0;
+    for (; status === 201; n++) status = await sendPicture(key, at, Uint8Array.from(large), { turn: n });
+    expect(status).toBe(507);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(page.getByRole("alert")).toHaveText(
+      "The storage is full, so phones have stopped saving. Scoring goes on. Delete an evening to make room; download it first if you still need it.",
+    );
+    await noProblems(page, "full");
+    await shot(page, "full-1280");
+
+    await ctx.setOffline(true);
+    void answer(page);
+    await evenings(page)
+      .getByRole("button", { name: /^Delete/ })
+      .click();
+    await expect(page.getByText("That didn't work. Nothing was deleted. Try again.")).toBeVisible();
+    await expect(evenings(page)).toHaveCount(1);
+    await ctx.setOffline(false);
+    void answer(page);
+    await evenings(page)
+      .getByRole("button", { name: /^Delete/ })
+      .click();
+    await expect(page.getByText("No pictures yet.")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Evenings" })).toBeFocused();
+    await ctx.close();
+  });
+});
