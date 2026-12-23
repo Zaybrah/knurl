@@ -62,11 +62,12 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
 /**
  * The camera model as a Detector. ONNX Runtime and the model are only downloaded when it first starts,
  * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
- * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame of the video.
+ * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame of the video,
+ * and that frame itself, for as long as the call lasts and until the events that follow from it.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
-  onFrame: (result: DetectionResult, video: HTMLVideoElement) => void,
+  onFrame: (result: DetectionResult, video: HTMLVideoElement, frame: CanvasImageSource | null) => void,
 ): CameraModelDetector {
   let emptyFrames = 0;
   let lastFrame = 0;
@@ -87,7 +88,7 @@ export function cameraModelDetector(
           // Rejects after a stop, so nothing below hears of an old frame.
           const r = await model.detect(video, { stopped });
           lastFrame = Date.now();
-          onFrame(r, video);
+          onFrame(r, video, model.lookedAt);
           emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           return {

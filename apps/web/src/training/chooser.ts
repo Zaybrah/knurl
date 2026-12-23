@@ -1,0 +1,240 @@
+import type { CalibrationPoint, Dart } from "@knurl/detector-onnx";
+import type { DetectorEvent } from "@knurl/protocol/detector";
+import type { TrainingReason } from "@knurl/protocol/training";
+import { boardShift } from "../boardShift";
+import type { FrameSize } from "../cameraPicture";
+
+/** Between two looks the board may seem to move this much, and still be still. */
+export const STILL_MM = 3;
+/** Further than this from the picture before, the camera or the board stands somewhere else. */
+const MOVED_MM = 10;
+/** A dart that just landed shakes the board: this long it may wait for a still picture. */
+const DART_WAIT_MS = 2000;
+/** Whoever changes the score often stands in front of the board. */
+const PERSON_WAIT_MS = 10_000;
+/** When someone changes the score while the board has been gone for this long, the whole view is taken. */
+const PERSON_WHOLE_MS = 3000;
+/** Taking darts out normally takes less. */
+const GONE_MS = 10_000;
+/** They show the most of the room. For all reasons together. */
+const WHOLE_PER_HOUR = 5;
+const HOUR = 3_600_000;
+/** How often the last picture with all darts is renewed. */
+const KEEP_EVERY_MS = 1000;
+/** Two pictures of the same darts within this time are the same picture. */
+const SAME_MS = 2000;
+/** One frame without darts can be a miss. */
+const EMPTY_LOOKS = 3;
+
+/** What the model saw in one frame. */
+export interface Look {
+  boardFound: boolean;
+  calibration: CalibrationPoint[];
+  darts: Pick<Dart, "x" | "y" | "segment" | "confidence">[];
+  frame: FrameSize;
+}
+
+/** The visit that is being played. */
+export interface Place {
+  game: string;
+  turn: number;
+}
+
+/** With how many darts of it are in the score. */
+export interface Score extends Place {
+  darts: number;
+}
+
+export interface Choice extends Place {
+  why: TrainingReason;
+  /** For a dart the camera counted: which one of the visit. */
+  dart?: number;
+  /** The board wasn't found: the whole middle of the view, without points. */
+  whole: boolean;
+  moved: boolean;
+  look: Look;
+  /** When the camera saw it, in ms. */
+  at: number;
+}
+
+export interface Hands {
+  /** Make a picture of the frame that was just looked at. */
+  take: (choice: Choice) => void;
+  /** Put the frame that was just looked at aside, in place of the one before. */
+  keep: (choice: Choice) => void;
+  /** Make a picture of what was put aside. */
+  takeKept: () => void;
+  /** Whether the frame that was just looked at is the same as at the last call. Only asked without a board. */
+  isStill: () => boolean;
+}
+
+const same = (a: Place | null, b: Place | null) => a !== null && a.game === b?.game && a.turn === b.turn;
+
+/**
+ * Decides of which moments a picture is worth it. Only during a game, and only
+ * when the board is still. Knows nothing of canvases or files, so that every rule can be tried without a camera.
+ */
+export class PictureChooser {
+  /** The last look, when it saw the board. */
+  private last: Look | null = null;
+  private still = false;
+  private place: Score | null = null;
+  /** The darts this camera counted since they were last taken out, and the visit they are from. */
+  private counted = 0;
+  private dartsOf: Place | null = null;
+  private kept: Choice | null = null;
+  private wanted: { why: "dart" | "person"; place: Place; dart?: number; since: number } | null = null;
+  private saved: Choice | null = null;
+  private withoutDarts = 0;
+  /** The last picture of the empty board. */
+  private empty: Choice | null = null;
+  /** Nothing can be in the board that the model doesn't see: a game starts, or it saw all darts of a visit come out. */
+  private clear = false;
+  /** It saw the darts come out, so the next turn starts with an empty board. */
+  private tookOut = false;
+  /** Looks were missed: what is in the board can be from any visit, until it is empty. */
+  private unsure = false;
+  private gone: { since: number; done: boolean } | null = null;
+  private wholeViews: number[] = [];
+
+  constructor(private readonly hands: Hands) {}
+
+  /** Every look of the model. `place`: null while no game is being played. */
+  look(look: Look, place: Score | null, at: number): void {
+    this.isClear(place);
+    this.place = place;
+    if (this.wanted && (!same(this.wanted.place, place) || at - this.wanted.since > this.patience()))
+      this.wanted = null;
+    if (!look.boardFound) return this.without(look, at);
+    this.gone = null;
+    const before = this.last;
+    this.last = look;
+    this.still = before !== null && boardShift(look.calibration, before.calibration) <= STILL_MM;
+    this.withoutDarts = look.darts.length === 0 ? this.withoutDarts + 1 : 0;
+    if (this.withoutDarts >= EMPTY_LOOKS) this.unsure = false;
+    if (!place || !this.still || this.unsure) return;
+    if (this.wanted) this.takeWanted(at);
+    else if (this.counted > 0) this.keep(at);
+    else if (this.withoutDarts >= EMPTY_LOOKS && this.clear) this.takeEmpty(place, at);
+  }
+
+  /** What the detector made of the last look. Comes right after it, before the next. */
+  event(e: DetectorEvent, at: number): void {
+    if (this.unsure && e.type === "dart") return;
+    if (e.type === "dart") {
+      if (this.counted++ === 0) this.dartsOf = this.place;
+      if (!this.place || this.wanted?.why === "person") return;
+      this.wanted = { why: "dart", place: this.place, dart: this.counted, since: at };
+      if (this.still) this.takeWanted(at);
+    } else if (e.type === "takeout") {
+      const kept = this.kept;
+      const already = this.saved && same(this.saved, kept) && kept!.at - this.saved.at < SAME_MS;
+      // Not when it had missed one: that can still be there.
+      this.clear = this.place !== null && same(this.dartsOf, this.place) && this.counted >= this.place.darts;
+      this.tookOut = this.clear;
+      this.dartsAreOut();
+      if (kept && !already && this.place?.game === kept.game) {
+        this.saved = kept;
+        this.hands.takeKept();
+      }
+    } else if (e.status === "starting") {
+      this.dartsAreOut();
+      this.last = this.gone = null;
+      this.still = false;
+    }
+  }
+
+  /** Nothing is taken for now. What was seen before doesn't belong to what comes after. */
+  pause(): void {
+    this.dartsAreOut();
+    this.wanted = this.last = this.gone = this.place = null;
+    this.still = this.clear = this.tookOut = false;
+    this.withoutDarts = 0;
+    this.unsure = true;
+  }
+
+  /** Whether the board can still be called empty when the model sees nothing in it. When in doubt it can't. */
+  private isClear(place: Score | null): void {
+    const before = this.place;
+    if (!place) this.clear = false;
+    else if (before?.game !== place.game) this.clear = place.turn === 0;
+    // Someone pressed Next: a dart that the model didn't see can still be in the board.
+    else if (before.turn !== place.turn) this.clear = this.tookOut;
+    if (before && place && !same(before, place)) this.tookOut = false;
+    if (place && place.darts > 0) this.clear = false;
+  }
+
+  /** Someone changed the score of the visit that is being played: this is where the camera was wrong. */
+  person(place: Place, at: number): void {
+    // Not at once: the frame that is being looked at now isn't the one of the last look any more.
+    this.wanted = { why: "person", place, since: at };
+  }
+
+  private patience(): number {
+    return this.wanted?.why === "person" ? PERSON_WAIT_MS : DART_WAIT_MS;
+  }
+
+  private dartsAreOut(): void {
+    this.counted = 0;
+    this.dartsOf = this.kept = null;
+    if (this.wanted?.why === "dart") this.wanted = null;
+  }
+
+  private choice(why: TrainingReason, place: Place, at: number): Choice {
+    const look = this.last!;
+    const from = this.saved;
+    const moved = from !== null && boardShift(look.calibration, from.look.calibration) > MOVED_MM;
+    return { why, game: place.game, turn: place.turn, whole: false, moved, look, at };
+  }
+
+  private take(choice: Choice): void {
+    this.saved = choice;
+    this.hands.take(choice);
+  }
+
+  private takeWanted(at: number): void {
+    const { why, place, dart } = this.wanted!;
+    // Darts of the visit before are still in the board: then it isn't a picture of one visit.
+    if (this.counted > 0 && !same(this.dartsOf, place)) return;
+    this.wanted = null;
+    this.take({ ...this.choice(why, place, at), ...(dart !== undefined && { dart }) });
+  }
+
+  private keep(at: number): void {
+    const { darts } = this.last!;
+    if (!same(this.dartsOf, this.place) || darts.length < this.counted) return;
+    if (this.kept && at - this.kept.at < KEEP_EVERY_MS && this.kept.look.darts.length >= darts.length) return;
+    this.kept = this.choice("out", this.place!, at);
+    this.hands.keep(this.kept);
+  }
+
+  private takeEmpty(place: Place, at: number): void {
+    const from = this.empty;
+    const moved = from && boardShift(this.last!.calibration, from.look.calibration) > MOVED_MM;
+    if (from?.game === place.game && !moved) return;
+    this.empty = this.choice("empty", place, at);
+    this.take(this.empty);
+  }
+
+  /** No board in this look. */
+  private without(look: Look, at: number): void {
+    this.last = null;
+    this.still = false;
+    this.withoutDarts = 0;
+    if (!this.place) {
+      this.gone = null;
+      return;
+    }
+    this.gone ??= { since: at, done: false };
+    this.wholeViews = this.wholeViews.filter((t) => at - t < HOUR);
+    if (this.gone.done || this.wholeViews.length >= WHOLE_PER_HOUR) return;
+    const person = this.wanted?.why === "person";
+    // Someone who changes the score often stands in front of the board for a moment.
+    if (at - this.gone.since < (person ? PERSON_WHOLE_MS : GONE_MS) || !this.hands.isStill()) return;
+    this.gone.done = true;
+    this.wanted = null;
+    this.wholeViews.push(at);
+    const { game, turn } = this.place;
+    this.hands.take({ why: person ? "person" : "no-board", game, turn, whole: true, moved: false, look, at });
+  }
+}

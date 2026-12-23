@@ -1,5 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { GameCommand, ServerMessage } from "@knurl/protocol";
+import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
 import type { QueuedCommand } from "./pending";
 
@@ -276,46 +277,8 @@ export class CameraLog {
  * the size of the whole log is known without reading it.
  */
 export function storedPieces(): Pieces {
-  const STORE = "pieces";
-  const done = <T>(r: IDBRequest<T>) =>
-    new Promise<T>((resolve, reject) => {
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error ?? new Error("IndexedDB failed"));
-    });
-  let db: Promise<IDBDatabase> | null = null;
-  const open = () => {
-    db ??= new Promise<IDBDatabase>((resolve) => {
-      // The first version put game ids in the log. A new name, because an open tab would hold up a new version.
-      indexedDB.deleteDatabase("knurl-camera-log");
-      const r = indexedDB.open("knurl-camera-log-2", 1);
-      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-      resolve(done(r));
-    });
-    // Let the next use try again.
-    db.catch(() => (db = null));
-    return db;
-  };
-  const once = async <T>(mode: IDBTransactionMode, work: (s: IDBObjectStore) => Promise<T>): Promise<T> => {
-    const tx = (await open()).transaction(STORE, mode);
-    const finished = new Promise<void>((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      // A full disk shows up here, after the request itself went well.
-      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("IndexedDB failed"));
-    });
-    const [result] = await Promise.all([work(tx.objectStore(STORE)), finished]);
-    return result;
-  };
-  /** Safari can close the connection while the page is in the background. A second try gets a new one. */
-  const run: typeof once = async (mode, work) => {
-    const used = db;
-    try {
-      return await once(mode, work);
-    } catch {
-      if (db === used) db = null;
-      used?.then((d) => d.close()).catch(() => undefined);
-      return once(mode, work);
-    }
-  };
+  // The first version put game ids in the log. A new name, because an open tab would hold up a new version.
+  const run = browserStore("knurl-camera-log-2", "pieces", () => indexedDB.deleteDatabase("knurl-camera-log"));
   const keys = async (s: IDBObjectStore) => (await done(s.getAllKeys())) as [number, number][];
   return {
     add: (text) =>

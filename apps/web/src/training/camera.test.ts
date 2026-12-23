@@ -1,0 +1,219 @@
+import { CALIBRATION_MM } from "@knurl/detector-onnx";
+import type { ServerMessage } from "@knurl/protocol";
+import { TrainingPictureSchema } from "@knurl/protocol/training";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { changedByPerson, TrainingCamera } from "./camera";
+import type { Look } from "./chooser";
+import type { WaitingPicture } from "./outbox";
+
+type Made = (blob: Blob | null) => void;
+/** Pictures that the browser is still making. */
+let making: Made[];
+let drawn: number[][];
+beforeEach(() => {
+  [making, drawn] = [[], []];
+  vi.stubGlobal("document", {
+    createElement: () => ({
+      ...{ width: 0, height: 0 },
+      getContext: () => ({
+        drawImage: (_frame: unknown, ...where: number[]) => drawn.push(where),
+        getImageData: () => ({ data: new Uint8ClampedArray(32 * 32 * 4) }),
+        canvas: {},
+      }),
+      toBlob: (made: Made) => making.push(made),
+    }),
+  });
+  vi.useFakeTimers({ toFake: ["performance", "Date"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const frame = {} as CanvasImageSource;
+const place = () => ({ game: "g1", turn: 4, darts: 0 });
+const look = (darts = 0, boardFound = true): Look => ({
+  boardFound,
+  calibration: CALIBRATION_MM.map((p) => ({ x: 960 + 1.2 * p.x, y: 540 + 1.2 * p.y, confidence: 0.9 })),
+  darts: Array.from({ length: darts }, () => ({ x: 960, y: 540, segment: "DB" as const, confidence: 0.8 })),
+  frame: { width: 1920, height: 1080 },
+});
+
+function start(can = true) {
+  const takes = { now: can };
+  const added: WaitingPicture[] = [];
+  const failures: unknown[] = [];
+  const known = { deletes: 0 };
+  const outbox = {
+    ...{ takes: () => takes.now, deletes: () => known.deletes },
+    add: (p: WaitingPicture) => Promise.resolve(void added.push(p)),
+  };
+  const camera = new TrainingCamera("ROOM22", outbox, (e) => failures.push(e));
+  const looks = (n: number, l: Look, f: CanvasImageSource | null = frame) => {
+    for (let i = 0; i < n; i++) {
+      vi.advanceTimersByTime(100);
+      camera.look(l, f, place);
+    }
+  };
+  const finish = async () => {
+    for (const made of making.splice(0)) made(new Blob([Uint8Array.from([1, 2, 3])]));
+    await new Promise((r) => setImmediate(r));
+  };
+  return { camera, added, failures, looks, finish, known, takes };
+}
+
+describe("making a picture", () => {
+  it("sends what the server takes, with the points in the picture's own pixels", async () => {
+    const s = start();
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.failures).toEqual([]);
+    const { info, at } = s.added[0]!;
+    expect(at).toBe(Date.now());
+    expect(TrainingPictureSchema.parse({ ...info, age: 0 })).toMatchObject({ room: "ROOM22", why: "dart", dart: 1 });
+    // The bull is in the middle of the square around the board, and so is the dart in it.
+    const [x, y, size, , , , side] = drawn[0]!;
+    expect([x! + size! / 2, y! + size! / 2]).toEqual([expect.closeTo(960, 3), expect.closeTo(540, 3)]);
+    expect(info.tips[0]).toMatchObject({ x: expect.closeTo(side! / 2, 0) as number, segment: "DB" });
+  });
+
+  it("sends every picture of the whole view without points, also when someone changed the score", async () => {
+    const s = start();
+    const change = {
+      ...{ type: "state", seq: 1, game: { id: "g1", summary: { turnIndex: 4 } } },
+      cause: { command: { type: "undo" }, by: { role: "remote", clientId: "c" } },
+    } as unknown as ServerMessage;
+    s.camera.received(change);
+    // Points that the model wasn't sure of are no points.
+    s.looks(35, look(2, false));
+    await s.finish();
+    expect(s.added.map((p) => p.info)).toMatchObject([{ why: "person", board: null, tips: [], turn: 4 }]);
+    expect(drawn.at(-1)!.slice(0, 3)).toEqual([420, 0, 1080]);
+  });
+
+  it("throws away one that was still being made when saving was turned off, also when it is on again", async () => {
+    const s = start();
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    expect(making).toHaveLength(1);
+    s.camera.discard();
+    s.looks(1, look(2));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added.map((p) => p.info.dart)).toEqual([2]);
+  });
+
+  it("says how many deletes the phone knew of when it was made, not when the file was ready", async () => {
+    const s = start();
+    s.known.deletes = 3;
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.known.deletes = 4;
+    await s.finish();
+    expect(s.added[0]!.info.deletes).toBe(3);
+  });
+
+  it("gives the last picture with all darts the number from when it was drawn, not from when they came out", async () => {
+    const s = start();
+    s.known.deletes = 3;
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.looks(40, look(1));
+    // Someone deletes everything. The darts are still in the board.
+    s.known.deletes = 4;
+    s.camera.event({ type: "takeout" });
+    await s.finish();
+    expect(s.added.map(({ info }) => [info.why, info.deletes])).toEqual([
+      ["dart", 3],
+      ["out", 3],
+    ]);
+  });
+
+  it("starts afresh after a time in which nothing was taken", async () => {
+    const s = start();
+    s.looks(4, look());
+    s.takes.now = false;
+    // The board moves and darts are counted, and none of it is looked at.
+    s.looks(5, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.takes.now = true;
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.looks(10, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added).toEqual([]);
+    // Once the board was empty, everything is known again.
+    s.looks(5, look());
+    s.looks(3, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added.map(({ info }) => [info.why, info.dart])).toEqual([["dart", 1]]);
+  });
+
+  it("still sends one that was being made when the camera stopped", async () => {
+    const s = start();
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.camera.release();
+    await s.finish();
+    expect(s.added).toHaveLength(1);
+  });
+
+  it("makes nothing when it has nowhere to go, or when there is no frame", () => {
+    const full = start(false);
+    full.looks(10, look());
+    const without = start();
+    without.looks(10, look(), null);
+    expect(drawn).toEqual([]);
+  });
+
+  it("keeps an error to itself", async () => {
+    const s = start();
+    const broken = { ...look(), calibration: null as unknown as Look["calibration"] };
+    expect(() => s.looks(3, broken)).not.toThrow();
+    // The first look has nothing to be compared with.
+    expect(s.failures).toHaveLength(2);
+    // One bad look doesn't spoil those after it.
+    s.looks(1, look());
+    s.looks(5, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    expect(s.failures).toHaveLength(3);
+    expect(making).toHaveLength(1);
+    making.splice(0)[0]!(null);
+    await s.finish();
+    expect(s.failures).toHaveLength(4);
+    expect(s.added).toEqual([]);
+  });
+});
+
+describe("who changed the score", () => {
+  const state = (command: object, role = "remote", game: object | null = { id: "g1", summary: { turnIndex: 4 } }) =>
+    ({ type: "state", seq: 1, game, cause: { command, by: { role, clientId: "c" } } }) as unknown as ServerMessage;
+
+  it("knows a person's change of the visit that is being played", () => {
+    for (const command of [
+      { type: "throw", source: "manual" },
+      { type: "visit" },
+      { type: "undo" },
+      { type: "correct", turn: 4 },
+    ])
+      expect(changedByPerson(state(command)), command.type).toEqual({ game: "g1", turn: 4 });
+    // Tapped on the page of a camera.
+    expect(changedByPerson(state({ type: "throw", source: "manual" }, "camera"))).not.toBeNull();
+  });
+
+  it("isn't misled by a camera, an earlier visit, or something else", () => {
+    for (const m of [
+      state({ type: "throw", source: "knurl-onnx" }, "camera"),
+      state({ type: "correct", turn: 4 }, "camera"),
+      state({ type: "correct", turn: 3 }),
+      state({ type: "takeout" }),
+      state({ type: "game.start" }),
+      state({ type: "undo" }, "remote", null),
+      { type: "state", seq: 1, game: { id: "g1", summary: { turnIndex: 4 } } } as unknown as ServerMessage,
+      { type: "pong" } as ServerMessage,
+    ])
+      expect(changedByPerson(m)).toBeNull();
+  });
+});

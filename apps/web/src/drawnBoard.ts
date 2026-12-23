@@ -1,5 +1,6 @@
-import { applyHomography, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
+import type { Point } from "@knurl/detector-onnx";
 import type { DetectorEvent } from "@knurl/protocol/detector";
+import { boardShift } from "./boardShift";
 import type { FrameSize } from "./cameraPicture";
 import { SpotHints } from "./spotHints";
 
@@ -38,9 +39,17 @@ export interface Seen {
   calibration: Point[];
 }
 
-/** The drawing only helps people to aim: it comes last, and an error in it goes to `failed` but stops nothing. */
+/**
+ * The drawing only helps people to aim: it comes after the scoring, and an error in it goes to `failed` but stops
+ * nothing. `last`: what comes even after that, and keeps its own errors.
+ */
 export const drawingLast =
-  <T extends unknown[]>(first: (...args: T) => void, drawing: (...args: T) => void, failed: (e: unknown) => void) =>
+  <T extends unknown[]>(
+    first: (...args: T) => void,
+    drawing: (...args: T) => void,
+    failed: (e: unknown) => void,
+    last?: (...args: T) => void,
+  ) =>
   (...args: T): void => {
     first(...args);
     try {
@@ -48,6 +57,7 @@ export const drawingLast =
     } catch (e) {
       failed(e);
     }
+    last?.(...args);
   };
 
 /**
@@ -89,7 +99,7 @@ export class DrawnBoard {
       this.nth++;
       this.move(seen, at);
       this.draw();
-    } else if (this.isNear(seen, this.points)) {
+    } else if (boardShift(seen, this.points) <= NEAR_MM) {
       this.far = 0;
       const part = 1 - Math.exp(-(at - this.pointsAt) / CALM_MS);
       this.move(
@@ -126,15 +136,6 @@ export class DrawnBoard {
     this.broken = true;
     this.remove();
     this.hints.restart();
-  }
-
-  private isNear(seen: Point[], points: Point[]): boolean {
-    const toBoard = homography(points, CALIBRATION_MM);
-    if (!toBoard) return false;
-    return seen.every((p, i) => {
-      const { x, y } = applyHomography(toBoard, p);
-      return Math.hypot(x - CALIBRATION_MM[i]!.x, y - CALIBRATION_MM[i]!.y) <= NEAR_MM;
-    });
   }
 
   private move(points: Point[], at: number): void {

@@ -240,8 +240,8 @@ function ThisPhone({
   };
   const turnOn = () =>
     change(async () => {
-      const { id, key } = await askTraining<{ id: number; key: string }>({ code: code! }, "POST", "/phones");
-      const next = { id, key, saving: true };
+      const { id, key, deletes } = await askTraining<Omit<TrainingKey, "saving">>({ code: code! }, "POST", "/phones");
+      const next = { id, key, saving: true, ...(deletes !== undefined && { deletes }) };
       if (saveKey(next)) return next;
       await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
       // eslint-disable-next-line @typescript-eslint/only-throw-error

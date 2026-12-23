@@ -1,5 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
+import type { ServerMessage } from "@knurl/protocol";
 import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -11,7 +12,8 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
-import { withPending } from "../pending";
+import { withPending, type QueuedCommand } from "../pending";
+import { useScoringFirst, useTraining } from "../training/useTraining";
 import { useCameraStatus } from "../useCameraStatus";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useDetector } from "../useDetector";
@@ -37,7 +39,18 @@ function savedSource(): Source {
  */
 export function Camera({ code }: { code: string }) {
   const log = useCameraLog();
-  const room = useRoom(code, "camera", log);
+  const training = useTraining(code);
+  const observer = useMemo(
+    () => ({
+      sent: (c: QueuedCommand) => log.sent(c),
+      received: (m: ServerMessage) => {
+        log.received(m);
+        training?.received(m);
+      },
+    }),
+    [log, training],
+  );
+  const room = useRoom(code, "camera", observer);
   const { snapshot, pending, ahead, queue } = room;
   const manual = useMemo(() => manualDetector(), []);
   // The game with this phone's darts still on their way, like the remote shows it. Not what the model
@@ -52,6 +65,7 @@ export function Camera({ code }: { code: string }) {
       shown.map((e) => e.command),
     ).game;
   }, [snapshot, pending, manual]);
+  useScoringFirst(training, pending.length > 0, game);
   useWakeLock(true);
   const [source, setSource] = useState<Source>(savedSource);
   // null while checking whether this server has the model file.
@@ -79,13 +93,18 @@ export function Camera({ code }: { code: string }) {
     () =>
       cameraModelDetector(
         modelViews.emptyBoard,
-        drawingLast<[DetectionResult, HTMLVideoElement]>(
+        drawingLast<[DetectionResult, HTMLVideoElement, CanvasImageSource | null]>(
           (result) => log.frame(result, result.frame.width, result.frame.height),
           (result, video) => drawn.seen(result, result.frame, video.clientWidth / result.frame.width),
           drawingFailed,
+          (result, _video, frame) =>
+            training?.look(result, frame, () => {
+              const now = ahead();
+              return now && !now.game.finished ? now.expect : null;
+            }),
         ),
       ),
-    [modelViews, log, drawn, drawingFailed],
+    [modelViews, log, drawn, drawingFailed, training, ahead],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
@@ -117,9 +136,18 @@ export function Camera({ code }: { code: string }) {
     [onEvent, manual, modelViews],
   );
   const modelOnEvent = useMemo(
-    () => drawingLast(onEvent(model.id, modelViews.of), (e) => drawn.event(e), drawingFailed),
-    [onEvent, model, modelViews, drawn, drawingFailed],
+    () =>
+      drawingLast(
+        onEvent(model.id, modelViews.of),
+        (e) => drawn.event(e),
+        drawingFailed,
+        (e) => training?.event(e),
+      ),
+    [onEvent, model, modelViews, drawn, drawingFailed, training],
   );
+  // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
+  const looking = useModel && video !== null;
+  useEffect(() => (looking ? () => training?.release() : undefined), [looking, training]);
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
