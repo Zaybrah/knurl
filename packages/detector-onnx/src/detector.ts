@@ -5,8 +5,11 @@
 import type * as OrtNs from "onnxruntime-web";
 import {
   applyHomography,
+  boardView,
+  type BoardView,
   CALIBRATION_MM,
   homography,
+  isBoard,
   type Point,
   type Segment,
   segmentAt,
@@ -37,11 +40,13 @@ export interface Dart extends Point {
 export interface DetectionResult {
   /** Top (5/20 wire), bottom (17/3), left (8/11), right (13/6), in frame pixels. */
   calibration: CalibrationPoint[];
-  /** True when all four calibration points were found with enough confidence. */
+  /** True when all four calibration points were found with enough confidence, where a board can have them. */
   boardFound: boolean;
   /** Dart tips, most confident first. Empty when the board was not found. */
   darts: Dart[];
   crop: Crop;
+  /** How the camera sees the board; null when it was not found. */
+  view: BoardView | null;
   /** Model run time and total time (crop + preprocess + model + decode), in ms. */
   inferenceMs: number;
   totalMs: number;
@@ -77,10 +82,16 @@ const STRIDE = 4;
  * side in the training crops. Used to size the next crop from a found board.
  */
 const CAL_RADIUS_IN_CROP = 0.377;
+/**
+ * How much the middle of the picture is enlarged for an extra look when the centred square shows no board: a board
+ * that is small in the picture, or narrow because the phone stands to the side, is too small for the model there.
+ */
+const EXTRA_LOOKS = [1.5, 2];
 
 export class Detector {
   readonly backend: string;
   private lastCrop: Crop | null = null;
+  private nextLook = 0;
   private canvas: OffscreenCanvas | HTMLCanvasElement;
   private ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
   private input: Float32Array;
@@ -164,9 +175,11 @@ export class Detector {
    * Detect the board and darts in a frame.
    *
    * With an explicit crop, the model sees exactly that square. Otherwise it first looks
-   * at the centred square of the frame (or the tracked crop, with trackBoard); if the
-   * board it finds is off-centre or not at the scale the model was trained on, it runs
-   * a second pass on a square fitted to the board and returns that result.
+   * at the centred square of the frame (or the tracked crop, with trackBoard). If the
+   * centred square shows no board, it looks again at an enlarged middle: at each of
+   * EXTRA_LOOKS, or with trackBoard at one of them per frame, in turn. If the board it
+   * finds is off-centre or not at the scale the model was trained on, it runs one more
+   * pass on a square fitted to the board, and only that result counts.
    */
   async detect(frame: Frame, opts: { crop?: Crop } = {}): Promise<DetectionResult> {
     const t0 = performance.now();
@@ -174,20 +187,34 @@ export class Detector {
       const r = await this.runOnce(frame, opts.crop);
       return { ...r, totalMs: performance.now() - t0 };
     }
-    const { width: fw, height: fh } = frameSize(frame);
-    const first = (this.trackBoard && this.lastCrop) || centreSquare(fw, fh);
-    let r = await this.runOnce(frame, first);
+    const { width, height } = frameSize(frame);
+    const square = centreSquare(width, height);
+    const tracked = this.trackBoard ? this.lastCrop : null;
+    const extra = this.trackBoard ? [EXTRA_LOOKS[this.nextLook]!] : EXTRA_LOOKS;
+    let r = await this.look(frame, tracked ?? square);
     let inferenceMs = r.inferenceMs;
-    if (r.boardFound) {
-      const fitted = nextCrop(r.calibration, fw, fh);
-      if (!cropsClose(first, fitted)) {
-        const second = await this.runOnce(frame, fitted);
-        inferenceMs += second.inferenceMs;
-        if (second.boardFound) r = second;
-      }
+    for (const zoom of tracked ? [] : extra) {
+      if (r.boardFound) break;
+      r = await this.look(frame, enlarged(square, zoom));
+      inferenceMs += r.inferenceMs;
+      if (!r.boardFound) this.nextLook = (this.nextLook + 1) % EXTRA_LOOKS.length;
     }
-    if (this.trackBoard) this.lastCrop = r.boardFound ? nextCrop(r.calibration, fw, fh) : null;
+    if (this.trackBoard) this.lastCrop = r.boardFound ? nextCrop(r.calibration, width, height) : null;
     return { ...r, inferenceMs, totalMs: performance.now() - t0 };
+  }
+
+  /**
+   * Look at a square of the frame. A board that doesn't fit it well is looked at again in a square of its own, and
+   * that look decides: a board that isn't there from closer up was a mistake.
+   */
+  private async look(frame: Frame, crop: Crop): Promise<DetectionResult> {
+    const first = await this.runOnce(frame, crop);
+    if (!first.boardFound) return first;
+    const { width, height } = frameSize(frame);
+    const fitted = nextCrop(first.calibration, width, height);
+    if (cropsClose(crop, fitted)) return first;
+    const second = await this.runOnce(frame, fitted);
+    return { ...second, inferenceMs: first.inferenceMs + second.inferenceMs };
   }
 
   private async runOnce(frame: Frame, crop: Crop): Promise<DetectionResult> {
@@ -219,7 +246,9 @@ export class Detector {
       this.calThreshold,
       this.maxDarts,
     );
-    return { ...result, crop, inferenceMs, totalMs: performance.now() - t0 };
+    const { width, height } = frameSize(frame);
+    const view = result.boardFound ? boardView(result.calibration, width, height) : null;
+    return { ...result, crop, view, inferenceMs, totalMs: performance.now() - t0 };
   }
 
   async dispose(): Promise<void> {
@@ -253,13 +282,22 @@ export function centreSquare(w: number, h: number): Crop {
   return { x: (w - size) / 2, y: (h - size) / 2, size };
 }
 
-/** Square crop around a found board, scaled to match the training crops. */
+/** The middle of a square, `zoom` times enlarged. */
+function enlarged(c: Crop, zoom: number): Crop {
+  const size = c.size / zoom;
+  return { x: c.x + (c.size - size) / 2, y: c.y + (c.size - size) / 2, size };
+}
+
+/**
+ * Square crop around a found board, scaled to match the training crops. It fits the longest radius: from the side the
+ * board is a narrow oval, and a crop for the average radius would cut off its top and bottom.
+ */
 export function nextCrop(cal: Point[], fw: number, fh: number): Crop {
   const h = homography(CALIBRATION_MM, cal);
   const c = h
     ? applyHomography(h, { x: 0, y: 0 })
     : { x: cal.reduce((a, p) => a + p.x, 0) / 4, y: cal.reduce((a, p) => a + p.y, 0) / 4 };
-  const r = cal.reduce((a, p) => a + Math.hypot(p.x - c.x, p.y - c.y), 0) / 4;
+  const r = Math.max(...cal.map((p) => Math.hypot(p.x - c.x, p.y - c.y)));
   const size = Math.min(Math.max(r / CAL_RADIUS_IN_CROP, 64), Math.max(fw, fh) * 1.5);
   return { x: c.x - size / 2, y: c.y - size / 2, size };
 }
@@ -274,7 +312,7 @@ export function decodeOutputs(
   dartThreshold: number,
   calThreshold: number,
   maxDarts: number,
-): Omit<DetectionResult, "crop" | "inferenceMs" | "totalMs"> {
+): Omit<DetectionResult, "crop" | "view" | "inferenceMs" | "totalMs"> {
   const plane = g * g;
   const toFrame = (idx: number): Point => {
     const y = Math.floor(idx / g);
@@ -297,7 +335,7 @@ export function decodeOutputs(
     }
     calibration.push({ ...toFrame(bi), confidence: best });
   }
-  const boardFound = calibration.every((p) => p.confidence >= calThreshold);
+  const boardFound = calibration.every((p) => p.confidence >= calThreshold) && isBoard(calibration);
   const h = boardFound ? homography(calibration, CALIBRATION_MM) : null;
   const darts: Dart[] = [];
   if (h) {
