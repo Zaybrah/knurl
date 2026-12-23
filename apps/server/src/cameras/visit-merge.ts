@@ -41,10 +41,8 @@ export interface ReportOptions {
   named?: boolean;
   /** Whether the visit can take another dart (not bust, won or complete). */
   open?: boolean;
-  /** Only match it with a known dart: never add one. */
+  /** Only match it with a dart that is in the score or was taken out of it: never add one. */
   confirmOnly?: boolean;
-  /** A person changed the visit after the camera saw this: match it with what is in the score, add nothing. */
-  outdated?: boolean;
 }
 
 /** A dart on the board as far as the cameras can tell. */
@@ -224,8 +222,7 @@ export class VisitMerge {
     const extra = options.othersWatching ? this.pair(key, known) : this.matchAlone(key, sighting, known);
     const changes: Change[] = [];
     if (extra) {
-      const added =
-        options.confirmOnly || options.outdated ? null : this.addTrack(key, extra, sighting.at, known, options);
+      const added = options.confirmOnly ? null : this.addTrack(key, extra, sighting.at, known, options);
       if (!added) {
         mine.splice(options.othersWatching ? -1 : mine.indexOf(extra), 1);
         if (options.othersWatching) this.pair(key, known);
@@ -259,7 +256,7 @@ export class VisitMerge {
    */
   private candidates(key: string, options: ReportOptions, missing: number, at: number, queued = false): Track[] {
     // A held dart would count once it is confirmed, now or at a later report.
-    const held = options.outdated ? [] : this.held;
+    const held = options.confirmOnly ? [] : this.held;
     // From before a server restart or a turn that was undone: nobody knows who reported these.
     const unclaimed = this.counted.filter((c) => c.by.size === 0 && !c.tapped).length;
     // What it saw while it was offline can be one of them, unless they can all be darts it reported before.
@@ -437,6 +434,8 @@ export class VisitMerge {
     for (const track of [...this.held]) {
       const [key] = track.by.keys();
       if (track.reason !== "unconfirmed" || !key || this.counted.length >= DARTS_PER_TURN) continue;
+      // The other camera had time to see it, and didn't.
+      if (now - track.seen.at > SETTLE_MS) continue;
       if (camerasOf(track) > 1 || !isAlone(cameraOf(key), track.seen)) continue;
       this.held = this.held.filter((h) => h !== track);
       this.counted.push({ dart: track.seen, seen: track.seen, by: track.by, since: now });

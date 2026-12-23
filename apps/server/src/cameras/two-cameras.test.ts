@@ -7,6 +7,7 @@
  * - a dart that someone takes out and taps in again: the next one close to it is taken for it;
  * - a visit that someone changed while no phone is online: what the phones saw is turned away;
  * - a server restart after someone changed the visit: the server no longer knows about that change;
+ * - a phone that comes back with a false takeout for the visit that is still going on: it ends that visit;
  * - a false takeout while the other phone is back but hasn't reported anything yet: the server doesn't know it.
  */
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
@@ -27,7 +28,18 @@ const APART_MM = 4 * READ_MM;
 /** The game stores positions to 0.1 mm. */
 const ROUNDED_MM = 0.1;
 
-function play(seed: number, dropsOut: boolean) {
+/**
+ * What happens to the phones. "mistakes": one phone drops out, and often sees a takeout that didn't happen while it
+ * is offline; the other one stays connected.
+ */
+type Mix = "connected" | "drops out" | "mistakes";
+interface Wrong {
+  /** A dart is in another player's visit, or a visit ended before its darts were taken out. */
+  player: boolean;
+  text: string;
+}
+
+function play(seed: number, mix: Mix): Wrong | null {
   let s = seed;
   const random = () => (s = (s * 48271) % 2147483647) / 2147483647;
   const between = (a: number, b: number) => a + random() * (b - a);
@@ -55,6 +67,9 @@ function play(seed: number, dropsOut: boolean) {
   /** What was really thrown in the current turn, and in which turn that is. */
   let real: Spot[] = [];
   let turn = 0;
+  let previous: Spot[] = [];
+  /** The turn in which a phone saw a false takeout while it was offline. */
+  let mistakenIn = -1;
   /** What is in the board: also darts of a turn that someone ended by hand. */
   let board: Spot[] = [];
   /** What the server can know: a dart no phone has sent yet isn't in the score. */
@@ -78,8 +93,16 @@ function play(seed: number, dropsOut: boolean) {
       const op = `op${ops++}`;
       const { game, seq } = last;
       const at = { game: game!.id, turn: game!.summary.turnIndex, darts: (game!.turns.at(-1) as Spot[]).length };
+      // Each one behind the one before it, as the page sends them.
+      const before = (queue?.at(-1)?.message as { op: string } | undefined)?.op;
       const turns = (queue ?? []).filter((q) => "takeout" === (q.message as { type: string }).type).length;
-      const message = { ...m, id: op, op, view: { id, visit, ...view, seq }, expect: { ...at, turn: at.turn + turns } };
+      const message = {
+        ...m,
+        id: op,
+        op,
+        view: { id, visit, ...view, seq },
+        expect: { ...at, turn: at.turn + turns, ...(before && { after: before }) },
+      };
       if (queue) return void queue.push({ message, done });
       session.message(JSON.stringify(message));
       isKnown = true;
@@ -172,6 +195,7 @@ function play(seed: number, dropsOut: boolean) {
       }
     } else if (action < 0.6 && board.length > 0) {
       log.push("takeout");
+      previous = real;
       real = [];
       board = [];
       sent = new Set();
@@ -217,39 +241,59 @@ function play(seed: number, dropsOut: boolean) {
       hub = newHub();
       remote = joinRemote();
       for (const p of phones) p.rejoin();
-    } else if (dropsOut) {
-      const p = phones[random() < 0.5 ? 0 : 1]!;
+    } else if (mix !== "connected") {
+      const p = phones[mix === "mistakes" || random() < 0.5 ? 0 : 1]!;
       if (touched && p.isOnline() && online().length === 1) continue;
+      if (!p.isOnline() && mistakenIn === turn) continue;
       log.push(`${p.name}: ${p.isOnline() ? "offline" : "back"}`);
       if (p.isOnline()) p.drop();
       else p.comeBack();
     }
+    const [first] = phones;
+    if (mix === "mistakes" && first && !first.isOnline() && board.length > 0 && random() < 0.3) {
+      log.push("a: false takeout, offline");
+      mistakenIn = turn;
+      first.takesOut(false);
+      for (const d of board) first.sees(d);
+    }
     if (takeoutSent && real.every((d) => sent.has(d)) && !isRight()) {
       const show = (ds: readonly Partial<Spot>[]) => ds.map((d) => `${d.x?.toFixed()},${d.y?.toFixed()}`).join(" ");
-      return `${log.join("\n")}\nthrown: turn ${turn}: ${show(real)}\nscored: turn ${turnNow()}: ${show(scored())}`;
+      const near = (ds: readonly Spot[], r: Partial<Spot>) =>
+        ds.some((d) => r.x !== undefined && Math.hypot(r.x - d.x, r.y! - d.y) <= READ_MM + ROUNDED_MM);
+      return {
+        player: turnNow() !== turn || scored().some((r) => near(previous, r) && !near(real, r)),
+        text: `${log.join("\n")}\nthrown: turn ${turn}: ${show(real)}\nscored: turn ${turnNow()}: ${show(scored())}`,
+      };
     }
   }
   return null;
 }
 
 /** The games that differ from what was thrown, the shortest first. */
-function wrongGames(games: number, dropsOut: boolean): string[] {
-  const wrong: string[] = [];
+function wrongGames(games: number, mix: Mix): Wrong[] {
+  const wrong: Wrong[] = [];
   for (let seed = 1; seed <= games; seed++) {
-    const result = play(seed * 7919, dropsOut);
-    if (result) wrong.push(`game ${seed}:\n${result}`);
+    const result = play(seed * 7919, mix);
+    if (result) wrong.push({ ...result, text: `game ${seed}:\n${result.text}` });
   }
-  return wrong.sort((a, b) => a.length - b.length);
+  return wrong.sort((a, b) => a.text.length - b.text.length);
 }
 
 it("two phones that stay connected score exactly what was thrown", () => {
-  const wrong = wrongGames(1000, false);
-  expect(wrong.length, wrong[0]).toBe(0);
+  const wrong = wrongGames(1000, "connected");
+  expect(wrong.length, wrong[0]?.text).toBe(0);
 });
 
 it("two phones that drop out now and then score what was thrown, but for a rare case", () => {
   // Known: a phone that is alone for a while counts its darts again when its page is reloaded, or the server
   // restarts, after a takeout that was undone. Someone takes the double back, and the next dart can be lost.
-  const wrong = wrongGames(1000, true);
-  expect(wrong.length, wrong[0]).toBeLessThan(6);
+  const wrong = wrongGames(1000, "drops out");
+  expect(wrong.length, wrong[0]?.text).toBeLessThan(6);
+});
+
+it("a phone that sees false takeouts while it is offline hardly ever puts a dart or a turn with the wrong player", () => {
+  // Without the caution for what is queued behind a refused report, it does so in two of three of these games. What
+  // is left takes several page reloads or undone takeouts in one game.
+  const wrong = wrongGames(1000, "mistakes").filter((w) => w.player);
+  expect(wrong.length, wrong[0]?.text).toBeLessThan(10);
 });
