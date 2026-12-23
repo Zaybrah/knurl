@@ -1407,8 +1407,7 @@
           "enum": [
             "merged",
             "held",
-            "late",
-            "waiting"
+            "late"
           ]
         }
       },

@@ -12,7 +12,7 @@ The JSON Schemas can't express two rules: a dart's `x` and `y` must be given tog
 The version is the `protocol` number in `hello` and `welcome`. A client on another version is closed with `4426`: it should tell its user to update or reload.
 
 - **Not breaking, same version:** new optional fields in any message, new optional client messages, new server message types, new error codes, and looser limits. (An older server answers a client message it doesn't know with `bad-message`; ignore that for an optional one.) Clients must ignore fields, message types and error codes they don't know (Knurl's own pages ignore a message they can't read), and the server ignores unknown fields in client messages.
-- **Breaking, new version:** removing or renaming anything, a new required field, a changed meaning or shape (such as a turn that can be something other than a list of darts), a new game kind (every client reads the config in `state`), or anything an existing client would read wrongly.
+- **Breaking, new version:** removing or renaming anything, a new required field, a new value where there is a fixed list, such as the `result` of an `ack` (a page that is already open drops the whole message), a changed meaning or shape (such as a turn that can be something other than a list of darts), a new game kind (every client reads the config in `state`), or anything an existing client would read wrongly.
 
 History: version 1 replaced version 0 when `state` started carrying only the current leg. Version 2 added visits entered as a total (`visit`), which changed the shape of a turn in `state`. Version 3 added practice games (`clock` and `bobs27`), new kinds of game config that older clients can't read. Version 4 added checkout practice (`checkout`).
 
@@ -343,7 +343,8 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `merged`: the dart is already in the score, or was taken out by a person. If the report corrected a dart, the `state` with that change follows.
 - `held`: not counted, unless another camera reports it too.
 - `late`: its visit is over, or a person changed the visit since the camera saw it.
-- `waiting`: a takeout, but another camera still sees darts. The visit ends within 5 seconds, unless you see the same darts again; there is nothing to send again.
+
+Without a `result` the command was already applied, or it is a takeout that waits for another camera that still sees darts. Then the visit ends within 5 seconds, unless you see the same darts again. There is nothing to send again.
 
 ### `error`
 

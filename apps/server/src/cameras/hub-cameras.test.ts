@@ -1,7 +1,7 @@
 /** Several cameras in one game, through the hub: what they send, and what people do meanwhile. */
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { segmentAt, segmentCenter, type Segment } from "@knurl/rules";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hub } from "../hub";
 import { Store } from "../store";
 import { reportsOf, type Reading, type SimulatedCamera, type Thrown } from "./simulated";
@@ -1323,7 +1323,7 @@ describe("taking the darts out", () => {
   it("ends an unfinished visit when both cameras saw it", () => {
     const g = start();
     g.both(T20);
-    expect(g.a.takeout()).toBe("waiting");
+    expect(g.a.takeout()).toBe("acked");
     expect(g.player()).toBe(0);
     g.wait(500);
     expect(g.b.takeout()).toBe("changed");
@@ -1334,7 +1334,7 @@ describe("taking the darts out", () => {
   it("waits at most 5 seconds for a camera that still sees darts", () => {
     const g = start();
     g.both(T20, D3);
-    expect(g.a.takeout()).toBe("waiting");
+    expect(g.a.takeout()).toBe("acked");
     g.wait(4000, g.a, g.b);
     expect(g.player()).toBe(0);
     g.wait(1500, g.a, g.b);
@@ -1353,7 +1353,7 @@ describe("taking the darts out", () => {
     try {
       const g = start();
       g.both(T20);
-      expect(g.a.takeout()).toBe("waiting");
+      expect(g.a.takeout()).toBe("acked");
       g.clock.now += 4900;
       vi.advanceTimersByTime(4900);
       expect(g.player()).toBe(0);
@@ -1366,10 +1366,141 @@ describe("taking the darts out", () => {
     }
   });
 
+  describe("without any other message", () => {
+    const quiet = () => {
+      vi.useFakeTimers();
+      const g = start();
+      const c = g.camera("c");
+      return {
+        ...g,
+        c,
+        pass: (ms: number) => {
+          for (let i = 0; i < ms; i += 50) {
+            g.clock.now += 50;
+            vi.advanceTimersByTime(50);
+          }
+        },
+      };
+    };
+    afterEach(() => void vi.useRealTimers());
+
+    it("ends the next visit on time too, after someone pressed Next while a takeout waited", () => {
+      const g = quiet();
+      for (const c of [g.a, g.b]) c.sees(...T20);
+      expect(g.a.takeout()).toBe("acked");
+      g.pass(1000);
+      g.next();
+      g.b.takeout();
+      for (const c of [g.a, g.b]) c.sees(...D3);
+      g.pass(2000);
+      expect(g.a.takeout()).toBe("acked");
+      g.pass(4900);
+      expect(g.player()).toBe(1);
+      g.pass(300);
+      expect(g.player()).toBe(0);
+      expect(g.turn(-2)).toBe("D3 MISS MISS");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("counts from the real takeout when the one before it was a mistake", () => {
+      const g = quiet();
+      for (const c of [g.a, g.b]) c.sees(...T20);
+      g.a.takeout();
+      g.pass(1000);
+      expect(g.a.sees(...T20)).toBe("merged");
+      g.pass(3000);
+      expect(g.a.takeout()).toBe("acked");
+      g.pass(4900);
+      expect(g.player()).toBe(0);
+      g.pass(300);
+      expect(g.player()).toBe(1);
+    });
+
+    it("still ends the visit for a second camera's takeout when the first one takes its own back", () => {
+      const g = quiet();
+      g.c.status("watching");
+      for (const c of [g.a, g.b, g.c]) c.sees(...T20);
+      g.a.takeout();
+      g.pass(3000);
+      g.c.takeout();
+      g.pass(1000);
+      expect(g.a.sees(...T20)).toBe("merged");
+      g.pass(3900);
+      expect(g.player()).toBe(0);
+      g.pass(300);
+      expect(g.player()).toBe(1);
+    });
+
+    it("doesn't start again when a second camera's takeout waits as well", () => {
+      const g = quiet();
+      g.c.status("watching");
+      for (const c of [g.a, g.b, g.c]) c.sees(...T20);
+      g.a.takeout();
+      g.pass(3000);
+      expect(g.c.takeout()).toBe("acked");
+      g.pass(1900);
+      expect(g.player()).toBe(0);
+      g.pass(300);
+      expect(g.player()).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  it("keeps a camera page scoring that was opened before the server learned to wait", () => {
+    const g = start();
+    const page = g.camera("old");
+    /** What it has sent and hasn't seen answered. Like the page, it drops a message with a `result` it doesn't know. */
+    let pending: { op: string; takeout: boolean }[] = [];
+    let read = 0;
+    const listen = () => {
+      for (const m of page.inbox.slice(read)) {
+        const known = m.type === "ack" && ["merged", "held", "late", undefined].includes(m.result);
+        const cause = m.type === "state" ? (m.cause?.command as { op?: string } | undefined)?.op : undefined;
+        const done = known ? m.op : cause;
+        pending = pending.filter((p) => p.op !== done);
+      }
+      read = page.inbox.length;
+    };
+    let visit = 0;
+    let n = 0;
+    const report = (m: { type: "throw"; dart: object; source: string } | { type: "takeout" }) => {
+      listen();
+      const { game, turn, darts } = page.at();
+      const ahead = pending.filter((p) => p.takeout).length;
+      const op = `old${n++}`;
+      const after = pending.at(-1)?.op;
+      page.send({
+        ...m,
+        id: op,
+        op,
+        view: { id: "old", visit, seq: page.lastState().seq },
+        expect: { game, turn: turn + ahead, darts: ahead ? 0 : darts, ...(after && { after }) },
+      } as ClientMessageInput);
+      pending.push({ op, takeout: m.type === "takeout" });
+      listen();
+    };
+    // The other camera keeps seeing the first dart, so the first takeout has to wait.
+    g.b.sees(...T20);
+    for (const [x, y] of [T20, D3, S11, T20]) {
+      report({ type: "throw", source: "knurl-onnx", dart: { segment: segmentAt(x, y), x, y } });
+      g.wait(3000, g.b);
+      report({ type: "takeout" });
+      visit++;
+      g.wait(9000, g.b);
+    }
+    expect([-5, -4, -3, -2].map((i) => g.turn(i))).toEqual([
+      "T20 MISS MISS",
+      "D3 MISS MISS",
+      "S11 MISS MISS",
+      "T20 MISS MISS",
+    ]);
+    expect(page.errors()).toEqual([]);
+  });
+
   it.each([1000, 4000, 6000])("gives a dart %i ms after the takeout to the next player", (ms) => {
     const g = start();
     g.both(T20, D3);
-    expect(g.a.takeout()).toBe("waiting");
+    expect(g.a.takeout()).toBe("acked");
     // Nothing else comes in, so this dart is the first moment to look.
     g.clock.now += ms;
     expect(g.a.sees(...S11)).toBe("changed");
@@ -1381,7 +1512,7 @@ describe("taking the darts out", () => {
   it("doesn't make people wait", () => {
     const g = start();
     g.both(T20);
-    expect(g.a.takeout()).toBe("waiting");
+    expect(g.a.takeout()).toBe("acked");
     g.next();
     expect(g.player()).toBe(1);
     expect(g.b.takeout()).toBe("late");
@@ -1459,7 +1590,7 @@ describe("taking the darts out", () => {
     g.b.leave();
     g.b.rejoin();
     g.b.status("watching");
-    expect(g.a.takeout()).toBe("waiting");
+    expect(g.a.takeout()).toBe("acked");
     expect(g.b.takeout()).toBe("changed");
     expect(g.player()).toBe(1);
   });
@@ -1479,7 +1610,7 @@ describe("taking the darts out", () => {
   it("ends when a slow camera adds the third dart after the first one saw them come out", () => {
     const g = start();
     g.both(T20, D3);
-    expect(g.a.takeout()).toBe("waiting");
+    expect(g.a.takeout()).toBe("acked");
     expect(g.b.sees(...S11)).toBe("changed");
     expect(g.player()).toBe(1);
     expect(g.turn(-2)).toBe("T20 D3 S11");
@@ -1490,11 +1621,11 @@ describe("taking the darts out", () => {
     it("in an unfinished visit: the visit goes on", () => {
       const g = start();
       g.both(T20, D3);
-      expect(g.a.takeout()).toBe("waiting");
+      expect(g.a.takeout()).toBe("acked");
       g.wait(600);
       expect([g.a.sees(...T20), g.a.sees(...D3)]).toEqual(["merged", "merged"]);
       // Now the first camera sees darts, and the other one doesn't.
-      expect(g.b.takeout()).toBe("waiting");
+      expect(g.b.takeout()).toBe("acked");
       expect(g.player()).toBe(0);
       g.wait(3000, g.a, g.b);
       expect(g.a.sees(...S11)).toBe("changed");

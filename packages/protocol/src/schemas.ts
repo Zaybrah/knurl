@@ -345,9 +345,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   /**
    * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's
    * report with a `result`. merged: that dart is already counted. held: not counted, unless another camera
-   * reports it too. late: its visit is over. waiting: the visit ends when the other cameras see no darts either.
+   * reports it too. late: its visit is over. A takeout that waits for another camera has no `result`. Never add
+   * one here: pages that are open drop a message with a value they don't know, and keep waiting for the answer.
    */
-  z.object({ type: z.literal("ack"), op: OpSchema, result: z.enum(["merged", "held", "late", "waiting"]).optional() }),
+  z.object({ type: z.literal("ack"), op: OpSchema, result: z.enum(["merged", "held", "late"]).optional() }),
   z.object({ type: z.literal("error"), code: ErrorCodeSchema, message: z.string(), id: z.string().optional() }),
 ]);
 

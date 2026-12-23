@@ -27,7 +27,7 @@ import {
   undo,
   type GameLog,
 } from "@knurl/rules";
-import { CameraVisits, TAKEOUT_WAIT_MS } from "./cameras/camera-visits";
+import { CameraVisits } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
 import type { Store } from "./store";
 
@@ -49,8 +49,8 @@ interface Room {
   members: Map<string, { conn: Connection; member: Member; joined: number }>;
   game: { id: string; log: GameLog } | null;
   cameras: CameraVisits;
-  /** A timer is set to look at a waiting takeout. */
-  waiting?: boolean;
+  /** Set while a takeout waits, for when it no longer has to. */
+  waiting?: ReturnType<typeof setTimeout>;
   seq: number;
   /** Room-wide budget for game commands, shared by all members. */
   tokens: number;
@@ -284,7 +284,11 @@ export class Hub {
             if (op !== null && room.game) {
               this.rememberOp(room.code, room.game.id, op, report.unsure ?? report.result === "late");
             }
-            if (op !== null && report.result) conn.send({ type: "ack", op, result: report.result });
+            // A takeout that waits gets no `result`: pages from before that would drop an answer they don't know, and
+            // then wait for it forever.
+            if (op !== null && (report.result || report.waits)) {
+              conn.send({ type: "ack", op, ...(report.result && { result: report.result }) });
+            }
             if (!report.cause) return;
             cause = report.cause;
           } else {
@@ -475,7 +479,7 @@ export class Hub {
     room: Room,
     cmd: Report,
     member: string,
-  ): { cause?: GameCommand; result?: "merged" | "held" | "late" | "waiting"; unsure?: boolean } {
+  ): { cause?: GameCommand; result?: "merged" | "held" | "late"; waits?: boolean; unsure?: boolean } {
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
     const s = gameState(game.log);
@@ -526,7 +530,7 @@ export class Hub {
       if (!isCurrent || nothing) return { result: "late" };
       if (!due) {
         this.lookAgainLater(room);
-        return { result: "waiting" };
+        return { waits: true };
       }
       // The darts it saw are gone however many the game has by now, so `expect.darts` doesn't matter.
       this.apply(room, { type: "takeout" });
@@ -590,13 +594,16 @@ export class Hub {
 
   /** Every message is a moment to look again, but none may come: then the turn still passes on time. */
   private lookAgainLater(room: Room): void {
-    if (room.waiting) return;
-    const timer = setTimeout(() => {
-      room.waiting = false;
-      if (this.rooms.get(room.code) === room) this.endWaitingVisit(room);
-    }, TAKEOUT_WAIT_MS + 50);
-    timer.unref();
-    room.waiting = true;
+    clearTimeout(room.waiting);
+    const until = room.game && room.cameras.waitsUntil(gameState(room.game.log), room.game.id);
+    const left = (until ?? 0) - this.now();
+    if (left <= 0) return;
+    room.waiting = setTimeout(() => {
+      if (this.rooms.get(room.code) !== room) return;
+      this.endWaitingVisit(room);
+      this.lookAgainLater(room);
+    }, left + 50);
+    room.waiting.unref();
   }
 
   /** Ends an unfinished visit whose takeout was waiting for another camera, once that one no longer sees darts. */

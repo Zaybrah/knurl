@@ -189,6 +189,12 @@ export class CameraVisits {
     return [...this.views.values()].find((v) => this.isWaiting(v, state, game) && isDue(v.out!));
   }
 
+  /** When the first takeout that waits no longer has to, if any does. */
+  waitsUntil(state: GameState, game: string): number | undefined {
+    const outs = [...this.views.values()].filter((v) => this.isWaiting(v, state, game)).map((v) => v.out!);
+    return outs.length ? Math.min(...outs) + TAKEOUT_WAIT_MS : undefined;
+  }
+
   private isWaiting(v: View, state: GameState, game: string): boolean {
     return v.game === game && v.turn === state.turnIndex && v.waits === true;
   }
