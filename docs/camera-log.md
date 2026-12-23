@@ -14,7 +14,7 @@ With several phones, record on each of them and save each file.
 - **It is off** until you start it, and **Stop recording** turns it off again. It goes on after a reload of the page, and a new tab starts without it.
 - **It stays on the phone** until you save it as a file. It isn't sent to the Knurl server or anywhere else.
 - **It has no pictures, player names or room code.**
-- **It keeps at most 20 MB,** about 4 hours. After that, new parts replace the oldest ones, and the page says so ("Recording log (full)").
+- **It keeps at most 20 MB,** about 4 hours. After that, new parts replace the oldest ones, and the page says so ("Recording (full)").
 - **If the phone can't store it,** for example because its storage is full, recording stops and the page says "Log stopped". Scoring goes on.
 
 ## The file

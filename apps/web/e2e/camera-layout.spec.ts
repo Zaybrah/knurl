@@ -268,7 +268,7 @@ test("a lost board shows after 1 second while aiming and 5 seconds in a game, an
   const aiming = await lost();
   expect(aiming.page).toBeGreaterThan(900);
   expect(aiming.page).toBeLessThan(3500);
-  await expect(camera.getByText("Get the whole board in the picture")).toBeVisible();
+  await expect(camera.getByText("Aim at the bull, with the whole board in view")).toBeVisible();
   await away(false);
   await expect(status).toHaveText("Ready");
   await start();
@@ -313,6 +313,52 @@ test("the recording label stays in view with the settings closed, also in landsc
     expect(page).toBeLessThanOrEqual(width);
     await shot(camera, `playing-${width}x${height}`);
   }
+  await ctx.close();
+});
+
+test("on a 320 px screen the label of a full log fits beside the settings, and the source menu is 48 px high", async ({
+  browser,
+}) => {
+  const { ctx, camera, start } = await open(browser, { width: 320, height: 568 });
+  // A piece's key holds its size, so a small one can stand in for a full log.
+  await camera.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const r = indexedDB.open("knurl-camera-log", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("pieces");
+        r.onerror = () => reject(new Error("IndexedDB failed"));
+        r.onsuccess = () => {
+          const tx = r.result.transaction("pieces", "readwrite");
+          tx.objectStore("pieces").add("{}\n", [1, 19_990_000]);
+          tx.oncomplete = () => {
+            r.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await camera.reload();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await start();
+  const settings = camera.getByText("Camera settings", { exact: true });
+  await settings.click();
+  await camera.getByText("Camera log", { exact: true }).click();
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  const label = camera.getByTestId("log-recording");
+  await expect(label).toHaveText("Recording (full)");
+  const text = await settings.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect().right;
+  });
+  const box = (await label.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(text + 8);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  expect(box.height).toBeLessThanOrEqual(32.5);
+  const source = camera.getByLabel("Scoring source").and(camera.locator("select"));
+  expect((await source.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await settings.evaluate((el) => el.scrollIntoView());
+  await shot(camera, "settings-full-320x568");
   await ctx.close();
 });
 

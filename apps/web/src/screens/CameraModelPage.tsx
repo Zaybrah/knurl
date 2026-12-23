@@ -158,7 +158,7 @@ function Aim({ status }: { status: ShownStatus }) {
         <p>Leave the phone here. Start a game on the TV or a remote.</p>
       ) : (
         (status === "no-board" || status === "starting") && (
-          <p>Get the whole board in the picture, filling at least half. Still not found? Move more to the front.</p>
+          <p>Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.</p>
         )
       )}
       <p className="camera-warning">

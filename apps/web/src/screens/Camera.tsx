@@ -118,7 +118,7 @@ export function Camera({ code }: { code: string }) {
   // Not `useModel`: a phone that scores with the model doesn't show the tapping page first while it checks for it.
   const modelPage = source === "model" && installed !== false;
   const sourceChoice = (
-    <label className="pill">
+    <label className="pill source-choice">
       <span className="k-sr">Scoring source</span>
       <select
         aria-label="Scoring source"
@@ -133,7 +133,6 @@ export function Camera({ code }: { code: string }) {
           }
         }}
         className="input"
-        style={{ minHeight: 32, border: 0, padding: 0, background: "transparent" }}
       >
         <option value="manual">{manual.label}</option>
         <option value="model" disabled={installed !== true}>
