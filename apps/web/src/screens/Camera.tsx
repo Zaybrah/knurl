@@ -17,6 +17,7 @@ const STATUS_TEXT = {
   starting: "Starting",
   ready: "Ready",
   "no-board": "Board not in view",
+  paused: "Camera paused",
   error: "Detector error",
 } as const;
 
@@ -225,6 +226,17 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
     if (!on) return;
     let stream: MediaStream | null = null;
     let cancelled = false;
+    // Not the autoplay attribute: browsers pause such a video when it is scrolled out of view, and the model would
+    // look at a frozen picture. It is only for a browser that doesn't allow play() without a tap.
+    const v = video.current;
+    const play = () => {
+      if (cancelled || !v?.srcObject || document.visibilityState !== "visible") return;
+      v.play().catch((e: unknown) => {
+        if (e instanceof DOMException && e.name === "NotAllowedError") v.autoplay = true;
+      });
+    };
+    v?.addEventListener("pause", play);
+    document.addEventListener("visibilitychange", play);
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: "environment", ...CAMERA_SIZE }, audio: false })
       .then((s) => {
@@ -232,6 +244,7 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
         stream = s;
         if (video.current) {
           video.current.srcObject = s;
+          play();
           onVideo(video.current);
         }
       })
@@ -241,6 +254,8 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
       });
     return () => {
       cancelled = true;
+      v?.removeEventListener("pause", play);
+      document.removeEventListener("visibilitychange", play);
       onVideo(null);
       stream?.getTracks().forEach((t) => t.stop());
     };
@@ -267,7 +282,7 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
         </Button>
       )}
       {error && <p role="alert">Camera unavailable: {error}</p>}
-      {on && <video ref={video} className="camera-video" autoPlay playsInline muted data-testid="camera-video" />}
+      {on && <video ref={video} className="camera-video" playsInline muted data-testid="camera-video" />}
     </section>
   );
 }
