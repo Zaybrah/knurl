@@ -476,6 +476,30 @@ describe("fromFrameDetector and a pass that is still going", () => {
   });
 });
 
+describe("fromFrameDetector and the last picture", () => {
+  it("lets the model release it at every stop: by hand, by the signal and by another start", async () => {
+    vi.useFakeTimers();
+    let released = 0;
+    const d = fromFrameDetector({
+      id: "x",
+      label: "x",
+      detector: { detect: () => Promise.resolve(frame()), release: () => void released++ },
+    });
+    const start = (c = controller()) => d.start({ video: {}, emit: () => {}, signal: c.signal }).then(() => c);
+    await start();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(released).toBe(0);
+    await start();
+    expect(released).toBe(1);
+    await d.stop();
+    await d.stop();
+    expect(released).toBe(2);
+    (await start()).abort();
+    expect(released).toBe(3);
+    vi.useRealTimers();
+  });
+});
+
 describe("TurnTracker options and matching", () => {
   it("keeps defaults for options passed as undefined", () => {
     const t = new TurnTracker({ stableFrames: undefined, minConfidence: undefined, matchRadiusMm: undefined });

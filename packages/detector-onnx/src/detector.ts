@@ -81,6 +81,8 @@ export interface DetectOptions {
   stopped?: () => boolean;
 }
 
+type Context2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+
 const STRIDE = 4;
 /**
  * Distance from board centre to the calibration points as a fraction of the crop
@@ -92,17 +94,27 @@ const CAL_RADIUS_IN_CROP = 0.377;
  * that is small in the picture, or narrow because the phone stands to the side, is too small for the model there.
  */
 const EXTRA_LOOKS = [1.5, 2];
+/** How long a new detect() waits for one that was stopped. After this it hangs, and may never end. */
+const STUCK_AFTER_MS = 2000;
+
+/** One detect() call. */
+interface Pass {
+  /** False while it waits for the one before. */
+  begun: boolean;
+  stopped: () => boolean;
+  done: Promise<void>;
+}
 
 export class Detector {
   readonly backend: string;
   private lastCrop: Crop | null = null;
   private nextLook = 0;
-  /** Settles when the detect() before is done. */
-  private turn: Promise<void> = Promise.resolve();
+  /** The last detect() that isn't done. */
+  private last: Pass | null = null;
   /** The frame that is looked at, when it could change in the meantime. */
   private kept: OffscreenCanvas | HTMLCanvasElement | null = null;
   private canvas: OffscreenCanvas | HTMLCanvasElement;
-  private ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+  private ctx: Context2D;
   private input: Float32Array;
   private ort: typeof OrtNs;
   private session: OrtNs.InferenceSession;
@@ -131,9 +143,9 @@ export class Detector {
     this.maxDarts = maxDarts;
     this.backend = backend;
     this.canvas = newCanvas(size, size);
-    const ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+    const ctx: Context2D | null = this.canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("2D canvas not available");
-    this.ctx = ctx as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+    this.ctx = ctx;
     this.input = new Float32Array(3 * size * size);
   }
 
@@ -188,19 +200,35 @@ export class Detector {
    * pass on a square fitted to the board, and only that result counts.
    *
    * All looks are at the same picture, also of a playing video, and the page gets a turn between them. Calls wait for
-   * each other: the model never runs twice at once.
+   * each other, so the model doesn't run twice at once. Only one that was stopped and hangs is not waited for.
    */
   async detect(frame: Frame, opts: DetectOptions = {}): Promise<DetectionResult> {
-    const before = this.turn;
-    let done!: () => void;
-    this.turn = new Promise((resolve) => (done = resolve));
+    const before = this.last;
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => (finish = resolve));
+    const pass: Pass = { begun: false, stopped: () => opts.stopped?.() ?? false, done };
+    this.last = pass;
     try {
-      await before;
+      if (before) await itsEnd(before);
       stopIf(opts.stopped);
+      pass.begun = true;
       return await this.detectNow(this.keep(frame), opts);
     } finally {
-      done();
+      // Not when a newer one is using the canvas already.
+      if (this.last === pass) {
+        this.last = null;
+        if (pass.stopped()) this.release();
+      }
+      finish();
     }
+  }
+
+  /** Let go of the last picture, for when the camera stops. */
+  release(): void {
+    if (this.kept) this.kept.width = this.kept.height = 0;
+    this.kept = null;
+    this.ctx.clearRect(0, 0, this.size, this.size);
+    this.input.fill(0);
   }
 
   private async detectNow(frame: Frame, { crop, stopped }: DetectOptions): Promise<DetectionResult> {
@@ -232,7 +260,7 @@ export class Detector {
     if (!canChange(frame) || !width || !height) return frame;
     this.kept ??= newCanvas(width, height);
     if (this.kept.width !== width || this.kept.height !== height) Object.assign(this.kept, { width, height });
-    const context = this.kept.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    const context: Context2D | null = this.kept.getContext("2d");
     if (!context) return frame;
     context.drawImage(frame, 0, 0, width, height);
     return this.kept;
@@ -300,6 +328,18 @@ function newCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasE
   return typeof OffscreenCanvas !== "undefined"
     ? new OffscreenCanvas(width, height)
     : Object.assign(document.createElement("canvas"), { width, height });
+}
+
+/** Waits until a pass is done, or until it has been stopped for a while and still isn't. */
+async function itsEnd(pass: Pass): Promise<void> {
+  let over = false;
+  while (!over) {
+    const stopped = pass.begun && pass.stopped();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(stopped), STUCK_AFTER_MS)));
+    over = await Promise.race([pass.done.then(() => true), late]);
+    clearTimeout(timer);
+  }
 }
 
 function stopIf(stopped: DetectOptions["stopped"]): void {

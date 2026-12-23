@@ -82,6 +82,7 @@ export function cameraModelDetector(
       label: "Camera model",
       hasNewPicture: pictureCheck(),
       detector: {
+        release: () => model.release(),
         async detect(video, stopped) {
           // Rejects after a stop, so nothing below hears of an old frame.
           const r = await model.detect(video, { stopped });

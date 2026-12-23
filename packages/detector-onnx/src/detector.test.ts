@@ -23,6 +23,8 @@ type Model = (crop: Crop) => { points: Point[]; confidence?: number } | null;
 let looks: Crop[] = [];
 /** Which picture of the video each look was at. */
 let pictures: (number | undefined)[] = [];
+/** Every canvas there is, with the picture that is on it. */
+let canvases: { width: number; height: number; picture: number | undefined }[] = [];
 
 /** A Detector whose canvas remembers the crop, and whose model answers from it. */
 async function detector(
@@ -39,9 +41,12 @@ async function detector(
       constructor(
         public width: number,
         public height: number,
-      ) {}
+      ) {
+        canvases.push(this);
+      }
       getContext = () => ({
         fillRect: () => {},
+        clearRect: () => (this.picture = undefined),
         drawImage: (from: { picture?: number }, x: number, y: number, size: number) => {
           this.picture = from.picture;
           crop = { x, y, size };
@@ -102,6 +107,7 @@ const zoomOf = (c: Crop) => Math.round((square.size / c.size) * 100) / 100;
 beforeEach(() => {
   looks = [];
   pictures = [];
+  canvases = [];
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -383,5 +389,128 @@ describe("between two looks at a frame", () => {
     await first;
     await expect(second).rejects.toThrow("stopped");
     expect(looks).toHaveLength(2);
+  });
+});
+
+describe("a look that never ends", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** The first look hangs until `end` is called; the others are done at once. */
+  const hanging = async () => {
+    let end!: () => void;
+    const first = new Promise<void>((resolve) => (end = resolve));
+    let nth = 0;
+    const d = await detector(
+      () => () => null,
+      true,
+      () => (nth++ === 0 ? first : Promise.resolve()),
+    );
+    return { d, end };
+  };
+  /** What became of a promise so far. */
+  const follow = (p: Promise<unknown>) => {
+    const f = { state: "waiting" };
+    p.then(
+      () => (f.state = "result"),
+      (e: Error) => (f.state = e.message),
+    );
+    return f;
+  };
+
+  it("doesn't hold up the next start for more than 2 seconds", async () => {
+    const { d, end } = await hanging();
+    let stopped = false;
+    const old = follow(d.detect(frame, { stopped: () => stopped }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    stopped = true;
+    const next = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(next.state).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(next.state).toBe("result");
+    // And the ones after it don't wait at all.
+    const later = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(later.state).toBe("result");
+    // Back after all: still no result, and nothing goes wrong.
+    end();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(old.state).toBe("stopped");
+    const last = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(last.state).toBe("result");
+  });
+
+  it("is waited for as long as it takes when nobody stopped it", async () => {
+    const { d, end } = await hanging();
+    const slow = follow(d.detect(frame));
+    const stoppedInLine = follow(d.detect(frame, { stopped: () => true }));
+    const next = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([slow.state, stoppedInLine.state, next.state]).toEqual(["waiting", "waiting", "waiting"]);
+    expect(looks).toHaveLength(1);
+    end();
+    await vi.advanceTimersByTimeAsync(10);
+    expect([slow.state, stoppedInLine.state, next.state]).toEqual(["result", "stopped", "result"]);
+  });
+});
+
+describe("the picture of the camera", () => {
+  class Video {
+    picture = 7;
+    videoWidth = W;
+    videoHeight = H;
+  }
+  const video = () => {
+    vi.stubGlobal("HTMLVideoElement", Video);
+    return new Video() as unknown as HTMLVideoElement;
+  };
+  const left = () => canvases.filter((c) => c.width > 0 && c.picture !== undefined);
+
+  it("is gone after a pass that was stopped", async () => {
+    let stopped = false;
+    const d = await detector(() => () => {
+      stopped = true;
+      return null;
+    });
+    await expect(d.detect(video(), { stopped: () => stopped })).rejects.toThrow("stopped");
+    expect(left()).toEqual([]);
+  });
+
+  it("is gone when it is released between two passes, and the next pass works", async () => {
+    const d = await detector(() => () => null);
+    const v = video();
+    await d.detect(v);
+    expect(left().length).toBeGreaterThan(0);
+    d.release();
+    expect(left()).toEqual([]);
+    pictures = [];
+    await d.detect(v);
+    expect(pictures).toEqual([7, 7]);
+  });
+
+  it("of the next start stays when a pass from before the stop ends late", async () => {
+    vi.useFakeTimers();
+    let end!: () => void;
+    const first = new Promise<void>((resolve) => (end = resolve));
+    let nth = 0;
+    const d = await detector(
+      () => () => null,
+      true,
+      () => (nth++ === 0 ? first : Promise.resolve()),
+    );
+    const v = video();
+    const old = expect(d.detect(v, { stopped: () => nth > 0 })).rejects.toThrow("stopped");
+    await vi.advanceTimersByTimeAsync(10);
+    const next = d.detect(v);
+    // Its first look is done and it is in the pause before the second.
+    await vi.advanceTimersByTimeAsync(2000);
+    end();
+    await vi.advanceTimersByTimeAsync(10);
+    await old;
+    await next;
+    expect(pictures).toEqual([7, 7, 7]);
+    vi.useRealTimers();
   });
 });

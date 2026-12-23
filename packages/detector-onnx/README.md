@@ -28,7 +28,7 @@ if (r.boardFound) for (const d of r.darts) console.log(d.segment, d.confidence, 
 
 Pass `trackBoard: true` to `Detector.create` to start from the previous frame's board square instead: one pass per frame for a fixed camera. While it has no board, it takes one extra look per frame, 1.5 and 2 times in turn. Pass `{ crop }` to `detect` to choose the square yourself.
 
-Every look in one call is at the same picture, also of a playing video, and the page gets a turn between two looks. Calls wait for each other, so the model never runs twice at once. Pass `{ stopped: () => boolean }` to give up early: once it says `true`, the call rejects instead of giving a result.
+Every look in one call is at the same picture, also of a playing video, and the page gets a turn between two looks. Calls wait for each other, so the model doesn't run twice at once. Pass `{ stopped: () => boolean }` to give up early: once it says `true`, the call rejects instead of giving a result, and one that still isn't done 2 seconds later no longer holds up the next. `release()` lets go of the last picture, for when the camera stops.
 
 `boardView(calibration, width, height)` says how the camera sees a board, from its four calibration points, or `null` when they can't be one. `oval` is the short side of the board's oval divided by its long side: 1 straight in front, 0.87 at 30, 0.71 at 45, 0.5 at 60 degrees. `fill` is the longest side of the double ring as part of the short side of the picture.
 

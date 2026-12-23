@@ -119,6 +119,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
         timers.clearTimeout(watchHandle);
         ctx.signal.removeEventListener("abort", teardown);
         if (stopCurrent === teardown) stopCurrent = null;
+        o.detector.release?.();
       };
       // 0 or absent: this browser doesn't count them.
       const frameCount = () => video.getVideoPlaybackQuality?.().totalVideoFrames || undefined;

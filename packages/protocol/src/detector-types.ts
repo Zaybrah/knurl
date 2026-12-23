@@ -64,4 +64,6 @@ export interface BoardFrameDetector<Frame = unknown> {
    * the result itself. It may then reject.
    */
   detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult>;
+  /** Called at every stop: let go of the last picture. */
+  release?(): void;
 }
