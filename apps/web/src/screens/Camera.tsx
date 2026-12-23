@@ -143,6 +143,7 @@ export function Camera({ code }: { code: string }) {
           />
           <span data-testid="detector-status">{STATUS_TEXT[detector.status]}</span>
         </span>
+        <RecordingPill log={log} />
         <label className="pill">
           <span className="k-sr">Scoring source</span>
           <select
@@ -166,7 +167,6 @@ export function Camera({ code }: { code: string }) {
             </option>
           </select>
         </label>
-        <RecordingPill log={log} />
       </div>
       {useModel ? (
         <p className="muted">

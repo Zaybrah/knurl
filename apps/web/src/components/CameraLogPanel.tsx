@@ -1,4 +1,4 @@
-import { Button } from "@knurl/ui";
+import { Banner, Button } from "@knurl/ui";
 import manifest from "@knurl/detector-onnx/model.json";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { CameraLog, MAX_LOG_BYTES, storedPieces } from "../cameraLog";
@@ -42,15 +42,16 @@ export function useCameraLog(): CameraLog {
   return log;
 }
 
-/** Says that a log is being recorded, next to the camera's status. */
+/** Says that a log is being recorded, or that recording failed, next to the camera's status. */
 export function RecordingPill({ log }: { log: CameraLog }) {
-  const { recording, full } = useSyncExternalStore(log.subscribe, log.current);
-  return recording ? (
+  const { recording, full, problem } = useSyncExternalStore(log.subscribe, log.current);
+  if (!recording && !problem) return null;
+  return (
     <span className="pill" data-testid="log-recording">
-      <span className="dot dot--bad" aria-hidden="true" />
-      {full ? "Recording log (full)" : "Recording log"}
+      <span className={problem ? "dot dot--bad" : "dot"} aria-hidden="true" />
+      {problem ? "Log stopped" : full ? "Recording log (full)" : "Recording log"}
     </span>
-  ) : null;
+  );
 }
 
 const megabytes = (bytes: number) => (bytes < 100_000 ? "less than 0.1 MB" : `${(bytes / 1e6).toFixed(1)} MB`);
@@ -70,7 +71,7 @@ export function CameraLogPanel({ log, available }: { log: CameraLog; available: 
   const { recording, size, full, problem } = useSyncExternalStore(log.subscribe, log.current);
   const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  if (!available && !recording && size === 0) return null;
+  if (!available && !recording && !problem && size === 0) return null;
   const attempt = (work: Promise<void>, message: string) => {
     setFailed(null);
     setSaved(null);
@@ -86,23 +87,29 @@ export function CameraLogPanel({ log, available }: { log: CameraLog; available: 
     setSaved(name);
   };
   return (
-    <details data-testid="camera-log">
+    <details className="camera-log" data-testid="camera-log">
       <summary>Camera log</summary>
-      <div className="stack camera-log">
+      <div className="stack">
         <p className="muted">
-          Helps to find out later why a dart was scored wrong. It records where the camera saw darts and when, what this
-          phone sent, and the score. No pictures and no names. The log stays on this phone until you save it as a file.
+          Helps find out later why a dart was scored wrong. It records the darts the camera saw and when, what this
+          phone sent, and the score. No pictures or names. The log stays on this phone; save it as a file to share it.
         </p>
-        <p className="muted">
-          {recording
-            ? "Recording is on, also after this page reloads. Press Stop recording to turn it off."
-            : "Recording is off."}
-        </p>
+        <p className="muted">{recording ? "Recording. It continues if this page reloads." : "Recording is off."}</p>
+        {full && (
+          <p role="status" data-testid="log-full">
+            The log is full ({MAX_LOG_BYTES / 1e6} MB).{" "}
+            {recording
+              ? "Recording continues, but new parts replace the oldest ones. Save it now to keep what's there."
+              : "If you record more, new parts replace the oldest ones."}
+          </p>
+        )}
         <Button
           onClick={() => {
             remember(!recording);
-            if (recording) void log.stop();
-            else log.start(about());
+            if (recording) return void log.stop();
+            setFailed(null);
+            setSaved(null);
+            log.start(about());
           }}
         >
           {recording ? "Stop recording" : "Start recording"}
@@ -112,30 +119,25 @@ export function CameraLogPanel({ log, available }: { log: CameraLog; available: 
             <Button onClick={() => attempt(save(), "The log could not be saved. Try again.")}>
               Save log as a file ({megabytes(size)})
             </Button>
-            <Button
-              variant="ghost"
-              disabled={recording}
-              onClick={() => {
-                if (window.confirm("Delete the camera log from this phone?"))
-                  attempt(log.clear(), "The log could not be deleted. Try again.");
-              }}
-            >
-              Delete log
-            </Button>
+            {!recording && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  if (window.confirm("Delete the camera log from this phone?"))
+                    attempt(log.clear(), "The log could not be deleted. Try again.");
+                }}
+              >
+                Delete log
+              </Button>
+            )}
           </>
-        )}
-        {full && (
-          <p role="status" data-testid="log-full">
-            The log has reached its limit of {MAX_LOG_BYTES / 1e6} MB. New parts now replace the oldest ones, so save it
-            if you want to keep those.
-          </p>
         )}
         {saved && (
           <p role="status" className="camera-log__saved">
             Look for {saved} in your downloads. The log also stays here until you delete it.
           </p>
         )}
-        {(problem ?? failed) && <p role="alert">{problem ?? failed}</p>}
+        {(problem ?? failed) && <Banner tone="bad">{problem ?? failed}</Banner>}
       </div>
     </details>
   );

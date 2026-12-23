@@ -1394,8 +1394,10 @@ a {
   gap: var(--k-space-2);
   flex-wrap: wrap;
 }
-.camera-log {
-  padding-top: var(--k-space-2);
+.camera-log > summary {
+  padding: var(--k-space-3) 0;
+  color: var(--k-ink-muted);
+  cursor: pointer;
 }
 .camera-log__saved {
   overflow-wrap: anywhere;
