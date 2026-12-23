@@ -485,6 +485,86 @@ describe("server", () => {
     void b;
   });
 
+  describe("guessing a room's code over the WebSocket", () => {
+    /** Tries to join over a real connection, from this address. Returns every answer up to the end. */
+    async function setupJoins(options: { unknownRoomsPerMinute?: number } = {}) {
+      const clock = { now: Date.now() };
+      const app = await start(undefined, { ...options, now: () => clock.now });
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      const { port } = app.server.address() as AddressInfo;
+      const join = (room: string, address: string, role = "remote") =>
+        new Promise<{ answer: string; leave: () => Promise<void> }>((resolve, reject) => {
+          const headers = { "x-forwarded-for": address };
+          const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
+          cleanup.push(() => ws.terminate());
+          const types: string[] = [];
+          const left = new Promise<void>((done) => ws.on("close", () => done()));
+          const leave = () => (ws.close(), left);
+          ws.on("open", () => ws.send(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room, role })));
+          ws.on("message", (data: Buffer) => {
+            types.push((JSON.parse(data.toString()) as ServerMessage).type);
+            if (types.includes("state")) resolve({ answer: "joined", leave });
+          });
+          ws.on("close", (code) => resolve({ answer: [...types, code].join(" "), leave }));
+          ws.on("error", reject);
+        });
+      return { app, clock, join, room: await createRoom(app) };
+    }
+
+    it("gives right and wrong codes the same answer once the limit is reached, until the minute is over", async () => {
+      const { clock, join, room } = await setupJoins();
+      const guesser = "203.0.113.9";
+      const answers = new Set<string>();
+      for (let i = 0; i < 120; i += 20) {
+        const tries = Array.from({ length: 20 }, (_, k) => join(`AAAA${100 + i + k}`, guesser));
+        for (const t of await Promise.all(tries)) answers.add(t.answer);
+      }
+      expect([...answers]).toEqual(["error 4404"]);
+      for (const code of ["AAAA22", room, "AAAA23", room]) expect((await join(code, guesser)).answer).toBe("1013");
+      expect((await join(room, "203.0.113.10")).answer).toBe("joined");
+      // What was refused doesn't count, so it isn't refused for ever.
+      clock.now += 60_000;
+      expect((await join(room, guesser)).answer).toBe("joined");
+    });
+
+    it("never refuses a phone that keeps losing its connection, also next to someone who guesses", async () => {
+      const { join, room } = await setupJoins({ unknownRoomsPerMinute: 3 });
+      const home = "203.0.113.9";
+      for (let i = 0; i < 150; i++) {
+        const phone = await join(room, home, "camera");
+        expect(phone.answer, `time ${i}`).toBe("joined");
+        await phone.leave();
+        // Someone in the same house tries codes.
+        if (i >= 50 && i < 60) await join(`AAAA${i}`, home);
+      }
+      expect((await join("AAAA22", home)).answer).toBe("1013");
+    });
+
+    it("lets a home with a TV and nine phones in, each with some mistakes in the code", async () => {
+      const { join, room } = await setupJoins();
+      const home = "2001:db8:1:2::";
+      const answers = await Promise.all(
+        Array.from({ length: 10 }, async (_, i) => {
+          for (const typo of ["2", "3", "4"]) await join(`AAAA${i}${typo}`, `${home}${i + 1}`);
+          return (await join(room, `${home}${i + 1}`, i ? "remote" : "scoreboard")).answer;
+        }),
+      );
+      expect(answers).toEqual(Array<string>(10).fill("joined"));
+    });
+
+    it("counts by the same address as the other limits: an IPv6 /64 is one, and a made-up header changes nothing", async () => {
+      const { join, room } = await setupJoins({ unknownRoomsPerMinute: 2 });
+      await join("AAAA22", "2001:db8:1:2::1");
+      await join("AAAA23", "2001:db8:1:2::2");
+      expect((await join(room, "2001:db8:1:2::3")).answer).toBe("1013");
+      expect((await join(room, "2001:db8:1:3::1")).answer).toBe("joined");
+      // One proxy is trusted, so only the last address counts.
+      await join("AAAA22", "8.8.8.8, 203.0.113.9");
+      await join("AAAA23", "8.8.4.4, 203.0.113.9");
+      expect((await join(room, "1.1.1.1, 203.0.113.9")).answer).toBe("1013");
+    });
+  });
+
   it("caps the sockets waiting for hello across all addresses, closing more with 1013", async () => {
     const app = await start(undefined, { pendingSocketsTotal: 2 });
     const room = await createRoom(app);

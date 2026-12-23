@@ -29,6 +29,7 @@ import {
 } from "@knurl/rules";
 import { CameraVisits } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
+import type { JoinGate } from "./join-limit";
 import type { Store } from "./store";
 
 export interface Connection {
@@ -90,8 +91,8 @@ class HubError extends Error {
   }
 }
 
-/** WebSocket close codes the hub uses. */
-export const CLOSE = CLOSE_CODES;
+/** WebSocket close codes the hub uses. `later` is a standard one: a page tries again by itself. */
+export const CLOSE = { ...CLOSE_CODES, later: 1013 } as const;
 
 const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
 /** Ops remembered per game (far more than a phone queues while offline), and games remembered. */
@@ -170,7 +171,8 @@ export class Hub {
     return { members: [], game: g ? { id: g.id, log: g.log } : null };
   }
 
-  open(conn: Connection): Session {
+  /** `gate`: whether this connection may still try to join a room. */
+  open(conn: Connection, gate?: JoinGate): Session {
     let joined: { room: Room; member: Member } | null = null;
     // A page on protocol 0, from before state messages changed: see legacyHello.
     let legacy: ReturnType<typeof setInterval> | null = null;
@@ -218,7 +220,9 @@ export class Hub {
         if (msg.type === "ping") return conn.send({ type: "pong" });
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);
+          if (gate && !gate.allows(msg.room)) return conn.close(CLOSE.later, "try again later");
           if (!this.store.roomExists(msg.room)) {
+            gate?.noSuchRoom();
             error("no-room", `Room ${msg.room} does not exist`, msg.id);
             return conn.close(CLOSE.noRoom, "no such room");
           }
@@ -233,6 +237,7 @@ export class Hub {
           room.seq++;
           room.members.set(member.clientId, { conn, member, joined: room.seq });
           joined = { room, member };
+          gate?.wasIn(room.code);
           this.store.touchRoom(room.code);
           conn.send({
             type: "welcome",
@@ -313,6 +318,7 @@ export class Hub {
         if (!joined) return;
         const { room, member } = joined;
         joined = null;
+        gate?.wasIn(room.code);
         room.members.delete(member.clientId);
         room.cameras.left(member.clientId);
         if (room.members.size === 0) return void this.rooms.delete(room.code);
