@@ -42,6 +42,10 @@ export interface DetectionResult {
   boardFound: boolean;
   /** Dart tips, most confident first. Empty when the board was not found. */
   darts: Dart[];
+  /** Tips that don't count, most confident first: too weak to be sure of, or more than maxDarts. At most MAX_OTHERS. */
+  others: Dart[];
+  /** What ran the model: "webgpu" or "wasm". */
+  backend: string;
   crop: Crop;
   /** The size of the frame, which all positions are in. */
   frame: { width: number; height: number };
@@ -84,6 +88,9 @@ export interface DetectOptions {
 type Context2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 
 const STRIDE = 4;
+/** Tips below this confidence are left out altogether. */
+const WEAKEST = 0.1;
+const MAX_OTHERS = 5;
 /**
  * Distance from board centre to the calibration points as a fraction of the crop
  * side in the training crops. Used to size the next crop from a found board.
@@ -318,7 +325,14 @@ export class Detector {
       this.calThreshold,
       this.maxDarts,
     );
-    return { ...result, crop, frame: frameSize(frame), inferenceMs, totalMs: performance.now() - t0 };
+    return {
+      ...result,
+      backend: this.backend,
+      crop,
+      frame: frameSize(frame),
+      inferenceMs,
+      totalMs: performance.now() - t0,
+    };
   }
 
   async dispose(): Promise<void> {
@@ -421,7 +435,7 @@ export function decodeOutputs(
   dartThreshold: number,
   calThreshold: number,
   maxDarts: number,
-): Omit<DetectionResult, "crop" | "frame" | "inferenceMs" | "totalMs"> {
+): Omit<DetectionResult, "backend" | "crop" | "frame" | "inferenceMs" | "totalMs"> {
   const plane = g * g;
   const toFrame = (idx: number): Point => {
     const y = Math.floor(idx / g);
@@ -447,19 +461,23 @@ export function decodeOutputs(
   const boardFound = calibration.every((p) => p.confidence >= calThreshold) && isBoard(calibration);
   const h = boardFound ? homography(calibration, CALIBRATION_MM) : null;
   const darts: Dart[] = [];
+  const others: Dart[] = [];
   if (h) {
     const cand: [number, number][] = [];
     for (let i = 0, o = 4 * plane; i < plane; i++) {
       const v = peaks[o + i]!;
-      if (v >= dartThreshold) cand.push([v, i]);
+      if (v >= Math.min(WEAKEST, dartThreshold)) cand.push([v, i]);
     }
     cand.sort((a, b) => b[0] - a[0]);
-    for (const [conf, idx] of cand.slice(0, maxDarts)) {
+    for (const [conf, idx] of cand) {
+      const counts = conf >= dartThreshold && darts.length < maxDarts;
+      if (!counts && others.length >= MAX_OTHERS) break;
       const p = toFrame(idx);
       const b = applyHomography(h, p);
       const segment = segmentAt(b.x, b.y);
-      darts.push({ ...p, boardX: b.x, boardY: b.y, segment, score: segmentValue(segment), confidence: conf });
+      const dart = { ...p, boardX: b.x, boardY: b.y, segment, score: segmentValue(segment), confidence: conf };
+      (counts ? darts : others).push(dart);
     }
   }
-  return { calibration, boardFound: h !== null, darts };
+  return { calibration, boardFound: h !== null, darts, others };
 }

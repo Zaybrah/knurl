@@ -86,6 +86,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
   const now = o.now ?? (() => timers.performance?.now() ?? Date.now());
   const minGap = 1000 / (o.maxFps ?? 10);
   let stopCurrent: (() => void) | null = null;
+  let current: TurnTracker | null = null;
   return {
     id: o.id,
     label: o.label,
@@ -96,7 +97,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       stopCurrent?.();
       if (ctx.signal.aborted) return Promise.resolve();
 
-      const tracker = new TurnTracker(o);
+      const tracker = (current = new TurnTracker(o));
       let last = -Infinity;
       let lastDone = now();
       let running = true;
@@ -200,5 +201,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       stopCurrent?.();
       return Promise.resolve();
     },
+    visitOver: () => current?.visitOver(),
+    visitBack: () => current?.visitBack(),
   };
 }

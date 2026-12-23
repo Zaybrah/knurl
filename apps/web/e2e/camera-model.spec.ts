@@ -108,6 +108,26 @@ test("the camera model scores with the camera picture scrolled out of view", asy
   await ctx.close();
 });
 
+test("Darts out clears the camera's own count, and doesn't count a dart again that is still there", async ({
+  browser,
+}) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  // The dart in the bull never goes away, like something on the board that the model takes for a dart.
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  await camera.getByLabel("Scoring source").selectOption("model");
+  const rings = camera.locator(".camera-lines__dart");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
+  await expect(rings).toHaveCount(1);
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
+  await expect(rings).toHaveCount(0);
+  await camera.waitForTimeout(2000);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
+  await expect(rings).toHaveCount(0);
+  await camera.context().close();
+  await ctx.close();
+});
+
 test("a frozen camera picture shows as paused, and scoring starts once it moves", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const model = moment();
@@ -640,7 +660,12 @@ test("after deleting a camera log while the storage doesn't answer, nothing is r
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));
+  const reported = camera.waitForRequest((r) => r.url().endsWith("/api/client-errors"));
   await camera.getByLabel("Scoring source").selectOption("model");
+  const report = (await reported).postDataJSON() as { message: string; route: string };
+  expect(report.message).toMatch(/^Camera model: starting the model failed \((has|no) WebGPU\): no execution provider/);
+  expect(report.route).toBe("/r/:code/camera");
+  expect(JSON.stringify(report)).not.toContain(code);
   await expect(camera.getByTestId("detector-status")).toHaveText("Detector error", { timeout: 30_000 });
   // The runtime loaded and tried the file: the error is about the model, not a missing script.
   await expect(camera.getByTestId("detector-message")).toContainText("no execution provider worked");

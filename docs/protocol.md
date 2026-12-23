@@ -433,7 +433,7 @@ A detector that only reports segments, without positions, works fine: its darts 
 
 ```ts
 type DetectorEvent =
-  | { type: "dart"; dart: { segment: string; x?: number; y?: number; confidence?: number } }
+  | { type: "dart"; dart: { segment: string; x?: number; y?: number; confidence?: number }; newVisit?: true }
   | { type: "takeout" }
   | { type: "status"; status: "starting" | "ready" | "no-board" | "paused" | "error"; message?: string };
 
@@ -443,17 +443,20 @@ interface Detector<Video = unknown> {
   readonly needsCamera: boolean;
   start(ctx: { video: Video | null; emit(e: DetectorEvent): void; signal: AbortSignal }): Promise<void>;
   stop(): Promise<void>;
+  visitOver?(): void; // a person ended the visit: what is in the board now is old
+  visitBack?(): void; // that was undone
 }
 ```
 
 In the browser, `Video` is the camera's `HTMLVideoElement`. The types are generic so the package does not depend on DOM types.
 
-A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. In each frame, every dart already counted takes at most one tip within 10 mm of it. A tip that is left over in 3 consecutive frames is a new dart. Within 10 mm of a dart already counted, or of a more confident new tip, it also needs a confidence of at least 0.65 (`closeMinConfidence`) in each of those frames, because models often report a flight or barrel as a weak second tip there. If your model scores confidence differently, set that option to match. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. Print outside the double ring, such as a logo or a number, can look like a dart: a place there where a tip is seen in the first 10 frames without anything inside the ring, or where one shows up and then stays away for 5 frames before it counts, is part of the board until the detector starts again. It never counts and never holds up a takeout. Any other tip outside the ring is a miss. So a model should give all tips it finds, not just three: the tracker uses the three most confident ones that are not print. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
+A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. In each frame, every dart already counted takes at most one tip within 10 mm of it. A tip that is left over in 3 consecutive frames is a new dart. Within 10 mm of a dart already counted, or of a more confident new tip, it also needs a confidence of at least 0.65 (`closeMinConfidence`) in each of those frames, because models often report a flight or barrel as a weak second tip there. If your model scores confidence differently, set that option to match. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. Print outside the double ring, such as a logo or a number, can look like a dart: a place there where a tip is seen in the first 10 frames without anything inside the ring, or where one shows up and then stays away for 5 frames before it counts, is part of the board until the detector starts again. It never counts and never holds up a takeout. Any other tip outside the ring is a miss. So a model should give all tips it finds, not just three: the tracker uses the three most confident ones that are not print. When a person ends the visit (`visitOver`), the tips seen in the last 5 frames are old: they don't count for as long as they stay, and one that was gone for 5 frames can count again. The next new dart then starts a new visit without a takeout (`newVisit`), unless the board was seen empty first. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
 
 ```ts
 interface FrameResult {
   boardFound: boolean;
   darts: Array<{ boardX: number; boardY: number; segment: string; confidence: number }>;
+  others?: Array<{ boardX: number; boardY: number; segment: string; confidence: number }>; // tips that don't count
 }
 
 interface BoardFrameDetector<Frame = unknown> {
