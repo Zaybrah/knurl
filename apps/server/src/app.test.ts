@@ -540,6 +540,25 @@ describe("server", () => {
       expect((await join("AAAA22", home)).answer).toBe("1013");
     });
 
+    it("counts the day from when a phone left, not from when it came in", async () => {
+      const { clock, join, room } = await setupJoins({ unknownRoomsPerMinute: 1 });
+      const home = "203.0.113.9";
+      const tv = await join(room, home, "scoreboard");
+      clock.now += 30 * 3_600_000;
+      await tv.leave();
+      // The server hears of it a moment later.
+      await new Promise((r) => setTimeout(r, 100));
+      clock.now += 23 * 3_600_000;
+      await join("AAAA22", home);
+      expect((await join("AAAA23", home)).answer).toBe("1013");
+      expect((await join(room, home)).answer).toBe("joined");
+    });
+
+    it("doesn't count rooms that exist", async () => {
+      const { app, join } = await setupJoins({ unknownRoomsPerMinute: 2 });
+      for (let i = 0; i < 6; i++) expect((await join(await createRoom(app), "203.0.113.9")).answer).toBe("joined");
+    });
+
     it("lets a home with a TV and nine phones in, each with some mistakes in the code", async () => {
       const { join, room } = await setupJoins();
       const home = "2001:db8:1:2::";
