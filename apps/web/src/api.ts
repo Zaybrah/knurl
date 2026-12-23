@@ -19,6 +19,7 @@ export async function roomExists(code: string): Promise<boolean> {
     throw new Error("Cannot reach the Knurl server. Check your connection and try again.");
   }
   if (res.status === 404) return false;
+  if (res.status === 429) throw new Error("Too many tries from this network; try again in a minute");
   if (!res.ok) throw new Error(`The server could not look up the room (${res.status})`);
   return true;
 }

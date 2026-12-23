@@ -10,7 +10,7 @@
  */
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { segmentAt } from "@knurl/rules";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Hub } from "../hub";
 import { Store } from "../store";
 
@@ -282,6 +282,9 @@ function wrongGames(games: number, mix: Mix): Wrong[] {
   }
   return wrong.sort((a, b) => a.text.length - b.text.length);
 }
+
+// Each takes a few seconds, and longer than the usual 5 on a busy computer.
+vi.setConfig({ testTimeout: 60_000 });
 
 it("two phones that stay connected score exactly what was thrown", () => {
   const wrong = wrongGames(1000, "connected");

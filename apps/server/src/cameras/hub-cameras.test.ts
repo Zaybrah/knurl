@@ -638,6 +638,22 @@ describe("joining, leaving and coming back", () => {
     expect(g.player()).toBe(1);
   });
 
+  it("goes on in a new game after some turns of the old one, for both phones", () => {
+    const g = setup();
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    for (const c of [a, b]) c.sees(...T20);
+    for (const c of [a, b]) c.takeout();
+    for (const c of [a, b]) c.sees(...D3);
+    expect(g.player()).toBe(1);
+    g.clock.now += 3000;
+    g.phone.send({ type: "game.start", config: x01() });
+    // Without a takeout, so for the cameras it is still the same visit.
+    expect(a.sees(...S11)).toBe("changed");
+    expect(b.sees(...S11)).toBe("merged");
+    expect(g.turn()).toBe("S11");
+    expect(g.player()).toBe(0);
+  });
+
   it("ignores darts after a bust or a win, without an error on the camera", () => {
     const g = setup({ kind: "x01", players: ["Ann", "Bob"], startScore: 40 });
     const [a, b] = [g.camera("a"), g.camera("b")];
@@ -1013,6 +1029,21 @@ describe("a dart that is held for the other phone", () => {
       expect(g.turn()).toBe("S11 T20 S2");
     }
   });
+});
+
+it.each([
+  [8000, "held"],
+  [8001, "changed"],
+] as const)("a camera that has been silent for %i ms: the other one's doubtful dart is %s", (silent, answer) => {
+  const g = setup();
+  const [a, b] = [g.camera("a"), g.camera("b")];
+  for (const c of [a, b]) c.status("watching");
+  for (const c of [a, b]) c.sees(...S11);
+  g.clock.now += silent - 300;
+  a.status("watching");
+  expect(a.sees(...T20)).toBe("changed");
+  g.clock.now += 300;
+  expect(a.sees(...D3)).toBe(answer);
 });
 
 describe("the camera's own count of its darts", () => {
@@ -1507,6 +1538,18 @@ describe("taking the darts out", () => {
     expect(g.turn(-2)).toBe("T20 D3 MISS");
     expect(g.turn()).toBe("S11");
     expect(g.a.sees(60, 60)).toBe(ms > 0 ? "held" : "");
+  });
+
+  it("gives a dart to the next player that lands where one of the visit before was", () => {
+    const g = start();
+    g.both(T20);
+    expect(g.a.takeout()).toBe("acked");
+    // This dart is the first moment to look. The visit is over by now, so it isn't the same dart again.
+    g.clock.now += 6000;
+    expect(g.a.sees(...T20)).toBe("changed");
+    expect(g.turn(-2)).toBe("T20 MISS MISS");
+    expect(g.turn()).toBe("T20");
+    expect(g.player()).toBe(1);
   });
 
   it("doesn't make people wait", () => {
