@@ -63,7 +63,12 @@ export async function trainingPhone(
     };
     draw();
     setInterval(draw, 100);
-    navigator.mediaDevices.getUserMedia = () => Promise.resolve(canvas.captureStream(10));
+    // A real camera takes longer to start than the page takes to show its switch.
+    navigator.mediaDevices.getUserMedia = async () => {
+      for (let i = 0; i < 20 && !document.querySelector("[data-testid=training-panel]"); i++)
+        await new Promise((r) => setTimeout(r, 50));
+      return canvas.captureStream(10);
+    };
   }, RING);
   const camera = await ctx.newPage();
   const sent: { info: TrainingPicture; jpeg: Uint8Array; url: string }[] = [];

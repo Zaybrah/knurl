@@ -10,11 +10,12 @@ import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { RoomUnavailable } from "../components/RoomUnavailable";
+import { TrainingSwitch } from "../components/TrainingSwitch";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending, type QueuedCommand } from "../pending";
-import { isSaving, useScoringFirst, useTraining } from "../training/useTraining";
+import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { useCameraStatus } from "../useCameraStatus";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useDetector } from "../useDetector";
@@ -69,6 +70,7 @@ export function Camera({ code }: { code: string }) {
     ).game;
   }, [snapshot, pending, manual]);
   useScoringFirst(training, pending.length > 0, game);
+  useInRoom(training, room.status === "open");
   useWakeLock(true);
   const [source, setSource] = useState<Source>(savedSource);
   // null while checking whether this server has the model file.
@@ -285,6 +287,7 @@ export function Camera({ code }: { code: string }) {
         </>
       )}
       <CameraView onVideo={setVideo} />
+      <TrainingSwitch training={training} tapping />
       <CameraLogPanel log={log} available={false} />
     </main>
   );

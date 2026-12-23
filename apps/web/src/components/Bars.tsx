@@ -1,5 +1,6 @@
 import type { Member } from "@knurl/protocol";
 import { Banner } from "@knurl/ui";
+import { Camera } from "lucide-react";
 import type { ReactNode } from "react";
 import type { RoomConnection } from "../useRoom";
 
@@ -58,7 +59,7 @@ export function PhoneBar({
   );
 }
 
-const savesPictures = (m: Member) => m.role === "camera" && m.camera?.pictures === true;
+export const savesPictures = (m: Member) => m.role === "camera" && m.camera?.pictures === true;
 
 /** "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. */
 export function picturesText(members: Member[]): string | null {
@@ -76,7 +77,7 @@ export function PicturesLine({ members }: { members: Member[] }) {
   if (!text) return null;
   return (
     <span className="device device--pictures" data-testid="device-pictures">
-      <span className="dot dot--ok" aria-hidden="true" />
+      <Camera aria-hidden="true" />
       {text}
     </span>
   );
@@ -99,14 +100,19 @@ export function DeviceDots({ members }: { members: Member[] }) {
       {(["camera", "remote"] as const).map((role) => {
         const on = has(role);
         const name = role === "camera" ? cameraName : "Remote";
+        const saves = role === "camera" && pictures !== null;
         return (
           <span
             key={role}
-            className={`device${on ? "" : " dim"}${role === "camera" && pictures ? " device--pictures" : ""}`}
+            className={`device${on ? "" : " dim"}${saves ? " device--pictures" : ""}`}
             data-testid={`device-${role}`}
             title={on && role === "camera" && named ? cameraName : undefined}
           >
-            <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
+            {saves ? (
+              <Camera aria-hidden="true" />
+            ) : (
+              <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
+            )}
             {on ? name : `No ${role}`}
           </span>
         );

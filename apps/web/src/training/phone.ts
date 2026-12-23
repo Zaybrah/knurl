@@ -29,6 +29,31 @@ export function saveDeletes(deletes: number): void {
   if (mine) saveKey({ ...mine, deletes });
 }
 
+const WHOLE_KEY = "knurl.training.whole";
+/** Pictures of the whole view show the most of the room. */
+const WHOLE_PER_HOUR = 5;
+const HOUR = 3_600_000;
+
+/**
+ * Whether one more picture of the whole view may be made now, and counts it. Kept on the phone and apart from the
+ * switch and the key, so that a reload, or turning it off and on, doesn't start the count again.
+ */
+export function countWholeView(now = Date.now()): boolean {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(WHOLE_KEY) ?? "[]");
+    // Also after a small change of the clock; one from far ahead would block it for good.
+    const last = (Array.isArray(saved) ? saved : []).filter(
+      (t): t is number => typeof t === "number" && Math.abs(now - t) < HOUR,
+    );
+    if (last.length >= WHOLE_PER_HOUR) return false;
+    localStorage.setItem(WHOLE_KEY, JSON.stringify([...last, now]));
+    return true;
+  } catch {
+    // What can't be counted isn't made.
+    return false;
+  }
+}
+
 /** Where pictures wait until they are sent. */
 export const WAITING = "knurl-training";
 

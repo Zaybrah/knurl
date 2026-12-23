@@ -52,8 +52,8 @@ export function Privacy() {
           Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller
           is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model;
           on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for training
-          pictures also keeps its key, whether saving is on, and the pictures it still has to send. The app's own files
-          are cached, so it starts quickly and keeps working offline.
+          pictures also keeps its key, whether saving is on, the pictures it still has to send, and when it last saved
+          the whole view. The app's own files are cached, so it starts quickly and keeps working offline.
         </li>
         <li>
           A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong.
@@ -77,17 +77,20 @@ export function Privacy() {
       <ul>
         <li>
           <b>What is saved:</b> during a game, a picture of the board after each dart, when the darts come out, when
-          someone changes the score, and when the board is empty or can't be found. It shows the board with some wall
-          around it. If the phone can't find the board, it can be the whole middle of the camera's view.
+          someone changes the score, and when the board is empty. It shows the board with some wall around it. If the
+          phone can't find the board, it can save the whole middle of the camera's view, with more of the room in it: at
+          most 5 times an hour for each phone.
         </li>
         <li>
           <b>People can get in a picture,</b> for example an arm, a hand or a face. While a phone saves pictures, its
-          camera page says "Saving pictures" and the TV says "Camera saves pictures".
+          camera page says "Saving pictures" and the TV says "Camera saves pictures". Without a connection to the room,
+          the phone makes no new pictures.
         </li>
         <li>
-          <b>With the pictures,</b> the server keeps the score, what the camera saw, and the date and time. It keeps no
-          player names, room code, network address or phone name with them. Until 2 days after the last picture, it
-          remembers which game they belong to, so that corrections and pictures sent later are included.
+          <b>With the pictures,</b> the server keeps the score, what the camera saw, the date and time, and a number for
+          the phone. It keeps no player names, room code, network address or phone name with them. Until 2 days after
+          the last picture, it remembers which game they belong to, so that corrections and pictures sent later are
+          included.
         </li>
         <li>
           <b>Where they go:</b> to the Knurl server you play on. Whoever has the private code can look at them, download
@@ -96,7 +99,10 @@ export function Privacy() {
         </li>
         <li>
           <b>How long:</b> until someone deletes them. They are not deleted together with the room. Deleting them
-          doesn't remove copies that were already downloaded, and doesn't undo training that was already done.
+          doesn't remove copies that were already downloaded, and doesn't undo training that was already done. Of each
+          deleted picture the server keeps a fingerprint for a year, so that the picture can't come back: a short code,
+          calculated from the file. Nobody can make the picture from it, or see what was in it. It also remembers for 2
+          days that an evening was deleted.
         </li>
         <li>
           <b>Stop or delete:</b> turn off "Save training pictures" under Camera settings on that phone. You can also

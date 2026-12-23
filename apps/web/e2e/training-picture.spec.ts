@@ -85,6 +85,7 @@ async function open(page: Page) {
       const picture = new Promise<WaitingPicture>((resolve) => (got = resolve));
       const outbox = { takes: () => true, deletes: () => 0, add: (p: WaitingPicture) => Promise.resolve(got(p)) };
       const camera = new TrainingCamera("ROOM22", outbox, (e) => failures.push(e));
+      camera.allow(true);
       const look = (darts: [number, number][], boardFound = true) => {
         now += 100;
         const points = marks.slice(0, 4).map(([x, y]) => ({ x, y, confidence: 0.9 }));

@@ -40,6 +40,7 @@ const quiet: OutboxState = { sent: 0, waiting: 0, thrownAway: false, trouble: nu
 function start({ load = () => Promise.resolve() }: { load?: () => Promise<void> } = {}) {
   const said: string[] = [];
   const failures: unknown[] = [];
+  const allowed: boolean[] = [];
   let made = 0;
   const outboxes: { state: OutboxState; set: (next: Partial<OutboxState>) => void }[] = [];
   const session = () => {
@@ -61,6 +62,7 @@ function start({ load = () => Promise.resolve() }: { load?: () => Promise<void> 
         received: say("received"),
         release: say("release"),
         discard: say("discard"),
+        allow: (a: boolean) => void allowed.push(a),
       },
       outbox: {
         ...{
@@ -87,7 +89,9 @@ function start({ load = () => Promise.resolve() }: { load?: () => Promise<void> 
     },
     (e) => failures.push(e),
   );
-  return { training, said, failures, made: () => made, outbox: () => outboxes.at(-1)! };
+  training.inRoom(true);
+  training.control("shown");
+  return { training, said, failures, allowed, made: () => made, outbox: () => outboxes.at(-1)! };
 }
 
 describe("the switch", () => {
@@ -183,6 +187,29 @@ describe("the switch", () => {
     expect(isSaving(about())).toBe(false);
   });
 
+  it("makes pictures only in the room, and only while the switch is on the page", async () => {
+    const t = start();
+    await t.training.start();
+    expect(t.allowed).toEqual([true]);
+    t.training.inRoom(false);
+    t.training.inRoom(true);
+    expect(t.allowed).toEqual([true, false, true]);
+    // The TV isn't told either.
+    expect(isSaving(t.training.current())).toBe(true);
+    for (const control of ["failed", "gone"] as const) {
+      t.training.control(control);
+      expect(t.allowed.at(-1)).toBe(false);
+      expect(isSaving(t.training.current())).toBe(false);
+      t.training.control("shown");
+      expect([t.allowed.at(-1), isSaving(t.training.current())]).toEqual([true, true]);
+    }
+    // Before its code has come.
+    const early = start();
+    early.training.inRoom(false);
+    await early.training.start();
+    expect(early.allowed).toEqual([false]);
+  });
+
   it("doesn't say that it saves when its code couldn't be loaded", async () => {
     const t = start({ load: () => Promise.reject(new Error("no")) });
     await t.training.start();
@@ -219,6 +246,30 @@ describe("how it goes", () => {
     await removed.training.turn(false);
     await removed.training.turn(true);
     expect(removed.training.current().trouble).toBe("removed");
+  });
+
+  it("asks every minute whether it was removed, and goes on without an answer", async () => {
+    vi.useFakeTimers();
+    const t = start();
+    await t.training.start();
+    asked = [];
+    answers["GET /phone"] = () => Promise.reject(new TypeError("offline"));
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(asked).toHaveLength(3);
+    expect(isSaving(t.training.current())).toBe(true);
+    answers["GET /phone"] = () => Response.json({ error: "This phone may not send pictures" }, { status: 401 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.training.current().trouble).toBe("removed");
+    expect(isSaving(t.training.current())).toBe(false);
+    // Not while it is off, and not from a page that was closed.
+    await t.training.turn(false);
+    asked = [];
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(asked).toEqual([]);
+    await t.training.turn(true);
+    t.training.stop();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(asked).toEqual([]);
   });
 
   it("says after five minutes that sending doesn't work, and no longer when it does", async () => {
@@ -273,24 +324,32 @@ describe("deleting", () => {
 });
 
 describe("the words", () => {
-  const state = { known: true, saving: true, sent: 1212, waiting: 38, thrownAway: false, trouble: null, late: false };
+  const state = {
+    known: true,
+    saving: true,
+    sent: 1212,
+    waiting: 38,
+    thrownAway: false,
+    trouble: null,
+    late: false,
+    control: "shown" as const,
+  };
+  const said = (s: Parameters<typeof progressText>[0]) => progressText(s).join("");
 
   it("says how many were sent, and why it stopped", () => {
-    expect(progressText(state)).toBe("1,212 sent · 38 waiting");
-    expect(progressText({ ...state, sent: null })).toBe("38 waiting");
-    expect(progressText({ ...state, trouble: "failing" })).toBe(
+    expect(progressText(state)).toEqual(["1,212 sent · 38 waiting", ""]);
+    expect(said({ ...state, sent: null })).toBe("38 waiting");
+    expect(said({ ...state, trouble: "failing" })).toBe(
       "1,212 sent · 38 waiting. Sending doesn't work right now. This phone keeps trying.",
     );
-    expect(progressText({ ...state, thrownAway: true })).toContain(
-      "There's no room for more, so some are thrown away.",
-    );
+    expect(said({ ...state, thrownAway: true })).toContain("There's no room for more, so some are thrown away.");
     for (const [trouble, text] of [
       ["no-room", "Stopped: the server has no room"],
       ["removed", "Stopped: this phone may no longer send"],
       ["enough", "Stopped for today"],
-      ["not-loaded", "Reload the page"],
+      ["not-loaded", "Scoring goes on. Reload the page to try again."],
     ] as const)
-      expect(progressText({ ...state, trouble })).toContain(text);
+      expect(progressText({ ...state, trouble })).toEqual(["", expect.stringContaining(text)]);
     expect(deleteQuestion(212)).toBe(
       "Delete all pictures from this phone, also the 212 already sent? This can't be undone.",
     );

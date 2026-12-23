@@ -1,27 +1,31 @@
 import { Banner, Button } from "@knurl/ui";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Training, TrainingState } from "../training/useTraining";
 import "./training-panel.css";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-/** "212 sent · 3 waiting", or what stopped it. */
-export function progressText({ sent, waiting, thrownAway, trouble }: TrainingState): string {
+/** "212 sent · 3 waiting", and what is wrong or stopped it. */
+export function progressText({
+  sent,
+  waiting,
+  thrownAway,
+  trouble,
+}: TrainingState): [numbers: string, problem: string] {
+  const numbers = [...(sent === null ? [] : [`${count(sent)} sent`]), `${count(waiting)} waiting`].join(" · ");
   switch (trouble) {
     case "no-room":
-      return "Stopped: the server has no room for more pictures. Scoring goes on. Make room at /training first.";
+      return ["", "Stopped: the server has no room for more pictures. Scoring goes on. Make room at /training first."];
     case "removed":
-      return "Stopped: this phone may no longer send pictures. Turn it on again at /training.";
+      return ["", "Stopped: this phone may no longer send pictures. Turn it on again at /training."];
     case "enough":
-      return "Stopped for today: this phone has sent the most it can in one day.";
+      return ["", "Stopped for today: this phone has sent the most it can in one day."];
     case "not-loaded":
-      return "Stopped: a part of the app couldn't be loaded. Reload the page.";
+      return ["", "Stopped: a part of the app couldn't be loaded. Scoring goes on. Reload the page to try again."];
     case "failing":
-    case null: {
-      const numbers = [...(sent === null ? [] : [`${count(sent)} sent`]), `${count(waiting)} waiting`].join(" · ");
-      if (thrownAway) return `${numbers}. There's no room for more, so some are thrown away.`;
-      return trouble ? `${numbers}. Sending doesn't work right now. This phone keeps trying.` : numbers;
-    }
+    case null:
+      if (thrownAway) return [`${numbers}. `, "There's no room for more, so some are thrown away."];
+      return trouble ? [`${numbers}. `, "Sending doesn't work right now. This phone keeps trying."] : [numbers, ""];
   }
 }
 
@@ -30,10 +34,14 @@ export const deleteQuestion = (sent: number | null) =>
   `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone.`;
 
 /** The switch for training pictures under Camera settings, on a phone that was turned on at /training. */
-export default function TrainingPanel({ training }: { training: Training }) {
+export default function TrainingPanel({ training, tapping }: { training: Training; tapping: boolean }) {
   const state = useSyncExternalStore(training.subscribe, training.current);
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    training.control("shown");
+    return () => training.control("gone");
+  }, [training]);
   const { known, saving, waiting, trouble } = state;
   const during = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -55,6 +63,7 @@ export default function TrainingPanel({ training }: { training: Training }) {
             },
       );
     });
+  const [numbers, problem] = progressText(state);
   if (!known) return null;
   return (
     <section className="training-panel stack" aria-label="Training pictures" data-testid="training-panel">
@@ -74,15 +83,19 @@ export default function TrainingPanel({ training }: { training: Training }) {
       {saving ? (
         <>
           <p className="muted">
-            A picture of the board after each dart, for training only. It goes to this server. People can get in it, so
-            tell everyone you play with.
+            {tapping
+              ? "While you score by tapping, this phone makes no new pictures."
+              : "Pictures of the board during games, for example after each dart, for training only. They go to this server. People can get in them, so tell everyone you play with."}
           </p>
-          <p data-testid="training-progress" role="status">
-            {progressText(state)}
+          {/* A screen reader says a problem at once, but not the numbers, which change with every picture. */}
+          <p data-testid="training-progress">
+            {numbers}
+            <span role="status">{problem}</span>
           </p>
           {waiting > 0 && (
             <p className="muted">
-              Turning this off deletes the {count(waiting)} that {waiting === 1 ? "is" : "are"} waiting.
+              Turning this off deletes{" "}
+              {waiting === 1 ? "the picture that is waiting" : `the ${count(waiting)} that are waiting`}.
             </p>
           )}
           {trouble === "no-room" && (

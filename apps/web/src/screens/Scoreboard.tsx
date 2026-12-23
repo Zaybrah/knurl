@@ -12,7 +12,7 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, PicturesLine, picturesText, TvBar } from "../components/Bars";
+import { DeviceDots, PicturesLine, picturesText, savesPictures, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
@@ -194,6 +194,7 @@ function Lobby({
                 Icon={icon[m.role]}
                 title={m.name ?? m.role[0]!.toUpperCase() + m.role.slice(1)}
                 meta={m.role}
+                pictures={savesPictures(m)}
               />
             ))}
             {others.length === 0 && (
@@ -215,7 +216,18 @@ function Lobby({
   );
 }
 
-function Device({ Icon, title, meta }: { Icon: typeof Tv; title: string; meta: string }) {
+/** `pictures`: it saves training pictures. Here people look when they come in, so it says what that means. */
+function Device({
+  Icon,
+  title,
+  meta,
+  pictures = false,
+}: {
+  Icon: typeof Tv;
+  title: string;
+  meta: string;
+  pictures?: boolean;
+}) {
   return (
     <div className="tv-device">
       <span className="tv-device__icon">
@@ -223,9 +235,11 @@ function Device({ Icon, title, meta }: { Icon: typeof Tv; title: string; meta: s
       </span>
       <span>
         <span className="tv-device__title">{title}</span>
-        <span className="tv-label" style={{ textTransform: "capitalize" }}>
-          {meta}
-        </span>
+        {pictures ? (
+          <span className="tv-label tv-device__pictures">Saves pictures of the board. You can get in them.</span>
+        ) : (
+          <span className="tv-label tv-device__role">{meta}</span>
+        )}
       </span>
       <span className="tv-device__state">Ready</span>
     </div>

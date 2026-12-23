@@ -105,7 +105,7 @@ test.describe("the switch for training pictures", () => {
     await p.remote({ type: "throw", dart: { segment: "T20" } });
     await settings(p);
     await expect(progress(p)).toContainText("1 sent · 1 waiting");
-    await expect(p.camera.getByText("Turning this off deletes the 1 that is waiting.")).toBeVisible();
+    await expect(p.camera.getByText("Turning this off deletes the picture that is waiting.")).toBeVisible();
     const button = p.camera.getByRole("button", { name: "Delete this phone's pictures" });
     const answer = () =>
       new Promise<string>((resolve) =>
@@ -134,6 +134,68 @@ test.describe("the switch for training pictures", () => {
     await p.camera.unroute(PICTURES);
     await p.remote({ type: "undo" });
     await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
+    await p.ctx.close();
+  });
+
+  test("makes no picture without a connection to the room", async ({ browser }) => {
+    const p = await trainingPhone(browser);
+    await p.go();
+    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
+    await p.ctx.setOffline(true);
+    await expect(p.camera.getByTestId("phone-bar")).toContainText("Offline");
+    // Long enough for a picture of the whole view, if it could.
+    await p.away(true);
+    await p.camera.waitForTimeout(14_000);
+    await p.away(false);
+    await p.ctx.setOffline(false);
+    await expect(p.camera.getByTestId("connection")).toHaveText("Connected", { timeout: 15_000 });
+    await settings(p);
+    await expect(progress(p)).toContainText("0 waiting");
+    expect(await p.stored()).toHaveLength(1);
+    await p.ctx.close();
+  });
+
+  test("saves nothing while the switch can't be shown", async ({ browser }) => {
+    const p = await trainingPhone(browser);
+    const board = await tv(p);
+    await p.camera.route("**/assets/TrainingPanel-*.js", (route) => route.abort());
+    await p.go();
+    await expect(sign(p)).toHaveText("Pictures stopped");
+    await settings(p);
+    await expect(p.camera.getByRole("alert")).toHaveText(
+      "The switch for training pictures couldn't be loaded. Reload the page.",
+    );
+    await noProblems(p.camera, "no switch");
+    await p.remote({ type: "throw", dart: { segment: "T20" } });
+    await p.camera.waitForTimeout(3000);
+    expect(p.sent).toEqual([]);
+    await expect(camera(board)).toHaveText("Camera");
+    await p.camera.unroute("**/assets/TrainingPanel-*.js");
+    await p.go(true);
+    await expect(sign(p)).toHaveText("Saving pictures");
+    await p.ctx.close();
+  });
+
+  test("can be turned off while someone scores by tapping, with what waits", async ({ browser }) => {
+    const p = await trainingPhone(browser);
+    await p.camera.route(PICTURES, (route) => route.abort());
+    await p.go();
+    await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await settings(p);
+    await p.camera.getByLabel("Scoring source").selectOption("manual");
+    await expect(toggle(p)).toBeChecked();
+    await expect(p.camera.getByText("While you score by tapping, this phone makes no new pictures.")).toBeVisible();
+    await expect(progress(p)).toContainText("1 waiting");
+    await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
+    await noProblems(p.camera, "tapping");
+    await shot(p.camera, "tapping-390");
+    await toggle(p).uncheck();
+    await expect(p.camera.getByText("Off. No pictures are saved.")).toBeVisible();
+    // Nothing is left to send after a reload either.
+    await p.camera.unroute(PICTURES);
+    await p.camera.reload();
+    await toggle(p).check();
+    await expect(progress(p)).toHaveText("0 sent · 0 waiting");
     await p.ctx.close();
   });
 
@@ -213,6 +275,10 @@ test.describe("the switch for training pictures", () => {
     await expect(line(board)).toHaveCount(0);
     await p.go();
     await expect(line(board)).toHaveText("Camera saves pictures");
+    await expect(line(board).locator("svg")).toBeVisible();
+    // In the list too, where people look when they come in. Only at the camera.
+    await expect(board.getByText("Saves pictures of the board. You can get in them.")).toHaveCount(1);
+    await noProblems(board, "lobby");
     await shot(board, "tv-lobby-1280");
     await board.getByRole("button", { name: "or set one up here" }).click();
     await expect(line(board)).toBeVisible();
@@ -228,6 +294,8 @@ test.describe("the switch for training pictures", () => {
     });
     for (const page of [board, small]) {
       await expect(camera(page)).toHaveText("1 of 2 cameras saves pictures");
+      await expect(camera(page).locator("svg")).toBeVisible();
+      await expect(camera(page).locator(".dot")).toHaveCount(0);
       // All of it is on the screen, and nothing goes past the edge.
       expect(await camera(page).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

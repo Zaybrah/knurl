@@ -1,15 +1,6 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { PhoneBar } from "../components/Bars";
@@ -19,14 +10,13 @@ import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
+import { TrainingSwitch } from "../components/TrainingSwitch";
 import type { DrawnBoard } from "../drawnBoard";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import type { RoomConnection } from "../useRoom";
-
-const TrainingPanel = lazy(() => import("../components/TrainingPanel"));
 
 export const STATUS_TEXT: Record<ShownStatus, string> = {
   starting: "Starting",
@@ -169,13 +159,7 @@ export function CameraModelPage({
                 {detector.message}
               </p>
             )}
-            {training && (
-              <ErrorBoundary instead={null}>
-                <Suspense>
-                  <TrainingPanel training={training} />
-                </Suspense>
-              </ErrorBoundary>
-            )}
+            <TrainingSwitch training={training} />
             <CameraLogPanel log={log} available={useModel} />
           </div>
         </details>

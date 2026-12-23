@@ -607,6 +607,12 @@ a {
   color: var(--k-ink);
   font-weight: var(--k-weight-medium);
 }
+.tv-bar .device--pictures svg {
+  width: calc(var(--k-u) * 30);
+  height: calc(var(--k-u) * 30);
+  margin-right: 0.3em;
+  vertical-align: -0.15em;
+}
 .tv-bar .k-banner {
   flex: 1;
   font-size: var(--k-tv-text);
@@ -839,6 +845,12 @@ a {
   font-size: var(--k-tv-name);
   font-weight: var(--k-weight-medium);
   line-height: 1.1;
+}
+.tv-device__role {
+  text-transform: capitalize;
+}
+.tv-device__pictures {
+  color: var(--k-ink);
 }
 .tv-device__state {
   font-size: var(--k-tv-label);

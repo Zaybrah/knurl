@@ -9,7 +9,7 @@ interface Sign {
 }
 
 function picturesSign(s: TrainingState): Sign | null {
-  if (!s.saving) return null;
+  if (!s.saving || s.control === "gone") return null;
   const text = !isSaving(s) ? "Pictures stopped" : s.late ? "Saving, not sent" : "Saving pictures";
   return { text, bad: text !== "Saving pictures", testId: "saving-pictures" };
 }

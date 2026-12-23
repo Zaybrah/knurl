@@ -1,7 +1,8 @@
 import { applyHomography, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PictureChooser, type Choice, type Look, type Score } from "./chooser";
 import { boardShift } from "../boardShift";
+import { countWholeView } from "./phone";
 import { boardSquare, pictureSide, toPicture, wholeSquare } from "./square";
 
 const FRAME = { width: 1920, height: 1080 };
@@ -20,13 +21,23 @@ beforeEach(() => {
   [taken, kept, still, now] = [[], [], true, 0];
   place = { game: "g1", turn: 0, darts: 0 };
   board = seenAt();
-  chooser = new PictureChooser({
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => saved.get(k) ?? null,
+    setItem: (k: string, v: string) => void saved.set(k, v),
+  });
+  chooser = start();
+});
+afterEach(() => void vi.unstubAllGlobals());
+
+const start = () =>
+  new PictureChooser({
     take: (c) => taken.push(c),
     keep: (c) => kept.push(c),
     takeKept: () => taken.push(kept.at(-1)!),
     isStill: () => still,
+    countWhole: () => countWholeView(now),
   });
-});
 
 /** So many looks, 100 ms apart, with so many darts in the board. */
 function look(times: number, darts = 0) {
@@ -294,6 +305,10 @@ describe("when the board is gone", () => {
       board = null;
       look(150);
     }
+    expect(shown().filter(([why]) => why === "no-board")).toHaveLength(5);
+    // A reload doesn't start the count again.
+    chooser = start();
+    look(150);
     expect(shown().filter(([why]) => why === "no-board")).toHaveLength(5);
     now += 3_600_000;
     look(1);

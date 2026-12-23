@@ -13,6 +13,8 @@ const api = () => import("./trainingApi");
 
 /** Sending has failed for this long before the sign says so. */
 const LATE_MS = 5 * 60_000;
+/** On slow Wi-Fi nothing is sent during a game, and then nothing else would tell that the phone was removed. */
+const ASK_EVERY_MS = 60_000;
 
 export interface TrainingState {
   /** False once it was turned off at /training in another tab: then there is no switch any more. */
@@ -25,6 +27,8 @@ export interface TrainingState {
   /** Some were thrown away, because this phone has no more room. */
   thrownAway: boolean;
   trouble: Trouble | null;
+  /** Whether the switch is on the page. "gone": not yet, or no longer. */
+  control: "shown" | "gone" | "failed";
   /** Sending has failed for five minutes in a row. */
   late: boolean;
 }
@@ -36,7 +40,8 @@ interface PhoneAnswer {
 }
 
 /** Whether pictures are being made: then everyone who can get in one is told. */
-export const isSaving = (s: TrainingState): boolean => s.saving && (s.trouble === null || s.trouble === "failing");
+export const isSaving = (s: TrainingState): boolean =>
+  s.saving && s.control === "shown" && (s.trouble === null || s.trouble === "failing");
 
 /**
  * The training pictures of this phone, for the camera page: the switch, how it goes, and what is seen. The code that
@@ -48,6 +53,7 @@ export class Training {
   private session: TrainingSession | null = null;
   private forget: (() => void) | null = null;
   private late: ReturnType<typeof setTimeout> | undefined;
+  private asking: ReturnType<typeof setInterval> | undefined;
   /** What the server had, without what this session has sent since. */
   private before: number | null = null;
   private noRoom = false;
@@ -55,6 +61,7 @@ export class Training {
   private closing: Promise<void> = Promise.resolve();
   private scoring = { dartsWait: false, playing: false };
   private open = false;
+  private connected = false;
   private key = savedKey()?.key;
 
   constructor(
@@ -64,7 +71,16 @@ export class Training {
     private readonly failed: (e: unknown) => void = reportError,
   ) {
     const saving = savedKey()?.saving ?? false;
-    this.state = { known: true, saving, sent: null, waiting: 0, thrownAway: false, trouble: null, late: false };
+    this.state = {
+      known: true,
+      saving,
+      sent: null,
+      waiting: 0,
+      thrownAway: false,
+      trouble: null,
+      late: false,
+      control: "gone",
+    };
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -81,6 +97,7 @@ export class Training {
   /** The page closes. What waits is sent the next time. */
   stop(): void {
     this.open = false;
+    clearInterval(this.asking);
     this.session?.outbox.stop();
     this.release();
   }
@@ -111,6 +128,7 @@ export class Training {
     this.forget?.();
     this.forget = null;
     clearTimeout(this.late);
+    clearInterval(this.asking);
     if (session) {
       this.before = this.state.sent;
       session.camera.discard();
@@ -170,6 +188,22 @@ export class Training {
     if (!this.noRoom) this.session?.outbox.tryAgain();
   }
 
+  /** Without a connection the TV can't say that pictures are saved, so then none are made. */
+  inRoom(connected: boolean): void {
+    this.connected = connected;
+    this.allow();
+  }
+
+  /** Nothing is made while nobody can turn it off. */
+  control(control: TrainingState["control"]): void {
+    this.update({ control });
+    this.allow();
+  }
+
+  private allow(): void {
+    this.session?.camera.allow(this.connected && this.state.control === "shown");
+  }
+
   look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
     this.session?.camera.look(look, frame, place);
   }
@@ -202,6 +236,8 @@ export class Training {
     await this.closing;
     const wanted = () => this.open && this.state.saving;
     if (!wanted()) return;
+    clearInterval(this.asking);
+    this.asking = setInterval(() => void this.count().catch(() => undefined), ASK_EVERY_MS);
     if (!this.session) {
       let make;
       try {
@@ -219,6 +255,7 @@ export class Training {
         if (this.state.trouble === "removed") void this.session.outbox.out();
       }
     }
+    this.allow();
     this.session.outbox.scoring(this.scoring);
     this.session.outbox.start();
     this.follow();
@@ -268,6 +305,10 @@ export function useTraining(room: string): Training | null {
     };
   }, [training]);
   return training;
+}
+
+export function useInRoom(training: Training | null, connected: boolean): void {
+  useEffect(() => training?.inRoom(connected), [training, connected]);
 }
 
 export function useScoringFirst(training: Training | null, dartsWait: boolean, game: GameState | null): void {

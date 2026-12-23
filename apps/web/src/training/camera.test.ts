@@ -24,6 +24,11 @@ beforeEach(() => {
     }),
   });
   vi.useFakeTimers({ toFake: ["performance", "Date"] });
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => saved.get(k) ?? null,
+    setItem: (k: string, v: string) => void saved.set(k, v),
+  });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -49,6 +54,7 @@ function start(can = true) {
     add: (p: WaitingPicture) => Promise.resolve(void added.push(p)),
   };
   const camera = new TrainingCamera("ROOM22", outbox, (e) => failures.push(e));
+  camera.allow(true);
   const looks = (n: number, l: Look, f: CanvasImageSource | null = frame) => {
     for (let i = 0; i < n; i++) {
       vi.advanceTimersByTime(100);
@@ -149,6 +155,43 @@ describe("making a picture", () => {
     s.camera.event({ type: "dart", dart: { segment: "DB" } });
     await s.finish();
     expect(s.added.map(({ info }) => [info.why, info.dart])).toEqual([["dart", 1]]);
+  });
+
+  it("makes nothing while it isn't allowed, also not of what is seen before the next look", async () => {
+    const s = start();
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.looks(15, look(1));
+    await s.finish();
+    expect(s.added).toHaveLength(1);
+    s.camera.allow(false);
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.camera.event({ type: "takeout" });
+    s.looks(200, look(0, false));
+    await s.finish();
+    expect(s.added).toHaveLength(1);
+    s.camera.allow(true);
+    s.looks(200, look(0, false));
+    await s.finish();
+    expect(s.added.slice(1).map(({ info }) => [info.why, info.board])).toEqual([["no-board", null]]);
+  });
+
+  it("trusts the first dart when all it missed was looks at a board without one", async () => {
+    const s = start();
+    s.camera.allow(false);
+    s.looks(3, look());
+    s.camera.allow(true);
+    s.looks(3, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added.map(({ info }) => info.dart)).toEqual([1]);
+    // Now there is one in the board, and the next can be from anyone.
+    s.camera.allow(false);
+    s.camera.allow(true);
+    s.looks(3, look(2));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added).toHaveLength(1);
   });
 
   it("still sends one that was being made when the camera stopped", async () => {

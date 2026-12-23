@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { askTraining, TrainingError, trainingExists, type TrainingEvening } from "./trainingApi";
-import { savedKey, saveKey } from "./phone";
+import { countWholeView, savedKey, saveKey } from "./phone";
 import {
   codeProblem,
   diskText,
@@ -205,6 +205,35 @@ describe("asking the server", () => {
     answer(401);
     expect(await trainingExists()).toBe(true);
   });
+});
+
+it("counts pictures of the whole view on the phone: five in any hour, whatever happens to its key", () => {
+  const kept = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+    removeItem: (k: string) => void kept.delete(k),
+  };
+  vi.stubGlobal("localStorage", localStorage);
+  const MINUTE = 60_000;
+  const start = 1_000 * MINUTE;
+  for (let i = 0; i < 5; i++) expect(countWholeView(start + 10 * i * MINUTE)).toBe(true);
+  saveKey(null);
+  expect(countWholeView(start + 59 * MINUTE)).toBe(false);
+  expect(countWholeView(start + 60 * MINUTE)).toBe(true);
+  expect(countWholeView(start + 61 * MINUTE)).toBe(false);
+  // A clock that is put back a little doesn't give more, and one that was far ahead doesn't block it for good.
+  expect(countWholeView(start + 40 * MINUTE)).toBe(false);
+  kept.set("knurl.training.whole", JSON.stringify(Array(5).fill(start + 1e9)));
+  expect(countWholeView(start)).toBe(true);
+  // What can't be counted isn't made.
+  vi.stubGlobal("localStorage", {
+    ...localStorage,
+    setItem: () => {
+      throw new Error("full");
+    },
+  });
+  expect(countWholeView(start + 1e10)).toBe(false);
 });
 
 it("remembers a phone's key and its switch, and nothing that isn't one", () => {
