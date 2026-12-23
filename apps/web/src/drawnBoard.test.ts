@@ -1,0 +1,339 @@
+import { CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
+import { polar } from "@knurl/rules";
+import { describe, expect, it } from "vitest";
+import { boardLines } from "./boardLines";
+import { DrawnBoard } from "./drawnBoard";
+import { boardShape, SpotHints } from "./spotHints";
+
+const FRAME = { width: 1920, height: 1080 };
+const MIDDLE = { x: 960, y: 540 };
+
+/**
+ * A pinhole camera at `metres` from the bull and `angle` degrees to the side: where a point of the board is in its
+ * picture. Worked out in space, without the homography that is being tested.
+ */
+const camera =
+  (angle: number, { metres = 1, zoom = 1200, middle = MIDDLE, turned = 0 } = {}) =>
+  (p: Point): Point => {
+    const a = (angle * Math.PI) / 180;
+    const t = (turned * Math.PI) / 180;
+    const [x, y] = [p.x * Math.cos(t) - p.y * Math.sin(t), p.x * Math.sin(t) + p.y * Math.cos(t)];
+    const depth = metres * 1000 + x * Math.sin(a);
+    return { x: middle.x + (zoom * x * Math.cos(a)) / depth, y: middle.y + (zoom * y) / depth };
+  };
+const lines = (path: string): Point[][] =>
+  path
+    .split("M")
+    .slice(1)
+    .map((line) =>
+      line
+        .replace("Z", "")
+        .split("L")
+        .map((p) => {
+          const [x, y] = p.split(" ").map(Number);
+          return { x: x!, y: y! };
+        }),
+    );
+const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+describe("the lines", () => {
+  const draw = (see: (p: Point) => Point, playing = false) => {
+    const { path, twenty } = boardLines(homography(CALIBRATION_MM, CALIBRATION_MM.map(see))!, playing);
+    return { drawn: lines(path), twenty };
+  };
+
+  it.each([0, 25, 45, 60, -25, -45, -60])("lie on the rings and wires from %i degrees to the side", (angle) => {
+    const see = camera(angle);
+    const { drawn, twenty } = draw(see);
+    const on = (line: Point[], real: Point[]) => {
+      expect(line).toHaveLength(real.length);
+      real.forEach((p, i) => expect(apart(line[i]!, see(p))).toBeLessThan(0.01));
+    };
+    expect(drawn).toHaveLength(3 + 20);
+    [170, 107.4, 15.9].forEach((r, i) =>
+      on(
+        drawn[i]!,
+        Array.from({ length: 72 }, (_, k) => polar(k * 5, r)),
+      ),
+    );
+    on(drawn[3]!, [polar(-9, 15.9), polar(-9, 170)]);
+    on(drawn[4]!, [polar(9, 15.9), polar(9, 170)]);
+    for (let i = 0; i < 18; i++) on(drawn[5 + i]!, [polar(27 + 18 * i, 115), polar(27 + 18 * i, 155)]);
+    expect(apart(twenty!, see(polar(0, 134)))).toBeLessThan(0.01);
+  });
+
+  it("puts the 20 beside the real one when the model has the board turned by one segment", () => {
+    const real = camera(25);
+    const { drawn, twenty } = draw(camera(25, { turned: 18 }));
+    // All lines are still on real rings and wires, so only the 20 shows it.
+    expect(apart(drawn[3]![1]!, real(polar(9, 170)))).toBeLessThan(0.01);
+    expect(apart(twenty!, real(polar(18, 134)))).toBeLessThan(0.01);
+    expect(apart(twenty!, real(polar(0, 134)))).toBeGreaterThan(40);
+  });
+
+  it("draws only the two large rings and the 20's wires in a game", () => {
+    const { drawn, twenty } = draw(camera(0), true);
+    expect(drawn.map((l) => l.length)).toEqual([72, 72, 2, 2]);
+    expect(twenty).toBeNull();
+  });
+});
+
+/** The model's results, one every 100 ms unless told otherwise. */
+function results() {
+  const board = new DrawnBoard();
+  let at = 1000;
+  let draws = 0;
+  board.subscribe(() => draws++);
+  return {
+    board,
+    see: (view: ((p: Point) => Point) | null, { times = 1, ms = 100, frame = FRAME, scale = 0.33 } = {}) => {
+      for (let i = 0; i < times; i++) {
+        at += ms;
+        const calibration = CALIBRATION_MM.map(view ?? camera(0));
+        board.seen({ boardFound: view !== null, calibration }, frame, scale, at);
+      }
+    },
+    lines: () => board.current().lines,
+    visible: () => board.current().lines?.visible ?? false,
+    draws: () => draws,
+    /** How far the drawn points are from this view, in pixels of the frame. */
+    off: (view: (p: Point) => Point) =>
+      Math.max(...board.current().lines!.points.map((p, i) => apart(p, view(CALIBRATION_MM[i]!)))),
+  };
+}
+const moved = (x: number) => camera(0, { middle: { x: MIDDLE.x + x, y: MIDDLE.y } });
+/** Pixels in the frame for a mm on the board, from the front at 1 m. */
+const PX = 1.2;
+
+describe("when the lines show", () => {
+  it("shows after two results in a row with a board", () => {
+    const { see, visible } = results();
+    see(camera(0));
+    see(null);
+    see(camera(0));
+    expect(visible()).toBe(false);
+    see(camera(0));
+    expect(visible()).toBe(true);
+  });
+
+  it("stays when the board is missed once, or for less than 500 ms", () => {
+    const { see, visible, draws } = results();
+    see(camera(0), { times: 2 });
+    const before = draws();
+    // Slow phone: once, but for a long time.
+    see(null, { ms: 900 });
+    see(camera(0));
+    see(null, { times: 5 });
+    expect(visible()).toBe(true);
+    see(camera(0));
+    expect(draws()).toBe(before);
+    see(null, { times: 6 });
+    expect(visible()).toBe(false);
+  });
+
+  it("comes back in the new place, as new lines", () => {
+    const { see, visible, lines, off } = results();
+    see(camera(0), { times: 2 });
+    const { nth } = lines()!;
+    see(null, { times: 6 });
+    // Fading out where they were.
+    expect(off(camera(0))).toBe(0);
+    see(moved(300));
+    expect(visible()).toBe(false);
+    see(moved(300));
+    expect(visible()).toBe(true);
+    expect(off(moved(300))).toBe(0);
+    expect(lines()!.nth).toBe(nth + 1);
+  });
+
+  it.each(["paused", "error", "starting"] as const)("goes at once with %s, and starts again", (status) => {
+    const { board, see, lines, visible } = results();
+    see(camera(0), { times: 2 });
+    board.event({ type: "status", status });
+    expect(lines()).toBeNull();
+    see(camera(0));
+    expect(lines()).toBeNull();
+    see(camera(0));
+    expect(visible()).toBe(true);
+  });
+
+  it("stays when the detector says ready or no board, because it does so for every single picture", () => {
+    const { board, see, visible } = results();
+    see(camera(0), { times: 2 });
+    board.event({ type: "status", status: "no-board" });
+    board.event({ type: "status", status: "ready" });
+    expect(visible()).toBe(true);
+  });
+
+  it("goes at once when the picture changes size", () => {
+    const { see, lines } = results();
+    see(camera(0), { times: 2 });
+    const frame = { width: 1080, height: 1920 };
+    see(camera(0), { frame });
+    expect(lines()).toBeNull();
+    see(camera(0), { frame });
+    expect(lines()!.frame).toEqual(frame);
+  });
+});
+
+describe("where the lines are", () => {
+  it("moves calmly within 10 mm: most of the way in 400 ms, and there within about a second and a half", () => {
+    const { see, off } = results();
+    see(camera(0), { times: 2 });
+    see(moved(9 * PX), { times: 4 });
+    expect(off(moved(9 * PX)) / PX).toBeCloseTo(9 * Math.exp(-1), 1);
+    see(moved(9 * PX), { times: 12 });
+    expect(off(moved(9 * PX)) * 0.33).toBeLessThanOrEqual(0.5);
+  });
+
+  it("measures those 10 mm on the board, so it's the same from the side and from further away", () => {
+    for (const [angle, metres] of [
+      [0, 1],
+      [60, 1],
+      [-45, 2],
+    ] as const) {
+      const see = camera(angle, { metres });
+      const shifted = (mm: number) => (p: Point) => see({ x: p.x + mm, y: p.y });
+      const near = results();
+      near.see(see, { times: 2 });
+      near.see(shifted(9.9), { scale: 2 });
+      expect(near.off(see), `${angle} degrees`).toBeGreaterThan(0);
+      const far = results();
+      far.see(see, { times: 2 });
+      far.see(shifted(10.1), { scale: 2 });
+      expect(far.off(see), `${angle} degrees`).toBe(0);
+    }
+  });
+
+  it("ignores one result that is further off, and follows two in a row", () => {
+    const { see, off, draws } = results();
+    see(camera(0), { times: 2 });
+    const before = draws();
+    see(moved(100));
+    see(camera(0));
+    see(moved(100));
+    see(camera(0));
+    expect(draws()).toBe(before);
+    see(moved(100));
+    see(moved(140));
+    expect(off(moved(140))).toBe(0);
+  });
+
+  it("follows a phone that moves, also when it misses the board now and then", () => {
+    const { see, off } = results();
+    see(camera(0), { times: 2 });
+    see(moved(100));
+    see(null);
+    see(moved(100));
+    expect(off(moved(100))).toBe(0);
+    // 200 mm per second. Drawn no more than 250 ms behind, just before each redraw.
+    for (let i = 1; i <= 20; i++) {
+      see(moved(100 + i * 20 * PX));
+      if (i > 2) expect(off(moved(100 + i * 20 * PX)) / PX).toBeLessThanOrEqual(50);
+    }
+  });
+
+  it("doesn't redraw for less than half a pixel on the screen", () => {
+    const { see, draws } = results();
+    see(camera(0), { times: 2 });
+    const before = draws();
+    see(moved(1.4), { times: 50 });
+    expect(draws()).toBe(before);
+    see(moved(2.5), { times: 50 });
+    expect(draws()).toBe(before + 1);
+  });
+
+  it("doesn't change the model's own points", () => {
+    const board = new DrawnBoard();
+    const calibration = CALIBRATION_MM.map(camera(0));
+    const copy = structuredClone(calibration);
+    for (let at = 0; at < 1000; at += 100) board.seen({ boardFound: true, calibration }, FRAME, 1, at);
+    expect(calibration).toEqual(copy);
+  });
+});
+
+describe("the darts", () => {
+  const dart = (x?: number, y?: number) =>
+    ({ type: "dart", dart: { segment: "S20", ...(x !== undefined && { x, y }) } }) as const;
+
+  it("keeps the ones the phone counted until its takeout, also while the lines are gone", () => {
+    const { board, see } = results();
+    see(camera(0), { times: 2 });
+    board.event(dart(3, -120));
+    board.event(dart());
+    board.event({ type: "status", status: "paused" });
+    board.event(dart(-40, 20));
+    expect(board.current().darts).toEqual([
+      { x: 3, y: -120 },
+      { x: -40, y: 20 },
+    ]);
+    board.event({ type: "takeout" });
+    expect(board.current().darts).toEqual([]);
+  });
+
+  it("forgets them when the detector starts again", () => {
+    const { board } = results();
+    board.event(dart(3, -120));
+    board.event({ type: "status", status: "starting" });
+    expect(board.current().darts).toEqual([]);
+  });
+});
+
+describe("hints for a better spot", () => {
+  it.each([0, 25, 45, 60, -45])("measures how large and how round the board is from %i degrees", (angle) => {
+    const { size, oval } = boardShape(CALIBRATION_MM.map(camera(angle, { metres: 2 })), FRAME)!;
+    // From the side the board gets narrower, not less high.
+    expect(size).toBeCloseTo((1200 * 340) / 2000 / 1080, 6);
+    expect(oval).toBeCloseTo(Math.cos((angle * Math.PI) / 180), 6);
+  });
+
+  /** At `size` of the picture, seen from `angle` degrees. */
+  const hints = () => {
+    const h = new SpotHints();
+    let at = 0;
+    return (size: number, angle: number, ms: number) => {
+      const metres = (1200 * 340) / 1080 / size / 1000;
+      for (let i = 0; i < ms; i += 100) {
+        at += 100;
+        h.seen(CALIBRATION_MM.map(camera(angle, { metres })), FRAME, at);
+      }
+      return h.current();
+    };
+  };
+
+  it("shows after 2 seconds below the limit, and goes after 1 second well above it", () => {
+    const see = hints();
+    expect(see(0.44, 0, 2000)).toBeNull();
+    expect(see(0.44, 0, 100)).toBe("far");
+    // Between the two limits nothing changes.
+    expect(see(0.47, 0, 5000)).toBe("far");
+    expect(see(0.49, 0, 900)).toBe("far");
+    expect(see(0.47, 0, 100)).toBe("far");
+    expect(see(0.49, 0, 1000)).toBe("far");
+    expect(see(0.49, 0, 100)).toBeNull();
+    expect(see(0.46, 0, 5000)).toBeNull();
+  });
+
+  it("starts counting again after one result that is fine", () => {
+    const see = hints();
+    see(0.44, 0, 1900);
+    see(0.5, 0, 100);
+    expect(see(0.44, 0, 2000)).toBeNull();
+  });
+
+  it("says that the angle is steep below 0.70, until 0.74", () => {
+    const see = hints();
+    expect(see(0.6, 44, 5000)).toBeNull();
+    expect(see(0.6, 46, 2100)).toBe("steep");
+    expect(see(0.6, 43, 5000)).toBe("steep");
+    expect(see(0.6, 41, 1100)).toBeNull();
+  });
+
+  it("says one thing at a time, the distance first", () => {
+    const see = hints();
+    expect(see(0.6, 50, 2100)).toBe("steep");
+    expect(see(0.4, 50, 2000)).toBe("steep");
+    expect(see(0.4, 50, 100)).toBe("far");
+    expect(see(0.6, 50, 1100)).toBe("steep");
+  });
+});

@@ -1,0 +1,146 @@
+import { applyHomography, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
+import type { DetectorEvent } from "@knurl/protocol/detector";
+import type { FrameSize } from "./cameraPicture";
+import { SpotHints } from "./spotHints";
+
+/** Results in a row with a board before the lines show. */
+const SHOW_AFTER = 2;
+/** Without a board for this long, and at least this many results in a row, the lines go. */
+const HIDE_AFTER_MS = 500;
+const HIDE_AFTER = 2;
+/** Within this distance on the board the lines move calmly; further away the phone or the board has moved. */
+const NEAR_MM = 10;
+const CALM_MS = 400;
+/** A point further away once is a mistake; this many times in a row it is a new place. */
+const JUMP_AFTER = 2;
+/** Smaller moves aren't drawn, in pixels on the screen. */
+const SMALLEST_MOVE_PX = 0.5;
+
+export interface Lines {
+  /** The four calibration points in the camera's frame, in its pixels. */
+  points: Point[];
+  frame: FrameSize;
+  /** False while they fade out. */
+  visible: boolean;
+  /** Goes up each time they come back, so they appear in the new place and never slide there. */
+  nth: number;
+}
+
+export interface Drawing {
+  lines: Lines | null;
+  /** The darts this phone counted, on the board in mm. */
+  darts: Point[];
+}
+
+/** What the model found in one picture. */
+export interface Seen {
+  boardFound: boolean;
+  calibration: Point[];
+}
+
+/**
+ * Where the lines go that show on the camera's picture how the model sees the board. The points are smoothed for the
+ * drawing only: scoring uses the model's own.
+ */
+export class DrawnBoard {
+  readonly hints = new SpotHints();
+  private drawing: Drawing = { lines: null, darts: [] };
+  private readonly listeners = new Set<() => void>();
+  private frame: FrameSize = { width: 0, height: 0 };
+  /** The smoothed points while the lines show, more exact than what is drawn. */
+  private points: Point[] | null = null;
+  private pointsAt = 0;
+  private found = 0;
+  private missed = 0;
+  private missedSince = 0;
+  private far = 0;
+  private nth = 0;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  readonly current = (): Drawing => this.drawing;
+
+  /** `scale`: pixels on the screen for one in the frame. `at`: when, in ms. */
+  seen({ boardFound, calibration }: Seen, frame: FrameSize, scale: number, at = performance.now()): void {
+    if (frame.width !== this.frame.width || frame.height !== this.frame.height) this.remove();
+    this.frame = frame;
+    if (!boardFound) return this.miss(at);
+    this.missed = 0;
+    const seen = calibration.map(({ x, y }) => ({ x, y }));
+    if (!this.points) {
+      if (++this.found < SHOW_AFTER) return;
+      this.nth++;
+      this.move(seen, at);
+      this.draw();
+    } else if (this.isNear(seen, this.points)) {
+      this.far = 0;
+      const part = 1 - Math.exp(-(at - this.pointsAt) / CALM_MS);
+      this.move(
+        this.points.map((p, i) => ({ x: p.x + part * (seen[i]!.x - p.x), y: p.y + part * (seen[i]!.y - p.y) })),
+        at,
+      );
+      const drawn = this.drawing.lines!.points;
+      if (this.points.some((p, i) => Math.hypot(p.x - drawn[i]!.x, p.y - drawn[i]!.y) * scale >= SMALLEST_MOVE_PX))
+        this.draw();
+    } else if (++this.far >= JUMP_AFTER) {
+      this.move(seen, at);
+      this.draw();
+    }
+  }
+
+  /** The detector's own events: the darts it counted, and when it can't be trusted to see. */
+  event(e: DetectorEvent): void {
+    if (e.type === "dart") {
+      const { x, y } = e.dart;
+      if (x !== undefined && y !== undefined) this.update({ darts: [...this.drawing.darts, { x, y }] });
+    } else if (e.type === "takeout") {
+      this.update({ darts: [] });
+    } else if (e.status !== "ready" && e.status !== "no-board") {
+      this.remove();
+      if (e.status === "starting") this.update({ darts: [] });
+    }
+  }
+
+  private isNear(seen: Point[], points: Point[]): boolean {
+    const toBoard = homography(points, CALIBRATION_MM);
+    if (!toBoard) return false;
+    return seen.every((p, i) => {
+      const { x, y } = applyHomography(toBoard, p);
+      return Math.hypot(x - CALIBRATION_MM[i]!.x, y - CALIBRATION_MM[i]!.y) <= NEAR_MM;
+    });
+  }
+
+  private move(points: Point[], at: number): void {
+    this.points = points;
+    this.pointsAt = at;
+    this.far = 0;
+    this.hints.seen(points, this.frame, at);
+  }
+
+  private draw(): void {
+    this.update({ lines: { points: this.points!, frame: this.frame, visible: true, nth: this.nth } });
+  }
+
+  private miss(at: number): void {
+    this.found = 0;
+    if (this.missed++ === 0) this.missedSince = at;
+    if (!this.points || this.missed < HIDE_AFTER || at - this.missedSince < HIDE_AFTER_MS) return;
+    this.points = null;
+    this.far = 0;
+    this.update({ lines: { ...this.drawing.lines!, visible: false } });
+  }
+
+  /** At once, and start again. */
+  private remove(): void {
+    this.points = null;
+    this.found = this.missed = this.far = 0;
+    if (this.drawing.lines) this.update({ lines: null });
+  }
+
+  private update(next: Partial<Drawing>): void {
+    this.drawing = { ...this.drawing, ...next };
+    for (const listener of this.listeners) listener();
+  }
+}

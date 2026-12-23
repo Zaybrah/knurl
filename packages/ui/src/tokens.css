@@ -54,6 +54,9 @@
   --k-board-quiet-a: #1d2024;
   --k-board-quiet-b: var(--k-raise);
 
+  /* Only for the board drawn over the camera's picture: a blue that isn't on a dartboard */
+  --k-camera-line: #5ce1ff;
+
   /* Inverted surfaces: the toast is ink on graphite; QR codes are always dark on white */
   --k-toast-action: #6b4300;
   --k-qr-ground: #ffffff;

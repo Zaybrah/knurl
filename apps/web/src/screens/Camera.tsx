@@ -7,6 +7,7 @@ import { cameraViews, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, RecordingPill, useCameraLog } from "../components/CameraLogPanel";
 import { RoomUnavailable } from "../components/RoomUnavailable";
+import { DrawnBoard } from "../drawnBoard";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending } from "../pending";
 import { useCameraStatus } from "../useCameraStatus";
@@ -64,9 +65,15 @@ export function Camera({ code }: { code: string }) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
+  const drawn = useMemo(() => new DrawnBoard(), []);
   const model = useMemo(
-    () => cameraModelDetector(modelViews.emptyBoard, (...frame) => log.frame(...frame)),
-    [modelViews, log],
+    () =>
+      cameraModelDetector(modelViews.emptyBoard, (result, video) => {
+        const { videoWidth: width, videoHeight: height, clientWidth } = video;
+        log.frame(result, width, height);
+        drawn.seen(result, { width, height }, clientWidth / width);
+      }),
+    [modelViews, log, drawn],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
@@ -97,7 +104,13 @@ export function Camera({ code }: { code: string }) {
     () => onEvent(manual.id, (e) => (e.type === "dart" ? modelViews.ofTap() : undefined)),
     [onEvent, manual, modelViews],
   );
-  const modelOnEvent = useMemo(() => onEvent(model.id, modelViews.of), [onEvent, model, modelViews]);
+  const modelOnEvent = useMemo(() => {
+    const toRoom = onEvent(model.id, modelViews.of);
+    return (e: DetectorEvent) => {
+      drawn.event(e);
+      toRoom(e);
+    };
+  }, [onEvent, model, modelViews, drawn]);
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
@@ -181,6 +194,7 @@ export function Camera({ code }: { code: string }) {
         useModel={useModel}
         detector={modelState}
         onVideo={setVideo}
+        drawn={drawn}
         log={log}
         source={sourceChoice}
       >
