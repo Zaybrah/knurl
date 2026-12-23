@@ -38,15 +38,15 @@ export interface Seen {
   calibration: Point[];
 }
 
-/** The drawing only helps people to aim: it comes last, and an error in it is reported but stops nothing. */
+/** The drawing only helps people to aim: it comes last, and an error in it goes to `failed` but stops nothing. */
 export const drawingLast =
-  <T extends unknown[]>(first: (...args: T) => void, drawing: (...args: T) => void, report: (e: unknown) => void) =>
+  <T extends unknown[]>(first: (...args: T) => void, drawing: (...args: T) => void, failed: (e: unknown) => void) =>
   (...args: T): void => {
     first(...args);
     try {
       drawing(...args);
     } catch (e) {
-      report(e);
+      failed(e);
     }
   };
 
@@ -67,6 +67,8 @@ export class DrawnBoard {
   private missedSince = 0;
   private far = 0;
   private nth = 0;
+  /** Something went wrong: no lines until the detector starts again, or they would blink. */
+  private broken = false;
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -76,6 +78,7 @@ export class DrawnBoard {
 
   /** `scale`: pixels on the screen for one in the frame. `at`: when, in ms. */
   seen({ boardFound, calibration }: Seen, frame: FrameSize, scale: number, at = performance.now()): void {
+    if (this.broken) return;
     if (frame.width !== this.frame.width || frame.height !== this.frame.height) this.remove();
     this.frame = frame;
     if (!boardFound) return this.miss(at);
@@ -111,8 +114,18 @@ export class DrawnBoard {
       this.update({ darts: [] });
     } else if (e.status !== "ready" && e.status !== "no-board") {
       this.remove();
-      if (e.status === "starting") this.update({ darts: [] });
+      if (e.status === "starting") {
+        this.broken = false;
+        this.update({ darts: [] });
+      }
     }
+  }
+
+  /** Without lines or a hint, rather than with ones that are no longer right. */
+  takeAway(): void {
+    this.broken = true;
+    this.remove();
+    this.hints.restart();
   }
 
   private isNear(seen: Point[], points: Point[]): boolean {

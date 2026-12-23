@@ -29,7 +29,13 @@ async function open(
   browser: Browser,
   { width, height, names = ["Sanne", "Bob"], game = "501", dart = false }: Options,
 ) {
-  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, permissions: ["camera"] });
+  const ctx = await browser.newContext({
+    viewport: { width, height },
+    deviceScaleFactor: 2,
+    permissions: ["camera"],
+    // A test can change the app's own files on their way.
+    serviceWorkers: "block",
+  });
   const body = Buffer.from(fakeModel({ dart, blinded: true }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
@@ -330,6 +336,49 @@ for (const [where, breakIt] of [
     await expect(camera.getByTestId("crashed")).toHaveCount(0);
     await ctx.close();
   });
+
+test("the lines go and stay away when working them out starts to fail", async ({ browser }) => {
+  const { ctx, camera } = await open(browser, { width: 390, height: 664 });
+  const lines = camera.getByTestId("camera-lines");
+  await expect(lines).toHaveAttribute("data-visible", "true");
+  await camera.evaluate(() => {
+    Math.exp = () => {
+      throw new Error("broken drawing");
+    };
+  });
+  await expect(lines).toHaveCount(0);
+  const seen = await camera.evaluate(async () => {
+    let count = 0;
+    for (const end = Date.now() + 3000; Date.now() < end; await new Promise((r) => setTimeout(r, 20)))
+      if (document.querySelector(".camera-lines")) count++;
+    return count;
+  });
+  expect(seen).toBe(0);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await ctx.close();
+});
+
+test("an error in the hints leaves out only the hint", async ({ browser }) => {
+  const { ctx, camera } = await open(browser, { width: 390, height: 664 });
+  let broken = 0;
+  await ctx.route("**/assets/*.js", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/\brestart\(\)\{/g, (start) => {
+      broken++;
+      return `${start}throw new Error("broken hint");`;
+    });
+    await route.fulfill({ response, body });
+  });
+  const reported = camera.waitForRequest((r) => r.url().endsWith("/api/client-errors"));
+  await camera.reload();
+  expect((await reported).postData()).toContain("broken hint");
+  expect(broken).toBe(1);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(camera.getByText("Experimental: check each dart.")).toBeVisible();
+  await expect(camera.getByTestId("camera-lines")).toHaveAttribute("data-visible", "true");
+  await expect(camera.getByTestId("crashed")).toHaveCount(0);
+  await ctx.close();
+});
 
 test("a board that is small in the picture gives a hint, only while waiting for a game", async ({ browser }) => {
   const { ctx, camera, start, away } = await open(browser, { width: 320, height: 568 });

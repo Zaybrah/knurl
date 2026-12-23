@@ -164,9 +164,6 @@ export function CameraModelPage({
 }
 
 function Aim({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"] }) {
-  const found = useSyncExternalStore(hints.subscribe, hints.current);
-  const hint = status === "ready" ? found : null;
-  useEffect(() => hints.restart(), [hints, status]);
   return (
     <>
       {status === "ready" ? (
@@ -179,15 +176,33 @@ function Aim({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"
           <p>Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.</p>
         )
       )}
+      <ErrorBoundary instead={<Warning />}>
+        <Hint status={status} hints={hints} />
+      </ErrorBoundary>
+    </>
+  );
+}
+
+/** What would help the camera to see the board better, or else the warning. */
+function Hint({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"] }) {
+  const found = useSyncExternalStore(hints.subscribe, hints.current);
+  const hint = status === "ready" ? found : null;
+  useEffect(() => hints.restart(), [hints, status]);
+  return (
+    <>
       <p className="camera-hint" role="status" data-testid="camera-hint">
         {hint && HINT_TEXT[hint]}
       </p>
-      {!hint && (
-        <p className="camera-warning">
-          Experimental: check each dart. Tap the board to add one it missed; correct a wrong one from a remote.
-        </p>
-      )}
+      {!hint && <Warning />}
     </>
+  );
+}
+
+function Warning() {
+  return (
+    <p className="camera-warning">
+      Experimental: check each dart. Tap the board to add one it missed; correct a wrong one from a remote.
+    </p>
   );
 }
 
@@ -230,7 +245,7 @@ function Picture({
         data-testid="camera-video"
       />
       {frame && !dimmed && (
-        <ErrorBoundary optional>
+        <ErrorBoundary instead={null}>
           <BoardLines board={drawn} frame={frame} width={width} playing={playing} />
         </ErrorBoundary>
       )}
