@@ -1,0 +1,229 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { askTraining, TrainingError, trainingExists, type TrainingEvening } from "./api";
+import { savedKey, saveKey } from "./phone";
+import {
+  codeProblem,
+  diskText,
+  eveningMeta,
+  eveningTitle,
+  megabytes,
+  phoneText,
+  pictureText,
+  pictures,
+  question,
+  spaceText,
+  storageWarning,
+} from "./words";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+const NOW = at(24, 9);
+const evening: TrainingEvening = {
+  ...{ id: "ab12", from: at(23, 20), to: at(23, 22, 10), pictures: 184, bytes: 36_800_000, phones: [1, 2] },
+  ...{ testOnly: false, going: false, downloaded: "yes" },
+};
+
+describe("the words on the page", () => {
+  it("says what there is of an evening", () => {
+    expect(eveningTitle(evening, NOW)).toBe("Wed 23 December, from 20:00");
+    expect(eveningTitle({ from: new Date(2025, 0, 4, 0, 5).getTime() }, NOW)).toBe("Sat 4 January 2025, from 00:05");
+    expect(eveningMeta(evening)).toEqual({ line: "184 pictures · 37 MB · phones A and B", download: null });
+    expect(eveningMeta({ ...evening, pictures: 1, bytes: 90_000, phones: [4], going: true, downloaded: "no" })).toEqual(
+      {
+        line: "1 picture · 1 MB · phone A · still going",
+        download: "Not downloaded yet",
+      },
+    );
+    expect(eveningMeta({ ...evening, phones: [1, 2, 9], downloaded: "changed" })).toEqual({
+      line: "184 pictures · 37 MB · phones A, B and C",
+      download: "Changed since the last download",
+    });
+  });
+
+  it("says what there is of a phone, and what it is called in its newest evening", () => {
+    const phone = { id: 2, addedAt: at(23, 19, 42), on: true, pictures: 1412, last: at(24, 8, 10) };
+    const evenings = [
+      { ...evening, from: at(23, 23), phones: [1] },
+      { ...evening, from: at(23, 20), phones: [1, 2] },
+      { ...evening, from: at(22, 20), phones: [2, 3] },
+    ];
+    expect(phoneText(phone, { now: NOW, own: true, evenings })).toEqual({
+      title: "Added 23 December, 19:42 · this phone",
+      pictures: "1,412 pictures · last one today, 08:10",
+      letter: "Phone B on Wed 23 December, from 20:00",
+    });
+    expect(phoneText({ ...phone, on: false, last: at(23, 22, 10) }, { now: NOW, own: false, evenings: [] })).toEqual({
+      title: "Added 23 December, 19:42 · removed",
+      pictures: "1,412 pictures · last one 23 December, 22:10",
+      letter: null,
+    });
+    const without = phoneText({ ...phone, pictures: 0, last: null }, { now: NOW, own: false, evenings: [] });
+    expect(without).toMatchObject({ title: "Added 23 December, 19:42", pictures: "0 pictures" });
+  });
+
+  it("asks before deleting, with the time, the phone, and whether there is a copy", () => {
+    expect(question.evening(evening, NOW)).toBe(
+      "Delete all 184 pictures of Wed 23 December, from 20:00? This can't be undone.",
+    );
+    expect(question.evening({ ...evening, pictures: 1, downloaded: "no", testOnly: true }, NOW)).toBe(
+      "Delete 1 picture of Wed 23 December, from 20:00? This can't be undone. You haven't downloaded it yet. This is a test evening.",
+    );
+    expect(question.evening({ ...evening, downloaded: "changed" }, NOW)).toMatch(
+      / This can't be undone\. Something changed since your last download\.$/,
+    );
+    expect(question.evening({ ...evening, downloaded: "no" }, NOW)).toMatch(/ You haven't downloaded them yet\.$/);
+    const phone = { id: 2, addedAt: at(23, 19, 42), on: true, pictures: 412, last: NOW };
+    const about = { now: NOW, own: false, evenings: [evening], phones: [phone] };
+    expect(question.phone(phone, about)).toBe(
+      "Delete all 412 pictures from the phone added 23 December, 19:42? That's from every evening, also the test evenings. This can't be undone.",
+    );
+    expect(question.phone({ ...phone, pictures: 1 }, { ...about, own: true })).toMatch(
+      /^Delete 1 picture from this phone\? /,
+    );
+    expect(question.removePhone(phone, about)).toBe(
+      "Remove the phone added 23 December, 19:42? It stops saving. Its pictures stay until you delete them.",
+    );
+    expect(question.removePhone({ ...phone, pictures: 0 }, { ...about, own: true })).toBe(
+      "Remove this phone? It stops saving.",
+    );
+    // Turned on within the same minute.
+    const other = { ...phone, id: 1, addedAt: at(23, 19, 42) + 30_000 };
+    const third = { ...phone, id: 3, pictures: 0, last: null };
+    const several = { ...about, phones: [phone, other, third] };
+    expect([phone, other, third].map((p) => question.removePhone(p, several).split("?")[0])).toEqual([
+      "Remove the phone added 23 December, 19:42 (phone B on Wed 23 December)",
+      "Remove the phone added 23 December, 19:42 (phone A on Wed 23 December)",
+      "Remove the phone added 23 December, 19:42 (without pictures)",
+    ]);
+    expect(question.phone({ ...phone, addedAt: at(23, 19, 43) }, several)).toContain("added 23 December, 19:43?");
+    expect(question.everything([evening, { ...evening, pictures: 1056 }])).toBe(
+      "Delete all 1,240 pictures from every evening, also the test evenings? This can't be undone.",
+    );
+    expect(question.everything([evening, { ...evening, downloaded: "changed" }])).toMatch(
+      / This can't be undone\. Not everything has been downloaded\.$/,
+    );
+  });
+
+  it("says which picture it is, with the game when there were several", () => {
+    const p = {
+      ...{ id: "x", phone: 9, game: 2, turn: 11, why: "person" as const },
+      ...{ takenAt: at(23, 20, 34) + 59_000, whole: false },
+    };
+    const evening = { phones: [4, 9], from: at(23, 20), games: 1 };
+    expect(pictureText(p, evening)).toEqual({
+      line: "Phone B · visit 12 · 34 minutes in",
+      why: "Score changed",
+      alt: "Phone B, visit 12, score changed",
+    });
+    expect(pictureText({ ...p, takenAt: at(23, 20, 1) }, { ...evening, games: 3 }).line).toBe(
+      "Phone B · game 2 · visit 12 · 1 minute in",
+    );
+  });
+
+  it("says how much room there is, and why phones stopped", () => {
+    expect([megabytes(0), megabytes(3), megabytes(2e9), pictures(1240)]).toEqual([
+      "0 MB",
+      "1 MB",
+      "2,000 MB",
+      "1,240 pictures",
+    ]);
+    expect(spaceText({ used: 412e6, max: 2e9 })).toBe("The pictures use 412 MB of the 2,000 MB allowed.");
+    expect(diskText({ disk: { free: 632.4e9, total: 933e9, neededFree: 93e9 } })).toBe(
+      "The server's disk has 632 GB free of 933 GB.",
+    );
+    const warning = (used: number, storage: "ok" | "full" | "disk-full" = "ok") =>
+      storageWarning({ used, max: 100, storage });
+    expect(warning(79.9)).toBeNull();
+    expect(warning(83.9)).toMatchObject({ tone: "info", text: expect.stringContaining("is 83% full") as string });
+    expect(warning(99, "full")).toMatchObject({
+      tone: "bad",
+      text: expect.stringContaining("The storage is full") as string,
+    });
+    expect(warning(3, "disk-full")).toMatchObject({
+      tone: "bad",
+      text: expect.stringContaining("server's disk") as string,
+    });
+  });
+
+  it("says what is wrong with a code", () => {
+    expect(codeProblem(new TrainingError("code"))).toBe("That code isn't right. Check it and try again.");
+    expect(codeProblem(new TrainingError("offline"))).toBe("No connection to the server. Try again.");
+    expect(codeProblem(new TrainingError("too-many"))).toBe("Too many wrong codes. Wait a while and try again.");
+    expect(codeProblem(new TrainingError("too-many", 42))).toBe("Too many wrong codes. Try again in 42 seconds.");
+    expect(codeProblem(new TrainingError("too-many", 700))).toBe("Too many wrong codes. Try again in 12 minutes.");
+  });
+});
+
+describe("asking the server", () => {
+  const answer = (status: number, body = "", headers = {}) => {
+    const fetched = vi.fn(() => Promise.resolve(new Response(body || null, { status, headers })));
+    vi.stubGlobal("fetch", fetched);
+    return fetched as unknown as { mock: { calls: [string, RequestInit][] } };
+  };
+
+  it("sends the code or the key in a header, never in the address", async () => {
+    const fetched = answer(200, '{"used":1}');
+    expect(await askTraining({ code: "secret-code" }, "GET")).toEqual({ used: 1 });
+    await askTraining({ key: "secret-key" }, "DELETE", "/phone/pictures");
+    expect(fetched.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get("authorization")])).toEqual([
+      ["/api/training", "Code secret-code"],
+      ["/api/training/phone/pictures", "Bearer secret-key"],
+    ]);
+    expect(fetched.mock.calls.every(([, init]) => init.cache === "no-store")).toBe(true);
+  });
+
+  it("says what went wrong", async () => {
+    const problem = async (code = "x") =>
+      askTraining({ code }, "GET").catch((e: unknown) => [(e as TrainingError).problem, (e as TrainingError).wait]);
+    for (const [status, expected] of [
+      [401, "code"],
+      [404, "missing"],
+      [413, "too-large"],
+      [500, "failed"],
+    ] as const) {
+      answer(status);
+      expect(await problem()).toEqual([expected, null]);
+    }
+    answer(429, "", { "retry-after": "37" });
+    expect(await problem()).toEqual(["too-many", 37]);
+    const fetched = answer(200, "{}");
+    for (const impossible of ["two words", "é", ""]) expect(await problem(impossible)).toEqual(["code", null]);
+    expect(fetched.mock.calls).toHaveLength(0);
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    expect(await problem()).toEqual(["offline", null]);
+  });
+
+  it("knows a server that doesn't collect pictures", async () => {
+    answer(404);
+    expect(await trainingExists()).toBe(false);
+    answer(401);
+    expect(await trainingExists()).toBe(true);
+  });
+});
+
+it("remembers a phone's key and its switch, and nothing that isn't one", () => {
+  const kept = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+    removeItem: (k: string) => void kept.delete(k),
+  };
+  vi.stubGlobal("localStorage", localStorage);
+  expect(savedKey()).toBeNull();
+  expect(saveKey({ id: 3, key: "k", saving: false })).toBe(true);
+  expect(savedKey()).toEqual({ id: 3, key: "k", saving: false });
+  for (const wrong of ["{", "null", '{"key":1,"id":2}', '{"key":"k"}']) {
+    kept.set("knurl.training", wrong);
+    expect(savedKey(), wrong).toBeNull();
+  }
+  saveKey(null);
+  expect(kept.size).toBe(0);
+  vi.stubGlobal("localStorage", {
+    ...localStorage,
+    setItem: () => {
+      throw new Error("blocked");
+    },
+  });
+  expect(saveKey({ id: 3, key: "k", saving: true })).toBe(false);
+});

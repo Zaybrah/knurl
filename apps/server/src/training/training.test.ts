@@ -54,12 +54,13 @@ interface Options {
   code?: string;
   maxBytes?: number;
   diskSpace?: () => Promise<DiskSpace>;
+  minFreeBytes?: number;
   dir?: string;
   now?: number;
 }
 
 /** A server that takes training pictures, with a room in which two games were played. */
-async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START }: Options = {}) {
+async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, dir, now = START }: Options = {}) {
   const base = dir ?? mkdtempSync(join(tmpdir(), "knurl-training-"));
   if (!dir) cleanup.push(() => rmSync(base, { recursive: true, force: true }));
   const clock = { now };
@@ -71,6 +72,7 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
       dir: join(base, "training"),
       code: code || undefined,
       maxBytes,
+      ...(minFreeBytes && { minFreeBytes }),
       diskSpace: diskSpace ?? (() => Promise.resolve({ free: 100e9, total: 200e9 })),
     },
   });
@@ -163,7 +165,7 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
       testOnly: boolean;
       going: boolean;
       from: number;
-      downloaded: boolean;
+      downloaded: "yes" | "changed" | "no";
     }[];
     phones: { id: number; pictures: number; on: boolean }[];
   }
@@ -944,10 +946,10 @@ describe("the score beside the pictures", () => {
     const g = await game();
     await g.download();
     const downloaded = async () => (await g.overview()).evenings[0]!.downloaded;
-    expect(await downloaded()).toBe(true);
+    expect(await downloaded()).toBe("yes");
     await g.stop();
     const again = await start({ dir: g.base });
-    expect((await again.overview()).evenings[0]!.downloaded).toBe(true);
+    expect((await again.overview()).evenings[0]!.downloaded).toBe("yes");
   });
 
   it("writes down nothing for games without pictures, and each game that has them apart", async () => {
@@ -1016,7 +1018,7 @@ describe("looking and downloading", () => {
     const s = await evening();
     const list = (await s.owner("GET", `/evenings/${s.evening}`)).json<{
       phones: number[];
-      pictures: { id: string; phone: number; turn: number; why: string; takenAt: number }[];
+      pictures: { id: string; phone: number; turn: number; why: string; takenAt: number; whole: boolean }[];
     }>();
     expect(list.phones).toEqual([s.a.id, s.b.id]);
     expect(list.pictures.map((p) => [p.phone, p.turn, p.why])).toEqual([
@@ -1025,6 +1027,11 @@ describe("looking and downloading", () => {
       [s.b.id, 1, "person"],
       [s.a.id, 1, "no-board"],
     ]);
+    expect(list.pictures.map((p) => p.whole)).toEqual([false, false, false, true]);
+    // Someone changed the score while the board wasn't found: that is the whole view too.
+    await s.send(s.b.key, { game: s.game, turn: 1, why: "person", board: null, tips: [] }, s.picture(5));
+    const more = (await s.owner("GET", `/evenings/${s.evening}`)).json<typeof list>();
+    expect(more.pictures.at(-1)).toMatchObject({ why: "person", whole: true });
     const path = `/pictures/${list.pictures[2]!.id}`;
     const res = await s.owner("GET", path);
     expect(res.rawPayload).toEqual(s.picture(3));
@@ -1103,23 +1110,25 @@ describe("looking and downloading", () => {
     await s.owner("PATCH", `/evenings/${s.evening}`, { testOnly: true });
     const downloaded = async () => (await s.overview()).evenings.map((e) => e.downloaded);
     const url = async () => (await s.owner("POST", `/evenings/${s.evening}/download`)).json<{ url: string }>().url;
-    expect(await downloaded()).toEqual([false]);
+    expect(await downloaded()).toEqual(["no"]);
     // Only asked for.
     await url();
-    expect(await downloaded()).toEqual([false]);
+    expect(await downloaded()).toEqual(["no"]);
     const files = unzip((await s.app.inject({ url: await url() })).rawPayload);
     expect([...files.keys()][1]).toMatch(/^test-only\//);
-    expect(await downloaded()).toEqual([true]);
+    expect(await downloaded()).toEqual(["yes"]);
     await s.tap("S4");
-    expect(await downloaded()).toEqual([false]);
+    expect(await downloaded()).toEqual(["changed"]);
     await s.app.inject({ url: await url() });
-    expect(await downloaded()).toEqual([true]);
+    expect(await downloaded()).toEqual(["yes"]);
     await s.send(s.a.key, { game: s.game, turn: 1 });
-    expect(await downloaded()).toEqual([false]);
+    expect(await downloaded()).toEqual(["changed"]);
   });
 
   it("says how much room there is, and how much has to stay free", async () => {
     const s = await start({ diskSpace: () => Promise.resolve({ free: 632e9, total: 933e9 }) });
     expect((await s.overview()).disk).toEqual({ free: 632e9, total: 933e9, neededFree: 93.3e9 });
+    const fuller = await start({ diskSpace: () => Promise.resolve({ free: 40e9, total: 933e9 }), minFreeBytes: 20e9 });
+    expect(await fuller.overview()).toMatchObject({ storage: "ok", disk: { neededFree: 20e9 } });
   });
 });

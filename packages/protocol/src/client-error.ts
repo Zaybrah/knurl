@@ -5,6 +5,7 @@ export const ROUTE_PATTERNS = [
   "/",
   "/join",
   "/privacy",
+  "/training",
   "/r/:code",
   "/r/:code/scoreboard",
   "/r/:code/remote",
@@ -21,6 +22,7 @@ export function routePattern(pathname: string): RoutePattern {
   if (pathname === "/" || pathname === "") return "/";
   if (/^\/join\/?$/.test(pathname)) return "/join";
   if (/^\/privacy\/?$/.test(pathname)) return "/privacy";
+  if (/^\/training\/?$/.test(pathname)) return "/training";
   if (/^\/r\/[^/]+\/?$/.test(pathname)) return "/r/:code";
   const screen = /^\/r\/[^/]+\/(scoreboard|remote|camera)\/?$/.exec(pathname);
   if (screen) return `/r/:code/${screen[1] as "scoreboard" | "remote" | "camera"}`;

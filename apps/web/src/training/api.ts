@@ -1,0 +1,137 @@
+import type { TrainingReason } from "@knurl/protocol/training";
+
+/** GET /api/training, asked with the private code. */
+export interface TrainingOverview {
+  /** Bytes. */
+  used: number;
+  max: number;
+  /** Why no more pictures are taken, if they aren't. */
+  storage: "ok" | "full" | "disk-full";
+  disk: { free: number; total: number; neededFree: number };
+  /** Newest first. */
+  evenings: TrainingEvening[];
+  phones: TrainingPhone[];
+}
+
+export interface TrainingEvening {
+  id: string;
+  from: number;
+  to: number;
+  pictures: number;
+  bytes: number;
+  /** Their numbers, in the order in which they are called A, B and so on. */
+  phones: number[];
+  testOnly: boolean;
+  going: boolean;
+  /** `changed`: a picture or a change of the score came after the last download. */
+  downloaded: "yes" | "changed" | "no";
+}
+
+export interface TrainingPhone {
+  id: number;
+  addedAt: number;
+  /** False once it was removed: it is only here for its pictures. */
+  on: boolean;
+  pictures: number;
+  last: number | null;
+}
+
+/** GET /api/training/evenings/:id: in the order they were made. */
+export interface EveningPictures {
+  id: string;
+  from: number;
+  testOnly: boolean;
+  /** Their numbers, in the order in which they are called A, B and so on. */
+  phones: number[];
+  pictures: PictureInfo[];
+}
+
+export interface PictureInfo {
+  id: string;
+  phone: number;
+  /** 1 for the first game of the evening. */
+  game: number;
+  /** From 0, over all players. */
+  turn: number;
+  why: TrainingReason;
+  takenAt: number;
+  /** The board wasn't found, so it is the whole middle of the camera's view: check it for people. */
+  whole: boolean;
+}
+
+/**
+ * `code`: this code or key isn't right (any more). `offline`: no answer, so nobody knows whether the server did what
+ * was asked.
+ */
+export type TrainingProblem = "code" | "too-many" | "missing" | "too-large" | "offline" | "failed";
+
+export class TrainingError extends Error {
+  constructor(
+    readonly problem: TrainingProblem,
+    /** With "too-many": seconds to wait, if the server says so. */
+    readonly wait: number | null = null,
+  ) {
+    super(`Training pictures: ${problem}`);
+  }
+}
+
+const PROBLEMS: Record<number, TrainingProblem> = {
+  ...{ 401: "code", 404: "missing", 413: "too-large", 429: "too-many" },
+  // From something in front of the server.
+  ...{ 502: "offline", 503: "offline", 504: "offline" },
+};
+
+/** Whoever asks: the owner with the private code, or a phone with its own key. */
+export type Asker = { code: string } | { key: string };
+
+export async function askTraining<T = void>(
+  asker: Asker,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path = "",
+  body?: object,
+): Promise<T> {
+  const text = await (await send(asker, method, path, body)).text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export const trainingPicture = async (code: string, id: string, signal: AbortSignal): Promise<Blob> =>
+  (await send({ code }, "GET", `/pictures/${id}`, undefined, signal)).blob();
+
+/** Sends it in a header: addresses end up in logs and in the browser's history. */
+async function send(
+  asker: Asker,
+  method: string,
+  path: string,
+  body?: object,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const secret = "code" in asker ? asker.code : asker.key;
+  // Anything else can't be right, and can't be sent in a header either.
+  if (!/^[\x21-\x7e]+$/.test(secret)) throw new TrainingError("code");
+  let res: Response;
+  try {
+    res = await fetch(`/api/training${path}`, {
+      method,
+      cache: "no-store",
+      ...(signal && { signal }),
+      headers: {
+        authorization: `${"code" in asker ? "Code" : "Bearer"} ${secret}`,
+        ...(body && { "content-type": "application/json" }),
+      },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new TrainingError("offline");
+  }
+  if (!res.ok) {
+    const wait = Number(res.headers.get("retry-after"));
+    throw new TrainingError(PROBLEMS[res.status] ?? "failed", wait > 0 ? wait : null);
+  }
+  return res;
+}
+
+/** Whether this server collects training pictures at all. Throws when it can't be reached. */
+export async function trainingExists(): Promise<boolean> {
+  const res = await fetch("/api/training", { cache: "no-store" });
+  return res.status !== 404;
+}
