@@ -117,11 +117,14 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
     ask(method, path, `Code ${code}`, body);
   const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string }>();
   const point = { x: 540, y: 200, confidence: 0.9 };
+  /** Every picture is another one, unless it is given. */
+  let nth = 0;
+  const another = () => fakeJpeg(1080, 1080, { scans: [[1, 2, 3, ++nth % 251, Math.floor(nth / 251)]] });
   /** With `half`, the second half of it is only sent after that. */
   const send = async (
     key: string,
     info: Partial<TrainingPicture> = {},
-    jpeg: Uint8Array = fakeJpeg(1080, 1080),
+    jpeg: Uint8Array = another(),
     half?: () => Promise<unknown>,
   ) => {
     const all: TrainingPicture = {
@@ -444,7 +447,10 @@ describe("room on the disk", () => {
     const s = await start({ maxBytes });
     const phones = await Promise.all(Array.from({ length: 4 }, () => s.addPhone()));
     const codes = await Promise.all(
-      Array.from({ length: 40 }, async (_, i) => (await s.send(phones[i % 4]!.key, {}, picture(150_000))).statusCode),
+      Array.from(
+        { length: 40 },
+        async (_, i) => (await s.send(phones[i % 4]!.key, { turn: i }, picture(150_000))).statusCode,
+      ),
     );
     const saved = codes.filter((c) => c === 201).length;
     expect(new Set(codes)).toEqual(new Set([201, 507]));
@@ -458,6 +464,7 @@ describe("room on the disk", () => {
     // Nothing was deleted to make room.
     expect((await s.overview()).evenings[0]!.pictures).toBe(saved);
     await s.owner("DELETE", `/phones/${phones[0]!.id}/pictures`);
+    s.clock.now += 11_000;
     expect((await s.send(phones[1]!.key, {}, picture(150_000))).statusCode).toBe(201);
   });
 
@@ -533,7 +540,8 @@ describe("deleting", () => {
     expect(await s.counts()).toEqual({ evenings: [2], phones: [0, 2] });
     await s.owner("DELETE", "/pictures");
     expect(await s.counts()).toEqual({ evenings: [], phones: [0, 0] });
-    // The phones can go on.
+    // The phones can go on, once it is certain that a picture isn't from before.
+    s.clock.now += 11_000;
     expect((await s.send(s.a.key)).statusCode).toBe(201);
   });
 
@@ -583,10 +591,14 @@ describe("deleting", () => {
   it("also deletes a picture that is halfway in, but not another phone's", async () => {
     const s = await start();
     const [a, b] = [await s.addPhone(), await s.addPhone()];
+    let n = 0;
     const sent = async (meanwhile: () => Promise<{ statusCode: number }>) => {
       let deleted = 0;
-      const res = await s.send(a.key, {}, fakeJpeg(1080, 1080), async () => {
+      s.clock.now += 11_000;
+      const res = await s.send(a.key, {}, fakeJpeg(1080, 1080, { scans: [[++n]] }), async () => {
         deleted = (await meanwhile()).statusCode;
+        // The rest takes its time.
+        s.clock.now += 20_000;
       });
       expect(deleted).toBe(200);
       return res.statusCode;
@@ -599,6 +611,83 @@ describe("deleting", () => {
     const [row] = s.rows();
     expect(await sent(() => s.owner("DELETE", `/pictures/${String(row!.id)}`))).toBe(201);
     expect(s.files()).toHaveLength(1);
+  });
+
+  it("never takes back what was deleted when a phone sends it later or again, also after a restart", async () => {
+    const s = await filled();
+    const { game, turn, ...rest } = { game: "g_first", turn: 3, room: "ROOM22" };
+    /** Made so long ago, by this phone. */
+    const late = async (on: Awaited<ReturnType<typeof start>>, key: string, age: number, more = {}) =>
+      (await on.send(key, { game, turn, ...rest, age, ...more })).statusCode;
+    // One phone's pictures: only what that phone made before it.
+    await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
+    s.clock.now += 60_000;
+    expect(await late(s, s.a.key, 61_000)).toBe(410);
+    expect(await late(s, s.a.key, 40 * HOUR)).toBe(410);
+    expect(await late(s, s.b.key, 61_000)).toBe(201);
+    expect(await late(s, s.a.key, 30_000)).toBe(201);
+    // An evening: only that room, and not the evening before.
+    const { evenings } = await s.overview();
+    await s.owner("DELETE", `/evenings/${evenings[0]!.id}`);
+    s.clock.now += 60_000;
+    expect(await late(s, s.b.key, 70_000)).toBe(410);
+    expect(await late(s, s.b.key, 70_000, { room: "OTHER2", game: "g_other" })).toBe(201);
+    expect(await late(s, s.b.key, 25 * HOUR)).toBe(201);
+    // Everything, and the server starts again.
+    await s.owner("DELETE", "/pictures");
+    expect(allFiles(s.base)).not.toContain("ROOM22");
+    await s.stop();
+    const again = await start({ dir: s.base, now: s.clock.now + HOUR });
+    for (const { key } of [s.a, s.b]) {
+      expect(await late(again, key, HOUR + 1000)).toBe(410);
+      // The way to the server took a few seconds: it can't be told from one that was made just before.
+      expect(await late(again, key, HOUR - 5000)).toBe(410);
+      expect(await late(again, key, HOUR - 11_000)).toBe(201);
+    }
+    expect(again.files()).toHaveLength(2);
+  });
+
+  it("covers one phone in one evening, and nothing when what is deleted doesn't exist", async () => {
+    const s = await filled();
+    await s.owner("DELETE", `/evenings/${s.last}?phone=${s.a.id}`);
+    for (const path of ["/evenings/nope", "/phones/x/pictures", `/evenings/${s.last}?phone=x`, "/pictures/nope"])
+      await s.owner("DELETE", path);
+    s.clock.now += 60_000;
+    const age = 12 * HOUR;
+    expect((await s.send(s.a.key, { age })).statusCode).toBe(410);
+    expect((await s.send(s.b.key, { age })).statusCode).toBe(201);
+    expect((await s.send(s.a.key, { age: 24 * HOUR })).statusCode).toBe(201);
+  });
+
+  it("never takes back one picture that was deleted, and has none twice", async () => {
+    const s = await start();
+    const { key } = await s.addPhone();
+    const [person, board] = [fakeJpeg(1000, 1000), fakeJpeg(900, 900)];
+    const made = s.clock.now;
+    const send = async (jpeg: Uint8Array, on: Pick<typeof s, "send" | "clock"> = s) =>
+      (await on.send(key, { turn: 2, age: on.clock.now - made }, jpeg)).statusCode;
+    expect([await send(person), await send(board)]).toEqual([201, 201]);
+    // The phone never heard that it arrived.
+    s.clock.now += 20_000;
+    expect(await send(person)).toBe(201);
+    expect(s.rows()).toHaveLength(2);
+    expect(s.files()).toHaveLength(2);
+    await s.owner("DELETE", `/pictures/${String(s.rows()[0]!.id)}`);
+    s.clock.now += 20_000;
+    expect([await send(person), await send(board)]).toEqual([410, 201]);
+    await s.stop();
+    const again = await start({ dir: s.base, now: s.clock.now + HOUR });
+    expect(await send(person, again)).toBe(410);
+    expect(again.rows().map((r) => r.width)).toEqual([900]);
+    // Other pictures of the same moment are still welcome.
+    expect(await send(fakeJpeg(800, 800), again)).toBe(201);
+    await again.stop();
+    // Forgotten when nothing so old is taken any more.
+    const later = await start({ dir: s.base, now: s.clock.now + 50 * HOUR });
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    expect(db.prepare("SELECT * FROM deletes").all()).toEqual([]);
+    db.close();
+    expect(await send(person, later)).toBe(410);
   });
 
   it("marks an evening as test only, until that is changed", async () => {
@@ -823,6 +912,32 @@ describe("the score beside the pictures", () => {
     expect(() => store.cleanup()).toThrow("unreadable");
     store.close();
     expect(allFiles(g.base)).not.toContain("ROOM22");
+  });
+
+  it("marks a visit when any of its pictures shows a dart that isn't in the score", async () => {
+    const g = await game();
+    const seen = (...segments: string[]) =>
+      ({ tips: segments.map((segment) => ({ x: 500, y: 300, segment, confidence: 0.9 })) }) as Partial<TrainingPicture>;
+    const send = (turn: number, tips: Partial<TrainingPicture>) => g.send(g.a.key, { game: g.id, turn, ...tips });
+    await g.camera({ type: "takeout" });
+    await g.seen("T20", 0, -102);
+    await send(1, seen("T20"));
+    await g.remote({ type: "undo" });
+    await g.seen("S5", -43, -126);
+    await send(1, seen("S5"));
+    expect((await g.download())[1]).toEqual(["S5", true, true]);
+    // Fewer darts in an earlier picture is how it should be, and twice the same dart is two darts.
+    await g.camera({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    await send(2, seen("S1"));
+    await g.seen("S1", 45, -110);
+    await send(2, seen("S1", "S1"));
+    expect((await g.download())[2]).toEqual(["S1 S1", true, false]);
+    await g.camera({ type: "takeout" });
+    await g.seen("S7", 40, 120);
+    await send(3, seen("S7", "S7"));
+    await send(3, seen("S7"));
+    expect((await g.download())[3]).toEqual(["S7", true, true]);
   });
 
   it("doesn't call an evening changed when nothing was", async () => {

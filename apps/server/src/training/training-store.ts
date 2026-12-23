@@ -12,6 +12,13 @@ const HOUR = 3_600_000;
 export const EVENING_GAP_MS = 6 * HOUR;
 /** How long the server remembers which room and games an evening's pictures are from. */
 export const LINKED_MS = 48 * HOUR;
+/**
+ * A picture says how old it is, and the way to the server takes time on top of that. So one that seems to be made this
+ * soon after a delete can be from before it. Deleting wins.
+ */
+const DELETE_MARGIN_MS = 10_000;
+/** Sent again, a picture can seem to be made this much earlier or later. */
+const SAME_WITHIN_MS = 60_000;
 /** What a file takes on the disk, more or less: whole blocks. */
 const BLOCK = 4096;
 /** The rest of the server needs room too. */
@@ -60,6 +67,11 @@ const MIGRATIONS = [
   -- Goes up with each new picture and each change of the score; and what it was at the last whole download.
   ALTER TABLE evenings ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE evenings ADD COLUMN downloaded INTEGER NOT NULL DEFAULT -1;`,
+  // What was deleted, so that a phone can't bring it back by sending it later or again. Forgotten after two days: nothing
+  // older is taken. Without a phone or a room it is about all of them. `print` stands for one single picture.
+  `CREATE TABLE deletes (at INTEGER NOT NULL, since INTEGER NOT NULL, phone INTEGER, room TEXT, print TEXT);
+  ALTER TABLE pictures ADD COLUMN print TEXT;
+  CREATE INDEX pictures_print ON pictures(print);`,
 ];
 
 export interface DiskSpace {
@@ -132,8 +144,6 @@ export class TrainingStore {
   private readonly missed = new Set<string>();
   /** Of pictures that are being written, so that many at once can't go over the maximum. */
   private reserved = 0;
-  /** How often each phone's pictures were deleted, and everyone's. */
-  private readonly deletions = new Map<number | "everyone", number>();
 
   constructor(private readonly o: TrainingOptions) {
     this.maxBytes = o.maxBytes;
@@ -179,11 +189,9 @@ export class TrainingStore {
 
   /** With another code, the phones that were let in with the old one are out. Their pictures stay. */
   private forgetPhonesOfOldCode(code: string): void {
-    const setting = (name: string) =>
-      this.all<{ value: string }>("SELECT value FROM settings WHERE name = ?", name)[0]?.value;
-    const salt = setting("salt") ?? randomBytes(16).toString("hex");
+    const salt = this.setting("salt") ?? randomBytes(16).toString("hex");
     const check = sha256(salt + code).toString("hex");
-    if (setting("code") === check) return;
+    if (this.setting("code") === check) return;
     this.transaction(() => {
       this.run("UPDATE phones SET key_hash = NULL");
       for (const [name, value] of Object.entries({ salt, code: check }))
@@ -221,6 +229,7 @@ export class TrainingStore {
   }
 
   private forgetOldLinks(): void {
+    this.run("DELETE FROM deletes WHERE at < ?", this.now() - LINKED_MS);
     const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
     const start = changes();
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
@@ -290,16 +299,12 @@ export class TrainingStore {
     return (await this.diskIsFull()) ? "disk-full" : "ok";
   }
 
-  /** For `save`, from the moment a phone starts sending: a delete after that also counts for what is on its way. */
-  deletionsOf(phone: number): number {
-    return (this.deletions.get("everyone") ?? 0) + (this.deletions.get(phone) ?? 0);
-  }
-
   async save(
     phone: number,
     info: TrainingPicture,
     jpeg: { data: Buffer; width: number; height: number },
-    deletions: number,
+    /** When the phone started sending it. */
+    from: number,
   ): Promise<Saved> {
     const turnsNow = () => this.o.turnsOf(info.room, info.game);
     if (!turnsNow()) return "gone";
@@ -313,9 +318,12 @@ export class TrainingStore {
       if (await this.diskIsFull()) return "disk-full";
       await writeFile(part, jpeg.data, { flag: "wx" });
       await rename(part, path);
-      if (deletions !== this.deletionsOf(phone) || !this.isOn(phone)) {
+      const taken = from - info.age;
+      const print = this.printOf(info, jpeg.data);
+      const known = this.isKnown(phone, print, taken);
+      if (known || this.isDeleted(phone, info.room, taken, print) || !this.isOn(phone)) {
         await rm(path, { force: true });
-        return "deleted";
+        return known ? "saved" : "deleted";
       }
       // Not from before the file was written: until the game has a picture, its changes aren't written down.
       const turns = turnsNow();
@@ -323,7 +331,7 @@ export class TrainingStore {
         await rm(path, { force: true });
         return "gone";
       }
-      this.insert(id, phone, info, jpeg, turns);
+      this.insert(id, phone, info, jpeg, { turns, taken, print });
       return "saved";
     } catch (e) {
       await Promise.all([part, path].map((p) => rm(p, { force: true }).catch(() => undefined)));
@@ -331,6 +339,40 @@ export class TrainingStore {
     } finally {
       this.reserved -= bytes;
     }
+  }
+
+  /** The same for the same picture, however often it is sent. Says nothing about what is on it. */
+  private printOf({ age: _, ...info }: TrainingPicture, jpeg: Buffer): string {
+    return createHash("sha256").update(JSON.stringify(info)).update(jpeg).digest("base64url");
+  }
+
+  /** The phone sends it again because it never heard that it arrived. Twice in the list, it could be deleted once. */
+  private isKnown(phone: number, print: string, taken: number): boolean {
+    return (
+      this.all(
+        "SELECT 1 FROM pictures WHERE print = ? AND phone = ? AND ABS(taken_at - ?) <= ?",
+        ...[print, phone, taken, SAME_WITHIN_MS],
+      ).length > 0
+    );
+  }
+
+  private isDeleted(phone: number, room: string, taken: number, print: string): boolean {
+    return (
+      this.all(
+        `SELECT 1 FROM deletes WHERE print = ?1 OR (print IS NULL AND ?2 BETWEEN since AND at + ${DELETE_MARGIN_MS}
+           AND (phone IS NULL OR phone = ?3) AND (room IS NULL OR room = ?4))`,
+        ...[print, taken, phone, this.hidden(room)],
+      ).length > 0
+    );
+  }
+
+  /** To know a room again without its code in the file. */
+  private hidden(room: string): string {
+    return sha256(`${this.setting("salt") ?? ""} ${room}`).toString("base64url");
+  }
+
+  private setting(name: string): string | undefined {
+    return this.all<{ value: string }>("SELECT value FROM settings WHERE name = ?", name)[0]?.value;
   }
 
   private isOn(phone: number): boolean {
@@ -342,17 +384,17 @@ export class TrainingStore {
     phone: number,
     info: TrainingPicture,
     jpeg: { data: Buffer; width: number; height: number },
-    turns: readonly Turn[],
+    { turns, taken: at, print }: { turns: readonly Turn[]; taken: number; print: string },
   ) {
-    const { room, game, turn, dart, why, age, ...seen } = info;
+    const { room, game, turn, dart, why, age: _, ...seen } = info;
     // Whole seconds are enough, and say less.
-    const taken = Math.floor((this.now() - age) / 1000) * 1000;
+    const taken = Math.floor(at / 1000) * 1000;
     this.transaction(() => {
       const evening = this.eveningOf(room, taken);
       this.run(
-        "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ...[id, evening, phone, this.gameNumber(evening, game, turns), turn, dart ?? null, why, taken],
-        ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen)],
+        ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen), print],
       );
       this.changed(evening);
     });
@@ -558,15 +600,11 @@ export class TrainingStore {
 
   /** Deletes the pictures that fit all that is given, and returns how many: with nothing given, all of them. */
   async delete(which: { id?: string; evening?: string; phone?: number } = {}): Promise<number> {
-    // One that is on its way has no id yet, so it is never the one that is deleted by its id.
-    if (which.id === undefined) {
-      const whose = which.phone ?? "everyone";
-      this.deletions.set(whose, (this.deletions.get(whose) ?? 0) + 1);
-    }
     const parts = Object.entries(which).filter(([, v]) => v !== undefined);
     const where = parts.length ? `WHERE ${parts.map(([k]) => `${k} = ?`).join(" AND ")}` : "";
     const values = parts.map(([, v]) => v as SQLInputValue);
     const ids = this.transaction(() => {
+      this.rememberDelete(which);
       const found = this.all<{ id: string }>(`SELECT id FROM pictures ${where}`, ...values);
       this.run(`DELETE FROM pictures ${where}`, ...values);
       this.dropEmptyEvenings();
@@ -577,6 +615,25 @@ export class TrainingStore {
     await Promise.all(ids.map((id) => rm(join(this.files, `${id}.jpg`), { force: true }).catch(() => undefined)));
     if (ids.length > 0) this.emptyLog();
     return ids.length;
+  }
+
+  private rememberDelete({ id, evening, phone }: { id?: string; evening?: string; phone?: number }): void {
+    const [now, whose] = [this.now(), phone ?? null];
+    const add = "INSERT INTO deletes (at, since, phone, room, print)";
+    // Never a row without a print: that would be about every picture.
+    if (id !== undefined)
+      this.run(`${add} SELECT ?, 0, NULL, NULL, print FROM pictures WHERE id = ? AND print IS NOT NULL`, now, id);
+    else if (Number.isNaN(phone)) return;
+    else if (evening === undefined) this.run(`${add} VALUES (?, 0, ?, NULL, NULL)`, now, whose);
+    else {
+      const [e] = this.all<{ room: string; since: number }>(
+        `SELECT e.room, MIN(p.taken_at) - ${EVENING_GAP_MS} AS since FROM evenings e JOIN pictures p ON p.evening = e.id
+         WHERE e.id = ? AND e.room IS NOT NULL GROUP BY e.id`,
+        evening,
+      );
+      // Without a room its pictures are too old to be sent again.
+      if (e) this.run(`${add} VALUES (?, ?, ?, ?, NULL)`, now, e.since, whose, this.hidden(e.room));
+    }
   }
 
   private dropEmptyEvenings(): void {

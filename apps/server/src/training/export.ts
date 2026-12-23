@@ -60,8 +60,8 @@ visits.jsonl: one line per visit in the score.
   complete: false when not every change was followed: saving started halfway, a change was missed, or the turn was
             undone and maybe played again. Then it isn't known who entered these darts, and some of the pictures may
             show other ones
-  check: it isn't certain that these darts belong to the pictures, because complete is false, or because what a camera
-         saw last isn't what is in the score. Don't train on these before someone has looked at them
+  check: it isn't certain that these darts belong to the pictures, because complete is false, because a picture shows
+         a dart that isn't in the score, or because what a camera saw last isn't all that is in the score. Don't train on these before someone has looked at them
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
 `;
@@ -72,20 +72,25 @@ const two = (n: number) => String(n).padStart(2, "0");
 /** Whether these darts may not be the ones in the pictures: then someone has to look first. */
 function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
   if (!visit.complete || !isDarts(visit.darts)) return true;
-  const inScore = visit.darts
-    .filter((d) => !(d as { auto?: boolean }).auto)
-    .map((d) => d.segment)
-    .sort()
-    .join(" ");
-  const last = new Map<number, StoredPicture>();
-  for (const p of pictures) if (p.board && p.why !== "empty") last.set(p.phone, p);
-  return [...last.values()].some(
-    (p) =>
-      p.tips
-        .map((t) => t.segment)
-        .sort()
-        .join(" ") !== inScore,
-  );
+  const inScore = visit.darts.filter((d) => !(d as { auto?: boolean }).auto).map((d) => d.segment);
+  /** How many darts of the score it doesn't show, or null when it shows one that isn't in the score. */
+  const missing = ({ tips }: StoredPicture): number | null => {
+    const left: string[] = [...inScore];
+    for (const { segment } of tips) {
+      const i = left.indexOf(segment);
+      if (i < 0) return null;
+      left.splice(i, 1);
+    }
+    return left.length;
+  };
+  // Earlier ones may show fewer darts. The last one of each phone should show them all.
+  const last = new Map<number, number | null>();
+  for (const p of pictures) {
+    if (!p.board || p.why === "empty") continue;
+    if (missing(p) === null) return true;
+    last.set(p.phone, missing(p));
+  }
+  return [...last.values()].some((n) => n !== 0);
 }
 
 /** Everything in the download. `read` gives a picture's file, or null when it was deleted in the meantime. */
