@@ -405,9 +405,8 @@ export class TrainingStore {
     this.run("INSERT OR REPLACE INTO test_games VALUES (?, ?)", this.hidden(game), this.now());
   }
 
-  /** 1 or 0, as the database has it. */
-  private isTest(game: string): number {
-    return this.all("SELECT 1 FROM test_games WHERE game = ?", this.hidden(game)).length;
+  isTest(game: string): boolean {
+    return this.all("SELECT 1 FROM test_games WHERE game = ?", this.hidden(game)).length > 0;
   }
 
   private isDeleted(phone: number, info: TrainingPicture, taken: number, print: string): boolean {
@@ -419,7 +418,7 @@ export class TrainingStore {
         `SELECT 1 FROM deleted_evenings
          WHERE room = ? AND test = ? AND (phone IS NULL OR phone = ?)
            AND ? BETWEEN since AND until + ${DELETE_MARGIN_MS}`,
-        ...[this.hidden(room), this.isTest(game), phone, taken],
+        ...[this.hidden(room), Number(this.isTest(game)), phone, taken],
       ).length > 0
     );
   }
@@ -448,7 +447,7 @@ export class TrainingStore {
     // Whole seconds are enough, and say less.
     const taken = Math.floor(at / 1000) * 1000;
     this.transaction(() => {
-      const test = this.isTest(game);
+      const test = Number(this.isTest(game));
       const evening = this.eveningOf(room, taken, test);
       if (test) this.run("UPDATE test_rooms SET last = MAX(last, ?) WHERE room = ?", taken, this.hidden(room));
       this.run(

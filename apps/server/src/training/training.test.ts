@@ -1279,6 +1279,29 @@ describe("a test evening", () => {
     expect((await s.tap("S5"))!.turns[0]).toMatchObject([{ segment: "T20" }, { segment: "S5" }]);
   });
 
+  it.each([true, false])(
+    "leaves a game as it started when its last dart is taken back afterwards: a test is %s",
+    async (test) => {
+      const s = await evening();
+      await s.turn(test);
+      await s.remote({ type: "game.start", config: { kind: "x01", players: ["Sanne"], startScore: 101 } });
+      for (const segment of ["T20", "S1"]) await s.tap(segment);
+      expect((await s.tap("D20"))!.summary.finished).toBe(true);
+      expect(await s.turn(!test)).toBe(204);
+      await expect.poll(s.isOn).toBe(!test);
+      // Back in the same game.
+      expect((await s.remote({ type: "undo" }))!.summary.finished).toBe(false);
+      await expect.poll(s.isOn).toBe(test);
+      if (test) expect(await s.camera("D20")).toMatchObject({ result: "late" });
+      else expect((await s.seen("S5", 80, -100))!.turns[0]).toHaveLength(3);
+      // What was chosen in between is for the next game.
+      await s.remote({ type: "game.abandon" });
+      await expect.poll(s.isOn).toBe(!test);
+      await s.newGame();
+      expect(s.isOn()).toBe(!test);
+    },
+  );
+
   it("ends after two hours without a picture, but not during a game", async () => {
     const s = await evening();
     s.says(true);

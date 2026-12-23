@@ -68,6 +68,8 @@ export interface TestEvenings {
   /** False when it couldn't be saved. */
   turn(room: string, on: boolean): boolean;
   gameStarted(game: string): void;
+  /** Whether this game started on a test evening. */
+  isTest(game: string): boolean;
 }
 
 export interface HubOptions {
@@ -211,13 +213,19 @@ export class Hub {
     return done ? "done" : "failed";
   }
 
-  /** Whether no camera scores in this room now. It never ends during a game. */
+  /**
+   * Whether no camera scores in this room now. During a game that is what it was when the game started: someone can take
+   * back the last dart of a game that was over, after the test evening has started or ended.
+   */
   private isTestEvening(room: Room, playing = this.isPlaying(room)): boolean {
     const state = this.tests?.state(room.code) ?? null;
+    if (state !== null && (savesPictures(room) || !this.savedAt.has(room.code))) {
+      this.savedAt.set(room.code, this.now());
+    }
+    if (playing) return this.tests?.isTest(room.game!.id) ?? false;
     if (state === null) return false;
-    if (savesPictures(room) || !this.savedAt.has(room.code)) this.savedAt.set(room.code, this.now());
     const without = this.now() - this.savedAt.get(room.code)!;
-    if (playing || (state === "on" && without < TEST_WITHOUT_PICTURES_MS)) return true;
+    if (state === "on" && without < TEST_WITHOUT_PICTURES_MS) return true;
     // The next game shouldn't go without a camera that scores by surprise.
     this.tests!.turn(room.code, false);
     this.savedAt.delete(room.code);

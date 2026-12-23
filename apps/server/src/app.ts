@@ -115,6 +115,7 @@ export async function buildApp(o: AppOptions) {
           return training !== undefined;
         }),
       gameStarted: (game) => orElse(undefined, () => training?.testGame(game)),
+      isTest: (game) => orElse(false, () => training?.isTest(game) ?? false),
     },
   });
   /** Games go on whatever happens to the training pictures. */
