@@ -84,7 +84,9 @@ describe("the words on the page", () => {
     expect(question.removePhone(phone, about)).toBe(
       "Remove the phone added 23 December, 19:42? It stops saving. Its pictures stay until you delete them.",
     );
-    expect(question.removePhone(phone, { ...about, own: true })).toMatch(/^Remove this phone\? /);
+    expect(question.removePhone({ ...phone, pictures: 0 }, { ...about, own: true })).toBe(
+      "Remove this phone? It stops saving.",
+    );
     // Turned on within the same minute.
     const other = { ...phone, id: 1, addedAt: at(23, 19, 42) + 30_000 };
     const third = { ...phone, id: 3, pictures: 0, last: null };
@@ -104,7 +106,10 @@ describe("the words on the page", () => {
   });
 
   it("says which picture it is, with the game when there were several", () => {
-    const p = { id: "x", phone: 9, game: 2, turn: 11, why: "person" as const, takenAt: at(23, 20, 34) + 59_000 };
+    const p = {
+      ...{ id: "x", phone: 9, game: 2, turn: 11, why: "person" as const },
+      ...{ takenAt: at(23, 20, 34) + 59_000, whole: false },
+    };
     const evening = { phones: [4, 9], from: at(23, 20), games: 1 };
     expect(pictureText(p, evening)).toEqual({
       line: "Phone B · visit 12 · 34 minutes in",

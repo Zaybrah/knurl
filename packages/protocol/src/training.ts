@@ -14,7 +14,7 @@ export const TRAINING_CONTENT_TYPE = "application/x-knurl-picture";
 
 /**
  * Why a picture was made: the camera counted a dart, saw the darts come out, or saw an empty board; a person changed
- * the score; or the board couldn't be found, and then it is the whole middle of the camera's view.
+ * the score; or the board couldn't be found.
  */
 export const TrainingReasonSchema = z.enum(["dart", "out", "empty", "person", "no-board"]);
 export type TrainingReason = z.infer<typeof TrainingReasonSchema>;
@@ -39,7 +39,10 @@ export const TrainingPictureSchema = z.strictObject({
   why: TrainingReasonSchema,
   /** How long ago it was made, in ms: a phone that was offline sends it later. */
   age: z.number().int().min(0),
-  /** Where the model saw the board's four points: top, bottom, left and right. Null when it didn't. */
+  /**
+   * Where the model saw the board's four points: top, bottom, left and right. Null when it didn't, and then the picture
+   * is the whole middle of the camera's view, whatever the reason: the owner checks those for people first.
+   */
   board: z
     .array(z.strictObject({ x: place, y: place, confidence }))
     .length(4)

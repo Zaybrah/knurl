@@ -113,15 +113,26 @@ export interface Sent {
   why?: TrainingReason;
   /** Hours ago. */
   hours?: number;
+  /** The board wasn't found, so it is the whole middle of the camera's view. */
+  whole?: boolean;
 }
 
 export async function sendPicture(
   key: string,
   { room, game }: { room: string; game: string },
   jpeg: Uint8Array,
-  { turn = 0, why = "dart", hours = 0 }: Sent = {},
+  { turn = 0, why = "dart", hours = 0, whole = why === "no-board" }: Sent = {},
 ): Promise<number> {
-  const info = { room, game, turn, why, age: Math.round(hours * 3_600_000), board: null, tips: [], moved: false };
+  const board = [
+    [240, 60],
+    [240, 420],
+    [60, 240],
+    [420, 240],
+  ].map(([x, y]) => ({ x: x!, y: y!, confidence: 0.9 }));
+  const info = {
+    ...{ room, game, turn, why, age: Math.round(hours * 3_600_000) },
+    ...{ board: whole ? null : board, tips: [], moved: false },
+  };
   const res = await fetch(`${TRAINING_URL}/api/training/pictures`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/x-knurl-picture" },

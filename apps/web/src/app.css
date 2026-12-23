@@ -1932,6 +1932,10 @@ a {
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
+/* People are small in these. */
+.training-grid--whole {
+  grid-template-columns: repeat(2, 1fr);
+}
 .training-thumb {
   aspect-ratio: 1;
   overflow: hidden;
@@ -1942,11 +1946,12 @@ a {
   cursor: pointer;
   content-visibility: auto;
 }
+/* All of it: people are often at the edge. */
 .training-thumb :is(img, .k-skeleton) {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 .training-large {
   display: grid;
@@ -1966,6 +1971,25 @@ a {
   height: 100%;
   object-fit: contain;
 }
+.training-large p:focus:not(:focus-visible) {
+  outline: none;
+}
+/*
+ * The question's line is always there, so nothing moves when it is asked. "Keep" is as wide as "Delete this picture",
+ * which it replaces: the second tap of a double tap deletes nothing.
+ */
+.training-ask {
+  display: grid;
+  grid-template-columns: minmax(180px, auto) auto;
+  justify-content: start;
+  gap: var(--k-space-2);
+}
+.training-ask p {
+  grid-column: 1 / -1;
+}
+.training-ask:not(.training-ask--open) p {
+  visibility: hidden;
+}
 .training-failed {
   display: grid;
   place-items: center;
@@ -1977,13 +2001,15 @@ a {
   font-size: var(--k-text-sm);
   text-align: center;
 }
-/* In view wherever the button was, also on a long page. */
+/* In view wherever the button was, also on a long page. On the right and out of the way: delete buttons are left. */
 .training-said {
   position: sticky;
   bottom: var(--k-space-3);
+  pointer-events: none;
 }
 .training-said p:not(:empty) {
   width: fit-content;
+  margin-left: auto;
   padding: var(--k-space-3) var(--k-space-4);
   border-radius: var(--k-radius-md);
   background: var(--k-raise);
@@ -1991,6 +2017,9 @@ a {
 @media (min-width: 720px) {
   .training-grid {
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+  .training-grid--whole {
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   }
   .training-block {
     grid-template-columns: 1fr auto;

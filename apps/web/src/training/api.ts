@@ -55,6 +55,8 @@ export interface PictureInfo {
   turn: number;
   why: TrainingReason;
   takenAt: number;
+  /** The board wasn't found, so it is the whole middle of the camera's view: check it for people. */
+  whole: boolean;
 }
 
 /** `code`: this code or key isn't right (any more). */

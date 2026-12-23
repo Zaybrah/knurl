@@ -1,11 +1,15 @@
 import { Banner, Button } from "@knurl/ui";
 import { ChevronLeft } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { askTraining, TrainingError, type EveningPictures, type PictureInfo } from "../training/api";
 import { useTrainingPicture } from "../training/useTrainingPicture";
 import { eveningTitle, letter, pictureText, question } from "../training/words";
 
-const AT_ONCE = 24;
+const AT_FIRST = 24;
+const MORE = 96;
+/** How many to show so that this one is among them. */
+const upTo = (index: number) => AT_FIRST + MORE * Math.ceil(Math.max(0, index + 1 - AT_FIRST) / MORE);
 /** "all", "whole" for those of the whole middle of the view, or a phone's number. */
 type Filter = "all" | "whole" | number;
 
@@ -35,7 +39,7 @@ export function TrainingPictures({
   const [data, setData] = useState<EveningPictures | null>(null);
   const [problem, setProblem] = useState<"load" | "delete" | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const [count, setCount] = useState(AT_ONCE);
+  const [count, setCount] = useState(AT_FIRST);
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -43,6 +47,15 @@ export function TrainingPictures({
   const grid = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const last = useRef<string | null>(null);
+  const caption = useRef<HTMLParagraphElement>(null);
+  /** The picture that is open now, for when a delete is done: someone may have gone back meanwhile. */
+  const shows = useRef<string | null | undefined>(picture);
+  useEffect(() => {
+    shows.current = picture;
+    return () => {
+      shows.current = undefined;
+    };
+  }, [picture]);
 
   const failed = (e: unknown, what: "load" | "delete") => {
     if (e instanceof TrainingError && e.problem === "code") return onLocked();
@@ -79,14 +92,23 @@ export function TrainingPictures({
 
   const phones = data?.phones ?? [];
   const all = data?.pictures ?? [];
-  const shown = all.filter((p) => filter === "all" || (filter === "whole" ? p.why === "no-board" : p.phone === filter));
+  // Those that can show people come first. In the order they were made otherwise.
+  const chosen = all.filter((p) => filter === "all" || (filter === "whole" ? p.whole : p.phone === filter));
+  const whole = chosen.filter((p) => p.whole);
+  const board = chosen.filter((p) => !p.whole);
+  const shown = [...whole, ...board];
   const at = shown.findIndex((p) => p.id === picture);
   const open = shown[at];
   const text = (p: PictureInfo) =>
     pictureText(p, { phones, from: data!.from, games: new Set(all.map((x) => x.game)).size });
 
-  const remove = async (ask: string, path: string, gone: (p: PictureInfo) => boolean) => {
-    if (!confirm(ask)) return;
+  const show = (p: PictureInfo, instead: boolean) => {
+    const index = shown.indexOf(p);
+    setCount((n) => Math.max(n, upTo(index)));
+    onOpen(p.id, instead);
+  };
+  const remove = async (path: string, gone: (p: PictureInfo) => boolean) => {
+    const from = picture;
     setBusy(true);
     setProblem(null);
     setSaid("");
@@ -96,11 +118,14 @@ export function TrainingPictures({
       setData({ ...data!, pictures: left });
       setSaid("Deleted.");
       onDeleted();
+      // Someone went back with the browser meanwhile.
+      if (shows.current !== from) return;
       if (left.length === 0) return onBack(open ? 2 : 1);
       if (open) {
         const next = shown[at + 1] ?? shown[at - 1];
-        if (next) onOpen(next.id, true);
-        else onBack();
+        if (!next) return onBack();
+        show(next, true);
+        caption.current?.focus({ preventScroll: true });
       } else {
         setFilter("all");
         title.current?.focus();
@@ -114,26 +139,36 @@ export function TrainingPictures({
 
   const go = (step: 1 | -1) => {
     const to = shown[at + step];
-    if (open && to) onOpen(to.id, true);
+    if (open && to && !busy) show(to, true);
   };
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      // Escape while the question is open only closes the question.
+      if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
       if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
-      else if (e.key === "Escape") onBack();
+      else if (e.key === "Escape" && !busy) onBack();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const thumbs = (some: PictureInfo[], large: boolean) => (
+    <div className={large ? "training-grid training-grid--whole" : "training-grid"}>
+      {some.map((p) => (
+        <button key={p.id} type="button" data-picture={p.id} className="training-thumb" onClick={() => show(p, false)}>
+          <Thumb code={code} id={p.id} alt={text(p).alt} onLocked={onLocked} />
+        </button>
+      ))}
+    </div>
+  );
   const phoneLetter = typeof filter === "number" ? letter(phones.indexOf(filter)) : null;
   return (
     <>
       <div>
-        <button type="button" className="link-back link-back--button" onClick={() => onBack()}>
-          <ChevronLeft aria-hidden="true" /> {open ? "All pictures" : "All evenings"}
+        <button type="button" className="link-back link-back--button" disabled={busy} onClick={() => onBack()}>
+          <ChevronLeft aria-hidden="true" /> {open ? "Back to pictures" : "All evenings"}
         </button>
         <h1 className="phone-title" tabIndex={-1} ref={title}>
           {data ? eveningTitle(data, now) : "Pictures"}
@@ -165,60 +200,64 @@ export function TrainingPictures({
               value={String(filter)}
               onChange={({ target: { value } }) => {
                 setFilter(value === "all" || value === "whole" ? value : Number(value));
-                setCount(AT_ONCE);
+                setCount(AT_FIRST);
               }}
             >
-              <option value="all">All pictures</option>
+              <option value="all">All pictures ({all.length})</option>
+              <option value="whole">Whole view ({all.filter((p) => p.whole).length})</option>
               {phones.map((p, i) => (
                 <option key={p} value={p}>
-                  Phone {letter(i)}
+                  Phone {letter(i)} ({all.filter((x) => x.phone === p).length})
                 </option>
               ))}
-              <option value="whole">Whole view (check these for people)</option>
             </select>
             {phoneLetter && shown.length > 0 && (
               <Button
                 variant="danger"
                 disabled={busy}
-                onClick={() =>
-                  void remove(
-                    question.phoneOfEvening(shown.length, phoneLetter),
-                    `/evenings/${evening}?phone=${String(filter)}`,
-                    (p) => p.phone === filter,
-                  )
-                }
+                onClick={() => {
+                  if (confirm(question.phoneOfEvening(shown.length, phoneLetter)))
+                    void remove(`/evenings/${evening}?phone=${String(filter)}`, (p) => p.phone === filter);
+                }}
               >
                 Delete phone {phoneLetter}'s pictures
               </Button>
             )}
           </div>
           {shown.length === 0 && <p className="muted">No pictures here.</p>}
-          <div className="training-grid" ref={grid}>
-            {shown.slice(0, count).map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                data-picture={p.id}
-                className="training-thumb"
-                onClick={() => onOpen(p.id, false)}
-              >
-                <Picture code={code} id={p.id} alt={text(p).alt} onLocked={onLocked} />
-              </button>
-            ))}
+          <div className="stack" ref={grid}>
+            {whole.length > 0 && (
+              <>
+                <h2>Whole view ({whole.length}): check these for people</h2>
+                {thumbs(whole.slice(0, count), true)}
+              </>
+            )}
+            {board.length > 0 && count > whole.length && (
+              <>
+                {whole.length > 0 && <h2>Around the board ({board.length})</h2>}
+                {thumbs(board.slice(0, count - whole.length), false)}
+              </>
+            )}
           </div>
           {shown.length > count && (
-            <Button onClick={() => setCount(count + AT_ONCE)}>
-              Show {Math.min(AT_ONCE, shown.length - count)} more
-            </Button>
+            <Button onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, shown.length - count)} more</Button>
           )}
         </>
       )}
       {open && (
-        <section className="training-large" aria-label="Picture">
-          <div className="training-large__picture">
-            <Picture key={open.id} code={code} id={open.id} alt={text(open).alt} onLocked={onLocked} large />
-          </div>
-          <p>
+        <Large
+          code={code}
+          id={open.id}
+          alt={text(open).alt}
+          busy={busy}
+          onLocked={onLocked}
+          onAsk={() => {
+            setSaid("");
+            setProblem(null);
+          }}
+          onDelete={() => void remove(`/pictures/${open.id}`, (p) => p.id === open.id)}
+        >
+          <p ref={caption} tabIndex={-1}>
             {text(open).line}
             <br />
             <span className="muted">
@@ -226,29 +265,14 @@ export function TrainingPictures({
             </span>
           </p>
           <div className="training-block__actions">
-            <Button onClick={() => go(-1)} disabled={at === 0}>
+            <Button onClick={() => go(-1)} disabled={busy || at === 0}>
               Previous
             </Button>
-            <Button onClick={() => go(1)} disabled={at === shown.length - 1}>
+            <Button onClick={() => go(1)} disabled={busy || at === shown.length - 1}>
               Next
             </Button>
           </div>
-          <div>
-            <Button
-              variant="danger"
-              disabled={busy}
-              onClick={() =>
-                void remove(
-                  "Delete this picture? This can't be undone.",
-                  `/pictures/${open.id}`,
-                  (p) => p.id === open.id,
-                )
-              }
-            >
-              Delete this picture
-            </Button>
-          </div>
-        </section>
+        </Large>
       )}
       <div className="training-said">
         <p role="status" data-testid="training-said">
@@ -260,27 +284,120 @@ export function TrainingPictures({
   );
 }
 
-function Picture({
-  code,
-  id,
-  alt,
-  large = false,
-  onLocked,
-}: {
+interface OnePicture {
   code: string;
   id: string;
   alt: string;
-  large?: boolean;
   onLocked: () => void;
-}) {
-  const { picture, retry } = useTrainingPicture(code, id, onLocked);
+}
+
+const Loading = ({ alt }: { alt: string }) => <span className="k-skeleton" role="img" aria-label={`${alt}, loading`} />;
+
+function Thumb({ code, id, alt, onLocked }: OnePicture) {
+  const { picture } = useTrainingPicture(code, id, onLocked);
   if (picture.kind === "done") return <img src={picture.url} alt={alt} decoding="async" />;
-  if (picture.kind === "loading") return <span className="k-skeleton" role="img" aria-label={`${alt}, loading`} />;
+  if (picture.kind === "loading") return <Loading alt={alt} />;
+  // It is inside a button: opening it tries again.
+  return <span className="training-failed">This picture couldn't be loaded.</span>;
+}
+
+/**
+ * One picture, and the question before deleting it. Asked on the page: a window of the browser can cover the picture,
+ * and after a few of them Chrome offers to block them, after which the button would do nothing.
+ */
+function Large({
+  code,
+  id,
+  alt,
+  busy,
+  onLocked,
+  onAsk,
+  onDelete,
+  children,
+}: OnePicture & { busy: boolean; onAsk: () => void; onDelete: () => void; children: ReactNode }) {
+  const { picture, retry } = useTrainingPicture(code, id, onLocked);
+  /** The address of the picture that is on the screen. */
+  const [drawn, setDrawn] = useState<string | null>(null);
+  /** The picture the question is about: another one closes it. */
+  const [asked, setAsked] = useState<string | null>(null);
+  const first = useRef<HTMLDivElement>(null);
+  const asking = asked === id;
+  if (asked !== null && !asking) setAsked(null);
+  // Nobody deletes a picture they haven't seen, unless it can't be shown.
+  const seen = picture.kind === "failed" || (picture.kind === "done" && drawn === picture.url);
+  // Without scrolling: the button must stay under the finger that just tapped.
+  const focus = () => first.current?.querySelector("button")?.focus({ preventScroll: true });
+  useEffect(() => {
+    if (asking) focus();
+  }, [asking]);
+  const keep = () => {
+    flushSync(() => setAsked(null));
+    focus();
+  };
+  // Wherever the focus is, and before the page takes it as a step back.
+  useEffect(() => {
+    if (!asking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (!busy) keep();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
   return (
-    <span className="training-failed">
-      This picture couldn't be loaded.
-      {/* In the grid it is inside a button: opening it tries again. */}
-      {large && <Button onClick={retry}>Try again</Button>}
-    </span>
+    <section className="training-large" aria-label="Picture">
+      <div className="training-large__picture">
+        {picture.kind === "done" && (
+          <img
+            key={picture.url}
+            src={picture.url}
+            alt={alt}
+            decoding="sync"
+            onLoad={() => setDrawn(picture.url)}
+            onError={() => setDrawn(picture.url)}
+          />
+        )}
+        {picture.kind === "loading" && <Loading alt={alt} />}
+        {picture.kind === "failed" && (
+          <span className="training-failed">
+            This picture couldn't be loaded.
+            <Button onClick={retry}>Try again</Button>
+          </span>
+        )}
+      </div>
+      {children}
+      <div
+        className={asking ? "training-ask training-ask--open" : "training-ask"}
+        role="group"
+        aria-label="Delete"
+        aria-describedby={asking ? "training-ask" : undefined}
+        ref={first}
+      >
+        <p id="training-ask">Delete this picture? This can't be undone.</p>
+        {asking ? (
+          <>
+            <Button key="keep" disabled={busy} onClick={keep}>
+              Keep
+            </Button>
+            <Button key="delete" variant="danger" disabled={busy} onClick={onDelete}>
+              Delete
+            </Button>
+          </>
+        ) : (
+          <Button
+            key="ask"
+            variant="danger"
+            disabled={busy || !seen}
+            onClick={() => {
+              onAsk();
+              setAsked(id);
+            }}
+          >
+            Delete this picture
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }

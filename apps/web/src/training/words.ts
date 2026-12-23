@@ -97,7 +97,7 @@ export const question = {
     `${deleteAll(p.pictures)} from ${phoneName(p, c)}? That's from every evening, also the test evenings. ${UNDONE}`,
   phoneOfEvening: (n: number, phone: string) => `${deleteAll(n)} from phone ${phone} of this evening? ${UNDONE}`,
   removePhone: (p: TrainingPhone, c: PhoneContext) =>
-    `Remove ${phoneName(p, c)}? It stops saving. Its pictures stay until you delete them.`,
+    `Remove ${phoneName(p, c)}? It stops saving.${p.pictures > 0 ? " Its pictures stay until you delete them." : ""}`,
   everything: (evenings: TrainingEvening[]) =>
     [
       `${deleteAll(evenings.reduce((sum, e) => sum + e.pictures, 0))} from every evening, also the test evenings?`,
