@@ -6,7 +6,7 @@ import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { fakeModel } from "./fake-model";
-import { apiRoom, expectOpen } from "./helpers";
+import { apiRoom, expectOpen, SEES_BOARD } from "./helpers";
 
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
@@ -106,7 +106,7 @@ async function open(
   );
   await camera.goto(`/r/${code}/camera`);
   await expectOpen(camera);
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   return {
     ctx,
     camera,
@@ -188,7 +188,7 @@ for (const [width, height, picture] of [
     await expect(camera.getByTestId("detector-status")).toHaveText("Board not in view", { timeout: 15_000 });
     expect(await places(camera), "board lost").toEqual(before);
     await away(false);
-    await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+    await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
     await ctx.setOffline(true);
     await expect(camera.getByTestId("phone-bar")).toContainText("Offline · scores are safe");
     await expect(camera.getByRole("button", { name: "Miss", exact: true })).toBeDisabled();
@@ -231,7 +231,7 @@ test("the picture shows the square the model starts from, and keeps its video wh
   expect(await video.evaluate((v) => (v as unknown as { same?: boolean }).same)).toBe(true);
   // The camera was asked for once.
   expect(await camera.evaluate(() => (window as unknown as { cameras: number }).cameras)).toBe(1);
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
   await ctx.close();
 });
 
@@ -288,7 +288,7 @@ test("the lines lie on the board in the picture, large and small, and go when it
   // Someone stands in front of the board: the lines go long before the status says so.
   await away(true);
   await expect(lines).toHaveAttribute("data-visible", "false", { timeout: 3000 });
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 1 });
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 1 });
   await away(false);
   await expect(lines).toHaveAttribute("data-visible", "true");
   await expect(lines.locator(".camera-lines__dart")).toHaveCount(1);
@@ -333,7 +333,7 @@ for (const [where, breakIt] of [
     await camera.reload();
     expect((await reported).postData()).toContain("broken drawing");
     await expect(camera.locator(".k-slot").first()).toContainText("DB");
-    await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+    await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
     await camera.getByRole("button", { name: "Miss", exact: true }).click();
     await expect(camera.locator(".k-slot.is-now")).toContainText("3");
     await expect(camera.getByTestId("crashed")).toHaveCount(0);
@@ -357,7 +357,7 @@ test("the lines go and stay away when working them out starts to fail", async ({
     return count;
   });
   expect(seen).toBe(0);
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
   await ctx.close();
 });
 
@@ -376,8 +376,8 @@ test("an error in the hints leaves out only the hint", async ({ browser }) => {
   await camera.reload();
   expect((await reported).postData()).toContain("broken hint");
   expect(broken).toBe(1);
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
-  await expect(camera.getByText("Experimental: check each dart.")).toBeVisible();
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
+  await expect(camera.getByText("The real 20 must be between the long lines", { exact: false })).toBeVisible();
   await expect(camera.getByTestId("camera-lines")).toHaveAttribute("data-visible", "true");
   await expect(camera.getByTestId("crashed")).toHaveCount(0);
   await ctx.close();
@@ -386,13 +386,13 @@ test("an error in the hints leaves out only the hint", async ({ browser }) => {
 test("a board that is small in the picture gives a hint, only while waiting for a game", async ({ browser }) => {
   const { ctx, camera, start, away } = await open(browser, { width: 320, height: 568 });
   const hint = camera.getByTestId("camera-hint");
-  const warning = camera.getByText("Experimental: check each dart.");
+  const instruction = camera.getByText("The real 20 must be between the long lines", { exact: false });
   await camera.waitForTimeout(2500);
   await expect(hint).toBeEmpty();
-  await expect(warning).toBeVisible();
+  await expect(instruction).toBeVisible();
   await camera.evaluate(() => void Object.assign(window, { small: true }));
   await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
-  await expect(warning).toHaveCount(0);
+  await expect(instruction).toHaveCount(0);
   await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
   await shot(camera, "hint-320x568");
   // The board is gone: one thing to say at a time.
@@ -457,7 +457,7 @@ test("a lost board shows after 1 second while aiming and 5 seconds in a game, an
   expect(aiming.page).toBeLessThan(3500);
   await expect(camera.getByText("Aim at the bull, with the whole board in view")).toBeVisible();
   await away(false);
-  await expect(status).toHaveText("Ready");
+  await expect(status).toHaveText(SEES_BOARD);
   await start();
   const playing = await lost();
   expect(playing.room).toBeLessThan(3000);
@@ -465,13 +465,13 @@ test("a lost board shows after 1 second while aiming and 5 seconds in a game, an
   // The picture stays clear: people need it to aim.
   await expect(camera.locator(".camera-picture")).toHaveAttribute("data-dimmed", "false");
   await away(false);
-  await expect(status).toHaveText("Ready", { timeout: 2000 });
+  await expect(status).toHaveText(SEES_BOARD, { timeout: 2000 });
 
   // Someone walks past: nothing to see.
   await away(true);
   await expect.poll(told).toBe("no-board");
   await camera.waitForTimeout(1500);
-  await expect(status).toHaveText("Ready", { timeout: 1 });
+  await expect(status).toHaveText(SEES_BOARD, { timeout: 1 });
   await away(false);
   await ctx.close();
 });
@@ -525,7 +525,7 @@ test("on a 320 px screen the label of a full log fits beside the settings, and t
       }),
   );
   await camera.reload();
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   await start();
   const settings = camera.getByText("Camera settings", { exact: true });
   await settings.click();
@@ -606,7 +606,7 @@ test("screenshots of every state", async ({ browser }) => {
     await expect(status).toHaveText("Board not in view", { timeout: 15_000 });
     await shot(camera, `aiming-lost-${size}`);
     await away(false);
-    await expect(status).toHaveText("Ready");
+    await expect(status).toHaveText(SEES_BOARD);
     await start();
     const box = (await camera.locator("svg.k-board").boundingBox())!;
     const unit = Math.min(box.width, box.height) / 400;
@@ -621,7 +621,7 @@ test("screenshots of every state", async ({ browser }) => {
     await expect(status).toHaveText("Board not in view", { timeout: 15_000 });
     await shot(camera, `lost-${size}`);
     await away(false);
-    await expect(status).toHaveText("Ready");
+    await expect(status).toHaveText(SEES_BOARD);
     await freeze(camera);
     await expect(status).toHaveText("Camera paused", { timeout: 15_000 });
     await shot(camera, `paused-${size}`);

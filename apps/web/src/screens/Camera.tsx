@@ -11,29 +11,32 @@ import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
+import { SOURCE_NAME, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { useCameraStatus } from "../useCameraStatus";
-import { cameraAllowed, useCameraStream } from "../useCameraStream";
+import { cameraAllowed } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
+import { unaskedDarts } from "../unaskedDarts";
 import { GameResult } from "../components/GameResult";
-import { CameraModelPage, STATUS_TEXT } from "./CameraModelPage";
+import { AFTER_GAME, CameraModelPage, NO_GAME } from "./CameraModelPage";
 
 const never = () => () => undefined;
 
-type Source = "manual" | "model";
 const SOURCE_KEY = "knurl.cameraSource";
 
-function savedSource(): Source {
+/** Null on a phone that never chose: then it is asked. */
+function savedSource(): Source | null {
   try {
-    return localStorage.getItem(SOURCE_KEY) === "model" ? "model" : "manual";
+    const saved = localStorage.getItem(SOURCE_KEY);
+    return saved === "model" || saved === "manual" ? saved : null;
   } catch {
-    return "manual";
+    return null;
   }
 }
 
@@ -72,7 +75,7 @@ export function Camera({ code }: { code: string }) {
   useScoringFirst(training, pending.length > 0, game);
   useInRoom(training, room.status === "open");
   useWakeLock(true);
-  const [source, setSource] = useState<Source>(savedSource);
+  const [source, setSource] = useState<Source | null>(savedSource);
   // null while checking whether this server has the model file.
   const [installed, setInstalled] = useState<boolean | null>(null);
   useEffect(() => {
@@ -83,6 +86,15 @@ export function Camera({ code }: { code: string }) {
     };
   }, []);
   const useModel = source === "model" && installed === true;
+  const choose = (next: Source) => {
+    setSource(next);
+    try {
+      localStorage.setItem(SOURCE_KEY, next);
+    } catch {
+      // Private mode: the choice lasts until the page is closed.
+    }
+  };
+  const [unasked, setUnasked] = useState(0);
   // Everyone in the room is told, also before the first picture. Without the model there are none.
   const saving = useSyncExternalStore(
     training?.subscribe ?? never,
@@ -123,6 +135,7 @@ export function Camera({ code }: { code: string }) {
     (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
       const now = ahead();
       const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
+      if (id === model.id) setUnasked((n) => unaskedDarts(n, e, now !== null && !now.game.finished));
       if (!now) return;
       if (e.type === "dart") {
         const { segment, x, y, confidence } = e.dart;
@@ -138,7 +151,7 @@ export function Camera({ code }: { code: string }) {
         queue({ type: "takeout", ...(view && { view }) }, now.expect);
       }
     },
-    [ahead, queue],
+    [ahead, queue, model],
   );
   // Not on Darts out: without it that is a person's choice, not something the camera saw.
   const manualOnEvent = useMemo(
@@ -183,22 +196,12 @@ export function Camera({ code }: { code: string }) {
       <span className="k-sr">Scoring source</span>
       <select
         aria-label="Scoring source"
-        value={modelPage ? "model" : "manual"}
-        onChange={(e) => {
-          const next = e.target.value === "model" ? "model" : "manual";
-          setSource(next);
-          try {
-            localStorage.setItem(SOURCE_KEY, next);
-          } catch {
-            // Private mode: the choice lasts until the page is closed.
-          }
-        }}
+        value="model"
+        onChange={(e) => choose(e.target.value === "model" ? "model" : "manual")}
         className="input"
       >
-        <option value="manual">{manual.label}</option>
-        <option value="model" disabled={installed !== true}>
-          {installed === true || modelPage ? "Camera model (experimental)" : "Camera model (not installed yet)"}
-        </option>
+        <option value="model">{SOURCE_NAME.model} (experimental)</option>
+        <option value="manual">{SOURCE_NAME.manual}</option>
       </select>
     </label>
   );
@@ -245,6 +248,7 @@ export function Camera({ code }: { code: string }) {
         drawn={drawn}
         log={log}
         training={training}
+        unasked={unasked}
         source={sourceChoice}
       >
         {scoring}
@@ -252,32 +256,33 @@ export function Camera({ code }: { code: string }) {
     );
   }
 
+  // Not before it's known whether there is anything to choose.
+  if (source === null && installed !== false && cameraAllowed())
+    return (
+      <main className="phone">
+        <PhoneBar code={code} room={room} context="Camera" />
+        {installed && <WhoCounts onChoose={choose} />}
+      </main>
+    );
+
   return (
     <main className="phone">
-      <PhoneBar code={code} room={room} context="Camera" />
-      <div className="camera-pills">
-        <span className="pill">
-          <span className="dot dot--ok" aria-hidden="true" />
-          <span data-testid="detector-status">{STATUS_TEXT.ready}</span>
-        </span>
+      <PhoneBar code={code} room={room} context="Tapping" />
+      <TappingPanel
+        why={installed === false ? "no-model" : cameraAllowed() ? null : "not-secure"}
+        playing={game !== null && !game.finished}
+        onCamera={installed ? () => choose("model") : undefined}
+      >
         {/* No pictures while someone taps: only what the model sees is saved. */}
         <CameraSigns log={log} training={null} />
-        {sourceChoice}
-      </div>
-      {installed === true ? (
-        <p className="muted">
-          This phone scores by tapping the board. Choose Camera model above to try experimental automatic scoring.
-        </p>
-      ) : (
-        <p className="muted">
-          Automatic camera scoring is experimental and its model is not installed on this server. Until then, this phone
-          scores by tapping the board.
-        </p>
-      )}
+      </TappingPanel>
       {!game ? (
-        <p className="muted">Waiting for a game to start on the scoreboard or a remote…</p>
+        <p className="does-it-count">{NO_GAME}</p>
       ) : game.finished ? (
-        <GameResult game={game} as="h2" className="phone-title" />
+        <>
+          <GameResult game={game} as="h2" className="phone-title" />
+          <p className="does-it-count">{AFTER_GAME}</p>
+        </>
       ) : (
         <>
           <h2 className="remote-name" data-testid="camera-player">
@@ -286,38 +291,8 @@ export function Camera({ code }: { code: string }) {
           {scoring}
         </>
       )}
-      <CameraView onVideo={setVideo} />
       <TrainingSwitch training={training} tapping />
       <CameraLogPanel log={log} available={false} />
     </main>
-  );
-}
-
-/** The live camera view while tapping, to find a good spot for the phone. */
-function CameraView({ onVideo }: { onVideo: (v: HTMLVideoElement | null) => void }) {
-  const [on, setOn] = useState(false);
-  const { video, error, clearError } = useCameraStream(on, onVideo, () => setOn(false));
-
-  if (!cameraAllowed()) {
-    return (
-      <p className="muted" data-testid="camera-insecure">
-        The camera needs a secure (HTTPS) connection. See the self-hosting guide for HTTPS options.
-      </p>
-    );
-  }
-  return (
-    <section className="stack" aria-label="Camera preview">
-      <Button
-        variant="ghost"
-        onClick={() => {
-          if (!on) clearError();
-          setOn(!on);
-        }}
-      >
-        {on ? "Hide camera view" : "Show camera view"}
-      </Button>
-      {error && <p role="alert">Camera unavailable: {error}</p>}
-      {on && <video ref={video} className="camera-video" playsInline muted data-testid="camera-video" />}
-    </section>
   );
 }

@@ -12,7 +12,7 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, PicturesLine, picturesText, savesPictures, TvBar } from "../components/Bars";
+import { DeviceDots, PicturesLine, picturesText, savesPictures, taps, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
@@ -193,7 +193,7 @@ function Lobby({
                 key={m.clientId}
                 Icon={icon[m.role]}
                 title={m.name ?? m.role[0]!.toUpperCase() + m.role.slice(1)}
-                meta={m.role}
+                meta={m.camera ? "Counts darts once a game starts" : taps(m) ? "Scores by tapping" : m.role}
                 pictures={savesPictures(m)}
               />
             ))}
@@ -241,7 +241,7 @@ function Device({
           <span className="tv-label tv-device__role">{meta}</span>
         )}
       </span>
-      <span className="tv-device__state">Ready</span>
+      <span className="tv-device__state">Connected</span>
     </div>
   );
 }

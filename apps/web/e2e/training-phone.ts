@@ -1,6 +1,7 @@
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { unpackPicture, type TrainingPicture } from "@knurl/protocol/training";
 import { expect, type Browser, type Page } from "@playwright/test";
+import { SEES_BOARD } from "./helpers";
 import { fakeModel } from "./fake-model";
 import { addPhone, asOwner, playedRoom, TRAINING_URL } from "./training-server";
 
@@ -95,7 +96,7 @@ export async function trainingPhone(
   const go = async (again = false) => {
     if (again) await camera.reload();
     else await camera.goto(`${TRAINING_URL}/r/${at.room}/camera`);
-    await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   };
   const stored = async () => {
     const { evenings } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
