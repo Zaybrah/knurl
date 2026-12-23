@@ -61,7 +61,7 @@ export function Camera({ code }: { code: string }) {
     [log, training],
   );
   const room = useRoom(code, "camera", observer);
-  const { snapshot, pending, ahead, playing, queue } = room;
+  const { snapshot, pending, ahead, turn, queue } = room;
   const manual = useMemo(() => manualDetector(), []);
   // The game with this phone's darts still on their way, like the remote shows it. Not what the model
   // has sent: another camera may have reported that dart already, or still see darts after this one's takeout.
@@ -112,7 +112,11 @@ export function Camera({ code }: { code: string }) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
-  const emptyFirst = useMemo(() => new EmptyFirst(playing, setWaiting, modelViews.emptyBoard), [playing, modelViews]);
+  const emptyFirst = useMemo(
+    // On a test evening its darts don't count at all, and the pictures of them shouldn't wait.
+    () => new EmptyFirst(() => (ahead()?.testEvening ? false : turn()), setWaiting, modelViews.emptyBoard),
+    [ahead, turn, modelViews],
+  );
   const drawn = useMemo(() => new DrawnBoard(), []);
   const drawingFailed = useCallback(
     (e: unknown) => {

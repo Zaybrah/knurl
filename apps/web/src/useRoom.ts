@@ -57,8 +57,8 @@ export interface RoomConnection {
    * each get their own position. `seq`: the last state the server sent. Null before the first state.
    */
   ahead: () => { game: GameState; expect: Expect; seq: number; testEvening: boolean } | null;
-  /** Whether a game goes on in `ahead`. Null before the first state: then nobody knows yet. */
-  playing: () => boolean | null;
+  /** Which turn it is in `ahead`: false without a game, null before the first state, when nobody knows yet. */
+  turn: () => string | false | null;
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
@@ -365,9 +365,10 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     return { game, expect: expectFrom(s.id, game), seq: seqRef.current, testEvening: testRef.current };
   }, []);
 
-  const playing = useCallback(() => {
+  const turn = useCallback(() => {
     const now = ahead();
-    return now ? !now.game.finished : seqRef.current > 0 ? false : null;
+    if (!now) return seqRef.current > 0 ? false : null;
+    return !now.game.finished && `${now.expect.game} ${now.expect.turn}`;
   }, [ahead]);
 
   const unqueueLast = useCallback(() => {
@@ -390,7 +391,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     queue,
     queueFull: pending.length >= MAX_QUEUED,
     ahead,
-    playing,
+    turn,
     unqueueLast,
     dropped,
     send,
