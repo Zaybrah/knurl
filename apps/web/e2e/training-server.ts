@@ -53,8 +53,14 @@ export async function trainingServer(maxMb = 2000) {
 export const asOwner = (method: string, path = "") =>
   fetch(`${TRAINING_URL}/api/training${path}`, { method, headers: { authorization: `Code ${TRAINING_CODE}` } });
 
-export async function addPhone(): Promise<{ id: number; key: string }> {
-  return (await (await asOwner("POST", "/phones")).json()) as { id: number; key: string };
+export async function addPhone(): Promise<{ id: number; key: string; deletes: number }> {
+  return (await (await asOwner("POST", "/phones")).json()) as { id: number; key: string; deletes: number };
+}
+
+/** The number a phone has now: another one after each delete of its pictures. */
+async function numberOf(key: string): Promise<number> {
+  const res = await fetch(`${TRAINING_URL}/api/training/phone`, { headers: { authorization: `Bearer ${key}` } });
+  return ((await res.json()) as { deletes?: number }).deletes ?? 0;
 }
 
 /** A room with a running game, made over the WebSocket. */
@@ -108,6 +114,20 @@ export async function drawnPicture(page: Page, text: string, side = 480): Promis
   return Uint8Array.from(bytes);
 }
 
+let nth = 0;
+/** The same picture with something changed near its end, because the server stores one that it knows only once. */
+function another(jpeg: Uint8Array): Uint8Array {
+  const out = Uint8Array.from(jpeg);
+  nth++;
+  for (let i = out.length - 100, digits = nth; digits > 0; i--) {
+    // Next to an ff it would be a marker.
+    if ([i - 1, i, i + 1].some((n) => out[n] === 0xff)) continue;
+    out[i] = 1 + (digits % 250);
+    digits = Math.floor(digits / 250);
+  }
+  return out;
+}
+
 export interface Sent {
   turn?: number;
   why?: TrainingReason;
@@ -131,12 +151,12 @@ export async function sendPicture(
   ].map(([x, y]) => ({ x: x!, y: y!, confidence: 0.9 }));
   const info = {
     ...{ room, game, turn, why, age: Math.round(hours * 3_600_000) },
-    ...{ board: whole ? null : board, tips: [], moved: false },
+    ...{ board: whole ? null : board, tips: [], deletes: await numberOf(key), moved: false },
   };
   const res = await fetch(`${TRAINING_URL}/api/training/pictures`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/x-knurl-picture" },
-    body: packPicture({ ...info, model: "knurl-darts-0.1.0.onnx", app: "e2e" }, jpeg),
+    body: packPicture({ ...info, model: "knurl-darts-0.1.0.onnx", app: "e2e" }, another(jpeg)),
   });
   return res.status;
 }
