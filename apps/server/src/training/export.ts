@@ -47,7 +47,8 @@ pictures.jsonl: one line per picture.
        empty (an empty board), person (someone changed the score), no-board (the board wasn't found)
   seconds: since the first picture of the evening
   board: the four points the model found, on the outer edge of the double ring at the wires 5/20 (top), 17/3 (bottom),
-         8/11 (left) and 13/6 (right), in pixels of the picture; null when it found none
+         8/11 (left) and 13/6 (right), in pixels of the picture; null when it found none, and then the picture is
+         the whole middle of the camera's view, whatever the reason
   tips: the darts the model saw, in pixels
   moved: the camera stands somewhere else than at the picture before
   model and app: the versions

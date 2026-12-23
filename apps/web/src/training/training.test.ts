@@ -8,6 +8,7 @@ import {
   eveningTitle,
   megabytes,
   phoneText,
+  pictureText,
   pictures,
   question,
   spaceText,
@@ -66,25 +67,57 @@ describe("the words on the page", () => {
       "Delete all 184 pictures of Wed 23 December, from 20:00? This can't be undone.",
     );
     expect(question.evening({ ...evening, pictures: 1, downloaded: "no", testOnly: true }, NOW)).toBe(
-      "Delete 1 picture of Wed 23 December, from 20:00? This can't be undone. You haven't downloaded them yet. This is a test evening.",
+      "Delete 1 picture of Wed 23 December, from 20:00? This can't be undone. You haven't downloaded it yet. This is a test evening.",
     );
     expect(question.evening({ ...evening, downloaded: "changed" }, NOW)).toMatch(
       / This can't be undone\. Something changed since your last download\.$/,
     );
+    expect(question.evening({ ...evening, downloaded: "no" }, NOW)).toMatch(/ You haven't downloaded them yet\.$/);
     const phone = { id: 2, addedAt: at(23, 19, 42), on: true, pictures: 412, last: NOW };
-    expect(question.phone(phone, false, NOW)).toBe(
+    const about = { now: NOW, own: false, evenings: [evening], phones: [phone] };
+    expect(question.phone(phone, about)).toBe(
       "Delete all 412 pictures from the phone added 23 December, 19:42? That's from every evening, also the test evenings. This can't be undone.",
     );
-    expect(question.phone({ ...phone, pictures: 1 }, true, NOW)).toMatch(/^Delete 1 picture from this phone\? /);
-    expect(question.removePhone(phone, false, NOW)).toBe(
+    expect(question.phone({ ...phone, pictures: 1 }, { ...about, own: true })).toMatch(
+      /^Delete 1 picture from this phone\? /,
+    );
+    expect(question.removePhone(phone, about)).toBe(
       "Remove the phone added 23 December, 19:42? It stops saving. Its pictures stay until you delete them.",
     );
-    expect(question.removePhone(phone, true, NOW)).toMatch(/^Remove this phone\? /);
+    expect(question.removePhone({ ...phone, pictures: 0 }, { ...about, own: true })).toBe(
+      "Remove this phone? It stops saving.",
+    );
+    // Turned on within the same minute.
+    const other = { ...phone, id: 1, addedAt: at(23, 19, 42) + 30_000 };
+    const third = { ...phone, id: 3, pictures: 0, last: null };
+    const several = { ...about, phones: [phone, other, third] };
+    expect([phone, other, third].map((p) => question.removePhone(p, several).split("?")[0])).toEqual([
+      "Remove the phone added 23 December, 19:42 (phone B on Wed 23 December)",
+      "Remove the phone added 23 December, 19:42 (phone A on Wed 23 December)",
+      "Remove the phone added 23 December, 19:42 (without pictures)",
+    ]);
+    expect(question.phone({ ...phone, addedAt: at(23, 19, 43) }, several)).toContain("added 23 December, 19:43?");
     expect(question.everything([evening, { ...evening, pictures: 1056 }])).toBe(
       "Delete all 1,240 pictures from every evening, also the test evenings? This can't be undone.",
     );
     expect(question.everything([evening, { ...evening, downloaded: "changed" }])).toMatch(
       / This can't be undone\. Not everything has been downloaded\.$/,
+    );
+  });
+
+  it("says which picture it is, with the game when there were several", () => {
+    const p = {
+      ...{ id: "x", phone: 9, game: 2, turn: 11, why: "person" as const },
+      ...{ takenAt: at(23, 20, 34) + 59_000, whole: false },
+    };
+    const evening = { phones: [4, 9], from: at(23, 20), games: 1 };
+    expect(pictureText(p, evening)).toEqual({
+      line: "Phone B · visit 12 · 34 minutes in",
+      why: "Score changed",
+      alt: "Phone B, visit 12, score changed",
+    });
+    expect(pictureText({ ...p, takenAt: at(23, 20, 1) }, { ...evening, games: 3 }).line).toBe(
+      "Phone B · game 2 · visit 12 · 1 minute in",
     );
   });
 

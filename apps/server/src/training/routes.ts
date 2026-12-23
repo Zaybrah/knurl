@@ -185,8 +185,8 @@ export function trainingRoutes({ store, now }: TrainingRoutes) {
       const { pictures, ...rest } = evening;
       return reply.send({
         ...rest,
-        pictures: pictures.map(({ id, phone, game, turn, dart, why, takenAt }) => {
-          return { id, phone, game, turn, dart, why, takenAt };
+        pictures: pictures.map(({ id, phone, game, turn, dart, why, takenAt, board }) => {
+          return { id, phone, game, turn, dart, why, takenAt, whole: board === null };
         }),
       });
     });

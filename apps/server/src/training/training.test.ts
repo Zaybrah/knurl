@@ -903,7 +903,7 @@ describe("looking and downloading", () => {
     const s = await evening();
     const list = (await s.owner("GET", `/evenings/${s.evening}`)).json<{
       phones: number[];
-      pictures: { id: string; phone: number; turn: number; why: string; takenAt: number }[];
+      pictures: { id: string; phone: number; turn: number; why: string; takenAt: number; whole: boolean }[];
     }>();
     expect(list.phones).toEqual([s.a.id, s.b.id]);
     expect(list.pictures.map((p) => [p.phone, p.turn, p.why])).toEqual([
@@ -912,6 +912,11 @@ describe("looking and downloading", () => {
       [s.b.id, 1, "person"],
       [s.a.id, 1, "no-board"],
     ]);
+    expect(list.pictures.map((p) => p.whole)).toEqual([false, false, false, true]);
+    // Someone changed the score while the board wasn't found: that is the whole view too.
+    await s.send(s.b.key, { game: s.game, turn: 1, why: "person", board: null, tips: [] }, s.picture(5));
+    const more = (await s.owner("GET", `/evenings/${s.evening}`)).json<typeof list>();
+    expect(more.pictures.at(-1)).toMatchObject({ why: "person", whole: true });
     const path = `/pictures/${list.pictures[2]!.id}`;
     const res = await s.owner("GET", path);
     expect(res.rawPayload).toEqual(s.picture(3));

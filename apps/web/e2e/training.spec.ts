@@ -27,6 +27,24 @@ const noProblems = async (page: Page, state: string) => {
   ).toEqual([]);
 };
 
+test("no other page loads anything of this one", async ({ page, request }) => {
+  const scripts: string[] = [];
+  page.on("response", (r) => {
+    if (/\.(js|css)$/.test(new URL(r.url()).pathname)) scripts.push(r.url());
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Create a room" })).toBeVisible();
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const url of scripts) {
+    expect(url).not.toContain("Training");
+    expect(await (await request.get(url)).text(), url).not.toMatch(/api\/training|Private code|training-grid/);
+  }
+  // The service worker would load it for everyone.
+  expect(await (await request.get("/sw.js")).text()).not.toContain("Training-");
+  await page.goto("/training");
+  await expect.poll(() => scripts.some((url) => url.includes("Training-"))).toBe(true);
+});
+
 test("a server without a code has no such page", async ({ page }) => {
   const res = await page.goto("/training");
   expect(res!.status()).toBe(404);
@@ -123,7 +141,7 @@ test.describe("on a server with a code", () => {
     // Removed in the list: then it isn't on here either.
     let question = answer(page);
     await page.getByRole("button", { name: /^Remove phone/ }).click();
-    expect(await question).toBe("Remove this phone? It stops saving. Its pictures stay until you delete them.");
+    expect(await question).toBe("Remove this phone? It stops saving.");
     await expect(page.getByRole("button", { name: "Turn on for this phone" })).toBeVisible();
     expect(await kept()).toBeNull();
     await page.getByRole("button", { name: "Turn on for this phone" }).click();
@@ -247,14 +265,16 @@ test.describe("on a server with a code", () => {
     // Not saved, so it goes back.
     await ctx.setOffline(true);
     await last.getByLabel("Test only: never train on these").uncheck();
-    await expect(page.getByRole("alert")).toHaveText("That didn't work. Nothing was changed. Try again.");
+    await expect(page.getByRole("alert")).toContainText(
+      "The server didn't answer. It may have been changed: check the list.",
+    );
     await expect(last.getByLabel("Test only: never train on these")).toBeChecked();
     await ctx.setOffline(false);
 
     let question = answer(page, false);
     await last.getByRole("button", { name: /^Delete/ }).click();
     expect(await question).toMatch(
-      /^Delete 1 picture of .+, from \d\d:\d\d\? This can't be undone\. You haven't downloaded them yet\. This is a test evening\.$/,
+      /^Delete 1 picture of .+, from \d\d:\d\d\? This can't be undone\. You haven't downloaded it yet\. This is a test evening\.$/,
     );
     await expect(evenings(page)).toHaveCount(3);
 
@@ -278,7 +298,7 @@ test.describe("on a server with a code", () => {
       .getByRole("button", { name: /^Delete its pictures/ })
       .click();
     expect(await question).toMatch(
-      /^Delete all 2 pictures from the phone added \d+ \w+, \d\d:\d\d\? That's from every evening, also the test evenings\./,
+      /^Delete all 2 pictures from the phone added \d+ \w+, \d\d:\d\d( \(phone B on \w{3} \d+ \w+\))?\? That's from every evening, also the test evenings\./,
     );
     await expect(evenings(page).nth(0)).toContainText("3 pictures");
     question = answer(page);
@@ -287,7 +307,8 @@ test.describe("on a server with a code", () => {
       .nth(1)
       .getByRole("button", { name: /^Remove phone/ })
       .click();
-    expect(await question).toContain("Its pictures stay until you delete them.");
+    // It has none left.
+    expect(await question).toMatch(/\? It stops saving\.$/);
     await expect(page.getByTestId("training-phone")).toHaveCount(1);
     await expect(said(page)).toHaveText("Phone removed.");
 
@@ -298,6 +319,378 @@ test.describe("on a server with a code", () => {
     );
     await expect(page.getByText("No pictures yet.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Download everything" })).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test("asks about what is there now, not when the page was opened", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    const { a } = await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(evenings(page).nth(0)).toContainText("5 pictures");
+    // Two more come in while the page is open.
+    const helper = await ctx.newPage();
+    const at = await playedRoom(helper);
+    const jpeg = await drawnPicture(helper, "more");
+    const { evenings: before } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
+    for (const turn of [8, 9]) expect(await sendPicture(a.key, at, jpeg, { turn })).toBe(201);
+    await helper.close();
+    const { evenings: after } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
+    // A room of its own, so another evening: everything together is what grew.
+    expect(after.length).toBe(before.length + 1);
+    let question = answer(page, false);
+    await page.getByRole("button", { name: "Delete everything" }).click();
+    expect(await question).toMatch(/^Delete all 12 pictures from every evening/);
+    await expect(evenings(page)).toHaveCount(4);
+    // Another device deletes one. Then nothing is asked, and nothing else is deleted.
+    const second = evenings(page).nth(2);
+    await expect(second).toContainText("4 pictures");
+    await asOwner("DELETE", `/evenings/${after[2]!.id}`);
+    page.once("dialog", () => expect("a question").toBe("none"));
+    await second.getByRole("button", { name: /^Delete/ }).click();
+    await expect(said(page)).toHaveText("That was already deleted.");
+    await expect(evenings(page)).toHaveCount(3);
+    page.removeAllListeners("dialog");
+    // One phone's pictures too.
+    question = answer(page, false);
+    await page
+      .getByTestId("training-phone")
+      .first()
+      .getByRole("button", { name: /^Delete its pictures/ })
+      .click();
+    expect(await question).toMatch(/^Delete all 6 pictures from /);
+    await ctx.close();
+  });
+
+  test("says what happened when the delete worked but the list didn't, or when nobody answered", async ({
+    browser,
+  }) => {
+    const { ctx, page } = await open(browser);
+    await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(evenings(page)).toHaveCount(3);
+    const list = (url: URL) => url.pathname === "/api/training";
+    let deleted = false;
+    page.on("request", (r) => (deleted ||= r.method() === "DELETE"));
+    await page.route(list, (route) => (deleted ? route.abort() : route.continue()));
+    void answer(page);
+    const last = () =>
+      evenings(page)
+        .last()
+        .getByRole("button", { name: /^Delete/ });
+    await last().click();
+    await expect(page.getByRole("alert")).toContainText("Deleted. But the list couldn't be refreshed.");
+    await expect(evenings(page)).toHaveCount(3);
+    await expect(last()).toBeEnabled();
+    // The buttons get their colour back in a moment, and the one under the pointer has another one.
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
+    await noProblems(page, "not refreshed");
+    await page.unroute(list);
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(evenings(page)).toHaveCount(2);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    // The server deletes it, and its answer gets lost.
+    await page.route("**/api/training/evenings/*", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    void answer(page);
+    await last().click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "The server didn't answer. It may have been deleted: check the list.",
+    );
+    await expect(evenings(page)).toHaveCount(1);
+    // The server says no.
+    await page.unroute("**/api/training/evenings/*");
+    await page.route("**/api/training/evenings/*", (route) => route.fulfill({ status: 500, body: "{}" }));
+    void answer(page);
+    await last().click();
+    await expect(page.getByRole("alert")).toHaveText("That didn't work. Nothing was deleted. Try again.");
+    await expect(evenings(page)).toHaveCount(1);
+    await ctx.close();
+  });
+
+  test("forgets the code and the pictures when the page is left", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await evenings(page)
+      .first()
+      .getByRole("button", { name: /^Look at pictures/ })
+      .click();
+    await expect(page.locator(".training-thumb img")).toHaveCount(5);
+    // What a browser that keeps the page in memory does: the same page is there when someone comes back.
+    const leave = () =>
+      page.evaluate(() => void dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    await leave();
+    await expect(page.getByLabel("Private code")).toHaveValue("");
+    await expect(page.locator("img")).toHaveCount(0);
+    // Also what was only typed.
+    await page.getByLabel("Private code").fill("half a co");
+    await leave();
+    await expect(page.getByLabel("Private code")).toHaveValue("");
+    await enter(page);
+    await expect(page.locator(".training-thumb img")).toHaveCount(5);
+    await page.goto(`${TRAINING_URL}/privacy`);
+    await page.goBack();
+    await expect(page.getByLabel("Private code")).toHaveValue("");
+    await ctx.close();
+  });
+
+  /** One evening: 29 pictures of phone A, and three of phone B, of which two of the whole view. */
+  async function lookAt(page: Page) {
+    const at = await playedRoom(page);
+    const [a, b] = [await addPhone(), await addPhone()];
+    for (let i = 0; i < 29; i++)
+      expect(await sendPicture(a.key, at, await drawnPicture(page, `A ${i + 1}`), { turn: i, hours: 1 - i / 60 })).toBe(
+        201,
+      );
+    for (const [turn, why, whole] of [
+      [28, "person", true],
+      [29, "no-board", true],
+      [30, "out", false],
+    ] as const)
+      expect(await sendPicture(b.key, at, await drawnPicture(page, `B ${why}`), { turn, why, whole, hours: 0.4 })).toBe(
+        201,
+      );
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await page.getByRole("button", { name: /^Look at pictures/ }).click();
+  }
+  const thumbs = (page: Page) => page.locator(".training-thumb img");
+  const show = (page: Page) => page.getByLabel("Show", { exact: true });
+  const ask = (page: Page) => page.getByRole("button", { name: "Delete this picture" });
+  const yes = (page: Page) => page.getByRole("button", { name: "Delete", exact: true });
+
+  test("shows an evening's pictures small and large, and goes back the way it came", async ({ browser }) => {
+    const { ctx, page, asked } = await open(browser);
+    await lookAt(page);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^\w{3} \d+ \w+, from \d\d:\d\d$/);
+    await expect(thumbs(page)).toHaveCount(24);
+    // Those of the whole view first, larger, and also when someone changed the score.
+    const heads = page.getByRole("heading", { level: 2 });
+    await expect(heads).toHaveText(["Whole view (2): check these for people", "Around the board (30)"]);
+    await expect(thumbs(page).nth(0)).toHaveAttribute("alt", "Phone B, visit 29, score changed");
+    await expect(thumbs(page).nth(1)).toHaveAttribute("alt", "Phone B, visit 30, board not found");
+    await expect(thumbs(page).nth(2)).toHaveAttribute("alt", "Phone A, visit 1, after a dart");
+    await expect(page.getByText("Not sure? Delete the picture.")).toBeVisible();
+    const box = async (n: number) => (await page.locator(".training-thumb").nth(n).boundingBox())!;
+    // One in a row, as wide as the page; then three in a row, with more room above them.
+    expect((await box(0)).width).toBeCloseTo(390 - 2 * 16, 0);
+    expect((await box(4)).y).toBe((await box(2)).y);
+    const [whole, head] = [await box(1), (await heads.nth(1).boundingBox())!];
+    expect(head.y - (whole.y + whole.height)).toBeCloseTo(32, 0);
+    await expect(show(page).getByRole("option")).toHaveText([
+      "All pictures (32)",
+      "Whole view (2)",
+      "Phone A (29)",
+      "Phone B (3)",
+    ]);
+    await expect
+      .poll(() =>
+        thumbs(page).evaluateAll((all) => all.filter((i) => (i as HTMLImageElement).naturalWidth === 480).length),
+      )
+      .toBe(24);
+    await noProblems(page, "grid");
+    await shot(page, "pictures-390");
+    await page.getByRole("button", { name: "Show 8 more" }).click();
+    await expect(thumbs(page)).toHaveCount(32);
+    await expect(page.getByRole("button", { name: /^Show \d+ more/ })).toHaveCount(0);
+
+    await page.locator(".training-thumb").nth(30).click();
+    const large = page.locator(".training-large img");
+    await expect(large).toHaveAttribute("alt", "Phone A, visit 29, after a dart");
+    await expect(page.getByText("Phone A · visit 29 · 28 minutes in")).toBeVisible();
+    await expect(page.getByText("After a dart · 31 of 32")).toBeVisible();
+    await noProblems(page, "large");
+    await shot(page, "picture-390");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByText("Darts coming out · 32 of 32")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByText("After a dart · 31 of 32")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".training-thumb").nth(30)).toBeFocused();
+    await expect(thumbs(page)).toHaveCount(32);
+    // The browser's Back: from the picture to the grid, and from the grid to the evenings.
+    await page.locator(".training-thumb").nth(2).click();
+    await page.goBack();
+    await expect(page.locator(".training-thumb").nth(2)).toBeFocused();
+    await page.locator(".training-thumb").nth(2).click();
+    await page.getByRole("button", { name: "Back to pictures" }).click();
+    await expect(page.locator(".training-thumb").nth(2)).toBeFocused();
+    await page.goBack();
+    await expect(evenings(page)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Look at pictures/ })).toBeFocused();
+    expect(asked.filter((url) => url.includes(TRAINING_CODE))).toEqual([]);
+    // What was shown is let go.
+    await page.getByRole("button", { name: /^Look at pictures/ }).click();
+    await expect(thumbs(page)).toHaveCount(24);
+    const src = await thumbs(page).first().getAttribute("src");
+    expect(src).toMatch(/^blob:/);
+    await page.getByRole("button", { name: "All evenings" }).click();
+    await expect(evenings(page)).toHaveCount(1);
+    expect(
+      await page.evaluate(
+        (url) =>
+          fetch(url!).then(
+            () => true,
+            () => false,
+          ),
+        src,
+      ),
+    ).toBe(false);
+    await ctx.close();
+  });
+
+  test("shows those of the whole view apart, and deletes one picture, or one phone's of this evening", async ({
+    browser,
+  }) => {
+    const { ctx, page } = await open(browser, { width: 1280, height: 900 });
+    await lookAt(page);
+    await expect(thumbs(page)).toHaveCount(24);
+    expect((await page.locator(".training-thumb").first().boundingBox())!.width).toBeGreaterThanOrEqual(400);
+    await shot(page, "pictures-1280");
+    await show(page).selectOption("Whole view (2)");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Whole view (2): check these for people"]);
+    await expect(thumbs(page)).toHaveCount(2);
+    await page.locator(".training-thumb").first().click();
+    await ask(page).click();
+    await yes(page).click();
+    // The next one takes its place, and its text gets the focus.
+    await expect(page.getByText("Board not found · 1 of 1")).toBeVisible();
+    await expect(page.locator(".training-large p").first()).toBeFocused();
+    await expect(said(page)).toHaveText("Deleted.");
+    await ask(page).click();
+    await yes(page).click();
+    await expect(page.getByText("No pictures here.")).toBeVisible();
+    await expect(said(page)).toHaveText("Deleted.");
+
+    // None of the whole view are left, so there are no headings.
+    await show(page).selectOption("All pictures (30)");
+    await expect(thumbs(page)).toHaveCount(24);
+    await expect(page.getByRole("heading", { level: 2 })).toHaveCount(0);
+    await show(page).selectOption("Phone A (29)");
+    const question = answer(page);
+    await page.getByRole("button", { name: "Delete phone A's pictures" }).click();
+    expect(await question).toBe("Delete all 29 pictures from phone A of this evening? This can't be undone.");
+    await expect(thumbs(page)).toHaveCount(1);
+    await page.locator(".training-thumb").first().click();
+    await ask(page).click();
+    await yes(page).click();
+    await expect(page.getByText("No pictures yet.")).toBeVisible();
+    await ctx.close();
+  });
+
+  test("asks on the page before deleting, and waits until the next picture is on the screen", async ({ browser }) => {
+    const { ctx, page } = await open(browser, { width: 320, height: 568 });
+    page.on("dialog", () => expect("a window of the browser").toBe("no window"));
+    await lookAt(page);
+    await page.locator(".training-thumb").first().click();
+    const picture = page.locator(".training-large img");
+    await expect(ask(page)).toBeEnabled();
+    // Half out of view, the button must stay where it is too.
+    await ask(page).evaluate((b) => scrollTo(0, scrollY + b.getBoundingClientRect().top - innerHeight + 24));
+    const box = (await ask(page).boundingBox())!;
+    expect(box.y + box.height).toBeGreaterThan(568);
+    await page.mouse.click(box.x + 20, box.y + 10);
+    const keep = page.getByRole("button", { name: "Keep" });
+    await expect(keep).toBeFocused();
+    await expect(page.getByText("Delete this picture? This can't be undone.")).toBeVisible();
+    // Keep covers all of the button that was there: a double tap deletes nothing.
+    const over = (await keep.boundingBox())!;
+    expect([over.x, over.y]).toEqual([box.x, box.y]);
+    expect(over.width).toBeGreaterThanOrEqual(box.width);
+    expect(over.height).toBeGreaterThanOrEqual(box.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await noProblems(page, "question");
+    await shot(page, "question-320x568");
+    await keep.click();
+    await expect(ask(page)).toBeFocused();
+    await ask(page).dblclick();
+    await expect(keep).toHaveCount(0);
+    // Escape keeps it, wherever the focus is; only then it goes back. Another picture closes the question.
+    await ask(page).click();
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("Escape");
+    await expect(keep).toHaveCount(0);
+    await expect(picture).toBeVisible();
+    await ask(page).click();
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(keep).toHaveCount(0);
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByText("Score changed · 1 of 32")).toBeVisible();
+    await expect(keep).toHaveCount(0);
+    await expect(ask(page)).toBeEnabled();
+
+    // The delete and the next picture take their time.
+    let deleting!: () => void;
+    let loading!: () => void;
+    const [mayDelete, mayLoad] = [new Promise<void>((r) => (deleting = r)), new Promise<void>((r) => (loading = r))];
+    await page.route("**/api/training/pictures/*", async (route) => {
+      await (route.request().method() === "DELETE" ? mayDelete : mayLoad);
+      await route.continue();
+    });
+    await ask(page).click();
+    await yes(page).click();
+    await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByText("Score changed · 1 of 32")).toBeVisible();
+    deleting();
+    await expect(page.getByText("Board not found · 1 of 31")).toBeVisible();
+    await expect(ask(page)).toBeDisabled();
+    await expect(picture).toHaveCount(0);
+    // "Deleted." is out of the way.
+    await expect(said(page)).toHaveText("Deleted.");
+    const text = (await said(page).boundingBox())!;
+    expect(text.x + text.width).toBeCloseTo(320 - 16, 0);
+    expect(await said(page).evaluate((e) => getComputedStyle(e).pointerEvents)).toBe("none");
+    loading();
+    await expect(picture).toBeVisible();
+    await expect(ask(page)).toBeEnabled();
+    await ctx.close();
+  });
+
+  test("comes back at the picture that was open last, also beyond the first 24", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    await lookAt(page);
+    await page.locator(".training-thumb").nth(23).click();
+    for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByText("After a dart · 28 of 32")).toBeVisible();
+    await page.getByRole("button", { name: "Back to pictures" }).click();
+    await expect(page.locator(".training-thumb").nth(27)).toBeFocused();
+    await expect(page.locator(".training-thumb").nth(27)).toBeInViewport();
+    await expect(thumbs(page)).toHaveCount(32);
+    await ctx.close();
+  });
+
+  test("says when a picture can't be loaded or deleted, and asks for the code when it no longer works", async ({
+    browser,
+  }) => {
+    const { ctx, page } = await open(browser);
+    await lookAt(page);
+    await expect(thumbs(page)).toHaveCount(24);
+    await ctx.setOffline(true);
+    await page.locator(".training-thumb").first().click();
+    await expect(page.getByText("This picture couldn't be loaded.")).toBeVisible();
+    // It may be deleted without being seen.
+    await ask(page).click();
+    await yes(page).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "The server didn't answer. It may have been deleted: check the list.",
+    );
+    await ctx.setOffline(false);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator(".training-large img")).toBeVisible();
+    await page.route("**/api/training/**", (route) => route.fulfill({ status: 401, body: "{}" }));
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByLabel("Private code")).toBeVisible();
+    await expect(page.locator("img")).toHaveCount(0);
     await ctx.close();
   });
 
@@ -331,7 +724,7 @@ test.describe("on a server with a code", () => {
     await shot(page, "full-1280");
 
     await ctx.setOffline(true);
-    void answer(page);
+    // It can't fetch the list, so it doesn't even ask.
     await evenings(page)
       .getByRole("button", { name: /^Delete/ })
       .click();
