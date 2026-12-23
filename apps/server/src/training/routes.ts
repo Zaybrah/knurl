@@ -4,10 +4,15 @@ import {
   TRAINING_REQUEST_BYTES,
   unpackPicture,
 } from "@knurl/protocol/training";
+import type { Turn } from "@knurl/rules";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { randomBytes } from "node:crypto";
+import { Readable } from "node:stream";
 import { addressKey } from "../address";
+import { exportEntries } from "./export";
 import { cleanJpeg } from "./jpeg";
 import type { TrainingStore } from "./training-store";
+import { zip, ZIP_MAX_BYTES, ZIP_MAX_ENTRIES } from "./zip";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -16,11 +21,13 @@ const PICTURES_PER_MINUTE = 30;
 const PICTURES_PER_DAY = 1500;
 /** A phone that was offline can send its pictures for this long. */
 const MAX_AGE_MS = 2 * DAY;
+/** A download is asked for with the code, and then fetched by the browser itself, which can't send it along. */
+const LINK_MS = MINUTE;
 
 interface TrainingRoutes {
   store: TrainingStore;
-  /** Whether this game was played in this room. */
-  isGameOf: (room: string, game: string) => boolean;
+  /** The turns of a game, or null when it wasn't played in this room. */
+  turnsOf: (room: string, game: string) => readonly Turn[] | null;
   now: () => number;
 }
 
@@ -53,10 +60,12 @@ function counter(windowMs: number, now: () => number) {
  * - `Authorization: Code …`, the private code: everything.
  * - `Authorization: Bearer …`, a phone's own key: send pictures, and delete that phone's.
  */
-export function trainingRoutes({ store, isGameOf, now }: TrainingRoutes) {
+export function trainingRoutes({ store, turnsOf, now }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
   const perMinute = counter(MINUTE, now);
   const perDay = counter(DAY, now);
+  /** Downloads that were asked for and not fetched yet: of one evening, or of everything. */
+  const links = new Map<string, { evening: string | undefined; until: number }>();
 
   const credential = (req: FastifyRequest, scheme: string) => {
     const [kind, value] = (req.headers.authorization ?? "").split(" ", 2);
@@ -109,9 +118,9 @@ export function trainingRoutes({ store, isGameOf, now }: TrainingRoutes) {
         if (!jpeg || Math.max(jpeg.width, jpeg.height) > TRAINING_PICTURE_SIDE)
           return reply.code(400).send({ error: "Not a training picture" });
         const { info } = picture;
-        if (info.age > MAX_AGE_MS || !isGameOf(info.room, info.game))
-          return reply.code(410).send({ error: "That game is gone" });
-        const saved = await store.save(phoneOf(req), info, jpeg);
+        const turns = turnsOf(info.room, info.game);
+        if (info.age > MAX_AGE_MS || !turns) return reply.code(410).send({ error: "That game is gone" });
+        const saved = await store.save(phoneOf(req), info, jpeg, turns);
         if (saved === "deleted") return reply.code(410).send({ error: "Deleted while it was being sent" });
         if (saved !== "saved") return reply.code(507).send({ error: "No room for more pictures", storage: saved });
         perDay.add(phoneOf(req));
@@ -134,6 +143,7 @@ export function trainingRoutes({ store, isGameOf, now }: TrainingRoutes) {
     app.get("/", { onRequest: withCode }, async () => ({
       ...store.usage(),
       storage: await store.storage(),
+      disk: await store.disk(),
       evenings: store.evenings(),
       phones: store.phones(),
     }));
@@ -164,6 +174,63 @@ export function trainingRoutes({ store, isGameOf, now }: TrainingRoutes) {
         };
       },
     );
+    app.get<{ Params: { id: string } }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
+      const evening = store.evening(req.params.id);
+      if (!evening) return reply.code(404).send({ error: "Evening not found" });
+      const { pictures, ...rest } = evening;
+      return reply.send({
+        ...rest,
+        pictures: pictures.map(({ id, phone, game, turn, dart, why, takenAt }) => {
+          return { id, phone, game, turn, dart, why, takenAt };
+        }),
+      });
+    });
+    app.get<{ Params: { id: string } }>("/pictures/:id", { onRequest: withCode }, async (req, reply) => {
+      const file = await store.file(req.params.id);
+      if (!file) return reply.code(404).send({ error: "Picture not found" });
+      return reply.type("image/jpeg").header("x-content-type-options", "nosniff").send(file);
+    });
+
+    const link = (evening?: string) => (_req: FastifyRequest, reply: FastifyReply) => {
+      const { pictures, bytes } = store.sizeOf(evening);
+      if (pictures === 0) return reply.code(404).send({ error: "No pictures" });
+      if (bytes > ZIP_MAX_BYTES || pictures > ZIP_MAX_ENTRIES)
+        return reply.code(413).send({ error: "Too much for one file; download the evenings one by one" });
+      for (const [token, l] of links) if (now() > l.until) links.delete(token);
+      const token = randomBytes(32).toString("base64url");
+      links.set(token, { evening, until: now() + LINK_MS });
+      return reply.code(201).send({ url: `/api/training/download/${token}` });
+    };
+    app.post<{ Params: { id: string } }>("/evenings/:id/download", { onRequest: withCode }, (req, reply) =>
+      link(req.params.id)(req, reply),
+    );
+    app.post("/download", { onRequest: withCode }, link());
+    // A link works once. Not for HEAD, or a browser that only looks first would use it up.
+    app.get<{ Params: { token: string } }>("/download/:token", { exposeHeadRoute: false }, (req, reply) => {
+      const l = links.get(req.params.token);
+      links.delete(req.params.token);
+      if (!l || now() > l.until) return reply.code(404).send({ error: "This link doesn't work any more" });
+      const ids = l.evening === undefined ? store.evenings().map((e) => e.id) : [l.evening];
+      const versions = new Map<string, number>();
+      function* evenings() {
+        for (const id of ids) {
+          versions.set(id, store.versionOf(id));
+          const e = store.evening(id);
+          if (e) yield e;
+        }
+      }
+      /** An evening is only downloaded when all of the file has gone out. */
+      async function* file() {
+        yield* zip(exportEntries(evenings(), (id) => store.file(id)));
+        for (const [id, version] of versions) store.setDownloaded(id, version);
+      }
+      const name = `knurl-training-${new Date(now()).toISOString().slice(0, 10)}${l.evening ? `-${l.evening}` : ""}.zip`;
+      return reply
+        .type("application/zip")
+        .header("content-disposition", `attachment; filename="${name}"`)
+        .send(Readable.from(file()));
+    });
+
     app.delete<{ Params: { id: string } }>("/pictures/:id", { onRequest: withCode }, async (req) => ({
       deleted: await store.delete({ id: req.params.id }),
     }));

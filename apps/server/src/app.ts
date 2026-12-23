@@ -94,7 +94,17 @@ export async function buildApp(o: AppOptions) {
     logger: withPrivateRequests(logger, o.logClientAddress ?? "truncated"),
     trustProxy: typeof trust === "number" ? (_addr, hop) => hop < trust : trust,
   });
-  const hub = new Hub(store, o.hub);
+  const hub = new Hub(store, {
+    ...o.hub,
+    // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
+    onGame: (change) => {
+      try {
+        training?.scoreChanged(change);
+      } catch (err) {
+        app.log.error({ err }, "the score of training pictures couldn't be saved");
+      }
+    },
+  });
   const joins = new JoinLimit({ now, ...(o.unknownRoomsPerMinute && { unknownPerMinute: o.unknownRoomsPerMinute }) });
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
@@ -322,8 +332,11 @@ export async function buildApp(o: AppOptions) {
   );
 
   if (training) {
-    const isGameOf = (room: string, game: string) => store.getGame(game)?.room === room;
-    await app.register(trainingRoutes({ store: training, isGameOf, now }), { prefix: "/api/training" });
+    const turnsOf = (room: string, id: string) => {
+      const game = store.getGame(id);
+      return game?.room === room ? game.log.turns : null;
+    };
+    await app.register(trainingRoutes({ store: training, turnsOf, now }), { prefix: "/api/training" });
   }
 
   // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
