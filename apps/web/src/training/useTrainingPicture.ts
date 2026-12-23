@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { TrainingError, trainingPicture } from "./api";
+import { TrainingError, trainingPicture } from "./trainingApi";
 
 export type LoadedPicture = { kind: "loading" } | { kind: "done"; url: string } | { kind: "failed" };
 

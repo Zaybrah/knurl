@@ -88,6 +88,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        },
+        "pictures": {
+          "type": "boolean"
         }
       },
       "required": [

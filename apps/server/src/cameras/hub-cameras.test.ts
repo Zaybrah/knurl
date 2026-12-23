@@ -1606,6 +1606,34 @@ describe("taking the darts out", () => {
     expect(g.turn()).toBe("D3");
   });
 
+  it("tells the room which camera saves pictures, once for each change, and also who joins later", () => {
+    const { hub } = tight();
+    const [tv, cam] = [hub.join("remote"), hub.join("camera")];
+    const told = () => tv.inbox.filter((m) => m.type === "members");
+    const seen = () =>
+      told()
+        .at(-1)!
+        .members.find((m) => m.role === "camera")!.camera;
+    const say = (pictures?: boolean) =>
+      cam.send({ type: "camera.status", status: "watching", ...(pictures !== undefined && { pictures }) });
+    say();
+    expect(seen()).toEqual({ status: "watching" });
+    say(true);
+    expect(seen()).toEqual({ status: "watching", pictures: true });
+    const before = told().length;
+    say(true);
+    expect(told()).toHaveLength(before);
+    const late = hub.join("remote");
+    const members = late.inbox.find((m) => m.type === "members")!.members;
+    expect(members.find((m) => m.role === "camera")!.camera).toEqual({ status: "watching", pictures: true });
+    say(false);
+    expect(seen()).toEqual({ status: "watching" });
+    // It scores by tapping now, so nothing is saved.
+    say(true);
+    cam.send({ type: "camera.status", status: "off", pictures: true });
+    expect(seen()).toBeUndefined();
+  });
+
   it("tells the room about a status only as far as its budget allows, and never at the cost of a dart", () => {
     const { hub, room, clock } = tight();
     const joined = Array.from({ length: 10 }, () => hub.join("camera"));

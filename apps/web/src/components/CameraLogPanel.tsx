@@ -42,18 +42,6 @@ export function useCameraLog(): CameraLog {
   return log;
 }
 
-/** Says that a log is being recorded, or that recording failed, next to the camera's status. */
-export function RecordingPill({ log }: { log: CameraLog }) {
-  const { recording, full, problem } = useSyncExternalStore(log.subscribe, log.current);
-  if (!recording && !problem) return null;
-  return (
-    <span className="pill" data-testid="log-recording">
-      <span className={problem ? "dot dot--bad" : "dot"} aria-hidden="true" />
-      {problem ? "Log stopped" : full ? "Recording (full)" : "Recording log"}
-    </span>
-  );
-}
-
 const megabytes = (bytes: number) => (bytes < 100_000 ? "less than 0.1 MB" : `${(bytes / 1e6).toFixed(1)} MB`);
 
 function saveAs(name: string, blob: Blob): void {

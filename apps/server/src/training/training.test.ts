@@ -1161,6 +1161,28 @@ describe("looking and downloading", () => {
     for (const never of ["Annemarie", "Bob", "ROOM22", s.game, s.a.key, CODE]) expect(all).not.toContain(never);
   });
 
+  it("asks to look at an empty board from the start of a game, where a missed dart can still be in it", async () => {
+    const s = await evening();
+    for (const turn of [0, 1])
+      await s.send(s.b.key, { game: s.game, turn, why: "empty", tips: [] }, s.picture(6 + turn));
+    const { url } = (await s.owner("POST", `/evenings/${s.evening}/download`)).json<{ url: string }>();
+    const files = unzip((await s.app.inject({ url })).rawPayload);
+    const lines = [...files]
+      .find(([name]) => name.endsWith("/pictures.jsonl"))![1]
+      .toString()
+      .trim()
+      .split("\n");
+    const pictures = lines.map((l) => JSON.parse(l) as { why: string; turn: number; check: boolean });
+    expect(pictures.map((p) => [p.why, p.turn, p.check])).toEqual([
+      ["dart", 0, false],
+      ["dart", 0, false],
+      ["person", 1, false],
+      ["no-board", 1, false],
+      ["empty", 0, true],
+      ["empty", 1, false],
+    ]);
+  });
+
   it("gives a link that works once and for a minute, for one evening or for everything", async () => {
     const s = await evening();
     await s.send(s.a.key, { room: "OTHER2", game: "g_other" });

@@ -1,4 +1,4 @@
-import type { PictureInfo, TrainingError, TrainingEvening, TrainingOverview, TrainingPhone } from "./api";
+import type { PictureInfo, TrainingError, TrainingEvening, TrainingOverview, TrainingPhone } from "./trainingApi";
 
 const count = (n: number) => n.toLocaleString("en-US");
 export const pictures = (n: number) => `${count(n)} ${n === 1 ? "picture" : "pictures"}`;
@@ -85,7 +85,8 @@ export const outcome = {
   /** The server said no, or it was never asked. */
   refused: (nothing: "deleted" | "changed") => `That didn't work. Nothing was ${nothing}. Try again.`,
   /** No answer: it may have happened. */
-  unknown: (what: "deleted" | "changed") => `The server didn't answer. It may have been ${what}: check the list.`,
+  unknown: (what: "deleted" | "changed") =>
+    `The server didn't answer. This may already be ${what}. Check before you try again.`,
   /** It happened, but the page still shows how it was. `done`: "Deleted." */
   stale: (done: string) => `${done} But the list couldn't be refreshed.`,
   already: "That was already deleted.",

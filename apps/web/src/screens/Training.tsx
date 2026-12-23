@@ -8,7 +8,7 @@ import {
   trainingExists,
   type TrainingEvening,
   type TrainingOverview,
-} from "../training/api";
+} from "../training/trainingApi";
 import { savedKey, saveKey, type TrainingKey } from "../training/phone";
 import { TrainingPictures } from "./TrainingPictures";
 import {
@@ -292,7 +292,7 @@ function ThisPhone({
           <ul>
             <li>
               <b>People can get in a picture:</b> an arm, a hand or a face. If the phone can't find the board, it may
-              save the whole middle of its view.
+              save the whole middle of its view, with more of the room in it: at most 5 times an hour.
             </li>
             <li>
               <b>The pictures go to this server.</b> They are only for training and testing the camera model, and aren't
@@ -304,7 +304,8 @@ function ThisPhone({
             </li>
           </ul>
           <p>
-            <b>Tell the people you play with.</b> The TV shows it too.
+            <b>Tell the people you play with.</b> The TV shows it too. Reload the TV page once before the first game, or
+            it may not show that pictures are saved.
           </p>
           <Button variant="primary" onClick={() => void turnOn()} disabled={busy}>
             Turn on for this phone

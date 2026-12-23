@@ -76,6 +76,9 @@
                       "no-board",
                       "error"
                     ]
+                  },
+                  "pictures": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1340,6 +1343,9 @@
                         "no-board",
                         "error"
                       ]
+                    },
+                    "pictures": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

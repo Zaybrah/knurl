@@ -1,5 +1,6 @@
 import type { Member } from "@knurl/protocol";
 import { Banner } from "@knurl/ui";
+import { Camera } from "lucide-react";
 import type { ReactNode } from "react";
 import type { RoomConnection } from "../useRoom";
 
@@ -58,6 +59,30 @@ export function PhoneBar({
   );
 }
 
+export const savesPictures = (m: Member) => m.role === "camera" && m.camera?.pictures === true;
+
+/** "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. */
+export function picturesText(members: Member[]): string | null {
+  const cameras = members.filter((m) => m.role === "camera").length;
+  const saving = members.filter(savesPictures).length;
+  if (saving === 0) return null;
+  if (cameras === 1) return "Camera saves pictures";
+  if (saving === cameras) return `${cameras} cameras save pictures`;
+  return `${saving} of ${cameras} cameras ${saving === 1 ? "saves" : "save"} pictures`;
+}
+
+/** For TV screens that don't show which devices there are. */
+export function PicturesLine({ members }: { members: Member[] }) {
+  const text = picturesText(members);
+  if (!text) return null;
+  return (
+    <span className="device device--pictures" data-testid="device-pictures">
+      <Camera aria-hidden="true" />
+      {text}
+    </span>
+  );
+}
+
 /**
  * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A camera that
  * names itself in its hello (an outside detector) is shown as "Camera: Garage rig": always after the role,
@@ -67,20 +92,27 @@ export function DeviceDots({ members }: { members: Member[] }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
   const cameras = members.filter((m) => m.role === "camera");
   const named = cameras.length === 1 ? cameras[0]!.name?.trim() : undefined;
-  const cameraName = cameras.length > 1 ? `${cameras.length} cameras` : named ? `Camera: ${named}` : "Camera";
+  const pictures = picturesText(members);
+  const cameraName =
+    pictures ?? (cameras.length > 1 ? `${cameras.length} cameras` : named ? `Camera: ${named}` : "Camera");
   return (
     <>
       {(["camera", "remote"] as const).map((role) => {
         const on = has(role);
         const name = role === "camera" ? cameraName : "Remote";
+        const saves = role === "camera" && pictures !== null;
         return (
           <span
             key={role}
-            className={`device${on ? "" : " dim"}`}
+            className={`device${on ? "" : " dim"}${saves ? " device--pictures" : ""}`}
             data-testid={`device-${role}`}
             title={on && role === "camera" && named ? cameraName : undefined}
           >
-            <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
+            {saves ? (
+              <Camera aria-hidden="true" />
+            ) : (
+              <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
+            )}
             {on ? name : `No ${role}`}
           </span>
         );

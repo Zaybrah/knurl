@@ -90,11 +90,14 @@ Or stop the container and copy the volume.
 
 ## Training pictures
 
-**Being built: phones can't save pictures yet.** To train the camera model on your own board, phones that you choose can save pictures of the board during a game. It is off, and doesn't exist on your server, until you set a private code:
+To train the camera model on your own board, phones that you choose can save pictures of the board during a game. It is off, and doesn't exist on your server, until you set a private code:
 
 1. Make a code: `openssl rand -base64 18`. Set it as `TRAINING_CODE` and restart. Knurl refuses to start with fewer than 20 characters.
 2. Open `/training` on your server and enter the code. Nothing links to this page, and the code is asked for again after a reload.
-3. There you turn on a phone, and see, download and delete the pictures.
+3. Open the same page on a phone and turn it on. Its camera page then has a switch, "Save training pictures", under Camera settings. It makes pictures only while the camera model scores a game.
+4. On the page you also see, download and delete the pictures.
+
+**Tell everyone you play with:** people can get in a picture. While a phone saves them, its camera page says "Saving pictures" and the TV says "Camera saves pictures". **Reload the TV page once before the first game:** a page that was opened before the update to this version doesn't show that. [Privacy](privacy.md#training-pictures) has the details.
 
 - **Where they are:** in `/data/training`, beside the database. An update keeps them.
 - **There is no backup of them.** The backup above copies only `knurl.db`. **Deleting the volume deletes the pictures too,** also when a cleanup of "unused" volumes in Docker, Dokploy or Portainer does it while the container isn't running. So download each evening at `/training`; the list shows which evenings you haven't downloaded yet, or that changed since.

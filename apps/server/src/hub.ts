@@ -268,8 +268,10 @@ export class Hub {
           // Telling the room is a message to everyone, so it draws on the room's budget, but never on the half that is
           // left for darts. If it has to wait, the camera's next status tells it.
           const status = msg.status === "off" ? undefined : msg.status;
-          if (member.camera?.status !== status && this.roomAllows(room, this.roomBurst / 2)) {
-            if (status) member.camera = { status };
+          const pictures = status !== undefined && msg.pictures === true;
+          const isNews = member.camera?.status !== status || (member.camera?.pictures ?? false) !== pictures;
+          if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
+            if (status) member.camera = { status, ...(pictures && { pictures }) };
             else delete member.camera;
             this.broadcastMembers(room);
           }

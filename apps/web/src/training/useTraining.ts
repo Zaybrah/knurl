@@ -4,52 +4,204 @@ import type { GameState } from "@knurl/rules";
 import { useEffect, useState } from "react";
 import { reportError } from "../errors";
 import type { Look, Score } from "./chooser";
-import { KEY, maySave, savedKey } from "./phone";
+import type { Trouble } from "./outbox";
+import { KEY, saveDeletes, savedKey, saveKey } from "./phone";
 import type { TrainingSession } from "./trainingSession";
 
+/** Only a phone with a key asks anything, so no other one loads this. */
+const api = () => import("./trainingApi");
+
+/** Sending has failed for this long before the sign says so. */
+const LATE_MS = 5 * 60_000;
+/** On slow Wi-Fi nothing is sent during a game, and then nothing else would tell that the phone was removed. */
+const ASK_EVERY_MS = 60_000;
+
+export interface TrainingState {
+  /** False once it was turned off at /training in another tab: then there is no switch any more. */
+  known: boolean;
+  /** The switch. */
+  saving: boolean;
+  /** How many of this phone's pictures the server has, or null when that isn't known. */
+  sent: number | null;
+  waiting: number;
+  /** Some were thrown away, because this phone has no more room. */
+  thrownAway: boolean;
+  trouble: Trouble | null;
+  /** Whether the switch is on the page. "gone": not yet, or no longer. */
+  control: "shown" | "gone" | "failed";
+  /** Sending has failed for five minutes in a row. */
+  late: boolean;
+}
+
+interface PhoneAnswer {
+  pictures: number;
+  deletes: number;
+  storage: "ok" | "full" | "disk-full";
+}
+
+/** Whether pictures are being made: then everyone who can get in one is told. */
+export const isSaving = (s: TrainingState): boolean =>
+  s.saving && s.control === "shown" && (s.trouble === null || s.trouble === "failing");
+
 /**
- * The training pictures of this phone, for the camera page. On a phone that doesn't save any, which is almost every
- * phone, this does nothing, and the code that makes them isn't even loaded.
+ * The training pictures of this phone, for the camera page: the switch, how it goes, and what is seen. The code that
+ * makes them is only loaded while it is on.
  */
 export class Training {
+  private state: TrainingState;
+  private readonly listeners = new Set<() => void>();
   private session: TrainingSession | null = null;
+  private forget: (() => void) | null = null;
+  private late: ReturnType<typeof setTimeout> | undefined;
+  private asking: ReturnType<typeof setInterval> | undefined;
+  /** What the server had, without what this session has sent since. */
+  private before: number | null = null;
+  private noRoom = false;
+  /** The last session throws away what waits, before another one starts. */
+  private closing: Promise<void> = Promise.resolve();
   private scoring = { dartsWait: false, playing: false };
   private open = false;
-  /** The key it started with. */
-  private readonly key = savedKey()?.key;
+  private connected = false;
+  private key = savedKey()?.key;
 
   constructor(
     private readonly room: string,
     private readonly load: () => Promise<{ trainingSession: (room: string) => TrainingSession }> = () =>
       import("./trainingSession"),
-  ) {}
+    private readonly failed: (e: unknown) => void = reportError,
+  ) {
+    const saving = savedKey()?.saving ?? false;
+    this.state = {
+      known: true,
+      saving,
+      sent: null,
+      waiting: 0,
+      thrownAway: false,
+      trouble: null,
+      late: false,
+      control: "gone",
+    };
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  readonly current = (): TrainingState => this.state;
 
   async start(): Promise<void> {
     this.open = true;
-    if (!this.session) {
-      const { trainingSession } = await this.load();
-      if (!this.open) return;
-      this.session ??= trainingSession(this.room);
-    }
-    this.session.outbox.scoring(this.scoring);
-    this.session.outbox.start();
+    await Promise.all([this.begin(), this.count().catch(() => undefined)]);
   }
 
+  /** The page closes. What waits is sent the next time. */
   stop(): void {
     this.open = false;
+    clearInterval(this.asking);
     this.session?.outbox.stop();
     this.release();
   }
 
-  /** Another tab changed what this phone keeps. Turned off, or with another key: nothing goes on, and nothing is kept. */
-  changed(): void {
+  async turn(on: boolean): Promise<void> {
+    const mine = savedKey();
+    if (mine) saveKey({ ...mine, saving: on });
+    this.update({ saving: on });
+    return on ? this.begin() : this.end();
+  }
+
+  /** Another tab changed what this phone keeps: this one follows. */
+  async changed(): Promise<void> {
     const now = savedKey();
-    if (now?.saving && now.key === this.key) return;
+    const other = now?.key !== this.key;
+    if (!other && now?.saving === this.state.saving) return;
+    this.key = now?.key;
+    if (other) this.before = null;
+    this.update({ known: now !== null, saving: now?.saving ?? false, ...(other && { sent: null, trouble: null }) });
+    await this.end();
+    if (now) await this.start();
+  }
+
+  /** Nothing is made or sent any more, and what waits is deleted. */
+  private async end(): Promise<void> {
     const { session } = this;
-    this.open = false;
     this.session = null;
-    session?.camera.discard();
-    void session?.outbox.turnOff();
+    this.forget?.();
+    this.forget = null;
+    clearTimeout(this.late);
+    clearInterval(this.asking);
+    if (session) {
+      this.before = this.state.sent;
+      session.camera.discard();
+      this.closing = session.outbox.turnOff();
+    }
+    this.update({
+      waiting: 0,
+      thrownAway: false,
+      late: false,
+      trouble: this.state.trouble === "removed" ? "removed" : null,
+    });
+    await this.closing;
+  }
+
+  /** How many the server has, also to name the right number in a question. Fails without a connection. */
+  async count(): Promise<number> {
+    const { askTraining, TrainingError } = await api();
+    const mine = savedKey();
+    if (!mine) throw new TrainingError("code");
+    let phone: PhoneAnswer;
+    try {
+      phone = await askTraining<PhoneAnswer>({ key: mine.key }, "GET", "/phone");
+    } catch (e) {
+      if (e instanceof TrainingError && (e.problem === "code" || e.problem === "missing")) {
+        await this.session?.outbox.out();
+        this.update({ trouble: "removed" });
+      }
+      throw e;
+    }
+    this.hear(phone.deletes);
+    this.before = phone.pictures - (this.session?.outbox.current().sent ?? 0);
+    this.noRoom = phone.storage !== "ok";
+    if (this.noRoom) this.session?.outbox.full();
+    this.follow();
+    return phone.pictures;
+  }
+
+  /** Those that wait, and those on the server. False when the server still has them. */
+  async deleteAll(): Promise<boolean> {
+    this.session?.camera.discard();
+    await this.session?.outbox.clear();
+    try {
+      const { askTraining } = await api();
+      const { deletes } = await askTraining<PhoneAnswer>({ key: savedKey()?.key ?? "" }, "DELETE", "/phone/pictures");
+      this.hear(deletes);
+      await this.count().catch(() => undefined);
+      return true;
+    } catch {
+      // The answer can get lost after it was done.
+      return (await this.count().catch(() => null)) === 0;
+    }
+  }
+
+  /** There may be room again. */
+  async tryAgain(): Promise<void> {
+    await this.count().catch(() => undefined);
+    if (!this.noRoom) this.session?.outbox.tryAgain();
+  }
+
+  /** Without a connection the TV can't say that pictures are saved, so then none are made. */
+  inRoom(connected: boolean): void {
+    this.connected = connected;
+    this.allow();
+  }
+
+  /** Nothing is made while nobody can turn it off. */
+  control(control: TrainingState["control"]): void {
+    this.update({ control });
+    this.allow();
+  }
+
+  private allow(): void {
+    this.session?.camera.allow(this.connected && this.state.control === "shown");
   }
 
   look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
@@ -70,7 +222,8 @@ export class Training {
   }
 
   online(): void {
-    this.session?.outbox.tryAgain();
+    // Not when it stopped for another reason: a connection doesn't change that.
+    if (this.state.trouble === "failing") this.session?.outbox.tryAgain();
   }
 
   /** Scoring goes first: see Outbox. */
@@ -78,17 +231,70 @@ export class Training {
     this.scoring = now;
     this.session?.outbox.scoring(now);
   }
+
+  private async begin(): Promise<void> {
+    await this.closing;
+    const wanted = () => this.open && this.state.saving;
+    if (!wanted()) return;
+    clearInterval(this.asking);
+    this.asking = setInterval(() => void this.count().catch(() => undefined), ASK_EVERY_MS);
+    if (!this.session) {
+      let make;
+      try {
+        ({ trainingSession: make } = await this.load());
+      } catch (e) {
+        // Nothing is made then, so nothing may say that it is.
+        this.failed(e);
+        return this.update({ trouble: "not-loaded" });
+      }
+      if (!wanted()) return;
+      if (!this.session) {
+        this.session = make(this.room);
+        this.forget = this.session.outbox.subscribe(() => this.follow());
+        if (this.noRoom) this.session.outbox.full();
+        if (this.state.trouble === "removed") void this.session.outbox.out();
+      }
+    }
+    this.allow();
+    this.session.outbox.scoring(this.scoring);
+    this.session.outbox.start();
+    this.follow();
+  }
+
+  private hear(deletes: number): void {
+    saveDeletes(deletes);
+    this.session?.outbox.heard(deletes);
+  }
+
+  private follow(): void {
+    const { session, before } = this;
+    if (!session) return this.update({ sent: before });
+    const { sent, waiting, thrownAway, trouble, failingSince } = session.outbox.current();
+    clearTimeout(this.late);
+    const left = failingSince === null ? null : failingSince + LATE_MS - Date.now();
+    if (left !== null && left > 0) this.late = setTimeout(() => this.follow(), left);
+    this.update({
+      ...{ waiting, thrownAway, trouble, late: left !== null && left <= 0 },
+      sent: before === null ? null : before + sent,
+    });
+  }
+
+  private update(next: Partial<TrainingState>): void {
+    this.state = { ...this.state, ...next };
+    for (const listener of this.listeners) listener();
+  }
 }
 
+/** Null on a phone that wasn't turned on at /training, which is almost every phone. */
 export function useTraining(room: string): Training | null {
-  const [training] = useState(() => (maySave() ? new Training(room.toUpperCase()) : null));
+  const [training] = useState(() => (savedKey() ? new Training(room.toUpperCase()) : null));
   useEffect(() => {
     if (!training) return;
-    training.start().catch(reportError);
+    void training.start();
     const online = () => training.online();
     // `key` is null when everything was cleared at once.
     const stored = (e: StorageEvent) => {
-      if (e.key === KEY || e.key === null) training.changed();
+      if (e.key === KEY || e.key === null) void training.changed();
     };
     window.addEventListener("online", online);
     window.addEventListener("storage", stored);
@@ -99,6 +305,10 @@ export function useTraining(room: string): Training | null {
     };
   }, [training]);
   return training;
+}
+
+export function useInRoom(training: Training | null, connected: boolean): void {
+  useEffect(() => training?.inRoom(connected), [training, connected]);
 }
 
 export function useScoringFirst(training: Training | null, dartsWait: boolean, game: GameState | null): void {

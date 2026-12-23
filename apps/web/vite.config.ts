@@ -108,7 +108,7 @@ export default defineConfig({
         importScripts: ["sw-reload.js"],
         // Only for the camera model, and large; and what only the owner of the server and their phones use. Fetched
         // when used, never precached.
-        globIgnores: ["ort/**", "models/**", "assets/Training-*", "assets/trainingSession-*"],
+        globIgnores: ["ort/**", "models/**", "assets/Training*", "assets/training*"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/],
       },

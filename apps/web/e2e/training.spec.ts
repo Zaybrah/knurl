@@ -36,11 +36,13 @@ test("no other page loads anything of this one", async ({ page, request }) => {
   await expect(page.getByRole("button", { name: "Create a room" })).toBeVisible();
   expect(scripts.length).toBeGreaterThan(0);
   for (const url of scripts) {
-    expect(url).not.toContain("Training");
-    expect(await (await request.get(url)).text(), url).not.toMatch(/api\/training|Private code|training-grid/);
+    expect(url).not.toMatch(/training/i);
+    expect(await (await request.get(url)).text(), url).not.toMatch(
+      /api\/training|Private code|training-grid|training-switch/,
+    );
   }
   // The service worker would load it for everyone.
-  expect(await (await request.get("/sw.js")).text()).not.toContain("Training-");
+  expect(await (await request.get("/sw.js")).text()).not.toMatch(/assets\/training/i);
   await page.goto("/training");
   await expect.poll(() => scripts.some((url) => url.includes("Training-"))).toBe(true);
 });
@@ -266,7 +268,7 @@ test.describe("on a server with a code", () => {
     await ctx.setOffline(true);
     await last.getByLabel("Test only: never train on these").uncheck();
     await expect(page.getByRole("alert")).toContainText(
-      "The server didn't answer. It may have been changed: check the list.",
+      "The server didn't answer. This may already be changed. Check before you try again.",
     );
     await expect(last.getByLabel("Test only: never train on these")).toBeChecked();
     await ctx.setOffline(false);
@@ -400,12 +402,12 @@ test.describe("on a server with a code", () => {
     void answer(page);
     await last().click();
     await expect(page.getByRole("alert")).toHaveText(
-      "The server didn't answer. It may have been deleted: check the list.",
+      "The server didn't answer. This may already be deleted. Check before you try again.",
     );
     await expect(evenings(page)).toHaveCount(1);
     // The server says no.
     await page.unroute("**/api/training/evenings/*");
-    await page.route("**/api/training/evenings/*", (route) => route.fulfill({ status: 500, body: "{}" }));
+    await page.route("**/api/training/evenings/*", (route) => route.fulfill({ status: 500, json: { error: "No" } }));
     void answer(page);
     await last().click();
     await expect(page.getByRole("alert")).toHaveText("That didn't work. Nothing was deleted. Try again.");
@@ -681,13 +683,16 @@ test.describe("on a server with a code", () => {
     // It may be deleted without being seen.
     await ask(page).click();
     await yes(page).click();
+    // The list couldn't be fetched again either.
     await expect(page.getByRole("alert")).toHaveText(
-      "The server didn't answer. It may have been deleted: check the list.",
+      "The server didn't answer. This may already be deleted. Check before you try again.Refresh",
     );
     await ctx.setOffline(false);
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.locator(".training-large img")).toBeVisible();
-    await page.route("**/api/training/**", (route) => route.fulfill({ status: 401, body: "{}" }));
+    await page.route("**/api/training/**", (route) => route.fulfill({ status: 401, json: { error: "No" } }));
     await page.getByRole("button", { name: "Next" }).click();
     await expect(page.getByLabel("Private code")).toBeVisible();
     await expect(page.locator("img")).toHaveCount(0);

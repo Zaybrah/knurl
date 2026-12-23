@@ -5,6 +5,7 @@ import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { FrameSize } from "../cameraPicture";
 import { PictureChooser, type Choice, type Hands, type Look, type Place, type Score } from "./chooser";
 import type { Outbox } from "./outbox";
+import { countWholeView } from "./phone";
 import { boardSquare, pictureSide, toPicture, wholeSquare } from "./square";
 
 const QUALITY = 0.9;
@@ -48,6 +49,7 @@ export class TrainingCamera {
   private size: FrameSize = { width: 0, height: 0 };
   /** Goes up when saving is turned off: a picture that is still being made then is thrown away. */
   private round = 0;
+  private allowed = false;
 
   constructor(
     private readonly room: string,
@@ -62,14 +64,22 @@ export class TrainingCamera {
         if (aside) this.send(aside.canvas, aside.choice, aside.square, aside.deletes);
       },
       isStill: () => this.isStill(),
+      countWhole: () => countWholeView(),
     };
     this.chooser = new PictureChooser(hands);
+  }
+
+  /** Whether pictures may be made now: only while everyone can be told, and it can be turned off. */
+  allow(allowed: boolean): void {
+    this.allowed = allowed;
+    // At once: something can be seen before the next look.
+    if (!allowed) this.guard(() => this.chooser.pause());
   }
 
   /** `frame`: exactly what the model looked at. The video itself has moved on by then. */
   look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
     this.guard(() => {
-      if (!this.outbox.takes()) return this.chooser.pause();
+      if (!this.allowed || !this.outbox.takes()) return this.chooser.pause();
       if (!frame) return;
       this.frame = frame;
       this.size = look.frame;

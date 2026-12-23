@@ -16,9 +16,6 @@ const PERSON_WAIT_MS = 10_000;
 const PERSON_WHOLE_MS = 3000;
 /** Taking darts out normally takes less. */
 const GONE_MS = 10_000;
-/** They show the most of the room. For all reasons together. */
-const WHOLE_PER_HOUR = 5;
-const HOUR = 3_600_000;
 /** How often the last picture with all darts is renewed. */
 const KEEP_EVERY_MS = 1000;
 /** Two pictures of the same darts within this time are the same picture. */
@@ -66,6 +63,8 @@ export interface Hands {
   takeKept: () => void;
   /** Whether the frame that was just looked at is the same as at the last call. Only asked without a board. */
   isStill: () => boolean;
+  /** Whether there may be another one of the whole view, which then counts. */
+  countWhole: () => boolean;
 }
 
 const same = (a: Place | null, b: Place | null) => a !== null && a.game === b?.game && a.turn === b.turn;
@@ -92,15 +91,16 @@ export class PictureChooser {
   private clear = false;
   /** It saw the darts come out, so the next turn starts with an empty board. */
   private tookOut = false;
-  /** Looks were missed: what is in the board can be from any visit, until it is empty. */
+  private paused = false;
+  /** Darts were missed: what is in the board can be from any visit, until it is empty. */
   private unsure = false;
   private gone: { since: number; done: boolean } | null = null;
-  private wholeViews: number[] = [];
 
   constructor(private readonly hands: Hands) {}
 
   /** Every look of the model. `place`: null while no game is being played. */
   look(look: Look, place: Score | null, at: number): void {
+    this.paused = false;
     this.isClear(place);
     this.place = place;
     if (this.wanted && (!same(this.wanted.place, place) || at - this.wanted.since > this.patience()))
@@ -120,6 +120,7 @@ export class PictureChooser {
 
   /** What the detector made of the last look. Comes right after it, before the next. */
   event(e: DetectorEvent, at: number): void {
+    if (this.paused && e.type === "dart") this.unsure = true;
     if (this.unsure && e.type === "dart") return;
     if (e.type === "dart") {
       if (this.counted++ === 0) this.dartsOf = this.place;
@@ -146,11 +147,12 @@ export class PictureChooser {
 
   /** Nothing is taken for now. What was seen before doesn't belong to what comes after. */
   pause(): void {
+    this.paused = true;
+    if (this.counted > 0) this.unsure = true;
     this.dartsAreOut();
     this.wanted = this.last = this.gone = this.place = null;
     this.still = this.clear = this.tookOut = false;
     this.withoutDarts = 0;
-    this.unsure = true;
   }
 
   /** Whether the board can still be called empty when the model sees nothing in it. When in doubt it can't. */
@@ -226,14 +228,13 @@ export class PictureChooser {
       return;
     }
     this.gone ??= { since: at, done: false };
-    this.wholeViews = this.wholeViews.filter((t) => at - t < HOUR);
-    if (this.gone.done || this.wholeViews.length >= WHOLE_PER_HOUR) return;
+    if (this.gone.done) return;
     const person = this.wanted?.why === "person";
     // Someone who changes the score often stands in front of the board for a moment.
     if (at - this.gone.since < (person ? PERSON_WHOLE_MS : GONE_MS) || !this.hands.isStill()) return;
+    if (!this.hands.countWhole()) return;
     this.gone.done = true;
     this.wanted = null;
-    this.wholeViews.push(at);
     const { game, turn } = this.place;
     this.hands.take({ why: person ? "person" : "no-board", game, turn, whole: true, moved: false, look, at });
   }
