@@ -47,6 +47,8 @@ const visible = (c: SimulatedCamera, t: number) => !(c.blind ?? []).some((b) => 
 export function reportsOf(c: SimulatedCamera, darts: Thrown[], until: number, jitter = () => 0): Report[] {
   const tracker = new TurnTracker();
   const out: Report[] = [];
+  // The page was open before the visit, and saw the empty board.
+  for (let i = 0; i < 10; i++) tracker.update({ boardFound: true, darts: [] });
   for (let t = 0; t <= until; t += c.frameMs) {
     const boardFound = visible(c, t);
     const tips = [

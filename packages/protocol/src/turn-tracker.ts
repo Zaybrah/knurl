@@ -1,4 +1,11 @@
+import { BOARD } from "@knurl/rules";
 import type { DetectorEvent, FrameDart, FrameResult } from "./detector-types";
+
+/**
+ * Nobody throws this soon after the start: a tip outside the double ring in one of these frames was there already. Only
+ * frames with nothing inside the ring count, because the model sees less in print while there are darts in the board.
+ */
+const SETTLE_FRAMES = 10;
 
 export interface TurnTrackerOptions {
   /** Frames a new tip must be seen in before it counts as a dart. */
@@ -20,9 +27,12 @@ export interface TurnTrackerOptions {
   maxDartsPerTurn?: number;
 }
 
-interface Candidate {
+interface Point {
   x: number;
   y: number;
+}
+
+interface Candidate extends Point {
   segment: string;
   confidence: number;
   seen: number;
@@ -34,10 +44,20 @@ interface Candidate {
  */
 export class TurnTracker {
   private readonly o: Required<TurnTrackerOptions>;
-  private known: { x: number; y: number }[] = [];
+  private known: Point[] = [];
+  /** The darts of this visit that were given to the host. */
+  private reported = 0;
   private candidates: Candidate[] = [];
   private emptyFrames = 0;
   private boardVisible: boolean | null = null;
+  /**
+   * Places outside the double ring where the model sees a tip in something that is part of the board, such as a logo
+   * or a number. They don't count as darts, and don't keep the board from being empty.
+   */
+  private printed: Point[] = [];
+  /** Places there where a tip was seen and lost again before it counted. It can still be a dart that is hard to see. */
+  private lost: (Point & { unseen: number })[] = [];
+  private settling = SETTLE_FRAMES;
 
   constructor(options: TurnTrackerOptions = {}) {
     // Field by field, so an option passed as undefined keeps its default.
@@ -59,6 +79,7 @@ export class TurnTracker {
   /** Forget the current turn, for example after a takeout entered by hand. */
   reset(): void {
     this.known = [];
+    this.reported = 0;
     this.candidates = [];
     this.emptyFrames = 0;
   }
@@ -71,7 +92,12 @@ export class TurnTracker {
     }
     if (!frame.boardFound) return events;
 
-    const tips = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
+    const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
+    this.learnPrinted(seen);
+    const tips = seen
+      .filter((tip) => !this.isPrinted(tip))
+      .sort((a, b) => b.confidence - a.confidence)
+      .slice(0, this.o.maxDartsPerTurn);
     if (tips.length === 0) {
       this.candidates = [];
       if (this.known.length > 0 && ++this.emptyFrames >= this.o.emptyFramesForTakeout) {
@@ -99,16 +125,61 @@ export class TurnTracker {
     }
     this.candidates = [];
     for (const c of next) {
-      if (c.seen >= this.o.stableFrames && this.known.length < this.o.maxDartsPerTurn) {
-        this.known.push({ x: c.x, y: c.y });
-        events.push({ type: "dart", dart: { segment: c.segment, x: c.x, y: c.y, confidence: c.confidence } });
-      } else if (c.seen < this.o.stableFrames) {
+      if (c.seen < this.o.stableFrames) {
         this.candidates.push(c);
+        continue;
       }
+      if (this.known.length >= this.o.maxDartsPerTurn && !isOutside(c)) this.missesWerePrint();
+      if (this.known.length >= this.o.maxDartsPerTurn) continue;
+      this.known.push({ x: c.x, y: c.y });
+      if (this.reported >= this.o.maxDartsPerTurn) continue;
+      this.reported++;
+      events.push({ type: "dart", dart: { segment: c.segment, x: c.x, y: c.y, confidence: c.confidence } });
     }
     return events;
   }
+
+  /**
+   * What is outside the double ring before anyone can have thrown is part of the board, and so is what shows up there
+   * and then stays away for as long as darts that were taken out: a dart that is hard to see comes back sooner. Not
+   * next to a dart, where it can be that dart's own flight.
+   */
+  private learnPrinted(seen: FrameDart[]): void {
+    const near = (p: Point, points: Point[]) => points.some((q) => apart(p, q) <= this.o.matchRadiusMm);
+    const tips = seen.map((t) => ({ x: t.boardX, y: t.boardY }));
+    const darts = [...this.known, ...tips.filter((t) => !isOutside(t))];
+    this.lost = [
+      ...this.lost,
+      ...this.candidates.filter((c) => isOutside(c) && !near(c, this.lost)).map(({ x, y }) => ({ x, y, unseen: 0 })),
+    ]
+      .filter((l) => !near(l, tips))
+      .map((l) => ({ ...l, unseen: l.unseen + 1 }));
+    const gone = this.lost.filter((l) => l.unseen >= this.o.emptyFramesForTakeout);
+    this.lost = this.lost.filter((l) => !gone.includes(l));
+    for (const { x, y } of this.settling > 0 ? [...gone, ...tips] : gone)
+      if (isOutside({ x, y }) && !near({ x, y }, [...darts, ...this.printed])) this.printed.push({ x, y });
+    if (this.settling > 0 && tips.every(isOutside)) this.settling--;
+  }
+
+  /**
+   * There is one dart too many: then what counted as a miss was print, seen for the first time after the start. This
+   * visit stays as it was reported, but it ends when the real darts are out, and the next one is right.
+   */
+  private missesWerePrint(): void {
+    this.printed.push(...this.known.filter(isOutside));
+    this.known = this.known.filter((k) => !isOutside(k));
+  }
+
+  /** A counted dart can be measured a little further out later on: a tip nearer to it than to the print is the dart. */
+  private isPrinted({ boardX: x, boardY: y }: FrameDart): boolean {
+    const nearest = (points: Point[]) => Math.min(...points.map((p) => apart(p, { x, y })));
+    const away = nearest(this.printed);
+    return isOutside({ x, y }) && away <= this.o.matchRadiusMm && away < nearest(this.known);
+  }
 }
+
+const isOutside = ({ x, y }: Point) => Math.hypot(x, y) > BOARD.doubleOuter;
+const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
  * Pairs tips with tracks (counted darts first, then candidates) one to one, within the radius. It pairs
