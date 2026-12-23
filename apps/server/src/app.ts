@@ -69,6 +69,8 @@ const ORT_FILE = /[\\/]ort[\\/]\d[^\\/]*[\\/][^\\/]+$/;
 const IMMUTABLE = "public, max-age=31536000, immutable";
 /** A camera model file name, as model.json names it: no paths. */
 const MODEL_FILE = /^\w[\w.-]*\.onnx$/;
+/** A model with its version in the name (knurl-darts-0.1.0.onnx): a new model gets a new name. */
+const VERSIONED_MODEL = /[\\/]models[\\/][\w.-]*-\d+\.\d+\.\d+\.onnx$/;
 
 export async function buildApp(o: AppOptions) {
   const { store, publicDir, logger = false, helloTimeoutMs = 30_000, heartbeatMs = 30_000 } = o;
@@ -363,7 +365,7 @@ export async function buildApp(o: AppOptions) {
       // Brotli copies made at build time (the ONNX Runtime files), for browsers that accept them.
       preCompressed: true,
       setHeaders: (reply, path) => {
-        if (ORT_FILE.test(path)) void reply.header("Cache-Control", IMMUTABLE);
+        if (ORT_FILE.test(path) || VERSIONED_MODEL.test(path)) void reply.header("Cache-Control", IMMUTABLE);
       },
     });
     // The files above are found when the server starts. The camera model can be added later (copied into

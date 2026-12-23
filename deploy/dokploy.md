@@ -36,6 +36,8 @@ TRUST_PROXY=1
 
 `TRUST_PROXY=1` (also the image default) tells the server that exactly one reverse proxy, Dokploy's Traefik, sits in front of it. The server then takes the client address that Traefik appended to `X-Forwarded-For`, so a client can't dodge the room-creation limit (`ROOMS_PER_MINUTE`, default 10 per address) by sending its own header. This only holds while Traefik is the only way in: don't publish the container's port 8080 on the host. `ROOM_TTL_DAYS` (default 30) controls when unused rooms are deleted; the demo keeps the defaults for both.
 
+To offer the experimental camera model, add `KNURL_CAMERA_MODEL=true` under **Build-time Arguments** on the same tab (not as an environment variable: the running server doesn't read it) and redeploy. See [self-hosting](../docs/self-hosting.md#camera-model-experimental).
+
 ## Health check
 
 Under Advanced, Swarm settings, the application has this health check:
