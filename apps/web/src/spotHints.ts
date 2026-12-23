@@ -4,8 +4,8 @@ import type { FrameSize } from "./cameraPicture";
 /** What would make the camera see the board better. */
 export type SpotHint = "far" | "steep";
 
-/** The double ring's longest side as a part of the picture. Provisional: to be measured again. */
-export const TOO_FAR = { below: 0.45, until: 0.48 };
+/** The double ring's longest side as a part of the picture. Smaller, and the model starts to lose it. */
+export const TOO_FAR = { below: 0.35, until: 0.38 };
 /** How round the board looks: 1 from the front. About 45 and 42 degrees. A judgement, not a measured limit. */
 export const TOO_STEEP = { below: 0.7, until: 0.74 };
 export const HINT_AFTER_MS = 2000;

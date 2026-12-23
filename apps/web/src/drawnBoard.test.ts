@@ -1,8 +1,8 @@
 import { CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
 import { polar } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
-import { boardLines } from "./boardLines";
-import { DrawnBoard } from "./drawnBoard";
+import { boardLines, hasRoom } from "./boardLines";
+import { DrawnBoard, drawingLast } from "./drawnBoard";
 import { boardShape, SpotHints } from "./spotHints";
 
 const FRAME = { width: 1920, height: 1080 };
@@ -38,43 +38,65 @@ const apart = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 describe("the lines", () => {
   const draw = (see: (p: Point) => Point, playing = false) => {
-    const { path, twenty } = boardLines(homography(CALIBRATION_MM, CALIBRATION_MM.map(see))!, playing);
-    return { drawn: lines(path), twenty };
+    const { path, twenty, label } = boardLines(homography(CALIBRATION_MM, CALIBRATION_MM.map(see))!, playing);
+    return { drawn: lines(path), twenty: lines(twenty), label };
   };
 
   it.each([0, 25, 45, 60, -25, -45, -60])("lie on the rings and wires from %i degrees to the side", (angle) => {
     const see = camera(angle);
-    const { drawn, twenty } = draw(see);
+    const { drawn, twenty, label } = draw(see);
     const on = (line: Point[], real: Point[]) => {
       expect(line).toHaveLength(real.length);
       real.forEach((p, i) => expect(apart(line[i]!, see(p))).toBeLessThan(0.01));
     };
-    expect(drawn).toHaveLength(3 + 20);
+    expect(drawn).toHaveLength(3 + 18);
+    // Past the double ring, on both sides of the real number.
+    expect(twenty).toHaveLength(2);
     [170, 107.4, 15.9].forEach((r, i) =>
       on(
         drawn[i]!,
         Array.from({ length: 72 }, (_, k) => polar(k * 5, r)),
       ),
     );
-    on(drawn[3]!, [polar(-9, 15.9), polar(-9, 170)]);
-    on(drawn[4]!, [polar(9, 15.9), polar(9, 170)]);
-    for (let i = 0; i < 18; i++) on(drawn[5 + i]!, [polar(27 + 18 * i, 115), polar(27 + 18 * i, 155)]);
-    expect(apart(twenty!, see(polar(0, 134)))).toBeLessThan(0.01);
+    on(twenty[0]!, [polar(-9, 15.9), polar(-9, 225)]);
+    on(twenty[1]!, [polar(9, 15.9), polar(9, 225)]);
+    for (let i = 0; i < 18; i++) on(drawn[3 + i]!, [polar(27 + 18 * i, 115), polar(27 + 18 * i, 155)]);
+    expect(apart(label!, see(polar(0, 134)))).toBeLessThan(0.01);
   });
 
-  it("puts the 20 beside the real one when the model has the board turned by one segment", () => {
+  it("frames another number than the real 20 when the model has the board turned by one segment", () => {
     const real = camera(25);
-    const { drawn, twenty } = draw(camera(25, { turned: 18 }));
+    const { twenty, label } = draw(camera(25, { turned: 18 }));
     // All lines are still on real rings and wires, so only the 20 shows it.
-    expect(apart(drawn[3]![1]!, real(polar(9, 170)))).toBeLessThan(0.01);
-    expect(apart(twenty!, real(polar(18, 134)))).toBeLessThan(0.01);
-    expect(apart(twenty!, real(polar(0, 134)))).toBeGreaterThan(40);
+    expect(apart(twenty[0]![1]!, real(polar(9, 225)))).toBeLessThan(0.01);
+    expect(apart(twenty[1]![1]!, real(polar(27, 225)))).toBeLessThan(0.01);
+    expect(apart(label!, real(polar(18, 134)))).toBeLessThan(0.01);
   });
 
   it("draws only the two large rings and the 20's wires in a game", () => {
-    const { drawn, twenty } = draw(camera(0), true);
-    expect(drawn.map((l) => l.length)).toEqual([72, 72, 2, 2]);
-    expect(twenty).toBeNull();
+    const { drawn, twenty, label } = draw(camera(0), true);
+    expect(drawn.map((l) => l.length)).toEqual([72, 72]);
+    expect(twenty).toHaveLength(2);
+    expect(label).toBeNull();
+  });
+
+  it("leaves out the label while the ring around a dart is within 16 px of it, at every size of the picture", () => {
+    const label = { x: 50, y: 20 };
+    expect(hasRoom(label, [], 358)).toBe(true);
+    expect(hasRoom(label, [{ x: 54, y: 20 }], 358)).toBe(false);
+    expect(hasRoom(label, [{ x: 50, y: 15.4 }], 358)).toBe(true);
+    // The same place on the board, on a smaller screen.
+    expect(hasRoom(label, [{ x: 50, y: 15.4 }], 288)).toBe(false);
+    expect(
+      hasRoom(
+        label,
+        [
+          { x: 80, y: 80 },
+          { x: 50, y: 21 },
+        ],
+        358,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -252,6 +274,24 @@ describe("where the lines are", () => {
   });
 });
 
+it("lets the room hear a dart before the drawing does, and also when the drawing fails", () => {
+  const order: string[] = [];
+  const event = drawingLast(
+    (segment: string) => order.push(`room ${segment}`),
+    (segment: string) => {
+      order.push(`drawing ${segment}`);
+      throw new Error("no drawing");
+    },
+    (e) => order.push(String(e)),
+  );
+  event("T20");
+  event("S5");
+  expect(order).toEqual([
+    ...["room T20", "drawing T20", "Error: no drawing"],
+    ...["room S5", "drawing S5", "Error: no drawing"],
+  ]);
+});
+
 describe("the darts", () => {
   const dart = (x?: number, y?: number) =>
     ({ type: "dart", dart: { segment: "S20", ...(x !== undefined && { x, y }) } }) as const;
@@ -303,22 +343,22 @@ describe("hints for a better spot", () => {
 
   it("shows after 2 seconds below the limit, and goes after 1 second well above it", () => {
     const see = hints();
-    expect(see(0.44, 0, 2000)).toBeNull();
-    expect(see(0.44, 0, 100)).toBe("far");
+    expect(see(0.34, 0, 2000)).toBeNull();
+    expect(see(0.34, 0, 100)).toBe("far");
     // Between the two limits nothing changes.
-    expect(see(0.47, 0, 5000)).toBe("far");
-    expect(see(0.49, 0, 900)).toBe("far");
-    expect(see(0.47, 0, 100)).toBe("far");
-    expect(see(0.49, 0, 1000)).toBe("far");
-    expect(see(0.49, 0, 100)).toBeNull();
-    expect(see(0.46, 0, 5000)).toBeNull();
+    expect(see(0.37, 0, 5000)).toBe("far");
+    expect(see(0.39, 0, 900)).toBe("far");
+    expect(see(0.37, 0, 100)).toBe("far");
+    expect(see(0.39, 0, 1000)).toBe("far");
+    expect(see(0.39, 0, 100)).toBeNull();
+    expect(see(0.36, 0, 5000)).toBeNull();
   });
 
   it("starts counting again after one result that is fine", () => {
     const see = hints();
-    see(0.44, 0, 1900);
+    see(0.34, 0, 1900);
     see(0.5, 0, 100);
-    expect(see(0.44, 0, 2000)).toBeNull();
+    expect(see(0.34, 0, 2000)).toBeNull();
   });
 
   it("says that the angle is steep below 0.70, until 0.74", () => {
@@ -332,8 +372,8 @@ describe("hints for a better spot", () => {
   it("says one thing at a time, the distance first", () => {
     const see = hints();
     expect(see(0.6, 50, 2100)).toBe("steep");
-    expect(see(0.4, 50, 2000)).toBe("steep");
-    expect(see(0.4, 50, 100)).toBe("far");
+    expect(see(0.3, 50, 2000)).toBe("steep");
+    expect(see(0.3, 50, 100)).toBe("far");
     expect(see(0.6, 50, 1100)).toBe("steep");
   });
 });

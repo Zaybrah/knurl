@@ -38,6 +38,18 @@ export interface Seen {
   calibration: Point[];
 }
 
+/** The drawing only helps people to aim: it comes last, and an error in it is reported but stops nothing. */
+export const drawingLast =
+  <T extends unknown[]>(first: (...args: T) => void, drawing: (...args: T) => void, report: (e: unknown) => void) =>
+  (...args: T): void => {
+    first(...args);
+    try {
+      drawing(...args);
+    } catch (e) {
+      report(e);
+    }
+  };
+
 /**
  * Where the lines go that show on the camera's picture how the model sees the board. The points are smoothed for the
  * drawing only: scoring uses the model's own.

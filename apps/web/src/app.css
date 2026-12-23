@@ -1506,6 +1506,8 @@ a {
 .camera-lines {
   --line: 1.5px;
   --edge: 3.5px;
+  --twenty-line: 2.5px;
+  --twenty-edge: 4.5px;
   --edge-colour: color-mix(in srgb, var(--k-board-wire) 60%, transparent);
   position: absolute;
   inset: 0;
@@ -1517,6 +1519,8 @@ a {
 .camera-lines[data-size="small"] {
   --line: 1px;
   --edge: 2.5px;
+  --twenty-line: 1.5px;
+  --twenty-edge: 3px;
 }
 .camera-lines[data-visible="false"] {
   opacity: 0;
@@ -1533,6 +1537,12 @@ a {
 .camera-lines__edge {
   stroke: var(--edge-colour);
   stroke-width: var(--edge);
+}
+.camera-lines__line.is-twenty {
+  stroke-width: var(--twenty-line);
+}
+.camera-lines__edge.is-twenty {
+  stroke-width: var(--twenty-edge);
 }
 .camera-lines text {
   fill: var(--k-camera-line);

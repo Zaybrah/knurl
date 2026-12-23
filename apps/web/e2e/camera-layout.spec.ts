@@ -44,7 +44,7 @@ async function open(
     const draw = () => {
       // Pointed at the wall next to the board, or at the board.
       // More of the wall around the same board: the camera's picture is larger.
-      if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [3840, 2160];
+      if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [4480, 2520];
       c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
       c.fillRect(0, 0, canvas.width, canvas.height);
       const middle = page.away ? 1640 : 960;
@@ -235,8 +235,8 @@ test("the lines lie on the board in the picture, large and small, and go when it
   const off = async () => {
     const picture = (await camera.locator(".camera-picture").boundingBox())!;
     const ring = await lines
-      .locator("path")
-      .last()
+      .locator(".camera-lines__line")
+      .first()
       .evaluate((p: SVGPathElement) => {
         const only = p.cloneNode() as SVGPathElement;
         only.setAttribute("d", p.getAttribute("d")!.split("M")[1]!.replace(/^/, "M"));
@@ -294,6 +294,42 @@ test("the lines lie on the board in the picture, large and small, and go when it
   await expect(lines).toHaveCount(0);
   await ctx.close();
 });
+
+for (const [where, breakIt] of [
+  [
+    "working out where the lines go",
+    () => {
+      // Only the smoothing uses it.
+      Math.exp = () => {
+        throw new Error("broken drawing");
+      };
+    },
+  ],
+  [
+    "putting them on the page",
+    () => {
+      const real: (this: number, digits?: number) => string = Reflect.get(Number.prototype, "toFixed");
+      Number.prototype.toFixed = function (this: number, digits?: number) {
+        if (digits === 3) throw new Error("broken drawing");
+        return real.call(this, digits);
+      };
+    },
+  ],
+] as const)
+  test(`an error in ${where} doesn't stop scoring`, async ({ browser }) => {
+    const { ctx, camera, start } = await open(browser, { width: 390, height: 664, dart: true });
+    await start();
+    await camera.addInitScript(breakIt);
+    const reported = camera.waitForRequest((r) => r.url().endsWith("/api/client-errors"));
+    await camera.reload();
+    expect((await reported).postData()).toContain("broken drawing");
+    await expect(camera.locator(".k-slot").first()).toContainText("DB");
+    await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+    await camera.getByRole("button", { name: "Miss", exact: true }).click();
+    await expect(camera.locator(".k-slot.is-now")).toContainText("3");
+    await expect(camera.getByTestId("crashed")).toHaveCount(0);
+    await ctx.close();
+  });
 
 test("a board that is small in the picture gives a hint, only while waiting for a game", async ({ browser }) => {
   const { ctx, camera, start, away } = await open(browser, { width: 320, height: 568 });

@@ -7,7 +7,8 @@ import { cameraViews, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, RecordingPill, useCameraLog } from "../components/CameraLogPanel";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { DrawnBoard } from "../drawnBoard";
+import { DrawnBoard, drawingLast } from "../drawnBoard";
+import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending } from "../pending";
 import { useCameraStatus } from "../useCameraStatus";
@@ -68,11 +69,15 @@ export function Camera({ code }: { code: string }) {
   const drawn = useMemo(() => new DrawnBoard(), []);
   const model = useMemo(
     () =>
-      cameraModelDetector(modelViews.emptyBoard, (result, video) => {
-        const { videoWidth: width, videoHeight: height, clientWidth } = video;
-        log.frame(result, width, height);
-        drawn.seen(result, { width, height }, clientWidth / width);
-      }),
+      cameraModelDetector(
+        modelViews.emptyBoard,
+        drawingLast(
+          (result, video) => log.frame(result, video.videoWidth, video.videoHeight),
+          (result, { videoWidth: width, videoHeight: height, clientWidth }) =>
+            drawn.seen(result, { width, height }, clientWidth / width),
+          reportError,
+        ),
+      ),
     [modelViews, log, drawn],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
@@ -104,13 +109,10 @@ export function Camera({ code }: { code: string }) {
     () => onEvent(manual.id, (e) => (e.type === "dart" ? modelViews.ofTap() : undefined)),
     [onEvent, manual, modelViews],
   );
-  const modelOnEvent = useMemo(() => {
-    const toRoom = onEvent(model.id, modelViews.of);
-    return (e: DetectorEvent) => {
-      drawn.event(e);
-      toRoom(e);
-    };
-  }, [onEvent, model, modelViews, drawn]);
+  const modelOnEvent = useMemo(
+    () => drawingLast(onEvent(model.id, modelViews.of), (e) => drawn.event(e), reportError),
+    [onEvent, model, modelViews, drawn],
+  );
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);

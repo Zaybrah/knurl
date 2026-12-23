@@ -1,11 +1,12 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
-import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { PhoneBar } from "../components/Bars";
 import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel, RecordingPill } from "../components/CameraLogPanel";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
 import type { DrawnBoard } from "../drawnBoard";
@@ -169,7 +170,10 @@ function Aim({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"
   return (
     <>
       {status === "ready" ? (
-        <p>If the lines lie on the real wires and the 20s match, start a game. If not, move the phone.</p>
+        <p>
+          If the real 20 is between the long lines and the others lie on the wires, start a game. If not, move the
+          phone.
+        </p>
       ) : (
         (status === "no-board" || status === "starting") && (
           <p>Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.</p>
@@ -200,6 +204,13 @@ function Picture({
   playing: boolean;
 }) {
   const [frame, setFrame] = useState<FrameSize | null>(null);
+  const picture = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    observer.observe(picture.current!);
+    return () => observer.disconnect();
+  }, []);
   const over = OVER_PICTURE[status];
   const dimmed = over !== undefined || status === "starting";
   // The camera's picture can change shape when the phone is turned.
@@ -207,7 +218,7 @@ function Picture({
     if (v.videoWidth) setFrame({ width: v.videoWidth, height: v.videoHeight });
   };
   return (
-    <div className={`camera-picture is-${TONE[status]}`} data-dimmed={dimmed}>
+    <div ref={picture} className={`camera-picture is-${TONE[status]}`} data-dimmed={dimmed}>
       <video
         ref={video}
         style={frame ? framePlace(frame) : undefined}
@@ -218,7 +229,11 @@ function Picture({
         aria-label="Camera picture"
         data-testid="camera-video"
       />
-      {frame && !dimmed && <BoardLines board={drawn} frame={frame} playing={playing} />}
+      {frame && !dimmed && (
+        <ErrorBoundary optional>
+          <BoardLines board={drawn} frame={frame} width={width} playing={playing} />
+        </ErrorBoundary>
+      )}
       {over && (
         <p className="camera-picture__text" role={status === "paused" ? undefined : "alert"}>
           {over}
