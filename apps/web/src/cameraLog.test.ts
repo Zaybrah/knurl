@@ -1,7 +1,9 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { ServerMessage } from "@knurl/protocol";
-import { expect, it } from "vitest";
-import { CameraLog, type Pieces } from "./cameraLog";
+import { afterEach, expect, it, vi } from "vitest";
+import { CameraLog, STORE_LIMIT_MS, type Pieces } from "./cameraLog";
+
+afterEach(() => void vi.useRealTimers());
 
 function memory() {
   const kept = new Map<number, string>();
@@ -248,4 +250,83 @@ it("stops and says so when the phone can't store it", async () => {
   log.start({});
   await log.store();
   expect(log.current()).toMatchObject({ recording: false, problem: expect.stringContaining("can't store") as string });
+});
+
+/** A storage that answers nothing until `answer` is called. */
+function stuck() {
+  const { kept, pieces } = memory();
+  let answer!: () => void;
+  const wait = new Promise<void>((resolve) => (answer = resolve));
+  const add: Pieces["add"] = (text) => wait.then(() => pieces.add(text));
+  return { kept, answer, pieces: { ...pieces, add } };
+}
+
+it("says so when the storage doesn't answer, keeps no more in memory, and goes on when it does", async () => {
+  vi.useFakeTimers();
+  const { kept, answer, pieces } = stuck();
+  const log = new CameraLog(pieces);
+  log.start({ version: "abc" });
+  const frames = async (ms: number) => {
+    for (let i = 0; i < ms; i += 100) {
+      log.frame(seen(), 640, 480);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+  };
+  // The first part goes to the storage after 5 seconds.
+  await frames(5000 + STORE_LIMIT_MS - 100);
+  expect(log.current()).toMatchObject({ recording: true, problem: null });
+  await frames(300);
+  expect(log.current()).toMatchObject({ recording: false, problem: expect.stringContaining("respond") as string });
+  await frames(600_000);
+  expect(kept.size).toBe(0);
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log.current()).toMatchObject({ recording: true, problem: null });
+  await frames(1000);
+  const all = await lines(log);
+  // The 15 seconds before it stopped, nothing of the 10 minutes after, and a new start.
+  expect(all.filter((l) => l.type === "frame").length).toBeGreaterThanOrEqual(160);
+  expect(all.filter((l) => l.type === "frame").length).toBeLessThanOrEqual(165);
+  expect(all.filter((l) => l.type === "start")).toMatchObject([{ version: "abc" }, { version: "abc" }]);
+});
+
+it("doesn't start again by itself when someone had stopped it", async () => {
+  vi.useFakeTimers();
+  const { answer, pieces } = stuck();
+  const log = new CameraLog(pieces);
+  log.start({});
+  void log.stop();
+  await vi.advanceTimersByTimeAsync(STORE_LIMIT_MS);
+  expect(log.current().problem).not.toBeNull();
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log.current()).toMatchObject({ recording: false, problem: null });
+});
+
+it("says so again when someone starts it while the storage still doesn't answer", async () => {
+  vi.useFakeTimers();
+  const { answer, pieces } = stuck();
+  const log = new CameraLog(pieces);
+  log.start({});
+  void log.store();
+  await vi.advanceTimersByTimeAsync(STORE_LIMIT_MS);
+  log.start({});
+  expect(log.current()).toMatchObject({ recording: true, problem: null });
+  void log.store();
+  await vi.advanceTimersByTimeAsync(STORE_LIMIT_MS);
+  expect(log.current()).toMatchObject({ recording: false });
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log.current()).toMatchObject({ recording: true, problem: null });
+});
+
+it("doesn't wait for ever to save or delete", async () => {
+  vi.useFakeTimers();
+  const log = new CameraLog(stuck().pieces);
+  log.start({});
+  const saved = expect(log.file()).rejects.toThrow("respond");
+  const deleted = expect(log.clear()).rejects.toThrow("respond");
+  await vi.advanceTimersByTimeAsync(30_000);
+  await saved;
+  await deleted;
 });

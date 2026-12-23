@@ -29,6 +29,19 @@ const PIECE_BYTES = 32_000;
 /** A reload, a crash or an empty battery loses at most this much. */
 const STORE_EVERY_MS = 5000;
 
+/** Storing takes milliseconds. Longer than this and the storage may never answer. */
+export const STORE_LIMIT_MS = 10_000;
+/** For what a person waits for. Reading a full log can take a while on an old phone. */
+const ANSWER_LIMIT_MS = 30_000;
+const NO_ANSWER =
+  "Recording stopped: this phone's storage doesn't respond. Recording goes on by itself when it does. If this stays, reload the page.";
+
+const inTime = <T>(work: Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error("The storage doesn't respond")), ANSWER_LIMIT_MS);
+    work.then(resolve, reject).finally(() => clearTimeout(late));
+  });
+
 const round = (n: number, digits: number) => Number(n.toFixed(digits));
 
 type Dart = Extract<GameCommand, { type: "throw" }>["dart"];
@@ -60,6 +73,9 @@ export class CameraLog {
   private storedAt = 0;
   private stored: { id: number; size: number }[] = [];
   private frameSize = "";
+  private about: Record<string, unknown> = {};
+  /** Recording stopped only because the storage didn't answer. */
+  private goOn = false;
   /** The games and the commands of this phone since recording started, which the log calls 1, 2, 3 and so on. */
   private games = new Map<string, number>();
   private ops = new Map<string, number>();
@@ -89,6 +105,8 @@ export class CameraLog {
 
   start(about: Record<string, unknown>): void {
     if (this.state.recording) return;
+    this.about = about;
+    this.goOn = false;
     this.storedAt = this.now();
     this.frameSize = "";
     this.games = new Map();
@@ -180,6 +198,11 @@ export class CameraLog {
     this.length = 0;
     this.storedAt = this.now();
     if (text) {
+      const late = setTimeout(() => {
+        this.goOn ||= this.state.recording;
+        // Not recording, so what waits in memory doesn't grow.
+        this.update({ recording: false, problem: NO_ANSWER });
+      }, STORE_LIMIT_MS);
       this.work = this.work.then(async () => {
         try {
           this.stored.push({ id: await this.pieces.add(text), size: text.length });
@@ -192,26 +215,35 @@ export class CameraLog {
           }
           if (old.length) await this.pieces.remove(old);
           this.update({ full: this.state.full || old.length > 0 });
+          if (this.goOn) this.start(this.about);
+          else if (this.state.problem === NO_ANSWER) this.update({ problem: null });
         } catch {
           this.lines = [];
           this.length = 0;
+          this.goOn = false;
           this.update({ recording: false, problem: "Recording stopped: this phone can't store the log." });
+        } finally {
+          clearTimeout(late);
         }
       });
     }
     return this.work;
   }
 
+  /** Fails when the storage doesn't answer, so nobody waits for ever. */
   async file(): Promise<Blob> {
-    await this.store();
-    return new Blob(await this.pieces.read(), { type: "application/x-ndjson" });
+    const parts = await inTime(this.store().then(() => this.pieces.read()));
+    return new Blob(parts, { type: "application/x-ndjson" });
   }
 
-  async clear(): Promise<void> {
-    await this.store();
-    await this.pieces.remove(this.stored.map((p) => p.id));
-    this.stored = [];
-    this.update({ full: false });
+  clear(): Promise<void> {
+    return inTime(
+      this.store().then(async () => {
+        await this.pieces.remove(this.stored.map((p) => p.id));
+        this.stored = [];
+        this.update({ full: false });
+      }),
+    );
   }
 
   private write(entry: Record<string, unknown>): void {
@@ -253,7 +285,7 @@ export function storedPieces(): Pieces {
     db.catch(() => (db = null));
     return db;
   };
-  const run = async <T>(mode: IDBTransactionMode, work: (s: IDBObjectStore) => Promise<T>): Promise<T> => {
+  const once = async <T>(mode: IDBTransactionMode, work: (s: IDBObjectStore) => Promise<T>): Promise<T> => {
     const tx = (await open()).transaction(STORE, mode);
     const finished = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
@@ -262,6 +294,17 @@ export function storedPieces(): Pieces {
     });
     const [result] = await Promise.all([work(tx.objectStore(STORE)), finished]);
     return result;
+  };
+  /** Safari can close the connection while the page is in the background. A second try gets a new one. */
+  const run: typeof once = async (mode, work) => {
+    const used = db;
+    try {
+      return await once(mode, work);
+    } catch {
+      if (db === used) db = null;
+      used?.then((d) => d.close()).catch(() => undefined);
+      return once(mode, work);
+    }
   };
   const keys = async (s: IDBObjectStore) => (await done(s.getAllKeys())) as [number, number][];
   return {
