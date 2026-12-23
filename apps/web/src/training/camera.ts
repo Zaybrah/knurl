@@ -3,7 +3,7 @@ import manifest from "@knurl/detector-onnx/model.json";
 import type { ServerMessage } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { FrameSize } from "../cameraPicture";
-import { PictureChooser, type Choice, type Hands, type Look, type Place } from "./chooser";
+import { PictureChooser, type Choice, type Hands, type Look, type Place, type Score } from "./chooser";
 import type { Outbox } from "./outbox";
 import { boardSquare, pictureSide, toPicture, wholeSquare } from "./square";
 
@@ -43,7 +43,7 @@ export class TrainingCamera {
   private frame: CanvasImageSource | null = null;
   private canvas: HTMLCanvasElement | null = null;
   /** The last picture with all darts, for when they come out. */
-  private aside: { canvas: HTMLCanvasElement; choice: Choice; square: Crop } | null = null;
+  private aside: { canvas: HTMLCanvasElement; choice: Choice; square: Crop; deletes: number } | null = null;
   private small: { context: CanvasRenderingContext2D; before: Uint8ClampedArray | null; at: number } | null = null;
   private size: FrameSize = { width: 0, height: 0 };
   /** Goes up when saving is turned off: a picture that is still being made then is thrown away. */
@@ -57,16 +57,20 @@ export class TrainingCamera {
     const hands: Hands = {
       take: (choice) => this.take(choice),
       keep: (choice) => this.keep(choice),
-      takeKept: () => this.aside && this.send(this.aside.canvas, this.aside.choice, this.aside.square),
+      takeKept: () => {
+        const { aside } = this;
+        if (aside) this.send(aside.canvas, aside.choice, aside.square, aside.deletes);
+      },
       isStill: () => this.isStill(),
     };
     this.chooser = new PictureChooser(hands);
   }
 
   /** `frame`: exactly what the model looked at. The video itself has moved on by then. */
-  look(look: Look, frame: CanvasImageSource | null, place: () => Place | null): void {
+  look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
     this.guard(() => {
-      if (!frame || !this.outbox.takes()) return;
+      if (!this.outbox.takes()) return this.chooser.pause();
+      if (!frame) return;
       this.frame = frame;
       this.size = look.frame;
       this.chooser.look(look, place(), performance.now());
@@ -123,20 +127,21 @@ export class TrainingCamera {
     const square = this.squareOf(choice);
     if (!square) return;
     this.canvas = this.draw(this.canvas, square);
-    this.send(this.canvas, choice, square);
+    this.send(this.canvas, choice, square, this.outbox.deletes());
   }
 
   private keep(choice: Choice): void {
     const square = this.squareOf(choice);
-    if (square) this.aside = { canvas: this.draw(this.aside?.canvas ?? null, square), choice, square };
+    if (!square) return;
+    const canvas = this.draw(this.aside?.canvas ?? null, square);
+    this.aside = { canvas, choice, square, deletes: this.outbox.deletes() };
   }
 
-  private send(canvas: HTMLCanvasElement, choice: Choice, square: Crop): void {
+  /** `deletes`: the phone's number when the picture was drawn. Someone may delete everything before it is sent. */
+  private send(canvas: HTMLCanvasElement, choice: Choice, square: Crop, deletes: number): void {
     const { why, game, turn, dart, whole, moved, look } = choice;
     const at = Date.now() - Math.round(performance.now() - choice.at);
     const { round } = this;
-    // As the phone knows now, not once the file is there: someone may delete everything in between.
-    const deletes = this.outbox.deletes();
     // The canvas is copied at once, so the next picture can be drawn in it.
     canvas.toBlob(
       (blob) => {

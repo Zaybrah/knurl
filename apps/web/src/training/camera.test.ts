@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 const frame = {} as CanvasImageSource;
-const place = () => ({ game: "g1", turn: 4 });
+const place = () => ({ game: "g1", turn: 4, darts: 0 });
 const look = (darts = 0, boardFound = true): Look => ({
   boardFound,
   calibration: CALIBRATION_MM.map((p) => ({ x: 960 + 1.2 * p.x, y: 540 + 1.2 * p.y, confidence: 0.9 })),
@@ -39,12 +39,13 @@ const look = (darts = 0, boardFound = true): Look => ({
   frame: { width: 1920, height: 1080 },
 });
 
-function start(takes = true) {
+function start(can = true) {
+  const takes = { now: can };
   const added: WaitingPicture[] = [];
   const failures: unknown[] = [];
   const known = { deletes: 0 };
   const outbox = {
-    ...{ takes: () => takes, deletes: () => known.deletes },
+    ...{ takes: () => takes.now, deletes: () => known.deletes },
     add: (p: WaitingPicture) => Promise.resolve(void added.push(p)),
   };
   const camera = new TrainingCamera("ROOM22", outbox, (e) => failures.push(e));
@@ -58,7 +59,7 @@ function start(takes = true) {
     for (const made of making.splice(0)) made(new Blob([Uint8Array.from([1, 2, 3])]));
     await new Promise((r) => setImmediate(r));
   };
-  return { camera, added, failures, looks, finish, known };
+  return { camera, added, failures, looks, finish, known, takes };
 }
 
 describe("making a picture", () => {
@@ -113,6 +114,43 @@ describe("making a picture", () => {
     expect(s.added[0]!.info.deletes).toBe(3);
   });
 
+  it("gives the last picture with all darts the number from when it was drawn, not from when they came out", async () => {
+    const s = start();
+    s.known.deletes = 3;
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.looks(40, look(1));
+    // Someone deletes everything. The darts are still in the board.
+    s.known.deletes = 4;
+    s.camera.event({ type: "takeout" });
+    await s.finish();
+    expect(s.added.map(({ info }) => [info.why, info.deletes])).toEqual([
+      ["dart", 3],
+      ["out", 3],
+    ]);
+  });
+
+  it("starts afresh after a time in which nothing was taken", async () => {
+    const s = start();
+    s.looks(4, look());
+    s.takes.now = false;
+    // The board moves and darts are counted, and none of it is looked at.
+    s.looks(5, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.takes.now = true;
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.looks(10, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added).toEqual([]);
+    // Once the board was empty, everything is known again.
+    s.looks(5, look());
+    s.looks(3, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added.map(({ info }) => [info.why, info.dart])).toEqual([["dart", 1]]);
+  });
+
   it("still sends one that was being made when the camera stopped", async () => {
     const s = start();
     s.looks(4, look(1));
@@ -138,7 +176,8 @@ describe("making a picture", () => {
     expect(s.failures).toHaveLength(2);
     // One bad look doesn't spoil those after it.
     s.looks(1, look());
-    s.looks(5, look());
+    s.looks(5, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
     expect(s.failures).toHaveLength(3);
     expect(making).toHaveLength(1);
     making.splice(0)[0]!(null);

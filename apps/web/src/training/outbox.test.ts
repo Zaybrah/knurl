@@ -33,7 +33,11 @@ const picture = (turn: number, why: "dart" | "person" = "dart", bytes = 1000, de
   jpeg: new ArrayBuffer(bytes),
 });
 
-type Answer = number | { status: number; after?: number; retry?: number; deletes?: number } | "offline";
+type Answer =
+  | number
+  /** `text`: from something else than Knurl. `never`: the headers come, and the rest doesn't. */
+  | { status: number; after?: number; retry?: number; deletes?: number; text?: string; never?: boolean }
+  | "offline";
 /** A server that answers so; after the last answer it keeps giving that one. */
 function outbox(answers: Answer[] = [201], more: Partial<OutboxOptions> = {}) {
   const { kept, shelf } = memory();
@@ -49,7 +53,14 @@ function outbox(answers: Answer[] = [201], more: Partial<OutboxOptions> = {}) {
       asked.push({ turn: info.turn, age: info.age, key, priority: init!.priority });
       most = Math.max(most, ++going);
       const a = answers.length > 1 ? answers.shift()! : answers[0]!;
-      const { status, after = 0, retry, deletes } = typeof a === "object" ? a : { status: a === "offline" ? 0 : a };
+      const {
+        status,
+        after = 0,
+        retry,
+        deletes,
+        text,
+        never,
+      } = typeof a === "object" ? a : { status: a === "offline" ? 0 : a };
       try {
         await new Promise<void>((resolve, reject) => {
           setTimeout(resolve, after);
@@ -60,10 +71,12 @@ function outbox(answers: Answer[] = [201], more: Partial<OutboxOptions> = {}) {
       }
       if (!status) throw new TypeError("no connection");
       const headers = retry ? { "retry-after": String(retry) } : undefined;
-      return new Response(deletes === undefined ? null : JSON.stringify({ deletes }), {
-        status,
-        ...(headers && { headers }),
-      });
+      const json = { ...(status >= 400 && { error: "no" }), ...(deletes !== undefined && { deletes }) };
+      const res = new Response(text ?? JSON.stringify(json), { status, ...(headers && { headers }) });
+      if (never)
+        res.text = () =>
+          new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+      return res;
     },
     ...more,
   });
@@ -144,6 +157,37 @@ describe("sending", () => {
     expect(o.box.current().trouble).toBeNull();
     await o.settle(10_000);
     expect(o.box.current()).toMatchObject({ sent: 1, trouble: null });
+  });
+
+  it("also gives up on an answer that never ends", async () => {
+    const o = outbox([{ status: 201, never: true }, 201]);
+    await o.box.add(picture(0));
+    await o.settle(40_000);
+    expect(o.asked).toHaveLength(2);
+    expect(o.box.current()).toMatchObject({ sent: 1, waiting: 0, trouble: null });
+  });
+
+  it("breaks off a picture when a dart comes, and sends it again after that", async () => {
+    const o = outbox([{ status: 201, after: 2000 }, { status: 201, after: 5000 }, 201]);
+    o.box.scoring(playing);
+    await o.box.add(picture(0));
+    await o.settle(1000);
+    o.box.scoring({ dartsWait: true, playing: true });
+    await o.settle(10_000);
+    // Not a failure, and nothing starts while the dart waits.
+    expect(o.turns()).toEqual([0]);
+    expect(o.box.current()).toMatchObject({ waiting: 1, trouble: null, failingSince: null });
+    o.box.scoring(playing);
+    await o.settle(4500);
+    // Broken off again after more than four seconds: slow Wi-Fi, so it waits until the game is over.
+    o.box.scoring({ dartsWait: true, playing: true });
+    await o.settle(10);
+    o.box.scoring(playing);
+    await o.settle(60_000);
+    expect(o.turns()).toEqual([0, 0]);
+    o.box.scoring({ dartsWait: false, playing: false });
+    await o.settle(100);
+    expect(o.box.current()).toMatchObject({ sent: 1, waiting: 0, trouble: null });
   });
 
   it("throws away what the server will never take, and goes on with the next", async () => {
@@ -244,6 +288,23 @@ describe("when it can't go on", () => {
     expect(without.asked).toEqual([]);
     expect(without.kept.size).toBe(0);
     expect(without.box.current().trouble).toBe("removed");
+  });
+
+  it("keeps everything when something in front of Knurl answers, and tries again", async () => {
+    const proxy = [404, 401, 502, 410, 413, 507].map((status) => ({ status, text: "404 page not found" }));
+    const o = outbox([...proxy, 201]);
+    o.box.scoring({ dartsWait: true, playing: true });
+    for (let i = 0; i < 2; i++) await o.box.add(picture(i));
+    o.box.scoring(playing);
+    await o.settle(100);
+    expect(o.box.current()).toMatchObject({ waiting: 2, trouble: "failing" });
+    await o.settle(10 * 60_000);
+    expect(o.box.current()).toMatchObject({ sent: 2, waiting: 0, trouble: null });
+    // The same number from Knurl itself is clear.
+    const knurl = outbox([404]);
+    await knurl.box.add(picture(0));
+    await knurl.settle(100);
+    expect(knurl.box.current()).toMatchObject({ waiting: 0, trouble: "removed" });
   });
 
   it("waits a minute when there were too many at once, and until tomorrow when it was enough for today", async () => {

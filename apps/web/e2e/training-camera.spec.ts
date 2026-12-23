@@ -238,15 +238,23 @@ test.describe("training pictures on the camera page", () => {
         db.close();
         return count;
       });
-    expect(await waiting()).toBe(1);
-    await p.camera.close();
+    await expect.poll(waiting).toBe(1);
+    // The camera page stays open: it has to let go of its storage, and stop.
     // At /training, without the code: the phone is on, and is turned off.
     await p.helper.goto(`${TRAINING_URL}/training`);
     p.helper.once("dialog", (d) => void d.accept());
     await p.helper.getByRole("button", { name: "Turn off for this phone" }).click();
     await expect(p.helper.getByText("This phone is on.")).toHaveCount(0);
     await expect.poll(waiting).toBe(0);
+    p.sent.length = 0;
+    await p.camera.unroute(PICTURES);
+    await p.remote({ type: "throw", dart: { segment: "T20" } });
+    await p.camera.waitForTimeout(3000);
+    expect(p.sent).toEqual([]);
+    expect(await waiting()).toBe(0);
     expect(await p.stored()).toEqual([]);
+    // It still scores.
+    expect(await p.darts()).toBe(2);
     await p.ctx.close();
   });
 

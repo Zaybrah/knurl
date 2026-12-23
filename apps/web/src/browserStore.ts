@@ -17,9 +17,19 @@ export function browserStore(name: string, store: string, before?: () => void): 
       r.onupgradeneeded = () => r.result.createObjectStore(store);
       resolve(done(r));
     });
-    // Let the next use try again.
-    db.catch(() => (db = null));
-    return db;
+    const opened = db;
+    opened.then(
+      (d) => {
+        // Another tab wants to delete it, and has to wait for as long as this one is open.
+        d.onversionchange = () => {
+          d.close();
+          if (db === opened) db = null;
+        };
+      },
+      // Let the next use try again.
+      () => (db = null),
+    );
+    return opened;
   };
   const once: UseStore = async (mode, work) => {
     const tx = (await open()).transaction(store, mode);

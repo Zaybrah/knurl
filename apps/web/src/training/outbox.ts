@@ -59,6 +59,13 @@ const RETRY_MAX_MS = 60_000;
 /** A limit per minute asks for less than this; one per day for more. */
 const DAY_LIMIT_S = 90;
 
+interface Answer {
+  status: number;
+  retryAfter: number;
+  /** What Knurl itself says. Something in front of it, such as a proxy during an update, says something else. */
+  json: { error?: unknown; deletes?: unknown } | null;
+}
+
 export interface OutboxOptions {
   shelf: Shelf;
   /** The phone's own key, or null when it has none (any more). */
@@ -72,8 +79,9 @@ export interface OutboxOptions {
 }
 
 /**
- * Keeps the pictures of this phone and sends them, one at a time. Scoring goes first: nothing starts while a dart waits
- * to be sent, and on slow Wi-Fi the rest waits until the game is over.
+ * Keeps the pictures of this phone and sends them, one at a time. Scoring goes first: while a dart waits to be sent
+ * nothing starts, and what is being sent is broken off and sent again later. On slow Wi-Fi the rest waits until the game
+ * is over.
  */
 export class Outbox {
   private state: OutboxState = { sent: 0, waiting: 0, thrownAway: false, trouble: null, failingSince: null };
@@ -87,6 +95,8 @@ export class Outbox {
   private playing = false;
   private slow = false;
   private sending: AbortController | null = null;
+  /** A dart came while it was being sent. */
+  private interrupted = false;
   private failures = 0;
   private known: number;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -163,6 +173,10 @@ export class Outbox {
     this.dartsWait = dartsWait;
     this.playing = playing;
     if (!playing) this.slow = false;
+    if (dartsWait && this.sending) {
+      this.interrupted = true;
+      this.sending.abort();
+    }
     this.next();
   }
 
@@ -228,6 +242,7 @@ export class Outbox {
     if (this.timer !== undefined || this.labels.length === 0) return;
     if (this.dartsWait || (this.slow && this.playing) || (trouble !== null && trouble !== "failing")) return;
     this.sending = new AbortController();
+    this.interrupted = false;
     void this.send(this.labels[0]!).then(() => {
       this.sending = null;
       this.next();
@@ -242,20 +257,23 @@ export class Outbox {
     if (key === null) return this.out();
     if (!picture) return this.drop(label);
     const start = this.now();
-    const res = await this.post(key, picture, Math.max(0, Math.round(start - picture.at)));
-    if (res) await this.hear(res);
+    const answer = await this.post(key, picture, Math.max(0, Math.round(start - picture.at)));
+    if (typeof answer?.json?.deletes === "number") this.hear(answer.json.deletes);
     if (!this.on) return;
     if (this.now() - start > SLOW_MS) this.slow = true;
-    if (res?.status === 201) {
+    // Perhaps it arrived, but the server stores the same picture once.
+    if (!answer && this.interrupted) return;
+    if (answer?.status === 201) {
       await this.queue(() => this.remove([label]));
       this.failures = 0;
       return this.update({ sent: this.state.sent + 1, trouble: null, failingSince: null });
     }
     // The server will never want this one: its game is gone, or it isn't right.
-    if (res && [400, 410, 413].includes(res.status)) return this.drop(label);
-    if (res?.status === 401 || res?.status === 404) return this.out();
-    if (res?.status === 507) return this.update({ trouble: "no-room" });
-    const wait = res?.status === 429 ? Number(res.headers.get("retry-after")) || 60 : null;
+    const status = typeof answer?.json?.error === "string" ? answer.status : null;
+    if (status !== null && [400, 410, 413].includes(status)) return this.drop(label);
+    if (status === 401 || status === 404) return this.out();
+    if (status === 507) return this.update({ trouble: "no-room" });
+    const wait = status === 429 ? answer!.retryAfter || 60 : null;
     if (wait !== null && wait > DAY_LIMIT_S) {
       this.update({ trouble: "enough", failingSince: null });
       return this.later(wait * 1000);
@@ -267,11 +285,10 @@ export class Outbox {
   }
 
   /** The server says the phone's number in each answer. */
-  private async hear(res: Response): Promise<void> {
-    const answer = (await res.json().catch(() => null)) as { deletes?: unknown } | null;
-    if (typeof answer?.deletes !== "number" || answer.deletes === this.known) return;
-    this.known = answer.deletes;
-    this.o.onDeletes?.(this.known);
+  private hear(deletes: number): void {
+    if (deletes === this.known) return;
+    this.known = deletes;
+    this.o.onDeletes?.(deletes);
   }
 
   /** Its key doesn't work any more, and with another key these are never welcome again. */
@@ -293,11 +310,12 @@ export class Outbox {
     }, ms);
   }
 
-  private async post(key: string, { info, jpeg }: WaitingPicture, age: number): Promise<Response | null> {
+  /** Null without an answer. The time limit is for all of it: headers can come without the rest. */
+  private async post(key: string, { info, jpeg }: WaitingPicture, age: number): Promise<Answer | null> {
     const { signal } = this.sending!;
     const late = setTimeout(() => this.sending?.abort(), GIVE_UP_MS);
     try {
-      return await this.fetch("/api/training/pictures", {
+      const res = await this.fetch("/api/training/pictures", {
         method: "POST",
         headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_CONTENT_TYPE },
         body: packPicture({ ...info, age }, new Uint8Array(jpeg)),
@@ -305,6 +323,8 @@ export class Outbox {
         priority: "low",
         signal,
       });
+      const text = await res.text();
+      return { status: res.status, retryAfter: Number(res.headers.get("retry-after")), json: parsed(text) };
     } catch {
       return null;
     } finally {
@@ -315,6 +335,15 @@ export class Outbox {
   private update(next: Partial<OutboxState>): void {
     this.state = { ...this.state, ...next, waiting: this.labels.length };
     for (const listener of this.listeners) listener();
+  }
+}
+
+function parsed(text: string): Answer["json"] {
+  try {
+    const json: unknown = JSON.parse(text);
+    return typeof json === "object" ? json : null;
+  } catch {
+    return null;
   }
 }
 

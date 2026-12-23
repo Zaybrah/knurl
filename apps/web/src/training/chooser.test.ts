@@ -1,6 +1,6 @@
 import { applyHomography, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
 import { beforeEach, describe, expect, it } from "vitest";
-import { PictureChooser, type Choice, type Look, type Place } from "./chooser";
+import { PictureChooser, type Choice, type Look, type Score } from "./chooser";
 import { boardShift } from "../boardShift";
 import { boardSquare, pictureSide, toPicture, wholeSquare } from "./square";
 
@@ -13,12 +13,12 @@ let taken: Choice[];
 let kept: Choice[];
 let still: boolean;
 let now: number;
-let place: Place | null;
+let place: Score | null;
 let board: Point[] | null;
 let chooser: PictureChooser;
 beforeEach(() => {
   [taken, kept, still, now] = [[], [], true, 0];
-  place = { game: "g1", turn: 0 };
+  place = { game: "g1", turn: 0, darts: 0 };
   board = seenAt();
   chooser = new PictureChooser({
     take: (c) => taken.push(c),
@@ -47,12 +47,21 @@ function look(times: number, darts = 0) {
 function dart(nth: number) {
   look(3, nth);
   chooser.event({ type: "dart", dart: { segment: "S20", x: 0, y: -130 } }, now);
+  tap();
+}
+/** A dart in the score, from whoever. */
+function tap() {
+  if (place) place = { ...place, darts: place.darts + 1 };
 }
 /** The darts are pulled, which counts at the fifth look; then it is the next player's turn. */
 function takeout() {
   look(5);
-  if (place) place = { ...place, turn: place.turn + 1 };
   chooser.event({ type: "takeout" }, now);
+  next();
+}
+/** The next player's turn, also when someone presses Next. */
+function next() {
+  if (place) place = { ...place, turn: place.turn + 1, darts: 0 };
 }
 const shown = () => taken.map((c) => [c.why, c.turn, ...(c.dart ? [c.dart] : []), ...(c.whole ? ["whole"] : [])]);
 
@@ -101,7 +110,7 @@ describe("which moments", () => {
     board = seenAt();
     look(5, 1);
     expect(taken).toEqual([]);
-    place = { game: "g1", turn: 0 };
+    place = { game: "g1", turn: 0, darts: 0 };
     look(30, 1);
     takeout();
     expect(taken).toEqual([]);
@@ -116,7 +125,7 @@ describe("which moments", () => {
     board = seenAt(1000);
     look(20);
     expect(taken.map((c) => c.moved)).toEqual([false, true]);
-    place = { game: "g2", turn: 0 };
+    place = { game: "g2", turn: 0, darts: 0 };
     look(20);
     expect(shown()).toHaveLength(3);
   });
@@ -163,10 +172,10 @@ describe("whose darts are in the board", () => {
     dart(2);
     look(10, 2);
     // Someone presses Next while the darts are still in the board.
-    place = { game: "g1", turn: 1 };
+    next();
     look(50, 2);
     dart(3);
-    chooser.person(place, now);
+    chooser.person(place!, now);
     look(20, 3);
     expect(shown().filter(([, turn]) => turn === 1)).toEqual([]);
     look(5);
@@ -200,12 +209,12 @@ describe("when someone changes the score", () => {
     expect(taken.at(-1)!.look.darts).toHaveLength(2);
   });
 
-  it("takes the whole view when the board stays away for three seconds, and only when that is still", () => {
+  it("takes the whole view when the board has been gone for three seconds, and only when that is still", () => {
     look(5);
     board = null;
     look(5);
     chooser.person(place!, now);
-    look(29);
+    look(24);
     expect(shown()).toEqual([["empty", 0]]);
     still = false;
     look(5);
@@ -221,9 +230,53 @@ describe("when someone changes the score", () => {
     now += 11_000;
     look(5);
     chooser.person(place!, now);
-    place = { game: "g1", turn: 1 };
+    next();
     look(5);
     expect(shown()).toEqual([["empty", 0]]);
+  });
+});
+
+describe("the empty board", () => {
+  const empties = () => taken.filter((c) => c.why === "empty").length;
+
+  it("isn't taken with a dart in the score that the model doesn't see", () => {
+    look(2);
+    tap();
+    chooser.person(place!, now);
+    look(50);
+    expect(shown()).toEqual([["person", 0]]);
+    // Undone again: the dart itself can still be there.
+    place = { ...place!, darts: 0 };
+    look(50);
+    expect(empties()).toBe(0);
+  });
+
+  it("isn't taken after Next, and also not after a takeout of fewer darts than there were", () => {
+    look(2);
+    tap();
+    next();
+    look(50);
+    expect(empties()).toBe(0);
+    // The camera sees one of two darts, and that one comes out.
+    dart(1);
+    tap();
+    look(5, 1);
+    takeout();
+    look(50);
+    expect(empties()).toBe(0);
+    // It saw all of them come out.
+    dart(1);
+    dart(2);
+    look(5, 2);
+    takeout();
+    look(50);
+    expect(empties()).toBe(1);
+  });
+
+  it("isn't taken when the page opens in the middle of a game", () => {
+    place = { game: "g1", turn: 7, darts: 0 };
+    look(50);
+    expect(taken).toEqual([]);
   });
 });
 
@@ -247,6 +300,45 @@ describe("when the board is gone", () => {
     expect(shown().filter(([why]) => why === "no-board")).toHaveLength(6);
   });
 
+  it("takes at most five in an hour together, also when someone taps every dart", () => {
+    for (let visit = 0; visit < 120; visit++) {
+      for (let i = 0; i < 3; i++) {
+        board = null;
+        tap();
+        chooser.person(place!, now);
+        look(60);
+        board = seenAt();
+        look(3);
+      }
+      next();
+    }
+    // Forty minutes.
+    expect(taken.filter((c) => c.whole)).toHaveLength(5);
+    now += 3_600_000;
+    // And once for each time that it is gone, however often someone taps.
+    board = null;
+    for (let i = 0; i < 6; i++) {
+      chooser.person(place!, now);
+      look(50);
+    }
+    expect(taken.filter((c) => c.whole)).toHaveLength(6);
+  });
+
+  it("isn't too soon for someone who steps in front of the board after a tap", () => {
+    look(5);
+    chooser.person(place!, now);
+    // The board isn't still, and then it is gone.
+    for (let i = 0; i < 36; i++) {
+      board = seenAt(960 + 20 * ((i + 1) % 2));
+      look(1);
+    }
+    board = null;
+    look(28);
+    expect(taken.filter((c) => c.whole)).toEqual([]);
+    look(5);
+    expect(shown().at(-1)).toEqual(["person", 0, "whole"]);
+  });
+
   it("takes nothing when it is back within ten seconds, as when darts are pulled", () => {
     look(5);
     dart(1);
@@ -264,7 +356,7 @@ describe("when the board is gone", () => {
     place = null;
     board = null;
     look(200);
-    place = { game: "g1", turn: 0 };
+    place = { game: "g1", turn: 0, darts: 0 };
     look(99);
     expect(taken).toEqual([]);
     look(3);

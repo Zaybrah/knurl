@@ -1,4 +1,4 @@
-const KEY = "knurl.training";
+export const KEY = "knurl.training";
 
 /** What a phone keeps once its owner turned it on at /training. */
 export interface TrainingKey {
