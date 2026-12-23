@@ -101,6 +101,36 @@ describe("TurnTracker with print outside the double ring that looks like darts",
     }
   });
 
+  it("counts a miss that is lost for a moment before it counts, and ends the turn", () => {
+    const t = new TurnTracker();
+    show(t, 12);
+    for (let i = 0; i < 2; i++) {
+      show(t, 2, at(60, 185));
+      show(t, 1);
+      expect(counted(show(t, 3, at(60, 185)))).toEqual(["MISS"]);
+      expect(counted(show(t, 5))).toEqual(["takeout"]);
+    }
+  });
+
+  it("ends turns with only misses that the model doesn't see all the time", () => {
+    let n = 11;
+    const chance = (p: number) => (n = (n * 48271) % 2147483647) / 2147483647 < p;
+    const between = (a: number, b: number) => a + ((n = (n * 48271) % 2147483647) / 2147483647) * (b - a);
+    for (const p of [0.85, 0.7]) {
+      const t = new TurnTracker();
+      show(t, 12);
+      let open = 0;
+      for (let turn = 0; turn < 300; turn++) {
+        const misses = [0, 1, 2].map(() => at(between(0, 360), between(175, 215)));
+        const events = misses.flatMap((_, i) =>
+          Array.from({ length: 25 }, () => show(t, 1, ...misses.slice(0, i + 1).filter(() => chance(p)))).flat(),
+        );
+        if (!counted([...events, ...show(t, 12)]).includes("takeout")) open++;
+      }
+      expect(open).toBe(0);
+    }
+  });
+
   it("counts a double next to a logo, and sees it come out", () => {
     for (const r of [161, 165, 169.9]) {
       const t = new TurnTracker();

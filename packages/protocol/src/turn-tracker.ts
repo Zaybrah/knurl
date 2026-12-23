@@ -55,6 +55,8 @@ export class TurnTracker {
    * or a number. They don't count as darts, and don't keep the board from being empty.
    */
   private printed: Point[] = [];
+  /** Places there where a tip was seen and lost again before it counted. It can still be a dart that is hard to see. */
+  private lost: (Point & { unseen: number })[] = [];
   private settling = SETTLE_FRAMES;
 
   constructor(options: TurnTrackerOptions = {}) {
@@ -138,14 +140,22 @@ export class TurnTracker {
   }
 
   /**
-   * What is outside the double ring before anyone can have thrown is part of the board, and so is what comes and goes
-   * there: a dart stays. Not next to a dart, where it can be that dart's own flight.
+   * What is outside the double ring before anyone can have thrown is part of the board, and so is what shows up there
+   * and then stays away for as long as darts that were taken out: a dart that is hard to see comes back sooner. Not
+   * next to a dart, where it can be that dart's own flight.
    */
   private learnPrinted(seen: FrameDart[]): void {
     const near = (p: Point, points: Point[]) => points.some((q) => apart(p, q) <= this.o.matchRadiusMm);
     const tips = seen.map((t) => ({ x: t.boardX, y: t.boardY }));
     const darts = [...this.known, ...tips.filter((t) => !isOutside(t))];
-    const gone = this.candidates.filter((c) => !near(c, tips));
+    this.lost = [
+      ...this.lost,
+      ...this.candidates.filter((c) => isOutside(c) && !near(c, this.lost)).map(({ x, y }) => ({ x, y, unseen: 0 })),
+    ]
+      .filter((l) => !near(l, tips))
+      .map((l) => ({ ...l, unseen: l.unseen + 1 }));
+    const gone = this.lost.filter((l) => l.unseen >= this.o.emptyFramesForTakeout);
+    this.lost = this.lost.filter((l) => !gone.includes(l));
     for (const { x, y } of this.settling > 0 ? [...gone, ...tips] : gone)
       if (isOutside({ x, y }) && !near({ x, y }, [...darts, ...this.printed])) this.printed.push({ x, y });
     if (this.settling > 0 && tips.every(isOutside)) this.settling--;
