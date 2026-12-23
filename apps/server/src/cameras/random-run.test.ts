@@ -9,7 +9,17 @@
 import { segmentAt } from "@knurl/rules";
 import { expect, it } from "vitest";
 import { mergeRules, type MergeRules } from "./rules";
-import { errors, play, reportsOf, type FalseTip, type Reading, type SimulatedCamera, type Thrown } from "./simulated";
+import {
+  errors,
+  pairUp,
+  play,
+  reportsOf,
+  type FalseTip,
+  type Reading,
+  type Report,
+  type SimulatedCamera,
+  type Thrown,
+} from "./simulated";
 
 const RULES: Record<string, MergeRules> = {
   "count everything": mergeRules({}),
@@ -130,18 +140,46 @@ function watch(r: Random, side: -1 | 1, darts: Thrown[], mix: Mix, until: number
   return { id: side < 0 ? "left" : "right", frameMs, delayMs: r.between(30, 250), readings, falseTips };
 }
 
-interface Row {
+/** Why a dart that was thrown is not in the score. */
+const CAUSES = {
+  unseen: "No camera saw it",
+  notSent: "Seen, but not sent by the phone",
+  full: "Sent, but the visit was full",
+  held: "Held, never confirmed",
+  joined: "Taken for another dart (one each)",
+  merged: "Taken for another dart (within 15 mm)",
+};
+type Cause = keyof typeof CAUSES;
+
+function causeOf(
+  i: number,
+  darts: Thrown[],
+  cameras: SimulatedCamera[],
+  reports: Report[],
+  merge: ReturnType<typeof play>["merge"],
+): Cause {
+  const seen = cameras.flatMap((c) => (c.readings[i] ? [{ id: c.id, ...c.readings[i] }] : []));
+  if (seen.length === 0) return "unseen";
+  /** Where the camera put this dart, give or take the jitter between frames. */
+  const isThis = (s: { x: number; y: number }, r: { dx: number; dy: number }) =>
+    Math.hypot(darts[i]!.x + r.dx - s.x, darts[i]!.y + r.dy - s.y) < 3;
+  const sent = seen.filter((r) => reports.some((p) => p.camera === r.id && isThis(p.sighting, r)));
+  if (sent.length === 0) return "notSent";
+  const reasons = merge.heldDarts.filter((h) => sent.some((r) => isThis(h.dart, r))).map((h) => h.reason);
+  if (reasons.includes("full")) return "full";
+  if (reasons.includes("unconfirmed")) return "held";
+  return reasons.includes("one-each") ? "joined" : "merged";
+}
+
+interface Row extends Record<Cause, number> {
   missed: number;
   extra: number;
   wrong: number;
   /** Visits with every dart counted once; and with each in the right segment too. */
   countRight: number;
   perfect: number;
-  /** Real darts left out because no other camera confirmed them; of those, hidden from the other one. */
-  leftOut: number;
-  leftOutHidden: number;
-  /** Real darts taken for another one ("one each"). */
-  joined: number;
+  /** Of the held darts: not visible to the other camera, so it could never confirm them. */
+  heldHidden: number;
 }
 const emptyRow = (): Row => ({
   missed: 0,
@@ -149,9 +187,13 @@ const emptyRow = (): Row => ({
   wrong: 0,
   countRight: 0,
   perfect: 0,
-  leftOut: 0,
-  leftOutHidden: 0,
+  heldHidden: 0,
+  unseen: 0,
+  notSent: 0,
+  full: 0,
+  held: 0,
   joined: 0,
+  merged: 0,
 });
 
 function compare(mix: Mix, visits: number, seed = 1) {
@@ -163,7 +205,9 @@ function compare(mix: Mix, visits: number, seed = 1) {
     const until = darts[2]!.at + 4000;
     const cameras = [watch(r, -1, darts, mix, until), watch(r, 1, darts, mix, until)];
     const reports = cameras.map((c) => reportsOf(c, darts, until, r.normal));
-    const tally = (name: string, { score, merge }: ReturnType<typeof play>) => {
+    const tally = (name: string, watching: SimulatedCamera[]) => {
+      const sent = reports.slice(0, watching.length).flat();
+      const { score, merge } = play(watching, sent, RULES[name] ?? RULES["count everything"]!);
       const row = rows.get(name)!;
       const e = errors(score, darts, 30);
       row.missed += e.missed;
@@ -171,19 +215,16 @@ function compare(mix: Mix, visits: number, seed = 1) {
       row.wrong += e.wrong;
       if (e.missed + e.extra === 0) row.countRight++;
       if (e.missed + e.extra + e.wrong === 0) row.perfect++;
-      if (e.missed === 0) return;
-      for (const [i, d] of darts.entries()) {
-        const near = (s: { x: number; y: number }) => Math.hypot(s.x - d.x, s.y - d.y) <= 15;
-        if (score.some(near)) continue;
-        const held = merge.heldDarts.find((h) => near(h.dart));
-        if (held?.reason === "one-each") row.joined++;
-        if (held?.reason !== "unconfirmed") continue;
-        row.leftOut++;
-        if (cameras.some((c) => c.readings[i] === null)) row.leftOutHidden++;
+      const found = pairUp(score, darts, 30);
+      for (const i of darts.keys()) {
+        if (found.has(i)) continue;
+        const cause = causeOf(i, darts, watching, sent, merge);
+        row[cause]++;
+        if (cause === "held" && watching.some((c) => c.readings[i] === null)) row.heldHidden++;
       }
     };
-    tally("one camera", play([cameras[0]!], reports[0]!, RULES["count everything"]!));
-    for (const [name, rules] of Object.entries(RULES)) tally(name, play(cameras, reports.flat(), rules));
+    tally("one camera", cameras.slice(0, 1));
+    for (const name of Object.keys(RULES)) tally(name, cameras);
   }
   for (const row of rows.values()) {
     for (const k of Object.keys(row) as (keyof Row)[])
@@ -226,11 +267,11 @@ it.runIf(process.env.VISITS)(
       for (const hidden of [0, 0.05, 0.15])
         for (const wrongSpot of [0.02, 0.06]) {
           out.push(`\n### Extras ${extras}, hidden ${hidden * 100}%, wrong spot ${wrongSpot * 100}%\n`);
-          out.push("| | Missed | Extra | Wrong segment | Count right | Visits right | Left out (hidden) | Joined |");
+          out.push("| | Missed | Extra | Wrong segment | Count right | Visits right | Held (hidden) | Joined |");
           out.push("|---|---|---|---|---|---|---|---|");
           for (const [name, r] of compare({ extras, hidden, wrongSpot }, visits)) {
             out.push(
-              `| ${name} | ${n(r.missed)} | ${n(r.extra)} | ${n(r.wrong)} | ${n(r.countRight)}% | ${n(r.perfect)}% | ${n(r.leftOut)} (${n(r.leftOutHidden)}) | ${r.joined.toFixed(2)} |`,
+              `| ${name} | ${n(r.missed)} | ${n(r.extra)} | ${n(r.wrong)} | ${n(r.countRight)}% | ${n(r.perfect)}% | ${n(r.held)} (${n(r.heldHidden)}) | ${r.joined.toFixed(2)} |`,
             );
             for (const group of [
               `extras ${extras}`,
@@ -259,9 +300,10 @@ it.runIf(process.env.VISITS)(
     table("Missed per 100 darts, average", (r) => r.missed);
     table("Extra per 100 darts, average", (r) => r.extra);
     table("Wrong segment per 100 darts, average", (r) => r.wrong);
-    table("Real darts left out per 100, average", (r) => r.leftOut);
-    table("Of those, hidden from the other camera", (r) => r.leftOutHidden);
-    table("Real darts joined with another per 1,000, average", (r) => r.joined * 10);
+    for (const [cause, title] of Object.entries(CAUSES))
+      table(`Missed per 100 darts: ${title}`, (r) => r[cause as Cause]);
+    table("Of the held darts: hidden from the other camera", (r) => r.heldHidden);
+    table("Taken for another dart (one each), per 1,000 darts", (r) => r.joined * 10);
     console.log(out.join("\n"));
   },
   120_000,

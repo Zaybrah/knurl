@@ -89,8 +89,8 @@ export function play(cameras: SimulatedCamera[], reports: Report[], rules: Merge
   return { merge, results, score };
 }
 
-/** Pairs what was counted with what was thrown: how many are missed, extra, or in the wrong segment. */
-export function errors(score: readonly Sighting[], thrown: Thrown[], withinMm = 15) {
+/** Pairs what was thrown with what was counted, nearest first: for each dart found, its index in the score. */
+export function pairUp(score: readonly Sighting[], thrown: Thrown[], withinMm: number): Map<number, number> {
   const pairs = thrown
     .flatMap((d, i) => score.map((s, j) => ({ i, j, mm: Math.hypot(d.x - s.x, d.y - s.y) })))
     .filter((p) => p.mm <= withinMm)
@@ -102,6 +102,12 @@ export function errors(score: readonly Sighting[], thrown: Thrown[], withinMm = 
     dartOf.set(i, j);
     used.add(j);
   }
+  return dartOf;
+}
+
+/** How many darts are missed, extra, or in the wrong segment. */
+export function errors(score: readonly Sighting[], thrown: Thrown[], withinMm = 15) {
+  const dartOf = pairUp(score, thrown, withinMm);
   const wrong = [...dartOf].filter(([i, j]) => segmentAt(thrown[i]!.x, thrown[i]!.y) !== score[j]!.segment).length;
-  return { missed: thrown.length - dartOf.size, extra: score.length - used.size, wrong };
+  return { missed: thrown.length - dartOf.size, extra: score.length - dartOf.size, wrong };
 }
