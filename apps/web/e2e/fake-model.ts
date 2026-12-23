@@ -7,6 +7,9 @@
  * The calibration points sit symmetrically around the tip: top, bottom, left and right of it in the
  * 160x160 output grid. Opposite calibration points lie on lines through the bull, so the tip maps to the
  * bull (DB) whatever the camera shows.
+ *
+ * `dart: false` leaves out the tip. With `blinded` it finds nothing in a picture that is mostly light,
+ * such as a white wall.
  */
 
 const enc = new TextEncoder();
@@ -45,17 +48,11 @@ const valueInfo = (name: string, dims: number[]) => {
   return cat(str(1, name), bytes(2, bytes(1, cat(int(1, FLOAT), bytes(2, shape)))));
 };
 
-export function fakeModel(): Uint8Array {
+export function fakeModel({ dart = true, blinded = false } = {}): Uint8Array {
   const g = 160;
   const c = 80;
   // [batch, channel, y, x]: calibration top, bottom, left, right, then the dart tip.
-  const peaks = [
-    [0, 0, 20, c],
-    [0, 1, 140, c],
-    [0, 2, c, 20],
-    [0, 3, c, 140],
-    [0, 4, c, c],
-  ];
+  const peaks = [[0, 0, 20, c], [0, 1, 140, c], [0, 2, c, 20], [0, 3, c, 140], ...(dart ? [[0, 4, c, c]] : [])];
   const zero = tensor("", [1], FLOAT, floats([0]));
   const graph = cat(
     bytes(1, node("ConstantOfShape", ["peaks_shape"], ["p0"], [tensorAttr("value", zero)])),
@@ -63,7 +60,19 @@ export function fakeModel(): Uint8Array {
     // Uses the image (times zero), so the graph has no unused input.
     bytes(1, node("ReduceMean", ["image"], ["mean"])),
     bytes(1, node("Mul", ["mean", "zero"], ["nothing"])),
-    bytes(1, node("Add", ["p1", "nothing"], ["peaks"])),
+    // How far the mean of the picture is below a half, times a lot, and between 0 and 1.
+    ...(blinded
+      ? [
+          bytes(1, node("Sub", ["half", "mean"], ["below"])),
+          bytes(1, node("Mul", ["below", "many"], ["much"])),
+          bytes(1, node("Min", ["much", "one"], ["most"])),
+          bytes(1, node("Max", ["most", "zero"], ["sees"])),
+          bytes(1, node("Mul", ["p1", "sees"], ["peaks"])),
+          bytes(5, tensor("half", [], FLOAT, floats([0.5]))),
+          bytes(5, tensor("many", [], FLOAT, floats([1000]))),
+          bytes(5, tensor("one", [], FLOAT, floats([1]))),
+        ]
+      : [bytes(1, node("Add", ["p1", "nothing"], ["peaks"]))]),
     bytes(1, node("ConstantOfShape", ["offsets_shape"], ["o0"], [tensorAttr("value", zero)])),
     bytes(1, node("Add", ["o0", "nothing"], ["offsets"])),
     str(2, "knurl-e2e-fake"),

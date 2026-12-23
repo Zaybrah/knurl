@@ -40,6 +40,9 @@ async function cameraWithModel(
   return camera;
 }
 
+/** Scoring source, the detector's message and the camera log, while the model scores. */
+const openSettings = (camera: Page) => camera.getByText("Camera settings", { exact: true }).click();
+
 test("with the model file on the server, the camera model scores darts and the choice is remembered", async ({
   browser,
 }) => {
@@ -79,7 +82,7 @@ function moment() {
   return { wait, come };
 }
 
-test("the camera model scores with the camera picture below the edge of a small screen", async ({ browser }) => {
+test("the camera model scores with the camera picture scrolled out of view", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const model = moment();
   const options = { viewport: { width: 320, height: 640 }, sendModel: model.wait };
@@ -88,10 +91,12 @@ test("the camera model scores with the camera picture below the edge of a small 
   const video = camera.getByTestId("camera-video");
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
   // Browsers pause some videos that are scrolled out of view, a moment later.
-  await video.scrollIntoViewIfNeeded();
   await expect(video).toBeInViewport();
   await camera.waitForTimeout(500);
-  await camera.evaluate(() => scrollTo(0, 0));
+  await camera.evaluate(() => {
+    document.body.style.paddingBottom = "1500px";
+    scrollTo(0, 1500);
+  });
   await expect(video).not.toBeInViewport();
   await camera.waitForTimeout(1500);
   model.come();
@@ -296,6 +301,7 @@ test("the camera page tells the room whether it sees the board, and says so when
   });
   await expect(camera.getByTestId("detector-status")).toHaveText("Camera paused", { timeout: 10_000 });
   await expect.poll(() => sent.at(-1)).toBe("no-board");
+  await openSettings(camera);
   await camera.getByLabel("Scoring source").selectOption("manual");
   await expect.poll(() => sent.at(-1)).toBe("off");
   await camera.context().close();
@@ -311,6 +317,7 @@ test("a camera log records only when asked, goes on after a reload, and is saved
   await camera.getByLabel("Scoring source").selectOption("model");
   await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
   await expect(camera.getByTestId("log-recording")).toHaveCount(0);
+  await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await expect(camera.getByRole("button", { name: /Save log/ })).toHaveCount(0);
 
@@ -322,6 +329,7 @@ test("a camera log records only when asked, goes on after a reload, and is saved
   await camera.reload();
   await expect(camera.getByTestId("log-recording")).toBeVisible();
   await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await camera.getByRole("button", { name: "Stop recording" }).click();
   await expect(camera.getByTestId("log-recording")).toHaveCount(0);
@@ -383,6 +391,7 @@ test("a saved camera log of two games has nothing in it to look up the games, th
   expect(await camera.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).toEqual([
     "knurl-camera-log-2",
   ]);
+  await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await camera.getByRole("button", { name: "Start recording" }).click();
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
@@ -459,6 +468,7 @@ test("a camera log that can't be stored says so, and scoring goes on", async ({ 
   });
   await camera.getByLabel("Scoring source").selectOption("model");
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
+  await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await camera.getByRole("button", { name: "Start recording" }).click();
   await expect(camera.getByTestId("log-recording")).toHaveText("Recording log");

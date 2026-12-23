@@ -59,6 +59,9 @@ a {
 .dot--ok {
   background: var(--k-ok);
 }
+.dot--neutral {
+  background: var(--k-line-strong);
+}
 .dot--bad {
   background: var(--k-bad);
 }
@@ -1411,10 +1414,277 @@ a {
   background: var(--k-surface);
   font-size: var(--k-text-sm);
 }
+.source-choice > select {
+  min-height: 32px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
 .camera-video {
   width: 100%;
   border-radius: var(--k-radius-md);
   background: var(--k-surface);
+}
+
+/* The camera page while the camera model scores. The first screen holds everything down to Miss and Darts out, with
+   the closed settings row under it; the board takes the height that is left. */
+.camera-model {
+  --pic: 144px;
+  --pic-gap: var(--k-space-3);
+  --row-gap: var(--k-space-2);
+  --settings: 48px;
+  --pad-top: calc(env(safe-area-inset-top) + 8px);
+  --pad-bottom: calc(env(safe-area-inset-bottom) + 8px);
+  gap: var(--row-gap);
+  padding-top: var(--pad-top);
+  padding-bottom: var(--pad-bottom);
+}
+.camera-screen {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--row-gap);
+}
+.camera-model[data-state="playing"] .camera-screen {
+  height: calc(100dvh - var(--pad-top) - var(--pad-bottom) - var(--settings) - var(--row-gap));
+  grid-template-rows: auto auto auto minmax(220px, 1fr) auto;
+}
+.camera-bar__room {
+  display: grid;
+  gap: var(--row-gap);
+  min-width: 0;
+}
+.camera-model .phone-bar > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.camera-model .phone-bar > :last-child {
+  flex: none;
+  white-space: nowrap;
+}
+/* The bar itself says it, in a row that is always there. This stays for screen readers. */
+.camera-model .phone-offline {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.camera-top {
+  display: grid;
+  grid-template-columns: var(--pic) minmax(0, 1fr);
+  gap: var(--pic-gap);
+}
+.camera-picture {
+  position: relative;
+  width: var(--pic);
+  height: var(--pic);
+  overflow: hidden;
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+  /* Outside the picture, so it covers nothing. */
+  box-shadow: 0 0 0 3px var(--k-line-strong);
+}
+.camera-picture.is-ok {
+  box-shadow: 0 0 0 3px var(--k-ok);
+}
+.camera-picture.is-bad {
+  box-shadow: 0 0 0 3px var(--k-bad);
+}
+.camera-picture video {
+  position: absolute;
+  max-width: none;
+  width: 100%;
+  height: 100%;
+}
+.camera-picture[data-dimmed="true"] video {
+  opacity: 0.35;
+}
+.camera-picture__text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: var(--k-space-2);
+  font-size: var(--k-text-sm);
+  text-align: center;
+}
+.camera-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+/* Always two lines high, so the name and the score never move. */
+.camera-status {
+  display: flex;
+  align-items: baseline;
+  height: 44px;
+  font-size: 18px;
+  font-weight: var(--k-weight-medium);
+  line-height: 22px;
+}
+.camera-status .dot {
+  flex: none;
+}
+.camera-name {
+  /* Also cuts off its text for screen readers, which would widen the page behind a long name. */
+  position: relative;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--k-text-xl);
+  font-weight: var(--k-weight-medium);
+}
+.camera-model .k-score--phone {
+  font-size: 56px;
+}
+.camera-model .k-slot,
+.camera-model .remote-actions .k-btn {
+  min-height: 48px;
+}
+.camera-model .remote-board {
+  min-height: 0;
+}
+.camera-settings {
+  position: relative;
+}
+.camera-settings > details > summary {
+  min-height: var(--settings);
+  padding: var(--k-space-3) 0;
+  color: var(--k-ink-muted);
+  cursor: pointer;
+}
+.camera-settings > .pill {
+  position: absolute;
+  top: 8px;
+  right: 0;
+}
+.camera-settings .source-choice,
+.camera-settings .source-choice > select {
+  min-height: 48px;
+}
+.camera-warning {
+  font-size: var(--k-text-sm);
+  color: var(--k-ink-muted);
+}
+@media (max-height: 600px) {
+  .camera-model {
+    --pic: 128px;
+    --row-gap: 6px;
+  }
+  .camera-model .k-score--phone {
+    font-size: 48px;
+  }
+}
+@media (min-height: 741px) and (min-width: 360px) {
+  .camera-model {
+    --pic: 176px;
+    --pic-gap: var(--k-space-4);
+    --row-gap: var(--k-space-3);
+  }
+  .camera-status {
+    height: 52px;
+    font-size: 22px;
+    line-height: 26px;
+  }
+  .camera-model .k-score--phone {
+    font-size: 72px;
+  }
+  .camera-model .k-slot,
+  .camera-model .remote-actions .k-btn {
+    min-height: 56px;
+  }
+}
+/* No game to score: the same picture, large enough to aim the phone. */
+.camera-model[data-state="aiming"] {
+  --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 276px));
+}
+.camera-model[data-state="aiming"] .camera-top {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+.camera-model[data-state="aiming"] .camera-side {
+  justify-content: flex-start;
+  gap: var(--k-space-2);
+  width: 100%;
+}
+.camera-model[data-state="aiming"] .camera-status {
+  height: auto;
+  font-size: 28px;
+  line-height: 34px;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .camera-model {
+    --pic: 120px;
+    --pic-gap: var(--k-space-3);
+    --row-gap: var(--k-space-2);
+    --bar: 32px;
+    --rest: max(220px, 100dvh - var(--pad-top) - var(--pad-bottom) - var(--bar) - var(--row-gap));
+    max-width: 960px;
+    padding-left: calc(env(safe-area-inset-left) + var(--k-space-4));
+    padding-right: calc(env(safe-area-inset-right) + var(--k-space-4));
+  }
+  .camera-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--k-space-3);
+    min-height: var(--bar);
+  }
+  .camera-bar__room {
+    flex: 1;
+  }
+  .camera-model .k-score--phone {
+    font-size: 48px;
+  }
+  .camera-model[data-state="playing"] .camera-screen {
+    height: auto;
+    grid-template-columns: var(--rest) minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: var(--k-space-4);
+    grid-template-areas: "bar bar" "board top" "board slots" "board actions";
+  }
+  .camera-bar {
+    grid-area: bar;
+  }
+  .camera-model[data-state="playing"] .camera-top {
+    grid-area: top;
+  }
+  .camera-slots {
+    grid-area: slots;
+  }
+  .camera-model .remote-board {
+    grid-area: board;
+    height: var(--rest);
+  }
+  .camera-model .remote-actions {
+    grid-area: actions;
+    align-self: end;
+  }
+  .camera-model .k-slot {
+    padding-inline: var(--k-space-2);
+  }
+  .camera-model[data-state="aiming"] {
+    --pic: var(--rest);
+  }
+  .camera-model[data-state="aiming"] .camera-bar {
+    grid-area: auto;
+  }
+  .camera-model[data-state="aiming"] .camera-top {
+    grid-template-columns: var(--pic) minmax(0, 1fr);
+    justify-items: start;
+    column-gap: var(--k-space-5);
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 700px) and (min-height: 330px) {
+  .camera-model[data-state="playing"] {
+    --pic: 160px;
+  }
+  .camera-model[data-state="playing"] .k-score--phone {
+    font-size: 56px;
+  }
 }
 
 /* Recent players on the setup form, and quiet links to past games. */

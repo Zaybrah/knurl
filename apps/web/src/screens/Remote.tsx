@@ -6,25 +6,18 @@ import {
   type GameState,
   type TurnSummary,
 } from "@knurl/rules";
-import { Board, Button, DartSlots, Legs, Score, spokenSegment, type BoardSelection } from "@knurl/ui";
+import { Board, Button, DartSlots, Legs, spokenSegment, type BoardSelection } from "@knurl/ui";
 import { Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { PhoneBar } from "../components/Bars";
+import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
-import {
-  aimFor,
-  clockProgress,
-  isPractice,
-  practiceLabel,
-  practiceNote,
-  practiceResult,
-  practiceValue,
-} from "../practice";
+import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
 import { useRoom } from "../useRoom";
@@ -322,7 +315,6 @@ export function Remote({ code }: { code: string }) {
     toast.putBack.game === snapshot?.id &&
     toast.putBack.turn === game.turnIndex &&
     toast.putBack.darts === current.darts.length;
-  const score = scoreOf(game, game.currentPlayer);
   // While the pad shows, it holds Undo, and the next player comes by itself after Enter: no Next button
   // to tap by mistake (it would record no score). "No score" is a 0.
   const padShown = totalMode && !game.turnClosed && !lastDart;
@@ -349,17 +341,7 @@ export function Remote({ code }: { code: string }) {
                 </span>
               )}
             </div>
-            <Score
-              size="phone"
-              value={isPractice(game) ? practiceValue(game, game.currentPlayer) : score}
-              label={
-                game.kind === "x01"
-                  ? `${players[game.currentPlayer]}, ${score} left`
-                  : isPractice(game)
-                    ? practiceLabel(game, game.currentPlayer)
-                    : `${players[game.currentPlayer]}, ${score} points`
-              }
-            />
+            <PlayerScore game={game} />
           </div>
           {game.kind === "x01" && game.checkout && (
             <div className="remote-checkout">

@@ -1,7 +1,7 @@
 import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { cameraViews, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
@@ -10,31 +10,15 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending } from "../pending";
 import { useCameraStatus } from "../useCameraStatus";
+import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
-
-const STATUS_TEXT = {
-  starting: "Starting",
-  ready: "Ready",
-  "no-board": "Board not in view",
-  paused: "Camera paused",
-  error: "Detector error",
-} as const;
+import { CameraModelPage, STATUS_TEXT } from "./CameraModelPage";
 
 type Source = "manual" | "model";
 const SOURCE_KEY = "knurl.cameraSource";
-
-/** When something keeps pausing the video, the page starts it again at most this often. */
-const PLAY_EVERY_MS = 1000;
-
-/**
- * Browsers often give 640x480 when no size is asked for. The model looks at a 640 px square with the board's
- * double ring about 483 px across; at 1080p the board has that detail once it fills about 45% of the short
- * side. A larger frame would only be scaled down. "ideal" lets a camera without this size give what it has.
- */
-const CAMERA_SIZE = { width: { ideal: 1920 }, height: { ideal: 1080 } };
 
 function savedSource(): Source {
   try {
@@ -124,7 +108,6 @@ export function Camera({ code }: { code: string }) {
     modelViews.id,
     model.lastFrameAt,
   );
-  const detector = useModel ? modelState : { status: "ready" as const, message: null };
 
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
@@ -132,48 +115,92 @@ export function Camera({ code }: { code: string }) {
   const current = game && !game.finished ? currentTurn(game) : undefined;
   const connected = room.status === "open";
 
+  // Not `useModel`: a phone that scores with the model doesn't show the tapping page first while it checks for it.
+  const modelPage = source === "model" && installed !== false;
+  const sourceChoice = (
+    <label className="pill source-choice">
+      <span className="k-sr">Scoring source</span>
+      <select
+        aria-label="Scoring source"
+        value={modelPage ? "model" : "manual"}
+        onChange={(e) => {
+          const next = e.target.value === "model" ? "model" : "manual";
+          setSource(next);
+          try {
+            localStorage.setItem(SOURCE_KEY, next);
+          } catch {
+            // Private mode: the choice lasts until the page is closed.
+          }
+        }}
+        className="input"
+      >
+        <option value="manual">{manual.label}</option>
+        <option value="model" disabled={installed !== true}>
+          {installed === true || modelPage ? "Camera model (experimental)" : "Camera model (not installed yet)"}
+        </option>
+      </select>
+    </label>
+  );
+  const scoring = game && !game.finished && (
+    <>
+      <div className="camera-slots">
+        <DartSlots
+          darts={slotsFor(current, game.kind)}
+          total={visitTotal(current)}
+          current={game.turnClosed ? undefined : current?.darts.length}
+          label="This visit"
+        />
+      </div>
+      <div className="remote-board" aria-disabled={!connected}>
+        <Board
+          onSelect={connected ? (s) => manual.tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
+          hit={current?.darts.at(-1) ? [current.darts.at(-1)!.segment] : []}
+          label="Dartboard. Tap where the dart landed."
+        />
+      </div>
+      <div className="remote-actions" style={{ gridTemplateColumns: "1fr 1.6fr" }}>
+        <Button onClick={() => manual.tap({ segment: "MISS" })} disabled={!connected}>
+          Miss
+        </Button>
+        <Button
+          variant={game.turnClosed ? "primary" : "secondary"}
+          onClick={() => manual.takeout()}
+          disabled={!connected}
+        >
+          Darts out
+        </Button>
+      </div>
+    </>
+  );
+  if (modelPage) {
+    return (
+      <CameraModelPage
+        code={code}
+        room={room}
+        game={game}
+        useModel={useModel}
+        detector={modelState}
+        onVideo={setVideo}
+        log={log}
+        source={sourceChoice}
+      >
+        {scoring}
+      </CameraModelPage>
+    );
+  }
+
   return (
     <main className="phone">
       <PhoneBar code={code} room={room} context="Camera" />
       <div className="camera-pills">
         <span className="pill">
-          <span
-            className={`dot${detector.status === "ready" ? " dot--ok" : detector.status === "error" ? " dot--bad" : ""}`}
-            aria-hidden="true"
-          />
-          <span data-testid="detector-status">{STATUS_TEXT[detector.status]}</span>
+          <span className="dot dot--ok" aria-hidden="true" />
+          <span data-testid="detector-status">{STATUS_TEXT.ready}</span>
         </span>
         <RecordingPill log={log} />
-        <label className="pill">
-          <span className="k-sr">Scoring source</span>
-          <select
-            aria-label="Scoring source"
-            value={useModel ? "model" : "manual"}
-            onChange={(e) => {
-              const next = e.target.value === "model" ? "model" : "manual";
-              setSource(next);
-              try {
-                localStorage.setItem(SOURCE_KEY, next);
-              } catch {
-                // Private mode: the choice lasts until the page is closed.
-              }
-            }}
-            className="input"
-            style={{ minHeight: 32, border: 0, padding: 0, background: "transparent" }}
-          >
-            <option value="manual">{manual.label}</option>
-            <option value="model" disabled={installed !== true}>
-              {installed === true ? "Camera model (experimental)" : "Camera model (not installed yet)"}
-            </option>
-          </select>
-        </label>
+        {sourceChoice}
       </div>
-      {useModel ? (
-        <p className="muted">
-          Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it missed.
-          Correct a wrong one from a remote.
-        </p>
-      ) : installed === true ? (
+      {installed === true ? (
         <p className="muted">
           This phone scores by tapping the board. Choose Camera model above to try experimental automatic scoring.
         </p>
@@ -181,11 +208,6 @@ export function Camera({ code }: { code: string }) {
         <p className="muted">
           Automatic camera scoring is experimental and its model is not installed on this server. Until then, this phone
           scores by tapping the board.
-        </p>
-      )}
-      {useModel && detector.message && (
-        <p className="muted" data-testid="detector-message" role={detector.status === "error" ? "alert" : undefined}>
-          {detector.message}
         </p>
       )}
       {!game ? (
@@ -197,96 +219,21 @@ export function Camera({ code }: { code: string }) {
           <h2 className="remote-name" data-testid="camera-player">
             {players[game.currentPlayer]} to throw
           </h2>
-          <DartSlots
-            darts={slotsFor(current, game.kind)}
-            total={visitTotal(current)}
-            current={game.turnClosed ? undefined : current?.darts.length}
-            label="This visit"
-          />
-          <div className="remote-board">
-            <Board
-              onSelect={connected ? (s) => manual.tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
-              hit={current?.darts.at(-1) ? [current.darts.at(-1)!.segment] : []}
-              label="Dartboard. Tap where the dart landed."
-            />
-          </div>
-          <div className="remote-actions" style={{ gridTemplateColumns: "1fr 1.6fr" }}>
-            <Button onClick={() => manual.tap({ segment: "MISS" })} disabled={!connected}>
-              Miss
-            </Button>
-            <Button
-              variant={game.turnClosed ? "primary" : "secondary"}
-              onClick={() => manual.takeout()}
-              disabled={!connected}
-            >
-              Darts out
-            </Button>
-          </div>
+          {scoring}
         </>
       )}
-      <CameraView required={useModel} onVideo={setVideo} />
-      <CameraLogPanel log={log} available={useModel} />
+      <CameraView onVideo={setVideo} />
+      <CameraLogPanel log={log} available={false} />
     </main>
   );
 }
 
-/**
- * The live camera view. Optional while tapping, to find a good spot for the phone; always on while the
- * camera model scores, which reads its frames.
- */
-function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTMLVideoElement | null) => void }) {
-  const [wanted, setWanted] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const video = useRef<HTMLVideoElement>(null);
-  const on = required || wanted;
+/** The live camera view while tapping, to find a good spot for the phone. */
+function CameraView({ onVideo }: { onVideo: (v: HTMLVideoElement | null) => void }) {
+  const [on, setOn] = useState(false);
+  const { video, error, clearError } = useCameraStream(on, onVideo, () => setOn(false));
 
-  useEffect(() => {
-    if (!on) return;
-    let stream: MediaStream | null = null;
-    let cancelled = false;
-    // Not the autoplay attribute: browsers pause such a video when it is scrolled out of view, and the model would
-    // look at a frozen picture. It is only for a browser that doesn't allow play() without a tap.
-    const v = video.current;
-    let nextPlay = 0;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const play = () => {
-      clearTimeout(retry);
-      if (cancelled || !v?.srcObject || document.visibilityState !== "visible") return;
-      const wait = nextPlay - performance.now();
-      if (wait > 0) return void (retry = setTimeout(() => v.paused && play(), wait));
-      nextPlay = performance.now() + PLAY_EVERY_MS;
-      v.play().catch((e: unknown) => {
-        if (e instanceof DOMException && e.name === "NotAllowedError") v.autoplay = true;
-      });
-    };
-    v?.addEventListener("pause", play);
-    document.addEventListener("visibilitychange", play);
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: "environment", ...CAMERA_SIZE }, audio: false })
-      .then((s) => {
-        if (cancelled) return s.getTracks().forEach((t) => t.stop());
-        stream = s;
-        if (video.current) {
-          video.current.srcObject = s;
-          play();
-          onVideo(video.current);
-        }
-      })
-      .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : String(e));
-        setWanted(false);
-      });
-    return () => {
-      cancelled = true;
-      clearTimeout(retry);
-      v?.removeEventListener("pause", play);
-      document.removeEventListener("visibilitychange", play);
-      onVideo(null);
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [on, onVideo]);
-
-  if (!window.isSecureContext || !navigator.mediaDevices) {
+  if (!cameraAllowed()) {
     return (
       <p className="muted" data-testid="camera-insecure">
         The camera needs a secure (HTTPS) connection. See the self-hosting guide for HTTPS options.
@@ -295,17 +242,15 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
   }
   return (
     <section className="stack" aria-label="Camera preview">
-      {!required && (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            if (!on) setError(null);
-            setWanted(!wanted);
-          }}
-        >
-          {on ? "Hide camera view" : "Show camera view"}
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        onClick={() => {
+          if (!on) clearError();
+          setOn(!on);
+        }}
+      >
+        {on ? "Hide camera view" : "Show camera view"}
+      </Button>
       {error && <p role="alert">Camera unavailable: {error}</p>}
       {on && <video ref={video} className="camera-video" playsInline muted data-testid="camera-video" />}
     </section>

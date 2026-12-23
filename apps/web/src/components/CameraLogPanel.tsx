@@ -49,7 +49,7 @@ export function RecordingPill({ log }: { log: CameraLog }) {
   return (
     <span className="pill" data-testid="log-recording">
       <span className={problem ? "dot dot--bad" : "dot"} aria-hidden="true" />
-      {problem ? "Log stopped" : full ? "Recording log (full)" : "Recording log"}
+      {problem ? "Log stopped" : full ? "Recording (full)" : "Recording log"}
     </span>
   );
 }

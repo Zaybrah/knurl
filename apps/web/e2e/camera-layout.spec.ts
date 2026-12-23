@@ -1,0 +1,446 @@
+/**
+ * The camera page while the camera model scores: what is on the first screen, what must not move, and what the
+ * picture shows. SHOTS=<folder> saves screenshots.
+ */
+import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { fakeModel } from "./fake-model";
+import { apiRoom, expectOpen } from "./helpers";
+
+test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
+
+const shotsDir = process.env.SHOTS;
+const shot = async (page: Page, name: string) => {
+  if (shotsDir) await page.screenshot({ path: `${shotsDir}/camera-${name}.png` });
+};
+
+interface Options {
+  width: number;
+  height: number;
+  names?: string[];
+  game?: "501" | "Cricket";
+}
+
+/** A camera page that scores with the model, with a drawn board for a camera. The game hasn't started yet. */
+async function open(browser: Browser, { width, height, names = ["Sanne", "Bob"], game = "501" }: Options) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, permissions: ["camera"] });
+  const body = Buffer.from(fakeModel({ dart: false, blinded: true }));
+  await ctx.route(`**/models/${manifest.file}`, (route) =>
+    route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
+  );
+  await ctx.addInitScript(() => {
+    localStorage.setItem("knurl.cameraSource", "model");
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [1920, 1080];
+    const c = canvas.getContext("2d")!;
+    const page = Object.assign(window, { away: false, cameras: 0, crops: [] as number[][] });
+    const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
+    const draw = () => {
+      // Pointed at the wall next to the board, or at the board.
+      c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
+      c.fillRect(0, 0, 1920, 1080);
+      const middle = page.away ? 1640 : 960;
+      const ring = (r: number, inner: number, odd: string, even: string) => {
+        for (let i = 0; i < 20; i++) {
+          const from = ((i - 0.5) * Math.PI) / 10;
+          c.beginPath();
+          c.arc(middle, 540, r, from, from + Math.PI / 10);
+          c.arc(middle, 540, inner, from + Math.PI / 10, from, true);
+          c.fillStyle = i % 2 ? odd : even;
+          c.fill();
+        }
+      };
+      ring(500, 0, "#111", "#111");
+      ring(400, 380, colours[2]!, colours[3]!);
+      ring(380, 250, colours[0]!, colours[1]!);
+      ring(250, 230, colours[2]!, colours[3]!);
+      ring(230, 40, colours[0]!, colours[1]!);
+      ring(40, 0, colours[3]!, colours[3]!);
+      ring(16, 0, colours[2]!, colours[2]!);
+      // A live camera is never perfectly still.
+      c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
+      c.fillRect(500, 60, 40, 40);
+    };
+    draw();
+    setInterval(draw, 100);
+    navigator.mediaDevices.getUserMedia = () => {
+      page.cameras++;
+      return Promise.resolve(canvas.captureStream(10));
+    };
+    // What the model really reads from the camera.
+    for (const type of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
+      const proto = type.prototype as { drawImage: (...args: unknown[]) => void };
+      const real = proto.drawImage;
+      proto.drawImage = function (...args) {
+        if (args[0] instanceof HTMLVideoElement) page.crops.push(args.slice(1, 5) as number[]);
+        real.apply(this, args);
+      };
+    }
+  });
+  const board = await ctx.newPage();
+  await board.setViewportSize({ width: 640, height: 800 });
+  const code = await apiRoom(board);
+  await board.goto(`/r/${code}/scoreboard`);
+  const camera = await ctx.newPage();
+  const sent: { type: string; status?: string; op?: string; dart?: { segment: string } }[] = [];
+  camera.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => sent.push(JSON.parse(String(payload)) as (typeof sent)[number])),
+  );
+  await camera.goto(`/r/${code}/camera`);
+  await expectOpen(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  return {
+    ctx,
+    camera,
+    sent,
+    start: async () => {
+      await board.getByRole("button", { name: "or set one up here" }).click();
+      await board.getByRole("radio", { name: game }).click();
+      for (const [i, name] of names.entries()) await board.getByLabel(`Player ${i + 1} name`).fill(name);
+      await board.getByRole("button", { name: "Start game" }).click();
+      await expect(camera.getByTestId("camera-player")).toHaveText(`${names[0]} to throw`);
+    },
+    /** The phone gets knocked and points at the wall, or back at the board. */
+    away: (on: boolean) => camera.evaluate((a) => void Object.assign(window, { away: a }), on),
+  };
+}
+
+const freeze = (camera: Page) =>
+  camera.getByTestId("camera-video").evaluate((v: HTMLVideoElement) => {
+    v.play = () => new Promise(() => {});
+    v.pause();
+  });
+
+/** Everything that has to stay where it is during a game. */
+async function places(camera: Page) {
+  const parts = {
+    picture: camera.locator(".camera-picture"),
+    name: camera.getByTestId("camera-player"),
+    score: camera.locator(".k-score"),
+    slots: camera.locator(".k-slots"),
+    board: camera.locator("svg.k-board"),
+    miss: camera.getByRole("button", { name: "Miss", exact: true }),
+    out: camera.getByRole("button", { name: "Darts out" }),
+  };
+  const boxes: Record<string, { x: number; y: number; width: number; height: number }> = {};
+  for (const [name, part] of Object.entries(parts)) {
+    const b = (await part.boundingBox())!;
+    boxes[name] = { x: b.x, y: b.y, width: b.width, height: b.height };
+  }
+  // Its width follows the number.
+  boxes.score!.width = 0;
+  return boxes;
+}
+
+for (const [width, height, picture] of [
+  [320, 568, 128],
+  [360, 640, 144],
+  [390, 664, 144],
+  [390, 844, 176],
+] as const) {
+  test(`during a game everything fits a ${width}×${height} screen, and nothing moves`, async ({ browser }) => {
+    const { ctx, camera, start, away } = await open(browser, {
+      width,
+      height,
+      names: ["Maximiliana Oosterhuizen", "Bob"],
+    });
+    await start();
+    const page = await camera.evaluate(() => [
+      document.documentElement.scrollWidth,
+      document.documentElement.scrollHeight,
+    ]);
+    expect(page[0]).toBeLessThanOrEqual(width);
+    expect(page[1]).toBeLessThanOrEqual(height);
+    const before = await places(camera);
+    for (const [name, b] of Object.entries(before)) {
+      expect(b.y, name).toBeGreaterThanOrEqual(0);
+      expect(b.y + b.height, name).toBeLessThanOrEqual(height);
+      expect(b.x + b.width, name).toBeLessThanOrEqual(width);
+    }
+    expect(before.picture).toMatchObject({ width: picture, height: picture });
+    expect(Math.min(before.board!.width, before.board!.height)).toBeGreaterThanOrEqual(219.5);
+    expect(before.miss!.height).toBeGreaterThanOrEqual(47.5);
+    await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
+
+    // A dart, the board lost for longer than 5 seconds, and no connection.
+    await camera.getByRole("button", { name: "Miss", exact: true }).click();
+    await expect(camera.locator(".k-slot").first()).toContainText("Miss", { ignoreCase: true });
+    expect(await places(camera), "after a dart").toEqual(before);
+    await away(true);
+    await expect(camera.getByTestId("detector-status")).toHaveText("Board not in view", { timeout: 15_000 });
+    expect(await places(camera), "board lost").toEqual(before);
+    await away(false);
+    await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+    await ctx.setOffline(true);
+    await expect(camera.getByTestId("phone-bar")).toContainText("Offline · scores are safe");
+    await expect(camera.getByRole("button", { name: "Miss", exact: true })).toBeDisabled();
+    expect(await places(camera), "offline").toEqual(before);
+    await ctx.close();
+  });
+}
+
+test("the picture shows the square the model starts from, and keeps its video when a game starts", async ({
+  browser,
+}) => {
+  const { ctx, camera, start } = await open(browser, { width: 390, height: 664 });
+  const video = camera.getByTestId("camera-video");
+  /** The part of the camera's picture that is visible, in its own pixels. */
+  const visible = async () => {
+    const frame = (await camera.locator(".camera-picture").boundingBox())!;
+    const v = (await video.boundingBox())!;
+    const scale = v.width / 1920;
+    return [(frame.x - v.x) / scale, (frame.y - v.y) / scale, frame.width / scale, frame.height / scale].map(
+      Math.round,
+    );
+  };
+  const first = await camera.evaluate(() => (window as unknown as { crops: number[][] }).crops[0]);
+  expect(first).toEqual([420, 0, 1080, 1080]);
+  const large = (await camera.locator(".camera-picture").boundingBox())!;
+  expect(large.width).toBeCloseTo(358, 0);
+  const near = (a: number[], b: number[]) => a.every((n, i) => Math.abs(n - b[i]!) <= 6);
+  expect(near(await visible(), first!), String(await visible())).toBe(true);
+
+  await video.evaluate((v) => void Object.assign(v, { same: true }));
+  const played = () => video.evaluate((v: HTMLVideoElement) => v.currentTime);
+  const before = await played();
+  await start();
+  expect((await camera.locator(".camera-picture").boundingBox())!.width).toBe(144);
+  expect(near(await visible(), first!), String(await visible())).toBe(true);
+  expect(await video.evaluate((v) => (v as unknown as { same?: boolean }).same)).toBe(true);
+  await expect.poll(played).toBeGreaterThan(before + 1);
+  await camera.setViewportSize({ width: 664, height: 390 });
+  await expect.poll(played).toBeGreaterThan(before + 2);
+  expect(await video.evaluate((v) => (v as unknown as { same?: boolean }).same)).toBe(true);
+  // The camera was asked for once.
+  expect(await camera.evaluate(() => (window as unknown as { cameras: number }).cameras)).toBe(1);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await ctx.close();
+});
+
+test("a tap on every treble and double picks that one on a 320 px screen", async ({ browser }) => {
+  const { ctx, camera, sent, start } = await open(browser, { width: 320, height: 568, game: "Cricket" });
+  await start();
+  const numbers = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+  // The middle of the drawn bands, in units of which the board is 400 wide.
+  const bands = { T: 94, D: 157 } as const;
+  const box = (await camera.locator("svg.k-board").boundingBox())!;
+  const unit = Math.min(box.width, box.height) / 400;
+  const expected: string[] = [];
+  const thrown = () => {
+    const byOp = new Map(sent.filter((m) => m.type === "throw").map((m) => [m.op, m.dart!.segment]));
+    return [...byOp.values()];
+  };
+  const tap = async (segment: string, off = 0) => {
+    const i = numbers.indexOf(Number(segment.slice(1)));
+    const r = bands[segment[0] as "T" | "D"] * unit + off;
+    const angle = (i * Math.PI) / 10;
+    await camera.mouse.click(box.x + box.width / 2 + r * Math.sin(angle), box.y + box.height / 2 - r * Math.cos(angle));
+    expected.push(segment);
+    await expect.poll(() => thrown().length).toBe(expected.length);
+    if (expected.length % 3 === 0) {
+      await expect(camera.getByRole("button", { name: "Darts out" })).toHaveClass(/k-btn--primary/);
+      await camera.getByRole("button", { name: "Darts out" }).click();
+      await expect(camera.locator(".k-slot.is-now")).toContainText("1");
+    }
+  };
+  for (const n of numbers) for (const band of ["T", "D"]) await tap(`${band}${n}`);
+  // A thumb is less exact: 5 px towards the bull and away from it.
+  for (const segment of ["T20", "D20", "T6", "D3"]) for (const off of [-5, 5]) await tap(segment, off);
+  expect(thrown()).toEqual(expected);
+  await ctx.close();
+});
+
+test("a lost board shows after 1 second while aiming and 5 seconds in a game, and the room hears it at once", async ({
+  browser,
+}) => {
+  const { ctx, camera, sent, start, away } = await open(browser, { width: 390, height: 844 });
+  const status = camera.getByTestId("detector-status");
+  const told = () => sent.filter((m) => m.type === "camera.status").at(-1)?.status;
+  const lost = async () => {
+    const from = Date.now();
+    await away(true);
+    await expect.poll(told, { intervals: [50] }).toBe("no-board");
+    const room = Date.now() - from;
+    await expect(status).toHaveText("Board not in view", { timeout: 15_000 });
+    return { room, page: Date.now() - from };
+  };
+  const aiming = await lost();
+  expect(aiming.page).toBeGreaterThan(900);
+  expect(aiming.page).toBeLessThan(3500);
+  await expect(camera.getByText("Aim at the bull, with the whole board in view")).toBeVisible();
+  await away(false);
+  await expect(status).toHaveText("Ready");
+  await start();
+  const playing = await lost();
+  expect(playing.room).toBeLessThan(3000);
+  expect(playing.page).toBeGreaterThan(4900);
+  // The picture stays clear: people need it to aim.
+  await expect(camera.locator(".camera-picture")).toHaveAttribute("data-dimmed", "false");
+  await away(false);
+  await expect(status).toHaveText("Ready", { timeout: 2000 });
+
+  // Someone walks past: nothing to see.
+  await away(true);
+  await expect.poll(told).toBe("no-board");
+  await camera.waitForTimeout(1500);
+  await expect(status).toHaveText("Ready", { timeout: 1 });
+  await away(false);
+  await ctx.close();
+});
+
+test("the recording label stays in view with the settings closed, also in landscape", async ({ browser }) => {
+  const { ctx, camera, start } = await open(browser, { width: 390, height: 664 });
+  await start();
+  await camera.getByText("Camera settings", { exact: true }).click();
+  await camera.getByText("Camera log", { exact: true }).click();
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  await camera.getByText("Camera settings", { exact: true }).click();
+  await camera.evaluate(() => scrollTo(0, 0));
+  await expect(camera.getByTestId("log-recording")).toBeInViewport({ ratio: 1 });
+  await shot(camera, "recording-390x664");
+  for (const [width, height] of [
+    [844, 390],
+    [568, 320],
+  ] as const) {
+    await camera.setViewportSize({ width, height });
+    await expect(camera.getByTestId("log-recording")).toBeInViewport({ ratio: 1 });
+    for (const [name, b] of Object.entries(await places(camera))) {
+      expect(b.y + b.height, `${name} at ${width}×${height}`).toBeLessThanOrEqual(height);
+      expect(b.x + b.width, `${name} at ${width}×${height}`).toBeLessThanOrEqual(width);
+    }
+    const page = await camera.evaluate(() => document.documentElement.scrollWidth);
+    expect(page).toBeLessThanOrEqual(width);
+    await shot(camera, `playing-${width}x${height}`);
+  }
+  await ctx.close();
+});
+
+test("on a 320 px screen the label of a full log fits beside the settings, and the source menu is 48 px high", async ({
+  browser,
+}) => {
+  const { ctx, camera, start } = await open(browser, { width: 320, height: 568 });
+  // A piece's key holds its size, so a small one can stand in for a full log.
+  await camera.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const r = indexedDB.open("knurl-camera-log-2", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("pieces");
+        r.onerror = () => reject(new Error("IndexedDB failed"));
+        r.onsuccess = () => {
+          const tx = r.result.transaction("pieces", "readwrite");
+          tx.objectStore("pieces").add("{}\n", [1, 19_990_000]);
+          tx.oncomplete = () => {
+            r.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await camera.reload();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await start();
+  const settings = camera.getByText("Camera settings", { exact: true });
+  await settings.click();
+  await camera.getByText("Camera log", { exact: true }).click();
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  const label = camera.getByTestId("log-recording");
+  await expect(label).toHaveText("Recording (full)");
+  const text = await settings.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect().right;
+  });
+  const box = (await label.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(text + 8);
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+  expect(box.height).toBeLessThanOrEqual(32.5);
+  const source = camera.getByLabel("Scoring source").and(camera.locator("select"));
+  expect((await source.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  await settings.evaluate((el) => el.scrollIntoView());
+  await shot(camera, "settings-full-320x568");
+  await ctx.close();
+});
+
+test("without permission for the camera the page says that it isn't scoring, and why", async ({ browser }) => {
+  const { ctx, camera, start } = await open(browser, { width: 320, height: 568 });
+  await camera.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () =>
+      Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+  });
+  await camera.reload();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Camera unavailable");
+  await expect(camera.locator(".camera-picture").getByRole("alert")).toHaveText("Not scoring. See Camera settings.");
+  await camera.getByText("Camera settings", { exact: true }).click();
+  await expect(camera.getByText("Camera unavailable: Permission denied")).toBeVisible();
+  // Tapping still works.
+  await start();
+  await camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(camera.locator(".k-slot.is-now")).toContainText("2");
+  await ctx.close();
+});
+
+test("has no accessibility problems while aiming, during a game, with the settings open and when paused", async ({
+  browser,
+}) => {
+  const { ctx, camera, start } = await open(browser, { width: 390, height: 844 });
+  const check = async (state: string) => {
+    const { violations } = await new AxeBuilder({ page: camera })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(
+      violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`),
+      state,
+    ).toEqual([]);
+  };
+  await check("aiming");
+  await start();
+  await check("playing");
+  await camera.getByText("Camera settings", { exact: true }).click();
+  await check("settings");
+  await freeze(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Camera paused", { timeout: 15_000 });
+  await check("paused");
+  await ctx.close();
+});
+
+test("screenshots of every state", async ({ browser }) => {
+  test.skip(!shotsDir, "only with SHOTS");
+  for (const [width, height] of [
+    [320, 568],
+    [390, 664],
+    [390, 844],
+  ] as const) {
+    const size = `${width}x${height}`;
+    const { ctx, camera, start, away } = await open(browser, { width, height });
+    const status = camera.getByTestId("detector-status");
+    await shot(camera, `aiming-${size}`);
+    await away(true);
+    await expect(status).toHaveText("Board not in view", { timeout: 15_000 });
+    await shot(camera, `aiming-lost-${size}`);
+    await away(false);
+    await expect(status).toHaveText("Ready");
+    await start();
+    const box = (await camera.locator("svg.k-board").boundingBox())!;
+    const unit = Math.min(box.width, box.height) / 400;
+    await camera.mouse.click(box.x + box.width / 2, box.y + box.height / 2 - 94 * unit);
+    await camera.mouse.click(
+      box.x + box.width / 2 - 125 * unit * Math.sin(Math.PI / 10),
+      box.y + box.height / 2 - 125 * unit * Math.cos(Math.PI / 10),
+    );
+    await expect(camera.locator(".k-slot.is-now")).toContainText("3");
+    await shot(camera, `playing-${size}`);
+    await away(true);
+    await expect(status).toHaveText("Board not in view", { timeout: 15_000 });
+    await shot(camera, `lost-${size}`);
+    await away(false);
+    await expect(status).toHaveText("Ready");
+    await freeze(camera);
+    await expect(status).toHaveText("Camera paused", { timeout: 15_000 });
+    await shot(camera, `paused-${size}`);
+    await ctx.close();
+  }
+  const { ctx, camera } = await open(browser, { width: 844, height: 390 });
+  await shot(camera, "aiming-844x390");
+  await ctx.close();
+});
