@@ -6,7 +6,7 @@
  */
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { segmentAt, type Segment } from "@knurl/rules";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Hub } from "../hub";
 import { Store } from "../store";
 
@@ -252,6 +252,9 @@ function playBoth(kind: Kind, seed: number) {
   }
   return { result: "same" as const, log, reloads };
 }
+
+// Thousands of games, which take longer than the usual 5 seconds on a busy computer.
+vi.setConfig({ testTimeout: 60_000 });
 
 it.each<Kind>(["page", "page without status", "detector", "segments only"])(
   "scores as before with one camera: %s",

@@ -67,6 +67,13 @@ export function Camera({ code }: { code: string }) {
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
   const drawn = useMemo(() => new DrawnBoard(), []);
+  const drawingFailed = useCallback(
+    (e: unknown) => {
+      reportError(e);
+      drawn.takeAway();
+    },
+    [drawn],
+  );
   const model = useMemo(
     () =>
       cameraModelDetector(
@@ -75,10 +82,10 @@ export function Camera({ code }: { code: string }) {
           (result, video) => log.frame(result, video.videoWidth, video.videoHeight),
           (result, { videoWidth: width, videoHeight: height, clientWidth }) =>
             drawn.seen(result, { width, height }, clientWidth / width),
-          reportError,
+          drawingFailed,
         ),
       ),
-    [modelViews, log, drawn],
+    [modelViews, log, drawn, drawingFailed],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
@@ -110,8 +117,8 @@ export function Camera({ code }: { code: string }) {
     [onEvent, manual, modelViews],
   );
   const modelOnEvent = useMemo(
-    () => drawingLast(onEvent(model.id, modelViews.of), (e) => drawn.event(e), reportError),
-    [onEvent, model, modelViews, drawn],
+    () => drawingLast(onEvent(model.id, modelViews.of), (e) => drawn.event(e), drawingFailed),
+    [onEvent, model, modelViews, drawn, drawingFailed],
   );
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
