@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "./config";
 
@@ -35,5 +36,23 @@ describe("loadConfig", () => {
     expect(loadConfig({ LOG_CLIENT_ADDRESS: "None" }).logClientAddress).toBe("none");
     expect(loadConfig({ LOG_CLIENT_ADDRESS: "full" }).logClientAddress).toBe("full");
     expect(() => loadConfig({ LOG_CLIENT_ADDRESS: "hashed" })).toThrow("LOG_CLIENT_ADDRESS");
+  });
+
+  it("has training pictures only with a long code, beside the database", () => {
+    const code = "a-Long-Random-Code-4711";
+    expect(loadConfig({}).training?.code).toBeUndefined();
+    expect(loadConfig({ DATABASE_PATH: ":memory:" }).training).toBeUndefined();
+    expect(loadConfig({ TRAINING_CODE: " ", TRAINING_MAX_MB: "50" }).training?.code).toBeUndefined();
+    expect(loadConfig({ DATABASE_PATH: "/data/knurl.db", TRAINING_CODE: code }).training).toEqual({
+      dir: join(resolve("/data"), "training"),
+      code,
+      maxBytes: 2_000_000_000,
+    });
+    expect(loadConfig({ TRAINING_CODE: code, TRAINING_MAX_MB: "50" }).training?.maxBytes).toBe(50_000_000);
+    // The message ends up in the log, so the code isn't in it.
+    for (const wrong of ["too-short", "with a space in the middle of it", "é".repeat(30)])
+      expect(() => loadConfig({ TRAINING_CODE: wrong })).toThrow(/^TRAINING_CODE must be at least 20 characters/);
+    expect(() => loadConfig({ TRAINING_CODE: code, DATABASE_PATH: ":memory:" })).toThrow("DATABASE_PATH");
+    expect(() => loadConfig({ TRAINING_CODE: code, TRAINING_MAX_MB: "0" })).toThrow("TRAINING_MAX_MB");
   });
 });

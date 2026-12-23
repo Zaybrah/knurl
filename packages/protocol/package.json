@@ -7,7 +7,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./detector": "./src/detector.ts"
+    "./detector": "./src/detector.ts",
+    "./training": "./src/training.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

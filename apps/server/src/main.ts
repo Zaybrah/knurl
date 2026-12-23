@@ -14,6 +14,7 @@ const app = await buildApp({
   helloTimeoutMs: config.helloTimeoutSeconds * 1000,
   pendingSocketsTotal: config.pendingSocketsTotal,
   logClientAddress: config.logClientAddress,
+  training: config.training,
   roomTtlMs: config.roomTtlDays * 24 * 60 * 60 * 1000,
 });
 

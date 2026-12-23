@@ -98,6 +98,8 @@ The server is configured with environment variables (empty values count as unset
 | `HELLO_TIMEOUT_SECONDS` | `30`            | How long a WebSocket may stay open before it joins a room (sends `hello`). Matches the web app's longest wait for a handshake, so slow links still join                                                                                          |
 | `PENDING_SOCKETS_TOTAL` | `500`           | WebSockets, across all addresses, that may be open before joining a room; one address may have 20. More are closed with `1013` (try again later)                                                                                                 |
 | `LOG_CLIENT_ADDRESS`    | `truncated`     | How the request log shows client addresses: `truncated` (the network only: /24 for IPv4, /48 for IPv6), `none`, or `full`                                                                                                                        |
+| `TRAINING_CODE`         | none            | For collecting pictures to train the camera model, with phones you choose. A private code of at least 20 random characters; without it, this doesn't exist on your server. Being built: the app can't use it yet                                 |
+| `TRAINING_MAX_MB`       | `2000`          | The most room those pictures may take, in the folder `training` beside the database. Saving also stops when less than 5 GB or 10% of the disk is free                                                                                            |
 
 ## Privacy
 

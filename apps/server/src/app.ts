@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
 import {
@@ -20,9 +20,16 @@ import { JoinLimit } from "./join-limit";
 import { summarisePlayer } from "./stats";
 import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
+import { trainingRoutes } from "./training/routes";
+import { hasTraining, TrainingStore, type TrainingOptions } from "./training/training-store";
 
 export interface AppOptions {
   store: Store;
+  /**
+   * Pictures for training the camera model, from phones let in with this code. Without a code nobody can send, see or
+   * delete any; those of before still lose what links them to a room.
+   */
+  training?: Omit<TrainingOptions, "now"> | undefined;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
   /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
@@ -113,8 +120,27 @@ export async function buildApp(o: AppOptions) {
   const created = new Map<string, { count: number; since: number }>();
   // Requests about rooms, past games and stats per IP: each can replay many games, or be a guess at a room's code.
   const reads = new Map<string, { count: number; since: number }>();
+  const openTraining = (options: NonNullable<AppOptions["training"]>) => {
+    const fromPublic = publicDir === undefined ? ".." : relative(publicDir, options.dir);
+    if (!fromPublic.startsWith("..") && !isAbsolute(fromPublic))
+      throw new Error("The training pictures can't be in the public folder");
+    try {
+      return new TrainingStore({ ...options, now });
+    } catch (err) {
+      // Games come first: they don't need it.
+      app.log.error({ err }, "training pictures are off: their folder can't be used");
+      return undefined;
+    }
+  };
+  const training =
+    o.training && (o.training.code !== undefined || hasTraining(o.training.dir)) ? openTraining(o.training) : undefined;
   const cleanup = () => {
     const t = Date.now();
+    try {
+      training?.cleanup();
+    } catch (err) {
+      app.log.error({ err }, "cleaning up the training pictures failed");
+    }
     for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
     for (const [ip, w] of reads) if (t - w.since >= MINUTE) reads.delete(ip);
     joins.cleanup();
@@ -133,6 +159,7 @@ export async function buildApp(o: AppOptions) {
   app.addHook("onClose", (_app, done) => {
     clearInterval(heartbeat);
     clearInterval(janitor);
+    training?.close();
     done();
   });
 
@@ -298,6 +325,11 @@ export async function buildApp(o: AppOptions) {
     readAllowed(req, reply) ? roomPlayerStats(req.params.code, req.params.name, reply) : reply,
   );
 
+  if (training && o.training?.code !== undefined) {
+    const isGameOf = (room: string, game: string) => store.getGame(game)?.room === room;
+    await app.register(trainingRoutes({ store: training, isGameOf, now }), { prefix: "/api/training" });
+  }
+
   // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
   // how many one address can hold open without joining. The total bounds them however many addresses
   // a client has (an IPv6 /48, a botnet).
@@ -412,6 +444,7 @@ const KNOWN_PATHS = [
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
   /^\/api\/client-errors$/,
+  /^\/api\/training(\/(phone(\/pictures)?|phones|pictures))?$/,
   /^\/(ws|healthz)$/,
   /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,
   /^\/ort\/[\d.]+\/[\w.-]+\.(mjs|wasm)$/,
