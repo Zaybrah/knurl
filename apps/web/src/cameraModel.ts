@@ -82,8 +82,9 @@ export function cameraModelDetector(
       label: "Camera model",
       hasNewPicture: pictureCheck(),
       detector: {
-        async detect(video) {
-          const r = await model.detect(video);
+        async detect(video, stopped) {
+          // Rejects after a stop, so nothing below hears of an old frame.
+          const r = await model.detect(video, { stopped });
           lastFrame = Date.now();
           onFrame(r, video);
           emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;

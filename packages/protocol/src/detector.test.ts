@@ -449,6 +449,33 @@ describe("fromFrameDetector lifecycle", () => {
   });
 });
 
+describe("fromFrameDetector and a pass that is still going", () => {
+  it("tells the pass when it is no longer wanted, also when another start came", async () => {
+    vi.useFakeTimers();
+    const asked: (() => boolean)[] = [];
+    const d = fromFrameDetector({
+      id: "x",
+      label: "x",
+      detector: {
+        detect: (_: object, stopped) => {
+          asked.push(stopped!);
+          return new Promise<FrameResult>(() => {});
+        },
+      },
+    });
+    const start = () => d.start({ video: {}, emit: () => {}, signal: controller().signal });
+    await start();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(asked.map((stopped) => stopped())).toEqual([false]);
+    await start();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(asked.map((stopped) => stopped())).toEqual([true, false]);
+    await d.stop();
+    expect(asked.map((stopped) => stopped())).toEqual([true, true]);
+    vi.useRealTimers();
+  });
+});
+
 describe("TurnTracker options and matching", () => {
   it("keeps defaults for options passed as undefined", () => {
     const t = new TurnTracker({ stableFrames: undefined, minConfidence: undefined, matchRadiusMm: undefined });

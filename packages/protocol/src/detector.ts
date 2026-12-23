@@ -171,7 +171,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
           schedule();
         };
         o.detector
-          .detect(video)
+          .detect(video, () => !running)
           .then((frame) => {
             if (!running) return;
             lastDone = now();
