@@ -1,0 +1,198 @@
+import type { DetectorStatus } from "@knurl/protocol/detector";
+import type { GameState } from "@knurl/rules";
+import { useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import type { CameraLog } from "../cameraLog";
+import { framePlace, type FrameSize } from "../cameraPicture";
+import { PhoneBar } from "../components/Bars";
+import { CameraLogPanel, RecordingPill } from "../components/CameraLogPanel";
+import { GameResult } from "../components/GameResult";
+import { PlayerScore } from "../components/PlayerScore";
+import { useShownStatus, type ShownStatus } from "../shownStatus";
+import { cameraAllowed, useCameraStream } from "../useCameraStream";
+import type { RoomConnection } from "../useRoom";
+
+export const STATUS_TEXT: Record<ShownStatus, string> = {
+  starting: "Starting",
+  ready: "Ready",
+  "no-board": "Board not in view",
+  paused: "Camera paused",
+  error: "Detector error",
+  unavailable: "Camera unavailable",
+};
+
+const TONE: Record<ShownStatus, "ok" | "neutral" | "bad"> = {
+  starting: "neutral",
+  ready: "ok",
+  "no-board": "bad",
+  paused: "bad",
+  error: "bad",
+  unavailable: "bad",
+};
+
+/** Over the picture. Not for a lost board: people need the picture to aim. */
+const OVER_PICTURE: Partial<Record<ShownStatus, string>> = {
+  paused: "Not scoring. If this stays, reload the page.",
+  error: "Not scoring. See Camera settings.",
+  unavailable: "Not scoring. See Camera settings.",
+};
+
+/** Same as in app.css: there the settings are below the first screen. */
+const LANDSCAPE = "(orientation: landscape) and (max-height: 500px)";
+
+function useMedia(query: string): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      const media = matchMedia(query);
+      media.addEventListener("change", changed);
+      return () => media.removeEventListener("change", changed);
+    },
+    () => matchMedia(query).matches,
+  );
+}
+
+/**
+ * The camera page while the camera model scores: the picture at the top, small beside the score during a game, and
+ * large for aiming when there is none. `children`: the visit's darts, the board and the buttons.
+ */
+export function CameraModelPage({
+  code,
+  room,
+  game,
+  useModel,
+  detector,
+  onVideo,
+  log,
+  source,
+  children,
+}: {
+  code: string;
+  room: RoomConnection;
+  game: GameState | null;
+  /** False while the page still checks whether this server has the model. */
+  useModel: boolean;
+  detector: { status: DetectorStatus; message: string | null };
+  onVideo: (v: HTMLVideoElement | null) => void;
+  log: CameraLog;
+  source: ReactNode;
+  children: ReactNode;
+}) {
+  const playing = game !== null && !game.finished;
+  const { video, error } = useCameraStream(useModel, onVideo);
+  const landscape = useMedia(LANDSCAPE);
+  const detected = useShownStatus(useModel ? detector.status : "starting", playing);
+  const status: ShownStatus = error !== null || !cameraAllowed() ? "unavailable" : detected;
+  const recording = <RecordingPill log={log} />;
+
+  return (
+    <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
+      <div className="camera-screen">
+        <div className="camera-bar">
+          <div className="camera-bar__room">
+            <PhoneBar code={code} room={room} context="Camera" offlineLine="Offline · scores are safe" />
+          </div>
+          {landscape && recording}
+        </div>
+        {/* The picture keeps its place in the page: a new video element would restart the camera. */}
+        <div className="camera-top">
+          <Picture video={video} status={status} />
+          <div className="camera-side">
+            <p className="camera-status" role="status">
+              <span className={`dot dot--${TONE[status]}`} aria-hidden="true" />
+              <span data-testid="detector-status">{STATUS_TEXT[status]}</span>
+            </p>
+            {playing ? (
+              <div>
+                <h2 className="camera-name" data-testid="camera-player">
+                  {game.log.config.players[game.currentPlayer]}
+                  <span className="k-sr"> to throw</span>
+                </h2>
+                <PlayerScore game={game} />
+              </div>
+            ) : game ? (
+              <GameResult game={game} as="h2" className="phone-title" />
+            ) : (
+              <Aim status={status} />
+            )}
+          </div>
+        </div>
+        {children}
+      </div>
+      <div className="camera-settings">
+        <details data-testid="camera-settings">
+          <summary>Camera settings</summary>
+          <div className="stack">
+            {source}
+            <p className="muted">
+              Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
+              missed. Correct a wrong one from a remote.
+            </p>
+            {!cameraAllowed() ? (
+              <p role="alert" data-testid="camera-insecure">
+                The camera needs a secure (HTTPS) connection. See the self-hosting guide for HTTPS options.
+              </p>
+            ) : (
+              error !== null && <p role="alert">Camera unavailable: {error}</p>
+            )}
+            {useModel && detector.message && (
+              <p
+                className="muted"
+                data-testid="detector-message"
+                role={detector.status === "error" ? "alert" : undefined}
+              >
+                {detector.message}
+              </p>
+            )}
+            <CameraLogPanel log={log} available={useModel} />
+          </div>
+        </details>
+        {!landscape && recording}
+      </div>
+    </main>
+  );
+}
+
+function Aim({ status }: { status: ShownStatus }) {
+  return (
+    <>
+      {status === "ready" ? (
+        <p>Leave the phone here. Start a game on the TV or a remote.</p>
+      ) : (
+        (status === "no-board" || status === "starting") && (
+          <p>Get the whole board in the picture, filling at least half. Still not found? Move more to the front.</p>
+        )
+      )}
+      <p className="camera-warning">
+        Experimental: check each dart. Tap the board to add one it missed; correct a wrong one from a remote.
+      </p>
+    </>
+  );
+}
+
+/** The camera's picture, cut to the square in which the model looks for the board. */
+function Picture({ video, status }: { video: RefObject<HTMLVideoElement | null>; status: ShownStatus }) {
+  const [frame, setFrame] = useState<FrameSize | null>(null);
+  const over = OVER_PICTURE[status];
+  // The camera's picture can change shape when the phone is turned.
+  const measure = ({ currentTarget: v }: { currentTarget: HTMLVideoElement }) => {
+    if (v.videoWidth) setFrame({ width: v.videoWidth, height: v.videoHeight });
+  };
+  return (
+    <div className={`camera-picture is-${TONE[status]}`} data-dimmed={over !== undefined || status === "starting"}>
+      <video
+        ref={video}
+        style={frame ? framePlace(frame) : undefined}
+        playsInline
+        muted
+        onLoadedMetadata={measure}
+        onResize={measure}
+        aria-label="Camera picture"
+        data-testid="camera-video"
+      />
+      {over && (
+        <p className="camera-picture__text" role={status === "paused" ? undefined : "alert"}>
+          {over}
+        </p>
+      )}
+    </div>
+  );
+}

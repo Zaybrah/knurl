@@ -1,4 +1,4 @@
-import type { DetectionResult } from "@knurl/detector-onnx";
+import { Detector as ModelDetector, type DetectionResult } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
@@ -75,9 +75,8 @@ export function cameraModelDetector(
   const load = async () => {
     const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
     ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
-    const { Detector } = await import("@knurl/detector-onnx");
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
-    const model = await Detector.create({ model: MODEL_URL, ort, trackBoard: true });
+    const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true });
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
