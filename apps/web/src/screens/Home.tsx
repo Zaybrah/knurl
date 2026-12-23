@@ -60,11 +60,11 @@ export function Home() {
           </div>
           <div>
             <h2>
-              Camera scoring <span className="tag">Coming</span>
+              Camera scoring <span className="tag">Experimental</span>
             </h2>
             <p>
-              A phone watching the board that scores each dart by itself is in development. It is experimental and not
-              part of this version yet.
+              Your phone can watch the board and score each dart, if this server has the camera model. It makes
+              mistakes, which you can correct from a remote. Tapping stays the default.
             </p>
           </div>
         </section>

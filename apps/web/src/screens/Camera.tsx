@@ -22,6 +22,13 @@ const STATUS_TEXT = {
 type Source = "manual" | "model";
 const SOURCE_KEY = "knurl.cameraSource";
 
+/**
+ * Browsers often give 640x480 when no size is asked for. The model looks at a 640 px square with the board's
+ * double ring about 483 px across; at 1080p the board has that detail once it fills about 45% of the short
+ * side. A larger frame would only be scaled down. "ideal" lets a camera without this size give what it has.
+ */
+const CAMERA_SIZE = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+
 function savedSource(): Source {
   try {
     return localStorage.getItem(SOURCE_KEY) === "model" ? "model" : "manual";
@@ -212,7 +219,7 @@ function CameraView({ required, onVideo }: { required: boolean; onVideo: (v: HTM
     let stream: MediaStream | null = null;
     let cancelled = false;
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: "environment" }, audio: false })
+      .getUserMedia({ video: { facingMode: "environment", ...CAMERA_SIZE }, audio: false })
       .then((s) => {
         if (cancelled) return s.getTracks().forEach((t) => t.stop());
         stream = s;

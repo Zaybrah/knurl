@@ -20,7 +20,7 @@ Open `http://<this machine>:8080` on a TV or laptop and press **Create room**. S
 
 ## Status
 
-Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus Around the Clock, Bob's 27 and checkout practice, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station. Camera scoring is in development.
+Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus Around the Clock, Bob's 27 and checkout practice, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station. Camera scoring is experimental and optional: it needs the [camera model](docs/self-hosting.md#camera-model-experimental) on the server, you choose it on the camera page, and it makes mistakes you can correct. Tapping the board is the default.
 
 - Research: [`docs/research/`](docs/research/), starting with [Autodarts Lens and open-source alternatives](docs/research/autodarts-lens.md).
 - Decisions: [`docs/decisions/`](docs/decisions/), covering the name, licenses, first-version scope and steel-tip focus.
@@ -107,4 +107,4 @@ What Knurl stores and logs, and what self-hosters control: [docs/privacy.md](doc
 
 Knurl's code is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). If you run a modified version of Knurl as a network service, you must offer its source code to the people who use it.
 
-The detection model will be released under Apache-2.0 and the training dataset under CC BY 4.0; see [decision 0003](docs/decisions/0003-model-apache-dataset-cc-by.md).
+The [detection model](https://github.com/Zaybrah/knurl/releases/tag/model-v0.1.0) is released under Apache-2.0. Knurl's own training dataset will be released under CC BY 4.0; see [decision 0003](docs/decisions/0003-model-apache-dataset-cc-by.md).
