@@ -29,7 +29,7 @@ __pycache__/
 # Logs
 *.log
 
-# Model weights and datasets (large files; publish separately)
+# Model weights (large files, published separately) and training data (never in the repository)
 *.pt
 *.onnx
 *.tflite

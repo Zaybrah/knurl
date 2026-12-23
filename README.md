@@ -107,4 +107,4 @@ What Knurl stores and logs, and what self-hosters control: [docs/privacy.md](doc
 
 Knurl's code is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). If you run a modified version of Knurl as a network service, you must offer its source code to the people who use it.
 
-The [detection model](https://github.com/Zaybrah/knurl/releases/tag/model-v0.1.0) is released under Apache-2.0. It is trained on the [DeepDarts dataset](https://dx.doi.org/10.21227/05e7-xs69) by William McNally (CC BY 4.0). Pictures that Knurl collects itself are only used for training and testing the model, and are not published; see [decision 0007](docs/decisions/0007-own-pictures-private.md).
+The [detection model](https://github.com/Zaybrah/knurl/releases/tag/model-v0.1.0) is released under Apache-2.0. It is trained on the [DeepDarts dataset](https://dx.doi.org/10.21227/05e7-xs69) by William McNally (CC BY 4.0). Knurl has not collected any pictures of its own. If it does, with permission, they are only used for training and testing the model and are not published; see [decision 0007](docs/decisions/0007-own-pictures-private.md).
