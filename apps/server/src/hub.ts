@@ -45,7 +45,8 @@ export interface Session {
 
 interface Room {
   code: string;
-  members: Map<string, { conn: Connection; member: Member }>;
+  /** `joined`: the `seq` of the state each got when it connected. */
+  members: Map<string, { conn: Connection; member: Member; joined: number }>;
   game: { id: string; log: GameLog } | null;
   cameras: CameraVisits;
   seq: number;
@@ -123,7 +124,7 @@ export class Hub {
   private readonly ops = new Map<string, string[]>();
   /**
    * Where each remembered op was applied: recognised in that room, also after its game was replaced. `late`: a
-   * camera's report that came too late, so it is done with but was not applied.
+   * camera's report that came too late, or was queued behind one: it is done with, but what follows can't build on it.
    */
   private readonly opGames = new Map<string, { room: string; game: string; late?: boolean }>();
   private readonly roomPerSecond: number;
@@ -226,7 +227,9 @@ export class Hub {
             return conn.close(CLOSE.roomFull, "room full");
           }
           const member: Member = { clientId: this.ids.client(), role: msg.role, ...(msg.name && { name: msg.name }) };
-          room.members.set(member.clientId, { conn, member });
+          // A new number, so what a camera made before this is always older.
+          room.seq++;
+          room.members.set(member.clientId, { conn, member, joined: room.seq });
           joined = { room, member };
           this.store.touchRoom(room.code);
           conn.send({
@@ -255,7 +258,9 @@ export class Hub {
         try {
           if (member.role === "camera" && isReport(msg)) {
             const report = this.applyReport(room, msg, member.clientId);
-            if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op, report.result === "late");
+            if (op !== null && room.game) {
+              this.rememberOp(room.code, room.game.id, op, report.unsure ?? report.result === "late");
+            }
             if (op !== null && report.result) conn.send({ type: "ack", op, result: report.result });
             if (!report.cause) return;
             cause = report.cause;
@@ -263,7 +268,9 @@ export class Hub {
             const before = room.game && gameState(room.game.log);
             this.apply(room, msg);
             if (msg.type === "game.start") room.cameras.newGame();
-            else if (before && room.game) room.cameras.changed(msg, before, gameState(room.game.log));
+            else if (before && room.game) {
+              room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
+            }
             if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op);
           }
         } catch (e) {
@@ -280,8 +287,9 @@ export class Hub {
         const { room, member } = joined;
         joined = null;
         room.members.delete(member.clientId);
-        if (room.members.size === 0) this.rooms.delete(room.code);
-        else this.broadcastMembers(room);
+        if (room.members.size === 0) return void this.rooms.delete(room.code);
+        this.broadcastMembers(room);
+        this.releaseHeld(room);
       },
     };
   }
@@ -433,33 +441,56 @@ export class Hub {
   /**
    * A dart or takeout a camera saw. Several cameras can watch the same board, so a dart may be one that is
    * already counted. Returns the command that describes the change, if the game changed, and what to answer
-   * when the camera's own command isn't that.
+   * when the camera's own command isn't that. `unsure`: whether what the camera queued behind this can still be trusted;
+   * not after one that came too late, unless that was only because of what a person did.
    */
   private applyReport(
     room: Room,
     cmd: Report,
     member: string,
-  ): { cause?: GameCommand; result?: "merged" | "held" | "late" } {
+  ): { cause?: GameCommand; result?: "merged" | "held" | "late"; unsure?: boolean } {
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
     const s = gameState(game.log);
-    if (cmd.type === "takeout") room.cameras.tookOut();
     if (cmd.type === "takeout" && !cmd.view) {
       // Also "Darts out" tapped on a camera page, so it doesn't make that phone a camera that is watching.
+      room.cameras.tookOut(s.turnIndex);
       this.apply(room, cmd);
+      room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
+    const now = this.now();
     const othersWatching = room.cameras.othersWatching(member, game.id, (id) => room.members.has(id));
     const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     const { expect } = cmd;
-    const afterMissing = expect?.after !== undefined && !this.opApplied(game.id, expect.after);
+    const joined = room.members.get(member)?.joined ?? 0;
+    const seen = cmd.view?.seq;
+    const queued = seen !== undefined && seen < joined;
+    // Behind a report that was refused. For a camera that was offline that may be a takeout that didn't happen, and
+    // then this is about an earlier player's darts. Another camera knows better; without one, this is all there is.
+    const others = [...room.members.values()].some((m) => m.member.role === "camera" && m.member.clientId !== member);
+    const afterMissing =
+      (seen === undefined || (queued && others)) &&
+      expect?.after !== undefined &&
+      !this.opApplied(game.id, expect.after);
+    const unsure = queued && afterMissing;
+    // Not this player's darts, perhaps. The other camera sees the real takeout itself.
+    if (cmd.type === "takeout" && unsure) return { result: "late", unsure };
+    if (cmd.type === "takeout") room.cameras.tookOut(visit.turn);
     if (cmd.view && visit.turn !== s.turnIndex) return { result: "late" };
+    const outdated = room.cameras.isOutdated(cmd.view, s.turnIndex, joined, now);
 
     if (cmd.type === "takeout") {
+      if (outdated && !s.turnClosed && room.cameras.hasTurnedAway(visit.camera)) {
+        // The dart that wasn't added would become a miss, and the next player would be up.
+        room.cameras.leftToPerson(visit.camera, s.turnIndex);
+        return { result: "late" };
+      }
       // Without darts there is nothing to take out: they were undone, or the visit was ended by hand.
       if (s.finished || (!s.turnClosed && dartsIn(s.log.turns[s.turnIndex]!) === 0)) return { result: "late" };
       // The darts it saw are gone however many the game has by now, so `expect.darts` doesn't matter.
       this.apply(room, { type: "takeout" });
+      room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
 
@@ -471,38 +502,62 @@ export class Hub {
     const open = !s.finished && !s.turnClosed;
     const { changes, outcome } = merge.report(
       visit.camera,
-      { ...cmd.dart, at: this.now() },
+      { ...cmd.dart, at: now, ...(queued && { queued }) },
       {
         open,
         othersWatching,
-        confirmOnly: crossed || afterMissing,
+        // It can be a dart that is in the score, but whether it is a new one, the server can't tell.
+        confirmOnly: crossed || afterMissing || outdated,
         visit: visit.visit,
         named: cmd.view !== undefined,
         ...(cmd.view?.dart !== undefined && { dart: cmd.view.dart }),
       },
     );
+    if (outdated && !unsure && outcome === "late") {
+      if (open) room.cameras.turnAway(visit.camera);
+      return { result: "late", unsure: false };
+    }
     if (changes.length === 0) {
       if (cmd.view || outcome === "merged" || (open && outcome === "held")) {
-        return { result: outcome === "counted" ? "merged" : outcome };
+        return { result: outcome === "counted" ? "merged" : outcome, ...(unsure && { unsure }) };
       }
       // A client without `view` gets the errors it knows.
       if (crossed) throw moved();
       throwDart(game.log, cmd.dart);
       return { result: "late" };
     }
-    const before = game.log;
-    try {
-      this.save(game, applyChanges(before, s.turnIndex, changes));
-    } finally {
-      const turn = gameState(game.log).log.turns[s.turnIndex];
-      merge.align(Array.isArray(turn) ? turn : []);
-    }
+    this.saveChanges(room, game, changes);
     const [change] = changes as [Change];
     const dart = asDart(change.dart);
     if (change.type === "replace") {
       return { cause: { type: "correct", turn: s.turnIndex, index: change.index, dart }, result: "merged" };
     }
     return { cause: { ...cmd, dart } };
+  }
+
+  /** Saves what the cameras made of the current turn. */
+  private saveChanges(room: Room, game: { id: string; log: GameLog }, changes: readonly Change[]): void {
+    const s = gameState(game.log);
+    const merge = room.cameras.current(s);
+    try {
+      this.save(game, applyChanges(game.log, s.turnIndex, changes));
+    } finally {
+      const turn = gameState(game.log).log.turns[s.turnIndex];
+      merge.align(Array.isArray(turn) ? turn : []);
+    }
+  }
+
+  /** Counts darts that were held for another camera, once none is left that could confirm them. */
+  private releaseHeld(room: Room): void {
+    const game = room.game;
+    if (!game) return;
+    const changes = room.cameras.release(gameState(game.log), this.now(), (member) =>
+      room.cameras.othersWatching(member, game.id, (id) => room.members.has(id)),
+    );
+    if (changes.length === 0) return;
+    this.saveChanges(room, game, changes);
+    room.seq++;
+    this.broadcast(room, this.stateMessage(room));
   }
 
   private stateMessage(room: Room, cause?: { command: GameCommand; by: Member }): ServerMessage {

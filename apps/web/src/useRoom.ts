@@ -51,9 +51,9 @@ export interface RoomConnection {
   /**
    * The game as it will be once the queue is applied, and where the next queued command goes. Read at the
    * moment of the call, so commands queued one right after another (two darts a detector saw in one frame)
-   * each get their own position. Null before the first state.
+   * each get their own position. `seq`: the last state the server sent. Null before the first state.
    */
-  ahead: () => { game: GameState; expect: Expect } | null;
+  ahead: () => { game: GameState; expect: Expect; seq: number } | null;
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
@@ -103,6 +103,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
   const [clientId, setClientId] = useState<string | null>(null);
   const [snapshot, setSnapshotState] = useState<GameSnapshot | null>(null);
   const snapshotRef = useRef<GameSnapshot | null>(null);
+  const seqRef = useRef(0);
   const setSnapshot = useCallback((s: GameSnapshot | null) => {
     snapshotRef.current = s;
     setSnapshotState(s);
@@ -220,6 +221,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
           if (cmd && (cmd.type === "throw" || cmd.type === "visit" || cmd.type === "takeout") && cmd.op)
             done.add(cmd.op);
           if (done.size) commit(pendingRef.current.filter((x) => !done.has(x.command.op)));
+          seqRef.current = m.seq;
           setSnapshot(m.game);
           if (!synced.current) {
             synced.current = true;
@@ -338,7 +340,7 @@ export function useRoom(code: string, role: Role): RoomConnection {
       s,
       pendingRef.current.map((e) => e.command),
     );
-    return { game, expect: expectFrom(s.id, game) };
+    return { game, expect: expectFrom(s.id, game), seq: seqRef.current };
   }, []);
 
   const unqueueLast = useCallback(() => {

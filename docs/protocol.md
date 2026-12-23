@@ -157,21 +157,23 @@ Any number of cameras can watch the same board. The server compares where each o
   "op": "a1f3",
   "dart": { "segment": "T20", "x": 2.4, "y": -101.8, "confidence": 0.97 },
   "source": "garage-rig",
-  "view": { "id": "k3f97c0b52d1", "visit": 4, "dart": 1 },
+  "view": { "id": "k3f97c0b52d1", "visit": 4, "dart": 1, "seq": 1766487301412 },
   "expect": { "game": "g_7d2c", "turn": 15, "darts": 1 }
 }
 ```
 
 - `view.id` is a random id (at most 64 characters). Keep it across reconnects, so the server knows which darts you already reported. Make a new one whenever you start looking from scratch and will report the darts in the board again. The server never passes it on: anyone who knows it can speak for your camera, so make it hard to guess.
 - `view.visit` starts at 0 and goes up by one after each takeout you see. The takeout itself still has the old number. If you see an empty board before your first dart, start at 1: then your darts can't be ones from before you started.
-- `view.dart` (optional, on a `throw`): which dart of this visit it is for you, 1 for the first. With it the server still knows after a restart that a dart is new.
+- `view.dart` (optional, on a `throw`): which dart of this visit it is for you, 1 for the first. Count only darts you sent for this game, so not practice darts from before it. With it the server still knows after a restart that a dart is new.
+- `view.seq` (optional): the `seq` of the last [`state`](#state) you had received when you saw it. Keep it as it was when you send something later or again. With it the server knows what people did since: see [below](#darts-from-a-camera-that-was-offline).
+- If people can also tap darts on the camera's own screen, send `view` (`id` and `visit`) on those too, with `"source": "manual"`. They count as tapped by a person, and the server knows that this camera already knew about them.
 
-**A camera that is alone** scores as if there was no merging: every dart it reports counts. There are two exceptions: a dart someone tapped before the camera reported it, and darts sent again with a new `view.id` after a reload. "Alone" means that no other connected camera has reported a dart in this turn or the one before.
+**A camera that is alone** scores as if there was no merging: every dart it reports counts. There are three exceptions: a dart someone tapped before the camera reported it, darts sent again with a new `view.id` after a reload, and [darts from while it was offline](#darts-from-a-camera-that-was-offline) in a visit someone has touched. "Alone" means that no other connected camera has reported a dart in this turn or the one before.
 
 What the server does when more cameras watch:
 
 - **The first report of a dart counts at once.** Another camera's report of the same dart changes nothing. Two reports are the same dart when they are within 15 mm and this camera hasn't used that dart for an earlier report, so two darts close together still count as two.
-- **A second new dart from the same camera within a second** is held while another camera is watching, until that one reports it too: it is often a flight or barrel.
+- **A second new dart from the same camera within a second** is held while another camera is watching, until that one reports it too: it is often a flight or barrel. If that camera drops out within 2 seconds, it counts after all, unless a person has changed the visit since.
 - **If two cameras each report one new dart within 2 seconds, 15 to 30 mm apart,** they count as one, at the more confident reading, until one camera has reported both.
 - **A camera may change a dart only in the first 2 seconds after it was first counted.** The `state` then has a `correct` as its `cause`.
 - **People go first.** A dart someone tapped, corrected or undid is never changed or added again by a camera. A tapped dart that a camera also reports counts once.
@@ -179,6 +181,22 @@ What the server does when more cameras watch:
 - **A dart that was undone** stays out, unless the camera has seen an empty board since: then it is a new dart.
 
 When the game doesn't change, the answer is an [`ack`](#ack) with a `result`, not an error.
+
+#### Darts from a camera that was offline
+
+Darts and takeouts that a camera saw while it was offline still count when they arrive, if nobody touched that visit since. They are held to one more rule, because someone may have typed them in meanwhile:
+
+- **If a person tapped, corrected or undid a dart of the visit after the camera saw its dart,** the camera's dart can confirm one that is in the score, but it isn't added (`late`).
+- **If a dart of the visit was turned away like that,** the camera's takeout from that time doesn't end the visit (`late`), unless the visit is complete. Someone presses Next. What the camera sees after that is for the next player.
+- **Behind a report that was refused** for another reason, such as a takeout that came second, the rest of the queue can confirm darts too, but adds none and ends no visit. The refused takeout may never have happened, and then these are an earlier player's darts. This is only while another camera is in the room: that one sees the real darts and takeouts itself.
+- **What the camera sees once it is back** counts as usual.
+
+They all arrive at once, so the rules above that look at time ("within a second", "within 2 seconds") don't apply to them. Changes in a turn that was undone afterwards don't count as changes.
+
+This needs `view.seq`. The server compares it with the `seq` of the person's change:
+
+- A camera that stayed connected may have sent its dart just before it heard of the change. So it counts as usual when the change is at most 2 seconds old, by the server's clock.
+- Without `view.seq`, or when the person's change was before a server restart, the dart counts as usual.
 
 Without `view` a detector that is alone works as before, also after a reconnect or a server restart. Next to other cameras its darts are matched too, but after a reconnect the server doesn't know which ones it had already reported. Send `source`: a `throw` without it counts as tapped by hand. Without `x` and `y`, darts are matched by segment, or by a neighbouring segment.
 
@@ -306,7 +324,7 @@ A game is a match of one or more legs, and its full record is every turn (its da
 
 - `merged`: the dart is already in the score, or was taken out by a person. If the report corrected a dart, the `state` with that change follows.
 - `held`: not counted, unless another camera reports it too.
-- `late`: its visit is over.
+- `late`: its visit is over, or a person changed the visit since the camera saw it.
 
 ### `error`
 
