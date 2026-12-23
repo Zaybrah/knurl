@@ -53,7 +53,7 @@ export function Privacy() {
           is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model;
           on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for training
           pictures also keeps its key, whether saving is on, the pictures it still has to send, and when it last saved
-          the whole view. The app's own files are cached, so it starts quickly and keeps working offline.
+          pictures of the whole view. The app's own files are cached, so it starts quickly and keeps working offline.
         </li>
         <li>
           A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong.
@@ -102,7 +102,7 @@ export function Privacy() {
           doesn't remove copies that were already downloaded, and doesn't undo training that was already done. Of each
           deleted picture the server keeps a fingerprint for a year, so that the picture can't come back: a short code,
           calculated from the file. Nobody can make the picture from it, or see what was in it. It also remembers for 2
-          days that an evening was deleted.
+          days that an evening was deleted, so that pictures that are sent later don't bring it back.
         </li>
         <li>
           <b>Stop or delete:</b> turn off "Save training pictures" under Camera settings on that phone. You can also
