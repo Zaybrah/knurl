@@ -1,13 +1,17 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
-import { useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { PhoneBar } from "../components/Bars";
+import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel, RecordingPill } from "../components/CameraLogPanel";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
+import type { DrawnBoard } from "../drawnBoard";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
+import type { SpotHint } from "../spotHints";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import type { RoomConnection } from "../useRoom";
 
@@ -36,6 +40,11 @@ const OVER_PICTURE: Partial<Record<ShownStatus, string>> = {
   unavailable: "Not scoring. See Camera settings.",
 };
 
+const HINT_TEXT: Record<SpotHint, string> = {
+  far: "The board is small in the picture, so the phone may lose it. Move the phone closer.",
+  steep: "The phone sees the board at a steep angle, so scores may be less accurate. Move it more to the front.",
+};
+
 /** Same as in app.css: there the settings are below the first screen. */
 const LANDSCAPE = "(orientation: landscape) and (max-height: 500px)";
 
@@ -61,6 +70,7 @@ export function CameraModelPage({
   useModel,
   detector,
   onVideo,
+  drawn,
   log,
   source,
   children,
@@ -72,6 +82,8 @@ export function CameraModelPage({
   useModel: boolean;
   detector: { status: DetectorStatus; message: string | null };
   onVideo: (v: HTMLVideoElement | null) => void;
+  /** The board as the model sees it. */
+  drawn: DrawnBoard;
   log: CameraLog;
   source: ReactNode;
   children: ReactNode;
@@ -94,7 +106,7 @@ export function CameraModelPage({
         </div>
         {/* The picture keeps its place in the page: a new video element would restart the camera. */}
         <div className="camera-top">
-          <Picture video={video} status={status} />
+          <Picture video={video} status={status} drawn={drawn} playing={playing} />
           <div className="camera-side">
             <p className="camera-status" role="status">
               <span className={`dot dot--${TONE[status]}`} aria-hidden="true" />
@@ -111,7 +123,7 @@ export function CameraModelPage({
             ) : game ? (
               <GameResult game={game} as="h2" className="phone-title" />
             ) : (
-              <Aim status={status} />
+              <Aim status={status} hints={drawn.hints} />
             )}
           </div>
         </div>
@@ -151,33 +163,62 @@ export function CameraModelPage({
   );
 }
 
-function Aim({ status }: { status: ShownStatus }) {
+function Aim({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"] }) {
+  const found = useSyncExternalStore(hints.subscribe, hints.current);
+  const hint = status === "ready" ? found : null;
+  useEffect(() => hints.restart(), [hints, status]);
   return (
     <>
       {status === "ready" ? (
-        <p>Leave the phone here. Start a game on the TV or a remote.</p>
+        <p>
+          If the real 20 is between the long lines and the others lie on the wires, start a game. If not, move the
+          phone.
+        </p>
       ) : (
         (status === "no-board" || status === "starting") && (
           <p>Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.</p>
         )
       )}
-      <p className="camera-warning">
-        Experimental: check each dart. Tap the board to add one it missed; correct a wrong one from a remote.
+      <p className="camera-hint" role="status" data-testid="camera-hint">
+        {hint && HINT_TEXT[hint]}
       </p>
+      {!hint && (
+        <p className="camera-warning">
+          Experimental: check each dart. Tap the board to add one it missed; correct a wrong one from a remote.
+        </p>
+      )}
     </>
   );
 }
 
 /** The camera's picture, cut to the square in which the model looks for the board. */
-function Picture({ video, status }: { video: RefObject<HTMLVideoElement | null>; status: ShownStatus }) {
+function Picture({
+  video,
+  status,
+  drawn,
+  playing,
+}: {
+  video: RefObject<HTMLVideoElement | null>;
+  status: ShownStatus;
+  drawn: DrawnBoard;
+  playing: boolean;
+}) {
   const [frame, setFrame] = useState<FrameSize | null>(null);
+  const picture = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    observer.observe(picture.current!);
+    return () => observer.disconnect();
+  }, []);
   const over = OVER_PICTURE[status];
+  const dimmed = over !== undefined || status === "starting";
   // The camera's picture can change shape when the phone is turned.
   const measure = ({ currentTarget: v }: { currentTarget: HTMLVideoElement }) => {
     if (v.videoWidth) setFrame({ width: v.videoWidth, height: v.videoHeight });
   };
   return (
-    <div className={`camera-picture is-${TONE[status]}`} data-dimmed={over !== undefined || status === "starting"}>
+    <div ref={picture} className={`camera-picture is-${TONE[status]}`} data-dimmed={dimmed}>
       <video
         ref={video}
         style={frame ? framePlace(frame) : undefined}
@@ -188,6 +229,11 @@ function Picture({ video, status }: { video: RefObject<HTMLVideoElement | null>;
         aria-label="Camera picture"
         data-testid="camera-video"
       />
+      {frame && !dimmed && (
+        <ErrorBoundary optional>
+          <BoardLines board={drawn} frame={frame} width={width} playing={playing} />
+        </ErrorBoundary>
+      )}
       {over && (
         <p className="camera-picture__text" role={status === "paused" ? undefined : "alert"}>
           {over}

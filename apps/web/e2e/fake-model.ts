@@ -4,11 +4,11 @@
  * reports the same four calibration points and one dart tip. Encoded by hand (protobuf), so the tests
  * need no Python or model download.
  *
- * The calibration points sit symmetrically around the tip: top, bottom, left and right of it in the
- * 160x160 output grid. Opposite calibration points lie on lines through the bull, so the tip maps to the
- * bull (DB) whatever the camera shows.
+ * The calibration points are where a board in the middle of the 160x160 output grid has them, seen from the
+ * front. Opposite ones lie on lines through the bull, so the tip in the middle maps to the bull (DB) whatever the
+ * camera shows.
  *
- * `dart: false` leaves out the tip. With `blinded` it finds nothing in a picture that is mostly light,
+ * `dart: false` leaves out the tip. `turned` finds the board that many degrees too far clockwise. With `blinded` it finds nothing in a picture that is mostly light,
  * such as a white wall.
  */
 
@@ -48,11 +48,26 @@ const valueInfo = (name: string, dims: number[]) => {
   return cat(str(1, name), bytes(2, bytes(1, cat(int(1, FLOAT), bytes(2, shape)))));
 };
 
-export function fakeModel({ dart = true, blinded = false } = {}): Uint8Array {
+export function fakeModel({ dart = true, blinded = false, turned = 0 } = {}): Uint8Array {
   const g = 160;
   const c = 80;
-  // [batch, channel, y, x]: calibration top, bottom, left, right, then the dart tip.
-  const peaks = [[0, 0, 20, c], [0, 1, 140, c], [0, 2, c, 20], [0, 3, c, 140], ...(dart ? [[0, 4, c, c]] : [])];
+  // Calibration top, bottom, left and right, then the dart tip. The detector fits its next look around a board of
+  // this size, so it stays where it is.
+  const r = 0.377 * g;
+  const points = [-9, 171, 261, 81].map((deg) => {
+    const a = ((deg + turned) * Math.PI) / 180;
+    return { x: c + r * Math.sin(a), y: c - r * Math.cos(a) };
+  });
+  if (dart) points.push({ x: c, y: c });
+  // [batch, channel, y, x], and where in that cell the point is.
+  const peaks = points.map((p, i) => [0, i, Math.floor(p.y), Math.floor(p.x)]);
+  const inCell = points.flatMap(({ x, y }) => {
+    const [row, column] = [Math.floor(y), Math.floor(x)];
+    return [
+      { at: [0, 0, row, column], value: x - column },
+      { at: [0, 1, row, column], value: y - row },
+    ];
+  });
   const zero = tensor("", [1], FLOAT, floats([0]));
   const graph = cat(
     bytes(1, node("ConstantOfShape", ["peaks_shape"], ["p0"], [tensorAttr("value", zero)])),
@@ -74,12 +89,15 @@ export function fakeModel({ dart = true, blinded = false } = {}): Uint8Array {
         ]
       : [bytes(1, node("Add", ["p1", "nothing"], ["peaks"]))]),
     bytes(1, node("ConstantOfShape", ["offsets_shape"], ["o0"], [tensorAttr("value", zero)])),
-    bytes(1, node("Add", ["o0", "nothing"], ["offsets"])),
+    bytes(1, node("ScatterND", ["o0", "offset_at", "offset_value"], ["o1"])),
+    bytes(1, node("Add", ["o1", "nothing"], ["offsets"])),
     str(2, "knurl-e2e-fake"),
     bytes(5, tensor("peaks_shape", [4], INT64, int64s([1, 5, g, g]))),
     bytes(5, tensor("offsets_shape", [4], INT64, int64s([1, 2, g, g]))),
     bytes(5, tensor("peak_at", [peaks.length, 4], INT64, int64s(peaks.flat()))),
     bytes(5, tensor("peak_value", [peaks.length], FLOAT, floats(peaks.map(() => 0.9)))),
+    bytes(5, tensor("offset_at", [inCell.length, 4], INT64, int64s(inCell.flatMap((o) => o.at)))),
+    bytes(5, tensor("offset_value", [inCell.length], FLOAT, floats(inCell.map((o) => o.value)))),
     bytes(5, tensor("zero", [], FLOAT, floats([0]))),
     bytes(11, valueInfo("image", [1, 3, 640, 640])),
     bytes(12, valueInfo("peaks", [1, 5, g, g])),

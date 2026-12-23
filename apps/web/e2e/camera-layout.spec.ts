@@ -20,12 +20,17 @@ interface Options {
   height: number;
   names?: string[];
   game?: "501" | "Cricket";
+  /** Put a dart in the bull. */
+  dart?: boolean;
 }
 
 /** A camera page that scores with the model, with a drawn board for a camera. The game hasn't started yet. */
-async function open(browser: Browser, { width, height, names = ["Sanne", "Bob"], game = "501" }: Options) {
+async function open(
+  browser: Browser,
+  { width, height, names = ["Sanne", "Bob"], game = "501", dart = false }: Options,
+) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, permissions: ["camera"] });
-  const body = Buffer.from(fakeModel({ dart: false, blinded: true }));
+  const body = Buffer.from(fakeModel({ dart, blinded: true }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
@@ -34,12 +39,14 @@ async function open(browser: Browser, { width, height, names = ["Sanne", "Bob"],
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [1920, 1080];
     const c = canvas.getContext("2d")!;
-    const page = Object.assign(window, { away: false, cameras: 0, crops: [] as number[][] });
+    const page = Object.assign(window, { away: false, small: false, cameras: 0, crops: [] as number[][] });
     const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
     const draw = () => {
       // Pointed at the wall next to the board, or at the board.
+      // More of the wall around the same board: the camera's picture is larger.
+      if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [4480, 2520];
       c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
-      c.fillRect(0, 0, 1920, 1080);
+      c.fillRect(0, 0, canvas.width, canvas.height);
       const middle = page.away ? 1640 : 960;
       const ring = (r: number, inner: number, odd: string, even: string) => {
         for (let i = 0; i < 20; i++) {
@@ -52,12 +59,13 @@ async function open(browser: Browser, { width, height, names = ["Sanne", "Bob"],
         }
       };
       ring(500, 0, "#111", "#111");
-      ring(400, 380, colours[2]!, colours[3]!);
-      ring(380, 250, colours[0]!, colours[1]!);
-      ring(250, 230, colours[2]!, colours[3]!);
-      ring(230, 40, colours[0]!, colours[1]!);
-      ring(40, 0, colours[3]!, colours[3]!);
-      ring(16, 0, colours[2]!, colours[2]!);
+      // As large as the stand-in model finds it.
+      ring(407, 383, colours[2]!, colours[3]!);
+      ring(383, 257, colours[0]!, colours[1]!);
+      ring(257, 233, colours[2]!, colours[3]!);
+      ring(233, 38, colours[0]!, colours[1]!);
+      ring(38, 0, colours[3]!, colours[3]!);
+      ring(15, 0, colours[2]!, colours[2]!);
       // A live camera is never perfectly still.
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
       c.fillRect(500, 60, 40, 40);
@@ -215,6 +223,133 @@ test("the picture shows the square the model starts from, and keeps its video wh
   // The camera was asked for once.
   expect(await camera.evaluate(() => (window as unknown as { cameras: number }).cameras)).toBe(1);
   await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await ctx.close();
+});
+
+test("the lines lie on the board in the picture, large and small, and go when it can't be trusted", async ({
+  browser,
+}) => {
+  const { ctx, camera, start, away } = await open(browser, { width: 390, height: 664, dart: true });
+  const lines = camera.getByTestId("camera-lines");
+  /** The outer ring and the bull of the drawn lines, against where the camera's board is on the page. */
+  const off = async () => {
+    const picture = (await camera.locator(".camera-picture").boundingBox())!;
+    const ring = await lines
+      .locator(".camera-lines__line")
+      .first()
+      .evaluate((p: SVGPathElement) => {
+        const only = p.cloneNode() as SVGPathElement;
+        only.setAttribute("d", p.getAttribute("d")!.split("M")[1]!.replace(/^/, "M"));
+        p.after(only);
+        const { x, y, width, height } = only.getBoundingClientRect();
+        only.remove();
+        return { x, y, width, height };
+      });
+    const px = picture.width / 1080;
+    return Math.max(
+      Math.abs(ring.width - 814 * px),
+      Math.abs(ring.height - 814 * px),
+      Math.abs(ring.x + ring.width / 2 - (picture.x + picture.width / 2)),
+      Math.abs(ring.y + ring.height / 2 - (picture.y + picture.height / 2)),
+    );
+  };
+  await expect(lines).toHaveAttribute("data-visible", "true");
+  await expect(lines).toHaveAttribute("data-size", "large");
+  expect(await off()).toBeLessThan(1.5);
+  const label = (await lines.getByText("20").boundingBox())!;
+  const picture = (await camera.locator(".camera-picture").boundingBox())!;
+  expect(label.x + label.width / 2).toBeCloseTo(picture.x + picture.width / 2, -1);
+  expect(label.y).toBeLessThan(picture.y + picture.height * 0.3);
+  // Nothing of it is in the way or read out.
+  await expect(lines).toHaveAttribute("aria-hidden", "true");
+  await expect(lines).toHaveCSS("pointer-events", "none");
+
+  await start();
+  await expect(lines).toHaveAttribute("data-size", "small");
+  expect(await off()).toBeLessThan(1.5);
+  await expect(lines.getByText("20")).toHaveCount(0);
+  // It saw the dart before there was a game. After a reload it counts, in the middle of the board.
+  await camera.reload();
+  await expect(camera.locator(".k-slot").first()).toContainText("DB");
+  const ring = (await lines.locator(".camera-lines__dart circle").last().boundingBox())!;
+  const small = (await camera.locator(".camera-picture").boundingBox())!;
+  expect(Math.abs(ring.x + ring.width / 2 - small.x - small.width / 2)).toBeLessThan(1.5);
+  expect(Math.abs(ring.y + ring.height / 2 - small.y - small.height / 2)).toBeLessThan(1.5);
+
+  // Someone stands in front of the board: the lines go long before the status says so.
+  await away(true);
+  await expect(lines).toHaveAttribute("data-visible", "false", { timeout: 3000 });
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 1 });
+  await away(false);
+  await expect(lines).toHaveAttribute("data-visible", "true");
+  await expect(lines.locator(".camera-lines__dart")).toHaveCount(1);
+  // Still there on a phone that is turned.
+  await camera.setViewportSize({ width: 664, height: 390 });
+  expect(await off()).toBeLessThan(1.5);
+  await ctx.setOffline(true);
+  await expect(camera.getByTestId("phone-bar")).toContainText("Offline");
+  await expect(lines).toHaveAttribute("data-visible", "true");
+  await freeze(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Camera paused", { timeout: 15_000 });
+  await expect(lines).toHaveCount(0);
+  await ctx.close();
+});
+
+for (const [where, breakIt] of [
+  [
+    "working out where the lines go",
+    () => {
+      // Only the smoothing uses it.
+      Math.exp = () => {
+        throw new Error("broken drawing");
+      };
+    },
+  ],
+  [
+    "putting them on the page",
+    () => {
+      const real: (this: number, digits?: number) => string = Reflect.get(Number.prototype, "toFixed");
+      Number.prototype.toFixed = function (this: number, digits?: number) {
+        if (digits === 3) throw new Error("broken drawing");
+        return real.call(this, digits);
+      };
+    },
+  ],
+] as const)
+  test(`an error in ${where} doesn't stop scoring`, async ({ browser }) => {
+    const { ctx, camera, start } = await open(browser, { width: 390, height: 664, dart: true });
+    await start();
+    await camera.addInitScript(breakIt);
+    const reported = camera.waitForRequest((r) => r.url().endsWith("/api/client-errors"));
+    await camera.reload();
+    expect((await reported).postData()).toContain("broken drawing");
+    await expect(camera.locator(".k-slot").first()).toContainText("DB");
+    await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+    await camera.getByRole("button", { name: "Miss", exact: true }).click();
+    await expect(camera.locator(".k-slot.is-now")).toContainText("3");
+    await expect(camera.getByTestId("crashed")).toHaveCount(0);
+    await ctx.close();
+  });
+
+test("a board that is small in the picture gives a hint, only while waiting for a game", async ({ browser }) => {
+  const { ctx, camera, start, away } = await open(browser, { width: 320, height: 568 });
+  const hint = camera.getByTestId("camera-hint");
+  const warning = camera.getByText("Experimental: check each dart.");
+  await camera.waitForTimeout(2500);
+  await expect(hint).toBeEmpty();
+  await expect(warning).toBeVisible();
+  await camera.evaluate(() => void Object.assign(window, { small: true }));
+  await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
+  await expect(warning).toHaveCount(0);
+  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
+  await shot(camera, "hint-320x568");
+  // The board is gone: one thing to say at a time.
+  await away(true);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Board not in view", { timeout: 6000 });
+  await expect(hint).toBeEmpty();
+  await away(false);
+  await start();
+  await expect(hint).toHaveCount(0);
   await ctx.close();
 });
 

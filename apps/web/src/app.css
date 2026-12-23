@@ -1502,6 +1502,66 @@ a {
 .camera-picture[data-dimmed="true"] video {
   opacity: 0.35;
 }
+/* The board as the model sees it. Sizes are in pixels on the screen, at every size of the picture. */
+.camera-lines {
+  --line: 1.5px;
+  --edge: 3.5px;
+  --twenty-line: 2.5px;
+  --twenty-edge: 4.5px;
+  --edge-colour: color-mix(in srgb, var(--k-board-wire) 60%, transparent);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: camera-lines-in var(--k-dur-state);
+}
+.camera-lines[data-size="small"] {
+  --line: 1px;
+  --edge: 2.5px;
+  --twenty-line: 1.5px;
+  --twenty-edge: 3px;
+}
+.camera-lines[data-visible="false"] {
+  opacity: 0;
+  transition: opacity var(--k-dur-state);
+}
+.camera-lines__line,
+.camera-lines__edge {
+  fill: none;
+  stroke: var(--k-camera-line);
+  stroke-width: var(--line);
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.camera-lines__edge {
+  stroke: var(--edge-colour);
+  stroke-width: var(--edge);
+}
+.camera-lines__line.is-twenty {
+  stroke-width: var(--twenty-line);
+}
+.camera-lines__edge.is-twenty {
+  stroke-width: var(--twenty-edge);
+}
+.camera-lines text {
+  fill: var(--k-camera-line);
+  stroke: var(--edge-colour);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  font: var(--k-weight-bold) 13px var(--k-font);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+.camera-lines__dart {
+  animation: camera-lines-in var(--k-dur-state);
+}
+@keyframes camera-lines-in {
+  from {
+    opacity: 0;
+  }
+}
 .camera-picture__text {
   position: absolute;
   inset: 0;
@@ -1565,6 +1625,13 @@ a {
 .camera-settings .source-choice,
 .camera-settings .source-choice > select {
   min-height: 48px;
+}
+.camera-hint {
+  font-size: var(--k-text-sm);
+}
+/* Still there for screen readers, which only read what changes in it, but without a gap. */
+.camera-hint:empty {
+  position: absolute;
 }
 .camera-warning {
   font-size: var(--k-text-sm);
