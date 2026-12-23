@@ -198,6 +198,26 @@ describe("when the lines show", () => {
   });
 });
 
+it("can be taken away at once, with its hint, until the detector starts again", () => {
+  const { board, see, lines, visible } = results();
+  // Far away: 300 mm at 2.5 m is small in the picture.
+  const far = camera(0, { metres: 2.5 });
+  see(far, { times: 30 });
+  expect(visible()).toBe(true);
+  expect(board.hints.current()).toBe("far");
+  board.takeAway();
+  expect(lines()).toBeNull();
+  expect(board.hints.current()).toBeNull();
+  board.event({ type: "status", status: "no-board" });
+  board.event({ type: "status", status: "ready" });
+  see(far, { times: 30 });
+  expect(lines()).toBeNull();
+  expect(board.hints.current()).toBeNull();
+  board.event({ type: "status", status: "starting" });
+  see(far, { times: 2 });
+  expect(visible()).toBe(true);
+});
+
 describe("where the lines are", () => {
   it("moves calmly within 10 mm: most of the way in 400 ms, and there within about a second and a half", () => {
     const { see, off } = results();

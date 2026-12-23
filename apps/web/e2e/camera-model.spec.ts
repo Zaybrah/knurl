@@ -487,6 +487,156 @@ test("a camera log that can't be stored says so, and scoring goes on", async ({ 
   await ctx.close();
 });
 
+/** Darts tapped on the camera page still reach the scoreboard, and the model still sees the board. */
+async function scores(camera: Page, scoreboard: Page, round: number) {
+  await camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(scoreboard.getByTestId("round")).toHaveText(`Round ${round}`);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+}
+
+async function recordingCamera(browser: Browser, code: string, prepare: () => void) {
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: false })));
+  await camera.addInitScript(prepare);
+  await camera.reload();
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await openSettings(camera);
+  await camera.getByText("Camera log", { exact: true }).click();
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  await expect(camera.getByTestId("log-recording")).toHaveText("Recording log");
+  /** How often recording started, and how many seconds of it are in the file. */
+  const saved = async () => {
+    const download = camera.waitForEvent("download");
+    await camera.getByRole("button", { name: /Save log/ }).click();
+    const lines = (await readFile(await (await download).path(), "utf8"))
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { t: number; type: string });
+    const frames = lines.filter((l) => l.type === "frame");
+    const gaps = frames.slice(1).map((l, i) => l.t - frames[i]!.t);
+    return { starts: lines.filter((l) => l.type === "start").length, gap: Math.max(...gaps), last: frames.at(-1)!.t };
+  };
+  return { camera, saved };
+}
+
+test("a camera log goes on when the browser closes its storage connection", async ({ browser }) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const { camera, saved } = await recordingCamera(browser, code, () => {
+    const page = Object.assign(window, { connections: [] as IDBDatabase[] });
+    const transaction: IDBDatabase["transaction"] = Reflect.get(IDBDatabase.prototype, "transaction");
+    IDBDatabase.prototype.transaction = function (...args) {
+      if (!page.connections.includes(this)) page.connections.push(this);
+      return transaction.apply(this, args);
+    };
+  });
+  /** What Safari does in the background. Returns how many connections there have been. */
+  const close = () =>
+    camera.evaluate(() => {
+      const { connections } = window as unknown as { connections: IDBDatabase[] };
+      connections.forEach((c) => c.close());
+      return connections.length;
+    });
+  await expect(camera.getByRole("button", { name: /Save log/ })).toBeVisible({ timeout: 10_000 });
+  expect(await close()).toBe(1);
+  const closed = await camera.evaluate(() => Date.now());
+  await scores(camera, scoreboard, 2);
+  for (let i = 0; i < 8; i++) {
+    await camera.waitForTimeout(1000);
+    await expect(camera.getByTestId("log-recording")).toHaveText("Recording log", { timeout: 1 });
+  }
+  // Closed again, and now the first to notice is saving.
+  expect(await close()).toBe(2);
+  const { starts, gap, last } = await saved();
+  expect(starts).toBe(1);
+  expect(gap).toBeLessThan(1500);
+  expect(last).toBeGreaterThan(closed + 7000);
+  await expect(camera.getByTestId("log-recording")).toHaveText("Recording log");
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("a camera log says so when the storage never answers, and goes on when it does", async ({ browser }) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const { camera, saved } = await recordingCamera(browser, code, () => {
+    // Opening the database takes until `answer` is called.
+    const page = window as unknown as { answer: () => void };
+    const answered = new Promise<void>((resolve) => (page.answer = resolve));
+    const open: IDBFactory["open"] = Reflect.get(IDBFactory.prototype, "open");
+    IDBFactory.prototype.open = function (...args) {
+      const request = open.apply(this, args);
+      Object.defineProperty(request, "onsuccess", {
+        set: (handler: (e: Event) => void) =>
+          request.addEventListener("success", (e) => void answered.then(() => handler(e))),
+      });
+      return request;
+    };
+  });
+  const label = camera.getByTestId("log-recording");
+  await expect(label).toHaveText("Log stopped", { timeout: 25_000 });
+  await expect(camera.getByTestId("camera-log").getByRole("alert")).toContainText("storage doesn't respond");
+  await scores(camera, scoreboard, 2);
+  await camera.evaluate(() => (window as unknown as { answer: () => void }).answer());
+  await expect(label).toHaveText("Recording log");
+  await expect(camera.getByTestId("camera-log").getByRole("alert")).toHaveCount(0);
+  await scores(camera, scoreboard, 3);
+  await camera.waitForTimeout(1000);
+  expect((await saved()).starts).toBe(2);
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("after deleting a camera log while the storage doesn't answer, nothing is recorded, also after a reload", async ({
+  browser,
+}) => {
+  const { ctx, code } = await room(browser);
+  const { camera } = await recordingCamera(browser, code, () => {
+    // Nothing is stored between `hold` and `answer`.
+    const page = Object.assign(window, { hold: () => {}, answer: () => {} });
+    let answered = Promise.resolve();
+    page.hold = () => void (answered = new Promise((resolve) => (page.answer = resolve)));
+    const add: IDBObjectStore["add"] = Reflect.get(IDBObjectStore.prototype, "add");
+    IDBObjectStore.prototype.add = function (...args) {
+      const request = add.apply(this, args);
+      const wait = answered;
+      Object.defineProperty(request, "onsuccess", {
+        set: (handler: (e: Event) => void) =>
+          request.addEventListener("success", (e) => void wait.then(() => handler(e))),
+      });
+      return request;
+    };
+  });
+  const call = (what: "hold" | "answer") =>
+    camera.evaluate((w) => (window as unknown as Record<string, () => void>)[w]!(), what);
+  const label = camera.getByTestId("log-recording");
+  const save = camera.getByRole("button", { name: /Save log/ });
+  await expect(save).toBeVisible({ timeout: 10_000 });
+  await call("hold");
+  await expect(label).toHaveText("Log stopped", { timeout: 25_000 });
+  camera.on("dialog", (d) => void d.accept());
+  await camera.getByRole("button", { name: "Delete log" }).click();
+  await call("answer");
+  await expect(save).toHaveCount(0);
+  await expect(label).toHaveCount(0);
+
+  const nothing = async () => {
+    await camera.waitForTimeout(6500);
+    await expect(label).toHaveCount(0);
+    await expect(save).toHaveCount(0);
+  };
+  await nothing();
+  await camera.reload();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await openSettings(camera);
+  await camera.getByText("Camera log", { exact: true }).click();
+  await nothing();
+  await camera.getByRole("button", { name: "Start recording" }).click();
+  await expect(label).toHaveText("Recording log");
+  await expect(save).toBeVisible({ timeout: 10_000 });
+  await camera.context().close();
+  await ctx.close();
+});
+
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));

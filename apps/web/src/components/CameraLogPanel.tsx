@@ -123,8 +123,10 @@ export function CameraLogPanel({ log, available }: { log: CameraLog; available: 
               <Button
                 variant="ghost"
                 onClick={() => {
-                  if (window.confirm("Delete the camera log from this phone?"))
-                    attempt(log.clear(), "The log could not be deleted. Try again.");
+                  if (!window.confirm("Delete the camera log from this phone?")) return;
+                  // Not after a reload either, when recording had stopped by itself.
+                  remember(false);
+                  attempt(log.clear(), "The log could not be deleted. Try again.");
                 }}
               >
                 Delete log
