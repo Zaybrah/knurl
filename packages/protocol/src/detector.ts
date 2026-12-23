@@ -177,7 +177,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
           .then((frame) => {
             if (!running) return;
             lastDone = now();
-            const events = tracker.update(frame);
+            const events = tracker.update(frame, lastDone);
             if (replaced) {
               replaced = null;
               // The tracker only reports status changes, so restore the status that was replaced.

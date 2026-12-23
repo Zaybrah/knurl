@@ -33,7 +33,7 @@ describe("TurnTracker when a person ends the visit", () => {
     expect(darts(show(t, 20, [d, logo]))).toEqual([]);
 
     t.visitOver();
-    show(t, 6, [logo]);
+    show(t, 50, [logo]);
     expect(darts(show(t, 5, [e, logo]))).toEqual(["S3 new visit"]);
     expect(darts(show(t, 5, [e, f, logo]))).toEqual(["S11"]);
     // Three darts and the false tip, which is stronger than one of them.
@@ -51,7 +51,7 @@ describe("TurnTracker when a person ends the visit", () => {
     expect(darts(show(t, 30, [a, b, c]))).toEqual([]);
     expect(darts(show(t, 4, [b, c]))).toEqual([]);
     expect(darts(show(t, 4, [c]))).toEqual([]);
-    expect(darts(show(t, 8, []))).toEqual(["takeout"]);
+    expect(darts(show(t, 50, []))).toEqual(["takeout"]);
     expect(darts(show(t, 5, [a]))).toEqual(["S20"]);
   });
 
@@ -70,18 +70,91 @@ describe("TurnTracker when a person ends the visit", () => {
   it("counts a new dart where one was that has come out", () => {
     const t = new TurnTracker();
     show(t, 5, [a, b, logo]);
-    show(t, 10, [logo]);
     t.visitOver();
-    show(t, 10, [logo]);
+    // At 10 frames a second.
+    show(t, 50, [logo]);
     expect(darts(show(t, 3, [a, logo]))).toEqual(["S20 new visit"]);
   });
 
-  it("counts a clear dart where only something weak was", () => {
+  it("goes by the clock on a slow phone, but never by less than 5 frames", () => {
+    for (const [ms, frames] of [
+      [1000, 5],
+      [3000, 5],
+      [500, 10],
+    ] as const) {
+      const back = (after: number) => {
+        const t = new TurnTracker();
+        let at = 0;
+        const look = (times: number, ...d: Tip[]) =>
+          Array.from({ length: times }, () => t.update({ boardFound: true, darts: d }, (at += ms))).flat();
+        look(5, a, b, logo);
+        t.visitOver();
+        look(after, logo);
+        return darts(look(3, a, logo));
+      };
+      expect(back(frames - 1)).toEqual([]);
+      expect(back(frames)).toEqual(["S20 new visit"]);
+    }
+  });
+
+  it("doesn't count a dart again that was hidden while the others stayed in view", () => {
+    for (const hidden of [5, 12, 40]) {
+      const t = new TurnTracker();
+      show(t, 5, [a, b, c]);
+      t.visitOver();
+      show(t, 3, [a, b, c]);
+      show(t, hidden, [b, c]);
+      expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
+    }
+  });
+
+  it("doesn't count darts again that come back after the board seemed empty for a moment", () => {
+    const t = new TurnTracker();
+    show(t, 5, [a, b, c]);
+    t.visitOver();
+    expect(darts(show(t, 12, []))).toEqual(["takeout"]);
+    expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
+    show(t, 50, []);
+    expect(darts(show(t, 3, [a]))).toEqual(["S20"]);
+  });
+
+  it("doesn't count a dart again that was pushed aside when the one beside it came out", () => {
+    for (const mm of [5, 9, 12, 18]) {
+      const t = new TurnTracker();
+      show(t, 5, [a, b, c]);
+      t.visitOver();
+      show(t, 3, [a, b, c]);
+      const pushed = { ...a, boardX: a.boardX + mm };
+      expect(darts(show(t, 10, [pushed, b]))).toEqual([]);
+      show(t, 4, [b]);
+      expect(darts(show(t, 10, [pushed]))).toEqual([]);
+    }
+  });
+
+  it("doesn't count a dart that was hidden at that very moment", () => {
+    const t = new TurnTracker();
+    show(t, 5, [a, b, c]);
+    show(t, 30, [b, c]);
+    t.visitOver();
+    show(t, 5, [b, c]);
+    expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
+  });
+
+  it("keeps two darts apart when one is pushed towards the other", () => {
+    const t = new TurnTracker();
+    const beside = { ...a, boardX: a.boardX + 18 };
+    show(t, 5, [a, beside, c]);
+    t.visitOver();
+    show(t, 6, []);
+    expect(darts(show(t, 10, [{ ...a, boardX: a.boardX + 10 }, beside]))).toEqual([]);
+  });
+
+  it("doesn't count a dart that was hardly visible until then", () => {
     const t = new TurnTracker();
     show(t, 5, [a], [{ ...c, confidence: 0.12 }]);
     t.visitOver();
     show(t, 6, [], [{ ...c, confidence: 0.12 }]);
-    expect(darts(show(t, 3, [c]))).toEqual(["S5"]);
+    expect(darts(show(t, 10, [c]))).toEqual([]);
   });
 
   it("gives the darts back when that is undone", () => {
@@ -105,6 +178,7 @@ describe("TurnTracker when a person ends the visit", () => {
     expect(darts(show(t, 5, []))).toEqual(["takeout"]);
     t.visitOver();
     t.visitOver();
+    show(t, 50, []);
     expect(darts(show(t, 3, [a]))).toEqual(["S20"]);
     expect(darts(show(t, 5, []))).toEqual(["takeout"]);
   });
