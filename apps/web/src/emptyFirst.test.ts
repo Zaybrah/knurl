@@ -8,15 +8,15 @@ const [T20, S6, D3] = [tip(0, -102), tip(120, 0), tip(0, 165)];
 /** Printed on the board, outside the double ring. */
 const LOGO = tip(130, 135);
 
-let playing: boolean | null;
+let turn: string | false | null;
 let waits: (number | null)[];
 let emptied: number;
 let first: EmptyFirst;
 let tracker: TurnTracker;
 beforeEach(() => {
-  [playing, waits, emptied] = [true, [], 0];
+  [turn, waits, emptied] = ["g 0", [], 0];
   first = new EmptyFirst(
-    () => playing,
+    () => turn,
     (w) => waits.push(w),
     () => emptied++,
   );
@@ -39,15 +39,33 @@ function look(times: number, ...darts: ReturnType<typeof tip>[]) {
   return out;
 }
 
-it("doesn't count what was in the board, and counts the darts after that", () => {
+it("doesn't count the darts that were in the board, but they end the turn when they come out", () => {
   expect(look(20, T20, S6)).toEqual([]);
   expect(waits).toEqual([1]);
-  // One of them comes out first. That doesn't end anyone's turn either.
+  // One of them comes out first.
   expect(look(20, S6)).toEqual([]);
+  expect(look(20)).toEqual(["takeout"]);
+  turn = "g 1";
+  expect(waits).toEqual([1, null]);
+  expect(look(5, T20)).toEqual(["T20"]);
+  expect(look(5, T20, S6)).toEqual(["S6"]);
+  expect(look(10)).toEqual(["takeout"]);
+});
+
+it("also with a third dart that is thrown meanwhile, tapped or not", () => {
+  look(20, T20, S6);
+  expect(look(20, T20, S6, D3)).toEqual([]);
+  expect(look(20)).toEqual(["takeout"]);
+  turn = "g 1";
+  expect(look(5, T20)).toEqual(["T20"]);
+});
+
+it("ends no turn when someone already did, during the wait", () => {
+  look(20, T20, S6);
+  turn = "g 1";
   expect(look(20)).toEqual([]);
   expect([waits, emptied]).toEqual([[1, null], 1]);
   expect(look(5, T20)).toEqual(["T20"]);
-  expect(look(5, T20, S6)).toEqual(["S6"]);
   expect(look(10)).toEqual(["takeout"]);
 });
 
@@ -73,27 +91,28 @@ it("needs to see the board for it", () => {
 });
 
 it("waits when it starts before the room says whether there is a game, until it hears that there is none", () => {
-  playing = null;
+  turn = null;
   start();
   expect(look(5, T20)).toEqual([]);
-  playing = true;
+  turn = "g 4";
   expect(look(5, T20, S6)).toEqual([]);
   expect(waits).toEqual([1, 2]);
+  expect(look(10)).toEqual(["takeout"]);
 
-  playing = null;
+  turn = null;
   start();
   look(1, T20);
-  playing = false;
+  turn = false;
   expect(look(5, T20)).toEqual(["T20"]);
   expect(waits.at(-1)).toBeNull();
 });
 
 it("waits for nothing without a game, and again after each start during one", () => {
-  playing = false;
+  turn = false;
   start();
   expect(waits.at(-1)).toBeNull();
   expect(look(5, T20)).toEqual(["T20"]);
-  playing = true;
+  turn = "g 0";
   start();
   start();
   expect(waits.at(-1)).toBe(3);
