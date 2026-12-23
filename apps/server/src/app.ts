@@ -22,6 +22,7 @@ import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
 import { trainingRoutes } from "./training/routes";
 import { hasTraining, TrainingStore, type TrainingOptions } from "./training/training-store";
+import { videoTest, type VideoTestOptions } from "./video-test";
 
 export interface AppOptions {
   store: Store;
@@ -30,6 +31,8 @@ export interface AppOptions {
    * delete any; those of before still lose what links them to a room.
    */
   training?: Omit<TrainingOptions, "now" | "turnsOf"> | undefined;
+  /** The test page for live video from a phone to a TV. */
+  videoTest?: boolean | VideoTestOptions;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
   /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
@@ -341,6 +344,7 @@ export async function buildApp(o: AppOptions) {
 
   if (training && o.training?.code !== undefined)
     await app.register(trainingRoutes({ store: training, now }), { prefix: "/api/training" });
+  if (o.videoTest) await app.register(videoTest(o.videoTest === true ? {} : o.videoTest), { prefix: "/api/tv" });
 
   // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
   // how many one address can hold open without joining. The total bounds them however many addresses

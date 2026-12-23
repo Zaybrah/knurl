@@ -53,7 +53,13 @@ importers:
       fastify:
         specifier: ^5.12.10
         version: 5.12.10
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
     devDependencies:
+      '@types/qrcode':
+        specifier: ^1.5.6
+        version: 1.5.6
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
