@@ -125,14 +125,23 @@ export class TurnTracker {
     if (!this.over) this.oldBefore = this.old;
     this.over = true;
     this.candidates = [];
+    const { matchRadiusMm } = this.o;
     const old = [...this.old];
-    const seen = [this.known, ...this.recent.map((r) => r.tips.map((t) => ({ x: t.boardX, y: t.boardY })))];
-    for (const points of seen) {
+    const add = (points: Point[], seenAt: number) => {
       const tips = points.map(({ x, y }) => ({ boardX: x, boardY: y, segment: "", confidence: 1 }));
-      matchTips(tips, old, old.length, this.o.matchRadiusMm).forEach((j, i) => {
-        if (j < 0) old.push({ ...points[i]!, seenAt: this.at, unseen: 0 });
+      matchTips(tips, old, old.length, matchRadiusMm).forEach((j, i) => {
+        if (j < 0) old.push({ ...points[i]!, seenAt, unseen: 0 });
       });
-    }
+    };
+    // The latest first: that is when it was last seen.
+    for (const r of [...this.recent].reverse())
+      add(
+        r.tips.map((t) => ({ x: t.boardX, y: t.boardY })),
+        r.at,
+      );
+    // One that hasn't been seen for longer is out, unless a dart that came after it is still there and can hide it.
+    const isSeen = (p: Point) => this.recent.some((r) => r.tips.some((t) => dist(p, t) <= matchRadiusMm));
+    add(this.known.slice(0, this.known.map(isSeen).lastIndexOf(true) + 1), this.at);
     this.old = old.map(({ x, y, seenAt, unseen }) => ({ x, y, seenAt, unseen }));
   }
 

@@ -170,6 +170,40 @@ describe("TurnTracker when a person ends the visit", () => {
     expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
   });
 
+  it("lets a quick next player hit the same places when the darts were already out before Next", () => {
+    const t = new TurnTracker();
+    show(t, 5, [logo]);
+    show(t, 5, [a, b, logo]);
+    // The false tip keeps the turn open, so someone presses Next in the end.
+    show(t, 40, [logo]);
+    t.visitOver();
+    show(t, 15, [logo]);
+    expect(darts(show(t, 5, [a, logo]))).toEqual(["S20 new visit"]);
+    expect(darts(show(t, 5, [a, b, logo]))).toEqual(["S15"]);
+  });
+
+  it("doesn't let someone in front of the board use up that time", () => {
+    const t = new TurnTracker();
+    show(t, 5, [logo]);
+    show(t, 5, [a, b, logo]);
+    for (let i = 0; i < 80; i++) t.update({ boardFound: false, darts: [] });
+    show(t, 1, [logo]);
+    t.visitOver();
+    show(t, 5, [logo]);
+    expect(darts(show(t, 10, [a, b, logo]))).toEqual([]);
+  });
+
+  it("doesn't count a dart that was behind a later one for a long time, when that one comes out", () => {
+    const t = new TurnTracker();
+    show(t, 5, [a]);
+    show(t, 5, [a, b]);
+    show(t, 100, [b, c]);
+    t.visitOver();
+    show(t, 10, [b, c]);
+    expect(darts(show(t, 10, [a, b]))).toEqual([]);
+    expect(darts(show(t, 10, [a]))).toEqual([]);
+  });
+
   it("keeps two darts apart when one is pushed towards the other", () => {
     const t = new TurnTracker();
     const beside = { ...a, boardX: a.boardX + 18 };
