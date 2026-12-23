@@ -79,7 +79,7 @@ it("records frames, what was sent, the answers and the game's state", async () =
   log.received({ type: "ack", op: "o1", result: "merged" });
   log.received(state({ type: "correct", turn: 3, index: 0, dart: { segment: "S20" } }));
   expect(await lines(log)).toEqual([
-    { t: 5000, type: "start", format: 1, version: "abc" },
+    { t: 5000, type: "start", format: 2, version: "abc" },
     { t: 5000, type: "camera", width: 1920, height: 1080 },
     { t: 5000, type: "frame", ms: 42, board: true, tips: [[1.2, -102.4, "T20", 0.912]] },
     { t: 5000, type: "frame", ms: 42, board: true, tips: [] },
@@ -87,7 +87,7 @@ it("records frames, what was sent, the answers and the game's state", async () =
       t: 5000,
       type: "sent",
       what: "throw",
-      op: "o1",
+      op: 1,
       dart: { segment: "T20", x: 1.2, y: -102.4 },
       source: "knurl-onnx",
       visit: 4,
@@ -96,12 +96,12 @@ it("records frames, what was sent, the answers and the game's state", async () =
       turn: 3,
       darts: 1,
     },
-    { t: 5000, type: "answer", op: "o1", result: "merged" },
+    { t: 5000, type: "answer", op: 1, result: "merged" },
     {
       t: 5000,
       type: "state",
       seq: 12,
-      game: "g1",
+      game: 1,
       turn: 3,
       player: 1,
       darts: ["T20"],
@@ -109,6 +109,83 @@ it("records frames, what was sent, the answers and the game's state", async () =
       by: "remote",
     },
   ]);
+});
+
+it("numbers games and this phone's commands, and starts again with each recording", async () => {
+  const log = new CameraLog(memory().pieces, () => 0);
+  const send = (op: string) =>
+    log.sent({ type: "takeout", id: op, op, expect: { game: "g1", turn: 0, darts: 1, after: "before" } });
+  const game = (id: string, op?: string) => {
+    const m = state({ type: "takeout", op, expect: { game: id, turn: 0, darts: 1, after: "before" } });
+    if (m.type === "state") m.game!.id = id;
+    log.received(m);
+  };
+  log.start({});
+  send("a");
+  send("b");
+  send("a");
+  game("g1", "b");
+  game("g2", "from another phone");
+  game("g1");
+  log.received({ type: "error", code: "game-moved", message: "Too late for Ann", id: "b" });
+  await log.stop();
+  log.start({});
+  game("g2");
+  send("b");
+  const all = await lines(log);
+  expect(all.map((l) => [l.type, l.op, l.game, (l.cause as { op?: number } | undefined)?.op])).toEqual([
+    ["start", undefined, undefined, undefined],
+    ["sent", 1, undefined, undefined],
+    ["sent", 2, undefined, undefined],
+    ["sent", 1, undefined, undefined],
+    ["state", undefined, 1, 2],
+    ["state", undefined, 2, undefined],
+    ["state", undefined, 1, undefined],
+    ["refused", 2, undefined, undefined],
+    ["stop", undefined, undefined, undefined],
+    ["start", undefined, undefined, undefined],
+    ["state", undefined, 1, undefined],
+    ["sent", 1, undefined, undefined],
+  ]);
+  expect(all[4]!.cause).toEqual({ type: "takeout", op: 2, expect: { turn: 0, darts: 1 } });
+});
+
+it("writes only what it knows of each command, whatever else is in it", async () => {
+  const log = new CameraLog(memory().pieces);
+  log.start({});
+  const secret = {
+    id: "SECRET",
+    op: "SECRET",
+    name: "SECRET",
+    expect: { game: "SECRET", turn: 1, darts: 0, after: "SECRET" },
+  };
+  const dart = { segment: "S5", x: 1, y: 2, confidence: 0.5, by: "SECRET" };
+  const view = { id: "SECRET", visit: 1 };
+  for (const command of [
+    { type: "throw", dart, source: "SECRET", view, ...secret },
+    { type: "visit", visit: { total: 60, darts: 3, by: "SECRET" }, ...secret },
+    { type: "takeout", view, ...secret },
+    { type: "correct", turn: 1, index: 0, dart, ...secret },
+    { type: "undo", ...secret },
+    { type: "game.abandon", ...secret },
+    { type: "game.start", config: { kind: "x01", players: ["SECRET"] }, ...secret },
+    { type: "from a later version", ...secret },
+  ]) {
+    const m = state(command);
+    log.received({ ...m, applied: ["SECRET"] } as ServerMessage);
+    if (command.type === "throw" || command.type === "takeout") log.sent(command as never);
+  }
+  log.received({ type: "welcome", protocol: 4, room: "SECRET", clientId: "SECRET", role: "camera" });
+  log.received({ type: "members", members: [{ clientId: "SECRET", role: "remote", name: "SECRET" }] });
+  log.received({ type: "error", code: "bad-message", message: "SECRET", id: "SECRET" });
+  expect(await (await log.file()).text()).not.toContain("SECRET");
+  const all = await lines(log);
+  expect(all[1]!.cause).toEqual({
+    type: "throw",
+    dart: { segment: "S5", x: 1, y: 2, confidence: 0.5 },
+    source: "other",
+    expect: { turn: 1, darts: 0 },
+  });
 });
 
 it("keeps names and the camera's secret id out of the file", async () => {
