@@ -62,11 +62,18 @@ export function PhoneBar({
 export const savesPictures = (m: Member) => m.role === "camera" && m.camera?.pictures === true;
 
 /**
+ * A phone that doesn't count darts by itself: someone taps them in, or nobody has chosen yet. An outside camera that
+ * says nothing about itself has a name.
+ */
+export const isIdle = (m: Member) => m.role === "camera" && !m.camera && !m.name;
+const isActive = (m: Member) => m.role === "camera" && !isIdle(m);
+
+/**
  * "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. On a
  * test evening it also says that no camera scores.
  */
 export function picturesText(members: Member[], testEvening: boolean): string | null {
-  const cameras = members.filter((m) => m.role === "camera").length;
+  const cameras = members.filter(isActive).length;
   const saving = members.filter(savesPictures).length;
   if (testEvening && cameras > 0) {
     const [who, only] = cameras === 1 ? ["Camera", "only saves"] : [`${cameras} cameras`, "only save"];
@@ -97,11 +104,18 @@ export function PicturesLine({ room }: { room: RoomConnection }) {
  */
 export function DeviceDots({ room: { members, testEvening } }: { room: RoomConnection }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
-  const cameras = members.filter((m) => m.role === "camera");
+  const cameras = members.filter(isActive);
   const named = cameras.length === 1 ? cameras[0]!.name?.trim() : undefined;
   const pictures = picturesText(members, testEvening);
   const cameraName =
-    pictures ?? (cameras.length > 1 ? `${cameras.length} cameras` : named ? `Camera: ${named}` : "Camera");
+    pictures ??
+    (cameras.length > 1
+      ? `${cameras.length} cameras`
+      : named
+        ? `Camera: ${named}`
+        : cameras.length === 1
+          ? "Camera"
+          : "Camera: not counting");
   return (
     <>
       {(["camera", "remote"] as const).map((role) => {

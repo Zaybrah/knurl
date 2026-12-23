@@ -1,6 +1,7 @@
 /** A test evening: people score by hand, and the camera only watches. SHOTS=<folder> */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { putDart } from "./drawn-dart";
 import { trainingPhone } from "./training-phone";
 import { TRAINING_CODE, TRAINING_URL, trainingServer } from "./training-server";
 
@@ -101,14 +102,14 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   await expect(p.camera.getByText("Score every dart on a remote.", { exact: false }).last()).toBeVisible();
   await p.camera.evaluate(() => scrollTo(0, 0));
   await shot(p.camera, "camera-waiting-390");
-  await expect(tv.getByTestId("device-pictures")).toHaveText("2 cameras only save pictures");
+  // Someone could tap on the other one, so it isn't a camera that watches.
+  await expect(tv.getByTestId("device-pictures")).toHaveText("Camera only saves pictures");
   await expect(tv.getByText("In this room · Test evening: enter every dart on a remote")).toBeVisible();
   await noProblems(tv, "lobby");
   await expect(banner).toBeVisible();
   await noProblems(remote, "remote without a game");
   await shot(remote, "remote-waiting-320");
   await second.close();
-  await expect(tv.getByTestId("device-pictures")).toHaveText("Camera only saves pictures");
   await shot(tv, "tv-lobby-1280");
   // The first page that opens after it knows it too.
   await remote.reload();
@@ -125,17 +126,20 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   const who = tv.getByTestId("device-remote");
   await expect(who).toHaveText("Score on a remote");
   await expect(tv.getByRole("button", { name: "Caller on" })).toBeVisible();
-  // The model sees a dart all the time. It isn't counted, and not shown either.
+  // The model sees a dart. It isn't counted, and not shown either.
   await expect(p.camera.getByTestId("camera-lines")).toBeVisible();
+  await putDart(p.camera, false);
+  await p.camera.waitForTimeout(2000);
+  await putDart(p.camera, true);
   await p.camera.waitForTimeout(3000);
   expect(await p.darts()).toBe(0);
   await expect(p.camera.locator(".camera-lines__dart")).toHaveCount(0);
 
-  // This model never sees a dart come out, and one from the game before gives no pictures. So start afresh.
+  // Again from the start of the page, with a dart in the board: here it doesn't have to come out first.
   await p.camera.reload();
   await expect(status).toHaveText("Watching, not scoring", { timeout: 30_000 });
   await p.camera.getByText("Camera settings", { exact: true }).click();
-  await expect.poll(p.stored, { timeout: 15_000 }).toEqual([["dart", 0, false]]);
+  await expect.poll(async () => (await p.stored()).at(-1), { timeout: 15_000 }).toEqual(["dart", 0, false]);
   expect(await p.darts()).toBe(0);
 
   await remote.getByRole("button", { name: "Miss", exact: true }).click();
@@ -193,7 +197,7 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   await p.remote({ type: "game.abandon" });
   await p.camera.getByText("Test evening:", { exact: true }).click();
   await expect(row).not.toBeChecked();
-  await expect(status).toHaveText("Ready");
+  await expect(status).toHaveText("Board found");
   await expect(bar).toContainText(`Room ${p.room} · Camera`);
   await expect(banner).toHaveCount(0);
   // Otherwise people would go on entering darts.
@@ -204,7 +208,9 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   await shot(remote, "remote-ended-320");
   // Darts from before a game are never sent, so the game comes first.
   await p.remote({ type: "game.start", config });
+  await putDart(p.camera, false);
   await p.go(true);
+  await putDart(p.camera, true);
   await expect(tv.getByTestId("device-camera")).toHaveText("Camera saves pictures");
   await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
   await expect(tv.getByTestId("device-remote")).toHaveText("Remote");
@@ -266,7 +272,14 @@ test("ends when the switch for pictures goes off, and says when it couldn't be c
   const other = await browser.newContext({ viewport: { width: 1024, height: 576 } });
   await withCaller(other);
   const [tv, second] = [await other.newPage(), await other.newPage()];
+  // One that watches, and one on which people can tap.
   await second.goto(`${TRAINING_URL}/r/${p.room}/camera`);
+  await second.evaluate(async (room) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "camera" }));
+    ws.send(JSON.stringify({ type: "camera.status", status: "watching", view: "second" }));
+  }, p.room);
   await tv.goto(`${TRAINING_URL}/r/${p.room}/scoreboard`);
   await p.remote({ type: "game.start", config });
   await expect(tv.getByTestId("device-remote")).toHaveText("No remote to score on");
@@ -281,7 +294,7 @@ test("ends when the switch for pictures goes off, and says when it couldn't be c
   await other.close();
 
   await p.camera.getByRole("switch", { name: "Save training pictures" }).click();
-  await expect(p.camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(p.camera.getByTestId("detector-status")).toHaveText("Board found");
   await expect(row).toHaveCount(0);
   await p.ctx.close();
 });

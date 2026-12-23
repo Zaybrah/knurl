@@ -20,14 +20,9 @@ export const cameraAllowed = () => window.isSecureContext && !!navigator.mediaDe
 export function useCameraStream(
   on: boolean,
   onVideo: (v: HTMLVideoElement | null) => void,
-  onFail?: () => void,
-): { video: RefObject<HTMLVideoElement | null>; error: string | null; clearError: () => void } {
+): { video: RefObject<HTMLVideoElement | null>; error: string | null } {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const failed = useRef(onFail);
-  useEffect(() => {
-    failed.current = onFail;
-  });
 
   useEffect(() => {
     if (!on || !cameraAllowed()) return;
@@ -64,7 +59,6 @@ export function useCameraStream(
       .catch((e: unknown) => {
         if (cancelled) return;
         setError(e instanceof Error ? e.message : String(e));
-        failed.current?.();
       });
     return () => {
       cancelled = true;
@@ -76,5 +70,5 @@ export function useCameraStream(
     };
   }, [on, onVideo]);
 
-  return { video, error, clearError: () => setError(null) };
+  return { video, error };
 }

@@ -122,7 +122,7 @@ test("Cricket on the TV, and the camera role", async ({ browser }) => {
   await shot(phone, "remote-cricket");
   const cam = await (await browser.newContext({ viewport: PHONE, deviceScaleFactor: 2 })).newPage();
   await cam.goto(`/r/${code}/camera`);
-  await expect(cam.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(cam.getByTestId("tapping-panel")).toBeVisible();
   await shot(cam, "camera");
 });
 

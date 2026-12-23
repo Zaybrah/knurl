@@ -380,5 +380,10 @@ describe("the words", () => {
     expect(picturesText([camera(true), camera(), tv], true)).toBe("2 cameras only save pictures");
     expect(picturesText([tv, camera()], true)).toBe("Camera only watches");
     expect(picturesText([camera(), camera()], true)).toBe("2 cameras only watch");
+    // A phone on which people tap isn't one that watches, or that could save pictures.
+    const idle = { clientId: "idle", role: "camera" } as const;
+    expect(picturesText([camera(true), idle], false)).toBe("Camera saves pictures");
+    expect(picturesText([camera(true), idle], true)).toBe("Camera only saves pictures");
+    expect(picturesText([idle], true)).toBeNull();
   });
 });
