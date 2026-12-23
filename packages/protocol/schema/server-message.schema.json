@@ -93,6 +93,9 @@
             ],
             "additionalProperties": false
           }
+        },
+        "testEvening": {
+          "type": "boolean"
         }
       },
       "required": [

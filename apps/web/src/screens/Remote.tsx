@@ -6,7 +6,7 @@ import {
   type GameState,
   type TurnSummary,
 } from "@knurl/rules";
-import { Board, Button, DartSlots, Legs, spokenSegment, type BoardSelection } from "@knurl/ui";
+import { Banner, Board, Button, DartSlots, Legs, spokenSegment, type BoardSelection } from "@knurl/ui";
 import { Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "wouter";
@@ -170,6 +170,11 @@ export function Remote({ code }: { code: string }) {
         {region}
         <main className="phone">
           <PhoneBar code={code} room={room} />
+          {room.testEvening && (
+            <Banner tone="info">
+              Test evening: the camera only watches and its darts don't count. Enter every dart here.
+            </Banner>
+          )}
           {game?.finished && (
             <section className="stack" aria-label="Result">
               <GameResult game={game} as="h2" className="phone-title" />
@@ -222,7 +227,8 @@ export function Remote({ code }: { code: string }) {
   const current = currentTurn(game);
   const previous = game.previousTurn ?? undefined;
   const lastDart = current.darts.at(-1);
-  const totalMode = game.kind === "x01" && input === "total";
+  // On a test evening every dart counts: a total doesn't say where they landed. The choice itself is kept for later.
+  const totalMode = game.kind === "x01" && input === "total" && !room.testEvening;
 
   const at = () => expectFrom(snapshot!.id, game);
   const enter = (dart: Dart) => {
@@ -329,7 +335,11 @@ export function Remote({ code }: { code: string }) {
           room={room}
           offline="Connection lost. Keep scoring: your taps are kept and sent when it is back."
           offlineLine={`Offline · ${waitingCount === 0 ? "nothing" : waitingCount} waiting`}
-          context={`${gameLabel(game.log.config).split(" · ")[0]}${game.legsToWin > 1 ? ` · Leg ${game.leg + 1}` : ""}`}
+          context={
+            room.testEvening
+              ? "Test evening"
+              : `${gameLabel(game.log.config).split(" · ")[0]}${game.legsToWin > 1 ? ` · Leg ${game.leg + 1}` : ""}`
+          }
         />
         <div className="remote-head" data-testid="remote-player">
           <div>
@@ -376,7 +386,7 @@ export function Remote({ code }: { code: string }) {
             </span>
           </p>
         )}
-        {game.kind === "x01" && (
+        {game.kind === "x01" && !room.testEvening && (
           <Seg
             label="Score by"
             hideLabel
@@ -475,7 +485,9 @@ export function Remote({ code }: { code: string }) {
                               ? lastDart
                                 ? "This visit has darts: finish it on the board (Darts)"
                                 : "Enter the visit's score"
-                              : "Tap where the dart landed"}
+                              : room.testEvening
+                                ? "The camera only watches: tap every dart"
+                                : "Tap where the dart landed"}
             </p>
           )}
         </div>

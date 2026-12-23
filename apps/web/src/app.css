@@ -107,6 +107,12 @@ a {
   font-size: var(--k-text-sm);
   color: var(--k-ink-muted);
 }
+/* At 320 px, "Room WQS7QP · Test evening" fits just beside "Connected". */
+@media (max-width: 340px) {
+  .phone-bar.spread {
+    gap: var(--k-space-2);
+  }
+}
 .phone-title {
   font-size: var(--k-text-2xl);
   font-weight: var(--k-weight-bold);
@@ -1669,6 +1675,9 @@ a {
 .camera-warning {
   font-size: var(--k-text-sm);
   color: var(--k-ink-muted);
+}
+.camera-warning.is-test {
+  color: var(--k-ink);
 }
 @media (max-height: 600px) {
   .camera-model {

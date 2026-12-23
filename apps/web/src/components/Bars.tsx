@@ -61,10 +61,17 @@ export function PhoneBar({
 
 export const savesPictures = (m: Member) => m.role === "camera" && m.camera?.pictures === true;
 
-/** "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. */
-export function picturesText(members: Member[]): string | null {
+/**
+ * "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. On a
+ * test evening it also says that no camera scores.
+ */
+export function picturesText(members: Member[], testEvening: boolean): string | null {
   const cameras = members.filter((m) => m.role === "camera").length;
   const saving = members.filter(savesPictures).length;
+  if (testEvening && cameras > 0) {
+    const [who, only] = cameras === 1 ? ["Camera", "only saves"] : [`${cameras} cameras`, "only save"];
+    return saving > 0 ? `${who} ${only} pictures` : `${who} only ${cameras === 1 ? "watches" : "watch"}`;
+  }
   if (saving === 0) return null;
   if (cameras === 1) return "Camera saves pictures";
   if (saving === cameras) return `${cameras} cameras save pictures`;
@@ -72,8 +79,8 @@ export function picturesText(members: Member[]): string | null {
 }
 
 /** For TV screens that don't show which devices there are. */
-export function PicturesLine({ members }: { members: Member[] }) {
-  const text = picturesText(members);
+export function PicturesLine({ room }: { room: RoomConnection }) {
+  const text = picturesText(room.members, room.testEvening);
   if (!text) return null;
   return (
     <span className="device device--pictures" data-testid="device-pictures">
@@ -88,11 +95,11 @@ export function PicturesLine({ members }: { members: Member[] }) {
  * names itself in its hello (an outside detector) is shown as "Camera: Garage rig": always after the role,
  * so a camera named "Remote" can't pass for one, and cut short when long (the full name is in the title).
  */
-export function DeviceDots({ members }: { members: Member[] }) {
+export function DeviceDots({ room: { members, testEvening } }: { room: RoomConnection }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
   const cameras = members.filter((m) => m.role === "camera");
   const named = cameras.length === 1 ? cameras[0]!.name?.trim() : undefined;
-  const pictures = picturesText(members);
+  const pictures = picturesText(members, testEvening);
   const cameraName =
     pictures ?? (cameras.length > 1 ? `${cameras.length} cameras` : named ? `Camera: ${named}` : "Camera");
   return (

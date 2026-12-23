@@ -43,6 +43,14 @@
   background: var(--k-on-brass);
   transform: translateX(20px);
 }
+.training-switch:has(input:disabled) {
+  cursor: default;
+}
+.training-switch input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.training-panel__test p:empty,
 .training-panel__said:empty {
   display: none;
 }

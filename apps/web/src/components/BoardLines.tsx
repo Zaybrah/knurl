@@ -6,18 +6,21 @@ import type { DrawnBoard } from "../drawnBoard";
 
 /**
  * The board as the model sees it, over the camera's picture: rings, wires, the 20 and the darts it counted.
- * `frame`: the size of the camera's picture now. `width`: of the picture on the page, in pixels.
+ * `frame`: the size of the camera's picture now. `width`: of the picture on the page, in pixels. `darts`: false when
+ * nobody may see what it counted.
  */
 export function BoardLines({
   board,
   frame,
   width,
   playing,
+  darts: showDarts,
 }: {
   board: DrawnBoard;
   frame: FrameSize;
   width: number;
   playing: boolean;
+  darts: boolean;
 }) {
   const { lines, darts } = useSyncExternalStore(board.subscribe, board.current);
   // From before the phone was turned.
@@ -29,7 +32,7 @@ export function BoardLines({
   const h = homography(CALIBRATION_MM, corners);
   if (!h) return null;
   const { path, twenty, label } = boardLines(h, playing);
-  const tips = darts.map((d) => applyHomography(h, d));
+  const tips = showDarts ? darts.map((d) => applyHomography(h, d)) : [];
   const percent = (n: number) => `${n.toFixed(3)}%`;
   return (
     <svg

@@ -19,6 +19,8 @@ export const LINKED_MS = 48 * HOUR;
 const DELETE_MARGIN_MS = 10_000;
 /** A phone can come back after a long time, with a clock that is wrong. */
 const PRINTS_KEPT_MS = 365 * 24 * HOUR;
+/** Without a picture for this long, a test evening ends once no game is going on. */
+const TEST_ENDS_MS = 2 * HOUR;
 /** What a file takes on the disk, more or less: whole blocks. */
 const BLOCK = 4096;
 /** The rest of the server needs room too. */
@@ -82,6 +84,14 @@ const MIGRATIONS = [
     since INTEGER NOT NULL,
     until INTEGER NOT NULL
   );`,
+  // Test evenings: people score by hand, so their pictures are kept apart from games that a camera scored.
+  // - test_rooms: where one is going on. `last`: its last picture, or its start.
+  // - test_games: which games were played on one, for pictures that come later.
+  // Rooms and games are only here as a print, see hidden().
+  `CREATE TABLE test_rooms (room TEXT PRIMARY KEY, last INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE test_games (game TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
+  ALTER TABLE evenings ADD COLUMN test INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE deleted_evenings ADD COLUMN test INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export interface DiskSpace {
@@ -246,6 +256,9 @@ export class TrainingStore {
     // Nothing older is taken.
     this.run("DELETE FROM deleted_evenings WHERE at < ?", this.now() - LINKED_MS);
     this.run("DELETE FROM deleted_prints WHERE at < ?", this.now() - PRINTS_KEPT_MS);
+    this.run("DELETE FROM test_rooms WHERE last < ?", this.now() - LINKED_MS);
+    // Longer than its pictures can take: one that is no longer known here would be trained on.
+    this.run("DELETE FROM test_games WHERE at < ?", this.now() - 2 * LINKED_MS);
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.evening = e.id AND p.taken_at > ?)`;
     this.transaction(() => {
@@ -374,21 +387,49 @@ export class TrainingStore {
     return this.all<{ deletes: number }>("SELECT deletes FROM phones WHERE id = ?", phone)[0]?.deletes ?? 0;
   }
 
-  private isDeleted(phone: number, { room, deletes }: TrainingPicture, taken: number, print: string): boolean {
+  /** See TestEvenings in hub.ts. Not with another code, or without one: then the room's print is another one. */
+  testEvening(room: string): "on" | "old" | null {
+    const [test] = this.all<{ last: number }>("SELECT last FROM test_rooms WHERE room = ?", this.hidden(room));
+    return test ? (this.now() - test.last < TEST_ENDS_MS ? "on" : "old") : null;
+  }
+
+  turnTestEvening(room: string, on: boolean, game: string | null): void {
+    this.transaction(() => {
+      if (on) this.run("INSERT OR REPLACE INTO test_rooms VALUES (?, ?)", this.hidden(room), this.now());
+      else this.run("DELETE FROM test_rooms WHERE room = ?", this.hidden(room));
+      if (game === null) return;
+      if (on) this.testGame(game);
+      else this.run("DELETE FROM test_games WHERE game = ?", this.hidden(game));
+    });
+  }
+
+  /** This game is played on a test evening. */
+  testGame(game: string): void {
+    this.run("INSERT OR REPLACE INTO test_games VALUES (?, ?)", this.hidden(game), this.now());
+  }
+
+  /** 1 or 0, as the database has it. */
+  private isTest(game: string): number {
+    return this.all("SELECT 1 FROM test_games WHERE game = ?", this.hidden(game)).length;
+  }
+
+  private isDeleted(phone: number, info: TrainingPicture, taken: number, print: string): boolean {
+    const { room, game, deletes } = info;
     if (deletes !== this.deletesOf(phone)) return true;
     if (this.all("SELECT 1 FROM deleted_prints WHERE print = ?", print).length > 0) return true;
     return (
       this.all(
         `SELECT 1 FROM deleted_evenings
-         WHERE room = ? AND (phone IS NULL OR phone = ?) AND ? BETWEEN since AND until + ${DELETE_MARGIN_MS}`,
-        ...[this.hidden(room), phone, taken],
+         WHERE room = ? AND test = ? AND (phone IS NULL OR phone = ?)
+           AND ? BETWEEN since AND until + ${DELETE_MARGIN_MS}`,
+        ...[this.hidden(room), this.isTest(game), phone, taken],
       ).length > 0
     );
   }
 
-  /** To know a room again without its code in the file, or anything there to find it with. */
-  private hidden(room: string): string {
-    return sha256(`${this.setting("salt") ?? ""} ${this.o.code ?? ""} ${room}`).toString("base64url");
+  /** To know a room or a game again without its code in the file, or anything there to find it with. */
+  private hidden(id: string): string {
+    return sha256(`${this.setting("salt") ?? ""} ${this.o.code ?? ""} ${id}`).toString("base64url");
   }
 
   private setting(name: string): string | undefined {
@@ -410,7 +451,9 @@ export class TrainingStore {
     // Whole seconds are enough, and say less.
     const taken = Math.floor(at / 1000) * 1000;
     this.transaction(() => {
-      const evening = this.eveningOf(room, taken);
+      const test = this.isTest(game);
+      const evening = this.eveningOf(room, taken, test);
+      if (test) this.run("UPDATE test_rooms SET last = MAX(last, ?) WHERE room = ?", taken, this.hidden(room));
       this.run(
         "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ...[id, evening, phone, this.gameNumber(evening, game, turns), turn, dart ?? null, why, taken],
@@ -420,18 +463,19 @@ export class TrainingStore {
     });
   }
 
-  /** The room's evening at that time, or a new one. */
-  private eveningOf(room: string, taken: number): string {
+  /** The room's evening at that time, or a new one. A test evening is always one of its own. */
+  private eveningOf(room: string, taken: number, test: number): string {
     const [evening] = this.all<{ id: string }>(
-      `SELECT e.id FROM evenings e JOIN pictures p ON p.evening = e.id WHERE e.room = ?
+      `SELECT e.id FROM evenings e JOIN pictures p ON p.evening = e.id WHERE e.room = ? AND e.test = ?
        GROUP BY e.id HAVING ? BETWEEN MIN(p.taken_at) - ${EVENING_GAP_MS} AND MAX(p.taken_at) + ${EVENING_GAP_MS}
        ORDER BY MAX(p.taken_at) DESC LIMIT 1`,
       room,
+      test,
       taken,
     );
     if (evening) return evening.id;
     const id = randomBytes(6).toString("hex");
-    this.run("INSERT INTO evenings (id, room) VALUES (?, ?)", id, room);
+    this.run("INSERT INTO evenings (id, room, test, test_only) VALUES (?, ?, ?, ?)", id, room, test, test);
     return id;
   }
 
@@ -650,18 +694,21 @@ export class TrainingStore {
       this.run("UPDATE phones SET deletes = ?1 WHERE ?2 IS NULL OR id = ?2", this.nextNumber(), phone ?? null);
       return;
     }
-    const [e] = this.all<{ room: string; since: number; until: number }>(
-      `SELECT e.room, MIN(p.taken_at) - ${EVENING_GAP_MS} AS since, MAX(p.taken_at) + ${EVENING_GAP_MS} AS until
+    const [e] = this.all<{ room: string; test: number; since: number; until: number }>(
+      `SELECT e.room, e.test, MIN(p.taken_at) - ${EVENING_GAP_MS} AS since, MAX(p.taken_at) + ${EVENING_GAP_MS} AS until
        FROM evenings e JOIN pictures p ON p.evening = e.id WHERE e.id = ? AND e.room IS NOT NULL GROUP BY e.id`,
       evening,
     );
     // Without a room its pictures are too old to be sent.
     if (!e) return;
     // The same evening again, for one phone after another or because more came in: one row is enough.
-    const about = [this.hidden(e.room), phone ?? null, e.since, Math.min(e.until, this.now())];
-    this.run("DELETE FROM deleted_evenings WHERE room = ? AND phone IS ? AND since >= ? AND until <= ?", ...about);
+    const about = [this.hidden(e.room), e.test, phone ?? null, e.since, Math.min(e.until, this.now())];
     this.run(
-      "INSERT INTO deleted_evenings (at, room, phone, since, until) VALUES (?, ?, ?, ?, ?)",
+      "DELETE FROM deleted_evenings WHERE room = ? AND test = ? AND phone IS ? AND since >= ? AND until <= ?",
+      ...about,
+    );
+    this.run(
+      "INSERT INTO deleted_evenings (at, room, test, phone, since, until) VALUES (?, ?, ?, ?, ?, ?)",
       this.now(),
       ...about,
     );

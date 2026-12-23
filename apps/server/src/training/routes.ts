@@ -26,6 +26,7 @@ const LINK_MS = MINUTE;
 interface TrainingRoutes {
   store: TrainingStore;
   now: () => number;
+  turnTestEvening: (room: string, on: boolean) => "done" | "no-room" | "playing" | "failed";
 }
 
 /** Counts per key in fixed windows. */
@@ -55,9 +56,9 @@ function counter(windowMs: number, now: () => number) {
  * in an address, because addresses end up in logs and in the browser's history:
  *
  * - `Authorization: Code …`, the private code: everything.
- * - `Authorization: Bearer …`, a phone's own key: send pictures, and delete that phone's.
+ * - `Authorization: Bearer …`, a phone's own key: send pictures, delete that phone's, and start or end a test evening.
  */
-export function trainingRoutes({ store, now }: TrainingRoutes) {
+export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
   const perMinute = counter(MINUTE, now);
   const perDay = counter(DAY, now);
@@ -147,6 +148,17 @@ export function trainingRoutes({ store, now }: TrainingRoutes) {
     app.delete("/phone/pictures", { onRequest: withKey }, async (req) => {
       const deleted = await store.delete({ phone: phoneOf(req) });
       return { deleted, deletes: store.deletesOf(phoneOf(req)) };
+    });
+
+    app.post<{ Body: unknown }>("/test-evening", { onRequest: withKey }, (req, reply) => {
+      const { room, on } = (req.body ?? {}) as { room?: unknown; on?: unknown };
+      if (typeof room !== "string" || typeof on !== "boolean")
+        return reply.code(400).send({ error: "room must be a room code, and on true or false" });
+      const done = turnTestEvening(room.toUpperCase(), on);
+      if (done === "no-room") return reply.code(404).send({ error: "Nobody is in that room" });
+      if (done === "playing") return reply.code(409).send({ error: "Only between games" });
+      if (done === "failed") return reply.code(500).send({ error: "The server couldn't do that" });
+      return reply.code(204).send();
     });
 
     app.get("/", { onRequest: withCode }, async () => ({

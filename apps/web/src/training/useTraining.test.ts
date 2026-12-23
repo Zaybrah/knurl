@@ -362,10 +362,16 @@ describe("the words", () => {
       camera: { status: "watching" as const, ...(pictures && { pictures }) },
     });
     const tv = { clientId: "t", role: "scoreboard" as const };
-    expect(picturesText([tv, camera()])).toBeNull();
-    expect(picturesText([tv, camera(true)])).toBe("Camera saves pictures");
-    expect(picturesText([camera(true), camera(true), tv])).toBe("2 cameras save pictures");
-    expect(picturesText([camera(true), camera(), tv])).toBe("1 of 2 cameras saves pictures");
-    expect(picturesText([camera(true), camera(true), camera()])).toBe("2 of 3 cameras save pictures");
+    expect(picturesText([tv, camera()], false)).toBeNull();
+    expect(picturesText([tv, camera(true)], false)).toBe("Camera saves pictures");
+    expect(picturesText([camera(true), camera(true), tv], false)).toBe("2 cameras save pictures");
+    expect(picturesText([camera(true), camera(), tv], false)).toBe("1 of 2 cameras saves pictures");
+    expect(picturesText([camera(true), camera(true), camera()], false)).toBe("2 of 3 cameras save pictures");
+    // On a test evening no camera scores, whether it saves pictures or not.
+    expect(picturesText([tv], true)).toBeNull();
+    expect(picturesText([tv, camera(true)], true)).toBe("Camera only saves pictures");
+    expect(picturesText([camera(true), camera(), tv], true)).toBe("2 cameras only save pictures");
+    expect(picturesText([tv, camera()], true)).toBe("Camera only watches");
+    expect(picturesText([camera(), camera()], true)).toBe("2 cameras only watch");
   });
 });

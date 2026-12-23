@@ -99,23 +99,31 @@ export function CameraModelPage({
   const detected = useShownStatus(useModel ? detector.status : "starting", playing);
   const status: ShownStatus = error !== null || !cameraAllowed() ? "unavailable" : detected;
   const signs = <CameraSigns log={log} training={training} />;
+  const { testEvening } = room;
 
   return (
     <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
       <div className="camera-screen">
         <div className="camera-bar">
           <div className="camera-bar__room">
-            <PhoneBar code={code} room={room} context="Camera" offlineLine="Offline · scores are safe" />
+            <PhoneBar
+              code={code}
+              room={room}
+              context={testEvening ? "Test evening" : "Camera"}
+              offlineLine="Offline · scores are safe"
+            />
           </div>
           {landscape && signs}
         </div>
         {/* The picture keeps its place in the page: a new video element would restart the camera. */}
         <div className="camera-top">
-          <Picture video={video} status={status} drawn={drawn} playing={playing} />
+          <Picture video={video} status={status} drawn={drawn} playing={playing} testEvening={testEvening} />
           <div className="camera-side">
             <p className="camera-status" role="status">
               <span className={`dot dot--${TONE[status]}`} aria-hidden="true" />
-              <span data-testid="detector-status">{STATUS_TEXT[status]}</span>
+              <span data-testid="detector-status">
+                {testEvening && status === "ready" ? "Watching, not scoring" : STATUS_TEXT[status]}
+              </span>
             </p>
             {playing ? (
               <div>
@@ -128,7 +136,7 @@ export function CameraModelPage({
             ) : game ? (
               <GameResult game={game} as="h2" className="phone-title" />
             ) : (
-              <Aim status={status} hints={drawn.hints} />
+              <Aim status={status} hints={drawn.hints} testEvening={testEvening} />
             )}
           </div>
         </div>
@@ -139,10 +147,12 @@ export function CameraModelPage({
           <summary>Camera settings</summary>
           <div className="stack">
             {source}
-            <p className="muted">
-              Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
-              missed. Correct a wrong one from a remote.
-            </p>
+            {!testEvening && (
+              <p className="muted">
+                Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
+                missed. Correct a wrong one from a remote.
+              </p>
+            )}
             {!cameraAllowed() ? (
               <p role="alert" data-testid="camera-insecure">
                 The camera needs a secure (HTTPS) connection. See the self-hosting guide for HTTPS options.
@@ -159,7 +169,7 @@ export function CameraModelPage({
                 {detector.message}
               </p>
             )}
-            <TrainingSwitch training={training} />
+            <TrainingSwitch training={training} room={room} />
             <CameraLogPanel log={log} available={useModel} />
           </div>
         </details>
@@ -169,7 +179,14 @@ export function CameraModelPage({
   );
 }
 
-function Aim({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"] }) {
+interface Aiming {
+  status: ShownStatus;
+  hints: DrawnBoard["hints"];
+  testEvening: boolean;
+}
+
+function Aim({ status, hints, testEvening }: Aiming) {
+  const about = testEvening ? <AboutTest /> : <Warning />;
   return (
     <>
       {status === "ready" ? (
@@ -182,15 +199,15 @@ function Aim({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"
           <p>Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.</p>
         )
       )}
-      <ErrorBoundary instead={<Warning />}>
-        <Hint status={status} hints={hints} />
+      <ErrorBoundary instead={about}>
+        <Hint status={status} hints={hints} otherwise={about} />
       </ErrorBoundary>
     </>
   );
 }
 
-/** What would help the camera to see the board better, or else the warning. */
-function Hint({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"] }) {
+/** What would help the camera to see the board better, or else what to know about it. */
+function Hint({ status, hints, otherwise }: Omit<Aiming, "testEvening"> & { otherwise: ReactNode }) {
   const found = useSyncExternalStore(hints.subscribe, hints.current);
   const hint = status === "ready" ? found : null;
   useEffect(() => hints.restart(), [hints, status]);
@@ -199,8 +216,16 @@ function Hint({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints
       <p className="camera-hint" role="status" data-testid="camera-hint">
         {hint && HINT_TEXT[hint]}
       </p>
-      {!hint && <Warning />}
+      {!hint && otherwise}
     </>
+  );
+}
+
+function AboutTest() {
+  return (
+    <p className="camera-warning is-test">
+      Test evening: the camera only watches and its darts don't count. Score every dart on a remote.
+    </p>
   );
 }
 
@@ -218,11 +243,13 @@ function Picture({
   status,
   drawn,
   playing,
+  testEvening,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   status: ShownStatus;
   drawn: DrawnBoard;
   playing: boolean;
+  testEvening: boolean;
 }) {
   const [frame, setFrame] = useState<FrameSize | null>(null);
   const picture = useRef<HTMLDivElement>(null);
@@ -232,7 +259,8 @@ function Picture({
     observer.observe(picture.current!);
     return () => observer.disconnect();
   }, []);
-  const over = OVER_PICTURE[status];
+  const problem = OVER_PICTURE[status];
+  const over = testEvening ? problem?.replace("Not scoring.", "Not watching.") : problem;
   const dimmed = over !== undefined || status === "starting";
   // The camera's picture can change shape when the phone is turned.
   const measure = ({ currentTarget: v }: { currentTarget: HTMLVideoElement }) => {
@@ -252,7 +280,7 @@ function Picture({
       />
       {frame && !dimmed && (
         <ErrorBoundary instead={null}>
-          <BoardLines board={drawn} frame={frame} width={width} playing={playing} />
+          <BoardLines board={drawn} frame={frame} width={width} playing={playing} darts={!testEvening} />
         </ErrorBoundary>
       )}
       {over && (

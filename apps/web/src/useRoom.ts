@@ -35,6 +35,8 @@ export interface RoomConnection {
   /** This device's id in the room, once joined. */
   clientId: string | null;
   members: Member[];
+  /** People score by hand here, and what a camera sees doesn't count. */
+  testEvening: boolean;
   snapshot: GameSnapshot | null;
   /** The game as the server last sent it (without queued commands). */
   game: GameState | null;
@@ -54,7 +56,7 @@ export interface RoomConnection {
    * moment of the call, so commands queued one right after another (two darts a detector saw in one frame)
    * each get their own position. `seq`: the last state the server sent. Null before the first state.
    */
-  ahead: () => { game: GameState; expect: Expect; seq: number } | null;
+  ahead: () => { game: GameState; expect: Expect; seq: number; testEvening: boolean } | null;
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
@@ -108,6 +110,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const valid = RoomCodeSchema.safeParse(code).success;
   const [status, setStatus] = useState<ConnectionStatus>(valid ? "connecting" : "no-room");
   const [members, setMembers] = useState<Member[]>([]);
+  const [testEvening, setTestEvening] = useState(false);
+  const testRef = useRef(false);
   const [clientId, setClientId] = useState<string | null>(null);
   const [snapshot, setSnapshotState] = useState<GameSnapshot | null>(null);
   const snapshotRef = useRef<GameSnapshot | null>(null);
@@ -226,6 +230,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           setStatus("open");
         } else if (m.type === "members") {
           setMembers(m.members);
+          testRef.current = m.testEvening === true;
+          setTestEvening(testRef.current);
         } else if (m.type === "state") {
           // Commands this state includes leave the queue in the same render, so nothing shows twice.
           const done = new Set(m.applied);
@@ -354,7 +360,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
       s,
       pendingRef.current.map((e) => e.command),
     );
-    return { game, expect: expectFrom(s.id, game), seq: seqRef.current };
+    return { game, expect: expectFrom(s.id, game), seq: seqRef.current, testEvening: testRef.current };
   }, []);
 
   const unqueueLast = useCallback(() => {
@@ -369,6 +375,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     status,
     clientId,
     members,
+    testEvening,
     snapshot,
     game,
     error: error?.message ?? null,

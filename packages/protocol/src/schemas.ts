@@ -330,7 +330,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     clientId: z.string(),
     role: RoleSchema,
   }),
-  z.object({ type: z.literal("members"), members: z.array(MemberSchema) }),
+  /** `testEvening`: people score by hand here, and what a camera sees doesn't count. */
+  z.object({ type: z.literal("members"), members: z.array(MemberSchema), testEvening: z.boolean().optional() }),
   z.object({
     type: z.literal("state"),
     /** Increases with every change in the room. */

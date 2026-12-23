@@ -182,6 +182,12 @@ export class Training {
     }
   }
 
+  /** For the whole room: no camera scores, and people do it by hand. Fails without an answer, and during a game. */
+  async testEvening(on: boolean): Promise<void> {
+    const { askTraining } = await api();
+    await askTraining({ key: savedKey()?.key ?? "" }, "POST", "/test-evening", { room: this.room, on });
+  }
+
   /** There may be room again. */
   async tryAgain(): Promise<void> {
     await this.count().catch(() => undefined);

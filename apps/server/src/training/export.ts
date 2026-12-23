@@ -64,7 +64,9 @@ visits.jsonl: one line per visit in the score.
             undone and maybe played again. Then it isn't known who entered these darts, and some of the pictures may
             show other ones
   check: it isn't certain that these darts belong to the pictures, because complete is false, because a picture shows
-         a dart that isn't in the score, or because what a camera saw last isn't all that is in the score. Don't train on these before someone has looked at them
+         a dart that isn't in the score, or because what a camera saw last isn't all that is in the score. Don't train
+         or test on these before someone has looked at them. A visit of which only a total was entered has it too, and
+         can't be used at all: nobody knows where those darts landed
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
 `;

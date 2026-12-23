@@ -123,7 +123,8 @@ export function Camera({ code }: { code: string }) {
     (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
       const now = ahead();
       const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
-      if (!now) return;
+      // On a test evening people score, and nobody may see what the model counted.
+      if (!now || (id === model.id && now.testEvening)) return;
       if (e.type === "dart") {
         const { segment, x, y, confidence } = e.dart;
         if (!isSegment(segment)) return;
@@ -138,7 +139,7 @@ export function Camera({ code }: { code: string }) {
         queue({ type: "takeout", ...(view && { view }) }, now.expect);
       }
     },
-    [ahead, queue],
+    [ahead, queue, model],
   );
   // Not on Darts out: without it that is a person's choice, not something the camera saw.
   const manualOnEvent = useMemo(
@@ -254,7 +255,7 @@ export function Camera({ code }: { code: string }) {
 
   return (
     <main className="phone">
-      <PhoneBar code={code} room={room} context="Camera" />
+      <PhoneBar code={code} room={room} context={room.testEvening ? "Test evening" : "Camera"} />
       <div className="camera-pills">
         <span className="pill">
           <span className="dot dot--ok" aria-hidden="true" />
@@ -287,7 +288,7 @@ export function Camera({ code }: { code: string }) {
         </>
       )}
       <CameraView onVideo={setVideo} />
-      <TrainingSwitch training={training} tapping />
+      <TrainingSwitch training={training} room={room} tapping />
       <CameraLogPanel log={log} available={false} />
     </main>
   );

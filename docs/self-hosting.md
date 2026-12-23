@@ -104,6 +104,12 @@ To train the camera model on your own board, phones that you choose can save pic
 - **How much room:** at most `TRAINING_MAX_MB` (2,000). Saving also stops when the disk gets too full (`TRAINING_MIN_FREE_GB`). Knurl never deletes a picture by itself. Scoring always goes on.
 - **To turn all phones off,** change the code. To stop altogether, remove it; the pictures stay in the folder until you delete them.
 
+### Test evenings
+
+To find out how good the camera model is, you need games in which people entered every dart themselves. Under "Save training pictures", turn on **Test evening** before the first dart of a game. For everyone in that room, no camera scores then: enter every dart on a remote. The camera pages and the TV say so.
+
+It goes off when you turn it off between games, when the last phone stops saving pictures, or after 2 hours without a picture, but never during a game. The pictures become an evening of their own at `/training`, marked "Test only", and are in a separate folder in the download.
+
 ## Updating
 
 ```sh

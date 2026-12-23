@@ -1,6 +1,9 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { Training, TrainingState } from "../training/useTraining";
+import type { GameState } from "@knurl/rules";
+import { currentTurn } from "../format";
+import { isSaving, type Training, type TrainingState } from "../training/useTraining";
+import type { RoomConnection } from "../useRoom";
 import "./training-panel.css";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -33,8 +36,20 @@ export function progressText({
 export const deleteQuestion = (sent: number | null) =>
   `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone.`;
 
+/** Whether a dart was thrown in a game that isn't over: then people and cameras don't change places any more. */
+const hasBegun = (game: GameState | null) =>
+  game !== null && !game.finished && (game.turnIndex > 0 || game.turnClosed || currentTurn(game).darts.length > 0);
+
 /** The switch for training pictures under Camera settings, on a phone that was turned on at /training. */
-export default function TrainingPanel({ training, tapping }: { training: Training; tapping: boolean }) {
+export default function TrainingPanel({
+  training,
+  room,
+  tapping,
+}: {
+  training: Training;
+  room: RoomConnection;
+  tapping: boolean;
+}) {
   const state = useSyncExternalStore(training.subscribe, training.current);
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -106,6 +121,38 @@ export default function TrainingPanel({ training, tapping }: { training: Trainin
         </>
       ) : (
         <p className="muted">Off. No pictures are saved.</p>
+      )}
+      {(room.testEvening || (isSaving(state) && !tapping)) && (
+        <div className="training-panel__test">
+          <label className="training-switch">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={room.testEvening}
+              disabled={busy || hasBegun(room.game) || room.status !== "open"}
+              aria-describedby="test-evening-about"
+              onChange={(e) => {
+                const on = e.target.checked;
+                void during(() =>
+                  training.testEvening(on).catch(() =>
+                    setSaid({
+                      text: "That didn't work. Check the connection, and try again between games.",
+                      bad: true,
+                    }),
+                  ),
+                );
+              }}
+            />
+            <span>
+              <b>Test evening:</b> the camera only watches
+            </span>
+          </label>
+          <p className="muted" id="test-evening-about">
+            {room.testEvening &&
+              "Its darts don't count. Score every dart by hand on a remote. This turns itself off after this evening. "}
+            {hasBegun(room.game) && "You can change this between games."}
+          </p>
+        </div>
       )}
       {trouble !== "removed" && (
         <Button variant="danger" disabled={busy} onClick={() => void remove()}>

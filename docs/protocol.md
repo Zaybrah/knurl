@@ -230,6 +230,8 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 
 Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`, and also `"pictures": true` in it while it saves [training pictures](self-hosting.md#training-pictures).
 
+On a [test evening](self-hosting.md#test-evenings) the message also has `"testEvening": true`. People then score by hand: the server doesn't count what a camera reports. A dart that wasn't tapped, or a takeout with a `view`, gets `{ "type": "ack", "op": "…", "result": "late" }`. A camera needn't send them.
+
 ```json
 {
   "type": "members",
