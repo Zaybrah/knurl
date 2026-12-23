@@ -457,6 +457,8 @@ interface FrameResult {
 }
 
 interface BoardFrameDetector<Frame = unknown> {
-  detect(frame: Frame): Promise<FrameResult>; // Frame is the HTMLVideoElement in the browser
+  // Frame is the HTMLVideoElement in the browser. Once stopped() says true, the result is dropped; detect may reject.
+  detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult>;
+  release?(): void; // called at every stop: let go of the last picture
 }
 ```

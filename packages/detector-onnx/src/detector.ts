@@ -7,6 +7,7 @@ import {
   applyHomography,
   CALIBRATION_MM,
   homography,
+  isBoard,
   type Point,
   type Segment,
   segmentAt,
@@ -37,11 +38,13 @@ export interface Dart extends Point {
 export interface DetectionResult {
   /** Top (5/20 wire), bottom (17/3), left (8/11), right (13/6), in frame pixels. */
   calibration: CalibrationPoint[];
-  /** True when all four calibration points were found with enough confidence. */
+  /** True when all four calibration points were found with enough confidence, where a board can have them. */
   boardFound: boolean;
   /** Dart tips, most confident first. Empty when the board was not found. */
   darts: Dart[];
   crop: Crop;
+  /** The size of the frame, which all positions are in. */
+  frame: { width: number; height: number };
   /** Model run time and total time (crop + preprocess + model + decode), in ms. */
   inferenceMs: number;
   totalMs: number;
@@ -71,18 +74,47 @@ export interface DetectorOptions {
   warmup?: boolean;
 }
 
+export interface DetectOptions {
+  /** Look at exactly this square. */
+  crop?: Crop;
+  /** Asked between the steps. Once it says true, detect() rejects, so no result comes in after a stop. */
+  stopped?: () => boolean;
+}
+
+type Context2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+
 const STRIDE = 4;
 /**
  * Distance from board centre to the calibration points as a fraction of the crop
  * side in the training crops. Used to size the next crop from a found board.
  */
 const CAL_RADIUS_IN_CROP = 0.377;
+/**
+ * How much the middle of the picture is enlarged for an extra look when the centred square shows no board: a board
+ * that is small in the picture, or narrow because the phone stands to the side, is too small for the model there.
+ */
+const EXTRA_LOOKS = [1.5, 2];
+/** How long a new detect() waits for one that was stopped. After this it hangs, and may never end. */
+const STUCK_AFTER_MS = 2000;
+
+/** One detect() call. */
+interface Pass {
+  /** False while it waits for the one before. */
+  begun: boolean;
+  stopped: () => boolean;
+  done: Promise<void>;
+}
 
 export class Detector {
   readonly backend: string;
   private lastCrop: Crop | null = null;
+  private nextLook = 0;
+  /** The last detect() that isn't done. */
+  private last: Pass | null = null;
+  /** The frame that is looked at, when it could change in the meantime. */
+  private kept: OffscreenCanvas | HTMLCanvasElement | null = null;
   private canvas: OffscreenCanvas | HTMLCanvasElement;
-  private ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+  private ctx: Context2D;
   private input: Float32Array;
   private ort: typeof OrtNs;
   private session: OrtNs.InferenceSession;
@@ -110,13 +142,10 @@ export class Detector {
     this.calThreshold = calThreshold;
     this.maxDarts = maxDarts;
     this.backend = backend;
-    this.canvas =
-      typeof OffscreenCanvas !== "undefined"
-        ? new OffscreenCanvas(size, size)
-        : Object.assign(document.createElement("canvas"), { width: size, height: size });
-    const ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+    this.canvas = newCanvas(size, size);
+    const ctx: Context2D | null = this.canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("2D canvas not available");
-    this.ctx = ctx as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+    this.ctx = ctx;
     this.input = new Float32Array(3 * size * size);
   }
 
@@ -164,33 +193,94 @@ export class Detector {
    * Detect the board and darts in a frame.
    *
    * With an explicit crop, the model sees exactly that square. Otherwise it first looks
-   * at the centred square of the frame (or the tracked crop, with trackBoard); if the
-   * board it finds is off-centre or not at the scale the model was trained on, it runs
-   * a second pass on a square fitted to the board and returns that result.
+   * at the centred square of the frame (or the tracked crop, with trackBoard). If the
+   * centred square shows no board, it looks again at an enlarged middle: at each of
+   * EXTRA_LOOKS, or with trackBoard at one of them per frame, in turn. If the board it
+   * finds is off-centre or not at the scale the model was trained on, it runs one more
+   * pass on a square fitted to the board, and only that result counts.
+   *
+   * All looks are at the same picture, also of a playing video, and the page gets a turn between them. Calls wait for
+   * each other, so the model doesn't run twice at once. Only one that was stopped and hangs is not waited for.
    */
-  async detect(frame: Frame, opts: { crop?: Crop } = {}): Promise<DetectionResult> {
+  async detect(frame: Frame, opts: DetectOptions = {}): Promise<DetectionResult> {
+    const before = this.last;
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => (finish = resolve));
+    const pass: Pass = { begun: false, stopped: () => opts.stopped?.() ?? false, done };
+    this.last = pass;
+    try {
+      if (before) await itsEnd(before);
+      stopIf(opts.stopped);
+      pass.begun = true;
+      return await this.detectNow(this.keep(frame), opts);
+    } finally {
+      // Not when a newer one is using the canvas already.
+      if (this.last === pass) {
+        this.last = null;
+        if (pass.stopped()) this.release();
+      }
+      finish();
+    }
+  }
+
+  /** Let go of the last picture, for when the camera stops. */
+  release(): void {
+    if (this.kept) this.kept.width = this.kept.height = 0;
+    this.kept = null;
+    this.ctx.clearRect(0, 0, this.size, this.size);
+    this.input.fill(0);
+  }
+
+  private async detectNow(frame: Frame, { crop, stopped }: DetectOptions): Promise<DetectionResult> {
     const t0 = performance.now();
-    if (opts.crop) {
-      const r = await this.runOnce(frame, opts.crop);
+    if (crop) {
+      const r = await this.runOnce(frame, crop, stopped);
       return { ...r, totalMs: performance.now() - t0 };
     }
-    const { width: fw, height: fh } = frameSize(frame);
-    const first = (this.trackBoard && this.lastCrop) || centreSquare(fw, fh);
-    let r = await this.runOnce(frame, first);
+    const { width, height } = frameSize(frame);
+    const square = centreSquare(width, height);
+    const tracked = this.trackBoard ? this.lastCrop : null;
+    const extra = this.trackBoard ? [EXTRA_LOOKS[this.nextLook]!] : EXTRA_LOOKS;
+    let r = await this.look(frame, tracked ?? square, stopped);
     let inferenceMs = r.inferenceMs;
-    if (r.boardFound) {
-      const fitted = nextCrop(r.calibration, fw, fh);
-      if (!cropsClose(first, fitted)) {
-        const second = await this.runOnce(frame, fitted);
-        inferenceMs += second.inferenceMs;
-        if (second.boardFound) r = second;
-      }
+    for (const zoom of tracked ? [] : extra) {
+      if (r.boardFound) break;
+      await pause(stopped);
+      r = await this.look(frame, enlarged(square, zoom), stopped);
+      inferenceMs += r.inferenceMs;
+      if (!r.boardFound) this.nextLook = (this.nextLook + 1) % EXTRA_LOOKS.length;
     }
-    if (this.trackBoard) this.lastCrop = r.boardFound ? nextCrop(r.calibration, fw, fh) : null;
+    if (this.trackBoard) this.lastCrop = r.boardFound ? nextCrop(r.calibration, width, height) : null;
     return { ...r, inferenceMs, totalMs: performance.now() - t0 };
   }
 
-  private async runOnce(frame: Frame, crop: Crop): Promise<DetectionResult> {
+  /** The frame itself, or a copy when its picture can change while the model runs. */
+  private keep(frame: Frame): Frame {
+    const { width, height } = frameSize(frame);
+    if (!canChange(frame) || !width || !height) return frame;
+    this.kept ??= newCanvas(width, height);
+    if (this.kept.width !== width || this.kept.height !== height) Object.assign(this.kept, { width, height });
+    const context: Context2D | null = this.kept.getContext("2d");
+    if (!context) return frame;
+    context.drawImage(frame, 0, 0, width, height);
+    return this.kept;
+  }
+
+  /**
+   * Look at a square of the frame. A board that doesn't fit it well is looked at again in a square of its own, and
+   * that look decides: a board that isn't there from closer up was a mistake.
+   */
+  private async look(frame: Frame, crop: Crop, stopped: DetectOptions["stopped"]): Promise<DetectionResult> {
+    const first = await this.runOnce(frame, crop, stopped);
+    if (!first.boardFound) return first;
+    const fitted = nextCrop(first.calibration, first.frame.width, first.frame.height);
+    if (cropsClose(crop, fitted)) return first;
+    await pause(stopped);
+    const second = await this.runOnce(frame, fitted, stopped);
+    return { ...second, inferenceMs: first.inferenceMs + second.inferenceMs };
+  }
+
+  private async runOnce(frame: Frame, crop: Crop, stopped: DetectOptions["stopped"]): Promise<DetectionResult> {
     const t0 = performance.now();
     const s = this.size;
     this.ctx.fillStyle = "#000";
@@ -208,6 +298,7 @@ export class Detector {
     if (!out.peaks || !out.offsets) throw new Error("model must output peaks and offsets");
     const peaks = (await out.peaks.getData()) as Float32Array;
     const offsets = (await out.offsets.getData()) as Float32Array;
+    stopIf(stopped);
     const inferenceMs = performance.now() - t1;
     const result = decodeOutputs(
       peaks,
@@ -219,7 +310,7 @@ export class Detector {
       this.calThreshold,
       this.maxDarts,
     );
-    return { ...result, crop, inferenceMs, totalMs: performance.now() - t0 };
+    return { ...result, crop, frame: frameSize(frame), inferenceMs, totalMs: performance.now() - t0 };
   }
 
   async dispose(): Promise<void> {
@@ -231,6 +322,45 @@ async function fetchModel(url: string): Promise<Uint8Array> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`could not load the model from ${url}: HTTP ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
+}
+
+function newCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
+  return typeof OffscreenCanvas !== "undefined"
+    ? new OffscreenCanvas(width, height)
+    : Object.assign(document.createElement("canvas"), { width, height });
+}
+
+/** Waits until a pass is done, or until it has been stopped for a while and still isn't. */
+async function itsEnd(pass: Pass): Promise<void> {
+  let over = false;
+  while (!over) {
+    const stopped = pass.begun && pass.stopped();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(stopped), STUCK_AFTER_MS)));
+    over = await Promise.race([pass.done.then(() => true), late]);
+    clearTimeout(timer);
+  }
+}
+
+function stopIf(stopped: DetectOptions["stopped"]): void {
+  if (stopped?.()) throw new Error("stopped");
+}
+
+/**
+ * Lets the page handle taps and draw before the next run of the model, which can take a second on a slow phone. Only a
+ * new task does that: waiting for a promise that is already done doesn't.
+ */
+async function pause(stopped: DetectOptions["stopped"]): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve));
+  stopIf(stopped);
+}
+
+function canChange(f: Frame): boolean {
+  return [
+    typeof HTMLVideoElement !== "undefined" && f instanceof HTMLVideoElement,
+    typeof HTMLCanvasElement !== "undefined" && f instanceof HTMLCanvasElement,
+    typeof OffscreenCanvas !== "undefined" && f instanceof OffscreenCanvas,
+  ].some(Boolean);
 }
 
 function frameSize(f: Frame): { width: number; height: number } {
@@ -253,13 +383,22 @@ export function centreSquare(w: number, h: number): Crop {
   return { x: (w - size) / 2, y: (h - size) / 2, size };
 }
 
-/** Square crop around a found board, scaled to match the training crops. */
+/** The middle of a square, `zoom` times enlarged. */
+function enlarged(c: Crop, zoom: number): Crop {
+  const size = c.size / zoom;
+  return { x: c.x + (c.size - size) / 2, y: c.y + (c.size - size) / 2, size };
+}
+
+/**
+ * Square crop around a found board, scaled to match the training crops. It fits the longest radius: from the side the
+ * board is a narrow oval, and a crop for the average radius would cut off its top and bottom.
+ */
 export function nextCrop(cal: Point[], fw: number, fh: number): Crop {
   const h = homography(CALIBRATION_MM, cal);
   const c = h
     ? applyHomography(h, { x: 0, y: 0 })
     : { x: cal.reduce((a, p) => a + p.x, 0) / 4, y: cal.reduce((a, p) => a + p.y, 0) / 4 };
-  const r = cal.reduce((a, p) => a + Math.hypot(p.x - c.x, p.y - c.y), 0) / 4;
+  const r = Math.max(...cal.map((p) => Math.hypot(p.x - c.x, p.y - c.y)));
   const size = Math.min(Math.max(r / CAL_RADIUS_IN_CROP, 64), Math.max(fw, fh) * 1.5);
   return { x: c.x - size / 2, y: c.y - size / 2, size };
 }
@@ -274,7 +413,7 @@ export function decodeOutputs(
   dartThreshold: number,
   calThreshold: number,
   maxDarts: number,
-): Omit<DetectionResult, "crop" | "inferenceMs" | "totalMs"> {
+): Omit<DetectionResult, "crop" | "frame" | "inferenceMs" | "totalMs"> {
   const plane = g * g;
   const toFrame = (idx: number): Point => {
     const y = Math.floor(idx / g);
@@ -297,7 +436,7 @@ export function decodeOutputs(
     }
     calibration.push({ ...toFrame(bi), confidence: best });
   }
-  const boardFound = calibration.every((p) => p.confidence >= calThreshold);
+  const boardFound = calibration.every((p) => p.confidence >= calThreshold) && isBoard(calibration);
   const h = boardFound ? homography(calibration, CALIBRATION_MM) : null;
   const darts: Dart[] = [];
   if (h) {

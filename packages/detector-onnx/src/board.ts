@@ -63,3 +63,47 @@ export function applyHomography(h: Homography, p: Point): Point {
   const w = h6 * p.x + h7 * p.y + h8;
   return { x: (h0 * p.x + h1 * p.y + h2) / w, y: (h3 * p.x + h4 * p.y + h5) / w };
 }
+
+/** How the camera sees the board. */
+export interface BoardView {
+  /**
+   * How flat the board's oval is: its short side divided by its long side, at the bull. 1 is straight in front;
+   * the angle from there is acos(oval), so about 0.87 at 30, 0.71 at 45 and 0.5 at 60 degrees.
+   */
+  oval: number;
+  /** The longest side of the double ring's outline, as part of the short side of the picture. */
+  fill: number;
+}
+
+/** The view that goes with four calibration points, or null when no camera in front of a board can see them so. */
+export function boardView(calibration: Point[], frameWidth: number, frameHeight: number): BoardView | null {
+  const h = homography(CALIBRATION_MM, calibration);
+  const oval = h && ovalOf(h);
+  if (!h || !oval) return null;
+  const ring = Array.from({ length: 36 }, (_, i) => applyHomography(h, polar(i * 10, BOARD.doubleOuter)));
+  const span = (v: number[]) => Math.max(...v) - Math.min(...v);
+  const long = Math.max(span(ring.map((p) => p.x)), span(ring.map((p) => p.y)));
+  return { oval, fill: long / Math.min(frameWidth, frameHeight) };
+}
+
+/** Beyond this angle from straight in front (degrees) the points are a mistake, not a board. */
+const MAX_ANGLE_DEG = 70;
+
+/** Whether the four points can be a board: not mirrored or crossed, and not seen from too far to the side. */
+export function isBoard(calibration: Point[]): boolean {
+  const h = homography(CALIBRATION_MM, calibration);
+  const oval = h && ovalOf(h);
+  return oval !== null && oval >= Math.cos((MAX_ANGLE_DEG * Math.PI) / 180);
+}
+
+/** Short side over long side of a small circle around the bull, or null when `h` mirrors or folds the board. */
+function ovalOf(h: Homography): number | null {
+  const [a, b, x, c, d, y, p, q] = h as [number, number, number, number, number, number, number, number, number];
+  if (CALIBRATION_MM.some((m) => p * m.x + q * m.y + 1 <= 0)) return null;
+  // How the picture stretches around the bull; the ratio of its singular values is the shape of the oval.
+  const [xx, xy, yx, yy] = [a - x * p, b - x * q, c - y * p, d - y * q];
+  const area = xx * yy - xy * yx;
+  if (!(area > 0)) return null;
+  const sum = xx * xx + xy * xy + yx * yx + yy * yy;
+  return (sum - Math.sqrt(Math.max(0, sum * sum - 4 * area * area))) / (2 * area);
+}

@@ -59,5 +59,11 @@ export interface FrameResult {
 
 /** A stateless model that finds the board and dart tips in one frame. */
 export interface BoardFrameDetector<Frame = unknown> {
-  detect(frame: Frame): Promise<FrameResult>;
+  /**
+   * `stopped` says whether the result is still wanted, for a detector that takes several steps or does something with
+   * the result itself. It may then reject.
+   */
+  detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult>;
+  /** Called at every stop: let go of the last picture. */
+  release?(): void;
 }

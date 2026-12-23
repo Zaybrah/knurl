@@ -1,0 +1,516 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyHomography, boardView, CALIBRATION_MM, homography, isBoard, type Point } from "./board";
+import { centreSquare, type Crop, Detector, nextCrop } from "./detector";
+
+const [W, H] = [1920, 1080];
+const INPUT = 640;
+
+/** The calibration points in the picture, for a phone `deg` degrees to the right and a board of `fill` x the height. */
+function seen(deg: number, fill: number, { x = W / 2, y = H / 2, roll = 0 } = {}): Point[] {
+  const [a, t] = [(deg * Math.PI) / 180, (roll * Math.PI) / 180];
+  const distance = 1250;
+  const focal = (fill * H * distance) / 340;
+  return CALIBRATION_MM.map((p) => {
+    const depth = distance - p.x * Math.sin(a);
+    const [u, v] = [(focal * p.x * Math.cos(a)) / depth, (focal * p.y) / depth];
+    return { x: x + u * Math.cos(t) - v * Math.sin(t), y: y + u * Math.sin(t) + v * Math.cos(t) };
+  });
+}
+
+/** The points the stand-in model reports for a crop, in the frame's pixels, or null for none. */
+type Model = (crop: Crop) => { points: Point[]; confidence?: number } | null;
+
+let looks: Crop[] = [];
+/** Which picture of the video each look was at. */
+let pictures: (number | undefined)[] = [];
+/** Every canvas there is, with the picture that is on it. */
+let canvases: { width: number; height: number; picture: number | undefined }[] = [];
+
+/** A Detector whose canvas remembers the crop, and whose model answers from it. */
+async function detector(
+  model: () => Model,
+  trackBoard = true,
+  busy: () => Promise<void> = () => Promise.resolve(),
+): Promise<Detector> {
+  let crop: Crop = { x: 0, y: 0, size: 1 };
+  vi.stubGlobal(
+    "OffscreenCanvas",
+    class {
+      /** Which picture of a video is on it. */
+      picture: number | undefined;
+      constructor(
+        public width: number,
+        public height: number,
+      ) {
+        canvases.push(this);
+      }
+      getContext = () => ({
+        fillRect: () => {},
+        clearRect: () => (this.picture = undefined),
+        drawImage: (from: { picture?: number }, x: number, y: number, size: number) => {
+          this.picture = from.picture;
+          crop = { x, y, size };
+        },
+        getImageData: () => {
+          pictures.push(this.picture);
+          return { data: new Uint8ClampedArray(4 * INPUT * INPUT) };
+        },
+      });
+    },
+  );
+  const g = INPUT / 4;
+  const run = async () => {
+    looks.push(crop);
+    await busy();
+    const peaks = new Float32Array(5 * g * g);
+    const offsets = new Float32Array(2 * g * g);
+    const answer = model()(crop);
+    answer?.points.forEach((p, c) => {
+      const [u, v] = [((p.x - crop.x) / crop.size) * g, ((p.y - crop.y) / crop.size) * g];
+      const [i, j] = [Math.floor(u), Math.floor(v)];
+      if (i < 0 || j < 0 || i >= g || j >= g) return;
+      peaks[c * g * g + j * g + i] = answer.confidence ?? 0.9;
+      offsets[j * g + i] = u - i;
+      offsets[g * g + j * g + i] = v - j;
+    });
+    const tensor = (data: Float32Array) => ({ getData: () => Promise.resolve(data) });
+    return { peaks: tensor(peaks), offsets: tensor(offsets) };
+  };
+  const ort = {
+    Tensor: class {},
+    InferenceSession: { create: () => Promise.resolve({ run, release: () => Promise.resolve() }) },
+  };
+  return Detector.create({
+    model: new Uint8Array(1),
+    ort: ort as never,
+    executionProviders: ["wasm"],
+    warmup: false,
+    trackBoard,
+  });
+}
+
+/** Sees the board only where it is at least `min` pixels high in what the model gets, and in full. */
+const needsPixels =
+  (points: Point[], min: number): Model =>
+  (crop) => {
+    const long = Math.max(...points.map((p) => p.y)) - Math.min(...points.map((p) => p.y));
+    const inside = points.every(
+      (p) => p.x > crop.x && p.y > crop.y && p.x < crop.x + crop.size && p.y < crop.y + crop.size,
+    );
+    return inside && (long / crop.size) * INPUT >= min ? { points } : null;
+  };
+
+const frame = { width: W, height: H } as OffscreenCanvas;
+const square = centreSquare(W, H);
+const zoomOf = (c: Crop) => Math.round((square.size / c.size) * 100) / 100;
+
+beforeEach(() => {
+  looks = [];
+  pictures = [];
+  canvases = [];
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("looking again when the centred square shows no board", () => {
+  it("looks once more per frame, at the middle enlarged 1.5 and 2 times in turn", async () => {
+    const d = await detector(() => () => null);
+    for (let i = 0; i < 4; i++) expect((await d.detect(frame)).boardFound).toBe(false);
+    expect(looks.map(zoomOf)).toEqual([1, 1.5, 1, 2, 1, 1.5, 1, 2]);
+    for (const c of looks) {
+      expect(c.x + c.size / 2).toBeCloseTo(W / 2);
+      expect(c.y + c.size / 2).toBeCloseTo(H / 2);
+    }
+  });
+
+  it("finds a small board that way, and then follows it with one look per frame", async () => {
+    const points = seen(45, 0.32);
+    const d = await detector(() => needsPixels(points, 300));
+    // 32% of 640 is 205 pixels: too small. 1.5 times is 307, enough.
+    const first = await d.detect(frame);
+    expect(first.boardFound).toBe(true);
+    first.calibration.forEach((p, i) => expect(Math.hypot(p.x - points[i]!.x, p.y - points[i]!.y)).toBeLessThan(0.1));
+    looks = [];
+    for (let i = 0; i < 5; i++) expect((await d.detect(frame)).boardFound).toBe(true);
+    expect(looks).toHaveLength(5);
+    const fitted = nextCrop(points, W, H);
+    for (const c of looks) {
+      expect(c.size).toBeCloseTo(fitted.size, 0);
+      expect(c.x).toBeCloseTo(fitted.x, 0);
+    }
+  });
+
+  it("takes no extra look while it follows a board, also in the frame that loses it", async () => {
+    let model: Model = needsPixels(seen(0, 0.6), 200);
+    const d = await detector(() => model);
+    await d.detect(frame);
+    looks = [];
+    await d.detect(frame);
+    model = () => null;
+    await d.detect(frame);
+    expect(looks).toHaveLength(2);
+  });
+
+  it("without tracking, tries both in the same call, so the result depends only on the frame", async () => {
+    const points = seen(0, 0.25);
+    const d = await detector(() => needsPixels(points, 300), false);
+    for (let i = 0; i < 2; i++) {
+      looks = [];
+      expect((await d.detect(frame)).boardFound).toBe(true);
+      expect(looks.slice(0, 3).map(zoomOf)).toEqual([1, 1.5, 2]);
+    }
+  });
+});
+
+describe("a first find that a closer look doesn't confirm", () => {
+  // Plausible points, but only from the centred square: nothing there in the fitted square.
+  const mistake = seen(20, 0.3, { x: 800 });
+  const real = seen(0, 0.32);
+  const mistaken: Model = (c) => (zoomOf(c) === 1 ? { points: mistake, confidence: 0.4 } : needsPixels(real, 300)(c));
+
+  it("is no board, and doesn't stop the extra looks from finding the real one", async () => {
+    const d = await detector(() => mistaken);
+    for (let i = 0; i < 4; i++) {
+      const r = await d.detect(frame);
+      expect(r.boardFound).toBe(true);
+      r.calibration.forEach((p, k) => expect(Math.hypot(p.x - real[k]!.x, p.y - real[k]!.y)).toBeLessThan(0.1));
+    }
+  });
+
+  it("never comes back every other frame when there is no board at all", async () => {
+    const d = await detector(() => (c) => (zoomOf(c) === 1 ? { points: mistake } : null));
+    for (let i = 0; i < 6; i++) expect(await d.detect(frame)).toMatchObject({ boardFound: false, darts: [] });
+  });
+
+  it("is dropped at once when the phone moves while it follows a board", async () => {
+    let model: Model = () => ({ points: real });
+    const d = await detector(() => model);
+    await d.detect(frame);
+    const moved = seen(0, 0.6, { x: 1100 });
+    model = needsPixels(moved, 200);
+    await d.detect(frame);
+    const r = await d.detect(frame);
+    expect(r.boardFound).toBe(true);
+    expect(boardView(r.calibration, W, H)!.fill).toBeCloseTo(0.6, 1);
+  });
+});
+
+describe("the crop around a found board", () => {
+  it("keeps all of the double ring inside from 60 degrees to the side", () => {
+    for (const deg of [-60, -45, 0, 45, 60]) {
+      const points = seen(deg, 0.5);
+      const h = homography(CALIBRATION_MM, points)!;
+      const c = nextCrop(points, W, H);
+      for (let a = 0; a < 360; a += 5) {
+        const r = (a * Math.PI) / 180;
+        const p = applyHomography(h, { x: 170 * Math.cos(r), y: 170 * Math.sin(r) });
+        // Room for the numbers around it too, as in the training crops.
+        for (const v of [p.x - c.x, p.y - c.y, c.x + c.size - p.x, c.y + c.size - p.y]) {
+          expect(v / c.size).toBeGreaterThan(0.08);
+        }
+      }
+    }
+  });
+});
+
+describe("points that can't be a board", () => {
+  const good = seen(20, 0.6);
+  const [top, bottom, left, right] = good as [Point, Point, Point, Point];
+
+  it.each([
+    ["mirrored", [top, bottom, right, left]],
+    ["with the right point at the left", [top, bottom, left, { x: left.x + 2, y: left.y + 5 }]],
+    ["with the top point at the bottom", [{ x: bottom.x + 5, y: bottom.y - 2 }, bottom, left, right]],
+    ["seen from 75 degrees", seen(75, 0.6)],
+  ])("%s: no board, no darts, and the next frame starts over", async (_, points) => {
+    let model: Model = () => ({ points });
+    const d = await detector(() => model);
+    const r = await d.detect(frame);
+    expect(r).toMatchObject({ boardFound: false, darts: [] });
+    looks = [];
+    model = () => ({ points: good });
+    expect((await d.detect(frame)).boardFound).toBe(true);
+    expect(looks[0]).toEqual(square);
+  });
+
+  it("accepts a board from up to 65 degrees on either side, and turned a little", () => {
+    for (const deg of [-65, -45, 0, 45, 65])
+      for (const roll of [-15, 0, 15]) expect(isBoard(seen(deg, 0.5, { roll }))).toBe(true);
+  });
+});
+
+describe("boardView", () => {
+  it("gives the flatness of the oval and how much of the picture the double ring fills", () => {
+    for (const [deg, oval] of [
+      [0, 1],
+      [25, 0.906],
+      [30, 0.866],
+      [45, 0.707],
+      [-45, 0.707],
+      [60, 0.5],
+    ] as const) {
+      const v = boardView(seen(deg, 0.47), W, H)!;
+      expect(v.oval).toBeCloseTo(oval, 2);
+      expect(v.fill).toBeGreaterThan(0.46);
+      expect(v.fill).toBeLessThan(0.49);
+    }
+  });
+
+  it("measures against the short side, whichever way the phone is held", () => {
+    const upright = seen(0, 0.5).map((p) => ({ x: p.x - 420, y: p.y + 420 }));
+    expect(boardView(upright, H, W)!.fill).toBeCloseTo(0.5, 2);
+  });
+});
+
+describe("between two looks at a frame", () => {
+  const small = seen(0, 0.32);
+  const nowhere: Model = () => null;
+  /** What happened, in order: looks, and a tap that comes in during each of them. */
+  const order = (model: Model) => {
+    const happened: string[] = [];
+    const log = () => (crop: Crop) => {
+      happened.push("look");
+      setTimeout(() => happened.push("tap"));
+      return model(crop);
+    };
+    return { happened, log };
+  };
+
+  it("lets the page handle a tap before the extra look", async () => {
+    const { happened, log } = order(nowhere);
+    const d = await detector(log);
+    await d.detect(frame);
+    expect(happened).toEqual(["look", "tap", "look"]);
+  });
+
+  it("lets the page handle a tap before the closer look", async () => {
+    const { happened, log } = order(needsPixels(small, 200));
+    const d = await detector(log);
+    expect((await d.detect(frame)).boardFound).toBe(true);
+    expect(happened).toEqual(["look", "tap", "look"]);
+  });
+
+  it("doesn't wait while it follows a board", async () => {
+    const d = await detector(() => needsPixels(small, 200));
+    await d.detect(frame);
+    let tapped = false;
+    setTimeout(() => (tapped = true));
+    await d.detect(frame);
+    expect(tapped).toBe(false);
+  });
+
+  /** A video that shows its next picture during every look. */
+  class Video {
+    picture = 1;
+    videoWidth = W;
+    videoHeight = H;
+  }
+  const playing = async (model: Model) => {
+    vi.stubGlobal("HTMLVideoElement", Video);
+    const video = new Video();
+    const d = await detector(() => (crop) => {
+      video.picture++;
+      return model(crop);
+    });
+    return { d, video: video as unknown as HTMLVideoElement, live: video };
+  };
+
+  it.each([
+    ["the extra look", nowhere],
+    ["the closer look", needsPixels(small, 200)],
+  ])("keeps the same picture of a video for %s", async (_, model) => {
+    const { d, video } = await playing(model);
+    await d.detect(video);
+    expect(pictures).toEqual([1, 1]);
+    pictures = [];
+    await d.detect(video);
+    // And a new one for the next frame.
+    expect(new Set(pictures)).toEqual(new Set([3]));
+  });
+
+  it("gives the size of the frame it looked at, also when the video has another one by then", async () => {
+    const { d, video, live } = await playing((crop) => {
+      [live.videoWidth, live.videoHeight] = [H, W];
+      return needsPixels(small, 200)(crop);
+    });
+    expect((await d.detect(video)).frame).toEqual({ width: W, height: H });
+  });
+
+  it("runs one look at a time, also when a new frame is asked for before the last one is done", async () => {
+    let running = 0;
+    let most = 0;
+    const d = await detector(
+      () => nowhere,
+      true,
+      async () => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        running--;
+      },
+    );
+    await Promise.all([d.detect(frame), d.detect(frame), d.detect(frame)]);
+    expect(looks).toHaveLength(6);
+    expect(most).toBe(1);
+  });
+
+  it.each([
+    ["during a look", 1],
+    ["in the pause after it", 0],
+  ])("gives no result after a stop %s, and the next start works", async (_, looksLeft) => {
+    let stopped = false;
+    const d = await detector(() => (crop) => {
+      if (looksLeft) stopped = true;
+      else setTimeout(() => (stopped = true));
+      return nowhere(crop);
+    });
+    await expect(d.detect(frame, { stopped: () => stopped })).rejects.toThrow("stopped");
+    expect(looks).toHaveLength(1);
+    await expect(d.detect(frame, { stopped: () => false })).resolves.toMatchObject({ boardFound: false });
+  });
+
+  it("gives no result when it is stopped during the only look at a board it follows", async () => {
+    let stopped = false;
+    let during = () => {};
+    const d = await detector(() => (crop) => {
+      during();
+      return needsPixels(small, 200)(crop);
+    });
+    await d.detect(frame);
+    during = () => (stopped = true);
+    looks = [];
+    await expect(d.detect(frame, { stopped: () => stopped })).rejects.toThrow("stopped");
+    expect(looks).toHaveLength(1);
+  });
+  it("doesn't look at all when it was stopped while it waited for its turn", async () => {
+    let stopped = false;
+    const d = await detector(() => nowhere);
+    const first = d.detect(frame);
+    const second = d.detect(frame, { stopped: () => stopped });
+    stopped = true;
+    await first;
+    await expect(second).rejects.toThrow("stopped");
+    expect(looks).toHaveLength(2);
+  });
+});
+
+describe("a look that never ends", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** The first look hangs until `end` is called; the others are done at once. */
+  const hanging = async () => {
+    let end!: () => void;
+    const first = new Promise<void>((resolve) => (end = resolve));
+    let nth = 0;
+    const d = await detector(
+      () => () => null,
+      true,
+      () => (nth++ === 0 ? first : Promise.resolve()),
+    );
+    return { d, end };
+  };
+  /** What became of a promise so far. */
+  const follow = (p: Promise<unknown>) => {
+    const f = { state: "waiting" };
+    p.then(
+      () => (f.state = "result"),
+      (e: Error) => (f.state = e.message),
+    );
+    return f;
+  };
+
+  it("doesn't hold up the next start for more than 2 seconds", async () => {
+    const { d, end } = await hanging();
+    let stopped = false;
+    const old = follow(d.detect(frame, { stopped: () => stopped }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    stopped = true;
+    const next = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(next.state).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(next.state).toBe("result");
+    // And the ones after it don't wait at all.
+    const later = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(later.state).toBe("result");
+    // Back after all: still no result, and nothing goes wrong.
+    end();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(old.state).toBe("stopped");
+    const last = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(last.state).toBe("result");
+  });
+
+  it("is waited for as long as it takes when nobody stopped it", async () => {
+    const { d, end } = await hanging();
+    const slow = follow(d.detect(frame));
+    const stoppedInLine = follow(d.detect(frame, { stopped: () => true }));
+    const next = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([slow.state, stoppedInLine.state, next.state]).toEqual(["waiting", "waiting", "waiting"]);
+    expect(looks).toHaveLength(1);
+    end();
+    await vi.advanceTimersByTimeAsync(10);
+    expect([slow.state, stoppedInLine.state, next.state]).toEqual(["result", "stopped", "result"]);
+  });
+});
+
+describe("the picture of the camera", () => {
+  class Video {
+    picture = 7;
+    videoWidth = W;
+    videoHeight = H;
+  }
+  const video = () => {
+    vi.stubGlobal("HTMLVideoElement", Video);
+    return new Video() as unknown as HTMLVideoElement;
+  };
+  const left = () => canvases.filter((c) => c.width > 0 && c.picture !== undefined);
+
+  it("is gone after a pass that was stopped", async () => {
+    let stopped = false;
+    const d = await detector(() => () => {
+      stopped = true;
+      return null;
+    });
+    await expect(d.detect(video(), { stopped: () => stopped })).rejects.toThrow("stopped");
+    expect(left()).toEqual([]);
+  });
+
+  it("is gone when it is released between two passes, and the next pass works", async () => {
+    const d = await detector(() => () => null);
+    const v = video();
+    await d.detect(v);
+    expect(left().length).toBeGreaterThan(0);
+    d.release();
+    expect(left()).toEqual([]);
+    pictures = [];
+    await d.detect(v);
+    expect(pictures).toEqual([7, 7]);
+  });
+
+  it("of the next start stays when a pass from before the stop ends late", async () => {
+    vi.useFakeTimers();
+    let end!: () => void;
+    const first = new Promise<void>((resolve) => (end = resolve));
+    let nth = 0;
+    const d = await detector(
+      () => () => null,
+      true,
+      () => (nth++ === 0 ? first : Promise.resolve()),
+    );
+    const v = video();
+    const old = expect(d.detect(v, { stopped: () => nth > 0 })).rejects.toThrow("stopped");
+    await vi.advanceTimersByTimeAsync(10);
+    const next = d.detect(v);
+    // Its first look is done and it is in the pause before the second.
+    await vi.advanceTimersByTimeAsync(2000);
+    end();
+    await vi.advanceTimersByTimeAsync(10);
+    await old;
+    await next;
+    expect(pictures).toEqual([7, 7, 7]);
+    vi.useRealTimers();
+  });
+});

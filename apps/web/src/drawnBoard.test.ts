@@ -1,9 +1,9 @@
 import { CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
 import { polar } from "@knurl/rules";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { boardLines, hasRoom } from "./boardLines";
 import { DrawnBoard, drawingLast } from "./drawnBoard";
-import { boardShape, SpotHints } from "./spotHints";
+import { SpotHints } from "./spotHints";
 
 const FRAME = { width: 1920, height: 1080 };
 const MIDDLE = { x: 960, y: 540 };
@@ -312,6 +312,26 @@ it("lets the room hear a dart before the drawing does, and also when the drawing
   ]);
 });
 
+it("takes the drawing away when measuring the board fails, after the room got its result", () => {
+  const { board, see, lines, visible } = results();
+  see(camera(0), { times: 5 });
+  expect(visible()).toBe(true);
+  vi.spyOn(board.hints, "seen").mockImplementation(() => {
+    throw new Error("no measurement");
+  });
+  const room: string[] = [];
+  const result = drawingLast(
+    () => room.push("result"),
+    () => see(camera(0), { times: 1 }),
+    () => board.takeAway(),
+  );
+  result();
+  result();
+  expect(room).toEqual(["result", "result"]);
+  expect(lines()).toBeNull();
+  expect(board.hints.current()).toBeNull();
+});
+
 describe("the darts", () => {
   const dart = (x?: number, y?: number) =>
     ({ type: "dart", dart: { segment: "S20", ...(x !== undefined && { x, y }) } }) as const;
@@ -340,13 +360,6 @@ describe("the darts", () => {
 });
 
 describe("hints for a better spot", () => {
-  it.each([0, 25, 45, 60, -45])("measures how large and how round the board is from %i degrees", (angle) => {
-    const { size, oval } = boardShape(CALIBRATION_MM.map(camera(angle, { metres: 2 })), FRAME)!;
-    // From the side the board gets narrower, not less high.
-    expect(size).toBeCloseTo((1200 * 340) / 2000 / 1080, 6);
-    expect(oval).toBeCloseTo(Math.cos((angle * Math.PI) / 180), 6);
-  });
-
   /** At `size` of the picture, seen from `angle` degrees. */
   const hints = () => {
     const h = new SpotHints();

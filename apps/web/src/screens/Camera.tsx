@@ -1,3 +1,4 @@
+import type { DetectionResult } from "@knurl/detector-onnx";
 import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
@@ -78,10 +79,9 @@ export function Camera({ code }: { code: string }) {
     () =>
       cameraModelDetector(
         modelViews.emptyBoard,
-        drawingLast(
-          (result, video) => log.frame(result, video.videoWidth, video.videoHeight),
-          (result, { videoWidth: width, videoHeight: height, clientWidth }) =>
-            drawn.seen(result, { width, height }, clientWidth / width),
+        drawingLast<[DetectionResult, HTMLVideoElement]>(
+          (result) => log.frame(result, result.frame.width, result.frame.height),
+          (result, video) => drawn.seen(result, result.frame, video.clientWidth / result.frame.width),
           drawingFailed,
         ),
       ),

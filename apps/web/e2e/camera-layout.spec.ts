@@ -82,12 +82,15 @@ async function open(
       page.cameras++;
       return Promise.resolve(canvas.captureStream(10));
     };
-    // What the model really reads from the camera.
+    // What the model really reads: what is drawn on the 640 x 640 pixels it gets.
     for (const type of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
-      const proto = type.prototype as { drawImage: (...args: unknown[]) => void };
+      const proto = type.prototype as {
+        canvas: { width: number; height: number };
+        drawImage: (...args: unknown[]) => void;
+      };
       const real = proto.drawImage;
       proto.drawImage = function (...args) {
-        if (args[0] instanceof HTMLVideoElement) page.crops.push(args.slice(1, 5) as number[]);
+        if (this.canvas.width === 640 && this.canvas.height === 640) page.crops.push(args.slice(1, 5) as number[]);
         real.apply(this, args);
       };
     }
