@@ -1,9 +1,11 @@
 import type { TrainingPicture } from "@knurl/protocol/training";
+import type { Turn } from "@knurl/rules";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { rename, rm, statfs, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { StoredEvening, StoredPicture } from "./export";
 
 const HOUR = 3_600_000;
 /** Without a picture for this long, the next one starts another evening. */
@@ -16,8 +18,8 @@ const BLOCK = 4096;
 const MIN_FREE_BYTES = 5e9;
 const MIN_FREE_PART = 0.1;
 
-const SCHEMA = `
-  CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+const MIGRATIONS = [
+  `CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE phones (id INTEGER PRIMARY KEY AUTOINCREMENT, key_hash TEXT UNIQUE, added_at INTEGER NOT NULL);
   CREATE TABLE evenings (id TEXT PRIMARY KEY, room TEXT, test_only INTEGER NOT NULL DEFAULT 0);
   CREATE INDEX evenings_room ON evenings(room);
@@ -42,7 +44,23 @@ const SCHEMA = `
     seen TEXT NOT NULL
   );
   CREATE INDEX pictures_evening ON pictures(evening, taken_at);
-  CREATE INDEX pictures_phone ON pictures(phone);`;
+  CREATE INDEX pictures_phone ON pictures(phone);`,
+  // The score beside the pictures. `camera`: the darts before a person first changed them. `complete`: every change was
+  // written down when it was made; otherwise the pictures can be from before one that nobody knows of.
+  `CREATE TABLE visits (
+    evening TEXT NOT NULL REFERENCES evenings(id) ON DELETE CASCADE,
+    game INTEGER NOT NULL,
+    turn INTEGER NOT NULL,
+    darts TEXT NOT NULL,
+    camera TEXT,
+    complete INTEGER NOT NULL,
+    PRIMARY KEY (evening, game, turn)
+  );
+  CREATE INDEX evening_games_game ON evening_games(game);
+  -- Goes up with each new picture and each change of the score; and what it was at the last whole download.
+  ALTER TABLE evenings ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE evenings ADD COLUMN downloaded INTEGER NOT NULL DEFAULT -1;`,
+];
 
 export interface DiskSpace {
   free: number;
@@ -56,11 +74,13 @@ export interface TrainingOptions {
   code: string | undefined;
   maxBytes: number;
   now?: () => number;
+  /** A game's turns as they are now, or null when it isn't a game of this room, or no longer. */
+  turnsOf: (room: string, game: string) => readonly Turn[] | null;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
 }
 
 export type Storage = "ok" | "full" | "disk-full";
-export type Saved = "saved" | "full" | "disk-full" | "deleted";
+export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone";
 
 export interface EveningInfo {
   id: string;
@@ -72,6 +92,8 @@ export interface EveningInfo {
   phones: number[];
   testOnly: boolean;
   going: boolean;
+  /** Everything of it, as it is now. */
+  downloaded: boolean;
 }
 
 export interface PhoneInfo {
@@ -106,6 +128,8 @@ export class TrainingStore {
   private readonly now: () => number;
   private readonly diskSpace: (dir: string) => Promise<DiskSpace>;
   private readonly codeHash: Buffer | undefined;
+  /** Games of which a change couldn't be written down. */
+  private readonly missed = new Set<string>();
   /** Of pictures that are being written, so that many at once can't go over the maximum. */
   private reserved = 0;
   /** How often each phone's pictures were deleted, and everyone's. */
@@ -123,10 +147,10 @@ export class TrainingStore {
       "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;",
     );
     const { user_version } = this.db.prepare("PRAGMA user_version").get() as { user_version: number };
-    if (user_version === 0) this.transaction(() => this.db.exec(`${SCHEMA} PRAGMA user_version = 1;`));
+    for (let v = user_version; v < MIGRATIONS.length; v++)
+      this.transaction(() => this.db.exec(`${MIGRATIONS[v]!} PRAGMA user_version = ${v + 1};`));
     if (o.code !== undefined) this.forgetPhonesOfOldCode(o.code);
     this.repair();
-    this.cleanup();
   }
 
   close(): void {
@@ -186,8 +210,17 @@ export class TrainingStore {
     this.dropEmptyEvenings();
   }
 
-  /** Forgets which room and games the pictures of a while ago are from. */
+  /** Forgets which room and games the pictures of a while ago are from. For at the start, and every hour. */
   cleanup(): void {
+    try {
+      // After this it can't be done any more. Without a code nothing was written down in the meantime.
+      this.compareScores();
+    } finally {
+      this.forgetOldLinks();
+    }
+  }
+
+  private forgetOldLinks(): void {
     const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
     const start = changes();
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
@@ -240,8 +273,14 @@ export class TrainingStore {
   }
 
   private async diskIsFull(): Promise<boolean> {
+    const { free, neededFree } = await this.disk();
+    return free < neededFree;
+  }
+
+  /** The disk these pictures are on, and how much must stay free on it. */
+  async disk(): Promise<DiskSpace & { neededFree: number }> {
     const { free, total } = await this.diskSpace(this.o.dir);
-    return free < MIN_FREE_BYTES || free < total * MIN_FREE_PART;
+    return { free, total, neededFree: Math.max(MIN_FREE_BYTES, total * MIN_FREE_PART) };
   }
 
   /** Whether there is room for more pictures. */
@@ -262,6 +301,8 @@ export class TrainingStore {
     jpeg: { data: Buffer; width: number; height: number },
     deletions: number,
   ): Promise<Saved> {
+    const turnsNow = () => this.o.turnsOf(info.room, info.game);
+    if (!turnsNow()) return "gone";
     const bytes = onDisk(jpeg.data.length);
     if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
     const id = randomBytes(16).toString("hex");
@@ -276,7 +317,13 @@ export class TrainingStore {
         await rm(path, { force: true });
         return "deleted";
       }
-      this.insert(id, phone, info, jpeg);
+      // Not from before the file was written: until the game has a picture, its changes aren't written down.
+      const turns = turnsNow();
+      if (!turns) {
+        await rm(path, { force: true });
+        return "gone";
+      }
+      this.insert(id, phone, info, jpeg, turns);
       return "saved";
     } catch (e) {
       await Promise.all([part, path].map((p) => rm(p, { force: true }).catch(() => undefined)));
@@ -295,6 +342,7 @@ export class TrainingStore {
     phone: number,
     info: TrainingPicture,
     jpeg: { data: Buffer; width: number; height: number },
+    turns: readonly Turn[],
   ) {
     const { room, game, turn, dart, why, age, ...seen } = info;
     // Whole seconds are enough, and say less.
@@ -303,9 +351,10 @@ export class TrainingStore {
       const evening = this.eveningOf(room, taken);
       this.run(
         "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ...[id, evening, phone, this.gameNumber(evening, game), turn, dart ?? null, why, taken],
+        ...[id, evening, phone, this.gameNumber(evening, game, turns), turn, dart ?? null, why, taken],
         ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen)],
       );
+      this.changed(evening);
     });
   }
 
@@ -325,7 +374,7 @@ export class TrainingStore {
   }
 
   /** Games are only numbered: 1 for the first of the evening that has a picture. */
-  private gameNumber(evening: string, game: string): number {
+  private gameNumber(evening: string, game: string, turns: readonly Turn[]): number {
     const known = this.all<{ number: number }>(
       "SELECT number FROM evening_games WHERE evening = ? AND game = ?",
       evening,
@@ -337,16 +386,152 @@ export class TrainingStore {
       evening,
     )[0]!;
     this.run("INSERT INTO evening_games VALUES (?, ?, ?)", evening, next, game);
+    // What was thrown before this picture. From here on every change is written down.
+    this.updateVisits(evening, next, turns, { byPerson: false, followed: false });
     return next;
   }
 
+  /** The score of a game changed. Does nothing for a game without pictures. */
+  scoreChanged({ game, turns, byPerson }: { game: string; turns: readonly Turn[]; byPerson: boolean }): void {
+    try {
+      const at = this.all<{ evening: string; number: number }>(
+        "SELECT evening, number FROM evening_games WHERE game = ?",
+        game,
+      );
+      if (at.length === 0) return;
+      const followed = !this.missed.has(game);
+      this.transaction(() => {
+        for (const { evening, number } of at) this.updateVisits(evening, number, turns, { byPerson, followed });
+      });
+      this.missed.delete(game);
+    } catch (e) {
+      this.missed.add(game);
+      throw e;
+    }
+  }
+
+  /**
+   * Looks for changes that were never written down, in one evening or in all: made while there was no code, or when
+   * writing failed. Only for as long as it is known which games the pictures are from.
+   */
+  compareScores(evening?: string): void {
+    const games = this.all<{ evening: string; number: number; game: string; room: string }>(
+      `SELECT g.evening, g.number, g.game, e.room FROM evening_games g JOIN evenings e ON e.id = g.evening
+       WHERE g.game IS NOT NULL AND e.room IS NOT NULL AND (?1 IS NULL OR e.id = ?1)`,
+      evening ?? null,
+    );
+    for (const g of games) {
+      const turns = this.o.turnsOf(g.room, g.game);
+      if (turns)
+        this.transaction(() => this.updateVisits(g.evening, g.number, turns, { byPerson: false, followed: false }));
+    }
+  }
+
+  /** `followed`: this is the only change since the last one. Otherwise nobody knows what happened to what differs. */
+  private updateVisits(
+    evening: string,
+    game: number,
+    turns: readonly Turn[],
+    { byPerson, followed }: { byPerson: boolean; followed: boolean },
+  ): void {
+    let changes = 0;
+    const known = new Map(
+      this.all<{ turn: number; darts: string }>(
+        "SELECT turn, darts FROM visits WHERE evening = ? AND game = ?",
+        evening,
+        game,
+      ).map((v) => [v.turn, v.darts]),
+    );
+    turns.forEach((turn, i) => {
+      const darts = JSON.stringify(turn);
+      const before = known.get(i);
+      if (before === darts || (before === undefined && darts === "[]")) return;
+      changes += this.run(
+        `INSERT INTO visits VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT DO UPDATE SET darts = excluded.darts, camera = COALESCE(camera, excluded.camera),
+           complete = MIN(complete, excluded.complete)`,
+        ...[evening, game, i, darts, byPerson ? (before ?? "[]") : null, followed ? 1 : 0],
+      );
+    });
+    // Turns that were undone. Remembered for good: their pictures are from before, whatever is thrown in them next.
+    const undone = [evening, game, turns.length];
+    changes += this.run(
+      `UPDATE visits SET darts = '[]', complete = 0
+       WHERE evening = ? AND game = ? AND turn >= ? AND (complete = 1 OR darts <> '[]')`,
+      ...undone,
+    );
+    changes += this.run(
+      `INSERT OR IGNORE INTO visits SELECT DISTINCT evening, game, turn, '[]', NULL, 0 FROM pictures
+       WHERE evening = ? AND game = ? AND turn >= ?`,
+      ...undone,
+    );
+    if (changes > 0) this.changed(evening);
+  }
+
+  private changed(evening: string): void {
+    this.run("UPDATE evenings SET version = version + 1 WHERE id = ?", evening);
+  }
+
+  /** For `downloaded`, once the whole file has gone out. */
+  versionOf(evening: string): number {
+    return this.all<{ version: number }>("SELECT version FROM evenings WHERE id = ?", evening)[0]?.version ?? 0;
+  }
+
+  setDownloaded(evening: string, version: number): void {
+    this.run("UPDATE evenings SET downloaded = ? WHERE id = ?", version, evening);
+  }
+
+  /** Everything about one evening. */
+  evening(id: string): StoredEvening | null {
+    const info = this.evenings().find((e) => e.id === id);
+    if (!info) return null;
+    const pictures = this.all<Omit<StoredPicture, "board"> & { seen: string }>(
+      `SELECT id, phone, game, turn, dart, why, taken_at AS takenAt, width, height, seen FROM pictures
+       WHERE evening = ? ORDER BY taken_at, rowid`,
+      id,
+    ).map(({ seen, ...p }) => ({ ...p, ...(JSON.parse(seen) as Pick<StoredPicture, "board">) }));
+    const visits = this.all<{ game: number; turn: number; darts: string; camera: string | null; complete: number }>(
+      "SELECT game, turn, darts, camera, complete FROM visits WHERE evening = ? ORDER BY game, turn",
+      id,
+    ).map((v) => ({
+      ...v,
+      darts: JSON.parse(v.darts) as Turn,
+      camera: v.camera === null ? null : (JSON.parse(v.camera) as Turn),
+      complete: v.complete === 1,
+    }));
+    return { id, from: info.from, testOnly: info.testOnly, phones: info.phones, pictures, visits };
+  }
+
+  /** How much a download of this evening, or of everything, is. */
+  sizeOf(evening?: string): { pictures: number; bytes: number } {
+    return this.all<{ pictures: number; bytes: number }>(
+      "SELECT COUNT(*) AS pictures, COALESCE(SUM(size), 0) AS bytes FROM pictures WHERE ?1 IS NULL OR evening = ?1",
+      evening ?? null,
+    )[0]!;
+  }
+
+  /** A picture's file, or null when there is no such picture. */
+  async file(id: string): Promise<Buffer | null> {
+    if (this.all("SELECT 1 FROM pictures WHERE id = ?", id).length === 0) return null;
+    return readFile(join(this.files, `${id}.jpg`)).catch(() => null);
+  }
+
   evenings(): EveningInfo[] {
-    const rows = this.all<{ id: string; test_only: number; from: number; to: number; pictures: number; bytes: number }>(
-      `SELECT e.id, e.test_only, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
+    const rows = this.all<{
+      id: string;
+      test_only: number;
+      downloaded: number;
+      from: number;
+      to: number;
+      pictures: number;
+      bytes: number;
+    }>(
+      `SELECT e.id, e.test_only, e.downloaded = e.version AS downloaded, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
          SUM(p.size) AS bytes FROM evenings e JOIN pictures p ON p.evening = e.id GROUP BY e.id ORDER BY "from" DESC`,
     );
-    return rows.map(({ test_only, ...e }) => ({
+    return rows.map(({ test_only, downloaded, ...e }) => ({
       ...e,
+      downloaded: downloaded === 1,
       phones: this.all<{ phone: number }>(
         "SELECT DISTINCT phone FROM pictures WHERE evening = ? ORDER BY phone",
         e.id,

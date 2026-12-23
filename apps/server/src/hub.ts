@@ -26,6 +26,7 @@ import {
   throwDart,
   undo,
   type GameLog,
+  type Turn,
 } from "@knurl/rules";
 import { CameraVisits } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
@@ -73,6 +74,11 @@ export interface HubOptions {
   roomCommandsPerSecond?: number;
   now?: () => number;
   ids?: { client(): string; game(): string };
+  /**
+   * Told of every change in a game, after everyone in the room. `byPerson`: someone entered, corrected or took back
+   * darts, on whatever device; not when a camera did, or when a visit only ended.
+   */
+  onGame?: (change: { game: string; turns: readonly Turn[]; byPerson: boolean }) => void;
 }
 
 export const MAX_MEMBERS_PER_ROOM = 16;
@@ -132,6 +138,7 @@ export class Hub {
   private readonly opGames = new Map<string, { room: string; game: string; late?: boolean }>();
   private readonly roomPerSecond: number;
   private readonly now: () => number;
+  private readonly onGame: HubOptions["onGame"];
   private readonly ids: { client(): string; game(): string };
 
   constructor(
@@ -146,6 +153,7 @@ export class Hub {
     this.legacyNoticeMs = options.legacyNoticeMs ?? 3000;
     this.roomPerSecond = options.roomCommandsPerSecond ?? ROOM_COMMANDS_PER_SECOND;
     this.now = options.now ?? Date.now;
+    this.onGame = options.onGame;
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
   }
 
@@ -639,6 +647,12 @@ export class Hub {
     room.seq++;
     if (room.game) room.cameras.turnIs(gameState(room.game.log).turnIndex, this.now());
     this.broadcast(room, this.stateMessage(room, cause));
+    if (room.game)
+      this.onGame?.({
+        game: room.game.id,
+        turns: room.game.log.turns,
+        byPerson: cause !== undefined && isByPerson(cause),
+      });
   }
 
   private stateMessage(room: Room, cause?: { command: GameCommand; by: Member }): ServerMessage {
@@ -665,6 +679,12 @@ function isQueueable(c: GameCommand): c is Extract<GameCommand, { type: "throw" 
 }
 
 type Report = Extract<GameCommand, { type: "throw" | "takeout" }>;
+
+/** A camera's own report becomes a `correct` when it changes a dart; cameras can't send that themselves. */
+function isByPerson({ command: c, by }: { command: GameCommand; by: Member }): boolean {
+  if (c.type === "throw") return c.source === "manual";
+  return c.type === "visit" || c.type === "undo" || (c.type === "correct" && by.role !== "camera");
+}
 
 /** What a detector saw, as opposed to a dart tapped on the camera's screen. */
 function isReport(c: GameCommand): c is Report {

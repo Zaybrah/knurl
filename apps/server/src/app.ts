@@ -29,7 +29,7 @@ export interface AppOptions {
    * Pictures for training the camera model, from phones let in with this code. Without a code nobody can send, see or
    * delete any; those of before still lose what links them to a room.
    */
-  training?: Omit<TrainingOptions, "now"> | undefined;
+  training?: Omit<TrainingOptions, "now" | "turnsOf"> | undefined;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
   /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
@@ -97,7 +97,17 @@ export async function buildApp(o: AppOptions) {
     logger: withPrivateRequests(logger, o.logClientAddress ?? "truncated"),
     trustProxy: typeof trust === "number" ? (_addr, hop) => hop < trust : trust,
   });
-  const hub = new Hub(store, o.hub);
+  const hub = new Hub(store, {
+    ...o.hub,
+    // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
+    onGame: (change) => {
+      try {
+        if (o.training?.code !== undefined) training?.scoreChanged(change);
+      } catch (err) {
+        app.log.error({ err }, "the score of training pictures couldn't be saved");
+      }
+    },
+  });
   const joins = new JoinLimit({ now, ...(o.unknownRoomsPerMinute && { unknownPerMinute: o.unknownRoomsPerMinute }) });
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
@@ -120,12 +130,16 @@ export async function buildApp(o: AppOptions) {
   const created = new Map<string, { count: number; since: number }>();
   // Requests about rooms, past games and stats per IP: each can replay many games, or be a guess at a room's code.
   const reads = new Map<string, { count: number; since: number }>();
+  const turnsOf = (room: string, id: string) => {
+    const game = store.getGame(id);
+    return game?.room === room ? game.log.turns : null;
+  };
   const openTraining = (options: NonNullable<AppOptions["training"]>) => {
     const fromPublic = publicDir === undefined ? ".." : relative(publicDir, options.dir);
     if (!fromPublic.startsWith("..") && !isAbsolute(fromPublic))
       throw new Error("The training pictures can't be in the public folder");
     try {
-      return new TrainingStore({ ...options, now });
+      return new TrainingStore({ ...options, now, turnsOf });
     } catch (err) {
       // Games come first: they don't need it.
       app.log.error({ err }, "training pictures are off: their folder can't be used");
@@ -325,10 +339,8 @@ export async function buildApp(o: AppOptions) {
     readAllowed(req, reply) ? roomPlayerStats(req.params.code, req.params.name, reply) : reply,
   );
 
-  if (training && o.training?.code !== undefined) {
-    const isGameOf = (room: string, game: string) => store.getGame(game)?.room === room;
-    await app.register(trainingRoutes({ store: training, isGameOf, now }), { prefix: "/api/training" });
-  }
+  if (training && o.training?.code !== undefined)
+    await app.register(trainingRoutes({ store: training, now }), { prefix: "/api/training" });
 
   // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
   // how many one address can hold open without joining. The total bounds them however many addresses

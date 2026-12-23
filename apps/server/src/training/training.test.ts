@@ -1,14 +1,16 @@
+import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl/protocol/training";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
+import { crc32 } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app";
 import { Store } from "../store";
 import { fakeJpeg, segment } from "./fake-jpeg";
-import type { DiskSpace } from "./training-store";
+import { TrainingStore, type DiskSpace } from "./training-store";
 
 const CODE = "a-Long-Random-Code-4711";
 const HOUR = 3_600_000;
@@ -18,6 +20,35 @@ const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const f of cleanup.splice(0).reverse()) await f();
 });
+
+/** Reads a ZIP that isn't compressed, by its directory at the end, as a program that opens one does. */
+function unzip(file: Buffer): Map<string, Buffer> {
+  const end = file.length - 22;
+  expect(file.toString("latin1", end, end + 4)).toBe("PK\x05\x06");
+  const out = new Map<string, Buffer>();
+  let at = file.readUInt32LE(end + 16);
+  for (let i = file.readUInt16LE(end + 10); i > 0; i--) {
+    expect(file.toString("latin1", at, at + 4)).toBe("PK\x01\x02");
+    const [crc, size, nameLength] = [
+      file.readUInt32LE(at + 16),
+      file.readUInt32LE(at + 24),
+      file.readUInt16LE(at + 28),
+    ];
+    const name = file.toString("utf8", at + 46, at + 46 + nameLength);
+    const local = file.readUInt32LE(at + 42);
+    expect(file.toString("latin1", local, local + 4)).toBe("PK\x03\x04");
+    const from = local + 30 + file.readUInt16LE(local + 26) + file.readUInt16LE(local + 28);
+    const data = file.subarray(from, from + size);
+    expect(crc32(data), name).toBe(crc);
+    out.set(name, data);
+    at += 46 + nameLength;
+  }
+  expect(at).toBe(end);
+  return out;
+}
+
+type Darts = { segment: string; auto?: true }[];
+const darts = (all: Darts) => all.map((d) => d.segment + (d.auto ? "*" : "")).join(" ");
 
 interface Options {
   code?: string;
@@ -121,13 +152,32 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, dir, now = START
     used: number;
     max: number;
     storage: string;
-    evenings: { id: string; pictures: number; phones: number[]; testOnly: boolean; going: boolean; from: number }[];
+    disk: { free: number; total: number; neededFree: number };
+    evenings: {
+      id: string;
+      pictures: number;
+      phones: number[];
+      testOnly: boolean;
+      going: boolean;
+      from: number;
+      downloaded: boolean;
+    }[];
     phones: { id: number; pictures: number; on: boolean }[];
   }
   const files = () => readdirSync(join(base, "training", "pictures")).sort();
   return {
     ...{ app, base, clock, ask, owner, addPhone, send, stop, files },
     overview: async () => (await owner("GET", "/")).json<Overview>(),
+    /** The visits in a download of everything: the darts, `complete` and `check`. */
+    download: async () => {
+      const { url } = (await owner("POST", "/download")).json<{ url: string }>();
+      const files = [...unzip((await app.inject({ url })).rawPayload)];
+      const visits = files.filter(([name]) => name.endsWith("visits.jsonl")).map(([, data]) => data.toString());
+      return visits
+        .flatMap((text) => text.trim().split("\n"))
+        .map((line) => JSON.parse(line) as { darts: Darts; complete: boolean; check: boolean })
+        .map((v) => [darts(v.darts), v.complete, v.check]);
+    },
     rows: () => {
       const db = new DatabaseSync(join(base, "training", "training.db"));
       const rows = db.prepare("SELECT * FROM pictures ORDER BY rowid").all() as Record<string, unknown>[];
@@ -559,5 +609,402 @@ describe("deleting", () => {
     expect((await mark(false)).statusCode).toBe(204);
     expect((await s.overview()).evenings.map((e) => e.testOnly)).toEqual([false, false]);
     expect([(await mark("yes")).statusCode, (await mark(true, "nope")).statusCode]).toEqual([400, 404]);
+  });
+});
+
+/** People and cameras in a real game in the room, over the WebSocket. */
+async function playing(s: Awaited<ReturnType<typeof start>>) {
+  const join = async (role: "remote" | "camera") => {
+    const ws = await s.app.injectWS("/ws");
+    cleanup.push(() => ws.terminate());
+    const states: Extract<ServerMessage, { type: "state" }>[] = [];
+    ws.on("message", (data: Buffer) => {
+      const m = JSON.parse(data.toString()) as ServerMessage;
+      if (m.type === "state") states.push(m);
+    });
+    /** Sends it and waits for the state that follows. */
+    const send = async (m: ClientMessageInput) => {
+      const before = states.length;
+      ws.send(JSON.stringify(m));
+      await expect.poll(() => states.length).toBeGreaterThan(before);
+      return states.at(-1)!.game;
+    };
+    await send({ type: "hello", protocol: PROTOCOL_VERSION, room: "ROOM22", role });
+    return send;
+  };
+  const [remote, camera] = [await join("remote"), await join("camera")];
+  const newGame = async () =>
+    (await remote({ type: "game.start", config: { kind: "x01", players: ["Annemarie", "Bob"], startScore: 501 } }))!.id;
+  const seen = (segment: string, x: number, y: number) =>
+    camera({ type: "throw", dart: { segment, x, y }, source: "knurl-onnx" });
+  const tap = (segment: string) => remote({ type: "throw", dart: { segment } });
+  return { remote, camera, newGame, seen, tap };
+}
+type Playing = Awaited<ReturnType<typeof playing>>;
+
+describe("the score beside the pictures", () => {
+  /** A running game with a picture of the first dart, and both phones let in. */
+  async function game() {
+    const s = await start();
+    const [a, b] = [await s.addPhone(), await s.addPhone()];
+    const p = await playing(s);
+    const id = await p.newGame();
+    await p.seen("T20", 0, -102);
+    expect((await s.send(a.key, { game: id })).statusCode).toBe(201);
+    const visits = () => {
+      const db = new DatabaseSync(join(s.base, "training", "training.db"));
+      const rows = db.prepare("SELECT * FROM visits ORDER BY evening, game, turn").all() as Record<string, string>[];
+      db.close();
+      const show = (json: string | null) => (json === null ? null : darts(JSON.parse(json) as Darts));
+      return rows.map((v) => [v.game, v.turn, show(v.darts!), show(v.camera!), v.complete]);
+    };
+    return { ...s, ...p, a, b, id, visits };
+  }
+
+  it("follows the cameras, and keeps what they had made of a visit when a person changes it", async () => {
+    const g = await game();
+    // The first picture comes after its dart, so nobody knows who entered that one.
+    expect(g.visits()).toEqual([[1, 0, "T20", null, 0]]);
+    await g.seen("S5", -43, -126);
+    await g.camera({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    await g.seen("S1", 45, -110);
+    expect(g.visits()).toEqual([
+      [1, 0, "T20 S5 MISS*", null, 0],
+      [1, 1, "S1 S1", null, 1],
+    ]);
+    // One it missed, and one it had wrong. The first change says what the cameras saw.
+    await g.tap("T18");
+    await g.remote({ type: "correct", turn: 1, index: 0, dart: { segment: "T1" } });
+    expect(g.visits()[1]).toEqual([1, 1, "T1 S1 T18", "S1 S1", 1]);
+    // Much later, from another device, and long after the picture was sent.
+    await g.remote({ type: "takeout" });
+    await g.tap("D3");
+    await g.remote({ type: "correct", turn: 0, index: 1, dart: { segment: "T5" } });
+    expect(g.visits()).toEqual([
+      [1, 0, "T20 T5 MISS*", "T20 S5 MISS*", 0],
+      [1, 1, "T1 S1 T18", "S1 S1", 1],
+      [1, 2, "D3", "", 1],
+    ]);
+  });
+
+  it("follows an undo, also over the end of a visit", async () => {
+    const g = await game();
+    await g.camera({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    await g.remote({ type: "undo" });
+    expect(g.visits()).toEqual([
+      [1, 0, "T20 MISS* MISS*", null, 0],
+      [1, 1, "", "S1", 1],
+    ]);
+    await g.remote({ type: "undo" });
+    expect(g.visits()).toEqual([
+      [1, 0, "T20", "T20 MISS* MISS*", 0],
+      [1, 1, "", "S1", 0],
+    ]);
+  });
+
+  it("remembers that a turn was undone, so that its older pictures don't go with the new darts", async () => {
+    const g = await game();
+    const tips = (segment: string) => [{ x: 500, y: 300, segment, confidence: 0.9 }] as TrainingPicture["tips"];
+    await g.camera({ type: "takeout" });
+    await g.seen("T20", 0, -102);
+    await g.send(g.a.key, { game: g.id, turn: 1, tips: tips("T20") });
+    await g.remote({ type: "undo" });
+    await g.remote({ type: "undo" });
+    await g.remote({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    // Also when the camera sees exactly what is in the score now.
+    await g.send(g.a.key, { game: g.id, turn: 1, tips: tips("S1") });
+    expect(await g.download()).toEqual([
+      ["T20 MISS* MISS*", false, true],
+      ["S1", false, true],
+    ]);
+    // A picture of a turn in which nothing was counted.
+    await g.camera({ type: "takeout" });
+    await g.send(g.a.key, { game: g.id, turn: 2, tips: tips("S7") });
+    await g.remote({ type: "undo" });
+    await g.remote({ type: "takeout" });
+    await g.seen("S7", 40, 120);
+    expect((await g.download())[2]).toEqual(["S7", false, true]);
+  });
+
+  it("knows of a change that came while the first picture was being written", async () => {
+    let release: (() => void) | undefined;
+    let hold = false;
+    const s = await start({
+      diskSpace: async () => {
+        if (hold) await new Promise<void>((resolve) => (release = resolve));
+        return { free: 100e9, total: 200e9 };
+      },
+    });
+    const { key } = await s.addPhone();
+    const p = await playing(s);
+    const id = await p.newGame();
+    await p.seen("T20", 0, -102);
+    hold = true;
+    const sending = s.send(key, { game: id });
+    await expect.poll(() => release).toBeDefined();
+    await p.remote({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" } });
+    release!();
+    expect((await sending).statusCode).toBe(201);
+    // At once, not only when a download compares it with the game.
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    const [visit] = db.prepare("SELECT darts, complete FROM visits").all();
+    db.close();
+    expect([darts(JSON.parse(String(visit!.darts)) as Darts), visit!.complete]).toEqual(["S1", 0]);
+    expect(await s.download()).toEqual([["S1", false, true]]);
+  });
+
+  it("finds changes that were made while there was no code, at the start and before forgetting the game", async () => {
+    const g = await game();
+    await g.seen("S5", -43, -126);
+    await g.camera({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    await g.stop();
+    const off = await start({ dir: g.base, code: "" });
+    const p = await playing(off);
+    await p.remote({ type: "correct", turn: 1, index: 0, dart: { segment: "T1" } });
+    expect(g.visits()[1]).toEqual([1, 1, "S1", null, 1]);
+    await off.stop();
+    const on = await start({ dir: g.base });
+    expect(await on.download()).toEqual([
+      ["T20 S5 MISS*", false, true],
+      ["T1", false, true],
+    ]);
+    await on.stop();
+    // Without a code all the time: found when the link to the game goes.
+    const again = await start({ dir: g.base, code: "" });
+    const q = await playing(again);
+    await q.remote({ type: "correct", turn: 1, index: 0, dart: { segment: "S18" } });
+    await again.stop();
+    await (await start({ dir: g.base, code: "", now: START + 49 * HOUR })).stop();
+    expect(g.visits()[1]).toEqual([1, 1, "S18", null, 0]);
+  });
+
+  it("finds a change that couldn't be written down, before a download and at the next one", async () => {
+    const g = await game();
+    await g.camera({ type: "takeout" });
+    await g.seen("S1", 40, -120);
+    /** Writing down the score fails during this. */
+    const failing = async (change: () => Promise<unknown>) => {
+      const db = new DatabaseSync(join(g.base, "training", "training.db"));
+      db.exec("CREATE TRIGGER no_visits BEFORE UPDATE ON visits BEGIN SELECT RAISE(ABORT, 'no'); END");
+      await change();
+      db.exec("DROP TRIGGER no_visits");
+      db.close();
+    };
+    await failing(() => g.remote({ type: "correct", turn: 1, index: 0, dart: { segment: "T1" } }));
+    expect(g.visits()[1]).toEqual([1, 1, "S1", null, 1]);
+    expect((await g.download())[1]).toEqual(["T1", false, true]);
+
+    await g.camera({ type: "takeout" });
+    await g.seen("S2", 60, 90);
+    await failing(() => g.remote({ type: "correct", turn: 2, index: 0, dart: { segment: "S15" } }));
+    // The next change comes from a camera. That doesn't mean that nobody changed anything.
+    await g.seen("S3", 0, 120);
+    expect(g.visits()[2]).toEqual([1, 2, "S15 S3", null, 0]);
+    // From then on it is followed again.
+    await g.camera({ type: "takeout" });
+    await g.seen("S4", 80, -80);
+    expect(g.visits()[3]).toEqual([1, 3, "S4", null, 1]);
+  });
+
+  it("also forgets the room and the games when a score can't be compared", async () => {
+    const g = await game();
+    await g.stop();
+    const store = new TrainingStore({
+      ...{ dir: join(g.base, "training"), code: undefined, maxBytes: 1e6, now: () => START + 49 * HOUR },
+      turnsOf: () => {
+        throw new Error("unreadable");
+      },
+    });
+    expect(allFiles(g.base)).toContain("ROOM22");
+    expect(() => store.cleanup()).toThrow("unreadable");
+    store.close();
+    expect(allFiles(g.base)).not.toContain("ROOM22");
+  });
+
+  it("doesn't call an evening changed when nothing was", async () => {
+    const g = await game();
+    await g.download();
+    const downloaded = async () => (await g.overview()).evenings[0]!.downloaded;
+    expect(await downloaded()).toBe(true);
+    await g.stop();
+    const again = await start({ dir: g.base });
+    expect((await again.overview()).evenings[0]!.downloaded).toBe(true);
+  });
+
+  it("writes down nothing for games without pictures, and each game that has them apart", async () => {
+    const g = await game();
+    const second = await g.newGame();
+    await g.tap("S20");
+    expect(g.visits()).toHaveLength(1);
+    await g.send(g.b.key, { game: second });
+    await g.tap("S19");
+    await g.newGame();
+    await g.tap("S7");
+    expect(g.visits()).toEqual([
+      [1, 0, "T20", null, 0],
+      [2, 0, "S20 S19", "S20", 0],
+    ]);
+  });
+
+  it("goes on after a restart, and never holds up a game when it can't be written", async () => {
+    const g = await game();
+    await g.stop();
+    const again = await start({ dir: g.base });
+    const p = await playing(again);
+    await p.tap("S3");
+    expect(g.visits()).toEqual([[1, 0, "T20 S3", "T20", 0]]);
+    const db = new DatabaseSync(join(g.base, "training", "training.db"));
+    db.exec("DROP TABLE visits");
+    db.close();
+    const after = await p.tap("S4");
+    expect(after!.turns[0]).toHaveLength(3);
+  });
+});
+
+describe("looking and downloading", () => {
+  async function evening() {
+    const s = await start();
+    const [a, b] = [await s.addPhone(), await s.addPhone()];
+    const p: Playing = await playing(s);
+    const id = await p.newGame();
+    const tip = { x: 500, y: 300, confidence: 0.9 };
+    const picture = (n: number) => fakeJpeg(1000 + n, 1000);
+    await p.seen("T20", 0, -102);
+    await s.send(a.key, { game: id, dart: 1, tips: [{ ...tip, segment: "T20" }] }, picture(1));
+    s.clock.now += 61_000;
+    await p.seen("S5", -43, -126);
+    await s.send(
+      b.key,
+      {
+        game: id,
+        dart: 2,
+        tips: [
+          { ...tip, segment: "T20" },
+          { ...tip, segment: "S1" },
+        ],
+      },
+      picture(2),
+    );
+    await p.camera({ type: "takeout" });
+    await p.tap("D3");
+    await s.send(b.key, { game: id, turn: 1, why: "person", tips: [{ ...tip, segment: "D3" }] }, picture(3));
+    await s.send(a.key, { game: id, turn: 1, why: "no-board", board: null }, picture(4));
+    const [e] = (await s.overview()).evenings;
+    return { ...s, ...p, a, b, game: id, evening: e!.id, picture };
+  }
+
+  it("shows the pictures of an evening, and each one only with the code", async () => {
+    const s = await evening();
+    const list = (await s.owner("GET", `/evenings/${s.evening}`)).json<{
+      phones: number[];
+      pictures: { id: string; phone: number; turn: number; why: string; takenAt: number }[];
+    }>();
+    expect(list.phones).toEqual([s.a.id, s.b.id]);
+    expect(list.pictures.map((p) => [p.phone, p.turn, p.why])).toEqual([
+      [s.a.id, 0, "dart"],
+      [s.b.id, 0, "dart"],
+      [s.b.id, 1, "person"],
+      [s.a.id, 1, "no-board"],
+    ]);
+    const path = `/pictures/${list.pictures[2]!.id}`;
+    const res = await s.owner("GET", path);
+    expect(res.rawPayload).toEqual(s.picture(3));
+    expect(res.headers).toMatchObject({ "content-type": "image/jpeg", "cache-control": "no-store" });
+    for (const auth of [undefined, `Bearer ${s.a.key}`, "Code wrong"])
+      expect((await s.ask("GET", path, auth)).statusCode).toBe(401);
+    for (const wrong of ["/pictures/nope", "/pictures/..%2f..%2fknurl.db", "/evenings/nope"])
+      expect((await s.owner("GET", wrong)).statusCode, wrong).toBe(404);
+  });
+
+  it("puts everything about an evening in the download, and nothing about who played", async () => {
+    const s = await evening();
+    const link = await s.owner("POST", `/evenings/${s.evening}/download`);
+    expect(link.statusCode).toBe(201);
+    const { url } = link.json<{ url: string }>();
+    expect(url).not.toContain(CODE);
+    const res = await s.app.inject({ url });
+    expect(res.headers).toMatchObject({ "content-type": "application/zip", "cache-control": "no-store" });
+    expect(res.headers["content-disposition"]).toBe(
+      `attachment; filename="knurl-training-2026-12-23-${s.evening}.zip"`,
+    );
+    const files = unzip(res.rawPayload);
+    const folder = `training/2026-12-23-${s.evening}`;
+    expect([...files.keys()]).toEqual([
+      "README.txt",
+      `${folder}/0001-game1-turn00-A-dart.jpg`,
+      `${folder}/0002-game1-turn00-B-dart.jpg`,
+      `${folder}/0003-game1-turn01-B-person.jpg`,
+      `${folder}/0004-game1-turn01-A-no-board.jpg`,
+      `${folder}/pictures.jsonl`,
+      `${folder}/visits.jsonl`,
+    ]);
+    expect(files.get(`${folder}/0003-game1-turn01-B-person.jpg`)).toEqual(s.picture(3));
+    const lines = (name: string) =>
+      files
+        .get(`${folder}/${name}.jsonl`)!
+        .toString()
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines("pictures")[1]).toMatchObject({
+      ...{ file: "0002-game1-turn00-B-dart.jpg", phone: "B", game: 1, turn: 0, dart: 2, why: "dart", seconds: 61 },
+      ...{ width: 1002, height: 1000, moved: false, model: "knurl-darts-0.1.0.onnx", app: "abc1234" },
+    });
+    expect(lines("pictures")[1]!.tips).toHaveLength(2);
+    // Phone B saw an S1 where the score has an S5; in the second visit both agree.
+    expect(lines("visits").map((v) => [v.game, v.turn, v.complete, v.check])).toEqual([
+      [1, 0, false, true],
+      [1, 1, true, false],
+    ]);
+    const all = [...files].map(([name, data]) => name + data.toString("latin1")).join("");
+    for (const never of ["Annemarie", "Bob", "ROOM22", s.game, s.a.key, CODE]) expect(all).not.toContain(never);
+  });
+
+  it("gives a link that works once and for a minute, for one evening or for everything", async () => {
+    const s = await evening();
+    await s.send(s.a.key, { room: "OTHER2", game: "g_other" });
+    const get = async (url: string, method: "GET" | "HEAD" = "GET") => s.app.inject({ url, method });
+    const ask = async (path: string) => (await s.owner("POST", path)).json<{ url: string }>().url;
+    const all = await ask("/download");
+    // A browser that only looks first doesn't use it up.
+    expect((await get(all, "HEAD")).statusCode).toBe(404);
+    const files = unzip((await get(all)).rawPayload);
+    expect([...files.keys()].filter((f) => f.endsWith(".jpg"))).toHaveLength(5);
+    expect((await get(all)).statusCode).toBe(404);
+    const late = await ask("/download");
+    s.clock.now += 60_001;
+    expect((await get(late)).statusCode).toBe(404);
+    expect((await get("/api/training/download/nope")).statusCode).toBe(404);
+    expect((await s.ask("POST", "/download")).statusCode).toBe(401);
+    expect((await s.owner("POST", "/evenings/nope/download")).statusCode).toBe(404);
+  });
+
+  it("says which evenings haven't been downloaded as they are now", async () => {
+    const s = await evening();
+    await s.owner("PATCH", `/evenings/${s.evening}`, { testOnly: true });
+    const downloaded = async () => (await s.overview()).evenings.map((e) => e.downloaded);
+    const url = async () => (await s.owner("POST", `/evenings/${s.evening}/download`)).json<{ url: string }>().url;
+    expect(await downloaded()).toEqual([false]);
+    // Only asked for.
+    await url();
+    expect(await downloaded()).toEqual([false]);
+    const files = unzip((await s.app.inject({ url: await url() })).rawPayload);
+    expect([...files.keys()][1]).toMatch(/^test-only\//);
+    expect(await downloaded()).toEqual([true]);
+    await s.tap("S4");
+    expect(await downloaded()).toEqual([false]);
+    await s.app.inject({ url: await url() });
+    expect(await downloaded()).toEqual([true]);
+    await s.send(s.a.key, { game: s.game, turn: 1 });
+    expect(await downloaded()).toEqual([false]);
+  });
+
+  it("says how much room there is, and how much has to stay free", async () => {
+    const s = await start({ diskSpace: () => Promise.resolve({ free: 632e9, total: 933e9 }) });
+    expect((await s.overview()).disk).toEqual({ free: 632e9, total: 933e9, neededFree: 93.3e9 });
   });
 });
