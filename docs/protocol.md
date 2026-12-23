@@ -367,7 +367,7 @@ interface Detector<Video = unknown> {
 
 In the browser, `Video` is the camera's `HTMLVideoElement`. The types are generic so the package does not depend on DOM types.
 
-A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. A tip seen in 3 consecutive frames, and not within 10 mm of a dart already counted, is a new dart. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
+A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. In each frame, every dart already counted takes at most one tip within 10 mm of it. A tip that is left over in 3 consecutive frames is a new dart, also when it is close to another one. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
 
 ```ts
 interface FrameResult {

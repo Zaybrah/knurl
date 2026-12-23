@@ -3,7 +3,10 @@ import type { DetectorEvent, FrameDart, FrameResult } from "./detector-types";
 export interface TurnTrackerOptions {
   /** Frames a new tip must be seen in before it counts as a dart. */
   stableFrames?: number;
-  /** Tips closer than this (mm) are the same dart. */
+  /**
+   * How far (mm) a tip may be from a dart's earlier position and still be that dart. Each dart takes at
+   * most one tip per frame, so a second tip in range is another dart.
+   */
   matchRadiusMm?: number;
   /** Consecutive empty frames (board visible, no tips) that mean the darts were taken out. */
   emptyFramesForTakeout?: number;
@@ -73,20 +76,17 @@ export class TurnTracker {
     }
     this.emptyFrames = 0;
 
+    // Counted darts keep the position they were counted at: following their tip would let a new dart
+    // that hides an old one take its place.
+    const tracks = [...this.known, ...this.candidates];
+    const match = matchTips(tips, tracks, this.known.length, this.o.matchRadiusMm);
     const next: Candidate[] = [];
-    const unmatched = [...this.candidates];
-    for (const tip of tips) {
-      if (this.near(this.known, tip)) continue;
-      if (next.some((n) => dist(n, tip) <= this.o.matchRadiusMm)) continue;
-      // Each earlier candidate continues into at most one tip: the nearest one in range.
-      let best = -1;
-      for (let i = 0; i < unmatched.length; i++) {
-        const d = dist(unmatched[i]!, tip);
-        if (d <= this.o.matchRadiusMm && (best < 0 || d < dist(unmatched[best]!, tip))) best = i;
-      }
-      const seen = best >= 0 ? unmatched.splice(best, 1)[0]!.seen + 1 : 1;
+    tips.forEach((tip, i) => {
+      const track = match[i]!;
+      if (track >= 0 && track < this.known.length) return;
+      const seen = track >= 0 ? this.candidates[track - this.known.length]!.seen + 1 : 1;
       next.push({ x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen });
-    }
+    });
     this.candidates = [];
     for (const c of next) {
       if (c.seen >= this.o.stableFrames && this.known.length < this.o.maxDartsPerTurn) {
@@ -98,10 +98,76 @@ export class TurnTracker {
     }
     return events;
   }
+}
 
-  private near(points: { x: number; y: number }[], tip: FrameDart): boolean {
-    return points.some((p) => dist(p, tip) <= this.o.matchRadiusMm);
+/**
+ * Pairs tips with tracks (counted darts first, then candidates) one to one, within the radius. It pairs
+ * as many counted darts as possible, then as many candidates, then picks the smallest total distance.
+ * Returns the track index per tip, or -1 for a new tip.
+ */
+function matchTips(tips: FrameDart[], tracks: { x: number; y: number }[], known: number, radius: number): number[] {
+  // One more candidate outweighs any total distance, and one more counted dart any number of candidates.
+  const candidateWeight = (tips.length + 1) * (radius + 1);
+  const knownWeight = (tips.length + 1) * candidateWeight;
+  const cost = tips.map((tip) =>
+    tracks.map((t, j) => {
+      const d = dist(t, tip);
+      return d <= radius ? d - (j < known ? knownWeight : candidateWeight) : 0;
+    }),
+  );
+  return assign(cost, tracks.length).map((j, i) => (j < tracks.length && cost[i]![j]! < 0 ? j : -1));
+}
+
+/**
+ * Hungarian algorithm: the column for each row that gives the lowest total cost. Every row can also stay
+ * unpaired at cost 0, which returns a column index of `columns` or higher.
+ */
+function assign(cost: number[][], columns: number): number[] {
+  const rows = cost.length;
+  const width = columns + rows;
+  const at = (i: number, j: number) => (j <= columns ? cost[i - 1]![j - 1]! : 0);
+  // 1-based, with 0 for "none", as in the usual formulation with row and column potentials.
+  const u = new Array<number>(rows + 1).fill(0);
+  const v = new Array<number>(width + 1).fill(0);
+  const rowOf = new Array<number>(width + 1).fill(0);
+  for (let i = 1; i <= rows; i++) {
+    const min = new Array<number>(width + 1).fill(Infinity);
+    const used = new Array<boolean>(width + 1).fill(false);
+    const previous = new Array<number>(width + 1).fill(0);
+    let j0 = 0;
+    rowOf[0] = i;
+    do {
+      used[j0] = true;
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= width; j++) {
+        if (used[j]) continue;
+        const reduced = at(rowOf[j0]!, j) - u[rowOf[j0]!]! - v[j]!;
+        if (reduced < min[j]!) {
+          min[j] = reduced;
+          previous[j] = j0;
+        }
+        if (min[j]! < delta) {
+          delta = min[j]!;
+          j1 = j;
+        }
+      }
+      for (let j = 0; j <= width; j++) {
+        if (used[j]) {
+          u[rowOf[j]!]! += delta;
+          v[j]! -= delta;
+        } else min[j]! -= delta;
+      }
+      j0 = j1;
+    } while (rowOf[j0] !== 0);
+    while (j0 !== 0) {
+      rowOf[j0] = rowOf[previous[j0]!]!;
+      j0 = previous[j0]!;
+    }
   }
+  const result = new Array<number>(rows).fill(width);
+  for (let j = 1; j <= width; j++) if (rowOf[j]) result[rowOf[j]! - 1] = j - 1;
+  return result;
 }
 
 function dist(a: { x: number; y: number }, b: FrameDart): number {
