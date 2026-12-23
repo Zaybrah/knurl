@@ -14,20 +14,30 @@ export interface CountingText {
 /**
  * What the page says during a game: whether a dart counts now, and if not, why. Null when the camera has a problem, which
  * says it all. `waiting`: it hasn't seen an empty board yet (see EmptyFirst). `settling`: it only just started to look.
+ * `darts`: how many the turn has in the score. `over`: nothing can be added to it.
  */
 export function countingText({
   status,
   waiting,
   settling,
+  darts,
+  over,
 }: {
   status: ShownStatus;
   waiting: boolean;
   settling: boolean;
+  darts: number;
+  over: boolean;
 }): CountingText | null {
   if (status === "starting" || (status === "ready" && waiting && settling))
     return { status: "Starting", line: "Darts don't count yet.", unsure: true };
   if (status !== "ready") return null;
-  if (waiting) return { status: "Take the darts out", line: "Then the camera counts.", unsure: true };
+  if (waiting) {
+    if (over || darts >= 3) return { status: "Take the darts out", line: "Then the camera counts.", unsure: true };
+    if (darts === 0) return { status: "Take old darts out", line: "Tap new ones below.", unsure: true };
+    // Not to take them out: that ends the turn, and the rest of it would be lost.
+    return { status: "Tap this turn", line: "The camera counts the next one.", unsure: true };
+  }
   return { status: "Counting darts" };
 }
 
