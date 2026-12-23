@@ -40,8 +40,9 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
     const c = join("camera");
     let visit = 0;
     const at = () => {
-      const { id: game, summary } = c.lastState().game!;
-      return { game, turn: summary.turnIndex, darts: 0 };
+      const { id: game, summary, turns } = c.lastState().game!;
+      const current = turns.at(-1)!;
+      return { game, turn: summary.turnIndex, darts: Array.isArray(current) ? current.length : current.darts };
     };
     const send = (m: { type: "throw"; dart: object; source: string } | { type: "takeout" }, expectAt = at()) => {
       const op = `op${ops++}`;
