@@ -184,6 +184,14 @@ export class Detector {
     throw new Error(`no execution provider worked (${eps.join(", ")}): ${String(lastErr)}`);
   }
 
+  /**
+   * What the last result is about: exactly the frame of the video that the model looked at. Only until the next
+   * detect() or release(). Null for a frame that can't change, which the caller still has itself.
+   */
+  get lookedAt(): OffscreenCanvas | HTMLCanvasElement | null {
+    return this.kept;
+  }
+
   /** Forget the tracked crop (only used with trackBoard), e.g. after the phone was moved. */
   resetCrop(): void {
     this.lastCrop = null;

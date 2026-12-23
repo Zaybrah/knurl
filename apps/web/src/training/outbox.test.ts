@@ -1,0 +1,338 @@
+import { unpackPicture } from "@knurl/protocol/training";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Outbox, type OutboxOptions, type Shelf, type WaitingPicture } from "./outbox";
+
+beforeEach(() => void vi.useFakeTimers({ now: Date.UTC(2026, 11, 23, 20) }));
+afterEach(() => void vi.useRealTimers());
+
+function memory() {
+  const kept = new Map<number, { picture: WaitingPicture; about: Omit<Awaited<ReturnType<Shelf["add"]>>, "id"> }>();
+  let next = 1;
+  const label = (id: number) => ({ id, ...kept.get(id)!.about });
+  const shelf: Shelf = {
+    add: (picture, about) => {
+      kept.set(next, { picture, about });
+      return Promise.resolve(label(next++));
+    },
+    list: () => Promise.resolve([...kept.keys()].map(label)),
+    read: (id) => Promise.resolve(kept.get(id)?.picture),
+    remove: (ids) => {
+      ids.forEach((id) => kept.delete(id));
+      return Promise.resolve();
+    },
+  };
+  return { kept, shelf };
+}
+
+const picture = (turn: number, why: "dart" | "person" = "dart", bytes = 1000, deletes = 0): WaitingPicture => ({
+  info: {
+    ...{ room: "ROOM22", game: "g1", turn, why, board: null, tips: [], moved: false, deletes },
+    ...{ model: "knurl-darts-0.1.0.onnx", app: "abc1234" },
+  },
+  at: Date.now(),
+  jpeg: new ArrayBuffer(bytes),
+});
+
+type Answer = number | { status: number; after?: number; retry?: number; deletes?: number } | "offline";
+/** A server that answers so; after the last answer it keeps giving that one. */
+function outbox(answers: Answer[] = [201], more: Partial<OutboxOptions> = {}) {
+  const { kept, shelf } = memory();
+  const asked: { turn: number; age: number; key: string; priority: string | undefined }[] = [];
+  let going = 0;
+  let most = 0;
+  const box = new Outbox({
+    shelf,
+    key: () => "k1",
+    fetch: async (_url, init) => {
+      const { info } = unpackPicture(init!.body as Uint8Array)!;
+      const key = (init!.headers as Record<string, string>).authorization!;
+      asked.push({ turn: info.turn, age: info.age, key, priority: init!.priority });
+      most = Math.max(most, ++going);
+      const a = answers.length > 1 ? answers.shift()! : answers[0]!;
+      const { status, after = 0, retry, deletes } = typeof a === "object" ? a : { status: a === "offline" ? 0 : a };
+      try {
+        await new Promise<void>((resolve, reject) => {
+          setTimeout(resolve, after);
+          init!.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+        });
+      } finally {
+        going--;
+      }
+      if (!status) throw new TypeError("no connection");
+      const headers = retry ? { "retry-after": String(retry) } : undefined;
+      return new Response(deletes === undefined ? null : JSON.stringify({ deletes }), {
+        status,
+        ...(headers && { headers }),
+      });
+    },
+    ...more,
+  });
+  box.start();
+  const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+  return { box, kept, shelf, asked, settle, most: () => most, turns: () => asked.map((a) => a.turn) };
+}
+const playing = { dartsWait: false, playing: true };
+
+describe("sending", () => {
+  it("sends one at a time, oldest first, with the key in a header and a low priority", async () => {
+    const o = outbox([{ status: 201, after: 300 }]);
+    for (let i = 0; i < 3; i++) void o.box.add(picture(i));
+    await o.settle(200);
+    expect(o.turns()).toEqual([0]);
+    await o.settle(1000);
+    expect(o.turns()).toEqual([0, 1, 2]);
+    expect(o.most()).toBe(1);
+    expect(o.asked[0]).toMatchObject({ key: "Bearer k1", priority: "low" });
+    // How old it is at the moment it goes.
+    expect(o.asked[2]!.age).toBe(600);
+    expect(o.box.current()).toMatchObject({ sent: 3, waiting: 0, trouble: null });
+    expect(o.kept.size).toBe(0);
+  });
+
+  it("starts nothing while a dart waits to be sent", async () => {
+    const o = outbox();
+    o.box.scoring({ dartsWait: true, playing: true });
+    await o.box.add(picture(0));
+    await o.settle(60_000);
+    expect(o.asked).toEqual([]);
+    expect(o.box.current()).toMatchObject({ waiting: 1, trouble: null });
+    o.box.scoring(playing);
+    await o.settle(100);
+    expect(o.turns()).toEqual([0]);
+  });
+
+  it("stores new ones while one is being sent, so that a page that closes loses none", async () => {
+    const o = outbox([{ status: 201, after: 20_000 }]);
+    await o.box.add(picture(0));
+    await o.settle(100);
+    await o.box.add(picture(1));
+    expect(o.kept.size).toBe(2);
+    o.box.stop();
+    await o.settle(20_000);
+    expect(o.kept.size).toBe(2);
+  });
+
+  it("waits until the game is over when the Wi-Fi is slow, and that isn't trouble", async () => {
+    const o = outbox([{ status: 201, after: 4500 }, 201]);
+    o.box.scoring(playing);
+    for (let i = 0; i < 3; i++) await o.box.add(picture(i));
+    await o.settle(120_000);
+    expect(o.turns()).toEqual([0]);
+    expect(o.box.current()).toMatchObject({ sent: 1, waiting: 2, trouble: null });
+    o.box.scoring({ dartsWait: false, playing: false });
+    await o.settle(1000);
+    expect(o.turns()).toEqual([0, 1, 2]);
+  });
+
+  it("keeps trying without a connection, ever less often, and says since when", async () => {
+    const o = outbox(["offline", 500, "offline", "offline", "offline", "offline", 201]);
+    const start = Date.now();
+    await o.box.add(picture(0));
+    await o.settle(4000);
+    expect(o.box.current()).toMatchObject({ trouble: "failing", failingSince: start, waiting: 1 });
+    await o.settle(5000 + 10_000 + 20_000 + 40_000);
+    expect(o.asked).toHaveLength(5);
+    // At most a minute apart.
+    await o.settle(121_000);
+    expect(o.box.current()).toMatchObject({ trouble: null, failingSince: null, sent: 1, waiting: 0 });
+  });
+
+  it("gives up on one that never gets an answer", async () => {
+    const o = outbox([{ status: 201, after: 10 ** 9 }, 201]);
+    await o.box.add(picture(0));
+    await o.settle(29_000);
+    expect(o.box.current().trouble).toBeNull();
+    await o.settle(10_000);
+    expect(o.box.current()).toMatchObject({ sent: 1, trouble: null });
+  });
+
+  it("throws away what the server will never take, and goes on with the next", async () => {
+    const o = outbox([410, 400, 413, 201]);
+    for (let i = 0; i < 4; i++) void o.box.add(picture(i));
+    await o.settle(100);
+    expect(o.turns()).toEqual([0, 1, 2, 3]);
+    expect(o.box.current()).toMatchObject({ sent: 1, waiting: 0, trouble: null });
+  });
+
+  it("doesn't send what is more than two days old", async () => {
+    const o = outbox();
+    o.box.scoring({ dartsWait: true, playing: true });
+    await o.box.add(picture(0));
+    await o.settle(49 * 3_600_000);
+    // Gone at once, not only when it is its turn.
+    await o.box.add(picture(1));
+    await o.settle(100);
+    expect([...o.kept.values()].map((k) => k.picture.info.turn)).toEqual([1]);
+    o.box.scoring(playing);
+    await o.settle(100);
+    expect(o.turns()).toEqual([1]);
+  });
+});
+
+describe("after a delete", () => {
+  it("throws away all that waits from before it, and sends what is made from then on", async () => {
+    const heard: number[] = [];
+    const o = outbox([{ status: 410, deletes: 2 }, 201], { onDeletes: (n) => heard.push(n) });
+    o.box.scoring({ dartsWait: true, playing: true });
+    for (let i = 0; i < 4; i++) await o.box.add(picture(i, i === 3 ? "person" : "dart"));
+    o.box.scoring(playing);
+    await o.settle(100);
+    // Only the first was sent. The others are gone from the phone, not refused one by one.
+    expect(o.turns()).toEqual([0]);
+    expect(o.kept.size).toBe(0);
+    expect(o.box.current()).toMatchObject({ sent: 0, waiting: 0, trouble: null });
+    expect([o.box.deletes(), heard]).toEqual([2, [2]]);
+    // One that was still being made then is from before it too.
+    await o.box.add(picture(8, "dart", 1000, 0));
+    await o.box.add(picture(9, "dart", 1000, o.box.deletes()));
+    await o.settle(100);
+    expect(o.turns()).toEqual([0, 9]);
+    expect(o.box.current().sent).toBe(1);
+  });
+
+  it("hears of it with any answer, and also throws away what a page from before a reload left", async () => {
+    const o = outbox([{ status: 201, deletes: 1 }]);
+    o.box.scoring({ dartsWait: true, playing: true });
+    for (let i = 0; i < 3; i++) await o.box.add(picture(i));
+    o.box.scoring(playing);
+    await o.settle(100);
+    expect(o.turns()).toEqual([0]);
+    expect(o.kept.size).toBe(0);
+
+    const later = memory();
+    // Another number, also a higher one, is from another key.
+    for (const [i, deletes] of [3, 4, 9].entries())
+      await later.shelf.add(picture(i, "dart", 1000, deletes), { size: 1000, person: false, at: Date.now(), deletes });
+    const again = outbox([{ status: 201, deletes: 4 }], { shelf: later.shelf, deletes: 4 });
+    await again.settle(100);
+    expect(again.turns()).toEqual([1]);
+    expect(later.kept.size).toBe(0);
+  });
+});
+
+describe("when it can't go on", () => {
+  it("stops when the server has no room, takes nothing more, and goes on when asked", async () => {
+    const o = outbox([507, 201]);
+    await o.box.add(picture(0));
+    await o.settle(3_600_000);
+    expect(o.asked).toHaveLength(1);
+    expect(o.box.current()).toMatchObject({ trouble: "no-room", waiting: 1 });
+    expect(o.box.takes()).toBe(false);
+    await o.box.add(picture(1));
+    expect(o.box.current().waiting).toBe(1);
+    o.box.tryAgain();
+    await o.settle(100);
+    expect(o.box.current()).toMatchObject({ trouble: null, sent: 1, waiting: 0 });
+    expect(o.box.takes()).toBe(true);
+  });
+
+  it("stops for good when the phone was removed", async () => {
+    const o = outbox([401]);
+    o.box.scoring({ dartsWait: true, playing: true });
+    for (let i = 0; i < 3; i++) await o.box.add(picture(i));
+    o.box.scoring(playing);
+    await o.settle(100);
+    o.box.tryAgain();
+    await o.settle(3_600_000);
+    expect(o.asked).toHaveLength(1);
+    // What waited is gone from the phone: with another key it isn't welcome either.
+    expect(o.box.current()).toMatchObject({ trouble: "removed", waiting: 0 });
+    expect(o.kept.size).toBe(0);
+    const without = outbox([201], { key: () => null });
+    await without.box.add(picture(0));
+    await without.settle(100);
+    expect(without.asked).toEqual([]);
+    expect(without.kept.size).toBe(0);
+    expect(without.box.current().trouble).toBe("removed");
+  });
+
+  it("waits a minute when there were too many at once, and until tomorrow when it was enough for today", async () => {
+    const o = outbox([{ status: 429, retry: 40 }, { status: 429, retry: 7200 }, 201]);
+    await o.box.add(picture(0));
+    await o.settle(39_000);
+    expect(o.asked).toHaveLength(1);
+    expect(o.box.current().trouble).toBeNull();
+    await o.settle(2000);
+    expect(o.box.current().trouble).toBe("enough");
+    expect(o.box.takes()).toBe(false);
+    await o.settle(7_200_000);
+    expect(o.box.current()).toMatchObject({ trouble: null, sent: 1 });
+  });
+});
+
+describe("keeping", () => {
+  const offline = (maxBytes: number) => {
+    const o = outbox(["offline"], { maxBytes });
+    o.box.scoring({ dartsWait: true, playing: true });
+    return { ...o, turns: () => [...o.kept.values()].map((k) => k.picture.info.turn) };
+  };
+
+  it("throws away the oldest ordinary ones first when there is no more room", async () => {
+    const o = offline(5000);
+    for (const [turn, why] of [
+      [0, "person"],
+      [1, "dart"],
+      [2, "person"],
+      [3, "dart"],
+      [4, "dart"],
+    ] as const)
+      await o.box.add(picture(turn, why));
+    expect(o.box.current()).toMatchObject({ waiting: 5, thrownAway: false });
+    await o.box.add(picture(5));
+    expect(o.turns()).toEqual([0, 2, 3, 4, 5]);
+    expect(o.box.current()).toMatchObject({ waiting: 5, thrownAway: true });
+    for (const turn of [6, 7, 8]) await o.box.add(picture(turn, "person"));
+    expect(o.turns()).toEqual([0, 2, 6, 7, 8]);
+    // An ordinary one never pushes out one of a person's change; another of those does.
+    await o.box.add(picture(9));
+    expect(o.turns()).toEqual([0, 2, 6, 7, 8]);
+    await o.box.add(picture(10, "person"));
+    expect(o.turns()).toEqual([2, 6, 7, 8, 10]);
+  });
+
+  it("sends what is left over from before a reload", async () => {
+    const o = outbox();
+    o.box.scoring({ dartsWait: true, playing: true });
+    await o.box.add(picture(0));
+    o.box.stop();
+    const again = outbox([201], { shelf: o.shelf });
+    await again.settle(100);
+    expect(again.turns()).toEqual([0]);
+    expect(o.kept.size).toBe(0);
+  });
+
+  it("deletes what waits when it is turned off, also what is being sent and what comes after", async () => {
+    const o = outbox([{ status: 201, after: 2000 }]);
+    for (let i = 0; i < 3; i++) void o.box.add(picture(i));
+    await o.settle(500);
+    const off = o.box.turnOff();
+    void o.box.add(picture(9));
+    await off;
+    await o.settle(10_000);
+    expect(o.kept.size).toBe(0);
+    expect(o.asked).toHaveLength(1);
+    expect(o.box.current()).toMatchObject({ waiting: 0 });
+  });
+
+  it("doesn't send the same one for ever when the phone's storage fails", async () => {
+    const { shelf } = memory();
+    const o = outbox([201], { shelf: { ...shelf, remove: () => Promise.reject(new Error("no")) } });
+    await o.box.add(picture(0));
+    await o.box.add(picture(1));
+    await o.settle(60_000);
+    expect(o.turns()).toEqual([0, 1]);
+  });
+
+  it("goes on when this phone can't store one", async () => {
+    const { shelf } = memory();
+    let full = true;
+    const o = outbox([201], {
+      shelf: { ...shelf, add: (...a) => (full ? Promise.reject(new Error("QuotaExceeded")) : shelf.add(...a)) },
+    });
+    await o.box.add(picture(0));
+    full = false;
+    await o.box.add(picture(1));
+    await o.settle(100);
+    expect(o.turns()).toEqual([1]);
+  });
+});
