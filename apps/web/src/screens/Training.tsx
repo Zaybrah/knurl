@@ -12,11 +12,10 @@ import { savedKey, saveKey, type TrainingKey } from "../training/phone";
 import {
   codeProblem,
   diskText,
-  eveningDay,
   eveningMeta,
   eveningTitle,
   phoneText,
-  pictures,
+  question,
   spaceText,
   storageWarning,
 } from "../training/words";
@@ -55,6 +54,14 @@ export function Training() {
   if (exists === null) return <main className="phone" aria-busy="true" />;
   if (!exists) return <NotFound />;
   const known = code !== null && overview !== null;
+  const take = (next: TrainingOverview) => {
+    setOverview(next);
+    // Removed in the list below, or from somewhere else.
+    if (phone && !next.phones.some((p) => p.id === phone.id && p.on)) {
+      saveKey(null);
+      setPhone(null);
+    }
+  };
   const thisPhone = (
     <ThisPhone
       phone={phone}
@@ -74,7 +81,7 @@ export function Training() {
           code={code}
           overview={overview}
           phone={phone}
-          onChange={setOverview}
+          onChange={take}
           onLocked={() => {
             setCode(null);
             setOverview(null);
@@ -107,7 +114,7 @@ function CodeForm({ onOpen }: { onOpen: (code: string, overview: TrainingOvervie
   };
   return (
     <form className="stack training-text" onSubmit={open}>
-      <p>Enter your private code to see the pictures or to turn on this phone.</p>
+      <p>Enter your private code to see the pictures or to turn on a phone.</p>
       <label className="label" htmlFor="training-code">
         Private code
       </label>
@@ -165,7 +172,7 @@ function ThisPhone({
       if (saveKey(next)) return next;
       await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
       // eslint-disable-next-line @typescript-eslint/only-throw-error
-      throw "This browser keeps nothing, so it would forget this. Turn off private browsing and try again.";
+      throw "This browser doesn't save anything, so this phone can't stay on. Turn off private browsing and try again.";
     });
   const turnOff = () => {
     if (
@@ -181,6 +188,14 @@ function ThisPhone({
       return null;
     });
   };
+  // With a mouse it's a PC: that has no camera that looks at a board.
+  if (!phone && matchMedia("(hover: hover) and (pointer: fine)").matches)
+    return (
+      <section className="stack training-text">
+        <h2>Turn on a phone</h2>
+        <p>Open this page on the phone that should save pictures, and turn it on there.</p>
+      </section>
+    );
   return (
     <section className="stack training-text">
       <h2>This phone</h2>
@@ -198,8 +213,8 @@ function ThisPhone({
       ) : (
         <>
           <p>
-            While this is on, this phone saves a picture of the board after each dart in a game, together with the
-            score.
+            While this is on, this phone saves pictures of the board during games, for example after each dart, together
+            with the score.
           </p>
           <ul>
             <li>
@@ -211,7 +226,8 @@ function ThisPhone({
               published.
             </li>
             <li>
-              <b>You can stop and delete</b> at any time, under Camera settings or on this page.
+              <b>They stay until you delete them.</b> You can stop and delete at any time, under Camera settings or on
+              this page.
             </li>
           </ul>
           <p>
@@ -253,7 +269,6 @@ function Overview({
   const page = useRef<HTMLDivElement>(null);
   const [now] = useState(() => Date.now());
   const warning = storageWarning(overview);
-  const total = overview.evenings.reduce((sum, e) => sum + e.pictures, 0);
   const refresh = async () => onChange(await askTraining<TrainingOverview>({ code }, "GET"));
 
   useEffect(() => {
@@ -291,8 +306,8 @@ function Overview({
       setBusy(false);
     }
   };
-  const remove = (question: string, path: string, then: FocusOn, done = "Deleted.") => {
-    if (confirm(question)) void act(() => askTraining({ code }, "DELETE", path), done, "deleted", then);
+  const remove = (ask: string, path: string, then: FocusOn, done = "Deleted.") => {
+    if (confirm(ask)) void act(() => askTraining({ code }, "DELETE", path), done, "deleted", then);
   };
   const download = async (id: string) => {
     setPreparing(id);
@@ -326,12 +341,11 @@ function Overview({
 
   const evening = (e: TrainingEvening, index: number) => {
     const { line, download: downloaded } = eveningMeta(e);
-    const date = eveningDay(e, now);
-    const question = `Delete all ${pictures(e.pictures)} of ${date}? This can't be undone.${e.testOnly ? " This is a test evening." : ""}`;
+    const title = eveningTitle(e, now);
     return (
       <article key={e.id} className="training-block" data-testid="training-evening">
         <div className="training-block__text">
-          <h3 tabIndex={-1}>{eveningTitle(e, now)}</h3>
+          <h3 tabIndex={-1}>{title}</h3>
           <p>{line}</p>
           {downloaded && <p className="muted">{downloaded}</p>}
           <label className="training-check">
@@ -349,12 +363,12 @@ function Overview({
           </label>
         </div>
         <div className="training-block__actions">
-          {downloadButton(e.id, "Download", `Download ${date}`)}
+          {downloadButton(e.id, "Download", `Download ${title}`)}
           <Button
             variant="danger"
             disabled={busy}
-            aria-label={`Delete ${date}`}
-            onClick={() => remove(question, `/evenings/${e.id}`, { list: "evenings", index })}
+            aria-label={`Delete ${title}`}
+            onClick={() => remove(question.evening(e, now), `/evenings/${e.id}`, { list: "evenings", index })}
           >
             Delete
           </Button>
@@ -378,47 +392,36 @@ function Overview({
       {overview.phones.length > 0 && (
         <List name="phones" title="Phones">
           {overview.phones.map((p, index) => {
-            const text = phoneText(p, now);
+            const own = p.id === phone?.id;
+            const text = phoneText(p, { now, own, evenings: overview.evenings });
+            const then: FocusOn = { list: "phones", index };
             return (
               <article key={p.id} className="training-block" data-testid="training-phone">
                 <div className="training-block__text">
-                  <h3 tabIndex={-1}>
-                    {text.added}
-                    {p.id === phone?.id && " · this phone"}
-                  </h3>
+                  <h3 tabIndex={-1}>{text.title}</h3>
                   <p>{text.pictures}</p>
+                  {text.letter && <p className="muted">{text.letter}</p>}
                 </div>
                 <div className="training-block__actions">
+                  {p.on && (
+                    <Button
+                      disabled={busy}
+                      aria-label={`Remove phone: ${text.title}`}
+                      onClick={() =>
+                        remove(question.removePhone(p, own, now), `/phones/${p.id}`, then, "Phone removed.")
+                      }
+                    >
+                      Remove phone
+                    </Button>
+                  )}
                   {p.pictures > 0 && (
                     <Button
                       variant="danger"
                       disabled={busy}
-                      aria-label={`Delete its pictures: ${text.added}`}
-                      onClick={() =>
-                        remove(
-                          `Delete all ${pictures(p.pictures)} from this phone, from every evening? This can't be undone.`,
-                          `/phones/${p.id}/pictures`,
-                          { list: "phones", index },
-                        )
-                      }
+                      aria-label={`Delete its pictures: ${text.title}`}
+                      onClick={() => remove(question.phone(p, own, now), `/phones/${p.id}/pictures`, then)}
                     >
                       Delete its pictures
-                    </Button>
-                  )}
-                  {p.on && (
-                    <Button
-                      disabled={busy}
-                      aria-label={`Remove phone: ${text.added}`}
-                      onClick={() =>
-                        remove(
-                          "Remove this phone? It stops saving. Its pictures stay until you delete them.",
-                          `/phones/${p.id}`,
-                          { list: "phones", index },
-                          "Phone removed.",
-                        )
-                      }
-                    >
-                      Remove phone
                     </Button>
                   )}
                 </div>
@@ -427,27 +430,23 @@ function Overview({
           })}
         </List>
       )}
-      {total > 0 && (
+      {overview.evenings.length > 0 && (
         <List name="everything" title="Everything">
-          <div className="training-block__actions">
-            {downloadButton("all", "Download everything")}
+          <div>{downloadButton("all", "Download everything")}</div>
+          <p className="muted">
+            Deleting doesn't remove copies you downloaded, and doesn't undo training that was already done.
+          </p>
+          <div className="training-delete-all">
             <Button
               variant="danger"
               disabled={busy}
               onClick={() =>
-                remove(
-                  `Delete all ${pictures(total)} from every evening, also the test evenings? This can't be undone.`,
-                  "/pictures",
-                  { list: "evenings", index: 0 },
-                )
+                remove(question.everything(overview.evenings), "/pictures", { list: "evenings", index: 0 })
               }
             >
               Delete everything
             </Button>
           </div>
-          <p className="muted">
-            Deleting doesn't remove copies you downloaded, and doesn't undo training that was already done.
-          </p>
         </List>
       )}
       <div className="training-said">

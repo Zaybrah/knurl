@@ -9,6 +9,7 @@ import {
   megabytes,
   phoneText,
   pictures,
+  question,
   spaceText,
   storageWarning,
 } from "./words";
@@ -39,17 +40,52 @@ describe("the words on the page", () => {
     });
   });
 
-  it("says what there is of a phone", () => {
-    const phone = { id: 1, addedAt: at(23, 19, 42), on: true, pictures: 1412, last: at(24, 8, 10) };
-    expect(phoneText(phone, NOW)).toEqual({
-      added: "Added 23 December, 19:42",
+  it("says what there is of a phone, and what it is called in its newest evening", () => {
+    const phone = { id: 2, addedAt: at(23, 19, 42), on: true, pictures: 1412, last: at(24, 8, 10) };
+    const evenings = [
+      { ...evening, from: at(23, 23), phones: [1] },
+      { ...evening, from: at(23, 20), phones: [1, 2] },
+      { ...evening, from: at(22, 20), phones: [2, 3] },
+    ];
+    expect(phoneText(phone, { now: NOW, own: true, evenings })).toEqual({
+      title: "Added 23 December, 19:42 · this phone",
       pictures: "1,412 pictures · last one today, 08:10",
+      letter: "Phone B on Wed 23 December, from 20:00",
     });
-    expect(phoneText({ ...phone, on: false, last: at(23, 22, 10) }, NOW)).toEqual({
-      added: "Removed. Added 23 December, 19:42",
+    expect(phoneText({ ...phone, on: false, last: at(23, 22, 10) }, { now: NOW, own: false, evenings: [] })).toEqual({
+      title: "Added 23 December, 19:42 · removed",
       pictures: "1,412 pictures · last one 23 December, 22:10",
+      letter: null,
     });
-    expect(phoneText({ ...phone, pictures: 0, last: null }, NOW).pictures).toBe("0 pictures");
+    const without = phoneText({ ...phone, pictures: 0, last: null }, { now: NOW, own: false, evenings: [] });
+    expect(without).toMatchObject({ title: "Added 23 December, 19:42", pictures: "0 pictures" });
+  });
+
+  it("asks before deleting, with the time, the phone, and whether there is a copy", () => {
+    expect(question.evening(evening, NOW)).toBe(
+      "Delete all 184 pictures of Wed 23 December, from 20:00? This can't be undone.",
+    );
+    expect(question.evening({ ...evening, pictures: 1, downloaded: "no", testOnly: true }, NOW)).toBe(
+      "Delete 1 picture of Wed 23 December, from 20:00? This can't be undone. You haven't downloaded them yet. This is a test evening.",
+    );
+    expect(question.evening({ ...evening, downloaded: "changed" }, NOW)).toMatch(
+      / This can't be undone\. Something changed since your last download\.$/,
+    );
+    const phone = { id: 2, addedAt: at(23, 19, 42), on: true, pictures: 412, last: NOW };
+    expect(question.phone(phone, false, NOW)).toBe(
+      "Delete all 412 pictures from the phone added 23 December, 19:42? That's from every evening, also the test evenings. This can't be undone.",
+    );
+    expect(question.phone({ ...phone, pictures: 1 }, true, NOW)).toMatch(/^Delete 1 picture from this phone\? /);
+    expect(question.removePhone(phone, false, NOW)).toBe(
+      "Remove the phone added 23 December, 19:42? It stops saving. Its pictures stay until you delete them.",
+    );
+    expect(question.removePhone(phone, true, NOW)).toMatch(/^Remove this phone\? /);
+    expect(question.everything([evening, { ...evening, pictures: 1056 }])).toBe(
+      "Delete all 1,240 pictures from every evening, also the test evenings? This can't be undone.",
+    );
+    expect(question.everything([evening, { ...evening, downloaded: "changed" }])).toMatch(
+      / This can't be undone\. Not everything has been downloaded\.$/,
+    );
   });
 
   it("says how much room there is, and why phones stopped", () => {
@@ -59,7 +95,7 @@ describe("the words on the page", () => {
       "2,000 MB",
       "1,240 pictures",
     ]);
-    expect(spaceText({ used: 412e6, max: 2e9 })).toBe("412 MB of 2,000 MB used.");
+    expect(spaceText({ used: 412e6, max: 2e9 })).toBe("The pictures use 412 MB of the 2,000 MB allowed.");
     expect(diskText({ disk: { free: 632.4e9, total: 933e9, neededFree: 93e9 } })).toBe(
       "The server's disk has 632 GB free of 933 GB.",
     );

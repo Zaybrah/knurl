@@ -19,10 +19,9 @@ const day = (ms: number, now: number, weekday: boolean) =>
     })
     .replace(",", "");
 
-/** "Wed 23 December". */
-export const eveningDay = (e: Pick<TrainingEvening, "from">, now: number) => day(e.from, now, true);
+/** "Wed 23 December, from 20:00": always with the time, because one date can have two evenings. */
 export const eveningTitle = (e: Pick<TrainingEvening, "from">, now: number) =>
-  `${eveningDay(e, now)}, from ${clock(e.from)}`;
+  `${day(e.from, now, true)}, from ${clock(e.from)}`;
 
 export const letter = (i: number) => String.fromCharCode(65 + i);
 function phonesText(n: number): string {
@@ -42,20 +41,58 @@ export function eveningMeta(e: TrainingEvening): { line: string; download: strin
   return { line: parts.join(" · "), download: DOWNLOADED[e.downloaded] };
 }
 
-/** "Added 23 December, 19:42", and "412 pictures · last one today, 22:10". */
-export function phoneText(p: TrainingPhone, now: number): { added: string; pictures: string } {
+const added = (p: TrainingPhone, now: number) => `${day(p.addedAt, now, false)}, ${clock(p.addedAt)}`;
+
+/**
+ * "Added 23 December, 19:42 · this phone", "412 pictures · last one today, 22:10", and what it is called in its newest
+ * evening, so that people can tell two phones apart.
+ */
+export function phoneText(
+  p: TrainingPhone,
+  { now, own, evenings }: { now: number; own: boolean; evenings: TrainingEvening[] },
+): { title: string; pictures: string; letter: string | null } {
   const last =
     p.last === null
       ? ""
       : ` · last one ${isSameDay(p.last, now) ? "today" : day(p.last, now, false)}, ${clock(p.last)}`;
+  const newest = evenings.find((e) => e.phones.includes(p.id));
   return {
-    added: `${p.on ? "" : "Removed. "}Added ${day(p.addedAt, now, false)}, ${clock(p.addedAt)}`,
+    title: `Added ${added(p, now)}${own ? " · this phone" : p.on ? "" : " · removed"}`,
     pictures: pictures(p.pictures) + last,
+    letter: newest ? `Phone ${letter(newest.phones.indexOf(p.id))} on ${eveningTitle(newest, now)}` : null,
   };
 }
 
+const deleteAll = (n: number) => (n === 1 ? "Delete 1 picture" : `Delete all ${pictures(n)}`);
+const UNDONE = "This can't be undone.";
+
+/** What the browser asks before something is deleted. */
+export const question = {
+  evening: (e: TrainingEvening, now: number) =>
+    [
+      `${deleteAll(e.pictures)} of ${eveningTitle(e, now)}?`,
+      UNDONE,
+      ...(e.downloaded === "no" ? ["You haven't downloaded them yet."] : []),
+      ...(e.downloaded === "changed" ? ["Something changed since your last download."] : []),
+      ...(e.testOnly ? ["This is a test evening."] : []),
+    ].join(" "),
+  phone: (p: TrainingPhone, own: boolean, now: number) =>
+    `${deleteAll(p.pictures)} from ${phoneName(p, own, now)}? That's from every evening, also the test evenings. ${UNDONE}`,
+  removePhone: (p: TrainingPhone, own: boolean, now: number) =>
+    `Remove ${phoneName(p, own, now)}? It stops saving. Its pictures stay until you delete them.`,
+  everything: (evenings: TrainingEvening[]) =>
+    [
+      `${deleteAll(evenings.reduce((sum, e) => sum + e.pictures, 0))} from every evening, also the test evenings?`,
+      UNDONE,
+      ...(evenings.some((e) => e.downloaded !== "yes") ? ["Not everything has been downloaded."] : []),
+    ].join(" "),
+};
+/** "This phone" would be wrong on a PC, or on another phone. */
+const phoneName = (p: TrainingPhone, own: boolean, now: number) =>
+  own ? "this phone" : `the phone added ${added(p, now)}`;
+
 export const spaceText = (o: Pick<TrainingOverview, "used" | "max">) =>
-  `${megabytes(o.used).replace(" MB", "")} MB of ${megabytes(o.max)} used.`;
+  `The pictures use ${megabytes(o.used)} of the ${megabytes(o.max)} allowed.`;
 export const diskText = ({ disk }: Pick<TrainingOverview, "disk">) =>
   `The server's disk has ${gigabytes(disk.free)} GB free of ${gigabytes(disk.total)} GB.`;
 

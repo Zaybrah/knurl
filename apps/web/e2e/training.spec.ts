@@ -42,7 +42,9 @@ test.describe("on a server with a code", () => {
   test.afterEach(() => server.stop());
 
   async function open(browser: Browser, viewport = { width: 390, height: 844 }) {
-    const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, acceptDownloads: true });
+    // Narrow is a phone, with a finger; wide is a PC, with a mouse.
+    const phone = viewport.width < 720;
+    const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone });
     const page = await ctx.newPage();
     const asked: string[] = [];
     page.on("request", (r) => asked.push(r.url()));
@@ -118,17 +120,54 @@ test.describe("on a server with a code", () => {
     const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("knurl.training") ?? "null") as unknown);
     expect(await kept()).toMatchObject({ saving: true });
     expect(JSON.stringify(await kept())).not.toContain(TRAINING_CODE);
+    // Removed in the list: then it isn't on here either.
+    let question = answer(page);
+    await page.getByRole("button", { name: /^Remove phone/ }).click();
+    expect(await question).toBe("Remove this phone? It stops saving. Its pictures stay until you delete them.");
+    await expect(page.getByRole("button", { name: "Turn on for this phone" })).toBeVisible();
+    expect(await kept()).toBeNull();
+    await page.getByRole("button", { name: "Turn on for this phone" }).click();
+    await expect(page.getByText("This phone is on.")).toBeVisible();
     // After a reload the code is gone, and turning off works without it.
     await page.reload();
     await expect(page.getByLabel("Private code")).toBeVisible();
     await expect(page.getByText("This phone is on.")).toBeVisible();
-    const question = answer(page);
+    question = answer(page);
     await page.getByRole("button", { name: "Turn off for this phone" }).click();
     expect(await question).toContain("Pictures already sent stay on the server.");
     await expect(page.getByText("This phone is on.")).toHaveCount(0);
     expect(await kept()).toBeNull();
     const { phones } = (await (await asOwner("GET")).json()) as { phones: unknown[] };
     expect(phones).toEqual([]);
+    await ctx.close();
+  });
+
+  test("on a PC it says to open the page on the phone, and keeps the delete buttons apart", async ({ browser }) => {
+    const { ctx, page } = await open(browser, { width: 1280, height: 900 });
+    await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(page.getByRole("heading", { name: "Turn on a phone" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Turn on for this phone" })).toHaveCount(0);
+    await expect(page.getByText("People can get in a picture:")).toHaveCount(0);
+    const box = async (name: string) => (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+    const [download, remove] = [await box("Download everything"), await box("Delete everything")];
+    expect(remove.y - (download.y + download.height)).toBeGreaterThan(24);
+    // After a delete with the keyboard, the ring shows where the focus went.
+    void answer(page);
+    await evenings(page)
+      .nth(1)
+      .getByRole("button", { name: /^Delete/ })
+      .focus();
+    await page.keyboard.press("Enter");
+    await expect(evenings(page).nth(1).getByRole("heading")).toBeFocused();
+    await expect(evenings(page)).toHaveCount(2);
+    const ring = await evenings(page)
+      .nth(1)
+      .getByRole("heading")
+      .evaluate((h) => getComputedStyle(h).outlineStyle);
+    expect(ring).not.toBe("none");
+    await shot(page, "evenings-1280");
     await ctx.close();
   });
 
@@ -154,9 +193,18 @@ test.describe("on a server with a code", () => {
     await expect(evenings(page).nth(0)).toContainText("5 pictures · 1 MB · phones A and B · still going");
     await expect(evenings(page).nth(1)).toContainText("4 pictures · 1 MB · phone A");
     await expect(
-      page.getByText(/^\d+ MB of 10 MB used\. The server's disk has [\d,]+ GB free of [\d,]+ GB\.$/),
+      page.getByText(
+        /^The pictures use \d+ MB of the 10 MB allowed\. The server's disk has [\d,]+ GB free of [\d,]+ GB\.$/,
+      ),
     ).toBeVisible();
     for (let i = 0; i < 3; i++) await expect(evenings(page).nth(i)).toContainText("Not downloaded yet");
+    await expect(page.getByTestId("training-phone").nth(1)).toContainText(/Phone B on \w{3} \d+ \w+, from \d\d:\d\d/);
+    // Two evenings can be on the same date, so the names have the time.
+    await expect(
+      evenings(page)
+        .nth(0)
+        .getByRole("button", { name: /^Delete .+, from \d\d:\d\d$/ }),
+    ).toBeVisible();
     await noProblems(page, "evenings");
     await shot(page, "evenings-390");
 
@@ -203,7 +251,9 @@ test.describe("on a server with a code", () => {
 
     let question = answer(page, false);
     await last.getByRole("button", { name: /^Delete/ }).click();
-    expect(await question).toMatch(/^Delete all 1 picture of .+\? This can't be undone\. This is a test evening\.$/);
+    expect(await question).toMatch(
+      /^Delete 1 picture of .+, from \d\d:\d\d\? This can't be undone\. You haven't downloaded them yet\. This is a test evening\.$/,
+    );
     await expect(evenings(page)).toHaveCount(3);
 
     question = answer(page);
@@ -211,7 +261,9 @@ test.describe("on a server with a code", () => {
       .nth(1)
       .getByRole("button", { name: /^Delete/ })
       .click();
-    expect(await question).toMatch(/^Delete all 4 pictures of .+\? This can't be undone\.$/);
+    expect(await question).toMatch(
+      /^Delete all 4 pictures of .+, from \d\d:\d\d\? This can't be undone\. You haven't downloaded them yet\.$/,
+    );
     await expect(evenings(page)).toHaveCount(2);
     await expect(said(page)).toHaveText("Deleted.");
     // The focus goes to the evening that took its place.
@@ -223,7 +275,9 @@ test.describe("on a server with a code", () => {
       .nth(1)
       .getByRole("button", { name: /^Delete its pictures/ })
       .click();
-    expect(await question).toContain("Delete all 2 pictures from this phone, from every evening?");
+    expect(await question).toMatch(
+      /^Delete all 2 pictures from the phone added \d+ \w+, \d\d:\d\d\? That's from every evening, also the test evenings\./,
+    );
     await expect(evenings(page).nth(0)).toContainText("3 pictures");
     question = answer(page);
     await page
@@ -237,7 +291,9 @@ test.describe("on a server with a code", () => {
 
     question = answer(page);
     await page.getByRole("button", { name: "Delete everything" }).click();
-    expect(await question).toContain("Delete all 4 pictures from every evening, also the test evenings?");
+    expect(await question).toBe(
+      "Delete all 4 pictures from every evening, also the test evenings? This can't be undone. Not everything has been downloaded.",
+    );
     await expect(page.getByText("No pictures yet.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Download everything" })).toHaveCount(0);
     await ctx.close();

@@ -1864,7 +1864,8 @@ a {
 .training h3 {
   font-size: var(--k-text-md);
 }
-.training :is(h2, h3):focus {
+/* They get the focus after a delete. With a keyboard the ring shows where that is. */
+.training :is(h1, h2, h3):focus:not(:focus-visible) {
   outline: none;
 }
 .training-text {
@@ -1907,6 +1908,9 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: var(--k-space-2);
+}
+.training-delete-all {
+  margin-top: var(--k-space-3);
 }
 /* In view wherever the button was, also on a long page. */
 .training-said {
