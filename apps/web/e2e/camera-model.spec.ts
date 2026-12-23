@@ -157,9 +157,9 @@ test("something that always looks like a dart doesn't keep the camera from count
   const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
   await letCameraCount(camera);
   const status = camera.getByTestId("detector-status");
-  await expect(status).toHaveText("Take the darts out", { timeout: 30_000 });
+  await expect(status).toHaveText("Take old darts out", { timeout: 30_000 });
   await camera.waitForTimeout(3000);
-  await expect(status).toHaveText("Take the darts out");
+  await expect(status).toHaveText("Take old darts out");
   await camera.getByRole("button", { name: "Darts out" }).click();
   await expect(status).toHaveText("Counting darts");
   await camera.waitForTimeout(2000);
