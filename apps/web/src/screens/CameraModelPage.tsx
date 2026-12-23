@@ -11,6 +11,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
+import { countingText, SETTLE_MS, useAfter } from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
@@ -80,6 +81,8 @@ export function CameraModelPage({
   log,
   training,
   unasked,
+  waiting,
+  onUnavailable,
   source,
   children,
 }: {
@@ -96,6 +99,9 @@ export function CameraModelPage({
   training: Training | null;
   /** Darts it counted while there was no game. */
   unasked: number;
+  /** Which start of the camera waits for an empty board before it counts, if any. */
+  waiting: number | null;
+  onUnavailable: (unavailable: boolean) => void;
   source: ReactNode;
   children: ReactNode;
 }) {
@@ -103,7 +109,15 @@ export function CameraModelPage({
   const { video, error } = useCameraStream(useModel, onVideo);
   const landscape = useMedia(LANDSCAPE);
   const detected = useShownStatus(useModel ? detector.status : "starting", playing);
-  const status: ShownStatus = error !== null || !cameraAllowed() ? "unavailable" : detected;
+  const unavailable = error !== null || !cameraAllowed();
+  useEffect(() => {
+    onUnavailable(unavailable);
+    return () => onUnavailable(false);
+  }, [unavailable, onUnavailable]);
+  const status: ShownStatus = unavailable ? "unavailable" : detected;
+  const settled = useAfter(waiting === null ? null : String(waiting), SETTLE_MS, status === "ready");
+  const counting = playing ? countingText({ status, waiting: waiting !== null, settling: !settled }) : null;
+  const tone = counting?.unsure ? "neutral" : TONE[status];
   const signs = <CameraSigns log={log} training={training} />;
 
   return (
@@ -117,14 +131,21 @@ export function CameraModelPage({
         </div>
         {/* The picture keeps its place in the page: a new video element would restart the camera. */}
         <div className="camera-top">
-          <Picture video={video} status={status} drawn={drawn} playing={playing} />
+          <Picture video={video} status={status} tone={tone} drawn={drawn} playing={playing} />
           <div className="camera-side">
-            <p className="camera-status" role="status">
-              <span className={`dot dot--${TONE[status]}`} aria-hidden="true" />
-              <span data-testid="detector-status">
-                {status !== "ready" ? STATUS_TEXT[status] : playing ? "Counting darts" : "Board found"}
-              </span>
-            </p>
+            <div className="camera-now">
+              <p className="camera-status" role="status">
+                <span className={`dot dot--${tone}`} aria-hidden="true" />
+                <span data-testid="detector-status">
+                  {counting ? counting.status : status === "ready" ? "Board found" : STATUS_TEXT[status]}
+                </span>
+              </p>
+              {playing && (
+                <p className="camera-line" role="status" data-testid="counting-line">
+                  {counting?.line}
+                </p>
+              )}
+            </div>
             {playing ? (
               <div>
                 <h2 className="camera-name" data-testid="camera-player">
@@ -139,7 +160,12 @@ export function CameraModelPage({
                 <p className="does-it-count" role="status" data-testid="does-it-count">
                   {unasked > 0 ? seenWithoutGame(unasked) : game ? AFTER_GAME : NO_GAME}
                 </p>
-                {!game && <Aim status={status} hints={drawn.hints} />}
+                {!game && (
+                  <>
+                    <Aim status={status} hints={drawn.hints} />
+                    <p className="camera-reminder">Experimental: check every dart.</p>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -226,11 +252,13 @@ function Hint({ status, hints, otherwise }: Aiming & { otherwise: ReactNode }) {
 function Picture({
   video,
   status,
+  tone,
   drawn,
   playing,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   status: ShownStatus;
+  tone: "ok" | "neutral" | "bad";
   drawn: DrawnBoard;
   playing: boolean;
 }) {
@@ -249,7 +277,7 @@ function Picture({
     if (v.videoWidth) setFrame({ width: v.videoWidth, height: v.videoHeight });
   };
   return (
-    <div ref={picture} className={`camera-picture is-${TONE[status]}`} data-dimmed={dimmed}>
+    <div ref={picture} className={`camera-picture is-${tone}`} data-dimmed={dimmed}>
       <video
         ref={video}
         style={frame ? framePlace(frame) : undefined}

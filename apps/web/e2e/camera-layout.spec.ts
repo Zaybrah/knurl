@@ -5,6 +5,7 @@
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { dartsInScene, putDart } from "./drawn-dart";
 import { fakeModel } from "./fake-model";
 import { apiRoom, expectOpen, SEES_BOARD } from "./helpers";
 
@@ -36,16 +37,19 @@ async function open(
     // A test can change the app's own files on their way.
     serviceWorkers: "block",
   });
-  const body = Buffer.from(fakeModel({ dart, blinded: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
+  await dartsInScene(ctx, dart);
   await ctx.addInitScript(() => {
     localStorage.setItem("knurl.cameraSource", "model");
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [1920, 1080];
     const c = canvas.getContext("2d")!;
-    const page = Object.assign(window, { away: false, small: false, cameras: 0, crops: [] as number[][] });
+    const page = Object.assign(window as unknown as { seesDart: () => boolean }, {
+      ...{ away: false, small: false, cameras: 0, crops: [] as number[][] },
+    });
     const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
     const draw = () => {
       // Pointed at the wall next to the board, or at the board.
@@ -72,6 +76,7 @@ async function open(
       ring(233, 38, colours[0]!, colours[1]!);
       ring(38, 0, colours[3]!, colours[3]!);
       ring(15, 0, colours[2]!, colours[2]!);
+      if (page.seesDart()) ring(15, 0, "#fff", "#fff");
       // A live camera is never perfectly still.
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
       c.fillRect(500, 60, 40, 40);
@@ -277,8 +282,10 @@ test("the lines lie on the board in the picture, large and small, and go when it
   await expect(lines).toHaveAttribute("data-size", "small");
   expect(await off()).toBeLessThan(1.5);
   await expect(lines.getByText("20")).toHaveCount(0);
-  // It saw the dart before there was a game. After a reload it counts, in the middle of the board.
+  // It saw the dart before there was a game. A new one counts, in the middle of the board.
   await camera.reload();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Counting darts", { timeout: 30_000 });
+  await putDart(camera, true);
   await expect(camera.locator(".k-slot").first()).toContainText("DB");
   const ring = (await lines.locator(".camera-lines__dart circle").last().boundingBox())!;
   const small = (await camera.locator(".camera-picture").boundingBox())!;
@@ -332,6 +339,8 @@ for (const [where, breakIt] of [
     const reported = camera.waitForRequest((r) => r.url().endsWith("/api/client-errors"));
     await camera.reload();
     expect((await reported).postData()).toContain("broken drawing");
+    await expect(camera.getByTestId("detector-status")).toHaveText("Counting darts", { timeout: 30_000 });
+    await putDart(camera, true);
     await expect(camera.locator(".k-slot").first()).toContainText("DB");
     await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
     await camera.getByRole("button", { name: "Miss", exact: true }).click();

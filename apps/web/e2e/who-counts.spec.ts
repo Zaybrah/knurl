@@ -2,6 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { dartsInScene, putDart } from "./drawn-dart";
 import { fakeModel } from "./fake-model";
 import { apiRoom, expectOpen, letCameraCount } from "./helpers";
 
@@ -31,24 +32,25 @@ const QUESTION = "Who counts the darts?";
  */
 async function phone(
   browser: Browser,
-  { viewport = SIZES["390x844"], model = true, dart = true, secure = true, chose = "" } = {},
+  { viewport = SIZES["390x844"], model = true, dart = true, secure = true, allowed = true, chose = "" } = {},
 ) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
-  const body = Buffer.from(fakeModel({ dart, blinded: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
   let downloads = 0;
   if (model)
     await ctx.route(`**/models/${manifest.file}`, (route) => {
       if (route.request().method() !== "HEAD") downloads++;
       return route.fulfill({ status: 200, contentType: "application/octet-stream", body });
     });
+  await dartsInScene(ctx, dart);
   await ctx.addInitScript(
-    ([source, https]) => {
+    ([source, https, mayUse]) => {
       if (source && !localStorage.getItem("knurl.cameraSource")) localStorage.setItem("knurl.cameraSource", source);
       if (!https) Object.defineProperty(window, "isSecureContext", { value: false });
       const canvas = document.createElement("canvas");
       [canvas.width, canvas.height] = [1920, 1080];
       const c = canvas.getContext("2d")!;
-      const page = Object.assign(window, { away: false, cameras: 0 });
+      const page = Object.assign(window as unknown as { seesDart: () => boolean }, { away: false, cameras: 0 });
       const disc = (r: number, colour: string) => {
         c.beginPath();
         c.arc(960, 540, r, 0, 7);
@@ -62,16 +64,18 @@ async function phone(
           disc(500, "#111");
           disc(407, "#2a8a52");
           disc(383, "#e8dcc0");
+          disc(20, page.seesDart() ? "#fff" : "#111");
         }
         c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
         c.fillRect(500 + 200 * Math.random(), 60, 40, 40);
       }, 100);
       navigator.mediaDevices.getUserMedia = () => {
         page.cameras++;
+        if (!mayUse) return Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
         return Promise.resolve(canvas.captureStream(10));
       };
     },
-    [chose, secure] as const,
+    [chose, secure, allowed] as const,
   );
   const tv = await ctx.newPage();
   await tv.setViewportSize({ width: 1280, height: 720 });
@@ -87,6 +91,7 @@ async function phone(
   return {
     ...{ ctx, tv, camera, code, start },
     status: camera.getByTestId("detector-status"),
+    line: camera.getByTestId("counting-line"),
     counts: camera.getByTestId("does-it-count"),
     bar: camera.getByTestId("phone-bar"),
     panel: camera.getByTestId("tapping-panel"),
@@ -101,6 +106,12 @@ for (const [size, viewport] of Object.entries(SIZES)) {
   test(`asks once who counts the darts, and starts nothing before that: ${size}`, async ({ browser }) => {
     const p = await phone(browser, { viewport });
     await expect(p.question).toBeVisible();
+    // Tapping is what works for sure, so that comes first.
+    const answers = p.camera.locator(".who-counts").getByRole("button");
+    await expect(answers).toHaveText(["Tap in the darts myself", "Try the camera"]);
+    await expect(answers.first()).toHaveClass(/k-btn--primary/);
+    await expect(answers.last()).not.toHaveClass(/k-btn--primary/);
+    await expect(answers.last()).toHaveAccessibleDescription(/it's experimental.*check every dart/);
     await noProblems(p.camera, "question");
     await shot(p.camera, `question-${size}`);
     await p.camera.waitForTimeout(500);
@@ -135,7 +146,13 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await noProblems(p.camera, "tapping without a game");
     await shot(p.camera, `tapping-no-game-${size}`);
     await p.start();
-    await expect(p.panel).toContainText("Tap each dart on the board below.");
+    if (viewport.height > 740) await expect(p.panel).toContainText("Tap each dart on the board below.");
+    // One row on a small phone, so that everything fits. The title can take two lines.
+    else {
+      expect((await p.panel.boundingBox())!.height).toBeLessThanOrEqual(66);
+      expect(await p.camera.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(viewport.height);
+      await expect(p.camera.getByRole("button", { name: "Darts out" })).toBeInViewport({ ratio: 1 });
+    }
     await expect(p.camera.getByText(NO_GAME)).toHaveCount(0);
     // Nothing that suggests otherwise.
     await expect(p.camera.locator("video")).toHaveCount(0);
@@ -155,6 +172,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
     await expect(p.counts).toHaveText(NO_GAME);
     await expect(p.camera.getByText("The real 20 must be between the long lines", { exact: false })).toBeVisible();
+    await expect(p.camera.getByText("Experimental: check every dart.")).toBeVisible();
     await noProblems(p.camera, "no game");
     await shot(p.camera, `no-game-${size}`);
     // Also with the board out of view.
@@ -196,6 +214,103 @@ test("says when the camera can't count here, and asks nothing then", async ({ br
   await open.ctx.close();
 });
 
+test("says it when it can't find out whether there is a camera model, and asks once it can", async ({ browser }) => {
+  const p = await phone(browser);
+  const model = `**/models/${manifest.file}`;
+  await p.ctx.unroute(model);
+  await p.ctx.route(model, (route) => route.abort());
+  await p.camera.reload();
+  await expect(p.panel.getByRole("heading")).toHaveText("The camera isn't counting");
+  await expect(p.panel.getByRole("paragraph")).toHaveText(
+    "Couldn't check for the camera model. Reload the page to try again.",
+  );
+  await expect(p.panel.getByRole("button")).toHaveCount(0);
+  await shot(p.camera, "unchecked-390x844");
+
+  // An answer that takes long: people can tap meanwhile.
+  await p.ctx.unroute(model);
+  await p.ctx.route(model, async (route) => {
+    await new Promise((r) => setTimeout(r, 9000));
+    await route.fulfill({ status: 200, contentType: "application/octet-stream", body: "" }).catch(() => {});
+  });
+  const from = Date.now();
+  await p.camera.reload();
+  await expect(p.panel).toBeVisible({ timeout: 8000 });
+  expect(Date.now() - from).toBeGreaterThan(4500);
+  await expect(p.question).toBeVisible({ timeout: 8000 });
+  await p.ctx.close();
+});
+
+for (const [size, viewport] of Object.entries(SIZES))
+  test(`a camera that starts during a game counts after it has seen an empty board: ${size}`, async ({ browser }) => {
+    const p = await phone(browser, { viewport, dart: false, chose: "manual" });
+    await p.start();
+    await expect(p.panel).toBeVisible();
+    // Two darts, tapped in. They are still in the board.
+    const board = (await p.camera.locator("svg.k-board").boundingBox())!;
+    const tap = (up: number) =>
+      p.camera.mouse.click(
+        board.x + board.width / 2,
+        board.y + board.height / 2 - up * (Math.min(board.width, board.height) / 400),
+      );
+    await tap(94);
+    await tap(130);
+    const score = p.tv.getByTestId("score-0");
+    await expect(score).toHaveText("421");
+    await putDart(p.camera, true);
+    await letCameraCount(p.camera);
+    const place = async () => {
+      const side = await p.camera.locator(".camera-side").evaluate((el) => {
+        const [now, name] = [el.querySelector(".camera-now")!, el.querySelector(".camera-name")!].map((e) =>
+          e.getBoundingClientRect(),
+        ) as [DOMRect, DOMRect];
+        const picture = document.querySelector(".camera-picture")!.getBoundingClientRect();
+        return {
+          free: name.top - now.bottom,
+          below: el.lastElementChild!.getBoundingClientRect().bottom - picture.bottom,
+          name: name.top,
+        };
+      });
+      expect(side.free, "between the line and the name").toBeGreaterThanOrEqual(0);
+      expect(side.below, "below the picture").toBeLessThanOrEqual(0.5);
+      return side.name;
+    };
+    await expect(p.status).toHaveText("Starting");
+    await expect(p.line).toHaveText("Darts don't count yet.");
+    const name = await place();
+    await expect(p.status).toHaveText("Take the darts out", { timeout: 30_000 });
+    await expect(p.line).toHaveText("Then the camera counts.");
+    expect(await place()).toBe(name);
+    await noProblems(p.camera, "take the darts out");
+    await shot(p.camera, `take-out-${size}`);
+    await p.camera.waitForTimeout(2500);
+    await expect(score).toHaveText("421");
+    // The buttons keep working.
+    await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
+    await p.camera.getByRole("button", { name: "Darts out" }).click();
+    await expect(p.camera.getByTestId("camera-player")).toHaveText("Player 2 to throw");
+    await expect(p.status).toHaveText("Take the darts out");
+
+    // Taking them out ends nobody's turn, and what comes next counts.
+    await putDart(p.camera, false);
+    await expect(p.status).toHaveText("Counting darts");
+    await expect(p.line).toBeEmpty();
+    expect(await place()).toBe(name);
+    await putDart(p.camera, true);
+    await expect(p.tv.getByTestId("score-1")).toHaveText("451");
+    await expect(p.camera.getByTestId("camera-player")).toHaveText("Player 2 to throw");
+    await shot(p.camera, `counting-${size}`);
+
+    // The same after a reload with a dart in the board.
+    await p.camera.reload();
+    await expect(p.status).toHaveText("Take the darts out", { timeout: 30_000 });
+    await expect(p.tv.getByTestId("score-1")).toHaveText("451");
+    await putDart(p.camera, false);
+    await expect(p.status).toHaveText("Counting darts");
+    await expect(p.camera.getByTestId("camera-player")).toHaveText("Player 2 to throw");
+    await p.ctx.close();
+  });
+
 test("says after a game that darts don't count until the next one", async ({ browser }) => {
   for (const chose of ["model", "manual"]) {
     const p = await phone(browser, { chose, dart: false });
@@ -234,7 +349,7 @@ test("the TV says of each camera whether it counts, and nowhere that it is ready
   const tapping = await other.newPage();
   await tapping.goto(`/r/${p.code}/camera`);
   await expectOpen(tapping);
-  await expect(devices.filter({ hasText: "Scores by tapping" })).toHaveCount(1);
+  await expect(devices.filter({ hasText: "Doesn't count darts by itself" })).toHaveCount(1);
   await expect(p.tv.getByText("Ready")).toHaveCount(0);
   await expect(p.tv.getByText("Connected", { exact: true })).toHaveCount(3);
   await noProblems(p.tv, "lobby");
@@ -242,8 +357,58 @@ test("the TV says of each camera whether it counts, and nowhere that it is ready
   await p.start();
   await expect(top).toHaveText("2 cameras");
   await p.camera.close();
-  await expect(top).toHaveText("Camera: tapping");
+  await expect(top).toHaveText("Camera: not counting");
   await shot(p.tv, "tv-tapping-1280");
   await other.close();
+  await p.ctx.close();
+});
+
+test("the TV says what is wrong with a camera, and leaves out what lasts only a moment", async ({ browser }) => {
+  const p = await phone(browser, { chose: "model", allowed: false });
+  const line = (text: string) => p.tv.locator(".tv-device").filter({ hasText: text });
+  // From a real page: it isn't allowed to use its camera.
+  await expect(line("Not working. Check the phone.")).toHaveCount(1);
+  await p.camera.close();
+  await expect(line("Not working. Check the phone.")).toHaveCount(0);
+
+  await p.tv.evaluate(async (room) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "camera" }));
+    Object.assign(window, {
+      say: (status: string, pictures: boolean) =>
+        ws.send(JSON.stringify({ type: "camera.status", status, view: "k1", ...(pictures && { pictures }) })),
+    });
+  }, p.code);
+  const say = (status: string, pictures = false) =>
+    p.tv.evaluate(([s, on]) => (window as unknown as { say: (s: string, on: boolean) => void }).say(s, on), [
+      status,
+      pictures,
+    ] as const);
+  // It hasn't said what it does yet, or nobody has chosen.
+  await expect(line("Doesn't count darts by itself")).toHaveCount(1);
+  await say("starting");
+  await expect(line("Getting ready")).toHaveCount(1);
+  await say("watching");
+  const watching = line("Counts darts once a game starts");
+  await expect(watching).toHaveCount(1);
+  // Someone walks past.
+  await say("no-board");
+  await p.tv.waitForTimeout(3000);
+  await expect(watching).toHaveCount(1);
+  await say("watching");
+  await p.tv.waitForTimeout(3000);
+  await expect(watching).toHaveCount(1);
+  await say("no-board");
+  await p.tv.waitForTimeout(3000);
+  await expect(watching).toHaveCount(1);
+  await expect(line("Can't see the board")).toHaveCount(1, { timeout: 4000 });
+  await expect(line("Can't see the board").locator(".ink")).toHaveCount(1);
+  await noProblems(p.tv, "lobby, a camera that can't see the board");
+  await shot(p.tv, "lobby-lost-1280");
+  await say("watching");
+  await expect(watching).toHaveCount(1);
+  await say("no-board", true);
+  await expect(line("Saves pictures of the board. You can get in them.")).toHaveCount(1);
   await p.ctx.close();
 });

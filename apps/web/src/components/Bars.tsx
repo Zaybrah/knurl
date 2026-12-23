@@ -61,8 +61,11 @@ export function PhoneBar({
 
 export const savesPictures = (m: Member) => m.role === "camera" && m.camera?.pictures === true;
 
-/** A phone on which people tap in the darts. An outside camera that says nothing about itself has a name. */
-export const taps = (m: Member) => m.role === "camera" && !m.camera && !m.name;
+/**
+ * A phone that doesn't count darts by itself: someone taps them in, or nobody has chosen yet. An outside camera that
+ * says nothing about itself has a name.
+ */
+export const isIdle = (m: Member) => m.role === "camera" && !m.camera && !m.name;
 
 /** "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. */
 export function picturesText(members: Member[]): string | null {
@@ -102,8 +105,8 @@ export function DeviceDots({ members }: { members: Member[] }) {
       ? `${cameras.length} cameras`
       : named
         ? `Camera: ${named}`
-        : cameras.some(taps)
-          ? "Camera: tapping"
+        : cameras.some(isIdle)
+          ? "Camera: not counting"
           : "Camera");
   return (
     <>

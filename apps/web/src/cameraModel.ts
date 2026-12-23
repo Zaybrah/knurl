@@ -16,15 +16,17 @@ const EMPTY_FRAMES = 3;
 export const MODEL_SOURCE = "knurl-onnx";
 
 /**
- * Whether this server has the model file. The app shell answers unknown paths in some setups, so an
- * HTML answer means no.
+ * Whether this server has the model file, or "unknown" when it gives no answer to that. The app shell answers unknown
+ * paths in some setups, so an HTML answer means no.
  */
-export async function modelInstalled(): Promise<boolean> {
+export async function modelInstalled(): Promise<boolean | "unknown"> {
   try {
     const res = await fetch(MODEL_URL, { method: "HEAD", cache: "no-store" });
+    // Something in front of the server, such as a proxy during an update.
+    if (res.status >= 500) return "unknown";
     return res.ok && !(res.headers.get("content-type") ?? "").includes("text/html");
   } catch {
-    return false;
+    return "unknown";
   }
 }
 

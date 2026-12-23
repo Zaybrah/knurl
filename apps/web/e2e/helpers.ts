@@ -110,4 +110,4 @@ export async function expectOpen(page: Page, timeout = 10_000): Promise<void> {
 export const SEES_BOARD = /^(Board found|Counting darts)$/;
 
 /** On a phone that is asked who counts, or one on which people tap. */
-export const letCameraCount = (camera: Page) => camera.getByRole("button", { name: "Let the camera count" }).click();
+export const letCameraCount = (camera: Page) => camera.getByRole("button", { name: "Try the camera" }).click();

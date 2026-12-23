@@ -2,6 +2,7 @@ import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { unpackPicture, type TrainingPicture } from "@knurl/protocol/training";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { SEES_BOARD } from "./helpers";
+import { dartsInScene } from "./drawn-dart";
 import { fakeModel } from "./fake-model";
 import { addPhone, asOwner, playedRoom, TRAINING_URL } from "./training-server";
 
@@ -25,7 +26,7 @@ export async function trainingPhone(
     permissions: ["camera"],
     serviceWorkers: "block",
   });
-  const body = Buffer.from(fakeModel({ blinded: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
@@ -39,11 +40,12 @@ export async function trainingPhone(
     },
     [phone, saving] as const,
   );
+  await dartsInScene(ctx);
   await ctx.addInitScript(({ outer, inner }) => {
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [1920, 1080];
     const c = canvas.getContext("2d")!;
-    const page = Object.assign(window, { away: false });
+    const page = Object.assign(window as unknown as { seesDart: () => boolean }, { away: false });
     const disc = (r: number, colour: string) => {
       c.beginPath();
       c.arc(960, 540, r, 0, 7);
@@ -57,6 +59,7 @@ export async function trainingPhone(
         disc(500, "#111");
         disc(outer, "#2a8a52");
         disc(inner, "#e8dcc0");
+        disc(20, page.seesDart() ? "#fff" : "#111");
       }
       // A live camera is never perfectly still, and never gives the same picture twice.
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;

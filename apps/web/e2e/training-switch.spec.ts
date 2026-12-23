@@ -81,7 +81,7 @@ test.describe("the switch for training pictures", () => {
     // Someone who taps gets no pictures made, so nothing says so.
     await p.camera.getByLabel("Scoring source").selectOption("manual");
     await expect(sign(p)).toHaveCount(0);
-    await expect(camera(board)).toHaveText("Camera: tapping");
+    await expect(camera(board)).toHaveText("Camera: not counting");
     await p.ctx.close();
   });
 
