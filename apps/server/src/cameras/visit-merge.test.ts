@@ -56,7 +56,7 @@ describe("one camera", () => {
     expect(m.report("a", seen(0, -102, 0), alone).changes).toHaveLength(1);
     expect(m.report("a", seen(4, -102, 10, 0.3), alone).changes).toHaveLength(1);
     expect(m.report("a", seen(60, 60, 20, 0.3), alone).changes).toHaveLength(1);
-    expect(m.report("a", seen(-60, 60, 30), alone)).toEqual({ changes: [], outcome: "held" });
+    expect(m.report("a", seen(-60, 60, 30), alone)).toEqual({ changes: [], outcome: "late" });
     expect(m.darts).toHaveLength(3);
   });
 });

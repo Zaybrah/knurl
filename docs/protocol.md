@@ -157,26 +157,30 @@ Any number of cameras can watch the same board. The server compares where each o
   "op": "a1f3",
   "dart": { "segment": "T20", "x": 2.4, "y": -101.8, "confidence": 0.97 },
   "source": "garage-rig",
-  "view": { "id": "k3f97c", "visit": 4 },
+  "view": { "id": "k3f97c0b52d1", "visit": 4, "dart": 1 },
   "expect": { "game": "g_7d2c", "turn": 15, "darts": 1 }
 }
 ```
 
-- `view.id` is a random id (at most 64 characters). Keep it across reconnects, so the server knows which darts you already reported. Make a new one whenever you start looking from scratch and will report the darts in the board again.
-- `view.visit` starts at 0 and goes up by one after each takeout you see. The takeout itself still has the old number.
+- `view.id` is a random id (at most 64 characters). Keep it across reconnects, so the server knows which darts you already reported. Make a new one whenever you start looking from scratch and will report the darts in the board again. The server never passes it on: anyone who knows it can speak for your camera, so make it hard to guess.
+- `view.visit` starts at 0 and goes up by one after each takeout you see. The takeout itself still has the old number. If you see an empty board before your first dart, start at 1: then your darts can't be ones from before you started.
+- `view.dart` (optional, on a `throw`): which dart of this visit it is for you, 1 for the first. With it the server still knows after a restart that a dart is new.
 
-What the server does with it:
+**A camera that is alone** scores as if there was no merging: every dart it reports counts. There are two exceptions: a dart someone tapped before the camera reported it, and darts sent again with a new `view.id` after a reload. "Alone" means that no other connected camera has reported a dart in this turn or the one before.
+
+What the server does when more cameras watch:
 
 - **The first report of a dart counts at once.** Another camera's report of the same dart changes nothing. Two reports are the same dart when they are within 15 mm and this camera hasn't used that dart for an earlier report, so two darts close together still count as two.
 - **A second new dart from the same camera within a second** is held while another camera is watching, until that one reports it too: it is often a flight or barrel.
 - **If two cameras each report one new dart within 2 seconds, 15 to 30 mm apart,** they count as one, at the more confident reading, until one camera has reported both.
 - **A camera may change a dart only in the first 2 seconds after it was first counted.** The `state` then has a `correct` as its `cause`.
 - **People go first.** A dart someone tapped, corrected or undid is never changed or added again by a camera. A tapped dart that a camera also reports counts once.
-- **A `view.visit` belongs to the turn of its first report** (`expect.turn`). Anything later in it never touches another turn, so a second camera's takeout doesn't pass a player by. `expect.darts` is not checked.
+- **A `view.visit` belongs to the turn of its first report** (`expect.turn`). Anything later in it never touches another turn, so a second camera's takeout doesn't pass a player by. If that turn is undone, the visit moves back to the turn before it. `expect.darts` is not checked.
+- **A dart that was undone** stays out, unless the camera has seen an empty board since: then it is a new dart.
 
 When the game doesn't change, the answer is an [`ack`](#ack) with a `result`, not an error.
 
-Without `view` a detector works as before when it is the only camera, except that a dart someone tapped by hand isn't added again. Next to other cameras its darts are matched too, but the server can't recognise it after a reconnect. Send `source`: a `throw` without it counts as tapped by hand. Without `x` and `y`, darts are matched by segment, or by a neighbouring segment.
+Without `view` a detector that is alone works as before, also after a reconnect or a server restart. Next to other cameras its darts are matched too, but after a reconnect the server doesn't know which ones it had already reported. Send `source`: a `throw` without it counts as tapped by hand. Without `x` and `y`, darts are matched by segment, or by a neighbouring segment.
 
 ## Server → client
 

@@ -8,6 +8,9 @@ export const MODEL_URL = `/models/${manifest.file}`;
 const ORT_DIR = __KNURL_ORT_DIR__;
 const ORT_MODULE = `${ORT_DIR}ort.webgpu.bundle.min.mjs`;
 
+/** One frame without darts can be a miss. */
+const EMPTY_FRAMES = 3;
+
 /** The source id on throws from the camera model. */
 export const MODEL_SOURCE = "knurl-onnx";
 
@@ -26,9 +29,11 @@ export async function modelInstalled(): Promise<boolean> {
 
 /**
  * The camera model as a Detector. ONNX Runtime and the model are only downloaded when it first starts,
- * so pages that never use it don't pay for them, and they stay loaded for later starts.
+ * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
+ * when it sees the board without darts for a few frames.
  */
-export function cameraModelDetector(): Detector<HTMLVideoElement> {
+export function cameraModelDetector(onEmptyBoard: () => void): Detector<HTMLVideoElement> {
+  let emptyFrames = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
   const load = async () => {
@@ -43,6 +48,8 @@ export function cameraModelDetector(): Detector<HTMLVideoElement> {
       detector: {
         async detect(video) {
           const r = await model.detect(video);
+          emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
+          if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           return {
             boardFound: r.boardFound,
             darts: r.darts.map((d) => ({

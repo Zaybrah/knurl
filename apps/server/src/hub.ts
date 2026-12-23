@@ -443,15 +443,23 @@ export class Hub {
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
     const s = gameState(game.log);
-    const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex);
+    if (cmd.type === "takeout") room.cameras.tookOut();
+    if (cmd.type === "takeout" && !cmd.view) {
+      // Also "Darts out" tapped on a camera page, so it doesn't make that phone a camera that is watching.
+      this.apply(room, cmd);
+      return { cause: cmd };
+    }
+    const othersWatching = room.cameras.othersWatching(member, game.id, (id) => room.members.has(id));
+    const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     const { expect } = cmd;
     const afterMissing = expect?.after !== undefined && !this.opApplied(game.id, expect.after);
     if (cmd.view && visit.turn !== s.turnIndex) return { result: "late" };
 
     if (cmd.type === "takeout") {
-      if (cmd.view && s.finished) return { result: "late" };
-      // With `view`, the darts it saw are gone however many the game has by now, so `expect` doesn't matter.
-      this.apply(room, cmd.view ? { type: "takeout" } : cmd);
+      // Without darts there is nothing to take out: they were undone, or the visit was ended by hand.
+      if (s.finished || (!s.turnClosed && dartsIn(s.log.turns[s.turnIndex]!) === 0)) return { result: "late" };
+      // The darts it saw are gone however many the game has by now, so `expect.darts` doesn't matter.
+      this.apply(room, { type: "takeout" });
       return { cause: cmd };
     }
 
@@ -462,12 +470,15 @@ export class Hub {
     const merge = room.cameras.current(s);
     const open = !s.finished && !s.turnClosed;
     const { changes, outcome } = merge.report(
-      visit.key,
+      visit.camera,
       { ...cmd.dart, at: this.now() },
       {
         open,
-        othersWatching: room.cameras.othersWatching(member, game.id, (id) => room.members.has(id)),
+        othersWatching,
         confirmOnly: crossed || afterMissing,
+        visit: visit.visit,
+        named: cmd.view !== undefined,
+        ...(cmd.view?.dart !== undefined && { dart: cmd.view.dart }),
       },
     );
     if (changes.length === 0) {
@@ -539,8 +550,15 @@ function applyChanges(log: GameLog, turn: number, changes: readonly Change[]): G
   return log;
 }
 
-/** A command as the log stores it: board positions to 0.1 mm, so the echo matches the dart in the state. */
+/**
+ * A command as the room sees it. Board positions to 0.1 mm, as the log stores them, so the echo matches the
+ * dart in the state. Not a camera's `view`: whoever knows its id can speak for that camera.
+ */
 function asStored(c: GameCommand): GameCommand {
+  if ("view" in c) {
+    const { view: _, ...rest } = c;
+    return asStored(rest);
+  }
   if ((c.type === "throw" || c.type === "correct") && c.dart.x !== undefined && c.dart.y !== undefined) {
     return { ...c, dart: { ...c.dart, x: roundPosition(c.dart.x), y: roundPosition(c.dart.y) } };
   }

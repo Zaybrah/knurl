@@ -70,7 +70,8 @@ export function Camera({ code }: { code: string }) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const manual = useMemo(() => manualDetector(), []);
-  const model = useMemo(() => cameraModelDetector(), []);
+  const modelViews = useMemo(() => cameraViews(newOp), []);
+  const model = useMemo(() => cameraModelDetector(modelViews.emptyBoard), [modelViews]);
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
   // the next player's visit or skipping a player.
@@ -98,8 +99,7 @@ export function Camera({ code }: { code: string }) {
     [ahead, queue, manual],
   );
   const manualOnEvent = useMemo(() => onEvent(manual.id), [onEvent, manual]);
-  const modelView = useMemo(() => cameraViews(newOp), []);
-  const modelOnEvent = useMemo(() => onEvent(model.id, modelView), [onEvent, model, modelView]);
+  const modelOnEvent = useMemo(() => onEvent(model.id, modelViews.of), [onEvent, model, modelViews]);
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);

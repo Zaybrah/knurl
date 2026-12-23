@@ -11,9 +11,11 @@ type State = Extract<ServerMessage, { type: "state" }>;
 function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["config"] = x01()) {
   const clock = { now: 1_000_000 };
   const store = new Store(":memory:");
-  const hub = new Hub(store, { now: () => clock.now, burst: 1e9, roomBurst: 1e9 });
+  const newHub = () => new Hub(store, { now: () => clock.now, burst: 1e9, roomBurst: 1e9 });
+  let hub = newHub();
   const room = hub.createRoom();
   let ops = 0;
+  const rejoins: (() => void)[] = [];
   const join = (role: "remote" | "camera") => {
     const inbox: ServerMessage[] = [];
     const open = (pending?: string[]) => {
@@ -23,6 +25,7 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
       return s;
     };
     let session = open();
+    rejoins.push(() => (session = open()));
     const lastState = () => inbox.filter((m): m is State => m.type === "state").at(-1)!;
     return {
       inbox,
@@ -39,6 +42,8 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
   const camera = (id: string) => {
     const c = join("camera");
     let visit = 0;
+    /** Darts reported in this visit. */
+    let dart = 0;
     const at = () => {
       const { id: game, summary, turns } = c.lastState().game!;
       const current = turns.at(-1)!;
@@ -46,7 +51,13 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
     };
     const send = (m: { type: "throw"; dart: object; source: string } | { type: "takeout" }, expectAt = at()) => {
       const op = `op${ops++}`;
-      c.send({ ...m, id: op, op, view: { id, visit }, expect: expectAt } as ClientMessageInput);
+      c.send({
+        ...m,
+        id: op,
+        op,
+        view: { id, visit, ...(m.type === "throw" && { dart: ++dart }) },
+        expect: expectAt,
+      } as ClientMessageInput);
       const last = c.inbox.at(-1)!;
       return last.type === "ack" ? (last.result ?? "acked") : last.type === "error" ? last.code : "changed";
     };
@@ -59,11 +70,13 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
       takeout: () => {
         const answer = send({ type: "takeout" });
         visit++;
+        dart = 0;
         return answer;
       },
       restart: () => {
         id += "+";
         visit = 0;
+        dart = 0;
       },
     };
   };
@@ -73,7 +86,11 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
   };
   return {
     clock,
-    hub,
+    /** The server restarts: only what is in the database is left, and everyone reconnects. */
+    restartServer: () => {
+      hub = newHub();
+      for (const rejoin of rejoins) rejoin();
+    },
     phone,
     camera,
     turn,
@@ -535,6 +552,141 @@ describe("joining, leaving and coming back", () => {
   });
 });
 
+describe("one camera: every dart it reports counts, as before", () => {
+  const start = () => {
+    const g = setup();
+    const a = g.camera("a");
+    const later = () => (g.clock.now += 3000);
+    return { ...g, a, later };
+  };
+
+  it("after a takeout by mistake is undone, with the same darts already scored for the next player", () => {
+    const g = start();
+    g.a.sees(...T20);
+    g.a.sees(-20, -90);
+    g.a.takeout();
+    g.later();
+    g.a.sees(...T20);
+    g.a.sees(-20, -90);
+    expect(g.player()).toBe(1);
+    g.undo();
+    g.undo();
+    g.undo();
+    expect(g.turn()).toBe("T20 S5");
+    g.later();
+    expect(g.a.sees(...D3)).toBe("changed");
+    expect(g.turn()).toBe("T20 S5 D3");
+    expect(g.a.takeout()).toBe("changed");
+    expect(g.player()).toBe(1);
+  });
+
+  it("also with two cameras: both go on scoring", () => {
+    const g = start();
+    const b = g.camera("b");
+    for (const c of [g.a, b]) c.sees(...T20);
+    g.a.takeout();
+    b.takeout();
+    g.later();
+    for (const c of [g.a, b]) c.sees(...T20);
+    g.undo();
+    g.undo();
+    expect(g.turn()).toBe("T20");
+    g.later();
+    expect([g.a.sees(...D3), b.sees(...D3)]).toEqual(["changed", "merged"]);
+    expect(g.turn()).toBe("T20 D3");
+    expect(g.a.takeout()).toBe("changed");
+  });
+
+  it("when a dart falls out, is undone, and the new throw lands close by", () => {
+    const g = start();
+    g.a.sees(...T20);
+    g.a.takeout();
+    g.undo();
+    g.undo();
+    expect(g.turn()).toBe("");
+    g.later();
+    expect(g.a.sees(8, -102)).toBe("changed");
+    expect(g.turn()).toBe("T20");
+  });
+
+  it("also with two cameras: the new throw counts once", () => {
+    const g = start();
+    const b = g.camera("b");
+    for (const c of [g.a, b]) c.sees(...T20);
+    for (const c of [g.a, b]) c.takeout();
+    g.undo();
+    g.undo();
+    g.later();
+    expect([g.a.sees(8, -102), b.sees(7, -103)]).toEqual(["changed", "merged"]);
+    expect(g.turn()).toBe("T20");
+  });
+
+  it("when someone pressed Next and the camera never saw an empty board", () => {
+    const g = start();
+    g.a.sees(...T20);
+    g.next();
+    g.later();
+    expect(g.a.sees(...D3)).toBe("changed");
+    expect(g.turn()).toBe("D3");
+    expect(g.a.takeout()).toBe("changed");
+    expect(g.player()).toBe(0);
+  });
+
+  it("after a server restart in the middle of a visit, close to an earlier dart", () => {
+    const g = start();
+    g.a.sees(...T20);
+    g.restartServer();
+    g.later();
+    expect(g.a.sees(4, -102)).toBe("changed");
+    g.restartServer();
+    g.later();
+    expect(g.a.sees(-4, -102)).toBe("changed");
+    expect(g.turn()).toBe("T20 T20 T20");
+  });
+
+  it("also with two cameras: they still know how many darts each has reported", () => {
+    const g = start();
+    const b = g.camera("b");
+    for (const c of [g.a, b]) c.sees(...T20);
+    g.restartServer();
+    g.later();
+    expect([g.a.sees(4, -102), b.sees(5, -102)]).toEqual(["changed", "merged"]);
+    expect(g.turn()).toBe("T20 T20");
+  });
+
+  it("however often a dart is undone in one visit", () => {
+    const g = start();
+    for (let i = 0; i < 9; i++) {
+      expect(g.a.sees(...T20), `dart ${i}`).toBe("changed");
+      g.undo();
+      g.later();
+    }
+  });
+
+  it("next to a phone that only taps and presses Darts out", () => {
+    const g = start();
+    const tapper = g.camera("tapper");
+    g.a.sees(...T20);
+    tapper.send({ type: "takeout", op: "out", expect: tapper.at() });
+    g.a.takeout();
+    g.later();
+    g.a.sees(...T20);
+    g.clock.now += 600;
+    expect(g.a.sees(...D3)).toBe("changed");
+    expect(g.turn()).toBe("T20 D3");
+  });
+});
+
+it("doesn't tell the room a camera's `view`, so nobody else can speak for it", () => {
+  const g = setup();
+  const [a, b] = [g.camera("secret"), g.camera("b")];
+  a.sees(...T20);
+  b.sees(...T20);
+  a.takeout();
+  expect(g.phone.inbox.length).toBeGreaterThan(3);
+  expect(JSON.stringify([g.phone.inbox, b.inbox])).not.toContain("secret");
+});
+
 describe("a detector that doesn't send `view`", () => {
   const raw = (g: ReturnType<typeof setup>) => {
     const c = g.camera("unused");
@@ -563,6 +715,24 @@ describe("a detector that doesn't send `view`", () => {
     rig.send({ type: "takeout" });
     expect(rig.sees("S1").type).toBe("state");
     expect(g.turn()).toBe("S1");
+  });
+
+  it("alone, counts every dart after a reconnect or a server restart", () => {
+    const g = setup();
+    const rig = raw(g);
+    rig.sees("T20");
+    rig.leave();
+    rig.rejoin();
+    expect(rig.sees("T20").type).toBe("state");
+    g.restartServer();
+    expect(rig.sees("S20").type).toBe("state");
+    expect(g.turn()).toBe("T20 T20 S20");
+    g.next();
+    rig.sees("S20", { dart: { segment: "S20", x: 0, y: -140 } });
+    rig.leave();
+    rig.rejoin();
+    expect(rig.sees("S20", { dart: { segment: "S20", x: 6, y: -140 } }).type).toBe("state");
+    expect(g.turn()).toBe("S20 S20");
   });
 
   it("next to a phone, matches by segment, one to one", () => {

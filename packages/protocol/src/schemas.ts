@@ -115,10 +115,15 @@ const queued = { op: OpSchema.optional(), expect: ExpectSchema.optional() };
 
 /**
  * Which camera saw it, and in which of its visits, so the server can count a dart once when several cameras
- * watch the same board. `id` is new each time the camera starts looking from scratch, not at a reconnect;
- * `visit` goes up by one after each takeout it sees.
+ * watch the same board. `id` is random and new each time the camera starts looking from scratch, not at a
+ * reconnect; the server never passes it on. `visit` goes up by one after each takeout it sees. `dart`, on a
+ * throw: which dart of that visit this is for this camera, 1 for the first.
  */
-const ViewSchema = z.object({ id: z.string().min(1).max(64), visit: z.number().int().min(0) });
+const ViewSchema = z.object({
+  id: z.string().min(1).max(64),
+  visit: z.number().int().min(0),
+  dart: z.number().int().min(1).optional(),
+});
 
 export const HelloSchema = z.object({
   type: z.literal("hello"),
