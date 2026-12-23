@@ -27,6 +27,11 @@ export function Privacy() {
           Player names are not accounts: there are no sign-ups, passwords or e-mail addresses. Stats are kept per room.
         </li>
         <li>A room that nobody has used for 30 days is deleted, together with its games.</li>
+        <li>
+          <b>For a day, and only in memory:</b> which network address was in which room. It keeps strangers from finding
+          rooms by trying codes without shutting out the people who play there. It is never written to disk, and it is
+          gone when the server restarts.
+        </li>
       </ul>
 
       <h2>What stays on your device</h2>

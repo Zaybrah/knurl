@@ -16,6 +16,7 @@ import type { WebSocket } from "ws";
 import { addressKey, truncateAddress } from "./address";
 import type { LogClientAddress } from "./config";
 import { CLOSE, Hub, type HubOptions } from "./hub";
+import { JoinLimit } from "./join-limit";
 import { summarisePlayer } from "./stats";
 import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
@@ -41,6 +42,8 @@ export interface AppOptions {
   roomsPerMinute?: number;
   /** Requests about rooms, past games and stats a single IP address may make per minute. */
   readsPerMinute?: number;
+  /** Rooms that don't exist a single IP address may try to join per minute. */
+  unknownRoomsPerMinute?: number;
   /** Client error reports a single IP address (or IPv6 /64) may send per minute. */
   clientErrorsPerMinute?: number;
   /** How the request log shows client addresses (default: truncated to /24 or /48). */
@@ -88,6 +91,7 @@ export async function buildApp(o: AppOptions) {
     trustProxy: typeof trust === "number" ? (_addr, hop) => hop < trust : trust,
   });
   const hub = new Hub(store, o.hub);
+  const joins = new JoinLimit({ now, ...(o.unknownRoomsPerMinute && { unknownPerMinute: o.unknownRoomsPerMinute }) });
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
   // Heartbeat: half-open sockets (phones that slept or left the Wi-Fi) would otherwise stay
@@ -113,6 +117,7 @@ export async function buildApp(o: AppOptions) {
     const t = Date.now();
     for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
     for (const [ip, w] of reads) if (t - w.since >= MINUTE) reads.delete(ip);
+    joins.cleanup();
     for (const [ip, w] of reported) if (t - w.since >= MINUTE) reported.delete(ip);
     for (const [k, r] of repeats) if (t - r.since >= CLIENT_ERROR_REPEAT_MS) repeats.delete(k);
     if (roomTtlMs > 0) {
@@ -306,7 +311,7 @@ export async function buildApp(o: AppOptions) {
         return;
       }
       if (pendingTotal >= pendingSocketsTotal) {
-        socket.close(1013, "try again later");
+        socket.close(CLOSE.later, "try again later");
         return;
       }
       pending.set(ip, (pending.get(ip) ?? 0) + 1);
@@ -322,12 +327,15 @@ export async function buildApp(o: AppOptions) {
       };
       alive.set(socket, true);
       socket.on("pong", () => alive.set(socket, true));
-      const session = hub.open({
-        send: (m) => {
-          if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(m));
+      const session = hub.open(
+        {
+          send: (m) => {
+            if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(m));
+          },
+          close: (code, reason) => socket.close(code, reason),
         },
-        close: (code, reason) => socket.close(code, reason),
-      });
+        joins.for(ip),
+      );
       const timer = setTimeout(() => {
         if (!session.joined) socket.close(CLOSE.helloTimeout, "hello expected");
       }, helloTimeoutMs);

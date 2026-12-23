@@ -8,6 +8,7 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 - **Games:** the game settings, the player names as they were typed, when the game was played and who won, and for every dart where it landed: the segment and, when known, the position on the board (to 0.1 mm). Scores and stats are worked out from those darts.
 - Player names are not accounts: there are no sign-ups, passwords or e-mail addresses. Stats are kept per room.
 - A room that nobody has used for 30 days is deleted, together with its games.
+- **For a day, and only in memory:** which network address was in which room. It keeps strangers from finding rooms by trying codes without shutting out the people who play there. It is never written to disk, and it is gone when the server restarts.
 
 ## What stays on your device
 
