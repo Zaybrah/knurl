@@ -140,6 +140,62 @@ test("a frozen camera picture shows as paused, and scoring starts once it moves"
   await ctx.close();
 });
 
+test("in a browser that doesn't report frames, a frozen picture confirms no dart, and a moving one does", async ({
+  browser,
+}) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const model = moment();
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()), { sendModel: model.wait });
+  const video = camera.getByTestId("camera-video");
+  await camera.evaluate(() => {
+    HTMLVideoElement.prototype.requestVideoFrameCallback = () => 1;
+    HTMLVideoElement.prototype.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0 }) as VideoPlaybackQuality;
+  });
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
+  // The picture stands still, but the video says that it is playing.
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.play = () => new Promise(() => {});
+    v.pause();
+    Object.defineProperty(v, "paused", { get: () => false, configurable: true });
+    Object.defineProperty(v, "currentTime", { get: () => performance.now() / 1000, configurable: true });
+  });
+  model.come();
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await camera.waitForTimeout(5000);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
+  await video.evaluate((v: HTMLVideoElement) => {
+    for (const key of ["play", "paused", "currentTime"]) Reflect.deleteProperty(v, key);
+    return v.play();
+  });
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("a video that keeps being paused is started again at most once a second", async ({ browser }) => {
+  const { ctx, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  const tries = await camera.getByTestId("camera-video").evaluate(async (v: HTMLVideoElement) => {
+    let count = 0;
+    v.play = () => {
+      count++;
+      setTimeout(() => v.dispatchEvent(new Event("pause")));
+      return Promise.resolve();
+    };
+    v.pause();
+    await new Promise((done) => setTimeout(done, 4500));
+    return count;
+  });
+  expect(tries).toBeGreaterThanOrEqual(3);
+  expect(tries).toBeLessThanOrEqual(6);
+  await camera.context().close();
+  await ctx.close();
+});
+
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));

@@ -371,6 +371,68 @@ describe("fromFrameDetector lifecycle", () => {
     await r.stop();
   });
 
+  it("doesn't confirm a dart from one frozen picture when the browser doesn't count frames", async () => {
+    vi.useFakeTimers();
+    let t = 0;
+    let picture = 0;
+    let last = -1;
+    const video = { currentTime: 0, paused: false };
+    const detect = vi.fn((_: object) => Promise.resolve(stable()));
+    const hasNewPicture = () => {
+      const isNew = picture !== last;
+      last = picture;
+      return isNew;
+    };
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect }, now: () => t, hasNewPicture });
+    const events: DetectorEvent[] = [];
+    await d.start({ video, emit: (e) => events.push(e), signal: controller().signal });
+    const pass = async (ms: number, moves: boolean, runs = true) => {
+      for (let i = 0; i < ms; i += 50) {
+        t += 50;
+        if (moves) picture++;
+        if (runs) video.currentTime += 0.05;
+        await vi.advanceTimersByTimeAsync(50);
+      }
+    };
+    const statuses = () => events.flatMap((e) => (e.type === "status" ? [e.status] : []));
+    await pass(6000, false);
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(events.some((e) => e.type === "dart")).toBe(false);
+    // It may be a board that is simply still, so it isn't called paused.
+    expect(statuses()).toEqual(["starting", "ready"]);
+    await pass(1000, true);
+    expect(events.filter((e) => e.type === "dart")).toHaveLength(1);
+    // Its clock stands still: then it is.
+    await pass(5000, true, false);
+    expect(statuses()).toEqual(["starting", "ready", "paused"]);
+    await d.stop();
+  });
+
+  it("leaves no timer behind when the host stops it while handling a status", async () => {
+    for (const at of ["starting", "paused"]) {
+      vi.useFakeTimers();
+      let t = 0;
+      const d = fromFrameDetector({
+        id: "f",
+        label: "F",
+        detector: { detect: () => new Promise<FrameResult>(() => {}) },
+        now: () => t,
+      });
+      await d.start({
+        video: {},
+        emit: (e) => {
+          if (e.type === "status" && e.status === at) void d.stop();
+        },
+        signal: controller().signal,
+      });
+      for (let i = 0; i < 100; i++) {
+        t += 50;
+        await vi.advanceTimersByTimeAsync(50);
+      }
+      expect(vi.getTimerCount(), at).toBe(0);
+    }
+  });
+
   it("emits nothing after stop, even when a pending frame fails", async () => {
     vi.useFakeTimers();
     let reject: (e: Error) => void = () => {};

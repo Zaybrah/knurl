@@ -46,6 +46,7 @@ export interface VideoLike {
   cancelVideoFrameCallback?(handle: number): void;
   getVideoPlaybackQuality?(): { totalVideoFrames: number };
   readonly paused?: boolean;
+  readonly currentTime?: number;
 }
 
 /** Browsers can hold back frame callbacks for a video that isn't on screen: then look for a new frame this often. */
@@ -59,6 +60,11 @@ export interface FrameDetectorOptions<Frame extends VideoLike> extends TurnTrack
   detector: BoardFrameDetector<Frame>;
   /** Upper bound on frames analysed per second. Default 10. */
   maxFps?: number;
+  /**
+   * Whether the picture differs from the one at the last call. Only asked when frame callbacks stay away and the
+   * browser doesn't count frames, so that one frozen picture can't confirm a dart.
+   */
+  hasNewPicture?: (video: Frame) => boolean;
   /** Clock, replaceable in tests. */
   now?: () => number;
 }
@@ -99,8 +105,9 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       let frameHandle: number | undefined;
       let timerHandle: unknown;
       let watchHandle: unknown;
-      /** The video's frame count at the last pass. */
+      /** The video's frame count and time at the last pass. */
       let seen: number | undefined;
+      let seenTime: number | undefined;
       const emit = (e: DetectorEvent) => {
         if (running) ctx.emit(e);
       };
@@ -117,7 +124,12 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       const frameCount = () => video.getVideoPlaybackQuality?.().totalVideoFrames || undefined;
       const hasNewFrame = () => {
         const count = frameCount();
-        return count === undefined ? !video.paused : count !== seen;
+        if (count !== undefined) return count !== seen;
+        if (video.paused || (video.currentTime !== undefined && video.currentTime === seenTime)) return false;
+        if (o.hasNewPicture?.(video) ?? true) return true;
+        // A board that is simply still, or a frozen camera whose clock runs on: not paused, but nothing new to count.
+        lastDone = now();
+        return false;
       };
       /** One pass at the next frame: at its callback, or when a timer finds one first. */
       const schedule = () => {
@@ -140,13 +152,14 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
             // The host's emit failed; the next frame reports that.
           }
         }
-        watchHandle = timers.setTimeout(watch, PAUSED_AFTER_MS / 6);
+        if (running) watchHandle = timers.setTimeout(watch, PAUSED_AFTER_MS / 6);
       };
       const tick = () => {
         if (!running) return;
         if (now() - last < minGap) return schedule();
         last = now();
         seen = frameCount();
+        seenTime = video.currentTime;
         // A failed frame, or a host emit callback that throws, reports an error and keeps the loop going.
         const fail = (err: unknown) => {
           if (!running) return;
@@ -182,7 +195,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       ctx.signal.addEventListener("abort", teardown);
       emit({ type: "status", status: "starting" });
       schedule();
-      watch();
+      if (running) watch();
       return Promise.resolve();
     },
     stop() {
