@@ -27,6 +27,24 @@ const noProblems = async (page: Page, state: string) => {
   ).toEqual([]);
 };
 
+test("no other page loads anything of this one", async ({ page, request }) => {
+  const scripts: string[] = [];
+  page.on("response", (r) => {
+    if (/\.(js|css)$/.test(new URL(r.url()).pathname)) scripts.push(r.url());
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Create a room" })).toBeVisible();
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const url of scripts) {
+    expect(url).not.toContain("Training");
+    expect(await (await request.get(url)).text(), url).not.toMatch(/api\/training|Private code|training-grid/);
+  }
+  // The service worker would load it for everyone.
+  expect(await (await request.get("/sw.js")).text()).not.toContain("Training-");
+  await page.goto("/training");
+  await expect.poll(() => scripts.some((url) => url.includes("Training-"))).toBe(true);
+});
+
 test("a server without a code has no such page", async ({ page }) => {
   const res = await page.goto("/training");
   expect(res!.status()).toBe(404);
@@ -247,7 +265,9 @@ test.describe("on a server with a code", () => {
     // Not saved, so it goes back.
     await ctx.setOffline(true);
     await last.getByLabel("Test only: never train on these").uncheck();
-    await expect(page.getByRole("alert")).toHaveText("That didn't work. Nothing was changed. Try again.");
+    await expect(page.getByRole("alert")).toContainText(
+      "The server didn't answer. It may have been changed: check the list.",
+    );
     await expect(last.getByLabel("Test only: never train on these")).toBeChecked();
     await ctx.setOffline(false);
 
@@ -299,6 +319,125 @@ test.describe("on a server with a code", () => {
     );
     await expect(page.getByText("No pictures yet.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Download everything" })).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test("asks about what is there now, not when the page was opened", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    const { a } = await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(evenings(page).nth(0)).toContainText("5 pictures");
+    // Two more come in while the page is open.
+    const helper = await ctx.newPage();
+    const at = await playedRoom(helper);
+    const jpeg = await drawnPicture(helper, "more");
+    const { evenings: before } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
+    for (const turn of [8, 9]) expect(await sendPicture(a.key, at, jpeg, { turn })).toBe(201);
+    await helper.close();
+    const { evenings: after } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
+    // A room of its own, so another evening: everything together is what grew.
+    expect(after.length).toBe(before.length + 1);
+    let question = answer(page, false);
+    await page.getByRole("button", { name: "Delete everything" }).click();
+    expect(await question).toMatch(/^Delete all 12 pictures from every evening/);
+    await expect(evenings(page)).toHaveCount(4);
+    // Another device deletes one. Then nothing is asked, and nothing else is deleted.
+    const second = evenings(page).nth(2);
+    await expect(second).toContainText("4 pictures");
+    await asOwner("DELETE", `/evenings/${after[2]!.id}`);
+    page.once("dialog", () => expect("a question").toBe("none"));
+    await second.getByRole("button", { name: /^Delete/ }).click();
+    await expect(said(page)).toHaveText("That was already deleted.");
+    await expect(evenings(page)).toHaveCount(3);
+    page.removeAllListeners("dialog");
+    // One phone's pictures too.
+    question = answer(page, false);
+    await page
+      .getByTestId("training-phone")
+      .first()
+      .getByRole("button", { name: /^Delete its pictures/ })
+      .click();
+    expect(await question).toMatch(/^Delete all 6 pictures from /);
+    await ctx.close();
+  });
+
+  test("says what happened when the delete worked but the list didn't, or when nobody answered", async ({
+    browser,
+  }) => {
+    const { ctx, page } = await open(browser);
+    await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(evenings(page)).toHaveCount(3);
+    const list = (url: URL) => url.pathname === "/api/training";
+    let deleted = false;
+    page.on("request", (r) => (deleted ||= r.method() === "DELETE"));
+    await page.route(list, (route) => (deleted ? route.abort() : route.continue()));
+    void answer(page);
+    const last = () =>
+      evenings(page)
+        .last()
+        .getByRole("button", { name: /^Delete/ });
+    await last().click();
+    await expect(page.getByRole("alert")).toContainText("Deleted. But the list couldn't be refreshed.");
+    await expect(evenings(page)).toHaveCount(3);
+    await expect(last()).toBeEnabled();
+    // The buttons get their colour back in a moment, and the one under the pointer has another one.
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
+    await noProblems(page, "not refreshed");
+    await page.unroute(list);
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(evenings(page)).toHaveCount(2);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    // The server deletes it, and its answer gets lost.
+    await page.route("**/api/training/evenings/*", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    void answer(page);
+    await last().click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "The server didn't answer. It may have been deleted: check the list.",
+    );
+    await expect(evenings(page)).toHaveCount(1);
+    // The server says no.
+    await page.unroute("**/api/training/evenings/*");
+    await page.route("**/api/training/evenings/*", (route) => route.fulfill({ status: 500, body: "{}" }));
+    void answer(page);
+    await last().click();
+    await expect(page.getByRole("alert")).toHaveText("That didn't work. Nothing was deleted. Try again.");
+    await expect(evenings(page)).toHaveCount(1);
+    await ctx.close();
+  });
+
+  test("forgets the code and the pictures when the page is left", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    await filled(page);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await evenings(page)
+      .first()
+      .getByRole("button", { name: /^Look at pictures/ })
+      .click();
+    await expect(page.locator(".training-thumb img")).toHaveCount(5);
+    // What a browser that keeps the page in memory does: the same page is there when someone comes back.
+    const leave = () =>
+      page.evaluate(() => void dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    await leave();
+    await expect(page.getByLabel("Private code")).toHaveValue("");
+    await expect(page.locator("img")).toHaveCount(0);
+    // Also what was only typed.
+    await page.getByLabel("Private code").fill("half a co");
+    await leave();
+    await expect(page.getByLabel("Private code")).toHaveValue("");
+    await enter(page);
+    await expect(page.locator(".training-thumb img")).toHaveCount(5);
+    await page.goto(`${TRAINING_URL}/privacy`);
+    await page.goBack();
+    await expect(page.getByLabel("Private code")).toHaveValue("");
     await ctx.close();
   });
 
@@ -542,7 +681,9 @@ test.describe("on a server with a code", () => {
     // It may be deleted without being seen.
     await ask(page).click();
     await yes(page).click();
-    await expect(page.getByRole("alert")).toHaveText("That didn't work. Nothing was deleted. Try again.");
+    await expect(page.getByRole("alert")).toHaveText(
+      "The server didn't answer. It may have been deleted: check the list.",
+    );
     await ctx.setOffline(false);
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.locator(".training-large img")).toBeVisible();
@@ -583,7 +724,7 @@ test.describe("on a server with a code", () => {
     await shot(page, "full-1280");
 
     await ctx.setOffline(true);
-    void answer(page);
+    // It can't fetch the list, so it doesn't even ask.
     await evenings(page)
       .getByRole("button", { name: /^Delete/ })
       .click();

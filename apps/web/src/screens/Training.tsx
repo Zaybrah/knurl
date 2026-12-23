@@ -1,5 +1,6 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { NotFound } from "../components/NotFound";
 import {
   askTraining,
@@ -15,12 +16,14 @@ import {
   diskText,
   eveningMeta,
   eveningTitle,
+  outcome,
   phoneName,
   phoneText,
   question,
   spaceText,
   storageWarning,
 } from "../training/words";
+import "./training.css";
 
 const asTrainingError = (e: unknown) => (e instanceof TrainingError ? e : new TrainingError("failed"));
 
@@ -28,7 +31,7 @@ const asTrainingError = (e: unknown) => (e instanceof TrainingError ? e : new Tr
  * /training: for the owner of this server, to turn on phones that save pictures for training the camera model, and to
  * download and delete those. Nothing links to it. The code is only kept in memory.
  */
-export function Training() {
+export default function Training() {
   const [exists, setExists] = useState<boolean | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [overview, setOverview] = useState<TrainingOverview | null>(null);
@@ -53,6 +56,23 @@ export function Training() {
     };
   }, []);
 
+  const lock = () => {
+    setCode(null);
+    setOverview(null);
+  };
+  /** Another form, without what was typed in it. */
+  const [form, setForm] = useState(0);
+  useEffect(() => {
+    // Some browsers keep the whole page in memory for when someone comes back. Then the code must not be in it.
+    const leave = () =>
+      flushSync(() => {
+        lock();
+        setForm((n) => n + 1);
+      });
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
+
   const [view, setView] = useTrainingView();
   /** The evening whose pictures were open last: that is where people come back. */
   const [looked, setLooked] = useState<string | null>(null);
@@ -67,10 +87,6 @@ export function Training() {
       saveKey(null);
       setPhone(null);
     }
-  };
-  const lock = () => {
-    setCode(null);
-    setOverview(null);
   };
   if (known && view.evening)
     return (
@@ -118,6 +134,7 @@ export function Training() {
         />
       ) : (
         <CodeForm
+          key={form}
           onOpen={(c, o) => {
             setCode(c);
             setOverview(o);
@@ -319,7 +336,7 @@ function Overview({
   onLook: (evening: string) => void;
   onLocked: () => void;
 }) {
-  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  const [said, setSaid] = useState<{ text: string; bad: boolean; stale?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   /** The evening whose file is being made, or "all". */
   const [preparing, setPreparing] = useState<string | null>(null);
@@ -329,7 +346,11 @@ function Overview({
   const page = useRef<HTMLDivElement>(null);
   const [now] = useState(() => Date.now());
   const warning = storageWarning(overview);
-  const refresh = async () => onChange(await askTraining<TrainingOverview>({ code }, "GET"));
+  const refresh = async () => {
+    const next = await askTraining<TrainingOverview>({ code }, "GET");
+    onChange(next);
+    return next;
+  };
 
   useEffect(() => {
     if (from) page.current!.querySelector<HTMLElement>(`[data-look="${from}"]`)?.focus();
@@ -359,25 +380,87 @@ function Overview({
     };
   });
 
-  const act = async (work: () => Promise<unknown>, done: string, nothing: "deleted" | "changed", then?: FocusOn) => {
+  /** Fetches the list after something was done. Without it the page still shows how it was. */
+  const showResult = async (text: string, bad: boolean, stale: string) => {
+    try {
+      await refresh();
+      setSaid({ text, bad });
+      return true;
+    } catch (e) {
+      if (asTrainingError(e).problem === "code") onLocked();
+      else setSaid({ text: stale, bad: true, stale: true });
+      return false;
+    }
+  };
+  const act = async (work: () => Promise<unknown>, done: string, what: "deleted" | "changed", then?: FocusOn) => {
     setBusy(true);
     setSaid(null);
     try {
-      await work();
-      await refresh();
-      setSaid({ text: done, bad: false });
-      if (then) setFocus({ ...then });
-    } catch (e) {
-      if (asTrainingError(e).problem === "code") return onLocked();
-      setSaid({ text: `That didn't work. Nothing was ${nothing}. Try again.`, bad: true });
+      try {
+        await work();
+      } catch (e) {
+        const { problem } = asTrainingError(e);
+        if (problem === "code") return onLocked();
+        if (problem !== "offline") return setSaid({ text: outcome.refused(what), bad: true });
+        await showResult(outcome.unknown(what), true, outcome.unknown(what));
+        return;
+      }
+      if ((await showResult(done, false, outcome.stale(done))) && then) setFocus({ ...then });
     } finally {
       setMarking(null);
       setBusy(false);
     }
   };
-  const remove = (ask: string, path: string, then: FocusOn, done = "Deleted.") => {
-    if (confirm(ask)) void act(() => askTraining({ code }, "DELETE", path), done, "deleted", then);
+  /**
+   * `ask`: the question about what is there now, or null when it is gone. The list on the page can be from a while ago,
+   * and nobody should delete more than the question says.
+   */
+  const remove = async (
+    ask: (now: TrainingOverview) => { question: string; then: FocusOn } | null,
+    path: string,
+    done = "Deleted.",
+  ) => {
+    setBusy(true);
+    setSaid(null);
+    let now: ReturnType<typeof ask>;
+    try {
+      now = ask(await refresh());
+    } catch (e) {
+      if (asTrainingError(e).problem === "code") return onLocked();
+      return setSaid({ text: outcome.refused("deleted"), bad: true });
+    } finally {
+      setBusy(false);
+    }
+    if (!now) return setSaid({ text: outcome.already, bad: false });
+    if (confirm(now.question)) await act(() => askTraining({ code }, "DELETE", path), done, "deleted", now.then);
   };
+  const removeEvening = (id: string) =>
+    remove((o) => {
+      const index = o.evenings.findIndex((e) => e.id === id);
+      const e = o.evenings[index];
+      return e ? { question: question.evening(e, Date.now()), then: { list: "evenings", index } } : null;
+    }, `/evenings/${id}`);
+  const removeOfPhone = (id: number, what: "phone" | "pictures") =>
+    remove(
+      (o) => {
+        const index = o.phones.findIndex((p) => p.id === id);
+        const p = o.phones[index];
+        if (!p || (what === "phone" ? !p.on : p.pictures === 0)) return null;
+        const about = { now: Date.now(), own: id === phone?.id, evenings: o.evenings, phones: o.phones };
+        const text = what === "phone" ? question.removePhone(p, about) : question.phone(p, about);
+        return { question: text, then: { list: "phones", index } };
+      },
+      what === "phone" ? `/phones/${id}` : `/phones/${id}/pictures`,
+      what === "phone" ? "Phone removed." : "Deleted.",
+    );
+  const removeEverything = () =>
+    remove(
+      (o) =>
+        o.evenings.length > 0
+          ? { question: question.everything(o.evenings), then: { list: "evenings", index: 0 } }
+          : null,
+      "/pictures",
+    );
   const download = async (id: string) => {
     setPreparing(id);
     setSaid(null);
@@ -408,7 +491,7 @@ function Overview({
     </Button>
   );
 
-  const evening = (e: TrainingEvening, index: number) => {
+  const evening = (e: TrainingEvening) => {
     const { line, download: downloaded } = eveningMeta(e);
     const title = eveningTitle(e, now);
     return (
@@ -445,7 +528,7 @@ function Overview({
             variant="danger"
             disabled={busy}
             aria-label={`Delete ${title}`}
-            onClick={() => remove(question.evening(e, now), `/evenings/${e.id}`, { list: "evenings", index })}
+            onClick={() => void removeEvening(e.id)}
           >
             Delete
           </Button>
@@ -468,10 +551,9 @@ function Overview({
       </List>
       {overview.phones.length > 0 && (
         <List name="phones" title="Phones">
-          {overview.phones.map((p, index) => {
+          {overview.phones.map((p) => {
             const about = { now, own: p.id === phone?.id, evenings: overview.evenings, phones: overview.phones };
             const text = phoneText(p, about);
-            const then: FocusOn = { list: "phones", index };
             return (
               <article key={p.id} className="training-block" data-testid="training-phone">
                 <div className="training-block__text">
@@ -484,7 +566,7 @@ function Overview({
                     <Button
                       disabled={busy}
                       aria-label={`Remove phone: ${phoneName(p, about)}`}
-                      onClick={() => remove(question.removePhone(p, about), `/phones/${p.id}`, then, "Phone removed.")}
+                      onClick={() => void removeOfPhone(p.id, "phone")}
                     >
                       Remove phone
                     </Button>
@@ -494,7 +576,7 @@ function Overview({
                       variant="danger"
                       disabled={busy}
                       aria-label={`Delete its pictures: ${phoneName(p, about)}`}
-                      onClick={() => remove(question.phone(p, about), `/phones/${p.id}/pictures`, then)}
+                      onClick={() => void removeOfPhone(p.id, "pictures")}
                     >
                       Delete its pictures
                     </Button>
@@ -512,13 +594,7 @@ function Overview({
             Deleting doesn't remove copies you downloaded, and doesn't undo training that was already done.
           </p>
           <div className="training-delete-all">
-            <Button
-              variant="danger"
-              disabled={busy}
-              onClick={() =>
-                remove(question.everything(overview.evenings), "/pictures", { list: "evenings", index: 0 })
-              }
-            >
+            <Button variant="danger" disabled={busy} onClick={() => void removeEverything()}>
               Delete everything
             </Button>
           </div>
@@ -528,7 +604,24 @@ function Overview({
         <p role="status" data-testid="training-said">
           {said && !said.bad && said.text}
         </p>
-        {said?.bad && <Banner tone="bad">{said.text}</Banner>}
+        {said?.bad && (
+          <Banner
+            tone="bad"
+            {...(said.stale && {
+              action: {
+                label: "Refresh",
+                onClick: () => {
+                  refresh().then(
+                    () => setSaid(null),
+                    () => undefined,
+                  );
+                },
+              },
+            })}
+          >
+            {said.text}
+          </Banner>
+        )}
       </div>
     </div>
   );

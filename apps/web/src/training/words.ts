@@ -80,6 +80,17 @@ export function phoneText(
   };
 }
 
+/** What to say when it didn't go as asked. */
+export const outcome = {
+  /** The server said no, or it was never asked. */
+  refused: (nothing: "deleted" | "changed") => `That didn't work. Nothing was ${nothing}. Try again.`,
+  /** No answer: it may have happened. */
+  unknown: (what: "deleted" | "changed") => `The server didn't answer. It may have been ${what}: check the list.`,
+  /** It happened, but the page still shows how it was. `done`: "Deleted." */
+  stale: (done: string) => `${done} But the list couldn't be refreshed.`,
+  already: "That was already deleted.",
+};
+
 const deleteAll = (n: number) => (n === 1 ? "Delete 1 picture" : `Delete all ${pictures(n)}`);
 const UNDONE = "This can't be undone.";
 

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { askTraining, TrainingError, type EveningPictures, type PictureInfo } from "../training/api";
 import { useTrainingPicture } from "../training/useTrainingPicture";
-import { eveningTitle, letter, pictureText, question } from "../training/words";
+import { eveningTitle, letter, outcome, pictureText, question } from "../training/words";
 
 const AT_FIRST = 24;
 const MORE = 96;
@@ -37,7 +37,7 @@ export function TrainingPictures({
   onLocked: () => void;
 }) {
   const [data, setData] = useState<EveningPictures | null>(null);
-  const [problem, setProblem] = useState<"load" | "delete" | null>(null);
+  const [problem, setProblem] = useState<"load" | "refused" | "unknown" | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [count, setCount] = useState(AT_FIRST);
   const [said, setSaid] = useState("");
@@ -57,9 +57,13 @@ export function TrainingPictures({
     };
   }, [picture]);
 
-  const failed = (e: unknown, what: "load" | "delete") => {
-    if (e instanceof TrainingError && e.problem === "code") return onLocked();
-    setProblem(what);
+  const failed = (e: unknown, what: "load" | "refused") => {
+    const why = e instanceof TrainingError ? e.problem : null;
+    if (why === "code") return onLocked();
+    if (what === "load" || why !== "offline") return setProblem(what);
+    // It may be gone: then the list says so.
+    setProblem("unknown");
+    askTraining<EveningPictures>({ code }, "GET", `/evenings/${evening}`).then(setData, () => undefined);
   };
   useEffect(() => {
     let live = true;
@@ -107,15 +111,35 @@ export function TrainingPictures({
     setCount((n) => Math.max(n, upTo(index)));
     onOpen(p.id, instead);
   };
-  const remove = async (path: string, gone: (p: PictureInfo) => boolean) => {
+  /** All of one phone's in this evening. More may have come in since the list was fetched, so it is fetched again. */
+  const removePhone = async (phone: number) => {
+    setBusy(true);
+    setProblem(null);
+    setSaid("");
+    let now: EveningPictures;
+    try {
+      now = await askTraining<EveningPictures>({ code }, "GET", `/evenings/${evening}`);
+      setData(now);
+    } catch (e) {
+      const locked = e instanceof TrainingError && e.problem === "code";
+      return locked ? onLocked() : setProblem("refused");
+    } finally {
+      setBusy(false);
+    }
+    const count = now.pictures.filter((p) => p.phone === phone).length;
+    if (count === 0) return setSaid(outcome.already);
+    if (!confirm(question.phoneOfEvening(count, letter(now.phones.indexOf(phone))))) return;
+    await remove(`/evenings/${evening}?phone=${phone}`, (p) => p.phone === phone, now);
+  };
+  const remove = async (path: string, gone: (p: PictureInfo) => boolean, of = data!) => {
     const from = picture;
     setBusy(true);
     setProblem(null);
     setSaid("");
     try {
       await askTraining({ code }, "DELETE", path);
-      const left = all.filter((p) => !gone(p));
-      setData({ ...data!, pictures: left });
+      const left = of.pictures.filter((p) => !gone(p));
+      setData({ ...of, pictures: left });
       setSaid("Deleted.");
       onDeleted();
       // Someone went back with the browser meanwhile.
@@ -131,7 +155,7 @@ export function TrainingPictures({
         title.current?.focus();
       }
     } catch (e) {
-      failed(e, "delete");
+      failed(e, "refused");
     } finally {
       setBusy(false);
     }
@@ -212,14 +236,7 @@ export function TrainingPictures({
               ))}
             </select>
             {phoneLetter && shown.length > 0 && (
-              <Button
-                variant="danger"
-                disabled={busy}
-                onClick={() => {
-                  if (confirm(question.phoneOfEvening(shown.length, phoneLetter)))
-                    void remove(`/evenings/${evening}?phone=${String(filter)}`, (p) => p.phone === filter);
-                }}
-              >
+              <Button variant="danger" disabled={busy} onClick={() => void removePhone(filter as number)}>
                 Delete phone {phoneLetter}'s pictures
               </Button>
             )}
@@ -281,7 +298,7 @@ export function TrainingPictures({
         <p role="status" data-testid="training-said">
           {said}
         </p>
-        {problem === "delete" && <Banner tone="bad">That didn't work. Nothing was deleted. Try again.</Banner>}
+        {(problem === "refused" || problem === "unknown") && <Banner tone="bad">{outcome[problem]("deleted")}</Banner>}
       </div>
     </>
   );

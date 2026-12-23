@@ -59,7 +59,10 @@ export interface PictureInfo {
   whole: boolean;
 }
 
-/** `code`: this code or key isn't right (any more). */
+/**
+ * `code`: this code or key isn't right (any more). `offline`: no answer, so nobody knows whether the server did what
+ * was asked.
+ */
 export type TrainingProblem = "code" | "too-many" | "missing" | "too-large" | "offline" | "failed";
 
 export class TrainingError extends Error {
@@ -72,7 +75,11 @@ export class TrainingError extends Error {
   }
 }
 
-const PROBLEMS: Record<number, TrainingProblem> = { 401: "code", 404: "missing", 413: "too-large", 429: "too-many" };
+const PROBLEMS: Record<number, TrainingProblem> = {
+  ...{ 401: "code", 404: "missing", 413: "too-large", 429: "too-many" },
+  // From something in front of the server.
+  ...{ 502: "offline", 503: "offline", 504: "offline" },
+};
 
 /** Whoever asks: the owner with the private code, or a phone with its own key. */
 export type Asker = { code: string } | { key: string };

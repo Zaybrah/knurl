@@ -106,8 +106,9 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         importScripts: ["sw-reload.js"],
-        // Only for the camera model, and large: fetched when used, never precached.
-        globIgnores: ["ort/**", "models/**"],
+        // Only for the camera model, and large; and a page for the owner of the server. Fetched when used, never
+        // precached.
+        globIgnores: ["ort/**", "models/**", "assets/Training-*"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/],
       },
