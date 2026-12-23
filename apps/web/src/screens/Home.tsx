@@ -63,8 +63,8 @@ export function Home() {
               Camera scoring <span className="tag">Experimental</span>
             </h2>
             <p>
-              If this server has the camera model, your phone can watch the board and score each dart. You choose it on
-              the camera page; tapping is the default. It makes mistakes, which you can correct from a remote.
+              Your phone can watch the board and score each dart, if this server has the camera model. It makes
+              mistakes, which you can correct from a remote. Tapping stays the default.
             </p>
           </div>
         </section>

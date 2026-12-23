@@ -1357,7 +1357,7 @@ a {
 }
 .tag {
   display: inline-block;
-  margin-left: var(--k-space-2);
+  margin-left: 0;
   padding: 2px var(--k-space-2);
   border-radius: var(--k-radius-pill);
   background: var(--k-raise);
