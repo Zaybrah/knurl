@@ -51,8 +51,9 @@ export const TrainingPictureSchema = z.strictObject({
     .nullable(),
   tips: z.array(z.strictObject({ x: place, y: place, segment: SegmentSchema, confidence })).max(20),
   /**
-   * How often this phone's pictures had been deleted when it was made, as far as the phone knew: the server says so in
-   * each answer. An older number means that it can be from before a delete, whatever the clocks say.
+   * The number the phone had when it was made. The server gives it one with its key and another one after each delete of
+   * all its pictures, and says it in every answer. With another number the picture can be from before a delete, whatever
+   * the clocks say.
    */
   deletes: z.number().int().min(0),
   /** The camera stands somewhere else than at the picture before. */

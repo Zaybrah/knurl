@@ -121,7 +121,7 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, di
     });
   const owner = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object) =>
     ask(method, path, `Code ${code}`, body);
-  const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string }>();
+  const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string; deletes: number }>();
   const point = { x: 540, y: 200, confidence: 0.9 };
   /** With `half`, the second half of it is only sent after that. */
   const send = async (
@@ -242,7 +242,7 @@ describe("who may do what", () => {
     expect((await s.send(a.key)).statusCode).toBe(201);
     expect((await s.send(b.key)).statusCode).toBe(201);
     expect((await s.ask("GET", "/phone", `Bearer ${a.key}`)).json()).toEqual({
-      ...{ id: a.id, pictures: 1, deletes: 0, storage: "ok" },
+      ...{ id: a.id, pictures: 1, deletes: a.deletes, storage: "ok" },
     });
     for (const auth of [undefined, `Bearer ${a.key}`, `Code ${a.key}`, `Bearer ${CODE}`, "Code", CODE]) {
       for (const [method, path] of [
@@ -255,7 +255,9 @@ describe("who may do what", () => {
     }
     for (const auth of [undefined, `Code ${CODE}`, `Bearer ${CODE}`, "Bearer x"])
       expect((await s.ask("DELETE", "/phone/pictures", auth)).statusCode).toBe(401);
-    expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`)).json()).toEqual({ deleted: 1, deletes: 1 });
+    expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`)).json()).toEqual({
+      ...{ deleted: 1, deletes: expect.any(Number) as number },
+    });
     expect((await s.overview()).phones.map((p) => p.pictures)).toEqual([0, 1]);
   });
 
@@ -583,9 +585,9 @@ describe("deleting", () => {
         return { free: 100e9, total: 200e9 };
       },
     });
-    const { key } = await s.addPhone();
+    const { key, deletes } = await s.addPhone();
     hold = true;
-    const sending = s.send(key, { deletes: 0 });
+    const sending = s.send(key, { deletes });
     await expect.poll(() => release.toString()).not.toBe("() => {}");
     hold = false;
     expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${key}`)).json()).toMatchObject({ deleted: 0 });
@@ -620,25 +622,71 @@ describe("deleting", () => {
     expect(s.files()).toHaveLength(1);
   });
 
+  /** Sends one that says it was only just made, and gives the answer and the phone's number in it. */
+  const sendWith = async (on: Pick<Awaited<ReturnType<typeof start>>, "send">, key: string, deletes: number) => {
+    const res = await on.send(key, { deletes, age: 0 });
+    return [res.statusCode, res.json<{ deletes: number }>().deletes] as const;
+  };
+
   it("takes nothing from before a delete, whatever the clocks say, also after a restart", async () => {
     const s = await filled();
-    const send = async (on: Pick<typeof s, "send">, key: string, info: Partial<TrainingPicture>) => {
-      const res = await on.send(key, info);
-      return [res.statusCode, res.json<{ deletes: number }>().deletes];
-    };
-    // One phone's pictures. That phone doesn't know yet, and it says that this one was only just made.
+    // Phone A's pictures. What waits on phone B is still welcome.
     await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
-    expect(await send(s, s.a.key, { deletes: 0, age: 0 })).toEqual([410, 1]);
-    expect(await send(s, s.b.key, { deletes: 0, age: 0 })).toEqual([201, 0]);
+    const [refused, a] = await sendWith(s, s.a.key, s.a.deletes);
+    expect(refused).toBe(410);
+    expect(await sendWith(s, s.b.key, s.b.deletes)).toEqual([201, s.b.deletes]);
     // From the answer it knows, and what it makes from then on is welcome.
-    expect(await send(s, s.a.key, { deletes: 1 })).toEqual([201, 1]);
+    expect(await sendWith(s, s.a.key, a)).toEqual([201, a]);
+    await s.owner("DELETE", `/phones/${s.b.id}/pictures`);
+    expect(await sendWith(s, s.a.key, a)).toEqual([201, a]);
+    const [, b] = await sendWith(s, s.b.key, s.b.deletes);
+    expect(b).toBeGreaterThan(a);
+
     await s.owner("DELETE", "/pictures");
     await s.stop();
     const again = await start({ dir: s.base, now: s.clock.now + 30 * 24 * HOUR });
-    expect(await send(again, s.a.key, { deletes: 1, age: 0 })).toEqual([410, 2]);
-    expect(await send(again, s.b.key, { deletes: 0, age: 0 })).toEqual([410, 1]);
-    expect(again.files()).toEqual([]);
-    expect(await send(again, s.b.key, { deletes: 1 })).toEqual([201, 1]);
+    for (const [key, old] of [
+      [s.a.key, a],
+      [s.b.key, b],
+    ] as const) {
+      const [code, now] = await sendWith(again, key, old);
+      expect(code).toBe(410);
+      expect(now).toBeGreaterThan(b);
+      expect(again.files()).toEqual([]);
+      expect(await sendWith(again, key, now)).toEqual([201, now]);
+      await again.owner("DELETE", "/pictures");
+    }
+  });
+
+  it("takes nothing with a number that the phone doesn't have, also not a higher one", async () => {
+    const s = await filled();
+    for (const wrong of [0, 999]) expect((await sendWith(s, s.a.key, wrong))[0]).toBe(410);
+    await s.owner("DELETE", "/pictures");
+    for (const wrong of [0, 999]) expect((await sendWith(s, s.a.key, wrong))[0]).toBe(410);
+    // Phone B's number, which is a good one, but not for this phone.
+    const other = await s.addPhone();
+    expect((await sendWith(s, s.a.key, other.deletes))[0]).toBe(410);
+    expect(s.files()).toEqual([]);
+  });
+
+  it("gives a phone that comes back another number, so that what waited on it stays away", async () => {
+    const s = await filled();
+    await s.owner("DELETE", "/pictures");
+    const [, old] = await sendWith(s, s.a.key, s.a.deletes);
+    // Removed and added again.
+    await s.owner("DELETE", `/phones/${s.a.id}`);
+    const back = await s.addPhone();
+    for (const n of [0, s.a.deletes, old]) expect((await sendWith(s, back.key, n))[0], String(n)).toBe(410);
+    expect(await sendWith(s, back.key, back.deletes)).toEqual([201, back.deletes]);
+    await s.owner("DELETE", "/pictures");
+    await s.stop();
+    // Another code: every phone has to be added again.
+    const other = await start({ dir: s.base, code: "Another-Long-Random-Code" });
+    const later = await other.addPhone();
+    for (const n of [0, s.a.deletes, s.b.deletes, old, back.deletes])
+      expect((await sendWith(other, later.key, n))[0], String(n)).toBe(410);
+    expect(other.files()).toEqual([]);
+    expect((await sendWith(other, later.key, later.deletes))[0]).toBe(201);
   });
 
   it("never takes back a picture that it had, however it was deleted and whatever the phone says about it", async () => {
@@ -714,7 +762,7 @@ describe("deleting", () => {
     db.close();
     expect(rows.map((r) => r.phone)).toEqual([null, s.a.id]);
     // Still welcome: none of that was about phone B, or about everything.
-    expect(await made(s.b.key, s.clock.now, { deletes: 0 })).toBe(201);
+    expect(await made(s.b.key, s.clock.now, { deletes: s.b.deletes })).toBe(201);
     await s.owner("DELETE", "/pictures");
     expect(allFiles(s.base)).not.toContain("ROOM22");
   });
@@ -856,12 +904,12 @@ describe("the score beside the pictures", () => {
         return { free: 100e9, total: 200e9 };
       },
     });
-    const { key } = await s.addPhone();
+    const { key, deletes } = await s.addPhone();
     const p = await playing(s);
     const id = await p.newGame();
     await p.seen("T20", 0, -102);
     hold = true;
-    const sending = s.send(key, { game: id, deletes: 0 });
+    const sending = s.send(key, { game: id, deletes });
     await expect.poll(() => release).toBeDefined();
     await p.remote({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" } });
     release!();

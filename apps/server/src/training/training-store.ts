@@ -69,7 +69,7 @@ const MIGRATIONS = [
   ALTER TABLE evenings ADD COLUMN downloaded INTEGER NOT NULL DEFAULT -1;`,
   // What was deleted, so that a phone can't bring it back by sending it later or again.
   // - `print`: of the file itself. It says nothing about what is on it.
-  // - `deletes`: how often all of a phone's pictures were deleted, so that it needs no clock.
+  // - `deletes`: a phone's number, a new one after each delete of all its pictures. So it needs no clock.
   // - deleted_evenings: when an evening was, for pictures of it that hadn't been sent yet.
   `ALTER TABLE pictures ADD COLUMN print TEXT;
   CREATE INDEX pictures_print ON pictures(print);
@@ -241,11 +241,11 @@ export class TrainingStore {
   }
 
   private forgetOldLinks(): void {
+    const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
+    const start = changes();
     // Nothing older is taken.
     this.run("DELETE FROM deleted_evenings WHERE at < ?", this.now() - LINKED_MS);
     this.run("DELETE FROM deleted_prints WHERE at < ?", this.now() - PRINTS_KEPT_MS);
-    const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
-    const start = changes();
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.evening = e.id AND p.taken_at > ?)`;
     this.transaction(() => {
@@ -266,12 +266,24 @@ export class TrainingStore {
   }
 
   /** Lets a phone in. Only the phone gets its key; the server keeps a hash. */
-  addPhone(): { id: number; key: string } {
+  addPhone(): { id: number; key: string; deletes: number } {
     const key = randomBytes(32).toString("base64url");
+    // Not one that a phone had before, also not this one: something from then can still be waiting on it.
+    const deletes = this.nextNumber();
     const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO phones (key_hash, added_at) VALUES (?, ?)")
-      .run(sha256(key).toString("hex"), this.now());
-    return { id: Number(lastInsertRowid), key };
+      .prepare("INSERT INTO phones (key_hash, added_at, deletes) VALUES (?, ?, ?)")
+      .run(sha256(key).toString("hex"), this.now(), deletes);
+    return { id: Number(lastInsertRowid), key, deletes };
+  }
+
+  /** One counter for all phones, that only goes up: no number comes back. */
+  private nextNumber(): number {
+    return Number(
+      this.all<{ value: string }>(
+        `INSERT INTO settings VALUES ('deletes', '1')
+         ON CONFLICT(name) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING value`,
+      )[0]!.value,
+    );
   }
 
   phoneOf(key: string): number | null {
@@ -357,13 +369,13 @@ export class TrainingStore {
     }
   }
 
-  /** How often everything of this phone was deleted. */
+  /** This phone's number: a picture with another one can be from before a delete. */
   deletesOf(phone: number): number {
     return this.all<{ deletes: number }>("SELECT deletes FROM phones WHERE id = ?", phone)[0]?.deletes ?? 0;
   }
 
   private isDeleted(phone: number, { room, deletes }: TrainingPicture, taken: number, print: string): boolean {
-    if (deletes < this.deletesOf(phone)) return true;
+    if (deletes !== this.deletesOf(phone)) return true;
     if (this.all("SELECT 1 FROM deleted_prints WHERE print = ?", print).length > 0) return true;
     return (
       this.all(
@@ -635,7 +647,7 @@ export class TrainingStore {
   private rememberDelete({ id, evening, phone }: { id?: string; evening?: string; phone?: number }): void {
     if (id !== undefined) return;
     if (evening === undefined) {
-      this.run("UPDATE phones SET deletes = deletes + 1 WHERE ?1 IS NULL OR id = ?1", phone ?? null);
+      this.run("UPDATE phones SET deletes = ?1 WHERE ?2 IS NULL OR id = ?2", this.nextNumber(), phone ?? null);
       return;
     }
     const [e] = this.all<{ room: string; since: number; until: number }>(

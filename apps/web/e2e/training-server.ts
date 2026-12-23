@@ -53,8 +53,14 @@ export async function trainingServer(maxMb = 2000) {
 export const asOwner = (method: string, path = "") =>
   fetch(`${TRAINING_URL}/api/training${path}`, { method, headers: { authorization: `Code ${TRAINING_CODE}` } });
 
-export async function addPhone(): Promise<{ id: number; key: string }> {
-  return (await (await asOwner("POST", "/phones")).json()) as { id: number; key: string };
+export async function addPhone(): Promise<{ id: number; key: string; deletes: number }> {
+  return (await (await asOwner("POST", "/phones")).json()) as { id: number; key: string; deletes: number };
+}
+
+/** The number a phone has now: another one after each delete of its pictures. */
+async function numberOf(key: string): Promise<number> {
+  const res = await fetch(`${TRAINING_URL}/api/training/phone`, { headers: { authorization: `Bearer ${key}` } });
+  return ((await res.json()) as { deletes?: number }).deletes ?? 0;
 }
 
 /** A room with a running game, made over the WebSocket. */
@@ -145,7 +151,7 @@ export async function sendPicture(
   ].map(([x, y]) => ({ x: x!, y: y!, confidence: 0.9 }));
   const info = {
     ...{ room, game, turn, why, age: Math.round(hours * 3_600_000) },
-    ...{ board: whole ? null : board, tips: [], deletes: 0, moved: false },
+    ...{ board: whole ? null : board, tips: [], deletes: await numberOf(key), moved: false },
   };
   const res = await fetch(`${TRAINING_URL}/api/training/pictures`, {
     method: "POST",
