@@ -28,8 +28,8 @@ export async function modelInstalled(): Promise<boolean> {
 }
 
 /**
- * Compares a small part of the camera picture with the one before. At full size, so the noise that every live camera
- * has isn't averaged away: only a frozen picture is exactly the same.
+ * Compares 64 x 64 points, spread over the square the model starts from, with those of the picture before. Single
+ * pixels, so the noise that every live camera has isn't averaged away: only a frozen picture is exactly the same.
  */
 function pictureCheck(): (video: HTMLVideoElement) => boolean {
   const SIDE = 64;
@@ -42,8 +42,10 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
       context = canvas.getContext("2d", { willReadFrequently: true });
     }
     if (!context) return true;
-    const [x, y] = [(video.videoWidth - SIDE) / 2, (video.videoHeight - SIDE) / 2];
-    context.drawImage(video, x, y, SIDE, SIDE, 0, 0, SIDE, SIDE);
+    const side = Math.min(video.videoWidth, video.videoHeight);
+    const [x, y] = [(video.videoWidth - side) / 2, (video.videoHeight - side) / 2];
+    context.imageSmoothingEnabled = false;
+    context.drawImage(video, x, y, side, side, 0, 0, SIDE, SIDE);
     const now = context.getImageData(0, 0, SIDE, SIDE).data;
     const same = before?.every((value, i) => value === now[i]) ?? false;
     before = now;

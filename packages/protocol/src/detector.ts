@@ -126,10 +126,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
         const count = frameCount();
         if (count !== undefined) return count !== seen;
         if (video.paused || (video.currentTime !== undefined && video.currentTime === seenTime)) return false;
-        if (o.hasNewPicture?.(video) ?? true) return true;
-        // A board that is simply still, or a frozen camera whose clock runs on: not paused, but nothing new to count.
-        lastDone = now();
-        return false;
+        return o.hasNewPicture?.(video) ?? true;
       };
       /** One pass at the next frame: at its callback, or when a timer finds one first. */
       const schedule = () => {

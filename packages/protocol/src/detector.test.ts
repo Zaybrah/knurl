@@ -398,13 +398,13 @@ describe("fromFrameDetector lifecycle", () => {
     await pass(6000, false);
     expect(detect).toHaveBeenCalledTimes(1);
     expect(events.some((e) => e.type === "dart")).toBe(false);
-    // It may be a board that is simply still, so it isn't called paused.
-    expect(statuses()).toEqual(["starting", "ready"]);
-    await pass(1000, true);
-    expect(events.filter((e) => e.type === "dart")).toHaveLength(1);
-    // Its clock stands still: then it is.
-    await pass(5000, true, false);
     expect(statuses()).toEqual(["starting", "ready", "paused"]);
+    await pass(1000, true);
+    expect(statuses()).toEqual(["starting", "ready", "paused", "ready"]);
+    expect(events.filter((e) => e.type === "dart")).toHaveLength(1);
+    // Its clock stands still.
+    await pass(5000, true, false);
+    expect(statuses()).toEqual(["starting", "ready", "paused", "ready", "paused"]);
     await d.stop();
   });
 
