@@ -121,7 +121,7 @@ export async function sendPicture(
   jpeg: Uint8Array,
   { turn = 0, why = "dart", hours = 0 }: Sent = {},
 ): Promise<number> {
-  const info = { room, game, turn, why, age: hours * 3_600_000, board: null, tips: [], moved: false };
+  const info = { room, game, turn, why, age: Math.round(hours * 3_600_000), board: null, tips: [], moved: false };
   const res = await fetch(`${TRAINING_URL}/api/training/pictures`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/x-knurl-picture" },

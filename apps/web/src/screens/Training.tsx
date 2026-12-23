@@ -9,11 +9,13 @@ import {
   type TrainingOverview,
 } from "../training/api";
 import { savedKey, saveKey, type TrainingKey } from "../training/phone";
+import { TrainingPictures } from "./TrainingPictures";
 import {
   codeProblem,
   diskText,
   eveningMeta,
   eveningTitle,
+  phoneName,
   phoneText,
   question,
   spaceText,
@@ -51,6 +53,10 @@ export function Training() {
     };
   }, []);
 
+  const [view, setView] = useTrainingView();
+  /** The evening whose pictures were open last: that is where people come back. */
+  const [looked, setLooked] = useState<string | null>(null);
+
   if (exists === null) return <main className="phone" aria-busy="true" />;
   if (!exists) return <NotFound />;
   const known = code !== null && overview !== null;
@@ -62,6 +68,27 @@ export function Training() {
       setPhone(null);
     }
   };
+  const lock = () => {
+    setCode(null);
+    setOverview(null);
+  };
+  if (known && view.evening)
+    return (
+      <main className="phone training">
+        <TrainingPictures
+          key={view.evening}
+          code={code}
+          evening={view.evening}
+          picture={view.picture ?? null}
+          onOpen={(picture, instead) => setView({ evening: view.evening!, picture }, instead)}
+          onBack={(steps = 1) => history.go(-steps)}
+          onDeleted={() => {
+            askTraining<TrainingOverview>({ code }, "GET").then(take, () => undefined);
+          }}
+          onLocked={lock}
+        />
+      </main>
+    );
   const thisPhone = (
     <ThisPhone
       phone={phone}
@@ -82,10 +109,12 @@ export function Training() {
           overview={overview}
           phone={phone}
           onChange={take}
-          onLocked={() => {
-            setCode(null);
-            setOverview(null);
+          from={looked}
+          onLook={(evening) => {
+            setLooked(evening);
+            setView({ evening });
           }}
+          onLocked={lock}
         />
       ) : (
         <CodeForm
@@ -97,6 +126,33 @@ export function Training() {
       )}
     </main>
   );
+}
+
+interface View {
+  evening?: string;
+  picture?: string;
+}
+
+/**
+ * Which evening and picture are open, in the browser's history, so that its Back button goes back one step. Not in the
+ * address: after a reload the code is asked for first anyway.
+ */
+function useTrainingView() {
+  const [view, setView] = useState<View>({});
+  useEffect(() => {
+    // From before a reload.
+    history.replaceState(null, "");
+    const onPop = (e: PopStateEvent) => setView((e.state as { training?: View } | null)?.training ?? {});
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const show = (next: View, instead = false) => {
+    if (instead) history.replaceState({ training: next }, "");
+    else history.pushState({ training: next }, "");
+    setView(next);
+    if (!instead) window.scrollTo(0, 0);
+  };
+  return [view, show] as const;
 }
 
 function CodeForm({ onOpen }: { onOpen: (code: string, overview: TrainingOverview) => void }) {
@@ -250,13 +306,17 @@ function Overview({
   code,
   overview,
   phone,
+  from,
   onChange,
+  onLook,
   onLocked,
 }: {
   code: string;
   overview: TrainingOverview;
   phone: TrainingKey | null;
+  from: string | null;
   onChange: (overview: TrainingOverview) => void;
+  onLook: (evening: string) => void;
   onLocked: () => void;
 }) {
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
@@ -271,6 +331,9 @@ function Overview({
   const warning = storageWarning(overview);
   const refresh = async () => onChange(await askTraining<TrainingOverview>({ code }, "GET"));
 
+  useEffect(() => {
+    if (from) page.current!.querySelector<HTMLElement>(`[data-look="${from}"]`)?.focus();
+  }, [from]);
   useEffect(() => {
     if (!focus) return;
     const heads = page.current!.querySelectorAll<HTMLElement>(`[data-list="${focus.list}"] h3`);
@@ -369,6 +432,14 @@ function Overview({
           </label>
         </div>
         <div className="training-block__actions">
+          <Button
+            onClick={() => onLook(e.id)}
+            data-look={e.id}
+            disabled={busy}
+            aria-label={`Look at pictures of ${title}`}
+          >
+            Look at pictures
+          </Button>
           {downloadButton(e.id, "Download", `Download ${title}`)}
           <Button
             variant="danger"
@@ -398,8 +469,8 @@ function Overview({
       {overview.phones.length > 0 && (
         <List name="phones" title="Phones">
           {overview.phones.map((p, index) => {
-            const own = p.id === phone?.id;
-            const text = phoneText(p, { now, own, evenings: overview.evenings });
+            const about = { now, own: p.id === phone?.id, evenings: overview.evenings, phones: overview.phones };
+            const text = phoneText(p, about);
             const then: FocusOn = { list: "phones", index };
             return (
               <article key={p.id} className="training-block" data-testid="training-phone">
@@ -412,10 +483,8 @@ function Overview({
                   {p.on && (
                     <Button
                       disabled={busy}
-                      aria-label={`Remove phone: ${text.title}`}
-                      onClick={() =>
-                        remove(question.removePhone(p, own, now), `/phones/${p.id}`, then, "Phone removed.")
-                      }
+                      aria-label={`Remove phone: ${phoneName(p, about)}`}
+                      onClick={() => remove(question.removePhone(p, about), `/phones/${p.id}`, then, "Phone removed.")}
                     >
                       Remove phone
                     </Button>
@@ -424,8 +493,8 @@ function Overview({
                     <Button
                       variant="danger"
                       disabled={busy}
-                      aria-label={`Delete its pictures: ${text.title}`}
-                      onClick={() => remove(question.phone(p, own, now), `/phones/${p.id}/pictures`, then)}
+                      aria-label={`Delete its pictures: ${phoneName(p, about)}`}
+                      onClick={() => remove(question.phone(p, about), `/phones/${p.id}/pictures`, then)}
                     >
                       Delete its pictures
                     </Button>

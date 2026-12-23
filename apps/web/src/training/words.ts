@@ -1,4 +1,4 @@
-import type { TrainingError, TrainingEvening, TrainingOverview, TrainingPhone } from "./api";
+import type { PictureInfo, TrainingError, TrainingEvening, TrainingOverview, TrainingPhone } from "./api";
 
 const count = (n: number) => n.toLocaleString("en-US");
 export const pictures = (n: number) => `${count(n)} ${n === 1 ? "picture" : "pictures"}`;
@@ -19,9 +19,10 @@ const day = (ms: number, now: number, weekday: boolean) =>
     })
     .replace(",", "");
 
+const eveningDay = (e: Pick<TrainingEvening, "from">, now: number) => day(e.from, now, true);
 /** "Wed 23 December, from 20:00": always with the time, because one date can have two evenings. */
 export const eveningTitle = (e: Pick<TrainingEvening, "from">, now: number) =>
-  `${day(e.from, now, true)}, from ${clock(e.from)}`;
+  `${eveningDay(e, now)}, from ${clock(e.from)}`;
 
 export const letter = (i: number) => String.fromCharCode(65 + i);
 function phonesText(n: number): string {
@@ -43,23 +44,39 @@ export function eveningMeta(e: TrainingEvening): { line: string; download: strin
 
 const added = (p: TrainingPhone, now: number) => `${day(p.addedAt, now, false)}, ${clock(p.addedAt)}`;
 
+/** What to know about a phone to name it. */
+export interface PhoneContext {
+  now: number;
+  /** This is the phone that shows the page. */
+  own: boolean;
+  /** Newest first. */
+  evenings: TrainingEvening[];
+  /** All of them. */
+  phones: TrainingPhone[];
+}
+/** What it is called in the newest evening it has pictures in. */
+function newestLetter(p: TrainingPhone, { evenings }: Pick<PhoneContext, "evenings">) {
+  const newest = evenings.find((e) => e.phones.includes(p.id));
+  return newest && { evening: newest, letter: letter(newest.phones.indexOf(p.id)) };
+}
+
 /**
  * "Added 23 December, 19:42 · this phone", "412 pictures · last one today, 22:10", and what it is called in its newest
  * evening, so that people can tell two phones apart.
  */
 export function phoneText(
   p: TrainingPhone,
-  { now, own, evenings }: { now: number; own: boolean; evenings: TrainingEvening[] },
+  { now, own, evenings }: Omit<PhoneContext, "phones">,
 ): { title: string; pictures: string; letter: string | null } {
   const last =
     p.last === null
       ? ""
       : ` · last one ${isSameDay(p.last, now) ? "today" : day(p.last, now, false)}, ${clock(p.last)}`;
-  const newest = evenings.find((e) => e.phones.includes(p.id));
+  const newest = newestLetter(p, { evenings });
   return {
     title: `Added ${added(p, now)}${own ? " · this phone" : p.on ? "" : " · removed"}`,
     pictures: pictures(p.pictures) + last,
-    letter: newest ? `Phone ${letter(newest.phones.indexOf(p.id))} on ${eveningTitle(newest, now)}` : null,
+    letter: newest ? `Phone ${newest.letter} on ${eveningTitle(newest.evening, now)}` : null,
   };
 }
 
@@ -72,14 +89,15 @@ export const question = {
     [
       `${deleteAll(e.pictures)} of ${eveningTitle(e, now)}?`,
       UNDONE,
-      ...(e.downloaded === "no" ? ["You haven't downloaded them yet."] : []),
+      ...(e.downloaded === "no" ? [`You haven't downloaded ${e.pictures === 1 ? "it" : "them"} yet.`] : []),
       ...(e.downloaded === "changed" ? ["Something changed since your last download."] : []),
       ...(e.testOnly ? ["This is a test evening."] : []),
     ].join(" "),
-  phone: (p: TrainingPhone, own: boolean, now: number) =>
-    `${deleteAll(p.pictures)} from ${phoneName(p, own, now)}? That's from every evening, also the test evenings. ${UNDONE}`,
-  removePhone: (p: TrainingPhone, own: boolean, now: number) =>
-    `Remove ${phoneName(p, own, now)}? It stops saving. Its pictures stay until you delete them.`,
+  phone: (p: TrainingPhone, c: PhoneContext) =>
+    `${deleteAll(p.pictures)} from ${phoneName(p, c)}? That's from every evening, also the test evenings. ${UNDONE}`,
+  phoneOfEvening: (n: number, phone: string) => `${deleteAll(n)} from phone ${phone} of this evening? ${UNDONE}`,
+  removePhone: (p: TrainingPhone, c: PhoneContext) =>
+    `Remove ${phoneName(p, c)}? It stops saving. Its pictures stay until you delete them.`,
   everything: (evenings: TrainingEvening[]) =>
     [
       `${deleteAll(evenings.reduce((sum, e) => sum + e.pictures, 0))} from every evening, also the test evenings?`,
@@ -87,9 +105,43 @@ export const question = {
       ...(evenings.some((e) => e.downloaded !== "yes") ? ["Not everything has been downloaded."] : []),
     ].join(" "),
 };
-/** "This phone" would be wrong on a PC, or on another phone. */
-const phoneName = (p: TrainingPhone, own: boolean, now: number) =>
-  own ? "this phone" : `the phone added ${added(p, now)}`;
+/**
+ * "This phone" would be wrong on a PC, or on another phone. Two phones are often turned on within a minute: then it
+ * also says what this one is called.
+ */
+export function phoneName(p: TrainingPhone, { now, own, evenings, phones }: PhoneContext): string {
+  if (own) return "this phone";
+  const name = `the phone added ${added(p, now)}`;
+  if (!phones.some((other) => other.id !== p.id && added(other, now) === added(p, now))) return name;
+  const newest = newestLetter(p, { evenings });
+  return `${name} (${newest ? `phone ${newest.letter} on ${eveningDay(newest.evening, now)}` : "without pictures"})`;
+}
+
+const WHY: Record<PictureInfo["why"], string> = {
+  dart: "After a dart",
+  out: "Darts coming out",
+  person: "Score changed",
+  empty: "Empty board",
+  "no-board": "Board not found",
+};
+
+/** "Phone A · visit 12 · 34 minutes in"; the game too when there were several. */
+export function pictureText(
+  p: PictureInfo,
+  { phones, from, games }: { phones: number[]; from: number; games: number },
+): { line: string; why: string; alt: string } {
+  const minutes = Math.floor((p.takenAt - from) / 60_000);
+  const place = [
+    `Phone ${letter(phones.indexOf(p.phone))}`,
+    ...(games > 1 ? [`game ${p.game}`] : []),
+    `visit ${p.turn + 1}`,
+  ];
+  return {
+    line: [...place, `${minutes} ${minutes === 1 ? "minute" : "minutes"} in`].join(" · "),
+    why: WHY[p.why],
+    alt: [...place, WHY[p.why].toLowerCase()].join(", "),
+  };
+}
 
 export const spaceText = (o: Pick<TrainingOverview, "used" | "max">) =>
   `The pictures use ${megabytes(o.used)} of the ${megabytes(o.max)} allowed.`;

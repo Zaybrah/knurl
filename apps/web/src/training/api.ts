@@ -1,3 +1,5 @@
+import type { TrainingReason } from "@knurl/protocol/training";
+
 /** GET /api/training, asked with the private code. */
 export interface TrainingOverview {
   /** Bytes. */
@@ -34,6 +36,27 @@ export interface TrainingPhone {
   last: number | null;
 }
 
+/** GET /api/training/evenings/:id: in the order they were made. */
+export interface EveningPictures {
+  id: string;
+  from: number;
+  testOnly: boolean;
+  /** Their numbers, in the order in which they are called A, B and so on. */
+  phones: number[];
+  pictures: PictureInfo[];
+}
+
+export interface PictureInfo {
+  id: string;
+  phone: number;
+  /** 1 for the first game of the evening. */
+  game: number;
+  /** From 0, over all players. */
+  turn: number;
+  why: TrainingReason;
+  takenAt: number;
+}
+
 /** `code`: this code or key isn't right (any more). */
 export type TrainingProblem = "code" | "too-many" | "missing" | "too-large" | "offline" | "failed";
 
@@ -52,13 +75,27 @@ const PROBLEMS: Record<number, TrainingProblem> = { 401: "code", 404: "missing",
 /** Whoever asks: the owner with the private code, or a phone with its own key. */
 export type Asker = { code: string } | { key: string };
 
-/** Sends it in a header: addresses end up in logs and in the browser's history. */
 export async function askTraining<T = void>(
   asker: Asker,
   method: "GET" | "POST" | "PATCH" | "DELETE",
   path = "",
   body?: object,
 ): Promise<T> {
+  const text = await (await send(asker, method, path, body)).text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+export const trainingPicture = async (code: string, id: string, signal: AbortSignal): Promise<Blob> =>
+  (await send({ code }, "GET", `/pictures/${id}`, undefined, signal)).blob();
+
+/** Sends it in a header: addresses end up in logs and in the browser's history. */
+async function send(
+  asker: Asker,
+  method: string,
+  path: string,
+  body?: object,
+  signal?: AbortSignal,
+): Promise<Response> {
   const secret = "code" in asker ? asker.code : asker.key;
   // Anything else can't be right, and can't be sent in a header either.
   if (!/^[\x21-\x7e]+$/.test(secret)) throw new TrainingError("code");
@@ -67,6 +104,7 @@ export async function askTraining<T = void>(
     res = await fetch(`/api/training${path}`, {
       method,
       cache: "no-store",
+      ...(signal && { signal }),
       headers: {
         authorization: `${"code" in asker ? "Code" : "Bearer"} ${secret}`,
         ...(body && { "content-type": "application/json" }),
@@ -80,8 +118,7 @@ export async function askTraining<T = void>(
     const wait = Number(res.headers.get("retry-after"));
     throw new TrainingError(PROBLEMS[res.status] ?? "failed", wait > 0 ? wait : null);
   }
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  return res;
 }
 
 /** Whether this server collects training pictures at all. Throws when it can't be reached. */
