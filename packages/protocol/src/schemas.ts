@@ -113,6 +113,18 @@ const ExpectSchema = z.object({
 /** Throws, visits and takeouts may carry an op and the position they expect (see "Queued commands" in docs/protocol.md). */
 const queued = { op: OpSchema.optional(), expect: ExpectSchema.optional() };
 
+/**
+ * Which camera saw it, and in which of its visits, so the server can count a dart once when several cameras
+ * watch the same board. `id` is random and new each time the camera starts looking from scratch, not at a
+ * reconnect; the server never passes it on. `visit` goes up by one after each takeout it sees. `dart`, on a
+ * throw: which dart of that visit this is for this camera, 1 for the first.
+ */
+const ViewSchema = z.object({
+  id: z.string().min(1).max(64),
+  visit: z.number().int().min(0),
+  dart: z.number().int().min(1).optional(),
+});
+
 export const HelloSchema = z.object({
   type: z.literal("hello"),
   ...id,
@@ -139,11 +151,12 @@ export const ThrowSchema = z.object({
   dart: DartSchema,
   /** "manual" for taps, otherwise the id of the detector that saw the dart. */
   source: z.string().min(1).max(40).default("manual"),
+  view: ViewSchema.optional(),
   ...queued,
 });
 /** The current player's whole visit as a total, in a turn with no darts yet (X01). */
 export const VisitSchema = z.object({ type: z.literal("visit"), ...id, visit: EnteredVisitSchema, ...queued });
-export const TakeoutSchema = z.object({ type: z.literal("takeout"), ...id, ...queued });
+export const TakeoutSchema = z.object({ type: z.literal("takeout"), ...id, view: ViewSchema.optional(), ...queued });
 export const CorrectSchema = z.object({
   type: z.literal("correct"),
   ...id,
@@ -303,8 +316,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   }),
   /** The answer to a ping. */
   z.object({ type: z.literal("pong") }),
-  /** A command whose op was already applied: nothing changed. */
-  z.object({ type: z.literal("ack"), op: OpSchema }),
+  /**
+   * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's
+   * report with a `result`. merged: that dart is already counted. held: not counted, unless another camera
+   * reports it too. late: its visit is over.
+   */
+  z.object({ type: z.literal("ack"), op: OpSchema, result: z.enum(["merged", "held", "late"]).optional() }),
   z.object({ type: z.literal("error"), code: ErrorCodeSchema, message: z.string(), id: z.string().optional() }),
 ]);
 

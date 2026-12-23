@@ -992,6 +992,31 @@
                       "minLength": 1,
                       "maxLength": 40
                     },
+                    "view": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "visit": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "dart": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "visit"
+                      ],
+                      "additionalProperties": false
+                    },
                     "op": {
                       "type": "string",
                       "minLength": 1,
@@ -1122,6 +1147,31 @@
                     "id": {
                       "type": "string",
                       "maxLength": 64
+                    },
+                    "view": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "visit": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "dart": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "visit"
+                      ],
+                      "additionalProperties": false
                     },
                     "op": {
                       "type": "string",
@@ -1305,6 +1355,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64
+        },
+        "result": {
+          "type": "string",
+          "enum": [
+            "merged",
+            "held",
+            "late"
+          ]
         }
       },
       "required": [

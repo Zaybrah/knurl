@@ -1,218 +1,437 @@
-import { DARTS_PER_TURN } from "@knurl/rules";
+import { DARTS_PER_TURN, type Dart } from "@knurl/rules";
 import { BURST_MS, ONE_EACH_MM, type MergeRules } from "./rules";
-import { gapMm, type Sighting } from "./sighting";
+import { areNeighbours, gapMm, type Sighting } from "./sighting";
 
 /** Two cameras' readings of one dart are at most this far apart, unless one of them has the wrong spot. */
 export const MATCH_MM = 15;
-/** A camera may still change a dart this long after it was counted. */
+/** A finger is less exact: a tapped dart in the same segment may be this far from where a camera sees it. */
+export const TAP_MATCH_MM = 25;
+/** A camera may change a dart this long after it was first counted; from then on only people can. */
 export const SETTLE_MS = 2000;
-/** More than a camera can see in a visit; keeps the pairing cheap whatever a client sends. */
+/** More than a camera can see in a visit, and more cameras than a room holds: these keep the pairing cheap. */
 const MAX_SIGHTINGS_PER_CAMERA = 6;
+const MAX_CAMERAS = 32;
 
 /** What a report does to the visit's darts, to apply in order. */
 export type Change = { type: "add"; dart: Sighting } | { type: "replace"; index: number; dart: Sighting };
 
 export interface MergeResult {
   changes: Change[];
-  /** `merged`: a dart that was already counted. `held`: not counted, unless another camera reports it too. */
-  outcome: "counted" | "merged" | "held";
+  /**
+   * `merged`: a dart that is already known. `held`: not counted, unless another camera reports it too.
+   * `late`: a new dart that can't be added any more.
+   */
+  outcome: "counted" | "merged" | "held" | "late";
 }
 
 /** Why a dart isn't counted: only one camera saw it, it is taken for another dart, or the visit is full. */
 export type HeldReason = "unconfirmed" | "one-each" | "full";
 
-/** A dart on the board as far as the cameras can tell, and which of each camera's sightings it is. */
-interface Track {
-  dart: Sighting;
-  by: Map<string, number>;
-  countedAt: number;
+export interface ReportOptions {
+  /** Whether another camera can see the board now, so could confirm this dart. */
+  othersWatching: boolean;
+  /** Which of the camera's visits this is: it saw an empty board before each new one. */
+  visit?: number;
+  /** Which dart of that visit this is for the camera (1 for the first), if it says so. */
+  dart?: number;
+  /** Whether the camera has the same name after a reconnect. */
+  named?: boolean;
+  /** Whether the visit can take another dart (not bust, won or complete). */
+  open?: boolean;
+  /** Only match it with a known dart: never add one. */
+  confirmOnly?: boolean;
 }
 
-interface HeldTrack extends Track {
+/** A dart on the board as far as the cameras can tell. */
+interface Track {
+  /** As it is in the score. */
+  dart: Omit<Sighting, "at">;
+  /** Where a camera saw it; null for a dart only entered by hand. */
+  seen: Sighting | null;
+  /** Who reported it, by camera and visit (see keyOf), and how. */
+  by: Map<string, Sighting>;
+}
+
+/** A dart in the score. The object stays the same when its dart changes, so held darts can point to it. */
+interface Counted extends Track {
+  /** When it was first counted: a change doesn't start the time again. */
+  since: number;
+  /** Tapped or corrected by a person: cameras never change it. */
+  byHand?: boolean;
+  /** Entered by a person, so perhaps before a camera reported it. */
+  tapped?: boolean;
+  /** No longer in the board: a camera has seen it empty since, or the turn was over and came back. */
+  gone?: boolean;
+}
+
+interface Held extends Track {
+  seen: Sighting;
   reason: HeldReason;
   /** With reason "one-each": the dart it is taken for. */
-  sameAs?: Track;
+  sameAs?: Counted;
 }
+
+const keyOf = (camera: string, visit: number) => `${camera}/${visit}`;
+const cameraOf = (key: string) => key.slice(0, key.lastIndexOf("/"));
+/** How many cameras reported it: one that saw it again in a later visit is still one. */
+const camerasOf = (t: Track) => new Set([...t.by.keys()].map(cameraOf)).size;
 
 /**
  * Turns the reports of any number of cameras into the darts of one visit, each counted once. Two darts can be
  * closer together than two cameras' readings of one dart, so distance alone can't tell them apart: each
  * camera's sightings are paired one to one with the darts, and only one that is left over is a new dart.
- * No clocks, no I/O.
+ * What people do goes before what cameras say. A camera that is alone gets the benefit of the doubt: see
+ * mayBe. No clocks, no I/O.
  */
 export class VisitMerge {
+  /** Per camera and visit. Each sighting belongs to exactly one dart below, so it is never new again. */
   private readonly sightings = new Map<string, Sighting[]>();
-  /** The counted darts, in the order of the visit. */
-  private readonly counted: Track[] = [];
-  private held: HeldTrack[] = [];
+  /** How many darts each reported here, also those that came too late. */
+  private readonly reported = new Map<string, number>();
+  /** The darts in the score, in the order of the visit. */
+  private readonly counted: Counted[] = [];
+  private held: Held[] = [];
+  /** Darts a person took out of the score. A camera that reports one later doesn't bring it back. */
+  private removed: Track[] = [];
 
   constructor(private readonly rules: MergeRules) {}
 
-  get darts(): readonly Sighting[] {
+  get darts(): readonly Omit<Sighting, "at">[] {
     return this.counted.map((t) => t.dart);
   }
 
   /** Darts reported but not counted. */
   get heldDarts(): readonly { dart: Sighting; reason: HeldReason }[] {
-    return this.held.map(({ dart, reason }) => ({ dart, reason }));
+    return this.held.map(({ seen, reason }) => ({ dart: seen, reason }));
   }
 
-  /** @param othersWatching Whether another camera can see the board now, so could confirm this dart. */
-  report(camera: string, sighting: Sighting, othersWatching: boolean): MergeResult {
-    const mine = this.sightings.get(camera) ?? [];
-    if (mine.length >= MAX_SIGHTINGS_PER_CAMERA) return { changes: [], outcome: "held" };
-    mine.push(sighting);
-    this.sightings.set(camera, mine);
+  /** A person entered a dart. It may be one that was held: then that one is settled. */
+  tapped(dart: Dart): void {
+    const held = this.takeHeld(dart);
+    this.counted.push({
+      dart,
+      seen: held?.seen ?? null,
+      by: held?.by ?? new Map<string, Sighting>(),
+      since: 0,
+      byHand: true,
+      tapped: true,
+    });
+  }
 
-    const extra = this.pair(camera);
-    const changes: Change[] = [];
-    if (extra !== null) {
-      changes.push(...this.addTrack(camera, extra, sighting.at, othersWatching));
-      // Another camera's sighting may fit this dart better than the one it was paired with.
-      for (const other of this.sightings.keys()) if (other !== camera) this.pair(other);
+  /** A person changed a dart. Cameras are still matched to where they saw it, so they don't add it again. */
+  corrected(index: number, dart: Dart): void {
+    const track = this.counted[index];
+    if (!track) return;
+    // Corrected to a dart that was held: the wrong reading is gone, and the held one is this dart.
+    const held = this.takeHeld(dart);
+    if (held) {
+      this.removed.push({ dart: track.dart, seen: track.seen, by: track.by });
+      track.seen = held.seen;
+      track.by = held.by;
     }
-    changes.push(...this.settleHeld(sighting.at));
+    track.dart = dart;
+    track.byHand = true;
+  }
+
+  /** A person took back the last dart. */
+  undoLast(): void {
+    const track = this.counted.pop();
+    if (track) this.remove(track);
+  }
+
+  /**
+   * Brings this in line with the visit as it is in the game, after anything that could make them differ.
+   * `gone`: darts that are new here are from a turn that was over.
+   */
+  align(darts: readonly Dart[], gone = false): void {
+    while (this.counted.length > darts.length) this.undoLast();
+    darts.forEach((dart, i) => {
+      const track = this.counted[i];
+      if (track && track.dart.segment !== dart.segment) this.corrected(i, dart);
+      if (!track) this.counted.push({ dart, seen: { ...dart, at: 0 }, by: new Map(), since: 0, gone });
+    });
+  }
+
+  /** Remembers a dart that left the score, unless it was a tap that no camera has seen. */
+  private remove(track: Counted): void {
+    if (track.seen || track.by.size > 0) this.removed.push(track);
+    this.removed.push(...this.held.filter((h) => h.sameAs === track));
+    this.held = this.held.filter((h) => h.sameAs !== track);
+  }
+
+  private takeHeld(dart: Dart): Held | undefined {
+    const fits = this.held
+      .filter((h) => h.seen.segment === dart.segment && (gapMm(h.seen, dart) ?? 0) <= TAP_MATCH_MM)
+      .sort((a, b) => (gapMm(a.seen, dart) ?? 0) - (gapMm(b.seen, dart) ?? 0));
+    this.held = this.held.filter((h) => h !== fits[0]);
+    return fits[0];
+  }
+
+  /** A camera saw an empty board. */
+  tookOut(): void {
+    for (const track of this.counted) track.gone = true;
+  }
+
+  report(camera: string, sighting: Sighting, options: ReportOptions): MergeResult {
+    const key = keyOf(camera, options.visit ?? 0);
+    const before = this.reported.get(key) ?? 0;
+    if (before === 0 && this.reported.size >= MAX_CAMERAS) return { changes: [], outcome: "late" };
+    this.reported.set(key, before + 1);
+    const mine = this.sightings.get(key) ?? [];
+    this.sightings.set(key, mine);
+    if (mine.length >= MAX_SIGHTINGS_PER_CAMERA && !this.forgetOldest(key, mine)) {
+      return { changes: [], outcome: "late" };
+    }
+    mine.push(sighting);
+
+    const known = this.candidates(key, options, Math.max(0, (options.dart ?? 1) - 1 - before));
+    const extra = options.othersWatching ? this.pair(key, known) : this.matchAlone(key, sighting, known);
+    const changes: Change[] = [];
+    if (extra) {
+      const added = options.confirmOnly ? null : this.addTrack(key, extra, sighting.at, known, options);
+      if (!added) {
+        mine.pop();
+        if (options.othersWatching) this.pair(key, known);
+        return { changes, outcome: "late" };
+      }
+      changes.push(...added);
+      // Another camera's sighting may fit this dart better than the one it was paired with.
+      for (const other of this.sightings.keys()) {
+        if (other !== key) this.pair(other, this.candidates(other, { othersWatching: true }, 0));
+      }
+    }
+    changes.push(...this.settleHeld(sighting.at, options.open ?? true));
     if (changes.length > 0) return { changes, outcome: "counted" };
-    const i = mine.indexOf(sighting);
-    const waits = this.held.some((t) => t.reason !== "one-each" && t.by.get(camera) === i);
+    const waits = this.held.some((t) => t.reason !== "one-each" && t.by.get(key) === sighting);
     return { changes, outcome: waits ? "held" : "merged" };
   }
 
-  /** A sighting that fits no known dart: count it, hold it, or take it for a dart another camera reported. */
-  private addTrack(camera: string, index: number, now: number, othersWatching: boolean): Change[] {
-    const mine = this.sightings.get(camera)!;
-    const dart = mine[index]!;
-    const track: Track = { dart, by: new Map([[camera, index]]), countedAt: now };
+  /** Makes room for another sighting by forgetting a removed dart, the only way to have so many. */
+  private forgetOldest(key: string, mine: Sighting[]): boolean {
+    const track = this.removed.find((t) => t.by.has(key));
+    if (!track) return false;
+    mine.splice(mine.indexOf(track.by.get(key)!), 1);
+    track.by.delete(key);
+    if (track.by.size === 0) this.removed = this.removed.filter((t) => t !== track);
+    return true;
+  }
 
-    const twin = this.rules.oneEach ? this.twinOf(camera, dart) : undefined;
-    if (twin) {
-      const at = this.counted.indexOf(twin);
-      if (at >= 0) {
-        if (!stronger(dart, twin.dart)) {
-          this.held.push({ ...track, reason: "one-each", sameAs: twin });
-          return [];
-        }
-        this.counted[at] = track;
-        this.held.push({ ...twin, reason: "one-each", sameAs: track });
-        return [{ type: "replace", index: at, dart }];
-      }
-      // The other one was held: two cameras report a dart here, so there is one.
-      if (this.counted.length < DARTS_PER_TURN) {
-        this.held = this.held.filter((t) => t !== twin);
-        const [best, other] = stronger(dart, twin.dart) ? [track, twin] : [{ ...twin, countedAt: now }, track];
-        const winner: Track = { dart: best.dart, by: best.by, countedAt: now };
-        this.counted.push(winner);
-        this.held.push({ dart: other.dart, by: other.by, countedAt: now, reason: "one-each", sameAs: winner });
-        return [{ type: "add", dart: winner.dart }];
-      }
+  /**
+   * The known darts a camera's sightings can be. `missing`: how many darts it reported in this visit that aren't
+   * here, because the server restarted or they were scored in a turn that was undone.
+   */
+  private candidates(key: string, options: ReportOptions, missing: number): Track[] {
+    const possible = [...this.counted, ...this.held, ...this.removed].filter((t) =>
+      this.mayBe(t, key, options, missing),
+    );
+    if (missing === 0) return possible;
+    // It has already reported as many as there are, so this one isn't any of them.
+    const open = possible.filter((t) => !t.by.has(key));
+    return open.length <= missing ? possible.filter((t) => t.by.has(key)) : possible;
+  }
+
+  /**
+   * Whether a report can be of this dart. With other cameras watching, any dart it hasn't reported can be. A
+   * camera that is alone has nobody to have been before it, so its reports are new darts, except one that a
+   * person tapped first or another camera reported, and those it sends again after its page was reloaded.
+   */
+  private mayBe(
+    track: Track & Pick<Counted, "tapped" | "gone">,
+    key: string,
+    options: ReportOptions,
+    missing: number,
+  ): boolean {
+    if (track.by.has(key)) return true;
+    const isRemoved = this.removed.includes(track);
+    if ([...track.by.keys()].some((k) => cameraOf(k) === cameraOf(key))) {
+      // It reported this one in an earlier visit and saw an empty board since. Another camera can know better.
+      return !isRemoved && options.othersWatching;
+    }
+    if (options.othersWatching) return true;
+    if (isRemoved || track.gone) return false;
+    if (track.tapped && track.by.size === 0) return true;
+    if (options.named === false) return false;
+    if (track.by.size > 0) return true;
+    // From before a server restart: its own, unless it only just started looking.
+    return options.visit === 0 && options.dart !== undefined && missing === 0;
+  }
+
+  /**
+   * A sighting that fits no known dart: count it, hold it, or take it for a dart another camera reported. Null
+   * when it can't be added and means nothing: the visit ended before three darts (bust or won), or it is full
+   * and no other camera is watching.
+   */
+  private addTrack(
+    key: string,
+    dart: Sighting,
+    now: number,
+    known: readonly Track[],
+    options: ReportOptions,
+  ): Change[] | null {
+    const { othersWatching, open = true } = options;
+    const track = { dart, seen: dart, by: new Map([[key, dart]]) };
+
+    const twin = this.rules.oneEach ? this.twinOf(key, dart, known) : undefined;
+    if (twin && this.removed.includes(twin)) {
+      this.removed.push(track);
+      return [];
+    }
+    const place = this.counted.find((c) => c === twin);
+    if (place) {
+      const held: Held = { ...track, reason: "one-each", sameAs: place };
+      this.held.push(held);
+      return stronger(dart, place.seen!) && canChange(place, now) ? [this.swap(held, place)] : [];
+    }
+    // The other one was held: two cameras report a dart here, so there is one.
+    if (twin && open && this.counted.length < DARTS_PER_TURN) {
+      const other = this.held.find((h) => h === twin)!;
+      const best = stronger(dart, other.seen) ? track : other;
+      const winner: Counted = { dart: best.seen, seen: best.seen, by: best.by, since: now };
+      this.held = this.held.filter((h) => h !== other);
+      this.held.push({ ...(best === track ? other : track), reason: "one-each", sameAs: winner });
+      this.counted.push(winner);
+      return [{ type: "add", dart: best.seen }];
     }
 
-    const count =
-      !othersWatching || this.rules.countUnconfirmed({ sighting: dart, sameCamera: mine.filter((s) => s !== dart) });
+    if (!open && this.counted.length < DARTS_PER_TURN) return null;
+    const sameCamera = this.sightings.get(key)!.filter((s) => s !== dart);
+    const count = !othersWatching || this.rules.countUnconfirmed({ sighting: dart, sameCamera });
     if (count && this.counted.length < DARTS_PER_TURN) {
-      this.counted.push(track);
+      this.counted.push({ ...track, since: now });
       return [{ type: "add", dart }];
     }
+    // The visit is full, and nobody is there to say which of the four are real.
+    if (!othersWatching) return null;
     this.held.push({ ...track, reason: count ? "full" : "unconfirmed" });
     return [];
+  }
+
+  /** Puts a held dart in the place of a counted one, which is then held. */
+  private swap(held: Held, place: Counted): Change {
+    const { dart, seen, by } = held;
+    Object.assign(held, { dart: place.dart, seen: place.seen, by: place.by });
+    Object.assign(place, { dart, seen, by });
+    return { type: "replace", index: this.counted.indexOf(place), dart: seen };
   }
 
   /**
    * The dart another camera reported at about the same time and a bit too far away to match, if that is the
    * only new dart each of the two reported then.
    */
-  private twinOf(camera: string, dart: Sighting): Track | undefined {
+  private twinOf(key: string, dart: Sighting, known: readonly Track[]): Track | undefined {
     const together = (a: Sighting, b: Sighting) => Math.abs(a.at - b.at) <= SETTLE_MS;
-    const onlyOne = (c: string, s: Sighting) => this.sightings.get(c)!.every((o) => o === s || !together(o, s));
-    if (!onlyOne(camera, dart)) return undefined;
-    return [...this.counted, ...this.held.filter((t) => t.reason === "unconfirmed")].find((t) => {
-      if (t.by.size !== 1 || gapMm(t.dart, dart) > ONE_EACH_MM || !together(t.dart, dart)) return false;
-      const [other, i] = t.by.entries().next().value!;
-      return onlyOne(other, this.sightings.get(other)![i]!);
+    const onlyOne = (k: string, s: Sighting) => this.sightings.get(k)!.every((o) => o === s || !together(o, s));
+    if (!onlyOne(key, dart)) return undefined;
+    return known.find((t) => {
+      if (!t.seen || t.by.has(key) || camerasOf(t) !== 1 || !together(t.seen, dart)) return false;
+      if (this.held.some((h) => h === t && h.reason !== "unconfirmed")) return false;
+      const mm = gapMm(t.seen, dart);
+      if (mm === null || mm > ONE_EACH_MM) return false;
+      const [other, sighting] = [...t.by].at(-1)!;
+      return onlyOne(other, sighting);
     });
   }
 
-  /** Pairs a camera's sightings with the darts again. Returns the index of the one left over, or null. */
-  private pair(camera: string): number | null {
-    const tracks: Track[] = [...this.counted, ...this.held];
-    const mine = this.sightings.get(camera)!;
+  /**
+   * For a camera that is alone: only the new sighting is looked at, and the darts it reported before stay as they
+   * are. Returns it when it is a new dart.
+   */
+  private matchAlone(key: string, sighting: Sighting, known: readonly Track[]): Sighting | undefined {
+    const [fit] = known
+      .filter((t) => !t.by.has(key))
+      .map((track) => ({ track, mm: fitMm(sighting, track) ?? Infinity }))
+      .filter((f) => f.mm < Infinity)
+      .sort((a, b) => a.mm - b.mm);
+    if (!fit) return sighting;
+    fit.track.by.set(key, sighting);
+    fit.track.seen ??= sighting;
+    return undefined;
+  }
+
+  /** Pairs a camera's sightings with the darts they can be. Returns the one left over, if any. */
+  private pair(key: string, known: readonly Track[]): Sighting | undefined {
+    const mine = this.sightings.get(key)!;
     const trackOf = pairSightings(
       mine,
-      tracks.map((t) => ({ dart: t.dart, required: t.by.size === 1 && t.by.has(camera) })),
+      known.map((t) => ({ track: t, required: t.by.size === 1 && t.by.has(key) })),
     );
-    for (const t of tracks) t.by.delete(camera);
+    for (const t of known) t.by.delete(key);
     trackOf.forEach((t, i) => {
-      if (t >= 0) tracks[t]!.by.set(camera, i);
+      if (t < 0) return;
+      known[t]!.by.set(key, mine[i]!);
+      known[t]!.seen ??= mine[i]!;
     });
-    const extra = trackOf.indexOf(-1);
-    return extra < 0 ? null : extra;
+    return mine[trackOf.indexOf(-1)];
   }
 
   /** Looks at the held darts again, now that a camera has reported something. */
-  private settleHeld(now: number): Change[] {
+  private settleHeld(now: number, open: boolean): Change[] {
     const changes: Change[] = [];
-    const add = (track: HeldTrack) => {
-      if (this.counted.length >= DARTS_PER_TURN) return;
-      this.held = this.held.filter((t) => t !== track);
-      this.counted.push({ dart: track.dart, by: track.by, countedAt: now });
-      changes.push({ type: "add", dart: track.dart });
-    };
-    const swap = (track: HeldTrack, index: number, reason: HeldReason) => {
-      const loser = this.counted[index]!;
-      const winner: Track = { dart: track.dart, by: track.by, countedAt: now };
-      this.counted[index] = winner;
-      this.held = this.held.filter((t) => t !== track);
-      this.held.push({ ...loser, reason, ...(reason === "one-each" && { sameAs: winner }) });
-      changes.push({ type: "replace", index, dart: track.dart });
-    };
     for (const track of [...this.held]) {
-      const twin = track.sameAs ? this.counted.indexOf(track.sameAs) : -1;
-      if (twin >= 0) {
-        const other = this.counted[twin]!;
-        // One camera has both, so they are two darts. A third camera decides which of the two is right.
-        if ([...track.by.keys()].some((c) => other.by.has(c))) add(track);
-        else if (track.by.size > 1 && other.by.size === 1) swap(track, twin, "one-each");
-        else if (track.by.size > 1) add(track);
-        continue;
+      const same = track.sameAs;
+      const confirmed = camerasOf(track) > 1;
+      let place: Counted | undefined;
+      if (same) {
+        // One camera has both, so they are two darts. Otherwise a third camera decides which of the two is right.
+        const two = [...track.by.keys()].some((k) => same.by.has(k)) || (confirmed && camerasOf(same) > 1);
+        if (!two && (!confirmed || !canChange(same, now))) continue;
+        if (!two) place = same;
+      } else {
+        if (!confirmed) continue;
+        // One camera reported both at once and the other confirms only this one: that is the dart that landed.
+        place = this.counted.find((c) => canChange(c, now) && cameWith(c, track));
       }
-      if (track.by.size < 2) continue;
-      const doubtful = this.counted.findIndex((c) => this.cameWith(c, track) && now - c.countedAt <= SETTLE_MS);
-      // One camera reported both at once and the other confirms only this one: that is the dart that landed.
-      if (doubtful >= 0) swap(track, doubtful, "unconfirmed");
-      else add(track);
+      if (place) {
+        changes.push(this.swap(track, place));
+      } else if (open && this.counted.length < DARTS_PER_TURN) {
+        this.held = this.held.filter((h) => h !== track);
+        this.counted.push({ dart: track.seen, seen: track.seen, by: track.by, since: now });
+        changes.push({ type: "add", dart: track.seen });
+      }
     }
     return changes;
   }
-
-  /** Whether a counted dart was seen by one camera only, which reported it together with the held one. */
-  private cameWith(counted: Track, held: Track): boolean {
-    if (counted.by.size !== 1) return false;
-    const [camera, i] = counted.by.entries().next().value!;
-    const j = held.by.get(camera);
-    if (j === undefined) return false;
-    const seen = this.sightings.get(camera)!;
-    return Math.abs(seen[i]!.at - seen[j]!.at) <= BURST_MS;
-  }
 }
 
+/** Whether a counted dart was seen by one camera only, which reported it together with the held one. */
+function cameWith(counted: Track, held: Track): boolean {
+  if (camerasOf(counted) !== 1) return false;
+  return [...counted.by].some(([key, s]) => Math.abs((held.by.get(key)?.at ?? -Infinity) - s.at) <= BURST_MS);
+}
+
+const canChange = (t: Counted, now: number) => !t.byHand && now - t.since <= SETTLE_MS;
 const stronger = (a: Sighting, b: Sighting) => (a.confidence ?? 1) > (b.confidence ?? 1);
 
+/** How far a sighting is from a dart, in mm, or null when it can't be that dart. */
+function fitMm(s: Sighting, t: Track & { byHand?: boolean }): number | null {
+  const mm = t.seen && gapMm(s, t.seen);
+  if (typeof mm === "number" && mm <= MATCH_MM) return mm;
+  if (t.byHand && s.segment === t.dart.segment) {
+    const tap = gapMm(s, t.dart) ?? TAP_MATCH_MM;
+    if (tap <= TAP_MATCH_MM) return tap;
+  }
+  // Without a position there is only the segment to go by, or a neighbour when the dart is next to a wire.
+  if (!t.seen || mm !== null) return null;
+  if (s.segment === t.seen.segment) return MATCH_MM;
+  return areNeighbours(s.segment, t.seen.segment) ? MATCH_MM + 1 : null;
+}
+
 /**
- * Pairs one camera's sightings with darts, one to one and within MATCH_MM: as many as possible, then with the
- * smallest total distance. A required dart (one only this camera has seen) always keeps a sighting. Returns
- * the dart for each sighting, or -1.
+ * Pairs one camera's sightings with darts, one to one: as many as possible, then with the smallest total
+ * distance. A required dart (one only this camera has seen) always keeps a sighting. Returns the dart for each
+ * sighting, or -1.
  */
-function pairSightings(sightings: readonly Sighting[], darts: { dart: Sighting; required: boolean }[]): number[] {
+function pairSightings(sightings: readonly Sighting[], darts: { track: Track; required: boolean }[]): number[] {
   type Pairing = { mm: number; dartOf: number[] };
   // The best pairing per set of used sightings (a bit mask), adding one dart at a time.
   let best: (Pairing | undefined)[] = [{ mm: 0, dartOf: sightings.map(() => -1) }];
-  darts.forEach(({ dart, required }, d) => {
+  darts.forEach(({ track, required }, d) => {
     const next: (Pairing | undefined)[] = required ? [] : [...best];
     best.forEach((p, used) => {
       if (!p) return;
       sightings.forEach((s, i) => {
-        const mm = gapMm(s, dart);
-        if (used & (1 << i) || mm > MATCH_MM) return;
+        const mm = used & (1 << i) ? null : fitMm(s, track);
+        if (mm === null) return;
         const mask = used | (1 << i);
         if (p.mm + mm < (next[mask]?.mm ?? Infinity)) {
           next[mask] = { mm: p.mm + mm, dartOf: p.dartOf.map((x, k) => (k === i ? d : x)) };

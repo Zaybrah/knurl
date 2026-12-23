@@ -1,4 +1,5 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
+import type { CameraView } from "./cameraView";
 import { dartsIn, turnDarts, windowState, type Dart, type EnteredVisit, type GameState } from "@knurl/rules";
 
 /** Where a queued command was meant to go: the game, and the turn and darts in it when it was made. */
@@ -12,10 +13,13 @@ export interface Expect {
 
 /** What goes into the queue: a dart, a visit entered as a total, or a Next. */
 export type QueueInput =
-  /** `source`: a detector's id, for throws it reported (defaults to "manual"). */
-  | { type: "throw"; dart: Dart & { confidence?: number }; source?: string }
+  /**
+   * `source`: a detector's id, for throws it reported (defaults to "manual"). `view`: which camera saw it, so the
+   * server counts a dart once when several cameras watch.
+   */
+  | { type: "throw"; dart: Dart & { confidence?: number }; source?: string; view?: CameraView }
   | { type: "visit"; visit: EnteredVisit }
-  | { type: "takeout" };
+  | { type: "takeout"; view?: CameraView };
 
 /** A throw, visit or takeout on its way to the server: sent but not yet seen applied, or kept while offline. */
 export type QueuedCommand = QueueInput & { id: string; op: string; expect: Expect };

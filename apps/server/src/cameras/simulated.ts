@@ -1,7 +1,7 @@
 /** Test helpers: cameras that watch the same thrown darts, each with its own errors and delay. */
 import { TurnTracker } from "@knurl/protocol/detector";
 import { segmentAt, type Segment } from "@knurl/rules";
-import type { Sighting } from "./sighting";
+import { gapMm, type Sighting } from "./sighting";
 import type { MergeRules } from "./rules";
 import { VisitMerge, type MergeResult } from "./visit-merge";
 
@@ -79,7 +79,7 @@ export function play(cameras: SimulatedCamera[], reports: Report[], rules: Merge
   const score: Sighting[] = [];
   for (const { camera, sighting } of [...reports].sort((a, b) => a.sighting.at - b.sighting.at)) {
     const watching = cameras.some((c) => c.id !== camera && visible(c, sighting.at));
-    const result = merge.report(camera, sighting, watching);
+    const result = merge.report(camera, sighting, { othersWatching: watching });
     results.push(result);
     for (const change of result.changes) {
       if (change.type === "add") score.push(change.dart);
@@ -92,7 +92,7 @@ export function play(cameras: SimulatedCamera[], reports: Report[], rules: Merge
 /** Pairs what was thrown with what was counted, nearest first: for each dart found, its index in the score. */
 export function pairUp(score: readonly Sighting[], thrown: Thrown[], withinMm: number): Map<number, number> {
   const pairs = thrown
-    .flatMap((d, i) => score.map((s, j) => ({ i, j, mm: Math.hypot(d.x - s.x, d.y - s.y) })))
+    .flatMap((d, i) => score.map((s, j) => ({ i, j, mm: gapMm(d, s) ?? Infinity })))
     .filter((p) => p.mm <= withinMm)
     .sort((a, b) => a.mm - b.mm);
   const dartOf = new Map<number, number>();

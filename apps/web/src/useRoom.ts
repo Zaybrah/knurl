@@ -92,7 +92,7 @@ const CONNECT_LIMIT_MAX_MS = 30_000;
 const PENDING_IN_HELLO = 64;
 
 /** A random op id. crypto.randomUUID only exists on HTTPS pages, and Knurl also runs over plain HTTP. */
-const newOp = () =>
+export const newOp = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Joins a room with a role and keeps the connection alive. */
