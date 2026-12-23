@@ -28,6 +28,15 @@ for (const [size, viewport] of Object.entries(PLAYING))
     await shot(p.camera, `from-before-${size}`);
     await p.camera.getByText("Camera settings", { exact: true }).click();
     await expect(empty).toHaveCount(0);
+    // The menu below it isn't cut short: its text is narrower than what is left beside the arrow.
+    const room = await p.camera.locator("select:visible").evaluate((menu: HTMLSelectElement) => {
+      const c = document.createElement("canvas").getContext("2d")!;
+      const { font, fontStretch } = getComputedStyle(menu);
+      c.font = font;
+      const text = c.measureText(menu.selectedOptions[0]!.text).width;
+      return { stretch: fontStretch, room: menu.clientWidth - 24 - text };
+    });
+    expect(room.room, JSON.stringify(room)).toBeGreaterThanOrEqual(0);
     await p.camera.waitForTimeout(25_000);
     await expect(p.status).toHaveText("Take all darts out");
     await expect(p.status).toHaveText("Board empty?", { timeout: 10_000 });

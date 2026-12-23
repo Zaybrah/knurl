@@ -1653,6 +1653,12 @@ a {
 .camera-settings .source-choice > select {
   min-height: 48px;
 }
+/* The longest choice has to fit beside the arrow on a screen of 320 px. */
+@media (max-width: 340px) {
+  .camera-settings .source-choice > select {
+    font-size: var(--k-text-sm);
+  }
+}
 .camera-hint {
   font-size: var(--k-text-sm);
 }
