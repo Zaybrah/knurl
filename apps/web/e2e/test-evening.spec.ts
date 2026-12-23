@@ -281,6 +281,15 @@ test("ends when the switch for pictures goes off, and says when it couldn't be c
     ws.send(JSON.stringify({ type: "camera.status", status: "watching", view: "second" }));
   }, p.room);
   await tv.goto(`${TRAINING_URL}/r/${p.room}/scoreboard`);
+  const list = tv.getByRole("list", { name: "In this room" });
+  await expect(list.getByRole("listitem").filter({ hasText: "Only watches" })).toHaveCount(1);
+  await expect(list.getByRole("listitem").filter({ hasText: "Saves pictures of the board." })).toHaveCount(1);
+  await expect(list.getByRole("listitem").filter({ hasText: "Doesn't count darts by itself" })).toHaveCount(1);
+  expect(await fits(tv)).toBe(true);
+  await tv.setViewportSize({ width: 1280, height: 720 });
+  await noProblems(tv, "lobby");
+  await shot(tv, "tv-lobby-only-watches-1280");
+  await tv.setViewportSize({ width: 1024, height: 576 });
   await p.remote({ type: "game.start", config });
   await expect(tv.getByTestId("device-remote")).toHaveText("No remote to score on");
   await expect(tv.getByTestId("device-camera")).toHaveText("2 cameras only save pictures");

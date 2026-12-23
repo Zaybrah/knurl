@@ -98,24 +98,26 @@ export function PicturesLine({ room }: { room: RoomConnection }) {
 }
 
 /**
- * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A camera that
- * names itself in its hello (an outside detector) is shown as "Camera: Garage rig": always after the role,
- * so a camera named "Remote" can't pass for one, and cut short when long (the full name is in the title).
+ * What the top bar says of the cameras, when there are any. One that names itself in its hello (an outside detector) is
+ * shown as "Camera: Garage rig": always after the role, so a camera named "Remote" can't pass for one.
+ */
+export function camerasText(members: Member[], testEvening: boolean): string {
+  const cameras = members.filter(isActive);
+  const pictures = picturesText(members, testEvening);
+  if (pictures) return pictures;
+  if (cameras.length > 1) return `${cameras.length} cameras`;
+  const name = cameras[0]?.name?.trim();
+  return name ? `Camera: ${name}` : cameras.length === 1 ? "Camera" : "Camera: not counting";
+}
+
+/**
+ * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A long name of a camera is cut
+ * short; all of it is in the title.
  */
 export function DeviceDots({ room: { members, testEvening } }: { room: RoomConnection }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
-  const cameras = members.filter(isActive);
-  const named = cameras.length === 1 ? cameras[0]!.name?.trim() : undefined;
   const pictures = picturesText(members, testEvening);
-  const cameraName =
-    pictures ??
-    (cameras.length > 1
-      ? `${cameras.length} cameras`
-      : named
-        ? `Camera: ${named}`
-        : cameras.length === 1
-          ? "Camera"
-          : "Camera: not counting");
+  const cameraName = camerasText(members, testEvening);
   return (
     <>
       {(["camera", "remote"] as const).map((role) => {
@@ -130,7 +132,7 @@ export function DeviceDots({ room: { members, testEvening } }: { room: RoomConne
             key={role}
             className={`device${saves || scores ? " device--ink" : on ? "" : " dim"}`}
             data-testid={`device-${role}`}
-            title={on && role === "camera" && named ? cameraName : undefined}
+            title={on && role === "camera" && cameraName.startsWith("Camera: ") ? cameraName : undefined}
           >
             {saves ? (
               <Camera aria-hidden="true" />
