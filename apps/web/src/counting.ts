@@ -41,29 +41,48 @@ export const NOTHING_SEEN_MS = 60_000;
 export const STILL_THERE_MS = 30_000;
 
 export interface CountingText {
-  status: string;
-  line?: string;
+  /** None when the camera has a problem, which says it all. */
+  status?: string;
+  line?: string | undefined;
   /** Darts don't count now, or not all of them. */
   unsure?: true;
-  /** It asks to take darts out. After a while there may be none, and then the page asks that (see BOARD_EMPTY). */
+  /** It asks to take darts out. After a while there may be none, and then the page asks that (see boardEmpty). */
   asks?: true;
+  /** It asks whether the board is empty. */
+  isEmpty?: true;
 }
 
 const NOTHING_SEEN = {
   none: "No darts seen yet. Tap them below.",
-  far: "No darts seen? Move the phone closer.",
-  steep: "No darts seen? Move it more to the front.",
+  far: "Tap darts below, or move the phone closer.",
+  steep: "Tap darts below, or move the phone to the front.",
 };
-export const BOARD_EMPTY: CountingText = { status: "Board empty?", line: "See Camera settings.", unsure: true };
+
+/** What people can do now: `over`: nothing can be added to the visit. Without a connection the board can't be tapped. */
+interface Hands {
+  over: boolean;
+  connected: boolean;
+}
+
+export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
+  status: "Board empty?",
+  line: !connected ? undefined : over ? "See Camera settings." : "Tap below, or see Camera settings.",
+  ...{ unsure: true, isEmpty: true },
+});
+
+/** What the page says during a game: whether a dart counts now, and if not, why and what to do. See `text`. */
+export function countingText(now: Parameters<typeof text>[0] & Hands): CountingText {
+  const said = text(now);
+  return now.connected ? said : { ...said, line: undefined };
+}
 
 /**
- * What the page says during a game: whether a dart counts now, and if not, why. Null when the camera has a problem, which
- * says it all. `waiting`: it hasn't seen an empty board yet (see EmptyFirst). `settling`: it only just started to look.
+ * `waiting`: it hasn't seen an empty board yet (see EmptyFirst). `settling`: it only just started to look.
  * `darts`: how many the turn has in the score. `over`: nothing can be added to it. `counted`: what the camera counted for
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
  * for a minute of this game. `hint`: what would make the camera see better.
  */
-export function countingText({
+function text({
   status,
   waiting,
   settling,
@@ -85,10 +104,10 @@ export function countingText({
   pulling: boolean;
   longWithout: boolean;
   hint: SpotHint | null;
-}): CountingText | null {
+}): CountingText {
   if (status === "starting" || (status === "ready" && waiting && settling))
-    return { status: "Starting", line: "Darts don't count yet.", unsure: true };
-  if (status !== "ready") return null;
+    return { status: "Starting", line: `Darts don't count yet.${over ? "" : " Tap them below."}`, unsure: true };
+  if (status !== "ready") return over ? {} : { line: "Tap darts below." };
   if (waiting) {
     const asks = { unsure: true, asks: true } as const;
     if (over || darts >= 3) return { status: "Take the darts out", line: "Then the camera counts.", ...asks };
@@ -99,7 +118,7 @@ export function countingText({
   if (over) return { status: "Take the darts out" };
   // The camera counts three darts until it has seen an empty board, so one that stays in takes the place of a new one.
   const fromBefore = counted.darts.some((d) => d?.game !== place.game || (d.turn !== place.turn && !pulling));
-  if (fromBefore) return { status: "Take all darts out", line: "New ones may not count.", unsure: true, asks: true };
+  if (fromBefore) return { status: "Take all darts out", line: "Not counted? Tap below.", unsure: true, asks: true };
   // Only until it counts one: a phone that works shouldn't be moved.
   if (counted.game === place.game || !longWithout) return { status: "Counting darts" };
   return { status: "Counting darts", line: NOTHING_SEEN[hint ?? "none"] };

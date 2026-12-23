@@ -13,7 +13,7 @@ import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
-  BOARD_EMPTY,
+  boardEmpty,
   countingText,
   NOTHING_SEEN_MS,
   PULLING_MS,
@@ -134,12 +134,22 @@ export function CameraModelPage({
   const counting = useCounting({
     game: playing ? game : null,
     id: room.snapshot?.id,
+    connected: room.status === "open",
     status,
     waiting,
     counted,
     hints: drawn.hints,
   });
   const tone = counting?.unsure ? "neutral" : TONE[status];
+  const settings = useRef<HTMLDetailsElement>(null);
+  const now = useRef<HTMLDivElement>(null);
+  // The button goes, and something else would be under the finger. The status says that it worked.
+  const countAgain = () => {
+    onBoardEmpty();
+    settings.current!.open = false;
+    settings.current!.querySelector("summary")!.focus({ preventScroll: true });
+    now.current!.scrollIntoView({ block: "nearest" });
+  };
   const signs = <CameraSigns log={log} training={training} />;
 
   return (
@@ -155,11 +165,11 @@ export function CameraModelPage({
         <div className="camera-top">
           <Picture video={video} status={status} tone={tone} drawn={drawn} playing={playing} />
           <div className="camera-side">
-            <div className="camera-now">
+            <div className="camera-now" ref={now}>
               <p className="camera-status" role="status">
                 <span className={`dot dot--${tone}`} aria-hidden="true" />
                 <span data-testid="detector-status">
-                  {counting ? counting.status : status === "ready" ? "Board found" : STATUS_TEXT[status]}
+                  {counting?.status ?? (status === "ready" ? "Board found" : STATUS_TEXT[status])}
                 </span>
               </p>
               {playing && (
@@ -195,12 +205,12 @@ export function CameraModelPage({
         {children}
       </div>
       <div className="camera-settings">
-        <details data-testid="camera-settings">
+        <details ref={settings} data-testid="camera-settings">
           <summary>Camera settings</summary>
           <div className="stack">
-            {counting === BOARD_EMPTY && (
+            {counting?.isEmpty && (
               <div className="board-empty">
-                <Button block onClick={onBoardEmpty} aria-describedby="board-empty-when">
+                <Button block onClick={countAgain} aria-describedby="board-empty-when">
                   The board is empty: count again
                 </Button>
                 <p id="board-empty-when" className="muted">
@@ -243,6 +253,7 @@ export function CameraModelPage({
 function useCounting({
   game,
   id,
+  connected,
   status,
   waiting,
   counted,
@@ -251,6 +262,7 @@ function useCounting({
   /** The game that is going on. */
   game: GameState | null;
   id: string | undefined;
+  connected: boolean;
   status: ShownStatus;
   waiting: number | null;
   counted: Counted;
@@ -268,12 +280,12 @@ function useCounting({
     game && place
       ? countingText({
           ...{ status, waiting: waiting !== null, settling: !settled },
-          ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed },
+          ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed, connected },
           ...{ counted, place, pulling: !pulled, longWithout, hint },
         })
       : null;
   const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);
-  return said?.asks && stillThere ? BOARD_EMPTY : said;
+  return said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said;
 }
 
 const seenWithoutGame = (darts: number) =>

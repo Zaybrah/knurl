@@ -167,7 +167,7 @@ for (const [size, viewport] of Object.entries(SIZES))
     await putDart(p.camera, true);
     await letCameraCount(p.camera);
     await expect(p.status).toHaveText("Starting");
-    await expect(p.line).toHaveText("Darts don't count yet.");
+    await expect(p.line).toHaveText("Darts don't count yet. Tap them below.");
     const name = await p.nameAt();
     await expect(p.status).toHaveText("Tap this turn", { timeout: 30_000 });
     await expect(p.line).toHaveText("The camera counts the next one.");
