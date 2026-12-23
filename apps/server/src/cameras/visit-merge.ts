@@ -116,6 +116,11 @@ export class VisitMerge {
     return this.held.map(({ seen, reason }) => ({ dart: seen, reason }));
   }
 
+  /** Whether this fits any dart that was seen in this visit. */
+  knows(sighting: Sighting): boolean {
+    return [...this.counted, ...this.held, ...this.removed].some((t) => fitMm(sighting, t) !== null);
+  }
+
   /** A person entered a dart. It may be one that was held: then that one is settled. */
   tapped(dart: Dart): void {
     const held = this.takeHeld(dart);
@@ -181,10 +186,11 @@ export class VisitMerge {
    */
   private seenAgain(track: Counted): Counted | undefined {
     const { seen } = track;
-    if (!seen) return undefined;
-    return this.counted.find(
-      (c) => c.gone && [...track.by.keys()].every((k) => !c.by.has(k)) && fitMm(seen, c) !== null,
-    );
+    // One from before the board seemed empty is no double.
+    if (!seen || track.gone) return undefined;
+    // Where the cameras saw both: a corrected dart has no position of its own, only a segment.
+    const isThere = (c: Counted) => c.seen !== null && fitMm(seen, { seen: c.seen, dart: c.seen, by: c.by }) !== null;
+    return this.counted.find((c) => c.gone && [...track.by.keys()].every((k) => !c.by.has(k)) && isThere(c));
   }
 
   private takeHeld(dart: Dart): Held | undefined {
@@ -195,8 +201,8 @@ export class VisitMerge {
     return fits[0];
   }
 
-  /** A camera saw an empty board. */
-  tookOut(): void {
+  /** Whatever was in the board is out of it. */
+  boardIsEmpty(): void {
     for (const track of this.counted) track.gone = true;
   }
 
@@ -344,7 +350,7 @@ export class VisitMerge {
 
     if (!open && this.counted.length < DARTS_PER_TURN) return null;
     const sameCamera = this.sightings.get(key)!.filter((s) => s !== dart && !s.queued);
-    const count = !othersWatching || dart.queued || this.rules.countUnconfirmed({ sighting: dart, sameCamera });
+    const count = !othersWatching || this.rules.countUnconfirmed({ sighting: dart, sameCamera });
     if (count && this.counted.length < DARTS_PER_TURN) {
       this.counted.push({ ...track, since: now });
       return [{ type: "add", dart }];
@@ -424,24 +430,6 @@ export class VisitMerge {
       known[t]!.seen ??= mine[i]!;
     });
     return mine[trackOf.indexOf(-1)];
-  }
-
-  /**
-   * Counts the darts that were held for another camera to confirm, when `isAlone` says that none can any more.
-   */
-  release(isAlone: (camera: string, held: Sighting) => boolean, now: number): Change[] {
-    const changes: Change[] = [];
-    for (const track of [...this.held]) {
-      const [key] = track.by.keys();
-      if (track.reason !== "unconfirmed" || !key || this.counted.length >= DARTS_PER_TURN) continue;
-      // The other camera had time to see it, and didn't.
-      if (now - track.seen.at > SETTLE_MS) continue;
-      if (camerasOf(track) > 1 || !isAlone(cameraOf(key), track.seen)) continue;
-      this.held = this.held.filter((h) => h !== track);
-      this.counted.push({ dart: track.seen, seen: track.seen, by: track.by, since: now });
-      changes.push({ type: "add", dart: track.seen });
-    }
-    return changes;
   }
 
   /** Looks at the held darts again, now that a camera has reported something. */

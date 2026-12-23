@@ -182,9 +182,26 @@ export const GameCommandSchema = z.discriminatedUnion("type", [
 /** Asks the server for a pong, so a client notices a dead connection quickly. Allowed before hello too. */
 export const PingSchema = z.object({ type: z.literal("ping") });
 
+/** What a camera that scores by itself can see. */
+export const CameraStatusSchema = z.enum(["starting", "watching", "no-board", "error"]);
+export type CameraStatus = z.infer<typeof CameraStatusSchema>;
+
+/**
+ * A camera says whether it can see the board: when that changes, and every 3 seconds. After 8 seconds without
+ * one it no longer counts as watching. "off": it stopped scoring by itself. `view` is the id it sends with
+ * its darts.
+ */
+export const CameraStatusMessageSchema = z.object({
+  type: z.literal("camera.status"),
+  ...id,
+  status: z.enum([...CameraStatusSchema.options, "off"]),
+  view: z.string().min(1).max(64).optional(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloSchema,
   PingSchema,
+  CameraStatusMessageSchema,
   ...GameCommandSchema.options,
 ]);
 
@@ -282,7 +299,13 @@ export const GameSnapshotSchema = z.object({
 });
 export type GameSnapshot = z.output<typeof GameSnapshotSchema>;
 
-export const MemberSchema = z.object({ clientId: z.string(), role: RoleSchema, name: z.string().optional() });
+export const MemberSchema = z.object({
+  clientId: z.string(),
+  role: RoleSchema,
+  name: z.string().optional(),
+  /** For a camera that scores by itself and says what it sees (`camera.status`). */
+  camera: z.object({ status: CameraStatusSchema }).optional(),
+});
 export type Member = z.infer<typeof MemberSchema>;
 
 export const ErrorCodeSchema = z.enum([
@@ -322,9 +345,9 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   /**
    * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's
    * report with a `result`. merged: that dart is already counted. held: not counted, unless another camera
-   * reports it too. late: its visit is over.
+   * reports it too. late: its visit is over. waiting: the visit ends when the other cameras see no darts either.
    */
-  z.object({ type: z.literal("ack"), op: OpSchema, result: z.enum(["merged", "held", "late"]).optional() }),
+  z.object({ type: z.literal("ack"), op: OpSchema, result: z.enum(["merged", "held", "late", "waiting"]).optional() }),
   z.object({ type: z.literal("error"), code: ErrorCodeSchema, message: z.string(), id: z.string().optional() }),
 ]);
 

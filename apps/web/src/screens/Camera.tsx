@@ -1,5 +1,5 @@
 import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
-import { isSegment, turnDarts } from "@knurl/rules";
+import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
@@ -8,8 +8,9 @@ import { PhoneBar } from "../components/Bars";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending } from "../pending";
+import { useCameraStatus } from "../useCameraStatus";
 import { useDetector } from "../useDetector";
-import { newOp, useRoom } from "../useRoom";
+import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
 
@@ -50,11 +51,13 @@ export function Camera({ code }: { code: string }) {
   const room = useRoom(code, "camera");
   const { snapshot, pending, ahead, queue } = room;
   const manual = useMemo(() => manualDetector(), []);
-  // The game with this phone's darts still on their way, like the remote shows it. Not the model's darts that
-  // are with the server: another camera may have reported them already, and they would show twice for a moment.
+  // The game with this phone's darts still on their way, like the remote shows it. Not what the model
+  // has sent: another camera may have reported that dart already, or still see darts after this one's takeout.
   const game = useMemo(() => {
     if (!snapshot) return null;
-    const shown = pending.filter((e) => !(e.sent && e.command.type === "throw" && e.command.source !== manual.id));
+    const fromModel = ({ command: c }: PendingEntry) =>
+      c.type === "throw" ? c.source !== manual.id : c.type === "takeout" && c.view !== undefined;
+    const shown = pending.filter((e) => !(e.sent && fromModel(e)));
     return withPending(
       snapshot,
       shown.map((e) => e.command),
@@ -94,13 +97,11 @@ export function Camera({ code }: { code: string }) {
         };
         queue({ type: "throw", dart, source: id, ...(view && { view }) }, now.expect);
       } else if (e.type === "takeout") {
-        // A Darts out tapped by hand already moved on: the model's own takeout for those darts would skip a player.
-        const current = currentTurn(now.game);
-        if (id === manual.id || turnDarts(current) > 0 || now.game.turnClosed)
-          queue({ type: "takeout", ...(view && { view }) }, now.expect);
+        // The server knows which darts the model saw, so its takeout never ends another player's visit.
+        queue({ type: "takeout", ...(view && { view }) }, now.expect);
       }
     },
-    [ahead, queue, manual],
+    [ahead, queue],
   );
   // Not on Darts out: without it that is a person's choice, not something the camera saw.
   const manualOnEvent = useMemo(
@@ -111,6 +112,13 @@ export function Camera({ code }: { code: string }) {
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
+  useCameraStatus(
+    room,
+    source === "model" && installed === null ? null : useModel,
+    modelState.status,
+    modelViews.id,
+    model.lastFrameAt,
+  );
   const detector = useModel ? modelState : { status: "ready" as const, message: null };
 
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")

@@ -261,6 +261,46 @@ test("a video that keeps being paused is started again at most once a second", a
   await ctx.close();
 });
 
+test("the camera page tells the room whether it sees the board, and says so when it only taps", async ({ browser }) => {
+  const { ctx, code } = await room(browser);
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  const sent: string[] = [];
+  camera.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => {
+      const m = JSON.parse(String(payload)) as { type: string; status?: string };
+      if (m.type === "camera.status") sent.push(m.status!);
+    }),
+  );
+  await camera.reload();
+  await expect.poll(() => sent).toEqual(["off"]);
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect.poll(() => sent.at(-1)).toBe("watching");
+  // Repeated, also when nothing changes.
+  const before = sent.length;
+  await camera.waitForTimeout(7000);
+  expect(sent.length - before).toBeGreaterThanOrEqual(2);
+  expect(sent.length - before).toBeLessThanOrEqual(3);
+
+  // After a reload it never says that it only taps.
+  sent.length = 0;
+  await camera.reload();
+  await expect.poll(() => sent.at(-1), { timeout: 30_000 }).toBe("watching");
+  expect(sent).not.toContain("off");
+
+  // A frozen picture is no board, as far as the room is concerned.
+  await camera.getByTestId("camera-video").evaluate((v: HTMLVideoElement) => {
+    v.play = () => new Promise(() => {});
+    v.pause();
+  });
+  await expect(camera.getByTestId("detector-status")).toHaveText("Camera paused", { timeout: 10_000 });
+  await expect.poll(() => sent.at(-1)).toBe("no-board");
+  await camera.getByLabel("Scoring source").selectOption("manual");
+  await expect.poll(() => sent.at(-1)).toBe("off");
+  await camera.context().close();
+  await ctx.close();
+});
+
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));

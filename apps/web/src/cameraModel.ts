@@ -27,6 +27,11 @@ export async function modelInstalled(): Promise<boolean> {
   }
 }
 
+export interface CameraModelDetector extends Detector<HTMLVideoElement> {
+  /** When the model last looked at a frame (Date.now()), 0 before the first. */
+  lastFrameAt: () => number;
+}
+
 /**
  * Compares 64 x 64 points, spread over the square the model starts from, with those of the picture before. Single
  * pixels, so the noise that every live camera has isn't averaged away: only a frozen picture is exactly the same.
@@ -58,8 +63,9 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
  * when it sees the board without darts for a few frames.
  */
-export function cameraModelDetector(onEmptyBoard: () => void): Detector<HTMLVideoElement> {
+export function cameraModelDetector(onEmptyBoard: () => void): CameraModelDetector {
   let emptyFrames = 0;
+  let lastFrame = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
   const load = async () => {
@@ -75,6 +81,7 @@ export function cameraModelDetector(onEmptyBoard: () => void): Detector<HTMLVide
       detector: {
         async detect(video) {
           const r = await model.detect(video);
+          lastFrame = Date.now();
           emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           return {
@@ -107,5 +114,6 @@ export function cameraModelDetector(onEmptyBoard: () => void): Detector<HTMLVide
       if (!ctx.signal.aborted) await inner.start(ctx);
     },
     stop: () => inner?.stop() ?? Promise.resolve(),
+    lastFrameAt: () => lastFrame,
   };
 }

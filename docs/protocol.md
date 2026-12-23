@@ -11,7 +11,7 @@ The JSON Schemas can't express two rules: a dart's `x` and `y` must be given tog
 
 The version is the `protocol` number in `hello` and `welcome`. A client on another version is closed with `4426`: it should tell its user to update or reload.
 
-- **Not breaking, same version:** new optional fields in any message, new server message types, new error codes, and looser limits. Clients must ignore fields, message types and error codes they don't know (Knurl's own pages ignore a message they can't read), and the server ignores unknown fields in client messages.
+- **Not breaking, same version:** new optional fields in any message, new optional client messages, new server message types, new error codes, and looser limits. (An older server answers a client message it doesn't know with `bad-message`; ignore that for an optional one.) Clients must ignore fields, message types and error codes they don't know (Knurl's own pages ignore a message they can't read), and the server ignores unknown fields in client messages.
 - **Breaking, new version:** removing or renaming anything, a new required field, a changed meaning or shape (such as a turn that can be something other than a list of darts), a new game kind (every client reads the config in `state`), or anything an existing client would read wrongly.
 
 History: version 1 replaced version 0 when `state` started carrying only the current leg. Version 2 added visits entered as a total (`visit`), which changed the shape of a turn in `state`. Version 3 added practice games (`clock` and `bobs27`), new kinds of game config that older clients can't read. Version 4 added checkout practice (`checkout`).
@@ -26,11 +26,11 @@ History: version 1 replaced version 0 when `state` started carrying only the cur
 
 ## Roles
 
-| Role         | Typical device                            | Allowed commands   |
-| ------------ | ----------------------------------------- | ------------------ |
-| `scoreboard` | TV or laptop                              | all game commands  |
-| `remote`     | phone in your hand                        | all game commands  |
-| `camera`     | phone watching the board, or any detector | `throw`, `takeout` |
+| Role         | Typical device                            | Allowed commands                         |
+| ------------ | ----------------------------------------- | ---------------------------------------- |
+| `scoreboard` | TV or laptop                              | all game commands                        |
+| `remote`     | phone in your hand                        | all game commands                        |
+| `camera`     | phone watching the board, or any detector | `throw`, `takeout` (and `camera.status`) |
 
 ## Client → server
 
@@ -47,6 +47,22 @@ The server answers with `welcome`, then `members` and `state`. A client that has
 ### `ping`
 
 `{ "type": "ping" }`, allowed at any time, also before `hello`. The server answers `{ "type": "pong" }`. Browsers cannot send WebSocket ping frames, so clients use this to notice a dead connection quickly: Knurl's web app pings every 4 seconds while the page is visible, and treats a socket whose ping has gone unanswered for 8 seconds as lost. A hidden page does not ping (browsers run its timers about once a minute), and pings at once when it is visible again, allowing 3 seconds for that answer.
+
+### `camera.status`
+
+Optional, for a camera that scores by itself: whether it can see the board now. With several cameras the server then knows which ones to wait for, and the screens can show it.
+
+```json
+{ "type": "camera.status", "status": "watching", "view": "k3f97c" }
+```
+
+- `status` is `starting`, `watching`, `no-board` (it can't see the board now), `error`, or `off` (it stopped scoring by itself).
+- Send it when it changes, at most once a second, and every 3 seconds. After 8 seconds of silence the server takes the camera for one that isn't watching.
+- `view` is the `view.id` the camera sends with its darts (see [Several cameras](#several-cameras-view)), so it is recognised after a reconnect.
+
+There is no answer. When a status changes, everyone gets `members` with it. In a busy room that can take until your next status: it draws on the same limit as the commands, and darts go first.
+
+If people only tap on your camera page, send `off` once after joining. Otherwise the server takes it for a camera that may see the board.
 
 ### `game.start`
 
@@ -168,16 +184,18 @@ Any number of cameras can watch the same board. The server compares where each o
 - `view.seq` (optional): the `seq` of the last [`state`](#state) you had received when you saw it. Keep it as it was when you send something later or again. With it the server knows what people did since: see [below](#darts-from-a-camera-that-was-offline).
 - If people can also tap darts on the camera's own screen, send `view` (`id` and `visit`) on those too, with `"source": "manual"`. They count as tapped by a person, and the server knows that this camera already knew about them.
 
-**A camera that is alone** scores as if there was no merging: every dart it reports counts. There are three exceptions: a dart someone tapped before the camera reported it, darts sent again with a new `view.id` after a reload, and [darts from while it was offline](#darts-from-a-camera-that-was-offline) in a visit someone has touched. "Alone" means that no other connected camera has reported a dart in this turn or the one before.
+**A camera that is alone** scores as if there was no merging: every dart it reports counts. There are three exceptions: a dart someone tapped before the camera reported it, darts sent again with a new `view.id` after a reload, and [darts from while it was offline](#darts-from-a-camera-that-was-offline) in a visit someone has touched. "Alone" means that no other camera is watching (see [`camera.status`](#camerastatus)). A camera that never sends its status counts as watching when it is connected and has reported a dart in this turn or the one before.
 
 What the server does when more cameras watch:
 
 - **The first report of a dart counts at once.** Another camera's report of the same dart changes nothing. Two reports are the same dart when they are within 15 mm and this camera hasn't used that dart for an earlier report, so two darts close together still count as two.
-- **A second new dart from the same camera within a second** is held while another camera is watching, until that one reports it too: it is often a flight or barrel. If that camera drops out within 2 seconds, it counts after all, unless a person has changed the visit since.
+- **A second new dart from the same camera within a second** is held while another camera is watching, until that one reports it too: it is often a flight or barrel.
 - **If two cameras each report one new dart within 2 seconds, 15 to 30 mm apart,** they count as one, at the more confident reading, until one camera has reported both.
 - **A camera may change a dart only in the first 2 seconds after it was first counted.** The `state` then has a `correct` as its `cause`.
 - **People go first.** A dart someone tapped, corrected or undid is never changed or added again by a camera. A tapped dart that a camera also reports counts once.
 - **A `view.visit` belongs to the turn of its first report** (`expect.turn`). Anything later in it never touches another turn, so a second camera's takeout doesn't pass a player by. If that turn is undone, the visit moves back to the turn before it. `expect.darts` is not checked.
+- **The first takeout ends a complete visit** (three darts, bust or won). In a visit with fewer than three darts it waits while another camera is watching and still sees darts (see [`camera.status`](#camerastatus)), but at most 5 seconds. The visit ends sooner when that camera sees them come out too, loses the board or leaves, or when the camera that took out sees a dart that isn't one of that visit: that one is for the next player. A person's Next always ends it at once.
+- **A takeout by mistake** is withdrawn when the camera reports darts of the visit again while it waits. If the visit had already ended, those darts are ignored in the first 5 seconds after its takeout, as long as another camera in the room never saw them come out.
 - **A dart that was undone** stays out, unless the camera has seen an empty board since: then it is a new dart.
 
 When the game doesn't change, the answer is an [`ack`](#ack) with a `result`, not an error.
@@ -188,7 +206,7 @@ Darts and takeouts that a camera saw while it was offline still count when they 
 
 - **If a person tapped, corrected or undid a dart of the visit after the camera saw its dart,** the camera's dart can confirm one that is in the score, but it isn't added (`late`).
 - **If a dart of the visit was turned away like that,** the camera's takeout from that time doesn't end the visit (`late`), unless the visit is complete. Someone presses Next. What the camera sees after that is for the next player.
-- **Behind a report that was refused** for another reason, such as a takeout that came second, the rest of the queue can confirm darts too, but adds none and ends no visit. The refused takeout may never have happened, and then these are an earlier player's darts. This is only while another camera is in the room: that one sees the real darts and takeouts itself.
+- **Behind a report that was refused** for another reason, such as a takeout that came second, the rest of the queue can confirm darts too, but adds none and ends no visit. The refused takeout may never have happened, and then these are an earlier player's darts. This is only while another camera is in the room, other than one that says `off`: that one sees the real darts and takeouts itself.
 - **What the camera sees once it is back** counts as usual.
 
 They all arrive at once, so the rules above that look at time ("within a second", "within 2 seconds") don't apply to them. Changes in a turn that was undone afterwards don't count as changes.
@@ -198,7 +216,7 @@ This needs `view.seq`. The server compares it with the `seq` of the person's cha
 - A camera that stayed connected may have sent its dart just before it heard of the change. So it counts as usual when the change is at most 2 seconds old, by the server's clock.
 - Without `view.seq`, or when the person's change was before a server restart, the dart counts as usual.
 
-Without `view` a detector that is alone works as before, also after a reconnect or a server restart. Next to other cameras its darts are matched too, but after a reconnect the server doesn't know which ones it had already reported. Send `source`: a `throw` without it counts as tapped by hand. Without `x` and `y`, darts are matched by segment, or by a neighbouring segment.
+Without `view` a detector that is alone works as before, also after a reconnect or a server restart. Its takeout never waits. Next to other cameras its darts are matched too, but after a reconnect the server doesn't know which ones it had already reported. Send `source`: a `throw` without it counts as tapped by hand. Without `x` and `y`, darts are matched by segment, or by a neighbouring segment.
 
 ## Server → client
 
@@ -210,7 +228,7 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 
 ### `members`
 
-Sent to everyone in the room whenever someone joins or leaves.
+Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`.
 
 ```json
 {
@@ -325,6 +343,7 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `merged`: the dart is already in the score, or was taken out by a person. If the report corrected a dart, the `state` with that change follows.
 - `held`: not counted, unless another camera reports it too.
 - `late`: its visit is over, or a person changed the visit since the camera saw it.
+- `waiting`: a takeout, but another camera still sees darts. The visit ends within 5 seconds, unless you see the same darts again; there is nothing to send again.
 
 ### `error`
 
