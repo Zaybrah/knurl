@@ -18,6 +18,17 @@ RUN corepack enable
 WORKDIR /src
 COPY --from=manifests /src ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
+# --build-arg KNURL_CAMERA_MODEL=true adds the experimental camera model (about 12.5 MB) to the web app, at
+# /models/. A failed download or a wrong SHA-256 fails the build. Before the full COPY, so the layer stays
+# cached until model.json or the script changes.
+ARG KNURL_CAMERA_MODEL=false
+COPY packages/detector-onnx/model.json packages/detector-onnx/
+COPY packages/detector-onnx/scripts/fetch-model.mjs packages/detector-onnx/scripts/
+RUN case "$KNURL_CAMERA_MODEL" in \
+      true) node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models ;; \
+      false|"") ;; \
+      *) echo "KNURL_CAMERA_MODEL must be true or false, not '$KNURL_CAMERA_MODEL'" >&2; exit 1 ;; \
+    esac
 COPY . .
 # The version in client error reports: by default the commit, read from the .git files .dockerignore keeps.
 # --build-arg KNURL_VERSION=<anything> overrides it.

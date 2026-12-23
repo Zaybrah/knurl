@@ -376,10 +376,17 @@ describe("server", () => {
     writeFileSync(join(dir, "models", "knurl-darts-0.1.0.onnx"), "model bytes");
     expect(await head("/models/knurl-darts-0.1.0.onnx")).toEqual([200, "application/octet-stream"]);
     expect((await app.inject({ url: "/models/knurl-darts-0.1.0.onnx" })).body).toBe("model bytes");
-    // A GET for a missing model is a plain 404 too, not the app shell.
-    expect((await app.inject({ url: "/models/other-1.0.0.onnx" })).headers["content-type"]).toContain(
-      "application/json",
-    );
+    // The version is in the name, so phones keep the 12.5 MB file across deploys; a name without one can change.
+    writeFileSync(join(dir, "models", "custom.onnx"), "no version");
+    const cache = async (url: string) => (await app.inject({ url })).headers["cache-control"];
+    const immutable = "public, max-age=31536000, immutable";
+    expect(await cache("/models/at-start-0.1.0.onnx")).toBe(immutable);
+    expect(await cache("/models/knurl-darts-0.1.0.onnx")).toBe(immutable);
+    expect(await cache("/models/custom.onnx")).not.toContain("immutable");
+    // A GET for a missing model is a plain 404 too, not the app shell, and not cached.
+    const missing = await app.inject({ url: "/models/other-1.0.0.onnx" });
+    expect(missing.headers["content-type"]).toContain("application/json");
+    expect(missing.headers["cache-control"]).toBeUndefined();
     for (const bad of ["/models/..%2Fsecret.onnx", "/models/%2e%2e%2fsecret.onnx", "/models/index.html"]) {
       expect((await app.inject({ url: bad })).statusCode).toBe(404);
     }
