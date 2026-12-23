@@ -338,8 +338,13 @@ test.describe("on a server with a code", () => {
     await expect(thumbs(page).nth(0)).toHaveAttribute("alt", "Phone B, visit 29, score changed");
     await expect(thumbs(page).nth(1)).toHaveAttribute("alt", "Phone B, visit 30, board not found");
     await expect(thumbs(page).nth(2)).toHaveAttribute("alt", "Phone A, visit 1, after a dart");
-    const width = async (n: number) => (await page.locator(".training-thumb").nth(n).boundingBox())!.width;
-    expect(await width(0)).toBeGreaterThan(1.4 * (await width(2)));
+    await expect(page.getByText("Not sure? Delete the picture.")).toBeVisible();
+    const box = async (n: number) => (await page.locator(".training-thumb").nth(n).boundingBox())!;
+    // One in a row, as wide as the page; then three in a row, with more room above them.
+    expect((await box(0)).width).toBeCloseTo(390 - 2 * 16, 0);
+    expect((await box(4)).y).toBe((await box(2)).y);
+    const [whole, head] = [await box(1), (await heads.nth(1).boundingBox())!];
+    expect(head.y - (whole.y + whole.height)).toBeCloseTo(32, 0);
     await expect(show(page).getByRole("option")).toHaveText([
       "All pictures (32)",
       "Whole view (2)",
@@ -410,6 +415,7 @@ test.describe("on a server with a code", () => {
     const { ctx, page } = await open(browser, { width: 1280, height: 900 });
     await lookAt(page);
     await expect(thumbs(page)).toHaveCount(24);
+    expect((await page.locator(".training-thumb").first().boundingBox())!.width).toBeGreaterThanOrEqual(400);
     await shot(page, "pictures-1280");
     await show(page).selectOption("Whole view (2)");
     await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Whole view (2): check these for people"]);

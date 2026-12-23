@@ -229,6 +229,9 @@ export function TrainingPictures({
             {whole.length > 0 && (
               <>
                 <h2>Whole view ({whole.length}): check these for people</h2>
+                <p className="muted">
+                  People can be hard to see when they are far away or in the dark. Not sure? Delete the picture.
+                </p>
                 {thumbs(whole.slice(0, count), true)}
               </>
             )}
