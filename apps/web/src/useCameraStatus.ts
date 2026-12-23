@@ -20,7 +20,8 @@ export function cameraStatus(detector: DetectorStatus, msSinceFrame: number): Ca
 /**
  * Tells the room whether this phone's camera model can see the board, so the others know whether to wait for it.
  * `active`: whether it uses the model, null while that isn't known yet: a phone that only taps says so, because the
- * others needn't count on it. `lastFrame` is when the model last looked at a frame, `viewId` which camera this is (see cameraView.ts).
+ * others needn't count on it. `lastFrame` is when the model last looked at a frame, `viewId` which camera this is (see cameraView.ts). `pictures`: it saves
+ * training pictures, which the TV shows.
  */
 export function useCameraStatus(
   room: Pick<RoomConnection, "status" | "send">,
@@ -28,6 +29,7 @@ export function useCameraStatus(
   detector: DetectorStatus,
   viewId: () => string,
   lastFrame: () => number,
+  pictures: boolean,
 ): void {
   const { status, send } = room;
   const toldAt = useRef(-Infinity);
@@ -37,10 +39,11 @@ export function useCameraStatus(
     if (!active) return send({ type: "camera.status", status: "off" }, true);
     const tell = () => {
       toldAt.current = performance.now();
-      send({ type: "camera.status", status: cameraStatus(detector, Date.now() - lastFrame()), view: viewId() }, true);
+      const seen = cameraStatus(detector, Date.now() - lastFrame());
+      send({ type: "camera.status", status: seen, view: viewId(), ...(pictures && { pictures }) }, true);
       timer = setTimeout(tell, REPEAT_MS);
     };
     let timer = setTimeout(tell, Math.max(0, toldAt.current + CHANGE_MS - performance.now()));
     return () => clearTimeout(timer);
-  }, [status, send, active, detector, viewId, lastFrame]);
+  }, [status, send, active, detector, viewId, lastFrame, pictures]);
 }

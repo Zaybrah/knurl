@@ -8,7 +8,7 @@ import {
   trainingExists,
   type TrainingEvening,
   type TrainingOverview,
-} from "../training/api";
+} from "../training/trainingApi";
 import { savedKey, saveKey, type TrainingKey } from "../training/phone";
 import { TrainingPictures } from "./TrainingPictures";
 import {

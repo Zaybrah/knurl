@@ -77,8 +77,6 @@ export class TrainingError extends Error {
 
 const PROBLEMS: Record<number, TrainingProblem> = {
   ...{ 401: "code", 404: "missing", 413: "too-large", 429: "too-many" },
-  // From something in front of the server.
-  ...{ 502: "offline", 503: "offline", 504: "offline" },
 };
 
 /** Whoever asks: the owner with the private code, or a phone with its own key. */
@@ -124,6 +122,10 @@ async function send(
     throw new TrainingError("offline");
   }
   if (!res.ok) {
+    // Knurl always says what is wrong. Anything else comes from something in front of it, such as a proxy during an
+    // update, and says nothing about the code, the phone or what was asked.
+    const says = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    if (typeof says?.error !== "string") throw new TrainingError("offline");
     const wait = Number(res.headers.get("retry-after"));
     throw new TrainingError(PROBLEMS[res.status] ?? "failed", wait > 0 ? wait : null);
   }

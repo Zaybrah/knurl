@@ -63,6 +63,10 @@ describe("colour tokens", () => {
     expect(contrast(token(fg), token(bg))).toBeGreaterThanOrEqual(4.5);
   });
 
+  it.each(["bg", "surface"])("bad text on its own tint over %s reaches 4.5:1", (ground) => {
+    expect(contrast(token("bad"), alphaToken("bad-tint", token(ground)))).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("control borders reach 3:1", () => {
     const bg = token("bg");
     expect(contrast(alphaToken("line-strong", bg), bg)).toBeGreaterThanOrEqual(3);

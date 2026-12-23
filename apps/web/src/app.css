@@ -601,6 +601,12 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* For everyone in the room, so it stands out from the rest of the bar and is never cut short. */
+.tv-bar .device--pictures {
+  max-width: 16em;
+  color: var(--k-ink);
+  font-weight: var(--k-weight-medium);
+}
 .tv-bar .k-banner {
   flex: 1;
   font-size: var(--k-tv-text);
@@ -1414,6 +1420,18 @@ a {
   background: var(--k-surface);
   font-size: var(--k-text-sm);
 }
+/* Two signs in the place of one. */
+.camera-signs {
+  display: grid;
+  align-content: center;
+  height: 40px;
+  padding: 4px 10px;
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+  font-size: 13px;
+  line-height: 16px;
+  white-space: nowrap;
+}
 .source-choice > select {
   min-height: 32px;
   border: 0;
@@ -1617,10 +1635,13 @@ a {
   color: var(--k-ink-muted);
   cursor: pointer;
 }
-.camera-settings > .pill {
+.camera-settings > :is(.pill, .camera-signs) {
   position: absolute;
   top: 8px;
   right: 0;
+}
+.camera-settings > .camera-signs {
+  top: 4px;
 }
 .camera-settings .source-choice,
 .camera-settings .source-choice > select {
@@ -1693,6 +1714,9 @@ a {
     max-width: 960px;
     padding-left: calc(env(safe-area-inset-left) + var(--k-space-4));
     padding-right: calc(env(safe-area-inset-right) + var(--k-space-4));
+  }
+  .camera-model:has(.camera-bar .camera-signs) {
+    --bar: 40px;
   }
   .camera-bar {
     display: flex;

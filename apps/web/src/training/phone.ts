@@ -23,18 +23,6 @@ export function savedKey(): TrainingKey | null {
   }
 }
 
-/**
- * Whether this phone may make pictures now. The page doesn't say yet that it does, and nor do the TV and the privacy
- * page, so until then a key is not enough: only a browser test sets the second one.
- */
-export function maySave(): boolean {
-  try {
-    return savedKey()?.saving === true && localStorage.getItem("knurl.training.trial") === "on";
-  } catch {
-    return false;
-  }
-}
-
 /** Remembers that the server said so. Not for a phone that was turned off in the meantime. */
 export function saveDeletes(deletes: number): void {
   const mine = savedKey();

@@ -12,7 +12,7 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, TvBar } from "../components/Bars";
+import { DeviceDots, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
@@ -66,7 +66,7 @@ export function Scoreboard({ code }: { code: string }) {
             <>
               {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
               {/* Checkout practice counts finishes on the stage; a round number would only crowd the bar. */}
-              {game.kind !== "checkout" && (
+              {game.kind !== "checkout" && !picturesText(room.members) && (
                 <>
                   {" · "}
                   <span data-testid="round">Round {game.round}</span>
@@ -141,6 +141,7 @@ function Lobby({
       <div className="tv">
         <TvBar room={room}>
           <span>Room {code}</span>
+          <PicturesLine members={room.members} />
         </TvBar>
         <div className="tv-setup">
           <GameSetup
@@ -167,6 +168,7 @@ function Lobby({
     <div className="tv">
       <TvBar room={room}>
         <span>Room {code}</span>
+        <PicturesLine members={room.members} />
       </TvBar>
       <div className="tv-lobby">
         <div>

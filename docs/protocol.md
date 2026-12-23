@@ -228,7 +228,7 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 
 ### `members`
 
-Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`.
+Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`, and also `"pictures": true` in it while it saves [training pictures](self-hosting.md#training-pictures).
 
 ```json
 {

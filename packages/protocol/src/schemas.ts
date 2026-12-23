@@ -189,13 +189,14 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
 /**
  * A camera says whether it can see the board: when that changes, and every 3 seconds. After 8 seconds without
  * one it no longer counts as watching. "off": it stopped scoring by itself. `view` is the id it sends with
- * its darts.
+ * its darts. `pictures`: it also saves training pictures, which the others in the room should know.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),
   ...id,
   status: z.enum([...CameraStatusSchema.options, "off"]),
   view: z.string().min(1).max(64).optional(),
+  pictures: z.boolean().optional(),
 });
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
@@ -304,7 +305,7 @@ export const MemberSchema = z.object({
   role: RoleSchema,
   name: z.string().optional(),
   /** For a camera that scores by itself and says what it sees (`camera.status`). */
-  camera: z.object({ status: CameraStatusSchema }).optional(),
+  camera: z.object({ status: CameraStatusSchema, pictures: z.boolean().optional() }).optional(),
 });
 export type Member = z.infer<typeof MemberSchema>;
 

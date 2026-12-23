@@ -1,19 +1,32 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { PhoneBar } from "../components/Bars";
 import { BoardLines } from "../components/BoardLines";
-import { CameraLogPanel, RecordingPill } from "../components/CameraLogPanel";
+import { CameraLogPanel } from "../components/CameraLogPanel";
+import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
 import type { DrawnBoard } from "../drawnBoard";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
+import type { Training } from "../training/useTraining";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import type { RoomConnection } from "../useRoom";
+
+const TrainingPanel = lazy(() => import("../components/TrainingPanel"));
 
 export const STATUS_TEXT: Record<ShownStatus, string> = {
   starting: "Starting",
@@ -72,6 +85,7 @@ export function CameraModelPage({
   onVideo,
   drawn,
   log,
+  training,
   source,
   children,
 }: {
@@ -85,6 +99,7 @@ export function CameraModelPage({
   /** The board as the model sees it. */
   drawn: DrawnBoard;
   log: CameraLog;
+  training: Training | null;
   source: ReactNode;
   children: ReactNode;
 }) {
@@ -93,7 +108,7 @@ export function CameraModelPage({
   const landscape = useMedia(LANDSCAPE);
   const detected = useShownStatus(useModel ? detector.status : "starting", playing);
   const status: ShownStatus = error !== null || !cameraAllowed() ? "unavailable" : detected;
-  const recording = <RecordingPill log={log} />;
+  const signs = <CameraSigns log={log} training={training} />;
 
   return (
     <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
@@ -102,7 +117,7 @@ export function CameraModelPage({
           <div className="camera-bar__room">
             <PhoneBar code={code} room={room} context="Camera" offlineLine="Offline · scores are safe" />
           </div>
-          {landscape && recording}
+          {landscape && signs}
         </div>
         {/* The picture keeps its place in the page: a new video element would restart the camera. */}
         <div className="camera-top">
@@ -154,10 +169,17 @@ export function CameraModelPage({
                 {detector.message}
               </p>
             )}
+            {training && (
+              <ErrorBoundary instead={null}>
+                <Suspense>
+                  <TrainingPanel training={training} />
+                </Suspense>
+              </ErrorBoundary>
+            )}
             <CameraLogPanel log={log} available={useModel} />
           </div>
         </details>
-        {!landscape && recording}
+        {!landscape && signs}
       </div>
     </main>
   );

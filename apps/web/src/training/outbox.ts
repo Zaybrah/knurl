@@ -35,7 +35,9 @@ export type Trouble =
   /** This phone may no longer send. */
   | "removed"
   /** The most this phone may send in a day. */
-  | "enough";
+  | "enough"
+  /** The code that makes them couldn't be loaded. */
+  | "not-loaded";
 
 export interface OutboxState {
   /** Since the page opened. */
@@ -180,6 +182,19 @@ export class Outbox {
     this.next();
   }
 
+  /** Deletes what waits. New ones are still welcome. */
+  clear(): Promise<void> {
+    return this.queue(async () => {
+      await this.remove(await this.o.shelf.list());
+      this.update({ thrownAway: false });
+    });
+  }
+
+  /** The server said that it takes no more. */
+  full(): void {
+    this.update({ trouble: "no-room", failingSince: null });
+  }
+
   /** Someone made room, or the phone is back online. */
   tryAgain(): void {
     clearTimeout(this.timer);
@@ -258,7 +273,7 @@ export class Outbox {
     if (!picture) return this.drop(label);
     const start = this.now();
     const answer = await this.post(key, picture, Math.max(0, Math.round(start - picture.at)));
-    if (typeof answer?.json?.deletes === "number") this.hear(answer.json.deletes);
+    if (typeof answer?.json?.deletes === "number") this.heard(answer.json.deletes);
     if (!this.on) return;
     if (this.now() - start > SLOW_MS) this.slow = true;
     // Perhaps it arrived, but the server stores the same picture once.
@@ -285,14 +300,15 @@ export class Outbox {
   }
 
   /** The server says the phone's number in each answer. */
-  private hear(deletes: number): void {
+  heard(deletes: number): void {
     if (deletes === this.known) return;
     this.known = deletes;
     this.o.onDeletes?.(deletes);
+    this.next();
   }
 
   /** Its key doesn't work any more, and with another key these are never welcome again. */
-  private async out(): Promise<void> {
+  async out(): Promise<void> {
     await this.queue(async () => this.remove(await this.o.shelf.list()));
     this.update({ trouble: "removed" });
   }

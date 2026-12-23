@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askTraining, TrainingError, trainingExists, type TrainingEvening } from "./api";
+import { askTraining, TrainingError, trainingExists, type TrainingEvening } from "./trainingApi";
 import { savedKey, saveKey } from "./phone";
 import {
   codeProblem,
@@ -182,10 +182,15 @@ describe("asking the server", () => {
       [413, "too-large"],
       [500, "failed"],
     ] as const) {
-      answer(status);
+      answer(status, '{"error":"No"}');
       expect(await problem()).toEqual([expected, null]);
+      // Not from Knurl, but from something in front of it.
+      for (const other of ["", "404 page not found", '{"message":"No"}', "null"]) {
+        answer(status, other);
+        expect(await problem(), other).toEqual(["offline", null]);
+      }
     }
-    answer(429, "", { "retry-after": "37" });
+    answer(429, '{"error":"No"}', { "retry-after": "37" });
     expect(await problem()).toEqual(["too-many", 37]);
     const fetched = answer(200, "{}");
     for (const impossible of ["two words", "é", ""]) expect(await problem(impossible)).toEqual(["code", null]);

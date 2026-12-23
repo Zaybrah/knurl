@@ -3,17 +3,18 @@ import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import type { ServerMessage } from "@knurl/protocol";
 import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { cameraViews, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
-import { CameraLogPanel, RecordingPill, useCameraLog } from "../components/CameraLogPanel";
+import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
+import { CameraSigns } from "../components/CameraSigns";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending, type QueuedCommand } from "../pending";
-import { useScoringFirst, useTraining } from "../training/useTraining";
+import { isSaving, useScoringFirst, useTraining } from "../training/useTraining";
 import { useCameraStatus } from "../useCameraStatus";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useDetector } from "../useDetector";
@@ -21,6 +22,8 @@ import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
 import { CameraModelPage, STATUS_TEXT } from "./CameraModelPage";
+
+const never = () => () => undefined;
 
 type Source = "manual" | "model";
 const SOURCE_KEY = "knurl.cameraSource";
@@ -78,6 +81,11 @@ export function Camera({ code }: { code: string }) {
     };
   }, []);
   const useModel = source === "model" && installed === true;
+  // Everyone in the room is told, also before the first picture. Without the model there are none.
+  const saving = useSyncExternalStore(
+    training?.subscribe ?? never,
+    () => training !== null && isSaving(training.current()),
+  );
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
@@ -157,6 +165,7 @@ export function Camera({ code }: { code: string }) {
     modelState.status,
     modelViews.id,
     model.lastFrameAt,
+    saving && useModel,
   );
 
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
@@ -233,6 +242,7 @@ export function Camera({ code }: { code: string }) {
         onVideo={setVideo}
         drawn={drawn}
         log={log}
+        training={training}
         source={sourceChoice}
       >
         {scoring}
@@ -248,7 +258,8 @@ export function Camera({ code }: { code: string }) {
           <span className="dot dot--ok" aria-hidden="true" />
           <span data-testid="detector-status">{STATUS_TEXT.ready}</span>
         </span>
-        <RecordingPill log={log} />
+        {/* No pictures while someone taps: only what the model sees is saved. */}
+        <CameraSigns log={log} training={null} />
         {sourceChoice}
       </div>
       {installed === true ? (

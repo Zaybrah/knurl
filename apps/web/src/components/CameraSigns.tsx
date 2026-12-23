@@ -1,0 +1,42 @@
+import { useSyncExternalStore } from "react";
+import type { CameraLog } from "../cameraLog";
+import { isSaving, type Training, type TrainingState } from "../training/useTraining";
+
+interface Sign {
+  text: string;
+  bad: boolean;
+  testId: string;
+}
+
+function picturesSign(s: TrainingState): Sign | null {
+  if (!s.saving) return null;
+  const text = !isSaving(s) ? "Pictures stopped" : s.late ? "Saving, not sent" : "Saving pictures";
+  return { text, bad: text !== "Saving pictures", testId: "saving-pictures" };
+}
+
+const never = () => () => undefined;
+const nothing = () => null;
+
+/** What this phone keeps while it watches, next to the camera's status: training pictures, a log, or both. */
+export function CameraSigns({ log, training }: { log: CameraLog; training: Training | null }) {
+  const { recording, full, problem } = useSyncExternalStore(log.subscribe, log.current);
+  const pictures = useSyncExternalStore(training?.subscribe ?? never, training?.current ?? nothing);
+  const signs = [
+    pictures && picturesSign(pictures),
+    recording || problem
+      ? {
+          text: problem ? "Log stopped" : full ? "Recording (full)" : "Recording log",
+          bad: problem !== null,
+          testId: "log-recording",
+        }
+      : null,
+  ].filter((s): s is Sign => s !== null);
+  if (signs.length === 0) return null;
+  const line = ({ text, bad, testId }: Sign, className?: string) => (
+    <span key={testId} className={className} data-testid={testId}>
+      <span className={bad ? "dot dot--bad" : "dot"} aria-hidden="true" />
+      {text}
+    </span>
+  );
+  return signs.length === 1 ? line(signs[0]!, "pill") : <div className="camera-signs">{signs.map((s) => line(s))}</div>;
+}

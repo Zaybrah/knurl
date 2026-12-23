@@ -2,7 +2,7 @@ import { Banner, Button } from "@knurl/ui";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { askTraining, TrainingError, type EveningPictures, type PictureInfo } from "../training/api";
+import { askTraining, TrainingError, type EveningPictures, type PictureInfo } from "../training/trainingApi";
 import { useTrainingPicture } from "../training/useTrainingPicture";
 import { eveningTitle, letter, outcome, pictureText, question } from "../training/words";
 
@@ -38,6 +38,8 @@ export function TrainingPictures({
 }) {
   const [data, setData] = useState<EveningPictures | null>(null);
   const [problem, setProblem] = useState<"load" | "refused" | "unknown" | null>(null);
+  /** The list couldn't be fetched again. */
+  const [stale, setStale] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [count, setCount] = useState(AT_FIRST);
   const [said, setSaid] = useState("");
@@ -61,9 +63,13 @@ export function TrainingPictures({
     const why = e instanceof TrainingError ? e.problem : null;
     if (why === "code") return onLocked();
     if (what === "load" || why !== "offline") return setProblem(what);
-    // It may be gone: then the list says so.
     setProblem("unknown");
-    askTraining<EveningPictures>({ code }, "GET", `/evenings/${evening}`).then(setData, () => undefined);
+    look();
+  };
+  /** After a delete without an answer: it may be gone, and then the list says so. */
+  const look = () => {
+    setStale(false);
+    askTraining<EveningPictures>({ code }, "GET", `/evenings/${evening}`).then(setData, () => setStale(true));
   };
   useEffect(() => {
     let live = true;
@@ -298,7 +304,11 @@ export function TrainingPictures({
         <p role="status" data-testid="training-said">
           {said}
         </p>
-        {(problem === "refused" || problem === "unknown") && <Banner tone="bad">{outcome[problem]("deleted")}</Banner>}
+        {(problem === "refused" || problem === "unknown") && (
+          <Banner tone="bad" {...(problem === "unknown" && stale && { action: { label: "Refresh", onClick: look } })}>
+            {outcome[problem]("deleted")}
+          </Banner>
+        )}
       </div>
     </>
   );
