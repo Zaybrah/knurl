@@ -175,6 +175,15 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   await shot(p.camera, "camera-320");
   await p.camera.setViewportSize({ width: 390, height: 844 });
   await shot(p.camera, "camera-390");
+  // Nothing about tapping here, also when the camera can't see the board: people score on a remote.
+  const line = p.camera.getByTestId("counting-line");
+  await expect(line).toBeEmpty();
+  await p.away(true);
+  await expect(status).toHaveText("Board not in view", { timeout: 10_000 });
+  await expect(line).toBeEmpty();
+  await shot(p.camera, "camera-lost-390");
+  await p.away(false);
+  await expect(status).toHaveText("Watching, not scoring");
 
   // The evening before it, and this one, which stays for testing only.
   const owner = await other.newPage();
