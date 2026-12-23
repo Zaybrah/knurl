@@ -21,9 +21,18 @@ async function room(browser: Browser) {
   return { ctx, scoreboard, code };
 }
 
-async function cameraWithModel(browser: Browser, code: string, body: Buffer): Promise<Page> {
-  const ctx = await browser.newContext({ viewport: { width: 412, height: 900 }, permissions: ["camera"] });
-  await ctx.route(MODEL, (route) => route.fulfill({ status: 200, contentType: "application/octet-stream", body }));
+async function cameraWithModel(
+  browser: Browser,
+  code: string,
+  body: Buffer,
+  { viewport = { width: 412, height: 900 }, sendModel = Promise.resolve() } = {},
+): Promise<Page> {
+  const ctx = await browser.newContext({ viewport, permissions: ["camera"] });
+  await ctx.route(MODEL, async (route) => {
+    // The page asks whether there is a model at once; the file itself can come later.
+    if (route.request().method() !== "HEAD") await sendModel;
+    await route.fulfill({ status: 200, contentType: "application/octet-stream", body });
+  });
   const camera = await ctx.newPage();
   await camera.goto(`/r/${code}/camera`);
   await expectOpen(camera);
@@ -58,6 +67,75 @@ test("with the model file on the server, the camera model scores darts and the c
   await camera.reload();
   await expect(select).toHaveValue("model");
   await expect(camera.getByTestId("camera-video")).toBeVisible();
+  await camera.context().close();
+  await ctx.close();
+});
+
+/** A moment to wait for, and to say that it has come. */
+function moment() {
+  let come!: () => void;
+  const wait = new Promise<void>((resolve) => (come = resolve));
+  return { wait, come };
+}
+
+test("the camera model scores with the camera picture below the edge of a small screen", async ({ browser }) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const model = moment();
+  const options = { viewport: { width: 320, height: 640 }, sendModel: model.wait };
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()), options);
+  await camera.getByLabel("Scoring source").selectOption("model");
+  const video = camera.getByTestId("camera-video");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
+  // Browsers pause some videos that are scrolled out of view, a moment later.
+  await video.scrollIntoViewIfNeeded();
+  await expect(video).toBeInViewport();
+  await camera.waitForTimeout(500);
+  await camera.evaluate(() => scrollTo(0, 0));
+  await expect(video).not.toBeInViewport();
+  await camera.waitForTimeout(1500);
+  model.come();
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
+  await camera.waitForTimeout(4000);
+  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(video).not.toBeInViewport();
+  await camera.context().close();
+  await ctx.close();
+});
+
+test("a frozen camera picture shows as paused, and scoring starts once it moves", async ({ browser }) => {
+  const { ctx, scoreboard, code } = await room(browser);
+  const model = moment();
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()), { sendModel: model.wait });
+  const status = camera.getByTestId("detector-status");
+  const video = camera.getByTestId("camera-video");
+  /** The browser pauses the video and doesn't let the page start it again. */
+  const freeze = () =>
+    video.evaluate((v: HTMLVideoElement) => {
+      v.play = () => new Promise(() => {});
+      v.pause();
+    });
+  const unfreeze = () =>
+    video.evaluate((v: HTMLVideoElement) => {
+      delete (v as { play?: unknown }).play;
+      return v.play();
+    });
+  await camera.getByLabel("Scoring source").selectOption("model");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
+  await freeze();
+  model.come();
+  await expect(status).toHaveText("Camera paused", { timeout: 30_000 });
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
+  await unfreeze();
+  await expect(status).toHaveText("Ready");
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
+
+  await freeze();
+  await expect(status).toHaveText("Camera paused", { timeout: 10_000 });
+  await unfreeze();
+  await expect(status).toHaveText("Ready");
+  // Paused by the browser and free to go on: the page starts it again itself.
+  await video.evaluate((v: HTMLVideoElement) => v.pause());
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
   await camera.context().close();
   await ctx.close();
 });

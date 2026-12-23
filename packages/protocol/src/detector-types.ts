@@ -11,7 +11,8 @@ export interface DetectedDart {
   confidence?: number;
 }
 
-export type DetectorStatus = "starting" | "ready" | "no-board" | "error";
+/** `paused`: no new camera frame has come in for a few seconds. It goes on by itself when one does. */
+export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "error";
 
 export type DetectorEvent =
   | { type: "dart"; dart: DetectedDart }

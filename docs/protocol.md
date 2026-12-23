@@ -395,7 +395,7 @@ A detector that only reports segments, without positions, works fine: its darts 
 type DetectorEvent =
   | { type: "dart"; dart: { segment: string; x?: number; y?: number; confidence?: number } }
   | { type: "takeout" }
-  | { type: "status"; status: "starting" | "ready" | "no-board" | "error"; message?: string };
+  | { type: "status"; status: "starting" | "ready" | "no-board" | "paused" | "error"; message?: string };
 
 interface Detector<Video = unknown> {
   readonly id: string; // "manual", "knurl-onnx", ...

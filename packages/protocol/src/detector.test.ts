@@ -256,6 +256,121 @@ describe("fromFrameDetector lifecycle", () => {
     expect(detect.mock.calls.length).toBeGreaterThan(callsAfterError);
   });
 
+  // Timers exist everywhere, but this package has no DOM or Node types.
+  const later = (ms: number) =>
+    new Promise<void>((ok) =>
+      (globalThis as unknown as { setTimeout(f: () => void, ms: number): void }).setTimeout(ok, ms),
+    );
+  /** A video whose frame callbacks can stay away, while its frame count says whether there are new pictures. */
+  const camera = () => {
+    const callbacks = new Map<number, () => void>();
+    let handles = 0;
+    const video = {
+      frames: 1,
+      requestVideoFrameCallback: (cb: () => void) => (callbacks.set(++handles, cb), handles),
+      cancelVideoFrameCallback: (h: number) => void callbacks.delete(h),
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: video.frames }),
+    };
+    return {
+      video,
+      waiting: () => callbacks.size,
+      present: () => [...callbacks].forEach(([h, cb]) => (callbacks.delete(h), cb())),
+    };
+  };
+  const run = async (detect: (v: object) => Promise<FrameResult>, video: object) => {
+    vi.useFakeTimers();
+    let t = 0;
+    const d = fromFrameDetector({ id: "f", label: "F", detector: { detect }, now: () => t });
+    const events: DetectorEvent[] = [];
+    await d.start({ video, emit: (e) => events.push(e), signal: controller().signal });
+    return {
+      stop: () => d.stop(),
+      statuses: () => events.flatMap((e) => (e.type === "status" ? [e.status] : [])),
+      darts: () => events.filter((e) => e.type === "dart").length,
+      pass: async (ms: number, each: () => void = () => {}) => {
+        for (let i = 0; i < ms; i += 50) {
+          t += 50;
+          each();
+          await vi.advanceTimersByTimeAsync(50);
+        }
+      },
+    };
+  };
+
+  it("goes on by itself when frame callbacks stay away", async () => {
+    const c = camera();
+    const detect = vi.fn((_: object) => Promise.resolve(stable()));
+    const r = await run(detect, c.video);
+    await r.pass(3000, () => c.video.frames++);
+    expect(r.darts()).toBe(1);
+    expect(r.statuses()).toEqual(["starting", "ready"]);
+    await r.stop();
+    expect(c.waiting()).toBe(0);
+  });
+
+  it("never runs two passes at once, or more than maxFps, whoever calls first", async () => {
+    const c = camera();
+    let busy = 0;
+    let most = 0;
+    const detect = vi.fn(async (_: object) => {
+      most = Math.max(most, ++busy);
+      await later(700);
+      busy--;
+      return stable();
+    });
+    const r = await run(detect, c.video);
+    await r.pass(7000, () => (c.video.frames++, c.present()));
+    expect(most).toBe(1);
+    expect(detect.mock.calls.length).toBeGreaterThan(5);
+    await r.stop();
+
+    const quick = vi.fn((_: object) => Promise.resolve(stable()));
+    const q = await run(quick, c.video);
+    await q.pass(2000, () => (c.video.frames++, c.present()));
+    expect(quick.mock.calls.length).toBeLessThanOrEqual(21);
+    await q.stop();
+  });
+
+  it("says it is paused when no new frame comes in, and recovers by itself", async () => {
+    const c = camera();
+    let darts = [tip(0, -103, "T20")];
+    const detect = vi.fn((_: object) => Promise.resolve(frame(...darts)));
+    const r = await run(detect, c.video);
+    await r.pass(1000, () => (c.video.frames++, c.present()));
+    // The picture is frozen: looking at it again says nothing.
+    await r.pass(500);
+    const before = detect.mock.calls.length;
+    await r.pass(2000);
+    expect(r.statuses()).toEqual(["starting", "ready"]);
+    await r.pass(2000);
+    expect(r.statuses()).toEqual(["starting", "ready", "paused"]);
+    expect(detect.mock.calls.length).toBe(before);
+    darts = [...darts, tip(40, 40, "S18")];
+    await r.pass(1000, () => (c.video.frames++, c.present()));
+    expect(r.statuses()).toEqual(["starting", "ready", "paused", "ready"]);
+    expect(r.darts()).toBe(2);
+    await r.stop();
+    await r.pass(5000);
+    expect(r.statuses()).toHaveLength(4);
+  });
+
+  it("also says so when the model hangs, or when a video without a frame count is paused", async () => {
+    const hanging = await run(() => new Promise<FrameResult>(() => {}), {});
+    await hanging.pass(5000);
+    expect(hanging.statuses()).toEqual(["starting", "paused"]);
+    await hanging.stop();
+
+    const video = { paused: false };
+    const r = await run(() => Promise.resolve(stable()), video);
+    await r.pass(1000);
+    video.paused = true;
+    await r.pass(5000);
+    video.paused = false;
+    await r.pass(1000);
+    expect(r.statuses()).toEqual(["starting", "ready", "paused", "ready"]);
+    await r.stop();
+  });
+
   it("emits nothing after stop, even when a pending frame fails", async () => {
     vi.useFakeTimers();
     let reject: (e: Error) => void = () => {};
