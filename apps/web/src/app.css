@@ -1660,6 +1660,10 @@ a {
 .camera-hint:empty {
   position: absolute;
 }
+.board-empty {
+  display: grid;
+  gap: var(--k-space-2);
+}
 .camera-reminder {
   font-size: var(--k-text-sm);
   color: var(--k-ink-muted);

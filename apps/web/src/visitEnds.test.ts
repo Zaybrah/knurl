@@ -67,3 +67,18 @@ it("gives the darts back when that is undone, and only then", () => {
   ends.received(state(0, "undo"));
   expect(calls()).toBe("over");
 });
+
+it("clears the count when someone says that the board is empty, and no undo brings that back", () => {
+  const { ends, calls } = setUp();
+  ends.boardIsEmpty();
+  expect(calls()).toBe("over");
+  ends.received(state(0, "undo"));
+  ends.received(state(1, "takeout"));
+  ends.received(state(0, "undo"));
+  expect(calls()).toBe("over");
+  // After a new dart everything is as before.
+  ends.event(dart);
+  ends.received(state(1, "takeout"));
+  ends.received(state(0, "undo"));
+  expect(calls()).toBe("over,back");
+});

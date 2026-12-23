@@ -1,8 +1,21 @@
 import { expect, it } from "vitest";
-import { countingText } from "./counting";
+import type { DetectorEvent } from "@knurl/protocol/detector";
+import { countedAfter, countingText, NOTHING_COUNTED, type Counted, type Place } from "./counting";
+
+const dart: DetectorEvent = { type: "dart", dart: { segment: "S20" } };
+const takeout: DetectorEvent = { type: "takeout" };
+const starting: DetectorEvent = { type: "status", status: "starting" };
+const lost: DetectorEvent = { type: "status", status: "no-board" };
+const at = (turn: number, game = "g1"): Place => ({ game, turn });
+const after = (...events: [Parameters<typeof countedAfter>[1], (Place | null)?][]): Counted =>
+  events.reduce((c, [e, place]) => countedAfter(c, e, place), NOTHING_COUNTED);
 
 const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
-  countingText({ status: "ready", waiting: false, settling: false, darts: 0, over: false, ...o });
+  countingText({
+    ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false },
+    ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, hint: null },
+    ...o,
+  });
 const STARTING = { status: "Starting", line: "Darts don't count yet.", unsure: true };
 
 it("says whether darts count, and what to do when they don't", () => {
@@ -26,4 +39,67 @@ it("says whether darts count, and what to do when they don't", () => {
 it("leaves it to the camera's own problem, if it has one", () => {
   for (const status of ["no-board", "paused", "error", "unavailable"] as const)
     expect(says({ status, waiting: true })).toBeNull();
+});
+
+it("remembers the darts it counted until the board is empty, and for which visit each was", () => {
+  expect(after([dart], [dart, at(0)], [lost, at(0)], [dart, at(1)]).darts).toEqual([null, at(0), at(1)]);
+  expect(after([dart, at(0)], [takeout, at(0)]).darts).toEqual([]);
+  // It starts looking from scratch, and will see what is still there as new.
+  expect(after([dart, at(0)], [starting]).darts).toEqual([]);
+});
+
+it("forgets them when a person ends the visit, until that is taken back", () => {
+  const over = [[dart, at(0)], [dart, at(0)], ["over"]] as const;
+  expect(after(...over.map((e) => [...e] as [(typeof e)[0], Place?])).darts).toEqual([]);
+  expect(after([dart, at(0)], ["over"], ["over"], ["back"]).darts).toEqual([at(0)]);
+  expect(after([dart, at(0)], ["over"], [dart, at(1)], ["back"]).darts).toEqual([at(1)]);
+  expect(after([dart, at(0)], ["over"], [takeout, at(1)], ["back"]).darts).toEqual([]);
+});
+
+it("remembers in which game it counted, also when the darts are out", () => {
+  expect(after([dart, at(0)], [takeout]).game).toBe("g1");
+  expect(after([dart, at(0)], [takeout], [dart]).game).toBe("g1");
+  expect(after([dart, at(0)], ["over"], ["back"], [starting]).game).toBe("g1");
+  expect(after([dart]).game).toBeNull();
+});
+
+const BEFORE = { status: "Take all darts out", line: "New ones may not count.", unsure: true, asks: true };
+
+it("asks for the darts when the visit is complete", () => {
+  expect(says({ counted: after([dart, at(3)]) })).toEqual({ status: "Counting darts" });
+  expect(says({ over: true, counted: after([dart, at(3)]) })).toEqual({ status: "Take the darts out" });
+});
+
+it("asks for darts from before: at once in a new game, and after a moment in a new turn", () => {
+  for (const pulling of [true, false]) {
+    expect(says({ pulling, counted: after([dart]) })).toEqual(BEFORE);
+    expect(says({ pulling, counted: after([dart, at(3, "g0")]) })).toEqual(BEFORE);
+  }
+  const last = after([dart, at(2)], [dart, at(3)]);
+  expect(says({ pulling: true, counted: last })).toEqual({ status: "Counting darts" });
+  expect(says({ pulling: false, counted: last })).toEqual(BEFORE);
+  // The turn was undone: the darts are from this one again.
+  expect(says({ place: at(2), counted: after([dart, at(2)]) })).toEqual({ status: "Counting darts" });
+  // Also when it has been long without a dart: with these in the board there may never be one.
+  expect(says({ longWithout: true, counted: after([dart]) })).toEqual(BEFORE);
+});
+
+it("says after a long time that it has seen no dart, and what may help, until it counts one", () => {
+  const line = (o: Parameters<typeof says>[0]) => says({ longWithout: true, ...o })!.line;
+  expect(line({})).toBe("No darts seen yet. Tap them below.");
+  expect(line({ hint: "far" })).toBe("No darts seen? Move the phone closer.");
+  expect(line({ hint: "steep" })).toBe("No darts seen? Move it more to the front.");
+  // Not about a phone that works, and not too soon.
+  expect(says({ hint: "far" })!.line).toBeUndefined();
+  expect(line({ hint: "far", counted: after([dart, at(0)], [takeout]) })).toBeUndefined();
+  // One in the game before says nothing about this one.
+  expect(line({ counted: after([dart, at(0, "g0")], [takeout]) })).toBeDefined();
+});
+
+it("asks whether the board is empty only where it asked to take darts out", () => {
+  const asks = (o: Parameters<typeof says>[0]) => says(o)!.asks === true;
+  expect([0, 1, 2, 3].map((darts) => asks({ waiting: true, darts }))).toEqual([true, false, false, true]);
+  // Then "Darts out" does it.
+  expect(asks({ over: true })).toBe(false);
+  expect(asks({ longWithout: true })).toBe(false);
 });
