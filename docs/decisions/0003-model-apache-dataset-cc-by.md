@@ -1,6 +1,6 @@
 # 0003. Release the model under Apache-2.0 and the dataset under CC BY 4.0
 
-- Status: accepted
+- Status: superseded by [0007](0007-own-pictures-private.md)
 - Date: 2026-12-19
 
 ## Context
