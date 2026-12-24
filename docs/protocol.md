@@ -123,6 +123,8 @@ The darts were pulled from the board: the turn ends and the next player is up. D
 { "type": "takeout" }
 ```
 
+`source` (optional): `manual` when a person tapped it, also on a camera's own screen.
+
 ### `correct`
 
 Replaces any dart in the game: `turn` is the 0-based turn number in the game, `index` the dart in that turn (0–2).
@@ -229,6 +231,8 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 ### `members`
 
 Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`, and also `"pictures": true` in it while it saves [training pictures](self-hosting.md#training-pictures).
+
+On a [test evening](self-hosting.md#test-evenings) the message also has `"testEvening": true`. People then score by hand: the server doesn't count what a camera reports. From a camera, only a `throw` or `takeout` with `"source": "manual"` counts then. Anything else gets `{ "type": "ack", "op": "…", "result": "late" }`. A camera needn't send them.
 
 ```json
 {

@@ -7,6 +7,7 @@ import type { Look, Score } from "./chooser";
 import type { Trouble } from "./outbox";
 import { KEY, saveDeletes, savedKey, saveKey } from "./phone";
 import type { TrainingSession } from "./trainingSession";
+import type { RoomConnection } from "../useRoom";
 
 /** Only a phone with a key asks anything, so no other one loads this. */
 const api = () => import("./trainingApi");
@@ -27,6 +28,8 @@ export interface TrainingState {
   /** Some were thrown away, because this phone has no more room. */
   thrownAway: boolean;
   trouble: Trouble | null;
+  /** No connection to the room, so no pictures for now. */
+  paused: boolean;
   /** Whether the switch is on the page. "gone": not yet, or no longer. */
   control: "shown" | "gone" | "failed";
   /** Sending has failed for five minutes in a row. */
@@ -61,7 +64,7 @@ export class Training {
   private closing: Promise<void> = Promise.resolve();
   private scoring = { dartsWait: false, playing: false };
   private open = false;
-  private connected = false;
+  private told = false;
   private key = savedKey()?.key;
 
   constructor(
@@ -79,6 +82,7 @@ export class Training {
       thrownAway: false,
       trouble: null,
       late: false,
+      paused: false,
       control: "gone",
     };
   }
@@ -182,15 +186,22 @@ export class Training {
     }
   }
 
+  /** For the whole room: no camera scores, and people do it by hand. Fails without an answer, and during a game. */
+  async testEvening(on: boolean, clientId: string | null): Promise<void> {
+    const { askTraining } = await api();
+    await askTraining({ key: savedKey()?.key ?? "" }, "POST", "/test-evening", { room: this.room, clientId, on });
+  }
+
   /** There may be room again. */
   async tryAgain(): Promise<void> {
     await this.count().catch(() => undefined);
     if (!this.noRoom) this.session?.outbox.tryAgain();
   }
 
-  /** Without a connection the TV can't say that pictures are saved, so then none are made. */
-  inRoom(connected: boolean): void {
-    this.connected = connected;
+  /** `told`: the TV says that this phone saves pictures. None are made before that. `paused`: the connection is lost. */
+  inRoom({ told, paused }: { told: boolean; paused: boolean }): void {
+    this.told = told;
+    if (paused !== this.state.paused) this.update({ paused });
     this.allow();
   }
 
@@ -201,7 +212,7 @@ export class Training {
   }
 
   private allow(): void {
-    this.session?.camera.allow(this.connected && this.state.control === "shown");
+    this.session?.camera.allow(this.told && this.state.control === "shown");
   }
 
   look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
@@ -307,8 +318,12 @@ export function useTraining(room: string): Training | null {
   return training;
 }
 
-export function useInRoom(training: Training | null, connected: boolean): void {
-  useEffect(() => training?.inRoom(connected), [training, connected]);
+export function useInRoom(training: Training | null, room: RoomConnection): void {
+  const me = room.members.find((m) => m.clientId === room.clientId);
+  // What the server sends to everyone, so the TV has it too.
+  const told = room.status === "open" && me?.camera?.pictures === true;
+  const paused = room.status === "reconnecting";
+  useEffect(() => training?.inRoom({ told, paused }), [training, told, paused]);
 }
 
 export function useScoringFirst(training: Training | null, dartsWait: boolean, game: GameState | null): void {

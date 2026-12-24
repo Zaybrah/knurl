@@ -107,6 +107,12 @@ a {
   font-size: var(--k-text-sm);
   color: var(--k-ink-muted);
 }
+/* At 320 px, "Room WQS7QP · Test evening" fits just beside "Connected". */
+@media (max-width: 340px) {
+  .phone-bar.spread {
+    gap: var(--k-space-2);
+  }
+}
 .phone-title {
   font-size: var(--k-text-2xl);
   font-weight: var(--k-weight-bold);
@@ -602,12 +608,12 @@ a {
   white-space: nowrap;
 }
 /* For everyone in the room, so it stands out from the rest of the bar and is never cut short. */
-.tv-bar .device--pictures {
+.tv-bar .device--ink {
   max-width: 16em;
   color: var(--k-ink);
   font-weight: var(--k-weight-medium);
 }
-.tv-bar .device--pictures svg {
+.tv-bar .device--ink svg {
   width: calc(var(--k-u) * 30);
   height: calc(var(--k-u) * 30);
   margin-right: 0.3em;
@@ -822,6 +828,10 @@ a {
   margin-top: calc(var(--k-u) * 24);
   padding-top: calc(var(--k-u) * 40);
   border-top: 1px solid var(--k-line);
+}
+.tv-devices__test {
+  font-weight: inherit;
+  color: var(--k-ink);
 }
 .tv-start {
   margin-top: calc(var(--k-u) * 24);

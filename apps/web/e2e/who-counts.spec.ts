@@ -56,6 +56,8 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await noProblems(p.camera, "tapping without a game");
     await shot(p.camera, `tapping-no-game-${size}`);
     await p.start();
+    // The game has reached the phone: only then is the panel small.
+    await expect(p.camera.getByRole("button", { name: "Darts out" })).toBeVisible();
     if (viewport.height > 740) await expect(p.panel).toContainText("Tap each dart on the board below.");
     // One row on a small phone, so that everything fits. The title can take two lines.
     else {
@@ -284,7 +286,7 @@ test("the TV says of each camera whether it counts, and nowhere that it is ready
   await noProblems(p.tv, "lobby");
   await shot(p.tv, "lobby-1280");
   await p.start();
-  await expect(top).toHaveText("2 cameras");
+  await expect(top).toHaveText("Camera");
   await p.camera.close();
   await expect(top).toHaveText("Camera: not counting");
   await shot(p.tv, "tv-tapping-1280");

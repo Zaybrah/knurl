@@ -26,7 +26,7 @@ import { useDetector } from "../useDetector";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
-import { AFTER_GAME, CameraModelPage, NO_GAME } from "./CameraModelPage";
+import { CameraModelPage, noGameText } from "./CameraModelPage";
 
 const never = () => () => undefined;
 
@@ -79,7 +79,7 @@ export function Camera({ code }: { code: string }) {
     ).game;
   }, [snapshot, pending, manual]);
   useScoringFirst(training, pending.length > 0, game);
-  useInRoom(training, room.status === "open");
+  useInRoom(training, room);
   useWakeLock(true);
   const [source, setSource] = useState<Source | null>(savedSource);
   // null while checking whether this server has the model file. An answer that comes late still counts.
@@ -128,7 +128,8 @@ export function Camera({ code }: { code: string }) {
       // What people tapped in while it waited says nothing about the camera.
       if (start === null) setCounted((c) => countedAfter(c, "counts", ahead()?.expect));
     };
-    return new EmptyFirst(turn, onWait, modelViews.emptyBoard);
+    // On a test evening its darts don't count at all, and the pictures of them shouldn't wait.
+    return new EmptyFirst(() => (ahead()?.testEvening ? false : turn()), onWait, modelViews.emptyBoard);
   }, [turn, ahead, modelViews]);
   const drawn = useMemo(() => new DrawnBoard(), []);
   const drawingFailed = useCallback(
@@ -166,7 +167,8 @@ export function Camera({ code }: { code: string }) {
       const now = ahead();
       const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
       if (id === model.id) setCounted((c) => countedAfter(c, e, now && !now.game.finished ? now.expect : null));
-      if (!now) return;
+      // On a test evening people score, and nobody may see what the model counted.
+      if (!now || (id === model.id && now.testEvening)) return;
       if (e.type === "dart") {
         const { segment, x, y, confidence } = e.dart;
         if (!isSegment(segment)) return;
@@ -178,7 +180,7 @@ export function Camera({ code }: { code: string }) {
         queue({ type: "throw", dart, source: id, ...(view && { view }) }, now.expect);
       } else if (e.type === "takeout") {
         // The server knows which darts the model saw, so its takeout never ends another player's visit.
-        queue({ type: "takeout", ...(view && { view }) }, now.expect);
+        queue({ type: "takeout", ...(id === manual.id && { source: id }), ...(view && { view }) }, now.expect);
         if (id === manual.id) ends.clear(now.expect.turn);
       }
     },
@@ -310,7 +312,7 @@ export function Camera({ code }: { code: string }) {
 
   return (
     <main className="phone">
-      <PhoneBar code={code} room={room} context="Tapping" />
+      <PhoneBar code={code} room={room} context={room.testEvening ? "Test evening" : "Tapping"} />
       <TappingPanel
         why={
           installed === false
@@ -328,11 +330,11 @@ export function Camera({ code }: { code: string }) {
         <CameraSigns log={log} training={null} />
       </TappingPanel>
       {!game ? (
-        <p className="does-it-count">{NO_GAME}</p>
+        <p className="does-it-count">{noGameText(game, room.testEvening)}</p>
       ) : game.finished ? (
         <>
           <GameResult game={game} as="h2" className="phone-title" />
-          <p className="does-it-count">{AFTER_GAME}</p>
+          <p className="does-it-count">{noGameText(game, room.testEvening)}</p>
         </>
       ) : (
         <>
@@ -342,7 +344,7 @@ export function Camera({ code }: { code: string }) {
           {scoring}
         </>
       )}
-      <TrainingSwitch training={training} tapping />
+      <TrainingSwitch training={training} room={room} tapping />
       <CameraLogPanel log={log} available={false} />
     </main>
   );

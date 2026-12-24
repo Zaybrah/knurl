@@ -33,8 +33,12 @@ import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import type { RoomConnection } from "../useRoom";
 
 /** Nothing that is thrown counts then, and people should know. */
-export const NO_GAME = "Darts don't count yet. Start a game on the TV or a remote.";
-export const AFTER_GAME = "Darts don't count until the next game.";
+export const noGameText = (finished: GameState | null, testEvening: boolean) =>
+  testEvening
+    ? "Test evening: the camera only watches and its darts don't count. Score every dart on a remote."
+    : finished
+      ? "Darts don't count until the next game."
+      : "Darts don't count yet. Start a game on the TV or a remote.";
 
 const STATUS_TEXT: Record<Exclude<ShownStatus, "ready">, string> = {
   starting: "Starting",
@@ -122,6 +126,7 @@ export function CameraModelPage({
   children: ReactNode;
 }) {
   const playing = game !== null && !game.finished;
+  const { testEvening } = room;
   const { video, error } = useCameraStream(useModel, onVideo);
   const landscape = useMedia(LANDSCAPE);
   const detected = useShownStatus(useModel ? detector.status : "starting", playing);
@@ -133,7 +138,8 @@ export function CameraModelPage({
   const status: ShownStatus = unavailable ? "unavailable" : detected;
   const unasked = counted.darts.filter((d) => d === null).length;
   const counting = useCounting({
-    game: playing ? game : null,
+    // On a test evening it would tell what the camera counted, and people score on a remote.
+    game: playing && !testEvening ? game : null,
     id: room.snapshot?.id,
     connected: room.status === "open",
     // What another camera counted, this one may just have seen later.
@@ -160,19 +166,32 @@ export function CameraModelPage({
       <div className="camera-screen">
         <div className="camera-bar">
           <div className="camera-bar__room">
-            <PhoneBar code={code} room={room} context="Camera" offlineLine="Offline · scores are safe" />
+            <PhoneBar
+              code={code}
+              room={room}
+              context={testEvening ? "Test evening" : "Camera"}
+              offlineLine="Offline · scores are safe"
+            />
           </div>
           {landscape && signs}
         </div>
         {/* The picture keeps its place in the page: a new video element would restart the camera. */}
         <div className="camera-top">
-          <Picture video={video} status={status} tone={tone} drawn={drawn} playing={playing} />
+          <Picture
+            video={video}
+            status={status}
+            tone={tone}
+            drawn={drawn}
+            playing={playing}
+            testEvening={testEvening}
+          />
           <div className="camera-side">
             <div className="camera-now" ref={now}>
               <p className="camera-status" role="status">
                 <span className={`dot dot--${tone}`} aria-hidden="true" />
                 <span data-testid="detector-status">
-                  {counting?.status ?? (status === "ready" ? "Board found" : STATUS_TEXT[status])}
+                  {counting?.status ??
+                    (status !== "ready" ? STATUS_TEXT[status] : testEvening ? "Watching, not scoring" : "Board found")}
                 </span>
               </p>
               {playing && (
@@ -193,12 +212,12 @@ export function CameraModelPage({
               <>
                 {game && <GameResult game={game} as="h2" className="phone-title" />}
                 <p className="does-it-count" role="status" data-testid="does-it-count">
-                  {unasked > 0 ? seenWithoutGame(unasked) : game ? AFTER_GAME : NO_GAME}
+                  {unasked > 0 && !testEvening ? seenWithoutGame(unasked) : noGameText(game, testEvening)}
                 </p>
                 {!game && (
                   <>
                     <Aim status={status} hints={drawn.hints} />
-                    <p className="camera-reminder">Experimental: check every dart.</p>
+                    {!testEvening && <p className="camera-reminder">Experimental: check every dart.</p>}
                   </>
                 )}
               </>
@@ -222,10 +241,12 @@ export function CameraModelPage({
               </div>
             )}
             {source}
-            <p className="muted">
-              Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
-              missed. Correct a wrong one from a remote.
-            </p>
+            {!testEvening && (
+              <p className="muted">
+                Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
+                missed. Correct a wrong one from a remote.
+              </p>
+            )}
             {!cameraAllowed() ? (
               <p role="alert" data-testid="camera-insecure">
                 The camera needs a secure (HTTPS) connection. See the self-hosting guide for HTTPS options.
@@ -242,7 +263,7 @@ export function CameraModelPage({
                 {detector.message}
               </p>
             )}
-            <TrainingSwitch training={training} />
+            <TrainingSwitch training={training} room={room} />
             <CameraLogPanel log={log} available={useModel} />
           </div>
         </details>
@@ -343,12 +364,14 @@ function Picture({
   tone,
   drawn,
   playing,
+  testEvening,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   status: ShownStatus;
   tone: "ok" | "neutral" | "bad";
   drawn: DrawnBoard;
   playing: boolean;
+  testEvening: boolean;
 }) {
   const [frame, setFrame] = useState<FrameSize | null>(null);
   const picture = useRef<HTMLDivElement>(null);
@@ -358,7 +381,8 @@ function Picture({
     observer.observe(picture.current!);
     return () => observer.disconnect();
   }, []);
-  const over = OVER_PICTURE[status];
+  const problem = OVER_PICTURE[status];
+  const over = testEvening ? problem?.replace("Not scoring.", "Not watching.") : problem;
   const dimmed = over !== undefined || status === "starting";
   // The camera's picture can change shape when the phone is turned.
   const measure = ({ currentTarget: v }: { currentTarget: HTMLVideoElement }) => {
@@ -378,7 +402,7 @@ function Picture({
       />
       {frame && !dimmed && (
         <ErrorBoundary instead={null}>
-          <BoardLines board={drawn} frame={frame} width={width} playing={playing} />
+          <BoardLines board={drawn} frame={frame} width={width} playing={playing} darts={!testEvening} />
         </ErrorBoundary>
       )}
       {over && (

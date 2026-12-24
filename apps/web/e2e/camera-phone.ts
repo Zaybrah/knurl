@@ -34,11 +34,12 @@ export async function phone(
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
   const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
   let downloads = 0;
-  if (model)
-    await ctx.route(`**/models/${manifest.file}`, (route) => {
-      if (route.request().method() !== "HEAD") downloads++;
-      return route.fulfill({ status: 200, contentType: "application/octet-stream", body });
-    });
+  // Also without one: the server under test may have it.
+  await ctx.route(`**/models/${manifest.file}`, (route) => {
+    if (!model) return route.fulfill({ status: 404 });
+    if (route.request().method() !== "HEAD") downloads++;
+    return route.fulfill({ status: 200, contentType: "application/octet-stream", body });
+  });
   await dartsInScene(ctx, dart);
   await ctx.addInitScript(
     ([source, https, mayUse]) => {

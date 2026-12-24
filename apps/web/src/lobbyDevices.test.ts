@@ -6,8 +6,9 @@ let n = 0;
 const device = (role: Member["role"], more: Partial<Member> = {}): Member => ({ clientId: `c${n++}`, role, ...more });
 const camera = (status: CameraStatus, pictures = false, name?: string) =>
   device("camera", { camera: { status, ...(pictures && { pictures }) }, ...(name && { name }) });
-const list = (...others: Member[]) => {
-  const { entries, more } = lobbyEntries(others, (m) => m.camera?.status);
+const list = (...others: Member[]) => listOn(false, ...others);
+const listOn = (testEvening: boolean, ...others: Member[]) => {
+  const { entries, more } = lobbyEntries(others, (m) => m.camera?.status, testEvening);
   return [
     ...entries.map((e) => `${e.title}: ${e.line}${e.ink ? " (ink)" : ""}`),
     ...(more ? [`and ${more} more`] : []),
@@ -54,6 +55,27 @@ it("makes one entry of the same devices", () => {
 
 it("says that a camera saves pictures, whatever else it does", () => {
   expect(list(camera("no-board", true))).toEqual(["Camera: Saves pictures of the board. You can get in them. (ink)"]);
+});
+
+it("says on a test evening that a camera only watches, and what is wrong with it as always", () => {
+  expect(listOn(true, camera("watching"), camera("watching"), device("remote"))).toEqual([
+    "2 cameras: Only watch",
+    "Remote: Enters the darts",
+  ]);
+  expect(
+    listOn(
+      true,
+      ...[device("camera"), camera("error"), camera("starting"), camera("no-board"), camera("watching")],
+      ...[camera("watching", true)],
+    ),
+  ).toEqual([
+    "Camera: Only watches",
+    "Camera: Can't see the board (ink)",
+    "Camera: Getting ready",
+    "Camera: Not working. Check the phone. (ink)",
+    "Camera: Doesn't count darts by itself",
+    "Camera: Saves pictures of the board. You can get in them. (ink)",
+  ]);
 });
 
 it("keeps devices with a name of their own apart, at the end", () => {

@@ -28,6 +28,8 @@ const CAMERA_LINE: Record<CameraStatus, { line: Line; ink?: true }> = {
   starting: { line: ["Getting ready", "Getting ready"] },
   error: { line: ["Not working. Check the phone.", "Not working. Check the phones."], ink: true },
 };
+/** On a test evening, in place of the first one: people enter the darts then. */
+const ONLY_WATCHES: Line = ["Only watches", "Only watch"];
 const IDLE: Line = ["Doesn't count darts by itself", "Don't count darts by themselves"];
 const SAVES: Line = [
   "Saves pictures of the board. You can get in them.",
@@ -39,13 +41,15 @@ const ROLE: Record<Member["role"], { names: Line; line: Line }> = {
   scoreboard: { names: ["Scoreboard", "scoreboards"], line: ["Shows the score", "Show the score"] },
 };
 const ORDER = [
+  ONLY_WATCHES[0],
   ...[...Object.values(CAMERA_LINE).map((c) => c.line), IDLE, SAVES].map(([one]) => one),
   ...Object.values(ROLE).map((r) => r.line[0]),
 ];
 
 /** `shown`: which status to show for a camera (see useShownCameras). */
-function about(m: Member, shown: CameraStatus | undefined): { line: Line; ink: boolean } {
+function about(m: Member, shown: CameraStatus | undefined, testEvening: boolean): { line: Line; ink: boolean } {
   if (savesPictures(m)) return { line: SAVES, ink: true };
+  if (m.role === "camera" && shown === "watching" && testEvening) return { line: ONLY_WATCHES, ink: false };
   if (m.role === "camera" && shown) return { line: CAMERA_LINE[shown].line, ink: CAMERA_LINE[shown].ink ?? false };
   return { line: isIdle(m) ? IDLE : ROLE[m.role].line, ink: false };
 }
@@ -57,15 +61,16 @@ function about(m: Member, shown: CameraStatus | undefined): { line: Line; ink: b
 export function lobbyEntries(
   others: readonly Member[],
   shown: (m: Member) => CameraStatus | undefined,
+  testEvening: boolean,
 ): { entries: Entry[]; more: number } {
   const groups = new Map<string, Member[]>();
   for (const m of others) {
-    const key = m.name ? m.clientId : `${m.role} ${about(m, shown(m)).line[0]}`;
+    const key = m.name ? m.clientId : `${m.role} ${about(m, shown(m), testEvening).line[0]}`;
     groups.set(key, [...(groups.get(key) ?? []), m]);
   }
   const all = [...groups].map(([key, members]): Entry & { place: number } => {
     const [first] = members as [Member];
-    const { line, ink } = about(first, shown(first));
+    const { line, ink } = about(first, shown(first), testEvening);
     const { names } = ROLE[first.role];
     const devices = members.length;
     return {

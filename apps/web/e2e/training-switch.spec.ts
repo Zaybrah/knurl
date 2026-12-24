@@ -1,6 +1,7 @@
 /** What people see of training pictures: the switch and the signs on the phone, and the line on the TV. SHOTS=<folder> */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { putDart } from "./drawn-dart";
 import { trainingPhone, PICTURES } from "./training-phone";
 import { TRAINING_URL, trainingServer } from "./training-server";
 
@@ -74,6 +75,8 @@ test.describe("the switch for training pictures", () => {
     await settings(p);
     await expect(toggle(p)).not.toBeChecked();
     await expect(sign(p)).toHaveCount(0);
+    // This model counts its dart first: one seen while nothing may be made gives no pictures until the board is empty.
+    await p.camera.waitForTimeout(1500);
     await toggle(p).check();
     await expect(camera(board)).toHaveText("Camera saves pictures");
     await p.remote({ type: "undo" });
@@ -143,15 +146,47 @@ test.describe("the switch for training pictures", () => {
     await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(2);
     await p.ctx.setOffline(true);
     await expect(p.camera.getByTestId("phone-bar")).toContainText("Offline");
+    await expect(sign(p)).toHaveText("Pictures paused");
+    await settings(p);
+    await expect(progress(p)).toHaveText(
+      "2 sent · 0 waiting. Paused: no connection to the room. Pictures go on when it's back.",
+    );
+    await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
+    await shot(p.camera, "paused-390");
     // Long enough for a picture of the whole view, if it could.
     await p.away(true);
     await p.camera.waitForTimeout(14_000);
     await p.away(false);
     await p.ctx.setOffline(false);
     await expect(p.camera.getByTestId("connection")).toHaveText("Connected", { timeout: 15_000 });
-    await settings(p);
-    await expect(progress(p)).toContainText("0 waiting");
+    await expect(sign(p)).toHaveText("Saving pictures");
+    await expect(progress(p)).toHaveText("2 sent · 0 waiting");
     expect(await p.stored()).toHaveLength(2);
+    await p.ctx.close();
+  });
+
+  test("makes no picture before the room knows that it saves them", async ({ browser }) => {
+    const p = await trainingPhone(browser);
+    const board = await tv(p);
+    let hold = true;
+    await p.camera.routeWebSocket(/\/ws$/, (page) => {
+      const server = page.connectToServer();
+      page.onMessage((m) => {
+        if (!hold || !String(m).includes('"camera.status"')) server.send(m);
+      });
+    });
+    await p.go();
+    await p.remote({ type: "throw", dart: { segment: "T20" } });
+    await p.camera.waitForTimeout(3000);
+    // It hasn't heard that this phone uses the camera model at all.
+    await expect(camera(board)).toHaveText("Camera: not counting");
+    expect(p.sent).toEqual([]);
+    // A dart that was seen meanwhile gives no pictures any more, so start afresh.
+    hold = false;
+    await p.go(true);
+    await putDart(p.camera, true);
+    await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(camera(board)).toHaveText("Camera saves pictures");
     await p.ctx.close();
   });
 
@@ -286,10 +321,16 @@ test.describe("the switch for training pictures", () => {
     await expect(line(board)).toBeVisible();
     await shot(board, "tv-setup-1280");
 
-    // Two players, two legs, and a second phone that only watches.
+    // Two players, two legs, a second camera that saves nothing, and a phone on which people can tap.
     const second = await p.ctx.browser()!.newContext({ permissions: ["camera"] });
     const other = await second.newPage();
     await other.goto(`${TRAINING_URL}/r/${p.room}/camera`);
+    await other.evaluate(async (room) => {
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "camera" }));
+      ws.send(JSON.stringify({ type: "camera.status", status: "watching", view: "second" }));
+    }, p.room);
     await p.remote({
       type: "game.start",
       config: { kind: "x01", players: ["Maximiliaan van der Berg", "Bob"], startScore: 101, legs: 2 },

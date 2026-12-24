@@ -98,7 +98,7 @@ To train the camera model on your own board, phones that you choose can save pic
 
 1. Make a code: `openssl rand -base64 18`. Set it as `TRAINING_CODE` and restart. Knurl refuses to start with fewer than 20 characters.
 2. Open `/training` on your server and enter the code. Nothing links to this page, and the code is asked for again after a reload.
-3. Open the same page on a phone and turn it on. Its camera page then has a switch, "Save training pictures", under Camera settings. It makes pictures only while the camera model scores a game.
+3. Open the same page on a phone and turn it on. Its camera page then has a switch, "Save training pictures", under Camera settings. It makes pictures only during a game, while the camera model scores or watches (see [test evenings](#test-evenings)).
 4. On the page you also see, download and delete the pictures.
 
 **Tell everyone you play with:** people can get in a picture. While a phone saves them, its camera page says "Saving pictures" and the TV says "Camera saves pictures". **Reload the TV page once before the first game:** a page that was opened before the update to this version doesn't show that. [Privacy](privacy.md#training-pictures) has the details.
@@ -106,7 +106,14 @@ To train the camera model on your own board, phones that you choose can save pic
 - **Where they are:** in `/data/training`, beside the database. An update keeps them.
 - **There is no backup of them.** The backup above copies only `knurl.db`. **Deleting the volume deletes the pictures too,** also when a cleanup of "unused" volumes in Docker, Dokploy or Portainer does it while the container isn't running. So download each evening at `/training`; the list shows which evenings you haven't downloaded yet, or that changed since.
 - **How much room:** at most `TRAINING_MAX_MB` (2,000). Saving also stops when the disk gets too full (`TRAINING_MIN_FREE_GB`). Knurl never deletes a picture by itself. Scoring always goes on.
+- **Look at every picture of an empty board before you train on it,** and leave out those with a dart in them. The phone takes the board for empty because the model sees no darts, so a dart that it misses can still be there. In a simulation that was so in 1 to 3% of those from the first turn of a game. In the download they have `"why": "empty"` in `pictures.jsonl`, and "empty" in their name.
 - **To turn all phones off,** change the code. To stop altogether, remove it; the pictures stay in the folder until you delete them.
+
+### Test evenings
+
+To find out how good the camera model is, you need games in which people entered every dart themselves. Under "Save training pictures", turn on **Test evening** between games. For everyone in that room, no camera scores then: enter every dart on a remote. The camera pages and the TV say so.
+
+It goes off when you turn it off between games, when no phone saves pictures any more, or after 2 hours without a picture, but never during a game. A phone that is only gone for a moment doesn't end it; after 5 minutes it does. The pictures become an evening of their own at `/training`, which always stays "Test only", and are in a separate folder in the download.
 
 ## Updating
 

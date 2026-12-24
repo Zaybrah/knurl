@@ -19,7 +19,7 @@ export const dartsInScene = (target: BrowserContext | Page, auto = true, after =
       page.seesDart = () => {
         if (page.dart !== undefined) return page.dart;
         const status = document.querySelector("[data-testid=detector-status]")?.textContent ?? "";
-        if (/^(Board found|Counting darts)$/.test(status)) since = Math.min(since, Date.now());
+        if (/^(Board found|Counting darts|Watching, not scoring)$/.test(status)) since = Math.min(since, Date.now());
         if (left && Date.now() - since >= wait) {
           [left, shown] = [false, true];
           sessionStorage.setItem(KEY, "shown");
