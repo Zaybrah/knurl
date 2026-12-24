@@ -82,3 +82,26 @@ it("clears the count when someone says that the board is empty, and no undo brin
   ends.received(state(0, "undo"));
   expect(calls()).toBe("over,back");
 });
+
+it("ends the count when another camera saw the darts come out and this one doesn't know", () => {
+  const { ends, calls } = setUp();
+  const unsure = (is: boolean) => ends.event({ type: "unsure", unsure: is });
+  ends.event(dart);
+  unsure(true);
+  ends.received(state(1, "takeout", "camera"));
+  expect(calls()).toBe("over");
+  // Only that once.
+  ends.event(dart);
+  ends.received(state(2, "takeout", "camera"));
+  expect(calls()).toBe("");
+  // It saw its dart again: then it will see it come out too.
+  unsure(true);
+  unsure(false);
+  ends.received(state(3, "takeout", "camera"));
+  expect(calls()).toBe("");
+  // Undo brings the darts back.
+  unsure(true);
+  ends.received(state(4, "takeout", "camera"));
+  ends.received(state(3, "undo"));
+  expect(calls()).toBe("over,back");
+});

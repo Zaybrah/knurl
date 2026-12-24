@@ -8,7 +8,7 @@
  * front. Opposite ones lie on lines through the bull, so the tip in the middle maps to the bull (DB) whatever the
  * camera shows.
  *
- * `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise. With `blinded` it finds nothing in a picture that is mostly light,
+ * `confidence`: how sure it is of the tip. `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise. With `blinded` it finds nothing in a picture that is mostly light,
  * such as a white wall.
  */
 
@@ -52,7 +52,8 @@ export function fakeModel({
   dart = true,
   blinded = false,
   turned = 0,
-}: { dart?: boolean | "drawn"; blinded?: boolean; turned?: number } = {}): Uint8Array {
+  confidence = 0.9,
+}: { dart?: boolean | "drawn"; blinded?: boolean; turned?: number; confidence?: number } = {}): Uint8Array {
   const g = 160;
   const c = 80;
   // Calibration top, bottom, left and right, then the dart tip. The detector fits its next look around a board of
@@ -94,7 +95,7 @@ export function fakeModel({
           bytes(5, tensor("mid_many", [], FLOAT, floats([1000]))),
           bytes(5, tensor("mid_one", [], FLOAT, floats([1]))),
           bytes(5, tensor("mid_flat", [1], INT64, int64s([1]))),
-          bytes(5, tensor("peak_tip", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i === 4 ? 0.9 : 0))))),
+          bytes(5, tensor("peak_tip", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i === 4 ? confidence : 0))))),
           bytes(5, tensor("peak_board", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i === 4 ? 0 : 0.9))))),
         ]
       : []),

@@ -5,6 +5,7 @@ import {
   boardEmpty,
   countedAfter,
   countingText,
+  mayStillSee,
   missedVisit,
   NOTHING_COUNTED,
   placeOf,
@@ -208,4 +209,35 @@ it("asks nobody to tap without a connection, also not in the status", () => {
   ];
   for (const o of some) expect(JSON.stringify(says({ ...o, connected: false }))).not.toMatch(/tap/i);
   expect(says({ waiting: true, darts: 1, connected: false }).status).toBe("Not counting yet");
+});
+
+it("asks whether the darts are out, before anything else that isn't a problem", () => {
+  const open = { status: "Darts out?", line: "Then press Darts out. If not, throw on." };
+  const full = { status: "Darts out?", line: "Press Darts out before the next throw." };
+  const maybeOut = true;
+  for (const o of [{ darts: 1 }, { darts: 2 }, { darts: 1, fourth: true }, { darts: 1, missed: true }])
+    expect(says({ maybeOut, ...o })).toEqual(open);
+  // The next throw is another player's.
+  for (const o of [{ darts: 3 }, { darts: 1, over: true }, { darts: 3, over: true, fourth: true }])
+    expect(says({ maybeOut, ...o })).toEqual(full);
+  // Then it doesn't count, or can't see: that goes first.
+  expect(says({ maybeOut, waiting: true }).status).toBe("Take old darts out");
+  expect(says({ maybeOut, status: "no-board", darts: 1 })).toEqual({ line: "Tap darts below." });
+});
+
+it("remembers that the camera doesn't know whether its darts are out, until it sees more or the visit ends", () => {
+  const unsure = (is: boolean): DetectorEvent => ({ type: "unsure", unsure: is });
+  const asks = after([dart, at(0)], [unsure(true)]);
+  expect(asks).toMatchObject({ unsure: true, darts: [at(0)] });
+  for (const e of [unsure(false), dart, takeout, starting, "over"] as const)
+    expect(countedAfter(asks, e, at(0)).unsure ?? false).toBe(false);
+  expect(countedAfter(asks, lost).unsure).toBe(true);
+});
+
+it("knows when another camera may still see the darts", () => {
+  expect(mayStillSee({ camera: { status: "watching" } })).toBe(true);
+  expect(mayStillSee({ camera: { status: "watching", asksDartsOut: true } })).toBe(false);
+  expect(mayStillSee({ camera: { status: "no-board" } })).toBe(false);
+  // A phone on which people only tap.
+  expect(mayStillSee({})).toBe(false);
 });

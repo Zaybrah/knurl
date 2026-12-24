@@ -25,14 +25,22 @@ export const QUESTION = "Who counts the darts?";
 
 /**
  * A camera phone and a TV in a new room. `model`: whether the server has one. The camera sees a drawn board: `see` says
- * whether it is in view, and the stand-in model finds a dart in it with `dart`.
+ * whether it is in view, and the stand-in model finds a dart in it with `dart`, as sure as `confidence`.
  */
 export async function phone(
   browser: Browser,
-  { viewport = SIZES["390x844"], model = true, dart = true, secure = true, allowed = true, chose = "" } = {},
+  {
+    viewport = SIZES["390x844"],
+    model = true,
+    dart = true,
+    secure = true,
+    allowed = true,
+    chose = "",
+    confidence = 0.9,
+  } = {},
 ) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
-  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, confidence }));
   let downloads = 0;
   // Also without one: the server under test may have it.
   await ctx.route(`**/models/${manifest.file}`, (route) => {

@@ -385,3 +385,22 @@ it("doesn't wait for ever to save or delete", async () => {
   await saved;
   await deleted;
 });
+
+it("records why a turn ended by itself or stayed", async () => {
+  const log = new CameraLog(memory().pieces, () => 0);
+  log.saw({ type: "takeout" }, true);
+  log.start({});
+  log.saw({ type: "dart", dart: { segment: "S20", x: 1, y: -102, confidence: 0.36 } }, true);
+  log.saw({ type: "unsure", unsure: true }, true);
+  log.saw({ type: "status", status: "no-board" }, true);
+  log.saw({ type: "unsure", unsure: false }, true);
+  log.saw({ type: "takeout", covered: true }, true);
+  log.saw({ type: "takeout" }, false);
+  expect((await lines(log)).slice(1)).toEqual([
+    { t: 0, type: "saw", what: "dart", segment: "S20", confidence: 0.36, counts: true },
+    { t: 0, type: "saw", what: "unsure", unsure: true, counts: true },
+    { t: 0, type: "saw", what: "unsure", unsure: false, counts: true },
+    { t: 0, type: "saw", what: "takeout", covered: true, counts: true },
+    { t: 0, type: "saw", what: "takeout", counts: false },
+  ]);
+});
