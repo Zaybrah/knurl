@@ -71,8 +71,9 @@ interface Room {
   /** The visit as it was last told, and the `seq` since when it has been so. */
   visit?: string;
   visitSince: number;
-  /** The phone whose camera is for the TV. */
+  /** The phone whose camera is for the TV, and the one everyone was last told about. */
   video?: string | undefined;
+  toldVideo?: string | undefined;
   /** Room-wide budget for game commands, shared by all members. */
   tokens: number;
   refilledAt: number;
@@ -116,7 +117,7 @@ export interface HubOptions {
 
 /** Messages about the camera on the TV that one device may send in a minute. To connect takes one or two. */
 export const VIDEO_SIGNALS_PER_DEVICE = 20;
-/** What may wait for a device that doesn't read, before it gets no more of them. One is 12 KB at most. */
+/** What may wait for a device that doesn't read, before it gets no more of them. One is 18 KB at most, as JSON. */
 const VIDEO_WAITING_BYTES = 64 * 1024;
 /** A test evening ends when no phone in the room has saved pictures for this long. */
 export const TEST_WITHOUT_PICTURES_MS = 5 * 60_000;
@@ -219,7 +220,7 @@ export class Hub {
   roomInfo(code: string): { members: Member[]; game: { id: string; log: GameLog } | null } | undefined {
     if (!this.store.roomExists(code)) return undefined;
     const room = this.rooms.get(code);
-    if (room) return { members: [...room.members.values()].map((m) => m.member), game: room.game };
+    if (room) return { members: this.membersOf(room), game: room.game };
     const g = this.store.currentGame(code);
     return { members: [], game: g ? { id: g.id, log: g.log } : null };
   }
@@ -375,20 +376,14 @@ export class Hub {
           const savedBefore = member.camera?.pictures ?? false;
           const asksDartsOut = status !== undefined && msg.asksDartsOut === true;
           this.wantsVideo(room, member.clientId, status !== undefined && msg.video === true);
-          const video = room.video === member.clientId;
           const isNews =
             member.camera?.status !== status ||
             savedBefore !== pictures ||
             (member.camera?.asksDartsOut ?? false) !== asksDartsOut ||
-            (member.camera?.video ?? false) !== video;
+            room.video !== room.toldVideo;
           if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
             if (status)
-              member.camera = {
-                status,
-                ...(pictures && { pictures }),
-                ...(asksDartsOut && { asksDartsOut }),
-                ...(video && { video }),
-              };
+              member.camera = { status, ...(pictures && { pictures }), ...(asksDartsOut && { asksDartsOut }) };
             else delete member.camera;
             // It says itself that it stopped, so there is no need to wait for it.
             if (savedBefore && !savesPictures(room) && this.savedAt.has(room.code))
@@ -466,6 +461,7 @@ export class Hub {
         const { room, member } = joined;
         joined = null;
         gate?.wasIn(room.code);
+        this.wantsVideo(room, member.clientId, false);
         room.members.delete(member.clientId);
         room.cameras.left(member.clientId);
         if (room.members.size === 0) return void this.rooms.delete(room.code);
@@ -808,16 +804,27 @@ export class Hub {
     this.tellTestEvening(room);
   }
 
-  /** The phone that began to want it last is the one for the TV. When that one stops, no other takes over by itself. */
+  /**
+   * The phone that began to want it last is the one for the TV. When that one stops, no other takes over by itself, unless
+   * nobody had heard of the change yet: then the one before it never stopped.
+   */
   private wantsVideo(room: Room, phone: string, says: boolean): void {
     const device = room.members.get(phone)!;
     const wants = says && this.video;
     const begins = wants && !device.wantsVideo;
     device.wantsVideo = wants;
-    if (!wants && room.video === phone) room.video = undefined;
-    if (!begins) return;
-    room.video = phone;
-    for (const { member } of room.members.values()) if (member.clientId !== phone) delete member.camera?.video;
+    if (begins) room.video = phone;
+    else if (!wants && room.video === phone) {
+      const { toldVideo: told } = room;
+      room.video = told !== undefined && room.members.get(told)?.wantsVideo ? told : undefined;
+    }
+  }
+
+  /** With `video` from the same place as what the server passes on, so the two can't differ. */
+  private membersOf(room: Room): Member[] {
+    return [...room.members.values()].map(({ member: m }) =>
+      m.camera && m.clientId === room.video ? { ...m, camera: { ...m.camera, video: true } } : m,
+    );
   }
 
   /**
@@ -882,9 +889,10 @@ export class Hub {
 
   private broadcastMembers(room: Room): void {
     room.toldTest = this.isTestEvening(room);
+    room.toldVideo = room.video;
     this.broadcast(room, {
       type: "members",
-      members: [...room.members.values()].map((m) => m.member),
+      members: this.membersOf(room),
       ...(room.toldTest && { testEvening: true }),
     });
   }

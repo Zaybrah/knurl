@@ -48,6 +48,17 @@ describe("the addresses in an offer or an answer", () => {
     expect(kept(...Array.from({ length: 50 }, () => home))).toHaveLength(16);
   });
 
+  it.each([
+    ["o=84.22.1.9 1 1 IN IP4 127.0.0.1", "o=- 1 1 IN IP4 127.0.0.1"],
+    ["o=- 1 1 IN  IP4 84.22.1.9", "o=- 1 1 IN IP4 127.0.0.1"],
+    ["o=- 1 1 IN IP4 127.0.0.1 84.22.1.9", "o=- 1 1 IN IP4 127.0.0.1"],
+    ["o=2001:db8::1", "o=- 0 0 IN IP4 127.0.0.1"],
+    ["o=- 1 84.22.1.9", "o=- 0 0 IN IP4 127.0.0.1"],
+    ["o=mozilla...THIS_IS_SDPARTA-162.0 7912 0 IN IP4 0.0.0.0", "o=- 7912 0 IN IP4 127.0.0.1"],
+  ])("writes the line about who made it itself: %s", (line, own) => {
+    expect(kept(line)).toEqual([own]);
+  });
+
   it("takes them out of the other lines too, and leaves the rest as it was", () => {
     const rest = [
       "s=-",
@@ -78,6 +89,8 @@ describe("the addresses in an offer or an answer", () => {
         "a=x-note:84.22.1.9",
         "a=x-note:2001:db8::1",
         "a=fingerprint:sha-256 2001:db8:0:1::1",
+        "a=fingerprint:sha-256 2001:DB8:0:1:2:3:4:5",
+        "a=fingerprint:sha-256 AB:CD",
         "u=http://84.22.1.9/",
         "e=ann@example.com",
         "just text",
@@ -131,6 +144,21 @@ describe("video messages", () => {
     ];
     for (const data of odd) expect(signal(data).ok, JSON.stringify(data)?.slice(0, 60)).toBe(false);
     for (const to of ["", "x".repeat(65), null, {}, 1]) expect(signal(offer, { to }).ok).toBe(false);
+  });
+
+  it("aren't longer after that than they may be", () => {
+    const real = `v=0\r\n${"a=rtpmap:96 H264/90000\r\n".repeat(200)}`;
+    expect(signal({ kind: "offer", call: "a1", sdp: real }).ok).toBe(true);
+    for (const grows of ["c=\n", "a=rtcp:\n", "a=\n", "o=\n", '"', "\\"]) {
+      const sdp = `v=0\n${grows.repeat(MAX_SDP)}`.slice(0, MAX_SDP);
+      const r = signal({ kind: "offer", call: "a1", sdp });
+      const size = r.ok ? JSON.stringify(r.value).length : 0;
+      expect(size, JSON.stringify(grows)).toBeLessThan(18_500);
+      if (r.ok && r.value.type === "video.signal" && r.value.data.kind === "offer")
+        expect(r.value.data.sdp.length).toBeLessThanOrEqual(MAX_SDP);
+    }
+    // As many as fit in a message that the server takes.
+    expect(signal({ kind: "offer", call: "a1", sdp: `v=0\n${"c=\n".repeat(3950)}` }).ok).toBe(false);
   });
 
   it("don't cost much time, whatever is in them", () => {

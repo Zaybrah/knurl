@@ -78,7 +78,10 @@ async function screen(page: Page, code: string, name: string, cant?: "unsupporte
         const mine = (pc = new RTCPeerConnection({ iceServers: [] }));
         mine.ontrack = ({ track }) => {
           video.srcObject = new MediaStream([track]);
-          void video.play().then(() => say({ kind: "shows", on: true }));
+          void video.play().then(() => {
+            say({ kind: "shows", on: true });
+            setInterval(() => pc === mine && ws.readyState === 1 && say({ kind: "shows", on: true }), 5000);
+          });
         };
         void (async () => {
           await mine.setRemoteDescription({ type: "offer", sdp });

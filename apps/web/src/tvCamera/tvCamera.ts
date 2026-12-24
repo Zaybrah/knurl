@@ -2,6 +2,8 @@ import type { VideoSignal } from "@knurl/protocol";
 
 /** Without a picture on a screen for this long after the offer, it can't be reached. */
 export const CONNECT_MS = 15_000;
+/** A screen says every 10 seconds that the picture is there. Without that it may be gone, and nobody told this phone. */
+export const BELIEVE_MS = 25_000;
 /** People stand in front of the board to pull out their darts. */
 export const NO_BOARD_MS = 10_000;
 /** Fewer looks than this a second, for this long: then the camera misses darts. */
@@ -67,6 +69,8 @@ interface Try {
   link: Link;
   /** The picture has been on the screen. */
   shown: boolean;
+  /** When the screen last said that the picture is there, or when it could say so again. */
+  saidAt: number;
   /** What the screen was told last: null while pictures go out. */
   stopped: StopReason | null;
   timers: Set<ReturnType<typeof setTimeout>>;
@@ -148,6 +152,7 @@ export class TvCamera {
       else if (data.kind === "cant") this.skip(at, data.reason);
       else if (data.kind === "shows" && data.on) {
         at.shown = true;
+        this.believe(at);
         this.settle();
       } else if (data.kind === "shows" && at.stopped === null) this.dropped(at);
     });
@@ -218,7 +223,7 @@ export class TvCamera {
   private connect(screen: string): void {
     const call = (this.o.newCall ?? newCall)();
     const at: Try = {
-      ...{ screen, call, shown: false, stopped: null, timers: new Set() },
+      ...{ screen, call, shown: false, saidAt: 0, stopped: null, timers: new Set() },
       link: this.o.link(() => this.safely("a lost connection", () => this.dropped(at))),
     };
     this.at = at;
@@ -239,7 +244,8 @@ export class TvCamera {
       this.o.send(screen, { kind: "resumes", call });
       link.sending(true);
       this.sendingSince = performance.now();
-      if (!at.shown) this.later(at, CONNECT_MS, () => !at.shown && at.stopped === null && this.skip(at, "unreachable"));
+      if (at.shown) this.believe(at);
+      else this.later(at, CONNECT_MS, () => !at.shown && at.stopped === null && this.skip(at, "unreachable"));
       return;
     }
     this.o.send(screen, { kind: "stops", call, reason });
@@ -249,6 +255,11 @@ export class TvCamera {
       if (at.stopped === "slow") this.end();
       else if (at.stopped !== null) link.sending(false);
     });
+  }
+
+  private believe(at: Try): void {
+    const now = (at.saidAt = performance.now());
+    this.later(at, BELIEVE_MS, () => at.saidAt === now && at.stopped === null && this.dropped(at));
   }
 
   /** This screen can't show it: the next one gets a try. */

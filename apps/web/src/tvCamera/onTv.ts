@@ -20,6 +20,8 @@ export interface OnTvState {
   available: boolean;
   /** The switch. */
   on: boolean;
+  /** Whether this phone tells the room that its camera is for the TV. */
+  says: boolean;
   /** It was on, and someone turned it on at another phone. */
   taken: boolean;
   tv: TvState;
@@ -42,7 +44,7 @@ const wasOn = () => {
  * scoring, and keeps its own errors.
  */
 export class OnTv {
-  private state: OnTvState = { available: false, on: wasOn(), taken: false, tv: { is: "off" } };
+  private state: OnTvState = { available: false, on: wasOn(), says: false, taken: false, tv: { is: "off" } };
   private readonly listeners = new Set<() => void>();
   private readonly square = new SteadySquare();
   private readonly tv: TvCamera;
@@ -68,6 +70,10 @@ export class OnTv {
   private me = "";
   /** The room has said that it is this phone. Until then the server passes nothing on. */
   private known = false;
+  /** It was this phone before, also under another name in the room: then another camera has taken its place. */
+  private was = wasOn();
+  /** After it joined, this phone first has to hear which camera is for the TV now. */
+  private heard = false;
   private open = false;
   private video: HTMLVideoElement | null = null;
   private frame = "";
@@ -109,7 +115,7 @@ export class OnTv {
     } catch {
       // Private mode: it lasts until the page is closed or loaded again.
     }
-    this.known = false;
+    this.known = this.was = false;
     this.set({ on, taken: false });
     this.update({});
   }
@@ -119,13 +125,14 @@ export class OnTv {
   received(m: ServerMessage): void {
     if (m.type === "welcome") {
       this.me = m.clientId;
-      this.known = false;
+      this.known = this.heard = false;
       this.set({ available: m.video === true });
       this.update({});
     } else if (m.type === "members") {
       const shows = m.members.find((o) => o.camera?.video)?.clientId;
-      if (shows === this.me) this.known = true;
-      else if (shows !== undefined && this.known && this.state.on) {
+      this.heard = true;
+      if (shows === this.me) this.known = this.was = true;
+      else if (shows !== undefined && this.was && this.state.on) {
         this.turn(false);
         this.set({ taken: true });
       }
@@ -168,6 +175,8 @@ export class OnTv {
 
   private update(next: Partial<Situation>): void {
     const on = this.state.on && this.state.available && this.counts;
+    const says = on && this.heard;
+    if (says !== this.state.says) this.set({ says });
     this.situation = { ...this.situation, ...next, on, connected: this.open && this.known, game: this.shownGame() };
     this.tv.update(this.situation);
   }

@@ -232,7 +232,7 @@ export function Camera({ code }: { code: string }) {
     saving && useModel,
     counted.unsure === true && waiting === null,
     asksDartsOut,
-    useSyncExternalStore(onTv.subscribe, () => onTv.current().available && onTv.current().on),
+    useSyncExternalStore(onTv.subscribe, () => onTv.current().says),
   );
   const { send, status: connection } = room;
   useEffect(() => onTv.connected(connection === "open" ? (m) => send(m, true) : null), [onTv, connection, send]);

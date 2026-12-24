@@ -1,7 +1,7 @@
 import type { VideoSignal } from "@knurl/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SteadySquare } from "./steadySquare";
-import { CONNECT_MS, NO_BOARD_MS, TvCamera, type Situation, type TvState } from "./tvCamera";
+import { BELIEVE_MS, CONNECT_MS, NO_BOARD_MS, TvCamera, type Situation, type TvState } from "./tvCamera";
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }));
 afterEach(() => void vi.useRealTimers());
@@ -173,6 +173,31 @@ describe("when it drops out", () => {
     s.change({ game: "g2" });
     await s.shows();
     expect(s.state()).toEqual({ is: "shown", otherScreens: false });
+  });
+
+  it("doesn't go on saying that it's on the TV when the screen is silent about it", async () => {
+    const s = setup();
+    await s.shows();
+    for (let i = 0; i < 6; i++) {
+      await s.wait(10_000);
+      s.say({ kind: "shows", on: true });
+    }
+    expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 1]);
+    // From another screen it says nothing about this one.
+    await s.wait(10_000);
+    s.say({ kind: "shows", on: true }, { to: "tv2", call: s.last().call });
+    await s.wait(BELIEVE_MS - 10_001);
+    expect(s.state()).toMatchObject({ is: "shown" });
+    await s.wait(1);
+    expect(s.state()).toEqual({ is: "dropped" });
+    await s.shows();
+    // A screen without pictures has nothing to say.
+    s.change({ paused: true });
+    await s.wait(60_000);
+    s.change({ paused: false });
+    expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 2]);
+    await s.wait(BELIEVE_MS);
+    expect(s.state()).toEqual({ is: "dropped" });
   });
 
   it("keeps the video while only the connection to the server is gone", async () => {
