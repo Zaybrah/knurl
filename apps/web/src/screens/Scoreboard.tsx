@@ -1,3 +1,4 @@
+import type { ServerMessage } from "@knurl/protocol";
 import {
   CRICKET_TARGETS,
   playerStats,
@@ -9,11 +10,12 @@ import {
 } from "@knurl/rules";
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
-import { Fragment, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
 import { DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
+import { CameraWindow } from "../components/CameraWindow";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
 import { LOST_IN_GAME_MS, lobbyEntries, useShownCameras, type Entry } from "../lobbyDevices";
@@ -23,11 +25,17 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { aimFor, practiceLabel, practiceNote, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
+import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 
 export function Scoreboard({ code }: { code: string }) {
-  const room = useRoom(code, "scoreboard");
+  const onScreen = useMemo(() => new OnScreen(), []);
+  const observer = useMemo(
+    () => ({ sent: () => undefined, received: (m: ServerMessage) => onScreen.received(m) }),
+    [onScreen],
+  );
+  const room = useRoom(code, "scoreboard", observer);
   // The setup form remembers which game it was opened over ("none" before any game). When another
   // game arrives, started from a phone, the form closes so this screen never abandons it unasked.
   const [setupFor, setSetupFor] = useState<string | null>(null);
@@ -40,6 +48,18 @@ export function Scoreboard({ code }: { code: string }) {
   const lost = lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
+  useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
+  useEffect(() => {
+    onScreen.start();
+    return () => onScreen.close();
+  }, [onScreen]);
+  // Only while the score is on the screen: not beside a won leg, the end of a match or the setup of a new one.
+  const stage = game && !game.finished && game.legWinner === null && !setupOpen;
+  const place = stage ? cameraPlace(game) : null;
+  const playing = game && !game.finished && !setupOpen ? gameId : null;
+  const hasRoom = game === null || cameraPlace(game) !== null;
+  useEffect(() => onScreen.playing(playing, hasRoom), [onScreen, playing, hasRoom]);
+  const camera = useSyncExternalStore(onScreen.subscribe, () => place !== null && onScreen.current().is !== "nothing");
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
@@ -120,12 +140,13 @@ export function Scoreboard({ code }: { code: string }) {
       ) : game.legWinner !== null ? (
         <LegWon game={game} check={check} onNext={() => send({ type: "takeout" })} />
       ) : game.kind === "x01" ? (
-        <X01Stage game={game} news={news} />
+        <X01Stage game={game} news={news} camera={camera} />
       ) : game.kind === "cricket" ? (
         <CricketStage game={game} news={news} />
       ) : (
         <PracticeStage game={game} news={news} />
       )}
+      <CameraWindow onScreen={onScreen} place={place} />
     </div>
   );
 }
@@ -261,8 +282,10 @@ const turnState = (game: GameState, thrown: number, news: string | null) =>
   news ?? (game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`);
 
 /** X01: the thrower on the left with the big score, everyone else in the rail. */
-function X01Stage({ game, news }: { game: X01State; news: string | null }) {
+/** `camera`: its window stands in the rail, and what stood there makes way. */
+function X01Stage({ game, news, camera }: { game: X01State; news: string | null; camera: boolean }) {
   const players = game.log.config.players;
+  const inRows = players.length >= 4 || (camera && players.length === 3);
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const stats = playerStats(game);
@@ -282,7 +305,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
           </h1>
-          <MatchLegs game={game} player={p} {...(players.length >= 4 && { room: ROW_LEGS })} />
+          <MatchLegs game={game} player={p} {...(inRows && { room: ROW_LEGS })} />
           <span className={`tv-state${bust ? " is-bad" : ""}`}>{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
@@ -317,7 +340,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
         </div>
       </section>
       <aside className="tv-rail" aria-label="Other players">
-        {order.length > 0 && order.length <= 2
+        {order.length > 0 && !inRows
           ? order.map((i, k) => (
               <div key={i} className="tv-other">
                 <span className="spread">
@@ -366,7 +389,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
               );
             })}
         {/* With three players the two rail blocks fill the height, so the stats would be cut off. */}
-        {players.length <= 2 && (
+        {(players.length === 1 || (players.length === 2 && !camera)) && (
           <div className="tv-leg-stats" aria-label="This game">
             {stats.map((s) => (
               <div key={s.player} className="stack" style={{ gap: "calc(var(--k-u) * 8)" }}>

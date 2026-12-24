@@ -68,7 +68,8 @@ export class Watching {
   update({ game, phone, hasRoom }: { game: string | null; phone: string | null; hasRoom: boolean }): void {
     this.safely("a change in the room", () => {
       if (game !== null && game !== this.game) this.lost = 0;
-      if (game === null || game !== this.game) this.show({ is: "nothing" });
+      // The picture goes on in a new game. A text was about the one before.
+      if (game === null || (game !== this.game && this.window.is === "text")) this.show({ is: "nothing" });
       this.game = game;
       this.hasRoom = hasRoom;
       // Someone turned it off, or it's another phone: that phone calls by itself.

@@ -170,6 +170,17 @@ describe("the window", () => {
   });
 });
 
+it("stays where it is when someone starts a new game right away, but a text goes", async () => {
+  const s = setup();
+  await s.call();
+  s.wait(1000);
+  s.change({ game: "g2" });
+  expect([s.now(), s.windows.length]).toEqual([PICTURE, 1]);
+  s.say({ kind: "stops", reason: "slow" });
+  s.change({ game: "g3" });
+  expect(s.now()).toEqual(NOTHING);
+});
+
 describe("a call", () => {
   it("is refused with the reason when this screen can't show it", async () => {
     const old = setup({ unsupported: true });
