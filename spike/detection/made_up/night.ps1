@@ -36,6 +36,8 @@ public static class Mem {
   public static double FreeCommitGB() { PI p; GetPerformanceInfo(out p, (uint)Marshal.SizeOf(typeof(PI))); return ((double)p.CommitLimit.ToUInt64() - p.CommitTotal.ToUInt64()) * p.PageSize.ToUInt64() / 1073741824.0; }
 }
 '@
+# Start-Process doesn't quote its arguments, and a folder can have a space in its name.
+function Quoted([string[]]$a) { $a | % { if ($_ -match '\s') { "`"$_`"" } else { $_ } } }
 function Py($what, [string[]]$a) {
   $o = & $Tools @a 2>&1 | % { "$_" }
   if ($LASTEXITCODE) { throw "$what failed: $($o | Select-Object -Last 3 | Join-String -Separator ' | ')" }
@@ -51,7 +53,7 @@ function Train([string[]]$extra, $kill) {
     '--epoch_size', $EpochSize, '--batch', $Batch, '--workers', $Workers, '--threads', '1', '--thread_loader', '--save_every', $SaveEvery, '--out', $Run) + $extra
   if ($GradCheckpoint) { $a += '--grad_checkpoint' }
   Log ('train ({0:n1} GB free) {1}' -f $free, ($extra -join ' '))
-  $p = Start-Process $Python -ArgumentList $a -WorkingDirectory (Split-Path $PSScriptRoot) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError ($so -replace 'txt$', 'err')
+  $p = Start-Process $Python -ArgumentList (Quoted $a) -WorkingDirectory (Split-Path $PSScriptRoot) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError ($so -replace 'txt$', 'err')
   $null = $p.Handle; $min = 999.0; $why = ''
   while (-not $p.HasExited) {
     $f = [Mem]::FreeCommitGB(); if ($f -lt $min) { $min = $f }
@@ -80,7 +82,7 @@ try {
     for ($i = 1; $i -le 6 -and -not $ready; $i++) {
       if ((Get-Date) -gt $renderEnd) { break }
       $so = "$Run/render_$i.txt"
-      $p = Start-Process $Blender -ArgumentList @('-b', '--factory-startup', '-P', "`"$PSScriptRoot/render.py`"", '--', $Name, 'BLENDER_EEVEE', '0', $Pictures, $renderEnd.ToString('HH:mm')) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError "$so.err"
+      $p = Start-Process $Blender -ArgumentList (Quoted @('-b', '--factory-startup', '-P', "$PSScriptRoot/render.py", '--', $Name, 'BLENDER_EEVEE', '0', $Pictures, $renderEnd.ToString('HH:mm'))) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError "$so.err"
       $null = $p.Handle
       # Blender's own pictures are large, so they are made into what a phone gives while it goes on.
       while (-not $p.WaitForExit(120000)) { & $Tools @finish 2>&1 | Out-Null }
