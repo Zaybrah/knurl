@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { apiRoom, expectOpen } from "./helpers";
+import { room } from "./tv-room";
 
 /** Elements of the TV's stage that reach past the bar's right edge (the screen's padding). */
 const pastTheEdge = (tv: Page) =>
@@ -80,3 +81,60 @@ for (const [width, height] of [
     await Promise.all([tvCtx.close(), phoneCtx.close()]);
   });
 }
+
+test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", async ({ page: tv }) => {
+  test.slow();
+  const { start, ask } = await room(tv);
+  const names = [
+    "Bartholomeus van den Ber",
+    "Maximiliaan van der Berg",
+    "Theodora van Oosterwijk",
+    "Bob",
+    "Cas",
+    "Dee",
+  ];
+  /** What isn't wholly on the screen, or is cut short. Only a name may be. */
+  const problems = () =>
+    tv.evaluate(() => {
+      const stage = document.querySelector('[aria-label^="Cricket"]')!;
+      const edge = document.querySelector(".tv-bar")!.getBoundingClientRect();
+      // As wide as the margin at the sides is on a TV: some cut off the outer edge.
+      const bottom = innerHeight - innerWidth * 0.0375 * (9 / 16);
+      const inside = (e: Element) => {
+        const r = e.getBoundingClientRect();
+        return r.left >= edge.left - 0.5 && r.right <= edge.right + 0.5 && r.top >= edge.bottom && r.bottom <= bottom;
+      };
+      const all = {
+        marks: [...stage.querySelectorAll("[data-testid^=marks-]")],
+        numbers: [...stage.querySelectorAll(".tv-cricket__num, tbody td:first-child")],
+        scores: [...document.querySelectorAll("[data-testid^=score-]")],
+        darts: [...document.querySelectorAll(".tv .k-slot")],
+        state: [...document.querySelectorAll(".tv-state, .tv-label .brass")],
+      };
+      const bad = Object.entries(all).flatMap(([what, es]) =>
+        es
+          .filter((e) => !inside(e) || e.scrollWidth > e.clientWidth + 1)
+          .map((e) => `${what}: ${e.getAttribute("data-testid") ?? e.textContent}`),
+      );
+      return { bad, counts: [all.marks.length, all.numbers.length, all.scores.length, all.darts.length] };
+    });
+  for (let n = 1; n <= names.length; n++) {
+    await start({ kind: "cricket", players: names.slice(0, n) }, "T20", "SB", "S5");
+    for (const asks of [false, true]) {
+      if (asks) {
+        await ask();
+        await expect(tv.getByText("Darts out? Press it on the phone")).toBeVisible();
+      }
+      for (const [width, height] of [
+        [1920, 1080],
+        [1280, 720],
+        [1024, 576],
+        [1024, 768],
+      ] as const) {
+        await tv.setViewportSize({ width, height });
+        const at = `${n} players at ${width}×${height}${asks ? ", asking" : ""}`;
+        expect.soft(await problems(), at).toEqual({ bad: [], counts: [7 * n, 7, n, 3] });
+      }
+    }
+  }
+});

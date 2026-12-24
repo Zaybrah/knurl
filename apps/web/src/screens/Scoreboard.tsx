@@ -456,7 +456,7 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
     );
   }
   return (
-    <div className="stack" style={{ paddingTop: "calc(var(--k-u) * 40)", gap: "calc(var(--k-u) * 32)" }}>
+    <div className="tv-cricket-all">
       <div className="tv-head">
         <h1 className="tv-name" data-testid="current-player">
           {players[p]}
@@ -473,8 +473,11 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
           <tr>
             <th />
             {players.map((name, i) => (
-              <th key={i} className={i === p ? "brass" : undefined}>
-                {name} · <span data-testid={`score-${i}`}>{game.points[i]}</span>
+              <th key={i} className={i === p ? "is-now" : undefined}>
+                <span className="tv-cricket-all__name">{name}</span>
+                <span data-testid={`score-${i}`}>
+                  <Score size="tv-s" value={game.points[i]!} label={`${game.points[i]} points`} />
+                </span>
               </th>
             ))}
           </tr>
