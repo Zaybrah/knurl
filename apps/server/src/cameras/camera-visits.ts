@@ -284,6 +284,15 @@ export class CameraVisits {
     return merge;
   }
 
+  /** The turn in which the cameras saw a fourth dart: this one, or the last one until this one has a dart. */
+  fourthDart(state: GameState): number | undefined {
+    if (state.finished) return undefined;
+    const now = state.log.turns[state.turnIndex];
+    const turns = [state.turnIndex];
+    if (Array.isArray(now) && now.length === 0 && state.previousTurn) turns.push(state.previousTurn.turn);
+    return turns.find((t) => this.merges.get(t)?.hasFourthDart);
+  }
+
   /** The board is empty after this turn's darts: a camera says so, and none that is watching still sees them. */
   boardIsEmpty(turn: number): void {
     for (const [t, merge] of this.merges) if (t <= turn) merge.boardIsEmpty();

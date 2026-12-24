@@ -736,6 +736,123 @@ describe("joining, leaving and coming back", () => {
   });
 });
 
+describe("a fourth dart in a visit", () => {
+  type Spot = readonly [number, number];
+  /** Two cameras in a game, that both see these darts. */
+  const seen = (spots: readonly Spot[], config?: Parameters<typeof setup>[0]) => {
+    const g = setup(config);
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    const both = (spot: Spot) => {
+      // They repeat it every few seconds, or the server takes them for gone.
+      for (const c of [a, b]) c.status("watching");
+      for (const c of [a, b]) c.sees(...spot);
+      g.clock.now += 3000;
+    };
+    spots.forEach(both);
+    return { g, a, b, both };
+  };
+  const four = () => {
+    const { g, a, b } = seen([T20, D3, S11]);
+    return { g, a, b, told: () => g.phone.lastState().fourthDart };
+  };
+
+  it("is told to everyone, also after the turn, until the next one has a dart", () => {
+    const { g, a, b, told } = four();
+    expect(told()).toBeUndefined();
+    const before = g.phone.lastState().seq;
+    a.sees(60, 60);
+    expect(told()).toBe(0);
+    expect(g.phone.lastState().seq).toBeGreaterThan(before);
+    expect(g.turn()).toBe("T20 D3 S11");
+    // Told once, and also to who joins later.
+    const messages = g.phone.inbox.length;
+    expect(b.sees(60, 60)).toBe("held");
+    expect(g.phone.inbox).toHaveLength(messages);
+    expect(g.camera("c").lastState().fourthDart).toBe(0);
+    for (const c of [a, b]) c.takeout();
+    expect([g.player(), told()]).toEqual([1, 0]);
+    a.sees(...T20);
+    expect(told()).toBeUndefined();
+  });
+
+  it("isn't told when a person changed a dart of that visit, before or after it", () => {
+    for (const touch of [
+      (g: ReturnType<typeof setup>) => g.correct(2, "S8"),
+      (g: ReturnType<typeof setup>) => g.undo(),
+    ]) {
+      const { g, a, told } = four();
+      a.sees(60, 60);
+      expect(told()).toBe(0);
+      touch(g);
+      expect(told()).toBeUndefined();
+      const first = four();
+      touch(first.g);
+      if (first.g.turn().split(" ").length < 3) first.g.tap("S11");
+      first.a.sees(60, 60);
+      expect(first.told()).toBeUndefined();
+    }
+    const { g, both } = seen([]);
+    g.tap("S8");
+    for (const spot of [T20, D3, S11]) both(spot);
+    expect(g.turn()).toBe("S8 T20 D3");
+    expect(g.phone.lastState().fourthDart).toBeUndefined();
+  });
+
+  it("goes when someone corrects a dart of that visit after it, or enters the next one as a total", () => {
+    const last = four();
+    last.a.sees(60, 60);
+    last.g.next();
+    expect(last.told()).toBe(0);
+    last.g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S20" } });
+    expect(last.told()).toBeUndefined();
+    const total = four();
+    total.a.sees(60, 60);
+    total.g.next();
+    total.g.phone.send({ type: "visit", visit: { total: 60, darts: 3 } });
+    expect(total.told()).toBeUndefined();
+    const again = four();
+    again.a.sees(60, 60);
+    again.g.phone.send({ type: "game.start", config: x01() });
+    expect(again.told()).toBeUndefined();
+  });
+
+  it("goes when the cameras turn out to agree on three", () => {
+    const { g, a, b } = seen([T20, D3]);
+    // One camera sees something else just before the dart, and only the other one sees the dart itself at first.
+    expect(a.sees(60, 60)).toBe("changed");
+    g.clock.now += 200;
+    b.sees(...S11);
+    expect(g.phone.lastState().fourthDart).toBe(0);
+    g.clock.now += 200;
+    a.sees(...S11);
+    expect(g.turn()).toBe("T20 D3 S11");
+    expect(g.phone.lastState().fourthDart).toBeUndefined();
+  });
+
+  it("is told after a leg, but not after the match: there are no darts to correct then", () => {
+    const score = 60 + 6 + 40;
+    const win = (legs: number) => {
+      const { g, a } = seen([T20, D3, [0, -165]], { kind: "x01", players: ["Ann"], startScore: score, legs });
+      a.sees(60, 60);
+      return [g.phone.lastState().game!.summary.finished, g.phone.lastState().fourthDart];
+    };
+    expect(win(2)).toEqual([false, 0]);
+    expect(win(1)).toEqual([true, undefined]);
+  });
+
+  it("isn't told by a camera that is alone", () => {
+    const g = setup();
+    const a = g.camera("a");
+    a.status("watching");
+    for (const spot of [T20, D3, S11, [60, 60]] as Spot[]) {
+      a.status("watching");
+      a.sees(...spot);
+      g.clock.now += 3000;
+    }
+    expect(g.phone.lastState().fourthDart).toBeUndefined();
+  });
+});
+
 describe("a new game right after the last dart of the old one", () => {
   const D20 = [0, -165] as const;
   const short = { kind: "x01" as const, players: ["Ann", "Bob"], startScore: 40 };

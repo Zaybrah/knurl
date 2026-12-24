@@ -284,6 +284,10 @@ a {
 .remote-hint.is-correcting {
   color: var(--k-brass);
 }
+.remote-hint.is-news {
+  color: var(--k-ink);
+  font-weight: var(--k-weight-medium);
+}
 .remote-actions {
   display: grid;
   /* minmax(0, …): a label wraps rather than widening the row past a narrow screen. */
@@ -475,7 +479,7 @@ a {
   }
 }
 @media (max-height: 680px) {
-  /* The TV shows the last visit. */
+  /* The TV shows the last visit. The same height is in Remote.tsx. */
   .phone--fill .last-visit {
     display: none;
   }

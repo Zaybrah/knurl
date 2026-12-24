@@ -23,7 +23,7 @@ const after = (...events: [Parameters<typeof countedAfter>[1], (Place | null)?][
 
 const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
   countingText({
-    ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, connected: true },
+    ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
     ...o,
   });
@@ -125,6 +125,14 @@ it("says after a long time that it has seen no dart, and what may help, until it
   expect(line({ hint: "far", counted: after([dart, at(0)], [takeout]) })).toBeUndefined();
   // One in the game before says nothing about this one.
   expect(line({ counted: after([dart, at(0, "g0")], [takeout]) })).toBeDefined();
+});
+
+it("asks to check the darts when the cameras saw a fourth, if this one counts", () => {
+  const fourth = { darts: 3, over: true, fourth: true };
+  expect(says(fourth)).toEqual({ status: "Check the darts first", line: "Wrong? Use a remote." });
+  expect(says({ ...fourth, connected: false })).toEqual({ status: "Check the darts first" });
+  expect(says({ ...fourth, waiting: true }).status).toBe("Take the darts out");
+  expect(says({ ...fourth, status: "no-board" }).status).toBeUndefined();
 });
 
 it("asks whether the board is empty only where it asked to take darts out", () => {

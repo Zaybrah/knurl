@@ -31,6 +31,7 @@ import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
+import { useMedia } from "../useMedia";
 import type { RoomConnection } from "../useRoom";
 
 /** Nothing that is thrown counts then, and people should know. */
@@ -72,17 +73,6 @@ const HINT_TEXT: Record<SpotHint, string> = {
 
 /** Same as in app.css: there the settings are below the first screen. */
 const LANDSCAPE = "(orientation: landscape) and (max-height: 500px)";
-
-function useMedia(query: string): boolean {
-  return useSyncExternalStore(
-    (changed) => {
-      const media = matchMedia(query);
-      media.addEventListener("change", changed);
-      return () => media.removeEventListener("change", changed);
-    },
-    () => matchMedia(query).matches,
-  );
-}
 
 /**
  * The camera page while the camera model scores: the picture at the top, small beside the score during a game, and
@@ -143,6 +133,7 @@ export function CameraModelPage({
   const counting = useCounting({
     // On a test evening it would tell what the camera counted, and people score on a remote.
     game: playing && !testEvening ? game : null,
+    fourthDart: room.fourthDart,
     id: room.snapshot?.id,
     connected: room.status === "open",
     // What another camera counted, this one may just have seen later.
@@ -284,6 +275,7 @@ export function CameraModelPage({
 /** What to say about counting during a game, or null when there is none, or the camera has a problem. */
 function useCounting({
   game,
+  fourthDart,
   id,
   connected,
   alone,
@@ -294,6 +286,7 @@ function useCounting({
 }: {
   /** The game that is going on. */
   game: GameState | null;
+  fourthDart: RoomConnection["fourthDart"];
   id: string | undefined;
   connected: boolean;
   /** No other camera counts darts in this room. */
@@ -316,6 +309,7 @@ function useCounting({
       ? countingText({
           ...{ status, waiting: waiting !== null, settling: !settled },
           ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed, connected },
+          fourth: fourthDart === game.turnIndex,
           ...{ counted, place, pulling: !pulled, longWithout, hint },
           missed: alone && missedVisit(place.game, game, counted),
         })

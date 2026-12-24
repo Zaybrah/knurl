@@ -21,6 +21,7 @@ import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTot
 import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
+import { useMedia } from "../useMedia";
 import { useRoom } from "../useRoom";
 import { GameResult } from "../components/GameResult";
 import { gamesPath } from "../routes";
@@ -83,6 +84,9 @@ function testEnded(members: Member[]): string {
   return `The test evening has ended.${again}`;
 }
 
+/** As in app.css: then the last visit can't be corrected here. */
+const LAST_VISIT_HIDDEN = "(max-height: 680px)";
+
 interface SlotRef {
   turn: number;
   index: number;
@@ -115,6 +119,7 @@ export function Remote({ code }: { code: string }) {
     long?: boolean;
   } | null>(null);
   const [toastHeld, setToastHeld] = useState(false);
+  const lastVisitHidden = useMedia(LAST_VISIT_HIDDEN);
   const [typed, setTyped] = useState("");
   const [typedError, setTypedError] = useState(false);
   const [typedOpen, setTypedOpen] = useState(false);
@@ -247,6 +252,16 @@ export function Remote({ code }: { code: string }) {
   const lastDart = current.darts.at(-1);
   // On a test evening every dart counts: a total doesn't say where they landed. The choice itself is kept for later.
   const totalMode = game.kind === "x01" && input === "total" && !room.testEvening;
+
+  // Until the next visit has a dart: the last one is right above, and a tap on a dart corrects it.
+  const lastHadFourth =
+    !lastVisitHidden &&
+    previous !== undefined &&
+    room.fourthDart === previous.turn &&
+    !lastDart &&
+    !current.entered &&
+    !game.turnClosed;
+  const hadFourth = !totalMode && (room.fourthDart === game.turnIndex || lastHadFourth);
 
   const at = () => expectFrom(snapshot!.id, game);
   const enter = (dart: Dart) => {
@@ -479,7 +494,7 @@ export function Remote({ code }: { code: string }) {
             </div>
           ) : (
             <p
-              className={`remote-hint${selected ? " is-correcting" : offline || room.queueFull ? " is-problem" : ""}`}
+              className={`remote-hint${selected ? " is-correcting" : offline || room.queueFull ? " is-problem" : hadFourth ? " is-news" : ""}`}
               data-testid="remote-hint"
             >
               {room.queueFull
@@ -491,21 +506,23 @@ export function Remote({ code }: { code: string }) {
                     ? "Tapping is paused until the connection is back"
                     : selected
                       ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
-                      : game.legWinner !== null
-                        ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
-                        : current.bust
-                          ? "Bust. Darts out, then Next player"
-                          : game.turnClosed
-                            ? game.kind === "checkout" && current.darts.at(-1)?.marks
-                              ? "Checked out. Darts out, then Next player"
-                              : "Visit done. Darts out, then Next player"
-                            : totalMode
-                              ? lastDart
-                                ? "This visit has darts: finish it on the board (Darts)"
-                                : "Enter the visit's score"
-                              : room.testEvening
-                                ? "The camera only watches: tap every dart"
-                                : "Tap where the dart landed"}
+                      : hadFourth
+                        ? `${lastHadFourth ? "Last visit: the" : "The"} cameras saw a 4th dart. Tap a wrong one to fix it.`
+                        : game.legWinner !== null
+                          ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
+                          : current.bust
+                            ? "Bust. Darts out, then Next player"
+                            : game.turnClosed
+                              ? game.kind === "checkout" && current.darts.at(-1)?.marks
+                                ? "Checked out. Darts out, then Next player"
+                                : "Visit done. Darts out, then Next player"
+                              : totalMode
+                                ? lastDart
+                                  ? "This visit has darts: finish it on the board (Darts)"
+                                  : "Enter the visit's score"
+                                : room.testEvening
+                                  ? "The camera only watches: tap every dart"
+                                  : "Tap where the dart landed"}
             </p>
           )}
         </div>

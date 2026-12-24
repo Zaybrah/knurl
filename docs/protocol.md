@@ -341,7 +341,8 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `earlier` holds each player's totals over the earlier legs (darts, points, first-nine, best turn, tons, 180s, checkout attempts and checkouts, Cricket marks), so match stats need no old darts.
 - `summary` gives simple consumers the essentials. `scores` holds, per player in the current leg: the remaining score for X01, points for Cricket, targets done for Around the Clock (21 at the end), the score for Bob's 27, and checkouts made for checkout practice. Anything else (Cricket marks, checkout suggestions, stats) can be derived with the rules engine: `windowState(fromSnapshot(game))` from `packages/rules` and `packages/protocol` gives the same state as replaying the whole match.
 - A match's result, and stats with a heatmap over every leg, come from `GET /api/rooms/:code/games/:id`. A game id alone shows nothing: every address needs the room code.
-- `cause` is the command that produced this state, and who sent it. It is absent on join.
+- `cause` is the command that produced this state, and who sent it. It is absent on join, and when only `fourthDart` changed.
+- `fourthDart` is the turn with three darts in which the cameras saw a fourth, so one of the three is probably wrong. It goes when a person changes a dart of that turn, when the cameras agree after all, and at the first dart of the next turn. It is absent most of the time: also with one camera, when a person tapped or corrected a dart in that turn before, after the match and on a test evening.
 
 ### `ack`
 

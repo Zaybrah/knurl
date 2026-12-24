@@ -20,7 +20,7 @@ import { LOST_IN_GAME_MS, lobbyEntries, useShownCameras, type Entry } from "../l
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
+import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { aimFor, practiceLabel, practiceNote, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
 import { useRoom, type RoomConnection } from "../useRoom";
@@ -62,6 +62,7 @@ export function Scoreboard({ code }: { code: string }) {
       />
     );
   }
+  const check = room.fourthDart === game.turnIndex;
   return (
     <div className="tv">
       <TvBar room={room}>
@@ -112,13 +113,13 @@ export function Scoreboard({ code }: { code: string }) {
           </div>
         </div>
       ) : game.legWinner !== null ? (
-        <LegWon game={game} onNext={() => send({ type: "takeout" })} />
+        <LegWon game={game} check={check} onNext={() => send({ type: "takeout" })} />
       ) : game.kind === "x01" ? (
-        <X01Stage game={game} />
+        <X01Stage game={game} check={check} />
       ) : game.kind === "cricket" ? (
-        <CricketStage game={game} />
+        <CricketStage game={game} check={check} />
       ) : (
-        <PracticeStage game={game} />
+        <PracticeStage game={game} check={check} />
       )}
     </div>
   );
@@ -250,14 +251,18 @@ function Device({ role, title, line, ink, saves }: Pick<Entry, "role" | "title" 
   );
 }
 
+/** `check`: the cameras saw a fourth dart in this turn. Once the darts are out, nobody can check them. */
+const takeOut = (check: boolean) => (check ? CHECK_DARTS : "Take the darts out");
+
 /** X01: the thrower on the left with the big score, everyone else in the rail. */
-function X01Stage({ game }: { game: X01State }) {
+function X01Stage({ game, check }: { game: X01State; check: boolean }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const stats = playerStats(game);
   const thrown = current.darts.length;
-  const state = current.bust ? "Bust" : game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`;
+  const bust = current.bust && !check;
+  const state = bust ? "Bust" : game.turnClosed ? takeOut(check) : `Dart ${thrown + 1} of 3`;
   const remaining = game.remaining[p]!;
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   const lastScore = (i: number) => {
@@ -272,7 +277,7 @@ function X01Stage({ game }: { game: X01State }) {
             {players[p]}
           </h1>
           <MatchLegs game={game} player={p} />
-          <span className={`tv-state${current.bust ? " is-bad" : ""}`}>{state}</span>
+          <span className={`tv-state${bust ? " is-bad" : ""}`}>{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
           <Score size="tv-l" value={remaining} label={`${players[p]}, ${remaining} left`} />
@@ -380,7 +385,7 @@ const SHOWN = [...CRICKET_TARGETS].reverse(); // 20 … 15, then Bull last
 const ORDER = [...SHOWN.filter((t) => t !== 25), 25];
 
 /** Cricket: the two sides around the numbers; with other player counts, one column per player. */
-function CricketStage({ game }: { game: CricketState }) {
+function CricketStage({ game, check }: { game: CricketState; check: boolean }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
@@ -408,7 +413,7 @@ function CricketStage({ game }: { game: CricketState }) {
         )}
       </div>
       <span className="tv-label">
-        {i === p ? `Points · ${game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`}` : "Points"}
+        {i === p ? `Points · ${game.turnClosed ? takeOut(check) : `Dart ${thrown + 1} of 3`}` : "Points"}
       </span>
     </div>
   );
@@ -444,7 +449,7 @@ function CricketStage({ game }: { game: CricketState }) {
         <h1 className="tv-name" data-testid="current-player">
           {players[p]}
         </h1>
-        <span className="tv-state">{game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`}</span>
+        <span className="tv-state">{game.turnClosed ? takeOut(check) : `Dart ${thrown + 1} of 3`}</span>
         <DartSlots
           darts={slotsFor(current, "cricket")}
           current={game.turnClosed ? undefined : thrown}
@@ -484,17 +489,18 @@ function CricketStage({ game }: { game: CricketState }) {
  * target in the Aim box. Checkout practice: the finish big (what the visit has left), the route in the
  * Checkout box, and the others' checkouts in the rail.
  */
-function PracticeStage({ game }: { game: PracticeState }) {
+function PracticeStage({ game, check }: { game: PracticeState; check: boolean }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const thrown = current.darts.length;
   const checkedOut = game.kind === "checkout" && game.turnClosed && current.darts.at(-1)?.marks === 1;
-  const state = checkedOut
-    ? "Checked out · take the darts out"
-    : game.turnClosed
-      ? "Take the darts out"
-      : `Dart ${thrown + 1} of 3`;
+  const state =
+    checkedOut && !check
+      ? "Checked out · take the darts out"
+      : game.turnClosed
+        ? takeOut(check)
+        : `Dart ${thrown + 1} of 3`;
   const aim = aimFor(game, p);
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   return (

@@ -171,6 +171,7 @@ export class CameraLog {
           player: m.game.summary.currentPlayer,
           darts: Array.isArray(turn) ? turn.map((d) => d.segment) : visitOf(turn),
         }),
+        fourthDart: m.fourthDart,
         cause: m.cause && this.cause(m.cause.command),
         by: m.cause?.by.role,
       });

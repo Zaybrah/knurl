@@ -1,6 +1,9 @@
 import type { DartSlot, VisitTotal } from "@knurl/ui";
 import type { GameConfig, GameState, TurnSummary } from "@knurl/rules";
 
+/** When the cameras saw a fourth dart in a visit: one of its three is probably wrong. */
+export const CHECK_DARTS = "Check the darts first";
+
 /** Checkout practice's finishes, as the setup form and labels name them. */
 export const CHECKOUT_RANGE_LABELS = { low: "Up to 60", mid: "61–100", high: "101–170" } as const;
 

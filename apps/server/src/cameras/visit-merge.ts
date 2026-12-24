@@ -72,6 +72,8 @@ interface Held extends Track {
   reason: HeldReason;
   /** With reason "one-each": the dart it is taken for. */
   sameAs?: Counted;
+  /** The cameras agree that another dart landed instead of this one. */
+  settled?: boolean;
 }
 
 interface Removed extends Track {
@@ -103,6 +105,8 @@ export class VisitMerge {
   /** The darts in the score, in the order of the visit. */
   private readonly counted: Counted[] = [];
   private held: Held[] = [];
+  /** A person took a dart out of the score. */
+  private undone = false;
   /** Darts a person took out of the score. A camera that reports one later doesn't bring it back. */
   private removed: Removed[] = [];
 
@@ -115,6 +119,12 @@ export class VisitMerge {
   /** Darts reported but not counted. */
   get heldDarts(): readonly { dart: Sighting; reason: HeldReason }[] {
     return this.held.map(({ seen, reason }) => ({ dart: seen, reason }));
+  }
+
+  /** Whether the cameras saw more darts than the three they counted, and no person has changed any of those. */
+  get hasFourthDart(): boolean {
+    const byCameras = !this.undone && this.counted.every((c) => !c.byHand && c.by.size > 0);
+    return byCameras && this.held.some((h) => h.reason === "full" && !h.settled);
   }
 
   /** Whether this fits any dart that was seen in this visit. */
@@ -167,6 +177,7 @@ export class VisitMerge {
   undoLast(): void {
     const track = this.counted.pop();
     if (track) this.remove(track);
+    this.undone = true;
   }
 
   /**
@@ -496,6 +507,7 @@ export class VisitMerge {
         place = this.counted.find((c) => canChange(c, now) && cameWith(c, track));
       }
       if (place) {
+        if (!same) track.settled = true;
         changes.push(this.swap(track, place));
       } else if (open && this.counted.length < DARTS_PER_TURN) {
         this.held = this.held.filter((h) => h !== track);
