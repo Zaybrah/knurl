@@ -121,6 +121,11 @@ export class VisitMerge {
     return this.held.map(({ seen, reason }) => ({ dart: seen, reason }));
   }
 
+  /** Whether a person tapped or corrected this dart of the score. */
+  isByPerson(index: number): boolean {
+    return this.counted[index]?.byHand ?? false;
+  }
+
   /** Whether the cameras saw more darts than the three they counted, and no person has changed any of those. */
   get hasFourthDart(): boolean {
     const byCameras = !this.undone && this.counted.every((c) => !c.byHand && c.by.size > 0);

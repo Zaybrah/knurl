@@ -313,6 +313,67 @@ describe("a dart next to a wire", () => {
     expect([missed.turn(), missed.phone.lastState().game!.summary.finished]).toEqual(["D20", true]);
   });
 
+  describe("with a dart after it, which a win or a bust would take away", () => {
+    /** The first camera sees a dart beside the double 20, and the second one sees it in the double 0.4 s later. */
+    const corrected = (score: number, between: (g: ReturnType<typeof start>) => void) => {
+      const g = start(score);
+      g.a.sees(...BESIDE);
+      g.clock.now += 200;
+      between(g);
+      const before = g.phone.lastState();
+      g.clock.now += 200;
+      g.b.sees(0, -165);
+      return { ...g, before, summary: g.phone.lastState().game!.summary };
+    };
+
+    it("stays when a person tapped that one: a win", () => {
+      const g = corrected(40, (x) => x.tap("S5"));
+      expect([g.turn(), g.summary.finished]).toEqual(["MISS S5", false]);
+      // Nothing happened, so nobody is told that it did.
+      expect(g.phone.lastState().seq).toBe(g.before.seq);
+      expect(g.b.inbox.at(-1)).toMatchObject({ type: "ack", result: "merged" });
+      // The first report stays, whatever the cameras see next. A person can still correct it.
+      g.clock.now += 300;
+      g.a.takeout();
+      expect(g.turn(0)).toBe("MISS S5 MISS");
+      g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "D20" } });
+      expect(g.phone.lastState().game!.summary.finished).toBe(true);
+    });
+
+    it("stays when a person tapped that one: a bust", () => {
+      const g = corrected(30, (x) => x.tap("S5"));
+      expect([g.turn(), g.summary.turnClosed]).toEqual(["MISS S5", false]);
+      // The next dart counts as always.
+      g.clock.now += 3000;
+      g.a.sees(...D3);
+      expect(g.turn()).toBe("MISS S5 D3");
+    });
+
+    it("stays when a person corrected that one", () => {
+      const g = corrected(40, (x) => {
+        x.a.sees(...D3);
+        x.clock.now += 100;
+        x.correct(1, "S11");
+      });
+      expect([g.turn(), g.summary.finished]).toEqual(["MISS S11", false]);
+    });
+
+    it("changes when only cameras saw that one, or when both darts stay", () => {
+      const cameras = corrected(40, (x) => x.a.sees(...S11));
+      expect([cameras.turn(), cameras.summary.finished]).toEqual(["D20", true]);
+      // Also after a dart that a person tapped.
+      const g = corrected(501, (x) => x.tap("S5"));
+      expect(g.turn()).toBe("D20 S5");
+      expect(g.phone.lastState().cause?.command).toMatchObject({ type: "correct", turn: 0, index: 0 });
+      const later = start(100);
+      later.tap("S5");
+      later.a.sees(...IN_20);
+      later.clock.now += 400;
+      later.b.sees(...IN_1);
+      expect(later.turn()).toBe("S5 T1");
+    });
+  });
+
   it("stays when a person has touched it, or when its turn is over", () => {
     const g = start();
     g.a.sees(...IN_20);
@@ -545,20 +606,31 @@ describe("people go before cameras", () => {
     });
   });
 
-  it("never changes what a person did, whatever the cameras send", () => {
+  /** In X01 with a low score a win or a bust ends a turn early, also one that a camera's correction makes. */
+  it.each([
+    { pace: 1200, games: 150, kind: "cricket" as const, players: ["Ann", "Bob"] },
+    {
+      pace: 600,
+      games: 400,
+      kind: "x01" as const,
+      players: ["Ann", "Bob"],
+      startScore: 40,
+      outMode: "straight" as const,
+    },
+  ])("never changes what a person did, whatever the cameras send: $kind", ({ pace, games, ...config }) => {
     let seed = 11;
     const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
     let reports = 0;
-    for (let game = 0; game < 150; game++) {
-      const g = setup({ kind: "cricket", players: ["Ann", "Bob"] });
+    for (let game = 0; game < games; game++) {
+      const g = setup(config);
       const cameras = ["a", "b", "c"].map((id) => g.camera(id));
       /** Darts of the current turn that a person entered or changed. */
       let hand = new Set<number>();
       const spots = Array.from({ length: 5 }, () => [random() * 80 - 40, random() * 80 - 140] as const);
       const darts = () => g.phone.lastState().game!.turns.at(-1) as { segment: Segment }[];
       for (let step = 0; step < 40; step++) {
-        g.clock.now += random() * 1200;
+        g.clock.now += random() * pace;
         const n = darts().length;
         const action = random();
         if (action < 0.72) {
@@ -571,14 +643,16 @@ describe("people go before cameras", () => {
           expect(after.summary.turnIndex).toBe(before.summary.turnIndex);
           expect(after.turns.slice(0, -1)).toEqual(before.turns.slice(0, -1));
           for (const i of hand) expect(darts()[i]).toEqual((before.turns.at(-1) as unknown[])[i]);
-          expect(darts().length).toBeGreaterThanOrEqual(n);
+          if (config.kind === "cricket") expect(darts().length).toBeGreaterThanOrEqual(n);
         } else if (action < 0.8) {
-          if (n < 3) hand.add(n);
           g.tap(segmentAt(...pick(spots)));
+          if (darts().length > n) hand.add(n);
         } else if (action < 0.87 && n > 0) {
           const i = Math.floor(random() * n);
           hand.add(i);
           g.correct(i, segmentAt(...pick(spots)));
+          // That can end the turn earlier.
+          hand = new Set([...hand].filter((k) => k < darts().length));
         } else if (action < 0.93 && n > 0) {
           hand.delete(n - 1);
           g.undo();
