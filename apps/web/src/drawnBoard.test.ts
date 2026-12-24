@@ -427,3 +427,14 @@ it("takes the rings away when a person ends the visit, and gives them back when 
   drawn.visitBack();
   expect(rings()).toEqual([3]);
 });
+
+it("takes away the ring of a dart that was let go, and only that one", () => {
+  const board = new DrawnBoard();
+  for (const [x, y] of [
+    [0, -103],
+    [60, 90],
+  ] as const)
+    board.event({ type: "dart", dart: { segment: "S20", x, y } });
+  board.event({ type: "letGo", x: 0, y: -103, left: 1 });
+  expect(board.current().darts).toEqual([{ x: 60, y: 90 }]);
+});

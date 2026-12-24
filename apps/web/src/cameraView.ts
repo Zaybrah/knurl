@@ -50,7 +50,8 @@ export function cameraViews(newId: () => string) {
         return { ...view, ...(now && { dart: ++darts }), ...seq };
       }
       const current = { ...view, ...seq };
-      if (e.type === "takeout") {
+      // Letting go of its last dart is the same for the numbers: the board has none of this visit any more.
+      if (e.type === "takeout" || (e.type === "letGo" && e.left === 0)) {
         view = { ...view, visit: view.visit + 1 };
         sawDarts = false;
         darts = 0;

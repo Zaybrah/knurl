@@ -151,7 +151,8 @@ export class CameraLog {
       what: e.type,
       ...(e.type === "dart" && { segment: e.dart.segment, confidence: e.dart.confidence, newVisit: e.newVisit }),
       ...(e.type === "takeout" && { covered: e.covered }),
-      ...(e.type === "unsure" && { unsure: e.unsure }),
+      ...(e.type === "unsure" && { unsure: e.unsure, goneFor: e.goneFor }),
+      ...(e.type === "letGo" && { x: round(e.x, 1), y: round(e.y, 1), left: e.left }),
       counts,
     });
   }

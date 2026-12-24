@@ -130,6 +130,12 @@ export class PictureChooser {
   /** What the detector made of the last look. Comes right after it, before the next. */
   event(e: DetectorEvent, at: number): void {
     if (e.type === "unsure") return;
+    // The camera was wrong about this visit, so its other darts are no example either.
+    if (e.type === "letGo") {
+      this.dartsAreOut();
+      this.unsure = true;
+      return;
+    }
     // A person ended the visit before, and the board wasn't seen empty: those darts can still be there.
     if (e.type === "dart" && e.newVisit) {
       this.dartsAreOut();

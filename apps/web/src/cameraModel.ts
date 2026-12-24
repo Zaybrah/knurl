@@ -64,6 +64,7 @@ function reportModelError(step: string, on: string, e: unknown): void {
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   visitOver: () => void;
   visitBack: () => void;
+  takenBack: (dart: { x: number; y: number }) => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
 }
@@ -160,6 +161,7 @@ export function cameraModelDetector(
     stop: () => inner?.stop() ?? Promise.resolve(),
     visitOver: () => inner?.visitOver?.(),
     visitBack: () => inner?.visitBack?.(),
+    takenBack: (dart) => inner?.takenBack?.(dart),
     lastFrameAt: () => lastFrame,
   };
 }

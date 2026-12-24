@@ -15,6 +15,14 @@ const OLD_GONE_MS = 5000;
 const EMPTY_MS = 3000;
 /** A board that is out of view for less than this was only missed. Someone who takes darts out hides it for longer. */
 const COVERED_MS = 500;
+/** A dart that a person took back and that is out of sight for this long isn't in the board, or not any more. */
+const LET_GO_MS = 3000;
+/** The model sees a tip in something that isn't a dart. It is over once nothing at all was seen there for this long. */
+const DENIED_MS = 10_000;
+/** How far (mm) from such a place a tip can be the same thing. */
+const DENIED_MM = 8;
+/** A tip there that is this much surer than the wrong one was, can be a dart. */
+const SURER = 0.1;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
@@ -54,6 +62,19 @@ interface Candidate extends Point {
   seen: number;
 }
 
+/** A dart of the visit, where it was counted. */
+interface Known extends Point {
+  confidence: number;
+  /** A person took it back: when it was last seen since. */
+  takenBackSeenAt?: number;
+}
+
+/** A place where a person took back a dart that was hard to see. */
+interface Denied extends Point {
+  confidence: number;
+  seenAt: number;
+}
+
 /** A tip that was in the board when a person ended the visit. */
 interface Old extends Point {
   /** When it was last seen. */
@@ -68,7 +89,7 @@ interface Old extends Point {
  */
 export class TurnTracker {
   private readonly o: Required<TurnTrackerOptions>;
-  private known: Point[] = [];
+  private known: Known[] = [];
   /** The darts of this visit that were given to the host. */
   private reported = 0;
   private candidates: Candidate[] = [];
@@ -97,6 +118,9 @@ export class TurnTracker {
   private foundAt = 0;
   /** The host was told that the darts may be out. */
   private unsure = false;
+  /** Since when the board has looked empty, on the clock of `at`. */
+  private emptySince = 0;
+  private denied: Denied[] = [];
   /** Every tip of the last seconds, also the weak ones, frame by frame. */
   private recent: { at: number; tips: FrameDart[] }[] = [];
   /** The last frame, on the host's clock. */
@@ -170,6 +194,18 @@ export class TurnTracker {
     this.emptyFrames = 0;
   }
 
+  /**
+   * A person took this dart out of the score. When nothing is seen there any more, it no longer holds the place of a
+   * dart. It can also be a real one that got a wrong score: that one is still seen, and stays known.
+   */
+  takenBack({ x, y }: Point): void {
+    if (this.over) return;
+    const [dart] = this.known
+      .filter((k) => k.takenBackSeenAt === undefined && apart(k, { x, y }) <= this.o.matchRadiusMm)
+      .sort((a, b) => apart(a, { x, y }) - apart(b, { x, y }));
+    if (dart) dart.takenBackSeenAt = this.at;
+  }
+
   /** `at`: when the frame was made, in ms on any clock. */
   update(frame: FrameResult, at = this.frameAt + FRAME_MS): DetectorEvent[] {
     if (frame.boardFound && this.boardVisible) this.at += at - this.frameAt;
@@ -200,8 +236,9 @@ export class TurnTracker {
     const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
     if (this.settling > 0) this.learnFaint(everything);
     this.learnPrinted(seen);
+    this.letGo(seen, everything, events);
     const tips = seen
-      .filter((tip) => !this.isPrinted(tip))
+      .filter((tip) => !this.isPrinted(tip) && !this.isDenied(tip))
       .sort((a, b) => b.confidence - a.confidence)
       .slice(0, this.o.maxDartsPerTurn + this.old.length);
     this.forgetWhenEmpty(tips);
@@ -221,10 +258,11 @@ export class TurnTracker {
     // Until the next dart, what is old can be the darts of the visit that a person ended: they still have to come out.
     if (this.over ? tips.length === 0 : tips.every(isOld)) {
       this.candidates = [];
+      if (this.emptyFrames === 0) this.emptySince = this.at;
       if (this.known.length > 0 && ++this.emptyFrames >= this.o.emptyFramesForTakeout) {
         const { old, over, sure, covered } = this;
         if (!over && !sure && !covered) {
-          if (!this.unsure) events.push({ type: "unsure", unsure: true });
+          if (!this.unsure) events.push({ type: "unsure", unsure: true, goneFor: this.at - this.emptySince });
           this.unsure = true;
           return events;
         }
@@ -262,7 +300,7 @@ export class TurnTracker {
       }
       if (this.known.length >= this.o.maxDartsPerTurn && !isOutside(c)) this.missesWerePrint();
       if (this.known.length >= this.o.maxDartsPerTurn) continue;
-      this.known.push({ x: c.x, y: c.y });
+      this.known.push({ x: c.x, y: c.y, confidence: c.confidence });
       this.sure ||= c.confidence >= this.o.sureConfidence;
       this.covered = false;
       this.isSure(events);
@@ -309,6 +347,34 @@ export class TurnTracker {
   private missesWerePrint(): void {
     this.printed.push(...this.known.filter(isOutside));
     this.known = this.known.filter((k) => !isOutside(k));
+  }
+
+  private letGo(seen: FrameDart[], everything: FrameDart[], events: DetectorEvent[]): void {
+    const near = (p: Point, tips: FrameDart[], mm: number) => tips.some((t) => dist(p, t) <= mm);
+    this.denied = this.denied
+      .map((d) => (near(d, everything, DENIED_MM) ? { ...d, seenAt: this.at } : d))
+      .filter((d) => this.at - d.seenAt < DENIED_MS);
+    if (this.over) return;
+    for (const k of this.known)
+      if (k.takenBackSeenAt !== undefined && near(k, seen, this.o.matchRadiusMm)) k.takenBackSeenAt = this.at;
+    const gone = this.known.filter((k) => k.takenBackSeenAt !== undefined && this.at - k.takenBackSeenAt >= LET_GO_MS);
+    if (gone.length === 0) return;
+    this.known = this.known.filter((k) => !gone.includes(k));
+    this.reported = Math.max(0, this.reported - gone.length);
+    this.sure = this.known.some((k) => k.confidence >= this.o.sureConfidence);
+    for (const { x, y, confidence } of gone) {
+      if (confidence < this.o.sureConfidence) this.denied.push({ x, y, confidence, seenAt: this.at });
+      events.push({ type: "letGo", x, y, left: this.known.length });
+    }
+    if (this.known.length > 0) return;
+    this.isSure(events);
+    this.covered = false;
+    this.emptyFrames = 0;
+  }
+
+  /** The same thing that a person said is no dart. */
+  private isDenied(tip: FrameDart): boolean {
+    return this.denied.some((d) => dist(d, tip) <= DENIED_MM && tip.confidence < d.confidence + SURER);
   }
 
   private isSure(events: DetectorEvent[]): void {

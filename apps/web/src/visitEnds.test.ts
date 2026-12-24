@@ -144,3 +144,33 @@ it("ends the count when another camera saw the darts come out and this one doesn
   ends.received(state(3, "undo"));
   expect(calls()).toBe("over,back");
 });
+
+it("says which dart someone took back, and nothing else that goes away", () => {
+  const gone: unknown[] = [];
+  const ends = visitEnds();
+  ends.follow({ visitOver: () => undefined, visitBack: () => undefined, takenBack: (d) => gone.push(d) });
+  const [t20, s5, tapped] = [
+    { segment: "T20", x: 1, y: -103 },
+    { segment: "S5", x: -40, y: -130 },
+    { segment: "MISS" },
+  ];
+  const played = (turn: number, type: string, darts: unknown) => {
+    const m = state(turn, type) as Extract<ServerMessage, { type: "state" }>;
+    return { ...m, game: { ...m.game!, turns: [[], darts] } } as unknown as ServerMessage;
+  };
+  ends.received(played(0, "throw", [t20, s5]));
+  ends.received(played(0, "undo", [t20]));
+  expect(gone.splice(0)).toEqual([{ x: -40, y: -130 }]);
+  // Without a place there is nothing to look for.
+  ends.received(played(0, "throw", [t20, tapped]));
+  ends.received(played(0, "undo", [t20]));
+  // The turn is over, and that is undone.
+  ends.received(played(1, "takeout", []));
+  ends.received(played(0, "undo", [t20]));
+  ends.received(played(0, "correct", [s5]));
+  // A total instead of darts.
+  ends.received(played(1, "takeout", []));
+  ends.received(played(1, "visit", { total: 60, darts: 3 }));
+  ends.received(played(1, "undo", []));
+  expect(gone).toEqual([]);
+});

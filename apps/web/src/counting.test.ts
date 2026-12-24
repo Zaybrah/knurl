@@ -241,3 +241,12 @@ it("knows when another camera may still see the darts", () => {
   // A phone on which people only tap.
   expect(mayStillSee({})).toBe(false);
 });
+
+it("no longer has a dart in the board that it let go of", () => {
+  const [dart, letGo] = [
+    { type: "dart", dart: { segment: "T20" } } as const,
+    { type: "letGo", x: 0, y: 0, left: 0 } as const,
+  ];
+  const counted = [dart, letGo].reduce((c, e) => countedAfter(c, e, { game: "g", turn: 0 }), NOTHING_COUNTED);
+  expect(counted).toMatchObject({ darts: [], game: "g", upTo: { game: "g", turn: 0 } });
+});

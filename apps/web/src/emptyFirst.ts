@@ -93,6 +93,10 @@ export class EmptyFirst {
       this.darts++;
       return false;
     }
+    if (e.type === "letGo") {
+      this.darts = e.left;
+      return false;
+    }
     // Someone may have ended that turn already. The next one has no darts in the board.
     const ends = this.turn() === this.from;
     this.stop();

@@ -53,3 +53,17 @@ it("numbers only the darts of the game, not the practice darts before it", () =>
   expect(views.of(dart, { game: "g1", seq: 4 })).toMatchObject({ dart: 2 });
   expect(views.of(dart, { game: "g2", seq: 5 })).toMatchObject({ visit: 0, dart: 1 });
 });
+
+it("starts a new visit when it lets go of its last dart, but not while it still holds one", () => {
+  const views = cameraViews(() => "a");
+  const now = { game: "g", seq: 1 };
+  const dart = { type: "dart", dart: { segment: "T20" } } as const;
+  const letGo = (left: number) => ({ type: "letGo", x: 0, y: 0, left }) as const;
+  views.emptyBoard();
+  expect(views.of(dart, now)).toMatchObject({ visit: 1, dart: 1 });
+  views.of(dart, now);
+  views.of(letGo(1), now);
+  expect(views.of(dart, now)).toMatchObject({ visit: 1, dart: 3 });
+  views.of(letGo(0), now);
+  expect(views.of(dart, now)).toMatchObject({ visit: 2, dart: 1 });
+});

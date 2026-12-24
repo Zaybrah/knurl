@@ -19,12 +19,15 @@ export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "err
  * `covered`: its darts were hard to see, and they were gone after somebody had been in front of the board.
  * `unsure`: from now on it doesn't know whether the darts are out. All of them were hard to see, and they went out of
  * sight without anybody in front of the board. So the visit goes on until it sees more, or a person ends it. False when
- * that is over; after `visitOver` it isn't said.
+ * that is over; after `visitOver` it isn't said. `goneFor`: for how long it hasn't seen them, in ms.
+ * `letGo`: a dart that a person took back is out of sight, so it no longer counts as one in the board. `left`: how many
+ * darts of the visit it still holds.
  */
 export type DetectorEvent =
   | { type: "dart"; dart: DetectedDart; newVisit?: true }
   | { type: "takeout"; covered?: true }
-  | { type: "unsure"; unsure: boolean }
+  | { type: "unsure"; unsure: boolean; goneFor?: number }
+  | { type: "letGo"; x: number; y: number; left: number }
   | { type: "status"; status: DetectorStatus; message?: string };
 
 /** The parts of AbortSignal a detector uses. */
@@ -54,6 +57,8 @@ export interface Detector<Video = unknown> {
   visitOver?(): void;
   /** That was undone: the darts are those of the visit again. */
   visitBack?(): void;
+  /** A person took this dart out of the score. The detector may have counted it there without a dart in the board. */
+  takenBack?(dart: { x: number; y: number }): void;
 }
 
 /** One tip found in one frame by a frame-level detector. */

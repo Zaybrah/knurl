@@ -459,6 +459,7 @@ interface Detector<Video = unknown> {
   stop(): Promise<void>;
   visitOver?(): void; // a person ended the visit: what is in the board now is old
   visitBack?(): void; // that was undone
+  takenBack?(dart: { x: number; y: number }): void; // a person took this dart out of the score
 }
 ```
 

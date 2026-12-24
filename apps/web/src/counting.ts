@@ -33,6 +33,8 @@ export interface Counted {
   taken?: readonly (Place | null)[] | undefined;
   /** They are out of sight, and the camera doesn't know whether they are out (see DetectorEvent). */
   unsure?: boolean;
+  /** For how long they were out of sight when that began, in ms. */
+  goneFor?: number | undefined;
 }
 
 export const NOTHING_COUNTED: Counted = { darts: [], game: null, upTo: null };
@@ -50,7 +52,9 @@ export function countedAfter(
   if (e === "counts") return { ...before, upTo: place };
   if (e === "over") return { darts: [], game, upTo, taken: taken ?? darts };
   if (e === "back") return { darts: taken ?? darts, game, upTo };
-  if (e.type === "unsure") return { ...before, unsure: e.unsure };
+  if (e.type === "unsure") return { ...before, unsure: e.unsure, goneFor: e.goneFor };
+  // Which one doesn't matter: they are all of the same visit.
+  if (e.type === "letGo") return { ...before, darts: darts.slice(1) };
   if (e.type === "dart") return { darts: [...darts, place], game: place?.game ?? game, upTo: place };
   // When it starts, it looks from scratch: what is still in the board is new to it.
   return e.type === "takeout" || e.status === "starting" ? { darts: [], game, upTo } : before;
@@ -75,7 +79,8 @@ export const PULLING_MS = 10_000;
 /** So long without a dart, with the board in view, and something may be wrong. */
 export const NOTHING_SEEN_MS = 60_000;
 /**
- * So long out of sight before the page asks whether the darts are out. A weak dart that was still in the board came back
+ * So long out of sight before the page asks whether the darts are out, or as long as it takes to be in doubt at all: a
+ * slow phone needs more than a few seconds for its five looks. A weak dart that was still in the board came back
  * within about 3 seconds. Sooner when nothing can be added to the visit: the next throw is another player's.
  */
 export const DARTS_OUT_MS = { open: 5000, full: 3000 };

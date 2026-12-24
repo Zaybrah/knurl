@@ -173,3 +173,12 @@ it("goes on waiting when a weak dart from before drops out of sight, until someb
   expect(look(5).filter((e) => e !== "unsure")).toEqual(["takeout"]);
   expect(waits).toEqual([1, null]);
 });
+
+it("no longer waits for a dart to come out that a person took back", () => {
+  look(5, T20);
+  // It is out of sight, and the tracker let go of it: there won't be a takeout.
+  expect(first.passes({ type: "letGo", x: 0, y: -102, left: 0 })).toBe(false);
+  look(EMPTY_LOOKS);
+  expect(waits.at(-1)).toBeNull();
+  expect(look(5, S6)).toEqual(["S6"]);
+});

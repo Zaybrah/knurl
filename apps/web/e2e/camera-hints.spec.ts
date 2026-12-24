@@ -401,8 +401,13 @@ test("doesn't ask when the only dart was taken back", async ({ browser }) => {
     await expect(p.status).toHaveText("Counting darts", { timeout: 1 });
   }
   expect(told.some((m) => m.asksDartsOut)).toBe(false);
-  // With a dart in the turn it does.
+  // It let go of that dart, so there is nothing to doubt, also with another dart in the turn.
+  expect(told.at(-1)!.doubtsDartsOut).toBeUndefined();
   await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
-  await expect(p.status).toHaveText("Darts out?", { timeout: 10_000 });
+  await p.camera.waitForTimeout(6000);
+  await expect(p.status).toHaveText("Counting darts");
+  // The place is free again, for the next dart of this turn.
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
   await p.ctx.close();
 });

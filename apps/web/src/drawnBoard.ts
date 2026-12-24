@@ -132,6 +132,8 @@ export class DrawnBoard {
   event(e: DetectorEvent): void {
     // The rings stay: these darts still count.
     if (e.type === "unsure") return;
+    if (e.type === "letGo")
+      return this.update({ darts: this.drawing.darts.filter((d) => Math.hypot(d.x - e.x, d.y - e.y) >= 1) });
     if (e.type !== "status" || e.status === "starting") this.taken = null;
     if (e.type === "dart") {
       const { x, y } = e.dart;
