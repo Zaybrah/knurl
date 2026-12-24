@@ -1,4 +1,3 @@
-import type { Member } from "@knurl/protocol";
 import {
   CRICKET_TARGETS,
   playerStats,
@@ -10,13 +9,14 @@ import {
 } from "@knurl/rules";
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, PicturesLine, isIdle, picturesText, savesPictures, TvBar } from "../components/Bars";
+import { DeviceDots, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
+import { lobbyEntries, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
@@ -135,7 +135,7 @@ function Lobby({
   previous: GameState["log"]["config"] | undefined;
 }) {
   const others = room.members.filter((m) => m.clientId !== room.clientId);
-  const icon = { remote: Smartphone, camera: Camera, scoreboard: Tv } as const;
+  const { entries, more } = lobbyEntries(others, useShownCameras(others));
   if (setup) {
     // In place of the lobby, at TV size, so Start game is on screen without scrolling.
     return (
@@ -175,6 +175,18 @@ function Lobby({
         <div>
           <h1>Scan to join</h1>
           <JoinQr code={code} />
+          {/* Not below the list, which can be long. */}
+          <div className="tv-start">
+            <p className="tv-text">Start a game from a remote,</p>
+            <div className="row">
+              <Button variant="ghost" className="tv-btn" onClick={onSetup}>
+                or set one up here
+              </Button>
+              <Link href={gamesPath(code)} className="tv-text link-more">
+                Past games
+              </Link>
+            </div>
+          </div>
         </div>
         <div className="stack" style={{ gap: "calc(var(--k-u) * 24)" }}>
           <div>
@@ -186,29 +198,24 @@ function Lobby({
               Or open <b>{location.host}</b> and type the code.
             </p>
           </div>
-          <div className="tv-devices" aria-label="In this room">
-            <span className="tv-label">In this room</span>
-            <Device Icon={Tv} title="This screen" meta="Scoreboard" />
-            {others.map((m) => (
-              <Device
-                key={m.clientId}
-                Icon={icon[m.role]}
-                title={m.name ?? m.role[0]!.toUpperCase() + m.role.slice(1)}
-                meta={m.role === "camera" ? <CameraLine member={m} /> : m.role}
-              />
-            ))}
+          <div className="tv-devices">
+            <span className="tv-label" id="in-this-room">
+              In this room
+            </span>
+            <ul
+              className="tv-list"
+              data-columns={entries.length + 1 > ONE_COLUMN ? 2 : 1}
+              aria-labelledby="in-this-room"
+            >
+              <Device role="scoreboard" title="This screen" line="Shows the score" />
+              {entries.map(({ key, ...entry }) => (
+                <Device key={key} {...entry} />
+              ))}
+              {more > 0 && <li className="tv-device tv-text">and {more} more</li>}
+            </ul>
             {others.length === 0 && (
               <p className="tv-text">No phones yet. Scan the code with a phone and choose Remote to keep score.</p>
             )}
-          </div>
-          <div className="row">
-            <p className="tv-text">Start a game from a remote,</p>
-            <Button variant="ghost" className="tv-btn" onClick={onSetup}>
-              or set one up here
-            </Button>
-            <Link href={gamesPath(code)} className="tv-text link-more">
-              Past games
-            </Link>
           </div>
         </div>
       </div>
@@ -216,45 +223,22 @@ function Lobby({
   );
 }
 
-/** Someone who walks past the board doesn't change what the TV says. */
-const LOST_MS = 5000;
-const CAMERA_LINE = {
-  watching: { text: "Counts darts once a game starts" },
-  "no-board": { text: "Can't see the board", ink: true },
-  starting: { text: "Getting ready" },
-  error: { text: "Not working. Check the phone.", ink: true },
-};
+const ICON = { remote: Smartphone, camera: Camera, scoreboard: Tv };
+/** As many entries as fit below each other. */
+const ONE_COLUMN = 4;
 
-/** What a camera can do now. Here people look when they come in, so one that saves pictures says what that means. */
-function CameraLine({ member: m }: { member: Member }) {
-  const status = m.camera?.status;
-  const [shown, setShown] = useState(status);
-  if (status !== "no-board" && shown !== status) setShown(status);
-  const lost = status === "no-board" && shown !== "no-board";
-  useEffect(() => {
-    if (!lost) return;
-    const timer = setTimeout(() => setShown("no-board"), LOST_MS);
-    return () => clearTimeout(timer);
-  }, [lost]);
-  if (savesPictures(m)) return <span className="ink">Saves pictures of the board. You can get in them.</span>;
-  if (isIdle(m)) return "Doesn't count darts by itself";
-  if (!shown) return "Camera";
-  const line: { text: string; ink?: boolean } = CAMERA_LINE[shown];
-  return line.ink ? <span className="ink">{line.text}</span> : line.text;
-}
-
-function Device({ Icon, title, meta }: { Icon: typeof Tv; title: string; meta: ReactNode }) {
+function Device({ role, title, line, ink, saves }: Pick<Entry, "role" | "title" | "line"> & Partial<Entry>) {
+  const Icon = ICON[role];
   return (
-    <div className="tv-device">
+    <li className={`tv-device${saves ? " is-wide" : ""}`}>
       <span className="tv-device__icon">
         <Icon aria-hidden="true" />
       </span>
-      <span>
+      <span className="tv-device__about">
         <span className="tv-device__title">{title}</span>
-        <span className="tv-label tv-device__role">{meta}</span>
+        <span className={`tv-label${ink ? " ink" : ""}`}>{line}</span>
       </span>
-      <span className="tv-device__state">Connected</span>
-    </div>
+    </li>
   );
 }
 
