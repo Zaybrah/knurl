@@ -70,7 +70,7 @@ If people only tap on your camera page, send `off` once after joining. Otherwise
 
 ### `video.signal`
 
-**Being built: only on a server with `CAMERA_ON_TV=true`,** which then says `"video": true` in [`welcome`](#welcome). Knurl's own pages don't use it yet.
+Only when the server says `"video": true` in [`welcome`](#welcome): it can be turned off with `CAMERA_ON_TV=false`.
 
 Live video of the board goes straight from a camera phone to a screen, over WebRTC. The server never sees it; it only passes on what the two need to find each other.
 
@@ -91,7 +91,7 @@ Live video of the board goes straight from a camera phone to a screen, over WebR
 - `call` is 1 to 16 letters and digits, new for each offer. The other messages carry the `call` of the offer they are about. Ignore one about an earlier call.
 - **Check `from` as well as `call`.** The server sets `from`, so it is always right, but any screen in the room can send a message to the camera.
 - **Repeat `shows` with `true` every 10 seconds** while the picture is there. A message can be dropped, so a camera stops believing it after 25 seconds without one.
-- `sdp` is at most 1,000 lines and 12,000 characters, also after the server has gone through it, and a whole message at most 16 KB: a longer one closes the connection. **Only addresses that work inside a home are passed on.** The server leaves out all others and everything behind `typ host`, and writes the lines `o=`, `c=` and `a=rtcp:` itself. Do the same with what you send and receive (`homeOnly` in `packages/protocol`), and use no STUN or TURN server.
+- `sdp` is at most 1,000 lines and 12,000 characters, also after the server has gone through it, and a whole message at most 16 KB: a longer one closes the connection. **Only addresses that work inside a home are passed on.** The server leaves out all others and everything behind `typ host`, and writes the lines `o=`, `c=` and `a=rtcp:` itself. Do the same with what you send and receive (`homeOnly` in `packages/protocol`), and use no STUN or TURN server. That doesn't keep the video in one house: a VPN can connect two.
 - One device may send 20 of these a minute, and one IP address 100. They don't draw on the room's limit for darts.
 - **There is no answer.** What can't be passed on is dropped: beyond a limit, to a device that has gone or doesn't read, or from a camera that isn't the one for the TV any more. An odd message gets `bad-message`.
 - Nothing of it is kept or logged.

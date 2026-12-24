@@ -12,12 +12,21 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 
 ## What stays on your device
 
-- The camera image is processed on the phone, also by the camera model, which the phone downloads from the same Knurl server. Video is never sent to the server, only the darts it scores. A phone that was turned on for training pictures also sends still pictures; see below.
+- The camera image is processed on the phone, also by the camera model, which the phone downloads from the same Knurl server. **Video is never sent to the server,** only the darts it scores. It can go straight to the TV if someone turns that on, and a phone that was turned on for training pictures also sends still pictures; see below.
 - The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so no phrase or player name is sent anywhere to be spoken.
-- Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model; on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for training pictures also keeps its key, whether saving is on, the pictures it still has to send, and when it last saved pictures of the whole view. The app's own files are cached, so it starts quickly and keeps working offline.
+- Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model; on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for training pictures also keeps its key, whether saving is on, the pictures it still has to send, and when it last saved pictures of the whole view. While its page is open, a camera phone remembers whether "Show on the TV" is on. The app's own files are cached, so it starts quickly and keeps working offline.
 - A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong. It is off until you start it. It holds the darts found in each frame, what the phone sent and the score, but no pictures, player names or room code. It stays in the browser's storage on that phone until you delete it, and is never sent to the server: you save it as a file yourself. See [camera log](camera-log.md).
 - Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.
 - If Knurl is updated while a phone still has darts waiting to be sent, the phone keeps those darts in the tab's session storage, so the page can send them after its reload. They are deleted as soon as the reloaded page has them, and when the tab is closed.
+
+## The camera on the TV
+
+Someone can turn on "Show on the TV" on a camera phone. It is off until then, and off again when its camera page has been closed.
+
+- **What is shown:** live video of a square around the board, only during a game, and it stops when the phone can't find the board for 10 seconds. No sound. People at the board can be in view.
+- **Who can see it:** the people at one screen that shows the score of that room. While the phone sends pictures, it says "On TV".
+- **Where it goes:** straight from the phone to that screen, not through the Knurl server. That only works when the two can reach each other directly, for example on the same Wi-Fi at home, or through a VPN that connects two homes. To find each other, they exchange their network addresses through the server, which doesn't keep them.
+- **The video isn't saved,** not on the phone, not on the TV and not on the server. Training pictures are separate; see below.
 
 ## Training pictures
 

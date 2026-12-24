@@ -23,7 +23,6 @@ import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
 import { trainingRoutes } from "./training/routes";
 import { hasTraining, TrainingStore, type TrainingOptions } from "./training/training-store";
-import { videoTest, type VideoTestOptions } from "./video-test";
 
 export interface AppOptions {
   store: Store;
@@ -32,8 +31,6 @@ export interface AppOptions {
    * delete any; those of before still lose what links them to a room.
    */
   training?: Omit<TrainingOptions, "now" | "turnsOf"> | undefined;
-  /** The test page for live video from a phone to a TV. */
-  videoTest?: boolean | VideoTestOptions;
   /** Passes on what a phone and a screen in one room need to show the camera on the TV. */
   cameraOnTv?: boolean;
   publicDir?: string | undefined;
@@ -374,13 +371,6 @@ export async function buildApp(o: AppOptions) {
       trainingRoutes({ store: training, now, turnTestEvening: (room, by, on) => hub.turnTestEvening(room, by, on) }),
       { prefix: "/api/training" },
     );
-  if (o.videoTest) {
-    const options = o.videoTest === true ? {} : o.videoTest;
-    await app.register(
-      videoTest((req) => addressKey(clientAddress(req)), options),
-      { prefix: "/api/tv" },
-    );
-  }
 
   // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
   // how many one address can hold open without joining. The total bounds them however many addresses

@@ -33,6 +33,8 @@ It needs the [camera model](docs/self-hosting.md#camera-model-experimental) on t
 
 [Two or more phones](docs/self-hosting.md#two-or-more-phones) can watch the same board, and each dart then counts once. That works with simulated cameras, but nobody has tried it with two real phones yet.
 
+A camera phone can also [show the board on the TV](docs/self-hosting.md#the-camera-on-the-tv), beside the score: live video, straight from the phone to that screen. It's off until someone turns it on.
+
 ### Read more
 
 - Research: [`docs/research/`](docs/research/), starting with [Autodarts Lens and open-source alternatives](docs/research/autodarts-lens.md).
@@ -111,6 +113,7 @@ The server is configured with environment variables (empty values count as unset
 | `HELLO_TIMEOUT_SECONDS` | `30`                                  | How long a WebSocket may stay open before it joins a room (sends `hello`). Matches the web app's longest wait for a handshake, so slow links still join                                                                                          |
 | `PENDING_SOCKETS_TOTAL` | `500`                                 | WebSockets, across all addresses, that may be open before joining a room; one address may have 20. More are closed with `1013` (try again later)                                                                                                 |
 | `LOG_CLIENT_ADDRESS`    | `truncated`                           | How the request log shows client addresses: `truncated` (the network only: /24 for IPv4, /48 for IPv6), `none`, or `full`                                                                                                                        |
+| `CAMERA_ON_TV`          | `true`                                | Whether a camera phone may [show the board on the TV](docs/self-hosting.md#the-camera-on-the-tv). It stays off until someone turns it on at the phone. `false`: the switch isn't there at all.                                                   |
 | `TRAINING_CODE`         | none                                  | For [collecting pictures](docs/self-hosting.md#training-pictures) to train the camera model, with phones you choose. A private code of at least 20 random characters; without it, this doesn't exist on your server.                             |
 | `TRAINING_MAX_MB`       | `2000`                                | The most room those pictures may take, in the folder `training` beside the database                                                                                                                                                              |
 | `TRAINING_MIN_FREE_GB`  | 5, or 10% of the disk if that is more | Saving pictures also stops when less than this is free on the disk                                                                                                                                                                               |
