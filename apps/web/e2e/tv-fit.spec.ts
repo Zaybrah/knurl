@@ -84,7 +84,7 @@ for (const [width, height] of [
 
 test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", async ({ page: tv }) => {
   test.slow();
-  const { start, ask } = await room(tv);
+  const { start, ask, hand } = await room(tv);
   const names = [
     "Bartholomeus van den Ber",
     "Maximiliaan van der Berg",
@@ -134,7 +134,27 @@ test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", asy
         await tv.setViewportSize({ width, height });
         const at = `${n} players at ${width}×${height}${asks ? ", asking" : ""}`;
         expect.soft(await problems(), at).toEqual({ bad: [], counts: [7 * n, 7, n, 3] });
+        if (n === 2) continue;
+        // Equal columns, and marks that aren't far from their numbers.
+        const widths = await tv
+          .locator(".tv-table thead th:not(:first-child)")
+          .evaluateAll((all) => all.map((e) => (e.getBoundingClientRect().width * 1920) / innerWidth));
+        const width480 = Math.min(480, (1776 - 160) / n);
+        for (const w of widths) expect.soft(Math.abs(w - width480), `${at}: ${widths.join(", ")}`).toBeLessThan(1.5);
       }
     }
   }
+
+  // The darts stay in place, whatever stands before them.
+  await start({ kind: "cricket", players: ["Ann", "Bob", "Cas"] });
+  const slots = tv.locator(".tv-head .k-slots");
+  const texts = ["Dart 1 of 3", "Take the darts out", "Darts out? Press it on the phone"];
+  const at = [];
+  for (const [i, text] of texts.entries()) {
+    if (i === 1) for (const segment of ["T20", "SB", "S5"]) await hand({ type: "throw", dart: { segment } });
+    if (i === 2) await ask();
+    await expect(tv.locator(".tv-state")).toHaveText(text);
+    at.push(await slots.evaluate((e) => Math.round(e.getBoundingClientRect().left)));
+  }
+  expect(at).toEqual([at[0], at[0], at[0]]);
 });

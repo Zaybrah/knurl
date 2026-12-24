@@ -9,7 +9,7 @@ import {
 } from "@knurl/rules";
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useState, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
 import { DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
@@ -468,7 +468,7 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
           label="This visit"
         />
       </div>
-      <table className="tv-table" aria-label="Cricket marks">
+      <table className="tv-table" aria-label="Cricket marks" style={{ "--players": players.length } as CSSProperties}>
         <thead>
           <tr>
             <th />

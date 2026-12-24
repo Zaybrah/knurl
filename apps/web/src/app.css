@@ -1175,8 +1175,14 @@ a {
   min-width: 0;
   padding-top: calc(var(--k-u) * 40);
 }
-/* Columns of the same width: a long name is cut short, and doesn't push the others off the screen. */
+/* At the right edge, so they stay in place when the text before them gets longer. */
+.tv-cricket-all .tv-head .k-slots {
+  margin-left: auto;
+}
+/* Columns of the same width: a long name is cut short, and doesn't push the others off the screen. With few players
+   they don't fill the screen, or the marks would be far from their numbers. */
 .tv-cricket-all .tv-table {
+  width: min(100%, calc(var(--k-u) * (160 + 480 * var(--players))));
   table-layout: fixed;
 }
 .tv-cricket-all .tv-table th {
