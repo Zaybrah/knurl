@@ -2,7 +2,8 @@
 # Safe to start again: every step skips what is done, and training goes on where it stopped. The times are fixed at the
 # first start. A scheduled task needs priority 4 (Settings.Priority); with the default of 7 everything runs far slower.
 #
-# The sets `choose` and `judge` have to be there already (see README.md). `choose` is for picking the round only.
+# The set `choose` has to be there already (see README.md); it is for picking the round only. With the set `judge` there as
+# well, it also measures the result.
 param(
   [Parameter(Mandatory)][string]$Work,           # the folder with data, synth and runs
   [Parameter(Mandatory)][string]$Python,         # with the PyTorch build for the video card
@@ -68,7 +69,7 @@ function Train([string[]]$extra, $kill) {
 try {
   (Get-Process -Id $PID).PriorityClass = 'Normal'
   Log "start, priority $((Get-Process -Id $PID).PriorityClass)"
-  foreach ($f in $Init, "$s/choose.pkl", "$s/judge.pkl", "$Work/data/labels.pkl") { if (-not (Test-Path $f)) { throw "missing: $f" } }
+  foreach ($f in $Init, "$s/choose.pkl", "$Work/data/labels.pkl") { if (-not (Test-Path $f)) { throw "missing: $f" } }
   if (-not (Test-Path "$Run/times.json")) {
     $next = { param($t) $d = [datetime]::ParseExact($t, 'HH:mm', $null); if ($d -lt (Get-Date)) { $d = $d.AddDays(1) }; $d.ToString('s') }
     @{ render = & $next $RenderUntil; train = & $next $TrainUntil; kill = & $next $KillAt } | ConvertTo-Json | Set-Content "$Run/times.json"
@@ -76,7 +77,8 @@ try {
   $t = Get-Content "$Run/times.json" -Raw | ConvertFrom-Json; $renderEnd, $trainEnd, $kill = [datetime]$t.render, [datetime]$t.train, [datetime]$t.kill
   Log "render until $renderEnd, train until $trainEnd, stop at $kill"
 
-  if ($Baseline -and -not (Test-Path "$Run/baseline.json")) { Py 'baseline' @("$PSScriptRoot/steady.py", 'judge', $Baseline, '--out', "$Run/baseline.json") | Out-Null }
+  $judge = Test-Path "$s/judge.pkl"; if (-not $judge) { Log 'no set to judge with here' }
+  if ($judge -and $Baseline -and -not (Test-Path "$Run/baseline.json")) { Py 'baseline' @("$PSScriptRoot/steady.py", 'judge', $Baseline, '--out', "$Run/baseline.json") | Out-Null }
   if (-not (Test-Path "$s/$Name/scenes.json")) { Py 'boards' @("$PSScriptRoot/gen.py", 'train', "$Boards", "$Pictures", "$Seed", '--name', $Name, '--worn') | Out-Null }
   if (-not (Test-Path "$Run/pictures.ok")) {
     $finish = @("$PSScriptRoot/finish.py", $Name, 'drop'); $ready = $false
@@ -111,6 +113,6 @@ try {
   $darts = (& $Tools -c "import pandas as pd; print(sum(len(v) - 4 for v in pd.read_pickle('$s/choose.pkl').xy))").Trim()
   Py 'choose' @("$PSScriptRoot/choose.py", $Run, $darts) | Set-Content "$Run/chosen.txt"
   Py 'export' @("$(Split-Path $PSScriptRoot)/export_onnx.py", '--ckpt', "$Run/chosen.pt", '--out', "$Run/chosen.onnx") | Out-Null
-  Py 'judge' @("$PSScriptRoot/steady.py", 'judge', "$Run/chosen.onnx", '--out', "$Run/judge.json") | Out-Null
+  if ($judge) { Py 'judge' @("$PSScriptRoot/steady.py", 'judge', "$Run/chosen.onnx", '--out', "$Run/judge.json") | Out-Null }
   Set-Content "$Run/night.done" (Get-Date -Format s); Log 'done'
 } catch { Log "FAILED: $_"; exit 1 } finally { Remove-Item $lock -ErrorAction SilentlyContinue }

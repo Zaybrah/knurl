@@ -35,7 +35,7 @@ foreach ($t in @('choose', 9101), @('judge', 9201)) {
 }
 ```
 
-To compare models that were trained on different PCs, copy these two sets instead of making them again: another video card draws them a little differently.
+To compare models that were trained on different PCs, copy `choose` instead of making it again: another video card can draw it a little differently. Keep `judge` on one PC and measure every model there.
 
 Then the whole night, with the number of boards, pictures and rounds as options:
 
