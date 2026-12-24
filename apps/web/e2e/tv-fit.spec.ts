@@ -82,6 +82,49 @@ for (const [width, height] of [
   });
 }
 
+test("the legs in a match are as big as the rest of the TV, and stay on it", async ({ page: tv }) => {
+  const { start } = await room(tv);
+  const players = ["Bartholomeus van den Ber", "Maximiliaan van der Berg", "Theodora van Oosterwijk"];
+  for (const [config, circles] of [
+    [{ kind: "x01", players, startScore: 501, legs: 5 }, 15],
+    // As a number, for everyone alike: the circles don't fit beside a long name in the rail.
+    [{ kind: "x01", players, startScore: 501, legs: 6 }, 0],
+    [{ kind: "cricket", players: players.slice(0, 2), legs: 5 }, 10],
+    [{ kind: "cricket", players: players.slice(0, 2), legs: 11 }, 0],
+    [{ kind: "cricket", players, legs: 11 }, 0],
+    [{ kind: "cricket", players, legs: 5 }, 15],
+  ] as const) {
+    await start(config);
+    const legs = tv.getByRole("img", { name: `0 of ${config.legs} legs`, exact: true });
+    await expect(legs).toHaveCount(config.players.length);
+    if (circles === 0) {
+      const ink = await tv
+        .locator(".tv-bar strong")
+        .first()
+        .evaluate((e) => getComputedStyle(e).color);
+      for (const one of await legs.all()) {
+        await expect(one).toHaveText(`0/${config.legs}`);
+        await expect(one).toHaveCSS("color", ink);
+      }
+    }
+    for (const [width, height] of [
+      [1920, 1080],
+      [1280, 720],
+      [1024, 576],
+    ] as const) {
+      await tv.setViewportSize({ width, height });
+      const at = `${config.kind}, first to ${config.legs} at ${width}`;
+      const sizes = await tv
+        .locator(".k-legs i")
+        .evaluateAll((all) => all.map((e) => Math.round((e.getBoundingClientRect().width * 1920) / innerWidth)));
+      expect.soft(sizes, at).toEqual(Array.from({ length: circles }, () => 24));
+      const edge = (await tv.locator(".tv-bar").boundingBox())!;
+      for (const box of await legs.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().right)))
+        expect.soft(box, at).toBeLessThanOrEqual(edge.x + edge.width + 0.5);
+    }
+  }
+});
+
 test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", async ({ page: tv }) => {
   test.slow();
   const { start, ask, hand } = await room(tv);
@@ -144,6 +187,56 @@ test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", asy
       }
     }
   }
+
+  // In a match: the legs beside each name, and everything else as big as before.
+  const sizes = () =>
+    tv
+      .locator(".tv-table tr, .tv-table .k-score")
+      .evaluateAll((all) => all.map((e) => Math.round((e.getBoundingClientRect().height * 1080) / innerHeight)));
+  await tv.setViewportSize({ width: 1280, height: 720 });
+  for (const n of [1, 3, 4, 5, 6]) {
+    const players = names.slice(0, n);
+    await start({ kind: "cricket", players });
+    await expect(tv.getByTestId(`score-${n - 1}`)).toBeVisible();
+    await expect(tv.locator(".tv-table [aria-label$=legs]")).toHaveCount(0);
+    const before = await sizes();
+    for (const legs of [3, 5, 11]) {
+      // The server takes ten messages a second from one device.
+      await tv.waitForTimeout(400);
+      await start({ kind: "cricket", players, legs });
+      const each = tv.locator(".tv-table").getByRole("img", { name: `0 of ${legs} legs`, exact: true });
+      await expect(each).toHaveCount(n);
+      const at = `${n} players, first to ${legs}`;
+      expect.soft(await problems(), at).toEqual({ bad: [], counts: [7 * n, 7, n, 3] });
+      expect.soft(await sizes(), at).toEqual(before);
+      const heads = await tv.locator(".tv-cricket-all__head").evaluateAll((all) =>
+        all.map((head) => {
+          const [name, won] = [...head.children].map((e) => e.getBoundingClientRect());
+          const [cell, unit] = [head.closest("th")!.getBoundingClientRect(), innerWidth / 1920];
+          const isWhole = won!.left >= cell.left && won!.right <= name!.left;
+          return [isWhole, name!.width >= 99 * unit || head.children[0]!.scrollWidth <= name!.width + 1];
+        }),
+      );
+      expect.soft(heads, at).toEqual(players.map(() => [true, true]));
+    }
+  }
+  await expect(tv.locator(".tv-table .k-legs")).toHaveCount(0);
+  await tv.waitForTimeout(3000);
+  await start({ kind: "cricket", players: ["Ann", "Bob", "Cas"], legs: 3 });
+  for (const visit of [
+    ["T20", "T19", "T18"],
+    ["T17", "T16", "T15"],
+    ["DB", "SB"],
+  ]) {
+    await tv.waitForTimeout(1500);
+    for (const segment of visit) await hand({ type: "throw", dart: { segment } });
+    await hand({ type: "takeout" });
+    if (visit.length === 3)
+      for (const type of ["throw", "takeout", "throw", "takeout"])
+        await hand({ type, ...(type === "throw" && { dart: { segment: "MISS" } }) });
+  }
+  await expect(tv.locator(".tv-table .k-legs").first()).toHaveAccessibleName("1 of 3 legs");
+  await expect(tv.locator(".tv-table .k-legs .is-won")).toHaveCount(1);
 
   // The darts stay in place, whatever stands before them.
   await start({ kind: "cricket", players: ["Ann", "Bob", "Cas"] });
