@@ -241,3 +241,10 @@ it("knows when another camera may still see the darts", () => {
   // A phone on which people only tap.
   expect(mayStillSee({})).toBe(false);
 });
+
+it("knows for how long the darts were out of sight when the doubt began, and forgets it when that is over", () => {
+  const asks = countedAfter(NOTHING_COUNTED, { type: "unsure", unsure: true, goneFor: 2300 });
+  expect(asks).toMatchObject({ unsure: true, goneFor: 2300 });
+  expect(countedAfter(asks, { type: "unsure", unsure: false }).goneFor).toBeUndefined();
+  expect(countedAfter(asks, "over").goneFor).toBeUndefined();
+});

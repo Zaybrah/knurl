@@ -348,7 +348,7 @@ function useCounting({
   const outOfSight = darts > 0 && counted.unsure === true && waiting === null && connected;
   const longEnough = useAfter(
     outOfSight ? `${visit} ${darts} ${full}` : null,
-    DARTS_OUT_MS[full ? "full" : "open"],
+    Math.max(0, DARTS_OUT_MS[full ? "full" : "open"] - (counted.goneFor ?? 0)),
     seesBoard,
   );
   const unsure = longEnough && seesBoard;

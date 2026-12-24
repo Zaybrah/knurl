@@ -144,7 +144,7 @@ describe("fromFrameDetector", () => {
       answers.shift()!(f);
       await wait(0);
     };
-    return { d, look, counted: () => darts(events).length, events };
+    return { d, look, counted: () => darts(events).length, events, clock: () => t };
   }
   afterEach(() => void vi.useRealTimers());
 
@@ -184,7 +184,8 @@ describe("fromFrameDetector", () => {
     for (let i = 0; i < 6; i++) await look(frame());
     // Nobody was in front of the board, so it can't know that the weak dart is out.
     expect(events.filter((e) => e.type === "takeout")).toEqual([]);
-    expect(events).toContainEqual({ type: "unsure", unsure: true });
+    // From the first empty picture to the fifth, and not a second longer because of that one slow answer.
+    expect(events).toContainEqual({ type: "unsure", unsure: true, goneFor: 1700 });
   });
 
   it.each([
@@ -201,7 +202,7 @@ describe("fromFrameDetector", () => {
         const before = events.length;
         // The next picture is only made after the answer.
         await look(picture, () => {}, takes);
-        for (const e of events.slice(before)) said.push(`${i} ${JSON.stringify(e)}`);
+        for (const e of events.slice(before)) said.push(`${i} ${JSON.stringify({ ...e, goneFor: undefined })}`);
       }
       vi.useRealTimers();
       return said;
@@ -209,6 +210,21 @@ describe("fromFrameDetector", () => {
     const quick = await run(10);
     expect(quick.length).toBeGreaterThan(2);
     expect(await run(1000)).toEqual(quick);
+  });
+
+  it.each([10, 400, 1000])("knows since when a weak dart is gone, when each look takes %i ms", async (takes) => {
+    const { look, events, clock } = await slowly();
+    const weak = tip(0, -103, "S20", 0.4);
+    await look(frame());
+    for (let i = 0; i < 3; i++) await look(frame(weak), () => {}, takes);
+    let gone = 0;
+    for (let i = 0; i < 5; i++) {
+      await look(frame(), () => {}, takes);
+      gone ||= clock();
+    }
+    // The page counts on from here, so it asks as long after the first empty look as it says, however slow the phone is.
+    const e = events.at(-1);
+    expect(e?.type === "unsure" && clock() - e.goneFor!).toBe(gone);
   });
 
   it("requires a camera", async () => {
