@@ -85,6 +85,7 @@ export class OnTv {
       send: (to, data) => this.send({ type: "video.signal", to, data }),
       link: (lost) => this.link(lost),
       changed: (tv) => this.set({ tv }),
+      note: (what) => this.measuring.note(what),
       failed: (step, e) => this.failed(step, e),
     });
   }

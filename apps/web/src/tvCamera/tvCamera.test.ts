@@ -16,6 +16,7 @@ function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?:
   const links: { lost: () => void; closed: boolean; sends: boolean; answer?: string }[] = [];
   const states: TvState[] = [];
   const failed: string[] = [];
+  const notes: string[] = [];
   let calls = 0;
   const tv = new TvCamera({
     send: (to, data) => void sent.push({ to, data }),
@@ -38,6 +39,7 @@ function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?:
     },
     changed: (s) => void states.push(s),
     failed: (step) => void failed.push(step),
+    note: (what) => void notes.push(what),
     newCall: () => `call${++calls}`,
   });
   let now = { ...PLAYING, ...start };
@@ -64,7 +66,22 @@ function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?:
   };
   const kinds = () => sent.map(({ to, data }) => `${to} ${data.kind}${data.kind === "stops" ? ` ${data.reason}` : ""}`);
   change({});
-  return { tv, sent, links, states, failed, change, wait, last, say, shows, look, kinds, state: () => tv.current() };
+  return {
+    tv,
+    sent,
+    links,
+    states,
+    failed,
+    notes,
+    change,
+    wait,
+    last,
+    say,
+    shows,
+    look,
+    kinds,
+    state: () => tv.current(),
+  };
 }
 
 describe("one screen at a time", () => {
@@ -293,6 +310,31 @@ describe("why the pictures stop", () => {
     await s.wait(60_000);
     expect(s.links).toHaveLength(1);
   });
+});
+
+it("tells why, each time the picture goes", async () => {
+  const s = setup({ screens: ["tv1", "tv2"] });
+  await s.wait(0);
+  s.say({ kind: "cant", reason: "unsupported" });
+  await s.shows();
+  s.change({ paused: true });
+  s.change({ paused: false });
+  s.say({ kind: "shows", on: false });
+  await s.shows();
+  s.links.at(-1)!.lost();
+  await s.shows();
+  await s.wait(BELIEVE_MS);
+  expect(s.notes).toEqual([
+    "not on this screen: unsupported",
+    "on the screen",
+    "stops: paused",
+    "goes on",
+    "gone: the screen has no new picture",
+    "on the screen",
+    "gone: the connection was lost",
+    "on the screen",
+    "gone: the screen no longer says that it is there",
+  ]);
 });
 
 it("never lets anything that goes wrong get out", async () => {

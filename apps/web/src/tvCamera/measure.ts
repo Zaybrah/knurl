@@ -39,8 +39,16 @@ export function lowest({ looks, ms }: Pick<Part, "looks" | "ms">): number {
   return least === Infinity ? perSecond(looks.length, ms) : least;
 }
 
+/** More than this only says that it went wrong all the time. */
+const MAX_NOTES = 60;
+
 /** As text to copy. Nothing in it says where someone is: no address and no room. */
-export function measured(parts: readonly Part[], battery: string, browser: string): string {
+export function measured(
+  parts: readonly Part[],
+  battery: string,
+  browser: string,
+  notes: readonly { at: number; what: string }[] = [],
+): string {
   const one = (n: number) => n.toFixed(1);
   const lines = parts.flatMap((part) => {
     const minutes = Array.from({ length: Math.ceil(part.ms / MINUTE) }, (_, i) => {
@@ -90,6 +98,9 @@ export class Measuring {
   private state: Measurement = { now: null, result: null };
   private readonly listeners = new Set<() => void>();
   private parts: Part[] = [];
+  /** What happened to the picture, and when since the start. */
+  private notes: { at: number; what: string }[] = [];
+  private startedAt = 0;
   private began = 0;
   private tickedAt = 0;
   private was: ReturnType<Measurable["video"]> = "other";
@@ -112,6 +123,8 @@ export class Measuring {
     if (this.state.now) return;
     this.wasOn = wasOn;
     this.parts = [];
+    this.notes = [];
+    this.startedAt = performance.now();
     this.battery = this.page.battery().catch(() => null);
     this.next();
     this.timer = setInterval(() => this.tick(), TICK_MS);
@@ -122,19 +135,24 @@ export class Measuring {
     if (this.state.now) this.parts.at(-1)!.looks.push(at - this.began);
   };
 
+  note(what: string): void {
+    if (this.state.now && this.notes.length < MAX_NOTES)
+      this.notes.push({ at: performance.now() - this.startedAt, what });
+  }
+
   /** Also when someone doesn't want to wait for the end: what there is so far can be copied. */
   readonly stop = (): void => {
     if (!this.state.now) return;
     this.count();
     clearInterval(this.timer);
     this.page.turn(this.wasOn);
-    const parts = this.parts;
-    this.set({ now: null, result: measured(parts, "one moment", this.page.browser) });
+    const { parts, notes } = this;
+    this.set({ now: null, result: measured(parts, "one moment", this.page.browser, notes) });
     void Promise.all([this.battery, this.page.battery().catch(() => null)]).then(([before, after]) => {
       const text =
         before && after ? `${say(before)} at the start, ${say(after)} at the end` : "the browser doesn't say";
       if (!this.state.now && this.parts === parts)
-        this.set({ now: null, result: measured(parts, text, this.page.browser) });
+        this.set({ now: null, result: measured(parts, text, this.page.browser, notes) });
     });
   };
 
