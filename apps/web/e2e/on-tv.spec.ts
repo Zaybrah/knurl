@@ -3,6 +3,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { noProblems, phone, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
+import { apiRoom } from "./helpers";
 
 const PORT = Number(process.env.E2E_PORT ?? 18732) + 3;
 let server: ReturnType<typeof spawn>;
@@ -39,7 +40,7 @@ interface Screen {
 }
 
 /** A screen that joins the room from its own page, and shows the video or says that it can't. */
-async function screen(page: Page, code: string, name: string, cant?: "unsupported" | "no-room") {
+async function screen(page: Page, code: string, name: string, cant?: "unsupported" | "no-room" | "silent") {
   await page.evaluate(
     async ([room, key, reason]) => {
       const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
@@ -73,12 +74,13 @@ async function screen(page: Page, code: string, name: string, cant?: "unsupporte
         const say = (data: object) =>
           ws.send(JSON.stringify({ type: "video.signal", to: m.from, data: { call, ...data } }));
         if (kind !== "offer") return;
-        if (reason) return say({ kind: "cant", reason });
+        if (reason && reason !== "silent") return say({ kind: "cant", reason });
         pc?.close();
         const mine = (pc = new RTCPeerConnection({ iceServers: [] }));
         mine.ontrack = ({ track }) => {
           video.srcObject = new MediaStream([track]);
           void video.play().then(() => {
+            if (reason === "silent") return;
             say({ kind: "shows", on: true });
             setInterval(() => pc === mine && ws.readyState === 1 && say({ kind: "shows", on: true }), 5000);
           });
@@ -140,10 +142,17 @@ test("shows the board on one screen, only during a game, and says so on the phon
   await noProblems(p.camera, "off");
   await p.toggle.click();
   await expect(p.line2).toHaveText("No TV in this room yet.");
-  await expect(p.sign).toHaveText("Not on TV");
+  await expect(p.sign).toHaveText("On TV soon");
+  await noProblems(p.camera, "soon");
+  const [sign, picture] = [await p.sign.boundingBox(), await p.camera.locator(".camera-picture").boundingBox()];
+  expect(sign!.x + sign!.width, "the sign is on the picture").toBeLessThanOrEqual(picture!.x + picture!.width);
+  expect(sign!.height, "on one line").toBeLessThan(26);
+  await p.camera.evaluate(() => scrollTo(0, 0));
+  await shot(p.camera, "soon-320");
 
   const old = await screen(p.tv, p.code, "old", "unsupported");
   await expect(p.line2).toHaveText("This TV can't show live video.");
+  await expect(p.sign).toHaveText("Not on TV");
   const tv = await screen(p.tv, p.code, "tv");
   await expect(p.line2).toHaveText("On one screen now. To use another, close Knurl on that screen first.", {
     timeout: 20_000,
@@ -217,7 +226,7 @@ test("goes to the next screen when the first one leaves, and comes back after th
   await p.camera.waitForTimeout(8000);
   await expect(p.sign).toHaveText("On TV");
   await expect(p.line2).toHaveText("The TV shows it again when the board is in view.", { timeout: 6000 });
-  await expect(p.sign).toHaveText("Not on TV");
+  await expect(p.sign).toHaveText("On TV soon");
   expect((await second.heard()).at(-1)).toEqual({ kind: "stops", reason: "no-board" });
   await p.see(true);
   await expect(p.sign).toHaveText("On TV");
@@ -234,6 +243,77 @@ test("goes to the next screen when the first one leaves, and comes back after th
   await p.camera.reload();
   await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
   await expect(p.sign).toHaveCount(0);
+  await p.ctx.close();
+});
+
+test("says 'On TV' while a screen takes the pictures without a word", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  const tv = await screen(p.tv, p.code, "silent", "silent");
+  await p.toggle.click();
+  await expect(p.sign).toHaveText("On TV");
+  await expect(p.line2).toHaveText("Sending to the TV…");
+  await expect.poll(async () => (await tv.shown())[0]).toBeGreaterThan(20);
+  await expect(p.sign).toHaveText("On TV");
+  // It gives up after 15 seconds, and from then on no picture arrives.
+  await expect(p.sign).toHaveText("Not on TV", { timeout: 20_000 });
+  const [pictures] = await tv.shown();
+  await p.camera.waitForTimeout(1500);
+  expect((await tv.shown())[0] - pictures).toBeLessThanOrEqual(1);
+  await p.ctx.close();
+});
+
+test("is paused, and not too slow, while the camera gives no pictures", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  const tv = await screen(p.tv, p.code, "tv");
+  await p.toggle.click();
+  await expect(p.line2).toHaveText("On the TV now.", { timeout: 20_000 });
+  await p.freeze(true);
+  await expect(p.sign).toHaveText("On TV soon");
+  expect((await tv.heard()).at(-1)).toEqual({ kind: "stops", reason: "paused" });
+  await p.camera.waitForTimeout(7000);
+  await expect(p.sign).toHaveText("On TV soon");
+  const [pictures] = await tv.shown();
+  await p.freeze(false);
+  await expect(p.sign).toHaveText("On TV");
+  await expect.poll(async () => (await tv.shown())[0]).toBeGreaterThan(pictures + 5);
+  await p.camera.waitForTimeout(6000);
+  await expect(p.line2).toHaveText("On the TV now.");
+  expect((await tv.heard()).map((m) => m.kind)).toEqual(["offer", "stops", "resumes"]);
+  await p.ctx.close();
+});
+
+test("stays on after a moment without Wi-Fi, and only in the room where someone turned it on", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  await screen(p.tv, p.code, "tv");
+  /** The connections to the server so far. A silent one stays open there, as when the Wi-Fi is gone. */
+  const silence: (() => void)[] = [];
+  await p.camera.routeWebSocket(/\/ws$/, (page) => {
+    const server = page.connectToServer();
+    let silent = false;
+    silence.push(() => void (silent = true));
+    page.onMessage((m) => silent || server.send(m));
+    server.onMessage((m) => silent || page.send(m));
+    page.onClose(() => silent || void server.close());
+  });
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
+  await p.camera.getByText("Camera settings").click();
+  await p.toggle.click();
+  await expect(p.line2).toHaveText("On the TV now.", { timeout: 20_000 });
+  silence.at(-1)!();
+  await expect.poll(() => silence.length, { timeout: 40_000 }).toBe(2);
+  await p.camera.waitForTimeout(3000);
+  await expect(p.toggle).toBeChecked();
+  await expect(p.sign).toHaveText("On TV");
+
+  const other = await apiRoom(p.remote);
+  await p.camera.goto(`/r/${other}/camera`);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.camera.getByText("Camera settings").click();
+  await expect(p.toggle).not.toBeChecked();
   await p.ctx.close();
 });
 
@@ -284,7 +364,7 @@ for (const [what, breakIt] of Object.entries({
     await p.camera.evaluate(breakIt);
     await screen(p.tv, p.code, "tv");
     await p.toggle.click();
-    await expect(p.sign).toHaveText("Not on TV");
+    await expect(p.sign).toHaveText("Not on TV", { timeout: 20_000 });
     await expect(p.line2).toHaveText(/^(Can't reach the TV|The picture keeps dropping out)/, { timeout: 20_000 });
     await expect.poll(() => reports.length).toBeGreaterThan(0);
     expect(reports.join("")).toContain("Camera on the TV:");

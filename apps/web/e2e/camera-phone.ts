@@ -59,6 +59,7 @@ export async function phone(
       const page = Object.assign(window as unknown as { seesDart: () => boolean }, {
         away: false,
         small: false,
+        frozen: false,
         cameras: 0,
       });
       const disc = (r: number, colour: string) => {
@@ -68,6 +69,7 @@ export async function phone(
         c.fill();
       };
       setInterval(() => {
+        if (page.frozen) return;
         // More of the wall around the same board: the camera's picture is larger.
         if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [4480, 2520];
         c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
@@ -111,6 +113,8 @@ export async function phone(
     downloads: () => downloads,
     cameras: () => camera.evaluate(() => (window as unknown as { cameras: number }).cameras),
     farther: () => camera.evaluate(() => void Object.assign(window, { small: true })),
+    /** The camera gives no new pictures, as during a phone call. */
+    freeze: (frozen: boolean) => camera.evaluate((f) => void Object.assign(window, { frozen: f }), frozen),
     /** Where the name is, after checking that all that is beside the picture fits there. */
     nameAt: async () => {
       const side = await camera.locator(".camera-side").evaluate((el) => {

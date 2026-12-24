@@ -80,6 +80,16 @@ export function practiceNote(game: PracticeState, p: number, short = false): str
   return `Round ${game.rounds[p]! + 1} of ${BOBS27_ROUNDS}`;
 }
 
+/** In a compact row of the TV, where the text has one line: "DB" with "20 of 21 hit", and Bob's 27's next target. */
+export function practiceRow(game: PracticeState, p: number): { value: number | string; note: string } {
+  const aim = aimFor(game, p);
+  if (game.kind === "clock" && aim === "Double bull") return { value: "DB", note: clockProgress(game, p) };
+  return {
+    value: practiceValue(game, p),
+    note: game.kind === "bobs27" && aim ? `Next: ${aim}` : practiceNote(game, p),
+  };
+}
+
 /**
  * A finished game's result in two parts: who (the winner, or the players who tie) and what happened.
  * "Ann" + "wins" ("wins, 3 legs to 1" with `legs` in a match), and for practice: "scored 497",

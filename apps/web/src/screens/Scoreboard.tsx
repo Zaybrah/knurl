@@ -23,7 +23,7 @@ import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
-import { aimFor, practiceLabel, practiceNote, practiceValue, type PracticeState } from "../practice";
+import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
@@ -575,20 +575,20 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
       {order.length > 0 && (
         <aside className="tv-rail" aria-label="Other players">
           {order.map((i) => {
-            const next = aimFor(game, i);
+            const { value, note } = practiceRow(game, i);
             return (
               <div key={i} className="tv-compact">
                 <span>
                   <span className="tv-compact__name">{players[i]}</span>
                   <span className="tv-meta">
                     <MatchLegs game={game} player={i} room={ROW_LEGS} />
-                    <span>{game.kind === "bobs27" && next ? `Next: ${next}` : practiceNote(game, i)}</span>
+                    <span>{note}</span>
                   </span>
                 </span>
                 <span data-testid={`score-${i}`}>
                   <Score
                     size="tv-s"
-                    value={practiceValue(game, i)}
+                    value={value}
                     label={practiceLabel(game, i)}
                     className={game.kind === "bobs27" && game.out[i] ? "is-out" : undefined}
                   />
