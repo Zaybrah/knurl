@@ -154,6 +154,7 @@ export function cameraModelDetector(
       id: MODEL_SOURCE,
       label: "Camera model",
       hasNewPicture: pictureCheck(),
+      looksAtOnce: () => mine.where() === "wasm-worker",
       detector: {
         release: () => model.release(),
         async detect(video, stopped) {

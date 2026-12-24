@@ -252,6 +252,42 @@ describe("fromFrameDetector", () => {
     expect(e?.type === "unsure" && clock() - e.goneFor!).toBe(gone);
   });
 
+  it.each([
+    [true, 5],
+    [false, 4],
+  ])("looks at a picture that came in during the look at once, only when asked to (%s)", async (looksAtOnce, looks) => {
+    vi.useFakeTimers();
+    let t = 0;
+    // A camera with a picture every 100 ms, and a model that needs 150 ms for each.
+    const video = {
+      waits: [] as (() => void)[],
+      requestVideoFrameCallback: (cb: () => void) => video.waits.push(cb),
+      cancelVideoFrameCallback: () => void (video.waits = []),
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: Math.floor(t / 100) + 1 }),
+    };
+    const at: number[] = [];
+    let answer = () => {};
+    const d = fromFrameDetector<typeof video>({
+      ...{ id: "fake", label: "Fake", maxFps: 10, now: () => t, looksAtOnce: () => looksAtOnce },
+      detector: {
+        detect: () => {
+          at.push(t);
+          return new Promise<FrameResult>((r) => (answer = () => r(frame())));
+        },
+      },
+    });
+    await d.start({ video, emit: () => {}, signal: controller().signal });
+    for (let i = 0; i < 80; i++) {
+      t += 10;
+      if (t === at.at(-1)! + 150) answer();
+      if (t % 100 === 0) video.waits.splice(0).forEach((cb) => cb());
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(at).toHaveLength(looks);
+    // Never twice at the same picture.
+    expect(new Set(at.map((ms) => Math.floor(ms / 100))).size).toBe(looks);
+  });
+
   it("requires a camera", async () => {
     const d = fromFrameDetector({ id: "fake", label: "Fake", detector: { detect: () => Promise.resolve(frame()) } });
     await expect(d.start({ video: null, emit: () => {}, signal: controller().signal })).rejects.toThrow(

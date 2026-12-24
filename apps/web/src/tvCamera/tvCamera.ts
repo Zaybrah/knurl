@@ -74,6 +74,8 @@ export interface TvCameraOptions {
   /** Gets what went wrong, for the log. Scoring never notices. */
   failed(step: string, e: unknown): void;
   newCall?: () => string;
+  /** In place of SLOW.looks, for tests: how fast the model runs there depends on what else the computer does. */
+  enoughLooks?: number | undefined;
 }
 
 interface Try {
@@ -173,7 +175,7 @@ export class TvCamera {
     if (this.same >= STILL) return;
     while (this.looks.length > 0 && at - this.looks[0]! > SLOW.forMs) this.looks.shift();
     if (this.slow || this.sendingSince === null || at - this.sendingSince < SLOW.forMs) return;
-    if (this.looks.length >= SLOW.looks * (SLOW.forMs / 1000)) return;
+    if (this.looks.length >= (this.o.enoughLooks ?? SLOW.looks) * (SLOW.forMs / 1000)) return;
     this.slow = true;
     this.safely("stopping", () => this.settle());
   }

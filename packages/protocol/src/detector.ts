@@ -65,6 +65,11 @@ export interface FrameDetectorOptions<Frame extends VideoLike> extends TurnTrack
    * browser doesn't count frames, so that one frozen picture can't confirm a dart.
    */
   hasNewPicture?: (video: Frame) => boolean;
+  /**
+   * Whether a picture that came in during a look is looked at right after it. Without this the next one is waited for,
+   * which costs a detector that runs beside the page up to a whole picture each time.
+   */
+  looksAtOnce?: () => boolean;
   /** Clock, replaceable in tests. */
   now?: () => number;
 }
@@ -192,7 +197,8 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
               }
             }
             events.forEach(emit);
-            schedule();
+            if (o.looksAtOnce?.() && hasNewFrame()) tick();
+            else schedule();
           })
           .catch(fail);
       };
