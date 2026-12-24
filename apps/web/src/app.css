@@ -770,13 +770,18 @@ a {
 }
 .tv-compact {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: calc(var(--k-u) * 8) calc(var(--k-u) * 24);
   padding: calc(var(--k-u) * 20) calc(var(--k-u) * 48);
   border-bottom: 1px solid var(--k-line);
 }
+/* One line, or with six players the last row falls off the screen. */
 .tv-compact__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: calc(var(--k-u) * 40);
   font-weight: var(--k-weight-medium);
 }

@@ -282,7 +282,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
           </h1>
-          <MatchLegs game={game} player={p} />
+          <MatchLegs game={game} player={p} {...(players.length >= 4 && { room: ROW_LEGS })} />
           <span className={`tv-state${bust ? " is-bad" : ""}`}>{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
@@ -351,6 +351,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
                   <span>
                     <span className="tv-compact__name">{players[i]}</span>
                     <span className="tv-meta">
+                      <MatchLegs game={game} player={i} room={ROW_LEGS} />
                       {route ? (
                         <span className="brass">{route.join(" ")}</span>
                       ) : (
@@ -525,7 +526,7 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
           </h1>
-          <MatchLegs game={game} player={p} />
+          <MatchLegs game={game} player={p} {...(order.length > 0 && { room: ROW_LEGS })} />
           <span className="tv-state">{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
@@ -557,6 +558,7 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
                 <span>
                   <span className="tv-compact__name">{players[i]}</span>
                   <span className="tv-meta">
+                    <MatchLegs game={game} player={i} room={ROW_LEGS} />
                     <span>{game.kind === "bobs27" && next ? `Next: ${next}` : practiceNote(game, i)}</span>
                   </span>
                 </span>
@@ -576,9 +578,11 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
     </div>
   );
 }
-/** Legs won as dots, only in matches of more than one leg. */
+/** What the circles may take in a compact row, beside a checkout of three darts. The thrower follows it there. */
+const ROW_LEGS = 100;
+
 /**
- * `room`: how wide it may be, in units of the TV's canvas. Where the circles don't fit it is a number. By default that is
+ * Legs won as dots, only in matches of more than one leg. `room`: how wide it may be, in units of the TV's canvas. Where the circles don't fit it is a number. By default that is
  * what the rail leaves beside the longest word of a name, such as Bartholomeus, and the thrower follows it.
  */
 function MatchLegs({ game, player, room = 172 }: { game: GameState; player: number; room?: number }) {
