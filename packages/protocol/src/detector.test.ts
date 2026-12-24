@@ -161,6 +161,26 @@ describe("fromFrameDetector", () => {
     expect(counted()).toBe(1);
   });
 
+  it("does so for each of two that come right after each other", async () => {
+    const { d, look, counted } = await slowly();
+    const a = tip(0, -103);
+    await look(frame(), () => d.visitOver!());
+    await look(frame(), () => d.visitOver!());
+    for (let i = 0; i < 6; i++) await look(frame(a));
+    expect(counted()).toBe(0);
+  });
+
+  it("waits for the first picture that shows the board, when somebody is in front of it", async () => {
+    const { d, look, counted } = await slowly();
+    const [a, b] = [tip(0, -103), tip(60, 0)];
+    await look(frame(), () => d.visitOver!());
+    for (let i = 0; i < 4; i++) await look({ boardFound: false, darts: [] });
+    for (let i = 0; i < 6; i++) await look(frame(a));
+    expect(counted()).toBe(0);
+    for (let i = 0; i < 3; i++) await look(frame(a, b));
+    expect(counted()).toBe(1);
+  });
+
   it("goes on with the visit when that was undone during the same look", async () => {
     const { d, look, counted } = await slowly();
     const a = tip(0, -103);

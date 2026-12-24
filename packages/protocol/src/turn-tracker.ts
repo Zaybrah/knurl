@@ -148,12 +148,21 @@ export class TurnTracker {
     // The empty looks from before it may have been a dart out of sight.
     if (this.unsure) this.emptyFrames = 0;
     this.unsure = false;
+    this.makeOld([this.known, ...this.recent.map((r) => this.steady(r.tips))]);
+  }
+
+  /** What is in the last picture was there before the visit ended, also when this only saw it now. */
+  wasThere(): void {
+    this.makeOld(this.recent.slice(-1).map((r) => this.steady(r.tips)));
+  }
+
+  private steady(tips: FrameDart[]): Point[] {
+    return tips.filter((t) => !this.flickers(t)).map((t) => ({ x: t.boardX, y: t.boardY }));
+  }
+
+  private makeOld(seen: Point[][]): void {
     this.candidates = [];
     const old = [...this.old];
-    const seen = [
-      this.known,
-      ...this.recent.map((r) => r.tips.filter((t) => !this.flickers(t)).map((t) => ({ x: t.boardX, y: t.boardY }))),
-    ];
     for (const points of seen) {
       const tips = points.map(({ x, y }) => ({ boardX: x, boardY: y, segment: "", confidence: 1 }));
       matchTips(tips, old, old.length, this.o.matchRadiusMm).forEach((j, i) => {

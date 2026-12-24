@@ -87,8 +87,11 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
   const minGap = 1000 / (o.maxFps ?? 10);
   let stopCurrent: (() => void) | null = null;
   let current: TurnTracker | null = null;
-  /** Someone ended the visit after the picture was made that the model looks at now. */
-  let endedSince = false;
+  /**
+   * How often someone ended the visit since the last picture with the board in it. A dart can land just before that and
+   * only be in the first picture after it. The darts can't be out and a new one thrown by then.
+   */
+  let ended = 0;
   return {
     id: o.id,
     label: o.label,
@@ -100,6 +103,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       if (ctx.signal.aborted) return Promise.resolve();
 
       const tracker = (current = new TurnTracker(o));
+      ended = 0;
       let last = -Infinity;
       let lastDone = now();
       let running = true;
@@ -174,7 +178,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
           }
           schedule();
         };
-        endedSince = false;
+        const endedBefore = ended;
         o.detector
           .detect(video, () => !running)
           .then((frame) => {
@@ -182,7 +186,8 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
             lastDone = now();
             const events = tracker.update(frame, last);
             // What is in this picture was there before, also when nobody had seen it yet.
-            if (endedSince) tracker.visitOver();
+            if (ended > 0) tracker.wasThere();
+            if (endedBefore === ended && frame.boardFound) ended = 0;
             if (replaced) {
               replaced = null;
               // The tracker only reports status changes, so restore the status that was replaced.
@@ -208,11 +213,11 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
     },
     visitOver: () => {
       current?.visitOver();
-      endedSince = true;
+      ended++;
     },
     visitBack: () => {
       current?.visitBack();
-      endedSince = false;
+      ended = 0;
     },
   };
 }
