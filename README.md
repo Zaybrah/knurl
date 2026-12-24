@@ -26,7 +26,7 @@ Work in progress towards the first playable version. Local play works: rooms joi
 
 Tapping the board always works. Scoring with the phone's camera is an experiment that you can try, and it isn't good enough yet to rely on:
 
-- **On a real board that it had never seen, it got about 4 in 5 darts right.** That is one board, on 14 photos, so your board can do better or worse. It hasn't been tested on live video yet.
+- **On a real board that it had never seen, it got about 4 in 5 darts right, but it made a mistake in half of the turns.** That is one board, on photos of 14 turns, so your board can do better or worse. It hasn't been tested on live video yet.
 - **On its test photos it gets 94% right,** but those are of boards it was trained on. For other boards, darts and light it learned from pictures of made-up boards. Pictures of more real boards would help.
 
 It needs the [camera model](docs/self-hosting.md#camera-model-experimental) on the server and HTTPS. You choose it on the camera page, and you can correct every dart.
