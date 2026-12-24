@@ -677,8 +677,8 @@ export class Hub {
       throwDart(game.log, cmd.dart);
       return { result: "late" };
     }
-    this.saveChanges(room, game, changes);
-    const [change] = changes as [Change];
+    const [change] = this.saveChanges(room, game, changes);
+    if (!change) return { result: "merged" };
     const dart = asDart(change.dart);
     if (change.type === "replace") {
       return { cause: { type: "correct", turn: s.turnIndex, index: change.index, dart }, result: "merged" };
@@ -686,12 +686,14 @@ export class Hub {
     return { cause: { ...cmd, dart } };
   }
 
-  /** Saves what the cameras made of the current turn. */
-  private saveChanges(room: Room, game: { id: string; log: GameLog }, changes: readonly Change[]): void {
+  /** Saves what the cameras made of the current turn, and returns that. It can be nothing: see applyChanges. */
+  private saveChanges(room: Room, game: { id: string; log: GameLog }, changes: readonly Change[]): Change[] {
     const s = gameState(game.log);
     const merge = room.cameras.current(s);
     try {
-      this.save(game, applyChanges(game.log, s.turnIndex, changes));
+      const { log, applied } = applyChanges(game.log, s.turnIndex, changes, (i) => merge.isByPerson(i));
+      if (applied.length > 0) this.save(game, log);
+      return applied;
     } finally {
       const turn = gameState(game.log).log.turns[s.turnIndex];
       merge.align(Array.isArray(turn) ? turn : []);
@@ -816,13 +818,28 @@ const asDart = ({ segment, x, y, confidence }: Change["dart"]) => ({
   ...(confidence !== undefined && { confidence }),
 });
 
-/** Applies what the cameras made of a visit; darts after a bust or a win are left out. */
-function applyChanges(log: GameLog, turn: number, changes: readonly Change[]): GameLog {
+/**
+ * Applies what the cameras made of a visit; darts after a bust or a win are left out. Not a change that would take away
+ * a dart of a person that way: then the first report stays, and people can correct it themselves.
+ */
+function applyChanges(
+  log: GameLog,
+  turn: number,
+  changes: readonly Change[],
+  isByPerson: (index: number) => boolean,
+): { log: GameLog; applied: Change[] } {
+  const applied: Change[] = [];
+  const count = () => dartsIn(log.turns[turn]!);
   for (const c of changes) {
-    if (c.type === "replace") log = correctDart(log, turn, c.index, asDart(c.dart));
-    else if (!gameState(log).turnClosed && !gameState(log).finished) log = throwDart(log, asDart(c.dart));
+    if (c.type === "replace") {
+      const next = correctDart(log, turn, c.index, asDart(c.dart));
+      const left = dartsIn(next.turns[turn]!);
+      if (Array.from({ length: count() - left }, (_, i) => left + i).some(isByPerson)) continue;
+      log = next;
+    } else if (!gameState(log).turnClosed && !gameState(log).finished) log = throwDart(log, asDart(c.dart));
+    applied.push(c);
   }
-  return log;
+  return { log, applied };
 }
 
 /**
