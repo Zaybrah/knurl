@@ -12,8 +12,17 @@ import { videoLink } from "./videoLink";
 const RING_ON_TV = 0.75;
 const SIDE = 720;
 const PICTURES_PER_SECOND = 15;
-/** Until the page is closed, also over a reload. The next evening it is off again. */
+/** Until the page is closed, also over a reload. The next evening, or in another room, it is off again. */
 const KEY = "knurl.onTv";
+/** A browser can bring back a closed page with all it had. After this long it isn't the same visit any more. */
+const FORGET_MS = 2 * 60_000;
+const SAVE_MS = 10_000;
+/** `me`: the last name of this page in the room, which can still be in the list for a moment. */
+interface Saved {
+  room: string;
+  me: string;
+  at: number;
+}
 
 export interface OnTvState {
   /** Whether this server does this. */
@@ -22,6 +31,8 @@ export interface OnTvState {
   on: boolean;
   /** Whether this phone tells the room that its camera is for the TV. */
   says: boolean;
+  /** Whether pictures leave this phone now. */
+  sends: boolean;
   /** It was on, and someone turned it on at another phone. */
   taken: boolean;
   tv: TvState;
@@ -31,20 +42,21 @@ export interface OnTvState {
 const battery = async () =>
   (await (navigator as { getBattery?: () => Promise<{ charging: boolean; level: number }> }).getBattery?.()) ?? null;
 
-const wasOn = () => {
+function saved(room: string): Saved | null {
   try {
-    return sessionStorage.getItem(KEY) === "1";
+    const s = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Saved | null;
+    return s?.room === room && Date.now() - s.at < FORGET_MS ? s : null;
   } catch {
-    return false;
+    return null;
   }
-};
+}
 
 /**
  * This phone's camera on the TV: the switch, the square around the board and what goes on in the room. It comes after the
  * scoring, and keeps its own errors.
  */
 export class OnTv {
-  private state: OnTvState = { available: false, on: wasOn(), says: false, taken: false, tv: { is: "off" } };
+  private state: OnTvState;
   private readonly listeners = new Set<() => void>();
   private readonly square = new SteadySquare();
   private readonly tv: TvCamera;
@@ -71,7 +83,10 @@ export class OnTv {
   /** The room has said that it is this phone. Until then the server passes nothing on. */
   private known = false;
   /** It was this phone before, also under another name in the room: then another camera has taken its place. */
-  private was = wasOn();
+  private was: boolean;
+  /** Every name this page has had here. The server keeps the last one for a while after a lost connection. */
+  private readonly mine = new Set<string>();
+  private savedAt = 0;
   /** After it joined, this phone first has to hear which camera is for the TV now. */
   private heard = false;
   private open = false;
@@ -79,11 +94,19 @@ export class OnTv {
   private frame = "";
   private canvas: HTMLCanvasElement | null = null;
   private drawing: ReturnType<typeof setInterval> | undefined;
+  /** Where the camera was at the last picture. */
+  private time = -1;
 
-  constructor() {
+  constructor(private readonly room: string) {
+    const before = saved(room);
+    const on = before !== null;
+    this.state = { available: false, on, says: false, sends: false, taken: false, tv: { is: "off" } };
+    this.was = on;
+    if (before) this.mine.add(before.me);
     this.tv = new TvCamera({
       send: (to, data) => this.send({ type: "video.signal", to, data }),
-      link: (lost) => this.link(lost),
+      link: (events) => this.link(events),
+      sends: (sends) => this.set({ sends }),
       changed: (tv) => this.set({ tv }),
       note: (what) => this.measuring.note(what),
       failed: (step, e) => this.failed(step, e),
@@ -110,22 +133,28 @@ export class OnTv {
   }
 
   turn(on: boolean): void {
-    try {
-      if (on) sessionStorage.setItem(KEY, "1");
-      else sessionStorage.removeItem(KEY);
-    } catch {
-      // Private mode: it lasts until the page is closed or loaded again.
-    }
     this.known = this.was = false;
     this.set({ on, taken: false });
+    this.save();
     this.update({});
   }
 
   readonly tryAgain = (): void => this.tv.tryAgain();
 
   received(m: ServerMessage): void {
+    try {
+      this.heardOf(m);
+    } catch (e) {
+      // The page still has to handle this message: it can be a new score.
+      this.failed("a message of the server", e);
+    }
+  }
+
+  private heardOf(m: ServerMessage): void {
     if (m.type === "welcome") {
       this.me = m.clientId;
+      this.mine.add(m.clientId);
+      this.save();
       this.known = this.heard = false;
       this.set({ available: m.video === true });
       this.update({});
@@ -133,7 +162,7 @@ export class OnTv {
       const shows = m.members.find((o) => o.camera?.video)?.clientId;
       this.heard = true;
       if (shows === this.me) this.known = this.was = true;
-      else if (shows !== undefined && this.was && this.state.on) {
+      else if (shows !== undefined && !this.mine.has(shows) && this.was && this.state.on) {
         this.turn(false);
         this.set({ taken: true });
       }
@@ -149,6 +178,7 @@ export class OnTv {
     try {
       const at = performance.now();
       this.tv.looked(at);
+      if (this.state.on && Date.now() - this.savedAt > SAVE_MS) this.save();
       this.measuring.looked(at);
       this.video = video;
       const shape = `${frame.width} ${frame.height}`;
@@ -166,7 +196,7 @@ export class OnTv {
   close(): void {
     this.measuring.stop();
     this.tv.close();
-    this.draw(false);
+    clearInterval(this.drawing);
   }
 
   /** Without a square there is nothing to show yet. */
@@ -182,46 +212,67 @@ export class OnTv {
     this.tv.update(this.situation);
   }
 
-  private link(lost: () => void): Link {
+  private link(events: { up: () => void; lost: () => void }): Link {
     this.canvas ??= Object.assign(document.createElement("canvas"), { width: SIDE, height: SIDE });
-    this.draw(true, lost);
-    const link = videoLink(this.canvas.captureStream(PICTURES_PER_SECOND), lost);
+    const context = this.canvas.getContext("2d", { alpha: false })!;
+    const link = videoLink(this.canvas.captureStream(PICTURES_PER_SECOND), events);
+    let passes = true;
+    this.time = -1;
+    const next = () => {
+      try {
+        const moves = this.cameraMoves();
+        if (moves && passes) this.draw(context);
+        this.tv.camera(moves);
+      } catch (e) {
+        clearInterval(this.drawing);
+        this.failed("drawing the picture", e);
+        events.lost();
+      }
+    };
+    clearInterval(this.drawing);
+    // Also while the pictures are held back: it has to see when the camera goes on.
+    this.drawing = setInterval(next, 1000 / PICTURES_PER_SECOND);
     return {
       ...link,
       sending: (on) => {
-        this.draw(on, lost);
+        passes = on;
         link.sending(on);
       },
       close: () => {
-        this.draw(false);
+        clearInterval(this.drawing);
         link.close();
       },
     };
   }
 
+  /** During a phone call the last picture stays, and it would look live on the TV. */
+  private cameraMoves(): boolean {
+    const { video } = this;
+    if (!video?.videoWidth) return false;
+    // The clock of some browsers runs on while the picture stands still.
+    const time = video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
+    if (time === this.time) return false;
+    this.time = time;
+    return !(video.srcObject as MediaStream | null)?.getVideoTracks().some((track) => track.muted);
+  }
+
   /** The square goes on a canvas that nobody sees, and only that is sent: the rest of the room never leaves the phone. */
-  private draw(on: boolean, lost?: () => void): void {
-    clearInterval(this.drawing);
-    if (!on) return;
-    const context = this.canvas!.getContext("2d", { alpha: false })!;
-    const picture = () => {
-      const square = this.square.current();
-      if (!square || !this.video?.videoWidth) return;
-      const { x, y, size } = square;
-      context.drawImage(this.video, x, y, size, size, 0, 0, SIDE, SIDE);
-    };
-    const next = () => {
-      try {
-        picture();
-        this.tv.checkSpeed();
-      } catch (e) {
-        clearInterval(this.drawing);
-        this.failed("drawing the picture", e);
-        lost?.();
-      }
-    };
-    next();
-    this.drawing = setInterval(next, 1000 / PICTURES_PER_SECOND);
+  private draw(context: CanvasRenderingContext2D): void {
+    const square = this.square.current();
+    if (!square) return;
+    const { x, y, size } = square;
+    context.drawImage(this.video!, x, y, size, size, 0, 0, SIDE, SIDE);
+  }
+
+  private save(): void {
+    this.savedAt = Date.now();
+    try {
+      const s: Saved = { room: this.room, me: this.me, at: this.savedAt };
+      if (this.state.on) sessionStorage.setItem(KEY, JSON.stringify(s));
+      else sessionStorage.removeItem(KEY);
+    } catch {
+      // Private mode: it lasts until the page is closed or loaded again.
+    }
   }
 
   /** Only which step and what kind of error: a browser can put an address from this home in its message. */

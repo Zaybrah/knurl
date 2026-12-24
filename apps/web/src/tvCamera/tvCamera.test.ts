@@ -1,7 +1,7 @@
 import type { VideoSignal } from "@knurl/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SteadySquare } from "./steadySquare";
-import { BELIEVE_MS, CONNECT_MS, NO_BOARD_MS, TvCamera, type Situation, type TvState } from "./tvCamera";
+import { BELIEVE_MS, CONNECT_MS, NO_BOARD_MS, PAUSED, TvCamera, type Situation, type TvState } from "./tvCamera";
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }));
 afterEach(() => void vi.useRealTimers());
@@ -13,16 +13,18 @@ const PLAYING: Situation = {
 
 function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?: boolean; sending?: boolean } = {}) {
   const sent: { to: string; data: VideoSignal }[] = [];
-  const links: { lost: () => void; closed: boolean; sends: boolean; answer?: string }[] = [];
+  const out: boolean[] = [];
+  const links: { up: () => void; lost: () => void; closed: boolean; sends: boolean; answer?: string }[] = [];
   const states: TvState[] = [];
   const failed: string[] = [];
   const notes: string[] = [];
   let calls = 0;
   const tv = new TvCamera({
     send: (to, data) => void sent.push({ to, data }),
-    link: (lost) => {
+    sends: (on) => void out.push(on),
+    link: ({ up, lost }) => {
       if (breaks.link) throw new Error("no peer");
-      const link = { lost, closed: false, sends: true } as (typeof links)[number];
+      const link = { up, lost, closed: false, sends: true } as (typeof links)[number];
       links.push(link);
       return {
         offer: () => (breaks.offer ? Promise.reject(new Error("no offer")) : Promise.resolve("v=0")),
@@ -73,6 +75,7 @@ function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?:
     states,
     failed,
     notes,
+    out,
     change,
     wait,
     last,
@@ -300,6 +303,88 @@ describe("why the pictures stop", () => {
     await s.wait(5000);
     s.tv.checkSpeed();
     expect(s.state()).toEqual({ is: "stopped", why: "slow" });
+  });
+
+  it("is a pause and not a slow phone when the camera stands still, for example during a call", async () => {
+    const s = setup();
+    await s.shows();
+    await s.look(6, 6000);
+    /** No new picture so many times in a row, so the model has nothing to look at either. */
+    const stands = async (times: number) => {
+      for (let i = 0; i < times; i++) {
+        await s.wait(66);
+        s.tv.camera(false);
+      }
+    };
+    await stands(PAUSED - 1);
+    expect(s.state()).toMatchObject({ is: "shown" });
+    await stands(1);
+    expect([s.state(), s.kinds().at(-1)]).toEqual([{ is: "stopped", why: "paused" }, "tv1 stops paused"]);
+    await stands(500);
+    expect([s.state(), s.links[0]!.sends]).toEqual([{ is: "stopped", why: "paused" }, false]);
+    s.tv.camera(true);
+    expect([s.state(), s.kinds().at(-1)]).toEqual([{ is: "shown", otherScreens: false }, "tv1 resumes"]);
+    // It counts from there. Short stops never add up either.
+    for (let i = 0; i < 10; i++) {
+      await s.look(6, 1000);
+      await stands(PAUSED - 1);
+      s.tv.camera(true);
+    }
+    expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 1]);
+    // A phone that is only just fast enough, too.
+    s.say({ kind: "shows", on: true });
+    await s.look(3.4, 6000);
+    await stands(PAUSED - 1);
+    expect(s.state()).toMatchObject({ is: "shown" });
+  });
+
+  it("still sees a slow phone when the model keeps the page so busy that it hardly looks at the camera", async () => {
+    const s = setup();
+    await s.shows();
+    for (let i = 0; i < 8; i++) {
+      await s.wait(800);
+      s.tv.looked();
+      s.tv.camera(true);
+      s.tv.camera(false);
+    }
+    expect(s.state()).toEqual({ is: "stopped", why: "slow" });
+  });
+
+  it("tries the next screen, also when the first one leaves while the camera stands still", async () => {
+    const s = setup({ screens: ["tv1", "tv2"] });
+    await s.shows();
+    for (let i = 0; i < PAUSED; i++) s.tv.camera(false);
+    expect(s.state()).toEqual({ is: "stopped", why: "paused" });
+    s.change({ screens: ["tv2"] });
+    await s.wait(0);
+    expect([s.state(), s.last().to]).toEqual([{ is: "connecting" }, "tv2"]);
+  });
+
+  it("says that pictures leave this phone from when they can until they can't, whatever the screen says", async () => {
+    const s = setup();
+    await s.wait(0);
+    s.say({ kind: "answer", sdp: "v=0" });
+    expect(s.out).toEqual([]);
+    s.links[0]!.up();
+    expect([s.out, s.state()]).toEqual([[true], { is: "connecting" }]);
+    // The reason goes first, so there are still pictures.
+    s.change({ legOver: true });
+    expect(s.out).toEqual([true]);
+    await s.wait(250);
+    expect(s.out).toEqual([true, false]);
+    s.change({ legOver: false });
+    expect(s.out).toEqual([true, false, true]);
+    await s.wait(CONNECT_MS);
+    expect([s.out.at(-1), s.state()]).toEqual([false, { is: "failed", why: "unreachable" }]);
+    s.tv.tryAgain();
+    await s.wait(0);
+    // Not connected yet, so nothing can leave.
+    s.change({ legOver: true });
+    s.change({ legOver: false });
+    expect(s.out.at(-1)).toBe(false);
+    s.links.at(-1)!.up();
+    s.change({ on: false });
+    expect(s.out).toEqual([true, false, true, false, true, false]);
   });
 
   it("ends at once when someone turns it off", async () => {
