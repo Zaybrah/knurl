@@ -196,7 +196,8 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
 /**
  * A camera says whether it can see the board: when that changes, and every 3 seconds. After 8 seconds without
  * one it no longer counts as watching. "off": it stopped scoring by itself. `view` is the id it sends with
- * its darts. `pictures`: it also saves training pictures, which the others in the room should know. `asksDartsOut`: for a
+ * its darts. `pictures`: it also saves training pictures, which the others in the room should know. `doubtsDartsOut`: it no
+ * longer sees the darts that it counted, and doesn't know whether they are out. `asksDartsOut`: for a
  * few seconds now it hasn't known whether the darts are out. When no other camera sees them either, people are asked to
  * press Darts out or Next.
  */
@@ -206,6 +207,7 @@ export const CameraStatusMessageSchema = z.object({
   status: z.enum([...CameraStatusSchema.options, "off"]),
   view: z.string().min(1).max(64).optional(),
   pictures: z.boolean().optional(),
+  doubtsDartsOut: z.boolean().optional(),
   asksDartsOut: z.boolean().optional(),
 });
 

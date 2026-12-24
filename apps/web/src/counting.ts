@@ -191,8 +191,15 @@ function text({
 /** True once `ms` have passed for this key, counting only the time while `runs`. Another key starts again. */
 export function useAfter(key: string | null, ms: number, runs = true): boolean {
   const [done, setDone] = useState<string | null>(null);
+  const [last, setLast] = useState(key);
   const left = useRef<{ key: string; ms: number } | null>(null);
+  // Also when it comes back to an earlier key, for example after an undo.
+  if (last !== key) {
+    setLast(key);
+    setDone(null);
+  }
   useEffect(() => {
+    if (left.current?.key !== key) left.current = null;
     if (key === null || !runs) return;
     const wait = left.current?.key === key ? left.current.ms : ms;
     const since = performance.now();

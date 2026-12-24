@@ -225,6 +225,7 @@ export function Camera({ code }: { code: string }) {
     modelViews.id,
     model.lastFrameAt,
     saving && useModel,
+    counted.unsure === true && waiting === null,
     asksDartsOut,
   );
 

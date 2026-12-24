@@ -59,6 +59,7 @@ Optional, for a camera that scores by itself: whether it can see the board now. 
 - `status` is `starting`, `watching`, `no-board` (it can't see the board now), `error`, or `off` (it stopped scoring by itself).
 - Send it when it changes, at most once a second, and every 3 seconds. After 8 seconds of silence the server takes the camera for one that isn't watching.
 - `view` is the `view.id` the camera sends with its darts (see [Several cameras](#several-cameras-view)), so it is recognised after a reconnect.
+- `"doubtsDartsOut": true` means that it no longer sees the darts that it counted, and doesn't know whether they are out. Send it as soon as that starts, also within a second of the last status: then another camera that did see them come out needn't be kept waiting. Leave it out when that is over.
 - `"asksDartsOut": true` means that for a few seconds now it hasn't known whether the darts are out. When no other camera sees them either, people are asked to press Darts out or Next. Leave it out when that is over.
 
 There is no answer. When a status changes, everyone gets `members` with it. In a busy room that can take until your next status: it draws on the same limit as the commands, and darts go first.

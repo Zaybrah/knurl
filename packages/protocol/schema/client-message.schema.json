@@ -92,6 +92,9 @@
         "pictures": {
           "type": "boolean"
         },
+        "doubtsDartsOut": {
+          "type": "boolean"
+        },
         "asksDartsOut": {
           "type": "boolean"
         }

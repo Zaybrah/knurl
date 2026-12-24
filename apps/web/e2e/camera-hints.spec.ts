@@ -316,6 +316,8 @@ for (const [size, viewport] of Object.entries({ ...SIZES, "844x390": PLAYING["84
     await p.see(false);
     await expect(p.status).not.toHaveText("Darts out?", { timeout: 2000 });
     await expect(player).toHaveText("Player 1 to throw");
+    // Out of view for less than half a second is a missed look, not a person.
+    await p.camera.waitForTimeout(1000);
     await p.see(true);
     await expect(player).toHaveText("Player 2 to throw");
     await expect(p.status).toHaveText("Counting darts");
@@ -334,3 +336,41 @@ for (const [size, viewport] of Object.entries({ ...SIZES, "844x390": PLAYING["84
     await expect(p.tv.getByTestId("score-0")).toHaveText("401");
     await p.ctx.close();
   });
+
+test("tells the room at once that it doubts, and asks again only after a new wait when a dart is taken back", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const p = await phone(browser, { chose: "model", dart: false, confidence: 0.4 });
+  type Status = { type: string; doubtsDartsOut?: boolean; asksDartsOut?: boolean };
+  const told: Status[] = [];
+  p.camera.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      const message = JSON.parse(String(payload)) as Status;
+      if (message.type === "camera.status") told.push(message);
+    }),
+  );
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  const remote = await p.ctx.newPage();
+  await remote.goto(`/r/${p.code}/remote`);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  expect(told.some((m) => m.doubtsDartsOut)).toBe(false);
+  await putDart(p.camera, false);
+  await expect.poll(() => told.at(-1)?.doubtsDartsOut, { timeout: 3000 }).toBe(true);
+  expect(told.at(-1)!.asksDartsOut).toBeUndefined();
+  await expect(p.status).toHaveText("Darts out?", { timeout: 10_000 });
+  await expect.poll(() => told.at(-1)?.asksDartsOut, { timeout: 3000 }).toBe(true);
+  expect(told.at(-1)!.doubtsDartsOut).toBe(true);
+  await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(p.status).toHaveText("Counting darts");
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await p.camera.waitForTimeout(2500);
+  await expect(p.status).toHaveText("Counting darts");
+  await expect(p.status).toHaveText("Darts out?", { timeout: 5000 });
+  await p.camera.getByRole("button", { name: "Darts out" }).click();
+  await expect.poll(() => told.at(-1)?.doubtsDartsOut, { timeout: 3000 }).toBeUndefined();
+  await p.ctx.close();
+});
