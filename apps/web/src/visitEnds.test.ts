@@ -2,12 +2,12 @@ import type { ServerMessage } from "@knurl/protocol";
 import { expect, it } from "vitest";
 import { visitEnds } from "./visitEnds";
 
-const state = (turn: number, type: string, role = "remote", game = "g1") =>
+const state = (turn: number, type: string, role = "remote", game = "g1", clientId = "c") =>
   ({
     type: "state",
     seq: 1,
     game: { id: game, summary: { turnIndex: turn } },
-    cause: { command: { type }, by: { clientId: "c", role } },
+    cause: { command: { type }, by: { clientId, role } },
   }) as unknown as ServerMessage;
 const dart = { type: "dart", dart: { segment: "T20" } } as const;
 
@@ -83,6 +83,43 @@ it("clears the count when someone says that the board is empty, and no undo brin
   expect(calls()).toBe("over,back");
 });
 
+it("ends the count when the doubt starts just after another camera ended the turn", () => {
+  const { ends, calls } = setUp();
+  const unsure = (is: boolean) => ends.event({ type: "unsure", unsure: is });
+  ends.event(dart);
+  ends.received(state(1, "takeout", "camera"));
+  expect(calls()).toBe("");
+  unsure(true);
+  expect(calls()).toBe("over");
+  // Undo brings the darts back.
+  ends.received(state(0, "undo"));
+  expect(calls()).toBe("back");
+
+  // A doubt about a dart of the turn that goes on.
+  ends.received(state(1, "takeout", "camera"));
+  ends.event(dart);
+  unsure(true);
+  expect(calls()).toBe("");
+  unsure(false);
+
+  // The turn is back.
+  ends.received(state(2, "takeout", "camera"));
+  ends.received(state(1, "undo"));
+  unsure(true);
+  expect(calls()).toBe("");
+});
+
+it("doesn't take the answer to its own takeout for another camera's", () => {
+  const { ends, calls } = setUp();
+  ends.received({ type: "welcome", clientId: "me" } as unknown as ServerMessage);
+  // The next dart is in before the answer.
+  ends.event({ type: "takeout" });
+  ends.event(dart);
+  ends.received(state(1, "takeout", "camera", "g1", "me"));
+  ends.event({ type: "unsure", unsure: true });
+  expect(calls()).toBe("");
+});
+
 it("ends the count when another camera saw the darts come out and this one doesn't know", () => {
   const { ends, calls } = setUp();
   const unsure = (is: boolean) => ends.event({ type: "unsure", unsure: is });
@@ -95,11 +132,13 @@ it("ends the count when another camera saw the darts come out and this one doesn
   ends.received(state(2, "takeout", "camera"));
   expect(calls()).toBe("");
   // It saw its dart again: then it will see it come out too.
+  ends.event(dart);
   unsure(true);
   unsure(false);
   ends.received(state(3, "takeout", "camera"));
   expect(calls()).toBe("");
   // Undo brings the darts back.
+  ends.event(dart);
   unsure(true);
   ends.received(state(4, "takeout", "camera"));
   ends.received(state(3, "undo"));
