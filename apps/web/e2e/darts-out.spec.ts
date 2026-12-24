@@ -124,15 +124,32 @@ test("the TV asks whether the darts are out, in the place of what to do", async 
   await expect(state).toHaveText("Leg 1 won");
 
   await remote.close();
+  const colour = (name: string) =>
+    tv.evaluate((v) => {
+      const e = document.body.appendChild(document.createElement("i"));
+      e.style.color = `var(${v})`;
+      const { color } = getComputedStyle(e);
+      e.remove();
+      return color;
+    }, name);
+  const [brass, muted] = [await colour("--k-brass"), await colour("--k-ink-muted")];
   for (const [name, config] of [
     ["cricket-2", { kind: "cricket", players: [LONG, LONG] }],
     ["cricket-3", { kind: "cricket", players: [LONG, "Bob", "Cas"] }],
     ["clock", { kind: "clock", players: [LONG] }],
   ] as const) {
     await start(config, "S20", "S5", "S1");
+    // Beside "Points" only what asks people to do something stands out.
+    if (name === "cricket-2") await expect(tv.getByText("Take the darts out")).toHaveCSS("color", muted);
     await ask();
     const text = tv.getByText("Darts out? Press it on the phone");
     await expect(text).toHaveCount(1);
+    await expect(text).toHaveCSS("color", brass);
+    if (name === "cricket-2") {
+      const line = tv.locator(".tv-label", { has: text });
+      await expect(line).toHaveText("Points · Darts out? Press it on the phone");
+      await expect(line).toHaveCSS("color", muted);
+    }
     for (const [width, height] of TV_SIZES) {
       await tv.setViewportSize({ width, height });
       const inside = await text.evaluate((e) => {

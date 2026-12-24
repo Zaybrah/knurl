@@ -418,7 +418,15 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
           />
         )}
       </div>
-      <span className="tv-label">{i === p ? `Points · ${turnState(game, thrown, news)}` : "Points"}</span>
+      <span className="tv-label">
+        Points
+        {i === p && (
+          <>
+            {" · "}
+            <span className={news ? "brass" : undefined}>{turnState(game, thrown, news)}</span>
+          </>
+        )}
+      </span>
     </div>
   );
   if (players.length === 2) {
