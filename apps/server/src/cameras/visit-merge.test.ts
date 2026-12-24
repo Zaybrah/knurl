@@ -405,3 +405,96 @@ describe("times that say nothing, and doubles", () => {
     expect(m.report("a", { ...near, at: 9000 }, others).outcome).toBe("counted");
   });
 });
+
+describe("a dart next to a wire, which cameras read differently", () => {
+  /** By its distance from the wire between T20 and T1, as in sighting.test.ts. */
+  const wire = (mm: number, at: number, confidence = 0.9) => {
+    const angle = Math.PI / 20;
+    return seen(
+      ...([102 * Math.sin(angle) + mm * Math.cos(angle), -102 * Math.cos(angle) + mm * Math.sin(angle)] as const),
+      at,
+      confidence,
+    );
+  };
+  const segments = (m: VisitMerge) => m.darts.map((d) => d.segment).join(" ");
+
+  it("goes to the segment of their average, as a change of the dart that counted", () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", wire(-1, 0), others);
+    expect(segments(m)).toBe("T20");
+    const { changes, outcome } = m.report("b", wire(3, 400), others);
+    expect(outcome).toBe("counted");
+    expect(changes).toMatchObject([{ type: "replace", index: 0, dart: { segment: "T1" } }]);
+    // A third one can turn it again.
+    expect(m.report("c", wire(-5, 900), others).changes).toMatchObject([{ index: 0, dart: { segment: "T20" } }]);
+    expect(m.darts).toHaveLength(1);
+  });
+
+  it("changes nothing when it stays in the same segment", () => {
+    const m = new VisitMerge(chosen);
+    const first = wire(-3, 0);
+    m.report("a", first, others);
+    expect(m.report("b", wire(1, 400), others)).toEqual({ changes: [], outcome: "merged" });
+    expect(m.darts).toEqual([first]);
+  });
+
+  it("stays as it is after 2 seconds, however many cameras say otherwise", () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", wire(-1, 0), others);
+    expect(m.report("b", wire(6, SETTLE_MS + 1), others).changes).toEqual([]);
+    expect(m.report("c", wire(6, SETTLE_MS + 2), others).changes).toEqual([]);
+    expect(segments(m)).toBe("T20");
+    const just = new VisitMerge(chosen);
+    just.report("a", wire(-1, 0), others);
+    just.report("b", wire(6, SETTLE_MS), others);
+    expect(segments(just)).toBe("T1");
+  });
+
+  it("stays as a person made it", () => {
+    const tapped = new VisitMerge(chosen);
+    tapped.tapped(wire(-1, 0));
+    tapped.report("a", wire(-1, 100), others);
+    tapped.report("b", wire(3, 200), others);
+    expect(segments(tapped)).toBe("T20");
+    const corrected = new VisitMerge(chosen);
+    corrected.report("a", wire(3, 0), others);
+    corrected.corrected(0, { segment: "T20" });
+    corrected.report("b", wire(3, 100), others);
+    expect(segments(corrected)).toBe("T20");
+  });
+
+  it("doesn't listen to a camera that may mean the dart next to it, until that one has reported both", () => {
+    const m = new VisitMerge(chosen);
+    // Two darts, 6 mm apart, on both sides of the wire.
+    m.report("a", wire(-2, 0), others);
+    m.report("a", wire(4, 1500), others);
+    expect(segments(m)).toBe("T20 T1");
+    // Between the two: it can be either.
+    expect(m.report("b", wire(2, 1600), others).changes).toEqual([]);
+    expect(segments(m)).toBe("T20 T1");
+    m.report("b", wire(-5, 1700), others);
+    expect(segments(m)).toBe("T20 T1");
+  });
+
+  it("leaves out what a camera saw while it was offline, and one that says the same twice", () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", wire(-1, 0), others);
+    m.report("b", { ...wire(3, 100), queued: true }, others);
+    expect(segments(m)).toBe("T20");
+    // One camera in two of its visits has one say: with two it would be the 1.
+    const again = new VisitMerge(chosen);
+    again.report("a", wire(-3, 0), { ...others, visit: 0 });
+    again.report("b", wire(2, 100), { ...others, visit: 0 });
+    again.report("b", wire(2, 200), { ...others, visit: 1 });
+    expect(segments(again)).toBe("T20");
+  });
+
+  it("ends the same in every order in which three cameras report", () => {
+    const readings = { a: -1, b: 3, c: 2 };
+    for (const order of orders(Object.entries(readings))) {
+      const m = new VisitMerge(chosen);
+      order.forEach(([camera, mm], i) => m.report(camera, wire(mm, i * 300), others));
+      expect(segments(m), order.map(([c]) => c).join("")).toBe("T1");
+    }
+  });
+});

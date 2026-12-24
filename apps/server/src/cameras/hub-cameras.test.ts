@@ -255,6 +255,72 @@ describe("one dart, several cameras", () => {
   });
 });
 
+describe("a dart next to a wire", () => {
+  /** On both sides of the wire between 20 and 1, in the treble ring: 1 mm and 3 mm from it. */
+  const [IN_20, IN_1] = [
+    [14.97, -100.9],
+    [18.92, -100.27],
+  ] as const;
+  /** On both sides of the outer wire of the double 20: in and out. */
+  const [DOUBLE, BESIDE] = [
+    [0, -169],
+    [0, -174],
+  ] as const;
+  const start = (startScore = 501) => {
+    const g = setup({ ...x01(), startScore });
+    return { ...g, a: g.camera("a"), b: g.camera("b") };
+  };
+
+  it("changes for everyone when the second camera sees it further on the other side", () => {
+    const g = start();
+    expect(g.a.sees(...IN_20)).toBe("changed");
+    expect(g.turn()).toBe("T20");
+    g.clock.now += 400;
+    g.b.sees(...IN_1);
+    expect(g.turn()).toBe("T1");
+    expect(g.phone.lastState().cause?.command).toMatchObject({ type: "correct", turn: 0, index: 0 });
+    expect(g.phone.lastState().cause?.by.role).toBe("camera");
+    expect(g.b.inbox.some((m) => m.type === "ack" && m.result === "merged")).toBe(true);
+    expect([g.a.errors(), g.b.errors()]).toEqual([[], []]);
+    // The next dart is a new one for both.
+    g.clock.now += 3000;
+    expect([g.a.sees(...D3), g.b.sees(...D3)]).toEqual(["changed", "merged"]);
+    expect(g.turn()).toBe("T1 D3");
+  });
+
+  it("can take back a game that seemed won, or win it after all", () => {
+    const won = start(40);
+    won.a.sees(...DOUBLE);
+    expect(won.phone.lastState().game!.summary.finished).toBe(true);
+    won.clock.now += 400;
+    won.b.sees(...BESIDE);
+    expect([won.turn(), won.phone.lastState().game!.summary.finished]).toEqual(["MISS", false]);
+
+    const missed = start(40);
+    missed.a.sees(...BESIDE);
+    expect(missed.phone.lastState().game!.summary.finished).toBe(false);
+    missed.clock.now += 400;
+    missed.b.sees(0, -165);
+    expect([missed.turn(), missed.phone.lastState().game!.summary.finished]).toEqual(["D20", true]);
+  });
+
+  it("stays when a person has touched it, or when its turn is over", () => {
+    const g = start();
+    g.a.sees(...IN_20);
+    g.correct(0, "T20");
+    g.clock.now += 400;
+    g.b.sees(...IN_1);
+    expect(g.turn()).toBe("T20");
+    g.next();
+    g.a.takeout();
+    g.a.sees(...IN_20);
+    g.next();
+    g.clock.now += 400;
+    g.b.sees(...IN_1);
+    expect(g.turn(1)).toBe("T20 MISS MISS");
+  });
+});
+
 describe("people go before cameras", () => {
   const start = () => {
     const g = setup();

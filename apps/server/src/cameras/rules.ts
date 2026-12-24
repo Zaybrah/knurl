@@ -16,6 +16,8 @@ export interface MergeRules {
    * ONE_EACH_MM: treat them as one dart, at the more confident reading, until a camera reports both.
    */
   oneEach: boolean;
+  /** Let every camera that saw a dart have a say in its segment, instead of only the first one. */
+  combine: boolean;
 }
 
 /** Darts land one at a time, so a second new tip this soon after another is more likely a flight or barrel. */
@@ -30,16 +32,28 @@ export const WEAK_CONFIDENCE = 0.65;
 /** A camera sometimes takes a point further up the dart for its tip, up to about this far away. */
 export const ONE_EACH_MM = 30;
 
+/**
+ * Readings of one dart this close together are averaged. Further apart, one of them is probably at the wrong spot, and
+ * averaging would pull the good one into the wrong segment.
+ */
+export const AVERAGE_MM = 10;
+
 const inBurst = ({ sighting, sameCamera }: Unconfirmed) =>
   sameCamera.some((s) => Math.abs(s.at - sighting.at) <= BURST_MS);
 /** A detector that gives no confidence is trusted. */
 const isWeak = ({ sighting }: Unconfirmed) => (sighting.confidence ?? 1) < WEAK_CONFIDENCE;
 
 /** `holdWeak` also holds real darts that no other camera can see, so it is off. */
-export const mergeRules = (o: { holdBursts?: boolean; holdWeak?: boolean; oneEach?: boolean }): MergeRules => ({
+export const mergeRules = (o: {
+  holdBursts?: boolean;
+  holdWeak?: boolean;
+  oneEach?: boolean;
+  combine?: boolean;
+}): MergeRules => ({
   countUnconfirmed: (dart) => !(o.holdBursts && inBurst(dart)) && !(o.holdWeak && isWeak(dart)),
   oneEach: o.oneEach ?? false,
+  combine: o.combine ?? false,
 });
 
 /** The rules in use; random-run.test.ts compares them with the others. */
-export const RULES = mergeRules({ holdBursts: true, oneEach: true, holdWeak: false });
+export const RULES = mergeRules({ holdBursts: true, oneEach: true, holdWeak: false, combine: true });

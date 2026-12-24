@@ -1,6 +1,7 @@
 import type { GameState } from "@knurl/rules";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { callsFor } from "./calls";
+import { CallTiming } from "./callTiming";
 import { english } from "./phrasebook";
 import { hush, localVoice, speak, speechAvailable } from "./speech";
 
@@ -45,35 +46,34 @@ function useLocalVoice(lang: string): SpeechSynthesisVoice | null | undefined {
 /**
  * The score caller on the TV: off until switched on (browsers only play sound after a tap anyway), and
  * remembered on this device. It speaks when the game moves on, with a voice on this device only, never
- * while the page is hidden, and not about what happened while it was disconnected.
+ * while the page is hidden, and not about what happened while it was disconnected. `cameras`: how many of them
+ * can see the board.
  */
-export function useCaller(gameId: string | null, game: GameState | null, connected: boolean) {
+export function useCaller(gameId: string | null, game: GameState | null, connected: boolean, cameras: number) {
   const [settings, setSettings] = useState<CallerSettings>(load);
-  const seen = useRef<{ id: string; game: GameState } | null>(null);
+  const [timing] = useState(() => new CallTiming());
   // The game as it was when the connection dropped: still shown until the server sends the current one.
   const stale = useRef<GameState | null>(null);
   const book = english;
   const voice = useLocalVoice(book.lang);
 
   useEffect(() => {
-    if (!gameId || !game) {
-      seen.current = null;
-      return;
-    }
+    if (!gameId || !game) return timing.forget();
     // A visit played while the TV was disconnected is old news: the first state after reconnecting is a
     // first sight, like on load, so it is not called late.
     if (!connected) {
-      seen.current = null;
+      timing.forget();
       stale.current = game;
       return;
     }
     if (game === stale.current) return;
     stale.current = null;
-    const before = seen.current?.id === gameId ? seen.current.game : null;
-    // Updated even while silent, so nothing builds up to be said later.
-    seen.current = { id: gameId, game };
-    if (settings.enabled && voice) speak(callsFor(before, game, settings.finishes, book), voice);
-  }, [gameId, game, connected, settings, book, voice]);
+    // Also while silent, so nothing builds up to be said later.
+    timing.see(gameId, game, cameras > 1, {
+      calls: (before, now) => (settings.enabled && voice ? callsFor(before, now, settings.finishes, book) : []),
+      speak: (phrases) => void (voice && speak(phrases, voice)),
+    });
+  }, [gameId, game, connected, cameras, settings, book, voice, timing]);
 
   // Quiet the moment the TV page is out of sight, and when it goes away.
   useEffect(() => {
@@ -81,9 +81,10 @@ export function useCaller(gameId: string | null, game: GameState | null, connect
     document.addEventListener("visibilitychange", onHide);
     return () => {
       document.removeEventListener("visibilitychange", onHide);
+      timing.forget();
       hush();
     };
-  }, []);
+  }, [timing]);
 
   const update = useCallback(
     (next: CallerSettings) => {
