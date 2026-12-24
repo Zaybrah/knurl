@@ -255,8 +255,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             synced.current = true;
             flush();
           }
-        } else if (m.type === "pong") {
-          // Only a sign of life (it answered the ping).
+        } else if (m.type === "pong" || m.type === "video.signal") {
+          // A pong is only a sign of life. The other isn't about the game.
         } else if (m.type === "ack") {
           commit(pendingRef.current.filter((x) => x.command.op !== m.op));
         } else {

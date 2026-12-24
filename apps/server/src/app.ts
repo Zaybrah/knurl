@@ -17,6 +17,7 @@ import { addressKey, truncateAddress } from "./address";
 import type { LogClientAddress } from "./config";
 import { CLOSE, Hub, type HubOptions } from "./hub";
 import { JoinLimit } from "./join-limit";
+import { MinuteLimit } from "./minute-limit";
 import { summarisePlayer } from "./stats";
 import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
@@ -33,6 +34,8 @@ export interface AppOptions {
   training?: Omit<TrainingOptions, "now" | "turnsOf"> | undefined;
   /** The test page for live video from a phone to a TV. */
   videoTest?: boolean | VideoTestOptions;
+  /** Passes on what a phone and a screen in one room need to show the camera on the TV. */
+  cameraOnTv?: boolean;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
   /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
@@ -75,6 +78,8 @@ const CLIENT_ERROR_BYTES_PER_MINUTE = 48 * 1024;
 /** The same message and stack is logged once per this window; the next line says how often it repeated. */
 const CLIENT_ERROR_REPEAT_MS = 10 * MINUTE;
 const CLIENT_ERROR_KINDS_REMEMBERED = 500;
+/** Messages about the camera on the TV from one address: a home has a phone and a few screens, with 20 each. */
+const VIDEO_SIGNALS_PER_MINUTE = 100;
 const HOUR = 60 * MINUTE;
 /** ONNX Runtime's files for the camera model live under /ort/<its version>/, so they never change. */
 const ORT_FILE = /[\\/]ort[\\/]\d[^\\/]*[\\/][^\\/]+$/;
@@ -101,6 +106,7 @@ export async function buildApp(o: AppOptions) {
     trustProxy: typeof trust === "number" ? (_addr, hop) => hop < trust : trust,
   });
   const hub = new Hub(store, {
+    video: o.cameraOnTv ?? false,
     ...o.hub,
     // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
     onGame: (change) => {
@@ -131,6 +137,7 @@ export async function buildApp(o: AppOptions) {
     }
   };
   const joins = new JoinLimit({ now, ...(o.unknownRoomsPerMinute && { unknownPerMinute: o.unknownRoomsPerMinute }) });
+  const videoSignals = new MinuteLimit(VIDEO_SIGNALS_PER_MINUTE, now);
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
   // Heartbeat: half-open sockets (phones that slept or left the Wi-Fi) would otherwise stay
@@ -180,6 +187,7 @@ export async function buildApp(o: AppOptions) {
     for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
     for (const [ip, w] of reads) if (t - w.since >= MINUTE) reads.delete(ip);
     joins.cleanup();
+    videoSignals.cleanup();
     for (const [ip, w] of reported) if (t - w.since >= MINUTE) reported.delete(ip);
     for (const [k, r] of repeats) if (t - r.since >= CLIENT_ERROR_REPEAT_MS) repeats.delete(k);
     if (roomTtlMs > 0) {
@@ -409,8 +417,10 @@ export async function buildApp(o: AppOptions) {
             if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(m));
           },
           close: (code, reason) => socket.close(code, reason),
+          waiting: () => socket.bufferedAmount,
         },
         joins.for(ip),
+        () => videoSignals.allows(ip),
       );
       const timer = setTimeout(() => {
         if (!session.joined) socket.close(CLOSE.helloTimeout, "hello expected");

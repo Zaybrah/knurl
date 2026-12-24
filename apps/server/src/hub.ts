@@ -3,6 +3,7 @@ import {
   CLOSE_CODES,
   PROTOCOL_VERSION,
   ROLE_COMMANDS,
+  isFromCamera,
   RoleSchema,
   helloProtocol,
   isOtherProtocolHello,
@@ -32,12 +33,15 @@ import {
 import { CameraVisits, type Question } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
 import type { JoinGate } from "./join-limit";
+import { MinuteLimit } from "./minute-limit";
 import type { Store } from "./store";
 
 export interface Connection {
   /** Protocol 0 messages only go to pages from before protocol 1 (see legacyHello). */
   send(message: ServerMessage | ServerMessageV0): void;
   close(code: number, reason: string): void;
+  /** Bytes sent that this device hasn't read yet. */
+  waiting?(): number;
 }
 
 export interface Session {
@@ -48,8 +52,11 @@ export interface Session {
 
 interface Room {
   code: string;
-  /** `joined`: the `seq` of the state each got when it connected. */
-  members: Map<string, { conn: Connection; member: Member; joined: number }>;
+  /**
+   * `joined`: the `seq` of the state each got when it connected. `wantsVideo`: it says that its camera is for the TV, but
+   * another phone may have taken its place.
+   */
+  members: Map<string, { conn: Connection; member: Member; joined: number; wantsVideo?: boolean }>;
   game: { id: string; log: GameLog } | null;
   cameras: CameraVisits;
   /** Set while a takeout waits, for when it no longer has to. */
@@ -64,6 +71,9 @@ interface Room {
   /** The visit as it was last told, and the `seq` since when it has been so. */
   visit?: string;
   visitSince: number;
+  /** The phone whose camera is for the TV, and the one everyone was last told about. */
+  video?: string | undefined;
+  toldVideo?: string | undefined;
   /** Room-wide budget for game commands, shared by all members. */
   tokens: number;
   refilledAt: number;
@@ -101,8 +111,14 @@ export interface HubOptions {
    */
   onGame?: (change: { game: string; turns: readonly Turn[]; byPerson: boolean }) => void;
   testEvenings?: TestEvenings;
+  /** Whether a phone can show its camera on the TV. */
+  video?: boolean;
 }
 
+/** Messages about the camera on the TV that one device may send in a minute. To connect takes one or two. */
+export const VIDEO_SIGNALS_PER_DEVICE = 20;
+/** What may wait for a device that doesn't read, before it gets no more of them. One is 18 KB at most, as JSON. */
+const VIDEO_WAITING_BYTES = 64 * 1024;
 /** A test evening ends when no phone in the room has saved pictures for this long. */
 export const TEST_WITHOUT_PICTURES_MS = 5 * 60_000;
 export const MAX_MEMBERS_PER_ROOM = 16;
@@ -164,6 +180,7 @@ export class Hub {
   private readonly now: () => number;
   private readonly onGame: HubOptions["onGame"];
   private readonly tests: TestEvenings | undefined;
+  private readonly video: boolean;
   /** For rooms with a test evening: when a phone there last had saving on. Kept when everyone leaves for a moment. */
   private readonly savedAt = new Map<string, number>();
   private readonly ids: { client(): string; game(): string };
@@ -182,6 +199,7 @@ export class Hub {
     this.now = options.now ?? Date.now;
     this.onGame = options.onGame;
     this.tests = options.testEvenings;
+    this.video = options.video ?? false;
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
   }
 
@@ -202,7 +220,7 @@ export class Hub {
   roomInfo(code: string): { members: Member[]; game: { id: string; log: GameLog } | null } | undefined {
     if (!this.store.roomExists(code)) return undefined;
     const room = this.rooms.get(code);
-    if (room) return { members: [...room.members.values()].map((m) => m.member), game: room.game };
+    if (room) return { members: this.membersOf(room), game: room.game };
     const g = this.store.currentGame(code);
     return { members: [], game: g ? { id: g.id, log: g.log } : null };
   }
@@ -248,14 +266,18 @@ export class Hub {
     return room.game !== null && !gameState(room.game.log).finished;
   }
 
-  /** `gate`: whether this connection may still try to join a room. */
-  open(conn: Connection, gate?: JoinGate): Session {
+  /**
+   * `gate`: whether this connection may still try to join a room. `mayPassOn`: whether its address may send another message
+   * about the camera on the TV.
+   */
+  open(conn: Connection, gate?: JoinGate, mayPassOn: () => boolean = () => true): Session {
     let joined: { room: Room; member: Member } | null = null;
     // A page on protocol 0, from before state messages changed: see legacyHello.
     let legacy: ReturnType<typeof setInterval> | null = null;
     let tokens = this.burst;
     let refilledAt = this.now();
     let warnedAt = -Infinity;
+    const signals = new MinuteLimit(VIDEO_SIGNALS_PER_DEVICE, this.now);
     const error = (code: ErrorCode, message: string, id?: string) =>
       conn.send({ type: "error", code, message, ...(id !== undefined && { id }) });
     const allow = () => {
@@ -328,6 +350,7 @@ export class Hub {
             room: room.code,
             clientId: member.clientId,
             role: member.role,
+            ...(this.video && { video: true }),
           });
           this.broadcastMembers(room);
           // In any game: the phone's last dart may have ended a game that has since been replaced.
@@ -337,6 +360,11 @@ export class Hub {
         }
         if (!joined) return error("not-joined", "Send hello first", msg.id);
         const { room, member } = joined;
+        if (msg.type === "video.signal") {
+          // The camera page holds back its darts at an error about too many messages, so there is none about these.
+          if (signals.allows("") && mayPassOn()) this.passOn(room, member, msg);
+          return;
+        }
         if (msg.type === "camera.status") {
           if (member.role !== "camera") return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
           const doubts = msg.doubtsDartsOut === true || msg.asksDartsOut === true;
@@ -347,10 +375,12 @@ export class Hub {
           const pictures = status !== undefined && msg.pictures === true;
           const savedBefore = member.camera?.pictures ?? false;
           const asksDartsOut = status !== undefined && msg.asksDartsOut === true;
+          this.wantsVideo(room, member.clientId, status !== undefined && msg.video === true);
           const isNews =
             member.camera?.status !== status ||
             savedBefore !== pictures ||
-            (member.camera?.asksDartsOut ?? false) !== asksDartsOut;
+            (member.camera?.asksDartsOut ?? false) !== asksDartsOut ||
+            room.video !== room.toldVideo;
           if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
             if (status)
               member.camera = { status, ...(pictures && { pictures }), ...(asksDartsOut && { asksDartsOut }) };
@@ -431,6 +461,7 @@ export class Hub {
         const { room, member } = joined;
         joined = null;
         gate?.wasIn(room.code);
+        this.wantsVideo(room, member.clientId, false);
         room.members.delete(member.clientId);
         room.cameras.left(member.clientId);
         if (room.members.size === 0) return void this.rooms.delete(room.code);
@@ -773,6 +804,42 @@ export class Hub {
     this.tellTestEvening(room);
   }
 
+  /**
+   * The phone that began to want it last is the one for the TV. When that one stops, no other takes over by itself, unless
+   * nobody had heard of the change yet: then the one before it never stopped.
+   */
+  private wantsVideo(room: Room, phone: string, says: boolean): void {
+    const device = room.members.get(phone)!;
+    const wants = says && this.video;
+    const begins = wants && !device.wantsVideo;
+    device.wantsVideo = wants;
+    if (begins) room.video = phone;
+    else if (!wants && room.video === phone) {
+      const { toldVideo: told } = room;
+      room.video = told !== undefined && room.members.get(told)?.wantsVideo ? told : undefined;
+    }
+  }
+
+  /** With `video` from the same place as what the server passes on, so the two can't differ. */
+  private membersOf(room: Room): Member[] {
+    return [...room.members.values()].map(({ member: m }) =>
+      m.camera && m.clientId === room.video ? { ...m, camera: { ...m.camera, video: true } } : m,
+    );
+  }
+
+  /**
+   * To the one device it is for: between the phone whose camera is for the TV and a screen in the same room. It holds
+   * addresses in someone's home, so it goes nowhere else: no other device, no log and no database.
+   */
+  private passOn(room: Room, from: Member, { to, data }: Extract<ClientMessage, { type: "video.signal" }>): void {
+    const target = room.members.get(to);
+    const [phone, screen] = isFromCamera(data) ? [from, target?.member] : [target?.member, from];
+    if (!target || phone?.clientId !== room.video || screen?.role !== "scoreboard") return;
+    // What waits for a device that doesn't read is in the memory of the server that runs all games.
+    if ((target.conn.waiting?.() ?? 0) > VIDEO_WAITING_BYTES) return;
+    target.conn.send({ type: "video.signal", from: from.clientId, data });
+  }
+
   /** Not on a test evening: people score then. */
   private fourthDart(room: Room): number | undefined {
     if (!room.game || this.isTestEvening(room)) return undefined;
@@ -822,9 +889,10 @@ export class Hub {
 
   private broadcastMembers(room: Room): void {
     room.toldTest = this.isTestEvening(room);
+    room.toldVideo = room.video;
     this.broadcast(room, {
       type: "members",
-      members: [...room.members.values()].map((m) => m.member),
+      members: this.membersOf(room),
       ...(room.toldTest && { testEvening: true }),
     });
   }

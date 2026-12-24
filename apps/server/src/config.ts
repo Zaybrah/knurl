@@ -25,6 +25,8 @@ export interface Config {
   training: { dir: string; code: string | undefined; maxBytes: number; minFreeBytes?: number } | undefined;
   /** The test page for live video from a phone to a TV (see video-test). */
   videoTest: boolean;
+  /** Whether a phone can show its camera on the TV. Off until all of it has been built. */
+  cameraOnTv: boolean;
 }
 
 export type LogClientAddress = "truncated" | "none" | "full";
@@ -63,6 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       minFreeGb: get("TRAINING_MIN_FREE_GB") && int("TRAINING_MIN_FREE_GB", 5, 1, 1_000_000),
     }),
     videoTest: get("VIDEO_TEST")?.toLowerCase() === "true",
+    cameraOnTv: get("CAMERA_ON_TV")?.toLowerCase() === "true",
   };
 }
 

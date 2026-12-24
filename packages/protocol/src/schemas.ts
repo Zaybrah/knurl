@@ -12,6 +12,7 @@ import {
   type Segment,
 } from "@knurl/rules";
 import { z } from "zod";
+import { VideoSignalSchema } from "./video";
 
 /**
  * 2: a turn can be a visit entered as a total (the "visit" command). 3: practice games (clock, bobs27).
@@ -200,7 +201,8 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
  * longer sees the darts that it counted, and doesn't know whether they are out. `asksDartsOut`: for a
  * few seconds now it hasn't known whether the darts are out. When no other camera sees them either, people are asked to
  * press Darts out or Next. `seq`: with that, the last `state` it had when it began to ask, so that a question that comes
- * late isn't taken for one about a later turn.
+ * late isn't taken for one about a later turn. `video`: someone turned on "Show on the TV" on this phone. The phone that
+ * began to say so last is the one that shows it.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),
@@ -211,12 +213,25 @@ export const CameraStatusMessageSchema = z.object({
   doubtsDartsOut: z.boolean().optional(),
   asksDartsOut: z.boolean().optional(),
   seq: z.number().int().nonnegative().optional(),
+  video: z.boolean().optional(),
+});
+
+/**
+ * From the phone whose camera is on the TV to a screen, or back, to connect them. Passed on to that one device, and kept
+ * nowhere. There is no answer: what can't be passed on is dropped.
+ */
+export const VideoSignalMessageSchema = z.object({
+  type: z.literal("video.signal"),
+  ...id,
+  to: z.string().min(1).max(64),
+  data: VideoSignalSchema,
 });
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloSchema,
   PingSchema,
   CameraStatusMessageSchema,
+  VideoSignalMessageSchema,
   ...GameCommandSchema.options,
 ]);
 
@@ -324,6 +339,8 @@ export const MemberSchema = z.object({
       status: CameraStatusSchema,
       pictures: z.boolean().optional(),
       asksDartsOut: z.boolean().optional(),
+      /** Its picture is the one for the TV. One camera in a room at most. */
+      video: z.boolean().optional(),
     })
     .optional(),
 });
@@ -349,6 +366,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     room: z.string(),
     clientId: z.string(),
     role: RoleSchema,
+    /** This server passes on what a phone and a screen need to show the camera on the TV. */
+    video: z.boolean().optional(),
   }),
   /** `testEvening`: people score by hand here, and what a camera sees doesn't count. */
   z.object({ type: z.literal("members"), members: z.array(MemberSchema), testEvening: z.boolean().optional() }),
@@ -369,6 +388,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),
+  /** From another device in the room to this one: see VideoSignalMessageSchema. */
+  z.object({ type: z.literal("video.signal"), from: z.string().min(1).max(64), data: VideoSignalSchema }),
   /** The answer to a ping. */
   z.object({ type: z.literal("pong") }),
   /**
