@@ -63,8 +63,9 @@ export function Home() {
               Camera scoring <span className="tag">Experimental</span>
             </h2>
             <p>
-              Your phone can watch the board and score each dart, if this server has the camera model. It makes
-              mistakes, which you can correct from a remote. Tapping stays the default.
+              If this server has the camera model, your phone can watch the board and score each dart. Don't rely on it
+              yet. On the one real board we have tried, it got fewer than half of the darts right, against 95% on its
+              test photos. Tapping always works.
             </p>
           </div>
         </section>
