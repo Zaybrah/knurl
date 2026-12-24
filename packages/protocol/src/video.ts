@@ -22,6 +22,8 @@ const isHome = (address: string) =>
   /^f[cd][0-9a-f]{2}:[0-9a-f:]{2,34}$/i.test(address) ||
   /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.local$/i.test(address);
 
+const FINGERPRINT = /^a=fingerprint:[\w-]{1,12} [0-9a-f]{2}(:[0-9a-f]{2}){15,63}$/i;
+
 /** The address in this line when it works inside a home and nowhere else, with nothing behind it; otherwise null. */
 function homeCandidate(line: string): string | null {
   const parts = line.split(" ").slice(0, 8);
@@ -53,11 +55,14 @@ export function homeOnly(sdp: string): string {
     }
     if (line.startsWith("c=")) return ["c=IN IP4 0.0.0.0"];
     if (line.startsWith("a=rtcp:")) return ["a=rtcp:9 IN IP4 0.0.0.0"];
-    if (line.startsWith("o=")) return [line.replace(/ IN IP[46] .*$/, " IN IP4 127.0.0.1")];
-    // In any other line a browser doesn't look for one. The colons of a fingerprint look like IPv6.
-    const hasAddress =
-      /(\d{1,3}\.){3}\d|::|([0-9a-f]{1,4}:){3}/i.test(line) && !/^a=fingerprint:[\w-]+ [0-9A-F:]+$/.test(line);
-    return hasAddress ? [] : [line];
+    if (line.startsWith("o=")) {
+      const [, id, version] = /^o=\S+ (\d{1,20}) (\d{1,20}) /.exec(line) ?? [];
+      return [`o=- ${id ?? 0} ${version ?? 0} IN IP4 127.0.0.1`];
+    }
+    // The colons of a fingerprint look like IPv6, but it is all pairs of two.
+    if (line.startsWith("a=fingerprint:")) return FINGERPRINT.test(line) ? [line] : [];
+    // In any other line a browser doesn't look for one.
+    return /(\d{1,3}\.){3}\d|::|([0-9a-f]{1,4}:){3}/i.test(line) ? [] : [line];
   });
   return `${lines.join("\r\n")}\r\n`;
 }
@@ -67,7 +72,9 @@ const SdpSchema = z
   .max(MAX_SDP)
   // Printable text and line ends.
   .regex(/^v=0[\r\n][\x20-\x7e\r\n]*$/)
-  .transform(homeOnly);
+  .transform(homeOnly)
+  // Again: a short line can become a longer one.
+  .refine((sdp) => sdp.length <= MAX_SDP, "Too long without its addresses");
 
 /** Which try to connect this is about, so that an answer to an earlier one is ignored. */
 const call = z.string().regex(/^[A-Za-z0-9]{1,16}$/);
