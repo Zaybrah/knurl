@@ -23,6 +23,8 @@ export interface Config {
   logClientAddress: LogClientAddress;
   /** Training pictures. Without a code no phone can send any, and the server only looks after those it has. */
   training: { dir: string; code: string | undefined; maxBytes: number; minFreeBytes?: number } | undefined;
+  /** The test page for live video from a phone to a TV (see video-test). */
+  videoTest: boolean;
 }
 
 export type LogClientAddress = "truncated" | "none" | "full";
@@ -60,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxMb: int("TRAINING_MAX_MB", 2000, 10, 1_000_000),
       minFreeGb: get("TRAINING_MIN_FREE_GB") && int("TRAINING_MIN_FREE_GB", 5, 1, 1_000_000),
     }),
+    videoTest: get("VIDEO_TEST")?.toLowerCase() === "true",
   };
 }
 
