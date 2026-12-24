@@ -58,6 +58,8 @@ export interface TvCameraOptions {
   /** `lost`: this connection dropped out. */
   link(lost: () => void): Link;
   changed(state: TvState): void;
+  /** Why a try ended or the pictures stopped, in a few words, for who wants to know. Never an address. */
+  note?(what: string): void;
   /** Gets what went wrong, for the log. Scoring never notices. */
   failed(step: string, e: unknown): void;
   newCall?: () => string;
@@ -151,10 +153,11 @@ export class TvCamera {
       if (data.kind === "answer") at.link.answered(data.sdp).catch((e: unknown) => this.broke(at, "the answer", e));
       else if (data.kind === "cant") this.skip(at, data.reason);
       else if (data.kind === "shows" && data.on) {
+        if (!at.shown) this.o.note?.("on the screen");
         at.shown = true;
         this.believe(at);
         this.settle();
-      } else if (data.kind === "shows" && at.stopped === null) this.dropped(at);
+      } else if (data.kind === "shows" && at.stopped === null) this.dropped(at, "the screen has no new picture");
     });
   }
 
@@ -224,7 +227,7 @@ export class TvCamera {
     const call = (this.o.newCall ?? newCall)();
     const at: Try = {
       ...{ screen, call, shown: false, saidAt: 0, stopped: null, timers: new Set() },
-      link: this.o.link(() => this.safely("a lost connection", () => this.dropped(at))),
+      link: this.o.link(() => this.safely("a lost connection", () => this.dropped(at, "the connection was lost"))),
     };
     this.at = at;
     this.sendingSince = performance.now();
@@ -240,6 +243,7 @@ export class TvCamera {
     const { screen, call, link } = at;
     const wasStopped = at.stopped !== null;
     at.stopped = reason;
+    this.o.note?.(reason === null ? "goes on" : `stops: ${reason}`);
     if (reason === null) {
       this.o.send(screen, { kind: "resumes", call });
       link.sending(true);
@@ -259,19 +263,25 @@ export class TvCamera {
 
   private believe(at: Try): void {
     const now = (at.saidAt = performance.now());
-    this.later(at, BELIEVE_MS, () => at.saidAt === now && at.stopped === null && this.dropped(at));
+    this.later(
+      at,
+      BELIEVE_MS,
+      () => at.saidAt === now && at.stopped === null && this.dropped(at, "the screen no longer says that it is there"),
+    );
   }
 
   /** This screen can't show it: the next one gets a try. */
   private skip(at: Try, why: Problem): void {
     if (this.at !== at) return;
+    this.o.note?.(`not on this screen: ${why}`);
     this.skipped.set(at.screen, why);
     this.end();
     this.settle();
   }
 
-  private dropped(at: Try): void {
+  private dropped(at: Try, why: string): void {
     if (this.at !== at) return;
+    this.o.note?.(`gone: ${why}`);
     // It never worked: that isn't dropping out.
     if (!at.shown) return this.skip(at, "unreachable");
     this.drops++;

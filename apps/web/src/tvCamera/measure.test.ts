@@ -60,6 +60,7 @@ function setup(battery: Measurable["battery"] = () => Promise.resolve({ charging
 
 it("goes through the parts by itself, says where it is, and leaves the switch as it was", async () => {
   const { m, page, turned, look, lines } = setup();
+  m.note("before it began");
   m.start(true);
   expect(m.current().now).toEqual({ part: 1, of: 3, video: false, leftMs: 10_000 });
   await look(8, 5000);
@@ -68,6 +69,7 @@ it("goes through the parts by itself, says where it is, and leaves the switch as
   expect(m.current().now).toMatchObject({ part: 2, video: true });
   page.video = "shown";
   await look(8, 10_000);
+  m.note("gone: the connection was lost");
   page.video = "slow";
   await look(8, 10_000);
   page.video = "other";
@@ -88,6 +90,8 @@ it("goes through the parts by itself, says where it is, and leaves the switch as
     expect.stringMatching(/^Without video, 0:10/),
     expect.stringMatching(/^ {2}each/),
     "  the page was out of view for 0:02",
+    "The picture:",
+    "  0:20 gone: the connection was lost",
     "Battery: 80%, charging at the start, 80%, charging at the end",
     "Browser: Test",
   ]);
