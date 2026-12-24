@@ -211,7 +211,7 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
   await takeOut();
   await expect(state).toHaveText("Dart 1 of 3");
   await expect(p.status).not.toHaveText("Check the darts first");
-  await expect(hint).toHaveText("Last visit: the cameras saw a 4th dart. Tap a wrong one to fix it.");
+  await expect(hint).toHaveText(`${LONG}'s darts: the cameras saw a 4th. Tap a wrong one to fix it.`);
   await fits();
   await shot(remote, "check-remote-after-320");
   const { violations } = await new AxeBuilder({ page: remote }).withTags(["wcag2a", "wcag2aa"]).analyze();
@@ -276,7 +276,7 @@ test("on a small remote the last visit takes the empty slots, and a correction n
   const last = remote.getByRole("group", { name: "Last visit, Ann" });
   const now = remote.getByRole("group", { name: "This visit" });
   const miss = remote.getByRole("button", { name: "Miss", exact: true });
-  const WARNING = "Last visit: the cameras saw a 4th dart. Tap a wrong one to fix it.";
+  const WARNING = "Ann's darts: the cameras saw a 4th. Tap a wrong one to fix it.";
   const x01 = { kind: "x01", players: ["Ann", "Bob"], startScore: 501 };
   const afterTurn = async () => {
     await four(x01, "T20", "D3", "S11");

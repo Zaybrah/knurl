@@ -527,7 +527,7 @@ export function Remote({ code }: { code: string }) {
                     : selected
                       ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
                       : hadFourth
-                        ? `${lastHadFourth ? "Last visit: the" : "The"} cameras saw a 4th dart. Tap a wrong one to fix it.`
+                        ? `${lastHadFourth ? `${players[previous.player]}'s darts: the cameras saw a 4th.` : "The cameras saw a 4th dart."} Tap a wrong one to fix it.`
                         : game.legWinner !== null
                           ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
                           : current.bust
