@@ -97,14 +97,14 @@ If one phone stops or loses the board, the others go on.
 
 **What you see during a game:**
 
-| Where                        | Text                                                     | What it means                                                                                       |
-| ---------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| TV, at the top               | "2 cameras"                                              | Two phones count darts by themselves. Phones on which people tap aren't in this number              |
-|                              | "1 of 2 cameras can't see the board"                     | It has been so for 10 seconds, or that phone has an error. The other one goes on                    |
-|                              | "No camera sees the board"                               | Nothing is counted: look at the phones, or tap the darts in                                         |
-| TV and camera pages          | "Check the darts first"                                  | The cameras saw a fourth dart, so one of the three is probably wrong. Look before you take them out |
-| Remote                       | "The cameras saw a 4th dart. Tap a wrong one to fix it." | The same. You can correct it here                                                                   |
-| Camera settings on the phone | "Another camera counts too. Each dart counts once."      | Nothing to do                                                                                       |
+| Where                        | Text                                                     | What it means                                                                                                                                        |
+| ---------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TV, at the top               | "2 cameras"                                              | Two phones count darts by themselves. Phones on which people tap aren't in this number                                                               |
+|                              | "1 of 2 cameras can't see the board"                     | It has been so for 10 seconds, or that phone has an error. The other one goes on                                                                     |
+|                              | "No camera sees the board"                               | Nothing is counted: look at the phones, or tap the darts in                                                                                          |
+| TV and camera pages          | "Check the darts first"                                  | The cameras saw a fourth dart, so one of the three is probably wrong. Look before you take them out                                                  |
+| Remote                       | "The cameras saw a 4th dart. Tap a wrong one to fix it." | The same. Tap the wrong dart, and then where it really landed. After the turn the text starts with "Last visit:", until the next player's first dart |
+| Camera settings on the phone | "Another camera counts too. Each dart counts once."      | Nothing to do                                                                                                                                        |
 
 **What can look odd, but is meant to be so:**
 

@@ -124,14 +124,9 @@ const DARTS = {
 } as const;
 type Segment = keyof typeof DARTS;
 
-test("a fourth dart: everyone is asked to check, and a correction ends it", async ({ browser }) => {
-  test.slow();
-  const p = await phone(browser, { viewport: SIZES["320x568"], chose: "model", dart: false });
-  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
-  const remote = await p.ctx.newPage();
-  await remote.goto(`/r/${p.code}/remote`);
-  await expectOpen(remote);
-  const say = await devices(p.tv, p.code, ["camera", "camera", "remote"]);
+/** Two cameras that see darts, and a remote (the third device). */
+async function twoCameras(tv: Page, code: string) {
+  const say = await devices(tv, code, ["camera", "camera", "remote"]);
   let visit = 0;
   let nth = 0;
   const view = (i: number) => ({ id: `cam-${i}`, visit });
@@ -154,11 +149,27 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
       await watching();
       nth++;
       for (const i of [0, 1]) await sees(i, dart);
-      await p.tv.waitForTimeout(1200);
+      await tv.waitForTimeout(1200);
     }
     nth++;
     await sees(0, "S2");
   };
+  /** One dart that both see. */
+  const both = async (segment: Segment) => {
+    nth++;
+    for (const i of [0, 1]) await sees(i, segment);
+  };
+  return { say, four, takeOut, both };
+}
+
+test("a fourth dart: everyone is asked to check, and a correction ends it", async ({ browser }) => {
+  test.slow();
+  const p = await phone(browser, { viewport: SIZES["320x568"], chose: "model", dart: false });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  const remote = await p.ctx.newPage();
+  await remote.goto(`/r/${p.code}/remote`);
+  await expectOpen(remote);
+  const { say, four, takeOut } = await twoCameras(p.tv, p.code);
   const state = p.tv.locator(".tv-state");
   const hint = remote.getByTestId("remote-hint");
   const LONG = "Bartholomeus van den Ber";
@@ -203,11 +214,6 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
   await expect(hint).toHaveText("Last visit: the cameras saw a 4th dart. Tap a wrong one to fix it.");
   await fits();
   await shot(remote, "check-remote-after-320");
-  // Where it isn't, there is nothing to tap.
-  await remote.setViewportSize({ width: 320, height: 568 });
-  await expect(remote.getByText("Last visit ·", { exact: false })).toBeHidden();
-  await expect(hint).toHaveText("Tap where the dart landed");
-  await remote.setViewportSize({ width: 320, height: 720 });
   const { violations } = await new AxeBuilder({ page: remote }).withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
   await remote
@@ -237,4 +243,144 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
     await expect(p.tv.getByText("Check the darts first")).toHaveCount(1);
   }
   await p.ctx.close();
+});
+
+test("on a small remote the last visit takes the empty slots, and a correction never touches the next player", async ({
+  browser,
+}) => {
+  test.slow();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tv = await ctx.newPage();
+  const code = await apiRoom(tv);
+  await tv.goto(`/r/${code}/scoreboard`);
+  const { say, four, takeOut, both } = await twoCameras(tv, code);
+  await tv.evaluate(() => {
+    const page = window as unknown as { sockets: WebSocket[]; game?: unknown };
+    page.sockets[2]!.addEventListener("message", (e) => {
+      const m = JSON.parse(String(e.data)) as { type: string; game: unknown };
+      if (m.type === "state") page.game = m.game;
+    });
+  });
+  /** The darts of every turn, as the server has them. */
+  const turns = () =>
+    tv.evaluate(() =>
+      (window as unknown as { game: { turns: { segment: string }[][] } }).game.turns.map((t) =>
+        t.map((d) => d.segment).join(" "),
+      ),
+    );
+  const remote = await ctx.newPage();
+  await remote.setViewportSize({ width: 320, height: 568 });
+  await remote.goto(`/r/${code}/remote`);
+  await expectOpen(remote);
+  const hint = remote.getByTestId("remote-hint");
+  const last = remote.getByRole("group", { name: "Last visit, Ann" });
+  const now = remote.getByRole("group", { name: "This visit" });
+  const miss = remote.getByRole("button", { name: "Miss", exact: true });
+  const WARNING = "Last visit: the cameras saw a 4th dart. Tap a wrong one to fix it.";
+  const x01 = { kind: "x01", players: ["Ann", "Bob"], startScore: 501 };
+  const afterTurn = async () => {
+    await four(x01, "T20", "D3", "S11");
+    await expect(hint).toHaveText("The cameras saw a 4th dart. Tap a wrong one to fix it.");
+    await takeOut();
+    await expect(hint).toHaveText(WARNING);
+  };
+  const pick = async (n: number) => {
+    await last
+      .getByRole("button")
+      .nth(n - 1)
+      .click();
+    await expect(hint).toHaveText(`Tap where dart ${n} really landed, or tap it again to cancel`);
+  };
+
+  await four(x01, "T20", "D3", "S11");
+  await expect(now.getByRole("button")).toHaveCount(3);
+  const boxes = () =>
+    Promise.all([remote.locator(".k-slots:visible"), remote.locator(".remote-board")].map((l) => l.boundingBox()));
+  const before = await boxes();
+  await takeOut();
+  await expect(hint).toHaveText(WARNING);
+  await expect(last).toHaveText(/T20.*D3.*S11/);
+  await expect(now).toHaveCount(0);
+  await expect(last.locator(".is-now")).toHaveCount(0);
+  expect(await boxes()).toEqual(before);
+  await shot(remote, "check-remote-after-568");
+  const { violations } = await new AxeBuilder({ page: remote }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
+  // A correction ends it.
+  await pick(3);
+  await miss.click();
+  await expect.poll(turns).toEqual(["T20 D3 MISS", ""]);
+  await expect(now).toBeVisible();
+  await expect(last).toHaveCount(0);
+  await expect(hint).toHaveText("Tap where the dart landed");
+
+  // Nothing is picked: the next player's first dart, as always.
+  await afterTurn();
+  await miss.click();
+  await expect.poll(turns).toEqual(["T20 D3 S11", "MISS"]);
+  await expect(now).toHaveText(/MISS|Miss/);
+
+  // The next player's first dart comes in while one of the last visit is picked.
+  for (const next of [() => both("D20"), () => say(2, { type: "throw", dart: { segment: "D20" } })]) {
+    await afterTurn();
+    await pick(1);
+    await next();
+    await expect.poll(turns).toEqual(["T20 D3 S11", "D20"]);
+    await remote.waitForTimeout(300);
+    await expect(last.getByRole("button", { pressed: true })).toHaveText(/T20/);
+    await miss.click();
+    await expect.poll(turns).toEqual(["MISS D3 S11", "D20"]);
+    await expect(now).toHaveText(/D20/);
+  }
+
+  // Also when their whole turn goes by.
+  await afterTurn();
+  await pick(2);
+  for (const segment of ["S1", "S5", "S3"]) await say(2, { type: "throw", dart: { segment } });
+  await say(2, { type: "takeout" });
+  await expect.poll(turns).toEqual(["T20 D3 S11", "S1 S5 S3", ""]);
+  await expect(last.getByRole("button", { pressed: true })).toHaveText(/D3/);
+  await miss.click();
+  await expect.poll(turns).toEqual(["T20 MISS S11", "S1 S5 S3", ""]);
+
+  // Picked, and then not: the slots are the next player's again.
+  await afterTurn();
+  await pick(1);
+  await say(2, { type: "throw", dart: { segment: "D20" } });
+  await expect.poll(turns).toEqual(["T20 D3 S11", "D20"]);
+  await last.getByRole("button").first().click();
+  await expect(now).toHaveText(/D20/);
+
+  // A tap that was meant for the last visit, just after the next player's dart took its place.
+  await afterTurn();
+  const tapped = remote.evaluate(
+    () =>
+      new Promise<string>((done) => {
+        const look = () => {
+          const slots = document.querySelector<HTMLElement>('.k-slots[aria-label="This visit"]');
+          if (!slots) return requestAnimationFrame(look);
+          slots.querySelector("button")!.click();
+          done(slots.textContent);
+        };
+        look();
+      }),
+  );
+  await say(2, { type: "throw", dart: { segment: "D20" } });
+  expect(await tapped).toContain("D20");
+  await remote.waitForTimeout(800);
+  await expect(hint).toHaveText("Tap where the dart landed");
+  await now.getByRole("button").first().click();
+  await expect(hint).toHaveText("Tap where dart 1 really landed, or tap it again to cancel");
+
+  // Not in Total mode, and not where the last visit has its own row.
+  await afterTurn();
+  await remote.setViewportSize({ width: 320, height: 720 });
+  await expect(now).toBeVisible();
+  await expect(last).toHaveCount(1);
+  await remote.setViewportSize({ width: 320, height: 568 });
+  await expect(now).toHaveCount(0);
+  await remote.getByRole("radio", { name: "Total" }).click();
+  await expect(hint).toHaveText("Enter the visit's score");
+  await expect(remote.locator(".k-slots:visible")).toHaveCount(0);
+  await ctx.close();
 });
