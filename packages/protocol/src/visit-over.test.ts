@@ -128,11 +128,30 @@ describe("TurnTracker when a person ends the visit", () => {
     expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
   });
 
+  it("doesn't count the last dart again after a hand in front of it, but says at once that the darts are out", () => {
+    for (const [ms, frames] of [
+      [100, 29],
+      [200, 14],
+    ] as const) {
+      const t = new TurnTracker();
+      let at = 0;
+      const look = (times: number, ...d: Tip[]) =>
+        Array.from({ length: times }, () => t.update({ boardFound: true, darts: d }, (at += ms))).flat();
+      look(5, a, b, c);
+      t.visitOver();
+      look(3, a, b, c);
+      look(3, a);
+      // The end of a turn doesn't wait for it.
+      expect(darts(look(5))).toEqual(["takeout"]);
+      expect(darts([...look(frames - 5), ...look(10, a)])).toEqual([]);
+    }
+  });
+
   it("counts a new dart in the same place soon after the board was empty, for a quick next player", () => {
     for (const nextFirst of [true, false])
       for (const [ms, frames] of [
-        [100, 25],
-        [200, 13],
+        [100, 31],
+        [200, 16],
         [1000, 5],
       ] as const) {
         const t = new TurnTracker();
@@ -228,7 +247,7 @@ describe("TurnTracker when a person ends the visit", () => {
         look(5, a, b, c);
         t.visitOver();
         look(5, a, b, c);
-        expect(look(25)).toEqual(["takeout"]);
+        expect(look(31)).toEqual(["takeout"]);
         expect(look(4, a)).toEqual(["S20"]);
         expect(look(8)).toEqual(["takeout"]);
       }
@@ -243,7 +262,7 @@ describe("TurnTracker when a person ends the visit", () => {
       show(t, 1, [a, b]);
       t.visitOver();
       show(t, 6, [a, b]);
-      expect(darts(show(t, 30, [strong]))).toEqual(["takeout"]);
+      expect(darts(show(t, 31, [strong]))).toEqual(["takeout"]);
       expect(darts(show(t, 4, [a, strong]))).toEqual(["S20"]);
     });
 
@@ -283,7 +302,7 @@ describe("TurnTracker when a person ends the visit", () => {
       look(60);
       look(5, a, b, c);
       t.visitOver();
-      look(25);
+      look(31);
       expect(look(4, a)).toEqual(["S20"]);
     });
   });

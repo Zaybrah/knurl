@@ -12,7 +12,7 @@ const SETTLE_FRAMES = 10;
  */
 const OLD_GONE_MS = 5000;
 /** With nothing else in the board either, they are out: a hand doesn't hide them all for this long. */
-const EMPTY_MS = 2000;
+const EMPTY_MS = 3000;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
