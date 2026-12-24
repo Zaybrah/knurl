@@ -130,7 +130,8 @@ test("everyone's legs stand first on the second line of the compact rows, and th
 }) => {
   test.slow();
   const { start, hand } = await room(tv);
-  const names = ["Bartholomeus van den Ber", "Maximiliaan van der Berg", "Theodora van Oosterwijk"];
+  // One word can't go to a second line: it is as wide as a name can be.
+  const names = ["Bartholomeus van den Ber", "W".repeat(24), "Theodora van Oosterwijk"];
   const players = [...names, "Wilhelmina van der Veer", "Alexander van den Bosch", "Christoffel van Dijk"];
   const rows = tv.locator(".tv-compact");
   for (const [kind, n] of [
@@ -156,22 +157,26 @@ test("everyone's legs stand first on the second line of the compact rows, and th
         [1024, 576],
       ] as const) {
         await tv.setViewportSize({ width, height });
-        const found = await rows.evaluateAll((all) =>
-          all.map((row) => {
+        const found = await rows.evaluateAll((all) => {
+          const edge = document.querySelector(".tv-bar")!.getBoundingClientRect().right;
+          return all.map((row) => {
             const [name, line, score] = [".tv-compact__name", ".tv-meta", ".k-score"].map((q) => row.querySelector(q)!);
             const [mine, text] = [...line!.children].map((e) => e.getBoundingClientRect());
             const u = innerWidth / 1920;
             return {
               isFirst: Math.abs(mine!.left - name!.getBoundingClientRect().left) < 1,
               isApart: Math.abs(text!.left - mine!.right - 24 * u) < 1,
+              isInside: score!.getBoundingClientRect().right <= edge + 0.5,
               fits:
                 text!.right <= score!.getBoundingClientRect().left && row.getBoundingClientRect().bottom <= innerHeight,
               lines: Math.round(text!.height / (45 * u)),
             };
-          }),
-        );
+          });
+        });
         const at = `${kind}, ${n} players, first to ${legs} at ${width}`;
-        expect.soft(found, at).toEqual(found.map(() => ({ isFirst: true, isApart: true, fits: true, lines: 1 })));
+        expect
+          .soft(found, at)
+          .toEqual(found.map(() => ({ isFirst: true, isApart: true, isInside: true, fits: true, lines: 1 })));
       }
       await tv.setViewportSize({ width: 1280, height: 720 });
       expect.soft([await scores(), (await rows.first().boundingBox())!.height]).toEqual([before, height]);
@@ -183,6 +188,43 @@ test("everyone's legs stand first on the second line of the compact rows, and th
   for (const m of [{ type: "throw", dart: { segment: "D1" } }, { type: "takeout" }, { type: "takeout" }]) await hand(m);
   await expect(rows.filter({ hasText: players[0]! }).locator(".k-legs")).toHaveAccessibleName("1 of 3 legs");
   await expect(rows.locator(".is-won")).toHaveCount(1);
+});
+
+test("Cricket with two players: both sides stay level, and only a name is cut short", async ({ page: tv }) => {
+  const { start } = await room(tv);
+  const [long, wide] = ["Bartholomeus van den Ber", "W".repeat(24)];
+  for (const [players, legs] of [
+    [[long, "Bob"], 1],
+    [[long, "Maximiliaan van der Berg"], 3],
+    [["Ann", wide], 3],
+    [[long, "Bob"], 5],
+    [[wide, "Theodora van Oosterwijk"], 5],
+  ] as const) {
+    await start({ kind: "cricket", players, legs });
+    await expect(tv.locator(".tv-cricket__side").last()).toContainText(players[1]);
+    await expect(tv.locator(".tv-cricket__side .k-legs i")).toHaveCount(legs === 1 ? 0 : 2 * legs);
+    for (const [width, height] of [
+      [1920, 1080],
+      [1280, 720],
+      [1024, 576],
+    ] as const) {
+      await tv.setViewportSize({ width, height });
+      const found = await tv.evaluate(() => {
+        const box = (e: Element) => e.getBoundingClientRect();
+        const sides = [...document.querySelectorAll(".tv-cricket__side")];
+        const points = [0, 1].map((i) => Math.round(box(document.querySelector(`[data-testid=score-${i}]`)!).top));
+        const inside = sides.every((side) =>
+          [...side.querySelectorAll(".row > *, .row i")].every(
+            (e) => box(e).left >= box(side).left - 0.5 && box(e).right <= box(side).right + 0.5,
+          ),
+        );
+        return { isLevel: points[0] === points[1], inside };
+      });
+      expect
+        .soft(found, `${players.join(" and ")}, first to ${legs} at ${width}`)
+        .toEqual({ isLevel: true, inside: true });
+    }
+  }
 });
 
 test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", async ({ page: tv }) => {

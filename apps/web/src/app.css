@@ -1103,6 +1103,19 @@ a {
 .tv-cricket__side {
   position: relative;
 }
+/* One line, so the two sides stay level however long a name is. */
+.tv-cricket__side > .row {
+  max-width: 100%;
+}
+.tv-cricket__side > .row > :not(.tv-other__name) {
+  flex: none;
+}
+.tv-cricket__side .tv-other__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The knurled band marks the thrower's side, as on the X01 stage. */
 .tv-cricket__side.is-now::before {
   content: "";
