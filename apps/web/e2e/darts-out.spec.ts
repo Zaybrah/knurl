@@ -223,3 +223,43 @@ test("a camera page that loses sight of a weak dart asks it on the TV, in every 
   }
   await p.ctx.close();
 });
+
+test("a camera page that doubts doesn't hold up another camera that sees the darts come out", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const p = await phone(browser, { chose: "model", dart: false, confidence: 0.4 });
+  const state = p.tv.locator(".tv-state");
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  await expect(state).toHaveText("Dart 1 of 3");
+  // The other camera, which sees every dart well.
+  await p.tv.evaluate(async (room) => {
+    const camera = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (camera.onopen = r));
+    camera.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "camera" }));
+    Object.assign(window, { sockets: { camera } });
+  }, p.code);
+  const other = (m: object) => handled(p.tv, "camera", m);
+  for (const visit of [0, 1]) {
+    const view = { id: "other", visit };
+    const watches = { type: "camera.status", status: "watching", view: "other" };
+    await other(watches);
+    await putDart(p.camera, true);
+    await expect(p.tv.getByTestId(`score-${visit}`)).toHaveText("451");
+    const dart = { segment: "DB", x: 0, y: 0, confidence: 0.9 };
+    await other({ type: "throw", source: "knurl-onnx", dart, view: { ...view, dart: 1 } });
+    await expect(state).toHaveText("Dart 2 of 3");
+    // Long enough for the page to have told its last news, so that only the doubt itself has to be quick.
+    await p.camera.waitForTimeout(1500);
+    await other(watches);
+    await putDart(p.camera, false);
+    // Before the page doubts, and after.
+    if (visit === 1) await p.camera.waitForTimeout(1200);
+    await other({ type: "takeout", view });
+    await expect(state).toHaveText("Dart 1 of 3", { timeout: 2000 });
+    // The next player's dart in the same place is theirs, and counts once.
+    await p.camera.waitForTimeout(3500);
+  }
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  await expect(p.tv.getByTestId("score-1")).toHaveText("451");
+  await p.ctx.close();
+});

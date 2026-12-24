@@ -749,7 +749,7 @@ describe("a camera that asks whether the darts are out", () => {
   type Spot = readonly [number, number];
   type Setup = ReturnType<typeof setup>;
   type Cam = ReturnType<Setup["camera"]>;
-  type Ask = { asksDartsOut?: boolean; seq?: number };
+  type Ask = { asksDartsOut?: boolean; doubtsDartsOut?: boolean; seq?: number };
   /** As the camera page does: with the last state that it had when it began to ask. */
   const ask = (c: Cam, more: Ask = { asksDartsOut: true, seq: c.lastState().seq }, status = "watching" as const) =>
     c.send({ type: "camera.status", status, view: c.id, ...more });
@@ -904,15 +904,106 @@ describe("a camera that asks whether the darts are out", () => {
     expect(g.phone.lastState().dartsOut).toBeUndefined();
   });
 
-  it("ends a takeout that waits for this camera as soon as it asks", () => {
-    const g = setup();
-    const [a, b] = [g.camera("a"), g.camera("b")];
-    for (const c of [a, b]) c.status("watching");
-    for (const c of [a, b]) c.sees(...T20);
-    b.takeout();
-    expect(g.player()).toBe(0);
-    ask(a);
-    expect(g.player()).toBe(1);
+  describe("and doubts it for a few seconds before that", () => {
+    const DOUBTS = { doubtsDartsOut: true };
+    /** Two cameras that both saw one dart. */
+    const pair = () => {
+      const g = setup();
+      const [a, b] = [g.camera("a"), g.camera("b")];
+      for (const c of [a, b]) c.status("watching");
+      for (const c of [a, b]) c.sees(...T20);
+      return { g, a, b };
+    };
+    /** The other camera sees them come out, and this one still holds that up. */
+    const waits = ({ g, b }: Pick<ReturnType<typeof pair>, "g" | "b">) => {
+      const player = g.player();
+      b.takeout();
+      expect(g.player()).toBe(player);
+    };
+
+    it("doesn't hold up a camera that sees them come out, and says nothing to people", () => {
+      const { g, a, b } = pair();
+      const messages = g.phone.inbox.length;
+      ask(a, DOUBTS);
+      expect(g.phone.inbox).toHaveLength(messages);
+      b.takeout();
+      expect(g.player()).toBe(1);
+      // What the quick next player throws is theirs, for both cameras.
+      b.sees(...S11);
+      a.takeout();
+      a.sees(...S11);
+      expect(g.player()).toBe(1);
+      expect(g.turn()).toBe("S11");
+    });
+
+    it.each([DOUBTS, { asksDartsOut: true }])("ends a takeout that waits for it at once: %o", (says) => {
+      const two = pair();
+      waits(two);
+      ask(two.a, says);
+      expect(two.g.player()).toBe(1);
+    });
+
+    it("holds it up again once it sees the darts", () => {
+      const two = pair();
+      ask(two.a, DOUBTS);
+      ask(two.a, {});
+      waits(two);
+      two.g.clock.now += 5000;
+      two.a.status("watching");
+      expect(two.g.player()).toBe(1);
+    });
+
+    it("holds it up again at a dart that it sees, before its next status", () => {
+      const same = pair();
+      ask(same.a, DOUBTS);
+      same.g.clock.now += 2000;
+      for (const c of [same.a, same.b]) c.sees(...D3);
+      waits(same);
+      const next = pair();
+      ask(next.a, DOUBTS);
+      next.g.next();
+      for (const c of [next.a, next.b]) c.visitOver();
+      next.g.clock.now += 5000;
+      for (const c of [next.a, next.b]) c.sees(...S11);
+      expect(next.g.turn()).toBe("S11");
+      waits(next);
+    });
+
+    it("leaves the turn alone while both doubt, until one of them is sure or asks", () => {
+      const { g, a, b } = pair();
+      for (const c of [a, b]) ask(c, DOUBTS);
+      g.clock.now += 5000;
+      for (const c of [a, b]) ask(c, DOUBTS);
+      expect(g.player()).toBe(0);
+      expect(g.phone.lastState().dartsOut).toBeUndefined();
+      for (const c of [a, b]) ask(c, { ...DOUBTS, asksDartsOut: true });
+      expect(g.phone.lastState().dartsOut).toBe(0);
+      ask(b, {});
+      b.takeout();
+      expect(g.player()).toBe(1);
+      expect(g.phone.lastState().dartsOut).toBeUndefined();
+    });
+
+    it("isn't forgotten, or kept, when it loses its connection", () => {
+      const gone = pair();
+      ask(gone.a, DOUBTS);
+      gone.a.leave();
+      gone.b.takeout();
+      expect(gone.g.player()).toBe(1);
+      const back = pair();
+      ask(back.a, DOUBTS);
+      back.a.leave();
+      back.a.rejoin();
+      ask(back.a, DOUBTS);
+      back.b.takeout();
+      expect(back.g.player()).toBe(1);
+      const sees = pair();
+      ask(sees.a, DOUBTS);
+      sees.a.leave();
+      sees.a.rejoin();
+      ask(sees.a, {});
+      waits(sees);
+    });
   });
 
   it("isn't told after a leg or a match, which have a screen of their own", () => {

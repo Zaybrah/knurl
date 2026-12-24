@@ -339,7 +339,8 @@ export class Hub {
         const { room, member } = joined;
         if (msg.type === "camera.status") {
           if (member.role !== "camera") return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
-          room.cameras.setStatus(member.clientId, msg.status, msg.view, this.now(), this.question(room, msg));
+          const doubts = msg.doubtsDartsOut === true || msg.asksDartsOut === true;
+          room.cameras.setStatus(member.clientId, msg.status, msg.view, this.now(), this.question(room, msg), doubts);
           // Telling the room is a message to everyone, so it draws on the room's budget, but never on the half that is
           // left for darts. If it has to wait, the camera's next status tells it.
           const status = msg.status === "off" ? undefined : msg.status;

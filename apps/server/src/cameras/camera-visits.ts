@@ -75,7 +75,10 @@ export class CameraVisits {
   private readonly views = new Map<string, View>();
   private touches: Touch[] = [];
   /** By connection. One that switched its camera off stays here: it isn't one that never says what it sees. */
-  private readonly statuses = new Map<string, { status: CameraStatus | "off"; at: number; asks?: Question | null }>();
+  private readonly statuses = new Map<
+    string,
+    { status: CameraStatus | "off"; at: number; asks?: Question | null; doubts?: boolean }
+  >();
   private turn = { index: -1, since: 0 };
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
@@ -87,6 +90,9 @@ export class CameraVisits {
    * connection.
    */
   visitOf(member: string, cmd: FromCamera, game: string, current: number, alone: boolean) {
+    // It sees darts, whatever it said last: its next status can be up to a second away.
+    const said = this.statuses.get(member);
+    if (said && cmd.type === "throw") said.doubts = false;
     if (!cmd.view) {
       this.remember(member, { member, game, visit: 0, turn: current });
       return { camera: member, visit: 0, turn: current, isNew: false };
@@ -128,13 +134,17 @@ export class CameraVisits {
     if (this.views.size > MAX_VIEWS) this.views.delete(this.views.keys().next().value!);
   }
 
-  /** `asks`: whether the darts are out, null when that is about a visit that is over. It is about the first one it had. */
+  /**
+   * `asks`: whether the darts are out, null when that is about a visit that is over. It is about the first one it had.
+   * `doubts`: it doesn't know that now, whether it asks yet or not.
+   */
   setStatus(
     member: string,
     status: CameraStatus | "off",
     view: string | undefined,
     now: number,
     asks?: Question | null,
+    doubts = false,
   ): void {
     // After a reconnect the same camera has a new connection.
     const known = view === undefined ? undefined : this.views.get(view);
@@ -143,6 +153,7 @@ export class CameraVisits {
     this.statuses.set(member, {
       status,
       at: now,
+      doubts,
       ...(asks !== undefined && { asks: before === undefined ? asks : before }),
     });
   }
@@ -179,18 +190,15 @@ export class CameraVisits {
   }
 
   /**
-   * Whether a camera that can see the board reported darts in this turn and hasn't seen them come out. Not one that asks:
-   * it doesn't see them any more.
+   * Whether a camera that can see the board reported darts in this turn and hasn't seen them come out. Not one that
+   * doubts it: it doesn't see them any more.
    */
   private stillSeesDarts(state: GameState, game: string): boolean {
-    return [...this.views.values()].some(
-      (v) =>
-        v.game === game &&
-        v.turn === state.turnIndex &&
-        v.out === undefined &&
-        this.statuses.get(v.member)?.status === "watching" &&
-        !this.asks(v.member, state, game),
-    );
+    return [...this.views.values()].some((v) => {
+      const s = this.statuses.get(v.member);
+      const mayHaveMissedIt = v.game === game && v.turn === state.turnIndex && v.out === undefined;
+      return mayHaveMissedIt && s?.status === "watching" && !s.doubts;
+    });
   }
 
   /** Whether this camera asks about the visit as it is now. It can repeat an old question until it knows better. */
