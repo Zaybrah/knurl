@@ -202,6 +202,7 @@ What the server does when more cameras watch:
 - **The first takeout ends a complete visit** (three darts, bust or won). In a visit with fewer than three darts it waits while another camera is watching and still sees darts (see [`camera.status`](#camerastatus)), but at most 5 seconds. The visit ends sooner when that camera sees them come out too, loses the board or leaves, or when the camera that took out sees a dart that isn't one of that visit: that one is for the next player. A person's Next always ends it at once.
 - **A takeout by mistake** is withdrawn when the camera reports darts of the visit again while it waits. If the visit had already ended, those darts are ignored in the first 5 seconds after its takeout, as long as another camera in the room never saw them come out.
 - **A dart that was undone** stays out, unless the camera has seen an empty board since: then it is a new dart.
+- **A fourth dart in a visit** isn't counted, but everyone is told: see `fourthDart` in [`state`](#state).
 
 When the game doesn't change, the answer is an [`ack`](#ack) with a `result`, not an error.
 

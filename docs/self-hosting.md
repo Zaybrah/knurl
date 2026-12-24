@@ -79,6 +79,42 @@ Phones download ONNX Runtime and the model only when they first use the camera m
 
 To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone.
 
+### Two or more phones
+
+Several phones can watch the same board, and each dart counts once. A second phone can see a dart that another dart hides from the first one.
+
+**Nobody has tried this with two real phones on one board yet.** We have only tested it with simulated cameras. So we don't know how much a second phone helps, or where the two work best. It doesn't make the model itself better: check every dart, as with one phone.
+
+**To set it up:**
+
+1. Put the phones in different places, for example one a little to the left of the board and one a little to the right. Not too far to the side: the model has never been tested at more than about 25 degrees from straight on. The camera page says so when the angle is very steep.
+2. Open the same room on both, choose **Camera**, and then **Try the camera**.
+3. Aim each phone until it says "Board found" and the drawn lines lie on the real wires.
+4. Take all darts out of the board, and start a game on the TV or a remote.
+5. Keep a remote at hand, to correct what is wrong. What a person taps or corrects always goes before what a camera saw.
+
+If one phone stops or loses the board, the others go on.
+
+**What you see during a game:**
+
+| Where                        | Text                                                     | What it means                                                                                       |
+| ---------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| TV, at the top               | "2 cameras"                                              | Two phones count darts by themselves. Phones on which people tap aren't in this number              |
+|                              | "1 of 2 cameras can't see the board"                     | It has been so for 10 seconds, or that phone has an error. The other one goes on                    |
+|                              | "No camera sees the board"                               | Nothing is counted: look at the phones, or tap the darts in                                         |
+| TV and camera pages          | "Check the darts first"                                  | The cameras saw a fourth dart, so one of the three is probably wrong. Look before you take them out |
+| Remote                       | "The cameras saw a 4th dart. Tap a wrong one to fix it." | The same. You can correct it here                                                                   |
+| Camera settings on the phone | "Another camera counts too. Each dart counts once."      | Nothing to do                                                                                       |
+
+**What can look odd, but is meant to be so:**
+
+- A dart next to a wire can change in the first 2 seconds, for example from T20 to T1, when the second phone sees it on the other side. A game that seemed won can go on because of that, or the other way around. The caller on the TV waits a second for it.
+- If the darts come out before the third one was thrown, the turn can wait up to 5 seconds, when the other phone still sees them. **Next player** on a remote always works at once.
+
+**What the tests say, and what they don't:** in simulated games two cameras got every dart of a visit right in about 80% of the visits, against 64% for one. The simulated cameras make the mistakes that the model made on its test photos, which show boards that it was trained on. On another board it makes many more mistakes (see above), and that two phones make theirs independently of each other is only an assumption.
+
+If you try it, a [camera log](camera-log.md) on both phones shows afterwards what each of them saw. For your own cameras, see [several cameras](protocol.md#several-cameras-view) in the protocol.
+
 ## Backups
 
 Everything lives in `/data/knurl.db` (plus its `-wal` file while running). To take a consistent backup while Knurl runs, use Node's built-in SQLite backup inside the container, then copy the file out:
