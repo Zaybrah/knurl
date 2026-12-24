@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { phone, SIZES } from "./camera-phone";
-import { apiRoom, expectOpen } from "./helpers";
+import { apiRoom, expectOpen, handled } from "./helpers";
 
 const TV_SIZES = [
   [1920, 1080],
@@ -30,11 +30,7 @@ async function devices(tv: Page, room: string, roles: ("camera" | "remote")[]) {
     },
     [room, roles] as const,
   );
-  return (i: number, m: object) =>
-    tv.evaluate(([k, text]) => (window as unknown as { sockets: WebSocket[] }).sockets[k]!.send(text), [
-      i,
-      JSON.stringify(m),
-    ] as const);
+  return (i: number, m: object) => handled(tv, i, m);
 }
 const status = (what: string, pictures = false) => ({
   type: "camera.status",
@@ -294,6 +290,18 @@ test("on a small remote the last visit takes the empty slots, and a correction n
 
   await four(x01, "T20", "D3", "S11");
   await expect(now.getByRole("button")).toHaveCount(3);
+  // Whether the darts are out comes first: without an answer the game doesn't go on.
+  const state = tv.locator(".tv-state");
+  await expect(state).toHaveText("Check the darts first");
+  for (const asksDartsOut of [true, false]) {
+    for (const i of [0, 1]) await say(i, { ...status("watching"), view: `cam-${i}`, asksDartsOut });
+    await expect(state).toHaveText(asksDartsOut ? "Darts out? Press Next" : "Check the darts first");
+    await expect(hint).toHaveText(
+      asksDartsOut
+        ? "Visit done. Darts out, then Next player"
+        : "The cameras saw a 4th dart. Tap a wrong one to fix it.",
+    );
+  }
   const boxes = () =>
     Promise.all([remote.locator(".k-slots:visible"), remote.locator(".remote-board")].map((l) => l.boundingBox()));
   const before = await boxes();

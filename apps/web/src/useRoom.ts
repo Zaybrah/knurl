@@ -40,6 +40,8 @@ export interface RoomConnection {
   snapshot: GameSnapshot | null;
   /** The turn in which the cameras saw a fourth dart, so one of its three is probably wrong. */
   fourthDart: number | null;
+  /** The turn of which a camera asks whether its darts are out: it won't end by itself. */
+  dartsOut: number | null;
   /** The game as the server last sent it (without queued commands). */
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
@@ -116,6 +118,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [members, setMembers] = useState<Member[]>([]);
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
+  const [dartsOut, setDartsOut] = useState<number | null>(null);
   const testRef = useRef(false);
   const [clientId, setClientId] = useState<string | null>(null);
   const [snapshot, setSnapshotState] = useState<GameSnapshot | null>(null);
@@ -247,6 +250,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           seqRef.current = m.seq;
           setSnapshot(m.game);
           setFourthDart(m.fourthDart ?? null);
+          setDartsOut(m.dartsOut ?? null);
           if (!synced.current) {
             synced.current = true;
             flush();
@@ -390,6 +394,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     testEvening,
     snapshot,
     fourthDart,
+    dartsOut,
     game,
     error: error?.message ?? null,
     pending,

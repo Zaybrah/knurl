@@ -21,10 +21,11 @@ export function cameraStatus(detector: DetectorStatus, msSinceFrame: number): Ca
  * Tells the room whether this phone's camera model can see the board, so the others know whether to wait for it.
  * `active`: whether it uses the model, null while that isn't known yet: a phone that only taps says so, because the
  * others needn't count on it. `lastFrame` is when the model last looked at a frame, `viewId` which camera this is (see cameraView.ts). `pictures`: it saves
- * training pictures, which the TV shows. `asksDartsOut`: it doesn't know whether the darts are out.
+ * training pictures, which the TV shows. `asksDartsOut`: it doesn't know whether the darts are out. That is about the visit
+ * in which it began, so it goes with the last state from then.
  */
 export function useCameraStatus(
-  room: Pick<RoomConnection, "status" | "send">,
+  room: Pick<RoomConnection, "status" | "send" | "ahead">,
   active: boolean | null,
   detector: DetectorStatus,
   viewId: () => string,
@@ -32,20 +33,23 @@ export function useCameraStatus(
   pictures: boolean,
   asksDartsOut: boolean,
 ): void {
-  const { status, send } = room;
+  const { status, send, ahead } = room;
   const toldAt = useRef(-Infinity);
+  const askedAt = useRef<number | undefined>(undefined);
   useEffect(() => {
+    if (!asksDartsOut) askedAt.current = undefined;
+    else askedAt.current ??= ahead()?.seq;
     if (status !== "open") return;
     if (active === null) return;
     if (!active) return send({ type: "camera.status", status: "off" }, true);
     const tell = () => {
       toldAt.current = performance.now();
       const seen = cameraStatus(detector, Date.now() - lastFrame());
-      const more = { ...(pictures && { pictures }), ...(asksDartsOut && { asksDartsOut }) };
+      const more = { ...(pictures && { pictures }), ...(asksDartsOut && { asksDartsOut, seq: askedAt.current }) };
       send({ type: "camera.status", status: seen, view: viewId(), ...more }, true);
       timer = setTimeout(tell, REPEAT_MS);
     };
     let timer = setTimeout(tell, Math.max(0, toldAt.current + CHANGE_MS - performance.now()));
     return () => clearTimeout(timer);
-  }, [status, send, active, detector, viewId, lastFrame, pictures, asksDartsOut]);
+  }, [status, send, ahead, active, detector, viewId, lastFrame, pictures, asksDartsOut]);
 }

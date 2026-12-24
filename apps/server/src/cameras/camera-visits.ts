@@ -36,6 +36,13 @@ interface Touch {
   camera?: string | undefined;
 }
 
+/** Where the game was when a camera began to ask whether the darts are out. */
+export interface Question {
+  game: string;
+  turn: number;
+  darts: number;
+}
+
 /** More than the cameras of a full room, each restarted a few times. */
 const MAX_VIEWS = 64;
 /** Of the current turn and those just before it. */
@@ -68,7 +75,7 @@ export class CameraVisits {
   private readonly views = new Map<string, View>();
   private touches: Touch[] = [];
   /** By connection. One that switched its camera off stays here: it isn't one that never says what it sees. */
-  private readonly statuses = new Map<string, { status: CameraStatus | "off"; at: number }>();
+  private readonly statuses = new Map<string, { status: CameraStatus | "off"; at: number; asks?: Question | null }>();
   private turn = { index: -1, since: 0 };
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
@@ -121,11 +128,23 @@ export class CameraVisits {
     if (this.views.size > MAX_VIEWS) this.views.delete(this.views.keys().next().value!);
   }
 
-  setStatus(member: string, status: CameraStatus | "off", view: string | undefined, now: number): void {
+  /** `asks`: whether the darts are out, null when that is about a visit that is over. It is about the first one it had. */
+  setStatus(
+    member: string,
+    status: CameraStatus | "off",
+    view: string | undefined,
+    now: number,
+    asks?: Question | null,
+  ): void {
     // After a reconnect the same camera has a new connection.
     const known = view === undefined ? undefined : this.views.get(view);
     if (known) known.member = member;
-    this.statuses.set(member, { status, at: now });
+    const before = this.statuses.get(member)?.asks;
+    this.statuses.set(member, {
+      status,
+      at: now,
+      ...(asks !== undefined && { asks: before === undefined ? asks : before }),
+    });
   }
 
   /** A phone that only taps says so when it connects. One that hasn't said anything yet may well be a camera. */
@@ -159,12 +178,36 @@ export class CameraVisits {
     );
   }
 
-  /** Whether a camera that can see the board reported darts in this turn and hasn't seen them come out. */
-  private stillSeesDarts(turn: number, game: string): boolean {
+  /**
+   * Whether a camera that can see the board reported darts in this turn and hasn't seen them come out. Not one that asks:
+   * it doesn't see them any more.
+   */
+  private stillSeesDarts(state: GameState, game: string): boolean {
     return [...this.views.values()].some(
       (v) =>
-        v.game === game && v.turn === turn && v.out === undefined && this.statuses.get(v.member)?.status === "watching",
+        v.game === game &&
+        v.turn === state.turnIndex &&
+        v.out === undefined &&
+        this.statuses.get(v.member)?.status === "watching" &&
+        !this.asks(v.member, state, game),
     );
+  }
+
+  /** Whether this camera asks about the visit as it is now. It can repeat an old question until it knows better. */
+  private asks(member: string, state: GameState, game: string): boolean {
+    const asks = this.statuses.get(member)?.asks;
+    return asks?.game === game && asks.turn === state.turnIndex && asks.darts === dartsOf(state).length;
+  }
+
+  /**
+   * The current turn, when a camera asks whether its darts are out and no other one may still see them, as on the camera
+   * page (mayStillSee). Without darts there is nothing to ask, and after a leg there is a button for the next one.
+   */
+  dartsOut(state: GameState, game: string, now: number): number | undefined {
+    if (state.legWinner !== null || state.finished || dartsOf(state).length === 0) return undefined;
+    const watching = [...this.statuses.keys()].filter((m) => this.isWatching(m, now));
+    const mayStillSee = watching.some((m) => this.statuses.get(m)!.asks === undefined);
+    return !mayStillSee && watching.some((m) => this.asks(m, state, game)) ? state.turnIndex : undefined;
   }
 
   /** This camera saw the darts of its visit come out. `waits`: that ends the current turn, now or in a moment. */
@@ -187,7 +230,7 @@ export class CameraVisits {
   takeoutDue(state: GameState, game: string, now: number): { member: string } | undefined {
     if (state.finished) return undefined;
     const isDue = (out: number) =>
-      state.turnClosed || now - out >= TAKEOUT_WAIT_MS || !this.stillSeesDarts(state.turnIndex, game);
+      state.turnClosed || now - out >= TAKEOUT_WAIT_MS || !this.stillSeesDarts(state, game);
     return [...this.views.values()].find((v) => this.isWaiting(v, state, game) && isDue(v.out!));
   }
 
@@ -361,6 +404,8 @@ export class CameraVisits {
     if (cmd.type === "throw") this.current(before).tapped(cmd.dart);
     else if (cmd.type === "correct") this.merges.get(cmd.turn)?.corrected(cmd.index, cmd.dart);
     else if (cmd.type === "undo") {
+      // The game can be back where a camera asked: it has to ask again.
+      for (const s of this.statuses.values()) if (s.asks) s.asks = null;
       if (after.turnIndex === before.turnIndex) this.merges.get(before.turnIndex)?.undoLast();
       // Someone wants to go on with this visit: a takeout from before that no longer ends it.
       for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;

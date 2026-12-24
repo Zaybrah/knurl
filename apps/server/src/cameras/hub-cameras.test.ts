@@ -8,10 +8,13 @@ import { reportsOf, type Reading, type SimulatedCamera, type Thrown } from "./si
 
 type State = Extract<ServerMessage, { type: "state" }>;
 
-function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["config"] = x01()) {
+function setup(
+  config: Extract<ClientMessageInput, { type: "game.start" }>["config"] = x01(),
+  options: ConstructorParameters<typeof Hub>[1] = {},
+) {
   const clock = { now: 1_000_000 };
   const store = new Store(":memory:");
-  const newHub = () => new Hub(store, { now: () => clock.now, burst: 1e9, roomBurst: 1e9 });
+  const newHub = () => new Hub(store, { now: () => clock.now, burst: 1e9, roomBurst: 1e9, ...options });
   let hub = newHub();
   const room = hub.createRoom();
   let ops = 0;
@@ -80,6 +83,7 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
     };
     return {
       ...c,
+      id,
       at,
       /** Reports a dart; the answer is "changed" when the game changed. */
       sees: (x: number, y: number, confidence = 0.9, expectAt?: ReturnType<typeof at>) =>
@@ -738,6 +742,210 @@ describe("joining, leaving and coming back", () => {
     expect(a.sees(...D3)).toBe("late");
     expect(a.takeout()).toBe("late");
     expect([...a.errors(), ...b.errors()]).toEqual([]);
+  });
+});
+
+describe("a camera that asks whether the darts are out", () => {
+  type Spot = readonly [number, number];
+  type Setup = ReturnType<typeof setup>;
+  type Cam = ReturnType<Setup["camera"]>;
+  type Ask = { asksDartsOut?: boolean; seq?: number };
+  /** As the camera page does: with the last state that it had when it began to ask. */
+  const ask = (c: Cam, more: Ask = { asksDartsOut: true, seq: c.lastState().seq }, status = "watching" as const) =>
+    c.send({ type: "camera.status", status, view: c.id, ...more });
+  /** Two darts in the score that one camera saw, and then it isn't sure any more. */
+  const asked = (config?: Parameters<typeof setup>[0], options?: Parameters<typeof setup>[1]) => {
+    const g = setup(config, options);
+    const a = g.camera("a");
+    a.status("watching");
+    const spots: Spot[] = [T20, D3];
+    for (const spot of spots) a.sees(...spot);
+    ask(a);
+    return { g, a, told: () => g.phone.lastState().dartsOut };
+  };
+
+  it("is told to everyone once, also to who joins later, and changes nothing else", () => {
+    const { g, a, told } = asked();
+    expect(told()).toBe(0);
+    expect(g.turn()).toBe("T20 D3");
+    expect(g.camera("b").lastState().dartsOut).toBe(0);
+    const messages = g.phone.inbox.length;
+    ask(a);
+    expect(g.phone.inbox.length).toBe(messages);
+  });
+
+  it.each<[string, (g: Setup, a: Cam) => void]>([
+    ["a dart that a camera sees", (_, a) => a.sees(...S11)],
+    ["a dart that someone taps", (g) => g.tap("S5")],
+    ["Next", (g) => g.next()],
+    ["Darts out on a camera page", (_, a) => a.send({ type: "takeout", source: "manual" })],
+    ["an undo", (g) => g.undo()],
+    ["a new game", (g) => g.phone.send({ type: "game.start", config: x01() })],
+    ["the camera, which no longer asks", (_, a) => ask(a, {})],
+    ["the camera, which has lost the board", (_, a) => a.status("no-board")],
+    ["the camera, which leaves", (_, a) => a.leave()],
+    ["the camera, which sees them come out", (_, a) => void a.takeout()],
+  ])("goes at once at %s", (_, happens) => {
+    const { g, a, told } = asked();
+    expect(told()).toBe(0);
+    happens(g, a);
+    expect(told()).toBeUndefined();
+  });
+
+  it("isn't asked of an entered total, and goes when a camera has said nothing for a while", () => {
+    const total = asked();
+    total.g.undo();
+    total.g.undo();
+    total.g.phone.send({ type: "visit", visit: { total: 60, darts: 3 } });
+    ask(total.a, {});
+    ask(total.a);
+    expect(total.told()).toBeUndefined();
+    const silent = asked();
+    silent.g.clock.now += 8001;
+    silent.g.phone.send({ type: "ping" });
+    expect(silent.told()).toBeUndefined();
+  });
+
+  it("never shows in a later turn, or once the darts have changed, until the camera begins again", () => {
+    const { g, a, told } = asked();
+    const old = a.lastState().seq;
+    /** It repeats that every few seconds, until it knows better. */
+    const repeats = () => {
+      for (const more of [{ asksDartsOut: true, seq: old }, { asksDartsOut: true }]) {
+        ask(a, more);
+        expect(told()).toBeUndefined();
+      }
+    };
+    g.next();
+    repeats();
+    a.takeout();
+    a.sees(...S11);
+    repeats();
+    a.sees(...D3);
+    repeats();
+    ask(a, {});
+    ask(a);
+    expect(told()).toBe(1);
+    // Back where it was: that is no reason to show it again.
+    g.tap("S5");
+    g.undo();
+    repeats();
+  });
+
+  it("never shows in the next game, however much that looks like this one", () => {
+    const { g, a, told } = asked();
+    g.phone.send({ type: "game.start", config: x01() });
+    for (const segment of ["T20", "D3"] as const) g.tap(segment);
+    ask(a, { asksDartsOut: true });
+    expect(told()).toBeUndefined();
+  });
+
+  it("isn't taken for the next turn when it comes late, over a slow connection", () => {
+    const g = setup();
+    const a = g.camera("a");
+    a.status("watching");
+    a.sees(...T20);
+    const { seq } = a.lastState();
+    g.next();
+    g.tap("S5");
+    ask(a, { asksDartsOut: true, seq });
+    expect(g.phone.lastState().dartsOut).toBeUndefined();
+  });
+
+  it("still counts when someone corrected a dart while it was on its way", () => {
+    const g = setup();
+    const a = g.camera("a");
+    a.status("watching");
+    a.sees(...T20);
+    const { seq } = a.lastState();
+    g.correct(0, "S20");
+    ask(a, { asksDartsOut: true, seq });
+    expect(g.phone.lastState().dartsOut).toBe(0);
+  });
+
+  it("isn't asked without darts in the turn", () => {
+    const g = setup();
+    const a = g.camera("a");
+    ask(a);
+    expect(g.phone.lastState().dartsOut).toBeUndefined();
+  });
+
+  it("tells the room which camera asks, once for each change", () => {
+    const { g, a } = asked();
+    const lists = () => g.phone.inbox.flatMap((m) => (m.type === "members" ? [m.members] : []));
+    const camera = () =>
+      lists()
+        .at(-1)!
+        .find((m) => m.role === "camera")!.camera;
+    expect(camera()).toEqual({ status: "watching", asksDartsOut: true });
+    const n = lists().length;
+    ask(a);
+    expect(lists()).toHaveLength(n);
+    ask(a, {});
+    expect(camera()).toEqual({ status: "watching" });
+  });
+
+  it("asks nothing when another camera may still see the darts, and holds up none that sees them come out", () => {
+    const g = setup();
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    const spots: Spot[] = [T20, D3];
+    for (const c of [a, b]) c.status("watching");
+    for (const spot of spots) for (const c of [a, b]) c.sees(...spot);
+    ask(a);
+    expect(g.phone.lastState().dartsOut).toBeUndefined();
+    // Neither is sure.
+    ask(b);
+    expect(g.phone.lastState().dartsOut).toBe(0);
+    // The other one is, after all: the turn ends at once, also with two darts.
+    ask(b, {});
+    expect(g.phone.lastState().dartsOut).toBeUndefined();
+    b.takeout();
+    expect(g.player()).toBe(1);
+    expect(g.phone.lastState().dartsOut).toBeUndefined();
+  });
+
+  it("ends a takeout that waits for this camera as soon as it asks", () => {
+    const g = setup();
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    for (const c of [a, b]) c.status("watching");
+    for (const c of [a, b]) c.sees(...T20);
+    b.takeout();
+    expect(g.player()).toBe(0);
+    ask(a);
+    expect(g.player()).toBe(1);
+  });
+
+  it("isn't told after a leg or a match, which have a screen of their own", () => {
+    for (const legs of [1, 2]) {
+      const { told, g } = asked({ kind: "x01", players: ["Ann"], startScore: 66, legs });
+      expect(g.phone.lastState().game!.summary.legWinner).toBe(0);
+      expect(told()).toBeUndefined();
+    }
+  });
+
+  it("isn't told on a test evening: people score then", () => {
+    let on = false;
+    const tests = {
+      state: () => (on ? ("on" as const) : null),
+      turn: () => true,
+      gameStarted: () => {},
+      isTest: () => on,
+    };
+    const { g, a, told } = asked(undefined, { testEvenings: tests });
+    expect(told()).toBe(0);
+    on = true;
+    ask(a);
+    expect(told()).toBeUndefined();
+    expect(g.turn()).toBe("T20 D3");
+  });
+
+  it("also asks after a bust, and stays when someone corrects a dart", () => {
+    const bust = asked({ kind: "x01", players: ["Ann", "Bob"], startScore: 62 });
+    expect(bust.g.phone.lastState().game!.summary.turnClosed).toBe(true);
+    expect(bust.told()).toBe(0);
+    const { g, told } = asked();
+    g.correct(0, "S20");
+    expect(told()).toBe(0);
   });
 });
 

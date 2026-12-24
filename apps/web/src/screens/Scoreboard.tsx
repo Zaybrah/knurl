@@ -63,6 +63,11 @@ export function Scoreboard({ code }: { code: string }) {
     );
   }
   const check = room.fourthDart === game.turnIndex;
+  // Without a press the game doesn't go on, so that comes first.
+  const asks =
+    room.dartsOut === game.turnIndex &&
+    `Darts out? ${room.members.some((m) => m.role === "remote") ? "Press Next" : "Press it on the phone"}`;
+  const news = asks || (check && CHECK_DARTS) || null;
   return (
     <div className="tv">
       <TvBar room={room}>
@@ -115,11 +120,11 @@ export function Scoreboard({ code }: { code: string }) {
       ) : game.legWinner !== null ? (
         <LegWon game={game} check={check} onNext={() => send({ type: "takeout" })} />
       ) : game.kind === "x01" ? (
-        <X01Stage game={game} check={check} />
+        <X01Stage game={game} news={news} />
       ) : game.kind === "cricket" ? (
-        <CricketStage game={game} check={check} />
+        <CricketStage game={game} news={news} />
       ) : (
-        <PracticeStage game={game} check={check} />
+        <PracticeStage game={game} news={news} />
       )}
     </div>
   );
@@ -251,18 +256,19 @@ function Device({ role, title, line, ink, saves }: Pick<Entry, "role" | "title" 
   );
 }
 
-/** `check`: the cameras saw a fourth dart in this turn. Once the darts are out, nobody can check them. */
-const takeOut = (check: boolean) => (check ? CHECK_DARTS : "Take the darts out");
+/** What to do now. `news`: what the cameras ask of people goes before that. */
+const turnState = (game: GameState, thrown: number, news: string | null) =>
+  news ?? (game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`);
 
 /** X01: the thrower on the left with the big score, everyone else in the rail. */
-function X01Stage({ game, check }: { game: X01State; check: boolean }) {
+function X01Stage({ game, news }: { game: X01State; news: string | null }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const stats = playerStats(game);
   const thrown = current.darts.length;
-  const bust = current.bust && !check;
-  const state = bust ? "Bust" : game.turnClosed ? takeOut(check) : `Dart ${thrown + 1} of 3`;
+  const bust = current.bust && !news;
+  const state = bust ? "Bust" : turnState(game, thrown, news);
   const remaining = game.remaining[p]!;
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   const lastScore = (i: number) => {
@@ -385,7 +391,7 @@ const SHOWN = [...CRICKET_TARGETS].reverse(); // 20 … 15, then Bull last
 const ORDER = [...SHOWN.filter((t) => t !== 25), 25];
 
 /** Cricket: the two sides around the numbers; with other player counts, one column per player. */
-function CricketStage({ game, check }: { game: CricketState; check: boolean }) {
+function CricketStage({ game, news }: { game: CricketState; news: string | null }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
@@ -412,9 +418,7 @@ function CricketStage({ game, check }: { game: CricketState; check: boolean }) {
           />
         )}
       </div>
-      <span className="tv-label">
-        {i === p ? `Points · ${game.turnClosed ? takeOut(check) : `Dart ${thrown + 1} of 3`}` : "Points"}
-      </span>
+      <span className="tv-label">{i === p ? `Points · ${turnState(game, thrown, news)}` : "Points"}</span>
     </div>
   );
   if (players.length === 2) {
@@ -449,7 +453,7 @@ function CricketStage({ game, check }: { game: CricketState; check: boolean }) {
         <h1 className="tv-name" data-testid="current-player">
           {players[p]}
         </h1>
-        <span className="tv-state">{game.turnClosed ? takeOut(check) : `Dart ${thrown + 1} of 3`}</span>
+        <span className="tv-state">{turnState(game, thrown, news)}</span>
         <DartSlots
           darts={slotsFor(current, "cricket")}
           current={game.turnClosed ? undefined : thrown}
@@ -489,18 +493,13 @@ function CricketStage({ game, check }: { game: CricketState; check: boolean }) {
  * target in the Aim box. Checkout practice: the finish big (what the visit has left), the route in the
  * Checkout box, and the others' checkouts in the rail.
  */
-function PracticeStage({ game, check }: { game: PracticeState; check: boolean }) {
+function PracticeStage({ game, news }: { game: PracticeState; news: string | null }) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const thrown = current.darts.length;
   const checkedOut = game.kind === "checkout" && game.turnClosed && current.darts.at(-1)?.marks === 1;
-  const state =
-    checkedOut && !check
-      ? "Checked out · take the darts out"
-      : game.turnClosed
-        ? takeOut(check)
-        : `Dart ${thrown + 1} of 3`;
+  const state = checkedOut && !news ? "Checked out · take the darts out" : turnState(game, thrown, news);
   const aim = aimFor(game, p);
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   return (

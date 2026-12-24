@@ -59,7 +59,8 @@ Optional, for a camera that scores by itself: whether it can see the board now. 
 - `status` is `starting`, `watching`, `no-board` (it can't see the board now), `error`, or `off` (it stopped scoring by itself).
 - Send it when it changes, at most once a second, and every 3 seconds. After 8 seconds of silence the server takes the camera for one that isn't watching.
 - `view` is the `view.id` the camera sends with its darts (see [Several cameras](#several-cameras-view)), so it is recognised after a reconnect.
-- `"asksDartsOut": true` means that for a few seconds now it hasn't known whether the darts are out. When no other camera sees them either, people are asked to press Darts out or Next. Leave it out when that is over.
+- `"asksDartsOut": true` means that for a few seconds now it hasn't known whether the darts are out, for example because it hardly saw them. Then don't send a `takeout`: it would end the turn. When no other camera sees them either, people are asked to press Darts out or Next ([`dartsOut`](#state)). Leave it out when that is over: when you see a dart again or somebody in front of the board, and after anything that changes the darts of the turn. The screens show a question only for the visit in which it began, so after a new dart, Next or an undo leave it out first, and ask again if you still have to. A camera that asks doesn't hold up another one's takeout.
+- `seq` (optional, with `asksDartsOut`): the `seq` of the last `state` you had when you began to ask. With it a question that arrives late never shows in a later turn.
 
 There is no answer. When a status changes, everyone gets `members` with it. In a busy room that can take until your next status: it draws on the same limit as the commands, and darts go first.
 
@@ -343,8 +344,9 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `earlier` holds each player's totals over the earlier legs (darts, points, first-nine, best turn, tons, 180s, checkout attempts and checkouts, Cricket marks), so match stats need no old darts.
 - `summary` gives simple consumers the essentials. `scores` holds, per player in the current leg: the remaining score for X01, points for Cricket, targets done for Around the Clock (21 at the end), the score for Bob's 27, and checkouts made for checkout practice. Anything else (Cricket marks, checkout suggestions, stats) can be derived with the rules engine: `windowState(fromSnapshot(game))` from `packages/rules` and `packages/protocol` gives the same state as replaying the whole match.
 - A match's result, and stats with a heatmap over every leg, come from `GET /api/rooms/:code/games/:id`. A game id alone shows nothing: every address needs the room code.
-- `cause` is the command that produced this state, and who sent it. It is absent on join, and when only `fourthDart` changed.
+- `cause` is the command that produced this state, and who sent it. It is absent on join, and when only `fourthDart` or `dartsOut` changed.
 - `fourthDart` is the turn with three darts in which the cameras saw a fourth, so one of the three is probably wrong. It goes when a person changes a dart of that turn, when the cameras agree after all, and at the first dart of the next turn. It is absent most of the time: also with one camera, when a person tapped or corrected a dart in that turn before, after the match and on a test evening.
+- `dartsOut` is the current turn, when a camera asks whether its darts are out ([`camera.status`](#camerastatus)). The turn then won't end by itself, so screens can ask people to press Next. It goes at once when anything happens to the darts of that turn, when it ends, when no camera asks any more, or when another camera still sees the darts. Never without darts in the turn, after a leg or a match, or on a test evening.
 
 ### `ack`
 
