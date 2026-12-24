@@ -570,6 +570,7 @@ a {
   /* One column, never wider than the screen: an auto column grows to the widest content (a long bar label). */
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: calc(var(--k-u) * 104) 1fr;
+  position: relative;
   height: 100dvh;
   padding: 0 calc(var(--k-u) * 72);
   overflow: hidden;
@@ -754,6 +755,16 @@ a {
 .tv-other__name {
   font-size: var(--k-tv-name);
   font-weight: var(--k-weight-medium);
+}
+/* One line, or a long name pushes what is under it off the screen. */
+.tv-other .tv-other__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-other .spread > :not(.tv-other__name) {
+  flex: none;
 }
 .tv-meta {
   display: flex;
@@ -1077,6 +1088,73 @@ a {
   align-items: center;
   gap: calc(var(--k-u) * 8);
   color: var(--k-ink-muted);
+}
+
+/* A phone's camera beside the score. Its place is empty in that game, or what stood there makes way. */
+.tv-camera {
+  position: absolute;
+  right: calc(var(--k-u) * 120);
+  bottom: calc(var(--k-u) * 48);
+  width: calc(var(--k-u) * var(--size));
+  height: calc(var(--k-u) * var(--size));
+  overflow: hidden;
+  border-radius: calc(var(--k-u) * 16);
+  background: var(--k-surface);
+  transition: opacity var(--k-dur-moment) var(--k-ease-out);
+}
+.tv-camera[data-shows="nothing"] {
+  opacity: 0;
+  transition: none;
+  pointer-events: none;
+}
+.tv-camera[data-place="rail-top"] {
+  top: calc(var(--k-u) * 128);
+}
+/* Level with the numbers, and with the bottom of the table. */
+.tv-camera[data-place="marks"] {
+  top: calc(var(--k-u) * 477);
+  right: calc(var(--k-u) * 72);
+}
+.tv-camera[data-place="table"] {
+  top: calc(var(--k-u) * 352);
+  right: calc(var(--k-u) * 72);
+}
+.tv-camera video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tv-camera[data-shows="text"] video {
+  opacity: 0;
+}
+/* Small and in the corner: the 12 of the board is close to it. */
+.tv-camera__live {
+  position: absolute;
+  top: calc(var(--k-u) * 8);
+  left: calc(var(--k-u) * 8);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--k-u) * 6);
+  height: calc(var(--k-u) * 40);
+  padding: 0 calc(var(--k-u) * 12);
+  border-radius: var(--k-radius-pill);
+  background: color-mix(in srgb, var(--k-bg) 80%, transparent);
+  font-size: calc(var(--k-u) * 28);
+}
+.tv-camera__live svg {
+  width: calc(var(--k-u) * 24);
+  height: calc(var(--k-u) * 24);
+}
+.tv-camera__text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: calc(var(--k-u) * 48);
+  font-size: var(--k-tv-text);
+  color: var(--k-ink-muted);
+  text-align: center;
 }
 
 /* TV Cricket */

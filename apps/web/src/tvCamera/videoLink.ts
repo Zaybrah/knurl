@@ -9,7 +9,7 @@ const GATHER_MS = 2000;
 const GONE_MS = 5000;
 
 /** All in one message: every address the browser gives is in the description when this is done. */
-function gathered(pc: RTCPeerConnection): Promise<void> {
+export function gathered(pc: RTCPeerConnection): Promise<void> {
   return new Promise((resolve) => {
     if (pc.iceGatheringState === "complete") return resolve();
     const timer = setTimeout(resolve, GATHER_MS);
