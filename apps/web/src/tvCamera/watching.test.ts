@@ -88,6 +88,9 @@ describe("the window", () => {
     s.wait(250, false);
     expect(s.now()).toEqual(text("lost"));
     expect(s.sent.at(-1)).toBe("p1 a shows false");
+    // Back for a moment doesn't count.
+    s.wait(1500);
+    s.wait(3000, false);
     s.wait(2000);
     expect(s.now()).toEqual(text("lost"));
     s.wait(250);
