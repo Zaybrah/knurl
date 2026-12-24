@@ -298,13 +298,15 @@ textarea { width: 100%; box-sizing: border-box; height: 150px; background: #1a1d
 var code = location.hash.slice(1).toUpperCase().replace(/[^A-Z0-9]/g, "");
 var send = null, pc = null, camera = null, timer = null, frames = null, video = null, over = false;
 var attempt = 0, lock = null;
-var from = 0, counts = {}, answered = false, tvDetails = "", ownDetails = "", tvSays = null, events = [], direct = false;
+var from = 0, counts = {}, answered = false, tvDetails = "", ownDetails = "", tvSays = null, shownSince = 0, events = [], direct = false;
 
 function note(what) { events.push(clock(new Date() - from) + " " + what); }
 function end(line) {
   over = true; stop(false);
   show("ready", false); show("running", false); show("ask", false); text("line", line);
 }
+// The TV only tells every half minute how long the picture has been there.
+function whatTvSays() { return tvSays.ok ? tvSays.result + " It has been there for " + clock(new Date() - shownSince) + "." : tvSays.result + " " + tvSays.why; }
 function result(r, why, failed) { text("result", r); text("why", why); show("again", !!failed); }
 function release(stream) { stream.getTracks().forEach(function (t) { t.stop(); }); }
 function stop(tell) {
@@ -350,7 +352,7 @@ function begin() {
   });
 }
 function offer(stream) {
-  from = +new Date(); counts = {}; answered = false; tvSays = null; tvDetails = ""; events = [];
+  from = +new Date(); counts = {}; answered = false; tvSays = null; shownSince = 0; tvDetails = ""; events = [];
   result("Connecting to the TV...", "", false);
   var mine = pc = newPeer();
   mine.oniceconnectionstatechange = function () { note("connection " + mine.iceConnectionState); };
@@ -364,11 +366,12 @@ function offer(stream) {
 }
 function watch() {
   if (!pc) return;
+  if (tvSays && tvSays.ok) text("why", whatTvSays());
   if (!answered && new Date() - from > 8000) result("The TV doesn't answer.", "Is the test page still open there?", true);
   figures(pc, "outbound-rtp").then(function (lines) {
     if (!pc) return;
     ownDetails = ["Phone", "Browser: " + navigator.userAgent, "sends: " + (direct ? "the camera itself" : "a square of 720 x 720"), "addresses given: " + list(counts), "connection: " + pc.iceConnectionState].concat(lines, events).join("\\n");
-    var all = "Knurl video test\\n" + (tvSays ? tvSays.result + " " + tvSays.why : "No news from the TV") + "\\n\\n" + ownDetails + "\\n\\n" + (tvDetails || "TV: no details yet");
+    var all = "Knurl video test\\n" + (tvSays ? whatTvSays() : "No news from the TV") + "\\n\\n" + ownDetails + "\\n\\n" + (tvDetails || "TV: no details yet");
     if (el("details").value !== all) el("details").value = all;
   });
 }
@@ -390,8 +393,9 @@ function join() {
       pc.setRemoteDescription({ type: "answer", sdp: onlyHome(m.sdp, {}) })["catch"](function (e) { note("error " + e.name); });
     }
     if (m.k === "state") {
+      if (!m.ok) shownSince = 0; else if (!shownSince) shownSince = +new Date();
       tvSays = m;
-      if (pc) result(m.ok ? "The TV shows the picture." : m.result, (m.ok ? m.result + " " : "") + m.why, m.failed);
+      if (pc) result(m.ok ? "The TV shows the picture." : m.result, m.ok ? whatTvSays() : m.why, m.failed);
     }
     if (m.k === "details") tvDetails = m.text;
     if (m.k === "tv-gone") end("The TV has closed the test page.");

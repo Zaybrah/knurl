@@ -90,6 +90,9 @@ test("shows the phone's camera on the TV, straight from the phone, and says so o
       timeout: 15_000,
     },
   );
+  // The time goes on, also in what is copied.
+  await expect(phone.locator("#why")).toHaveText(/It has been there for 0:(0[3-9]|1\d)\.$/, { timeout: 8000 });
+  await expect(phone.locator("#details")).toHaveValue(/It has been there for 0:(0[3-9]|1\d)\.\n/);
   const details = await phone.locator("#details").inputValue();
   expect(details).not.toMatch(
     /(\d{1,3}\.){3}\d{1,3}(?!\d*[ .]\d* Safari)(?=[:\s])|[0-9a-f]{0,4}:[0-9a-f]{0,4}:[0-9a-f]{4}/i,
