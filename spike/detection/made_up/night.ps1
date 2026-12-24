@@ -11,7 +11,8 @@ param(
   [Parameter(Mandatory)][string]$Run,            # the folder for the result
   [string]$Baseline,                             # an .onnx to measure on `judge` before the training
   [ValidateSet('xpu', 'cuda', 'cpu')][string]$Device = 'xpu',
-  [string]$Name = 'train2', [int]$Boards = 450, [int]$Pictures = 6000, [int]$Seed = 5252, [int]$MinPictures = 2500,
+  [string]$Name = 'train2', [int]$Boards = 450, [int]$Pictures = 6000, [int]$Seed = 5252, [int]$MinPictures = 2500,  # -Seed is for the boards
+  [int]$TrainSeed = 0,                           # for a second training on the same pictures, with another -Run
   [string]$Also = 'train',                       # sets from before that are trained on as well, comma-separated
   [int]$EpochSize = 6000, [int]$Batch = 16, [int]$Workers = 4, [int]$MaxRounds = 19, [double]$MinutesPerRound = 15, [int]$SaveEvery = 50,
   [string]$RenderUntil = '01:15', [string]$TrainUntil = '06:15', [string]$KillAt = '06:40',
@@ -50,7 +51,7 @@ function Train([string[]]$extra, $kill) {
   $so = "$Run/train_$(Get-Date -Format HHmmss).txt"
   $a = @('train.py', '--device', $Device, '--amp', '--size', '640', '--labels', "$Work/data/labels.pkl", '--images', "$Work/data/cropped_images/800",
     '--made', $s, '--made_sets', ((@($Also -split ',') + $Name | ? { $_ }) -join ','), '--made_check', 'choose', '--fixed_share', '--lr', '1e-3', '--d2_repeat', '6',
-    '--epoch_size', $EpochSize, '--batch', $Batch, '--workers', $Workers, '--threads', '1', '--thread_loader', '--save_every', $SaveEvery, '--out', $Run) + $extra
+    '--epoch_size', $EpochSize, '--batch', $Batch, '--workers', $Workers, '--threads', '1', '--thread_loader', '--save_every', $SaveEvery, '--seed', $TrainSeed, '--out', $Run) + $extra
   if ($GradCheckpoint) { $a += '--grad_checkpoint' }
   Log ('train ({0:n1} GB free) {1}' -f $free, ($extra -join ' '))
   $p = Start-Process $Python -ArgumentList (Quoted $a) -WorkingDirectory (Split-Path $PSScriptRoot) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError ($so -replace 'txt$', 'err')
