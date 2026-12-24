@@ -1752,6 +1752,9 @@ a {
   .camera-model .k-score--phone {
     font-size: 48px;
   }
+  .who-counts {
+    gap: var(--k-space-4);
+  }
 }
 @media (min-height: 741px) and (min-width: 360px) {
   .camera-model {
