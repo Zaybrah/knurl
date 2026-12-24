@@ -17,5 +17,32 @@ python made_up/choose.py <run>
 ```
 
 - With 0 boards, `gen.py` only makes the loose print (`tiles`).
-- `render.py` skips what is there already, so it can be stopped and started again. Blender ran at 1 to 2 seconds a picture on an Intel graphics chip, and sometimes reports "Shadow buffer full": then shadows are missing in that picture.
+- `render.py` skips what is there already, so it can be stopped and started again. Blender ran at 1 to 2 seconds a picture on an Intel graphics chip, and sometimes reports "Shadow buffer full": then shadows are missing in that picture. `KNURL_SHADOW_POOL` sets the room for shadows in MB (512).
+- `finish.py` leaves out the pictures where Blender reported that, and can run while Blender is still busy.
 - `choose.py` has the figures of model 0.1.0 on the DeepDarts validation photos in it.
+
+## Worn, cracked and empty boards
+
+`--worn` makes another mix: wide dark cracks, faded and yellowed boards, 30% without darts, more views from the side, and flights that hide their own tip. Without it, `gen.py` makes the same pictures as for 0.2.0.
+
+First two test sets, with names, typefaces and flights that aren't in the training. One is only for choosing the round, the other only for judging the result:
+
+```powershell
+foreach ($t in @('choose', 9101), @('judge', 9201)) {
+  python made_up/gen.py check 40 300 $t[1] --name $t[0] --worn
+  blender -b --factory-startup -P made_up/render.py -- $t[0] BLENDER_EEVEE 0 300
+  python made_up/finish.py $t[0] drop
+}
+```
+
+To compare models that were trained on different PCs, copy these two sets instead of making them again: another video card draws them a little differently.
+
+Then the whole night, with the number of boards, pictures and rounds as options:
+
+```powershell
+made_up/night.ps1 -Work <knurl-work> -Python <python> -Device cuda -Init <0.2.0 checkpoint> -Baseline <0.2.0 .onnx> -Run <run> -Boards 1500 -Pictures 20000 -Seed 6262 -MaxRounds 40 -MinutesPerRound 5
+```
+
+- It can be stopped and started again. The end times are fixed at the first start.
+- `--fixed_share` in `train.py` keeps the share of made-up pictures at 45% of a round, however many there are.
+- `steady.py` counts how often a dart drops out of sight over 24 looks at the same picture, and the false darts beside real ones and on empty boards.

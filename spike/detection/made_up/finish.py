@@ -1,15 +1,20 @@
 """From Blender's picture to what a phone gives: exposure, detail for the distance, sharpening, noise and JPEG.
-usage: finish.py <train|check> [delete raw]. Also writes labels.pkl, in the same form as DeepDarts."""
+usage: finish.py <folder> [drop] [--sheet]. `drop` deletes Blender's own pictures. Also writes <folder>.pkl, in the same
+form as DeepDarts. It can run while Blender is still busy. Pictures with missing shadows are left out."""
 import glob, json, os, sys
 import cv2
 import numpy as np
 import pandas as pd
 W = os.environ.get("KNURL_MADE_UP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../knurl-work/synth")).replace("\\", "/") + "/"
-kind = sys.argv[1]; drop = len(sys.argv) > 2
+kind = sys.argv[1]; drop = "drop" in sys.argv
 os.makedirs(f"{W}images/{kind}", exist_ok=True)
-rows = []
+rows, dim = [], 0
 for lab in sorted(glob.glob(f"{W}{kind}/raw/*.json")):
     name = os.path.basename(lab)[:-5]; d = json.load(open(lab)); s = d["scene"]; jpg = f"{W}images/{kind}/{name}.jpg"
+    if d.get("shadows_missing"):
+        dim += 1
+        if drop and os.path.exists(lab[:-5] + ".png"): os.remove(lab[:-5] + ".png")
+        continue
     if not os.path.exists(jpg):
         im = cv2.imread(lab[:-5] + ".png")
         if im is None: continue
@@ -26,11 +31,11 @@ for lab in sorted(glob.glob(f"{W}{kind}/raw/*.json")):
             n = int(rng.integers(3, 6)); v = np.zeros((n, n), np.float32); v[n // 2] = 1 / n; v = v if rng.random() < .5 else v.T; im = cv2.filter2D(im, -1, v)
         if rng.random() < .6: im += (im - cv2.GaussianBlur(im, (0, 0), rng.uniform(.8, 2))) * rng.uniform(.3, 1.3)
         im += cv2.resize(rng.normal(0, rng.uniform(1, 7), (400, 400, 3)).astype(np.float32), (800, 800)) + rng.normal(0, rng.uniform(.5, 3), im.shape)
-        cv2.imwrite(jpg, np.clip(im, 0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(62, 94))])
+        cv2.imwrite(jpg + ".tmp.jpg", np.clip(im, 0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(62, 94))]); os.replace(jpg + ".tmp.jpg", jpg)
         if drop: os.remove(lab[:-5] + ".png")
     rows.append({"img_folder": kind, "img_name": name + ".jpg", "xy": d["xy"], "tilt": s["tilt"], "light": s["light"]})
 pd.DataFrame(rows).to_pickle(f"{W}{kind}.pkl")
-print(kind, len(rows), "pictures")
+print(kind, len(rows), "pictures,", dim, "left out for missing shadows")
 if "--sheet" in sys.argv or len(rows) <= 40:
     t = []
     for r in rows[:24]:
