@@ -211,6 +211,24 @@ describe("when it drops out", () => {
     expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 3]);
   });
 
+  it("starts afresh when the phone was away from the server before the screen said that it has the picture", async () => {
+    const s = setup();
+    await s.wait(0);
+    s.links[0]!.up();
+    // The screen knows it under another name now, so nobody can confirm the first try any more.
+    s.change({ connected: false });
+    await s.wait(5000);
+    s.change({ connected: true });
+    expect(s.links.map((l) => l.closed)).toEqual([true, false]);
+    await s.shows();
+    await s.wait(CONNECT_MS);
+    expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 2]);
+    // One that is on the screen stays: the video doesn't go over the server.
+    s.change({ connected: false });
+    s.change({ connected: true });
+    expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 2]);
+  });
+
   it("doesn't ask a screen again that can't show it, also not after a lost connection to the server", async () => {
     const s = setup();
     await s.wait(0);

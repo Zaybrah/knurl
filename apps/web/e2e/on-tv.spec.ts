@@ -40,7 +40,12 @@ interface Screen {
 }
 
 /** A screen that joins the room from its own page, and shows the video or says that it can't. */
-async function screen(page: Page, code: string, name: string, cant?: "unsupported" | "no-room" | "silent" | "drops") {
+async function screen(
+  page: Page,
+  code: string,
+  name: string,
+  cant?: "unsupported" | "no-room" | "silent" | "drops" | "slow",
+) {
   await page.evaluate(
     async ([room, key, reason]) => {
       const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
@@ -87,8 +92,9 @@ async function screen(page: Page, code: string, name: string, cant?: "unsupporte
         mine.ontrack = ({ track }) => {
           if (reason === "drops" && !dropped) return;
           video.srcObject = new MediaStream([track]);
-          void video.play().then(() => {
+          void video.play().then(async () => {
             if (reason === "silent") return;
+            if (reason === "slow") await new Promise((r) => setTimeout(r, 3000));
             say({ kind: "shows", on: true });
             setInterval(() => pc === mine && ws.readyState === 1 && say({ kind: "shows", on: true }), 5000);
           });
@@ -292,13 +298,10 @@ test("is paused, and not too slow, while the camera gives no pictures", async ({
   await p.ctx.close();
 });
 
-test("stays on after a moment without Wi-Fi, and only in the room where someone turned it on", async ({ browser }) => {
-  test.setTimeout(120_000);
-  const p = await start(browser);
-  await screen(p.tv, p.code, "tv");
-  /** The connections to the server so far. A silent one stays open there, as when the Wi-Fi is gone. */
+/** This page's connections to the server so far. A silent one stays open there, as when the Wi-Fi is gone. */
+async function connections(camera: Page) {
   const silence: (() => void)[] = [];
-  await p.camera.routeWebSocket(/\/ws$/, (page) => {
+  await camera.routeWebSocket(/\/ws$/, (page) => {
     const server = page.connectToServer();
     let silent = false;
     silence.push(() => void (silent = true));
@@ -306,6 +309,32 @@ test("stays on after a moment without Wi-Fi, and only in the room where someone 
     server.onMessage((m) => silent || page.send(m));
     page.onClose(() => silent || void server.close());
   });
+  return silence;
+}
+
+test("comes back by itself when the server is gone just before the screen has the picture", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  const tv = await screen(p.tv, p.code, "tv", "slow");
+  const silence = await connections(p.camera);
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
+  await p.camera.getByText("Camera settings").click();
+  await p.toggle.click();
+  await expect(p.line2).toHaveText("Sending to the TV…");
+  silence.at(-1)!();
+  await expect(p.line2).toHaveText("On the TV now.", { timeout: 25_000 });
+  await p.camera.waitForTimeout(8000);
+  await expect(p.line2).toHaveText("On the TV now.");
+  expect((await tv.heard()).map((m) => m.kind)).toEqual(["offer", "offer"]);
+  await p.ctx.close();
+});
+
+test("stays on after a moment without Wi-Fi, and only in the room where someone turned it on", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  await screen(p.tv, p.code, "tv");
+  const silence = await connections(p.camera);
   await p.camera.reload();
   await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
   await p.camera.getByText("Camera settings").click();

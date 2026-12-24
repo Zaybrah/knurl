@@ -133,8 +133,11 @@ export class TvCamera {
       if (next.game !== null && next.game !== before.game) this.startOver();
       if (next.on && !before.on) this.startOver();
       // The phone had no connection itself, so it doesn't know which screens it can reach.
-      if (next.connected && !before.connected)
+      if (next.connected && !before.connected) {
         for (const [screen, why] of this.skipped) if (why === "unreachable") this.skipped.delete(screen);
+        // It has another name in the room now, so the screen can't confirm this try any more.
+        if (this.at && !this.at.shown) this.end();
+      }
       if (next.seesBoard) {
         clearTimeout(this.noBoardTimer);
         this.noBoardTimer = undefined;
