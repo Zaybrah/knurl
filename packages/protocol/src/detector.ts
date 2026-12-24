@@ -87,6 +87,8 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
   const minGap = 1000 / (o.maxFps ?? 10);
   let stopCurrent: (() => void) | null = null;
   let current: TurnTracker | null = null;
+  /** Someone ended the visit after the picture was made that the model looks at now. */
+  let endedSince = false;
   return {
     id: o.id,
     label: o.label,
@@ -172,12 +174,15 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
           }
           schedule();
         };
+        endedSince = false;
         o.detector
           .detect(video, () => !running)
           .then((frame) => {
             if (!running) return;
             lastDone = now();
-            const events = tracker.update(frame, lastDone);
+            const events = tracker.update(frame, last);
+            // What is in this picture was there before, also when nobody had seen it yet.
+            if (endedSince) tracker.visitOver();
             if (replaced) {
               replaced = null;
               // The tracker only reports status changes, so restore the status that was replaced.
@@ -201,7 +206,13 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       stopCurrent?.();
       return Promise.resolve();
     },
-    visitOver: () => current?.visitOver(),
-    visitBack: () => current?.visitBack(),
+    visitOver: () => {
+      current?.visitOver();
+      endedSince = true;
+    },
+    visitBack: () => {
+      current?.visitBack();
+      endedSince = false;
+    },
   };
 }

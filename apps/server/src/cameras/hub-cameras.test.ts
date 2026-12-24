@@ -7,6 +7,13 @@ import { Store } from "../store";
 import { reportsOf, type Reading, type SimulatedCamera, type Thrown } from "./simulated";
 
 type State = Extract<ServerMessage, { type: "state" }>;
+/** `seq`: the last state from before the picture, when the game went on while the model looked at it. */
+interface At {
+  game: string;
+  turn: number;
+  darts: number;
+  seq?: number;
+}
 
 function setup(
   config: Extract<ClientMessageInput, { type: "game.start" }>["config"] = x01(),
@@ -70,15 +77,16 @@ function setup(
       ahead = m.type === "takeout" ? { turns: ahead.turns + 1, darts: 0 } : { ...ahead, darts: ahead.darts + 1 };
       return "queued";
     };
-    const send = (m: { type: "throw"; dart: object; source: string } | { type: "takeout" }, expectAt = at()) => {
+    const send = (m: { type: "throw"; dart: object; source: string } | { type: "takeout" }, expectAt: At = at()) => {
       const op = `op${ops++}`;
-      const seq = old ? undefined : c.lastState().seq;
+      const { seq: madeAt, ...expect } = expectAt;
+      const seq = old ? undefined : (madeAt ?? c.lastState().seq);
       return post({
         ...m,
         id: op,
         op,
         view: { id, visit, ...(m.type === "throw" && { dart: ++dart }), ...(seq !== undefined && { seq }) },
-        expect: expectAt,
+        expect,
       } as ClientMessageInput);
     };
     return {
@@ -86,7 +94,7 @@ function setup(
       id,
       at,
       /** Reports a dart; the answer is "changed" when the game changed. */
-      sees: (x: number, y: number, confidence = 0.9, expectAt?: ReturnType<typeof at>) =>
+      sees: (x: number, y: number, confidence = 0.9, expectAt?: At) =>
         send({ type: "throw", source: "knurl-onnx", dart: { segment: segmentAt(x, y), x, y, confidence } }, expectAt),
       status: (status: "starting" | "watching" | "no-board" | "error" | "off") =>
         c.send({ type: "camera.status", status, view: id }),
@@ -2674,5 +2682,73 @@ describe("a detector that doesn't send `view`", () => {
     const crossed = { expect: { game: id, turn: 0, darts: 0 } };
     expect(rig.sees("T20", crossed)).toMatchObject({ type: "ack", result: "merged" });
     expect(rig.sees("D3", crossed)).toMatchObject({ type: "error", code: "game-moved" });
+  });
+});
+
+describe("a dart in a picture from before the game went on", () => {
+  const [T20, S6, D3] = [
+    [0, -103],
+    [120, 10],
+    [10, 166],
+  ] as const;
+  /** Two cameras that saw the same first dart, and the place that the first one had at its last picture. */
+  const twoCameras = () => {
+    const s = setup();
+    const [a, b] = [s.camera("a"), s.camera("b")];
+    for (const c of [a, b]) c.status("watching");
+    return { ...s, a, b, picture: (): At => ({ ...a.at(), seq: a.lastState().seq }) };
+  };
+
+  it("never counts for the next player, and doesn't disturb the other camera", () => {
+    const { phone, turn, a, b, picture } = twoCameras();
+    expect([a.sees(...T20), b.sees(...T20)]).toEqual(["changed", "merged"]);
+    const before = picture();
+    phone.send({ type: "takeout" });
+    expect(a.sees(...S6, 0.9, before)).toBe("late");
+    expect(turn()).toBe("");
+    for (const c of [a, b]) c.visitOver();
+    // The next player's dart, from both.
+    expect([b.sees(...D3), a.sees(...D3)]).toEqual(["changed", "merged"]);
+    // Next made misses of the darts that weren't there.
+    expect([turn(-2), turn()]).toEqual(["T20 MISS MISS", segmentAt(...D3)]);
+  });
+
+  it("leaves the turn to the other camera when it is the first dart that this one reports", () => {
+    const { phone, turn, a, b, picture } = twoCameras();
+    b.sees(...T20);
+    const before = picture();
+    phone.send({ type: "takeout" });
+    expect(a.sees(...T20, 0.9, before)).toBe("late");
+    b.visitOver();
+    expect(b.sees(...S6)).toBe("changed");
+    expect(turn()).toBe(segmentAt(...S6));
+    // And it sees the darts come out, as always.
+    expect(a.takeout()).toBe("late");
+    expect(a.sees(...S6)).toBe("merged");
+    expect(turn()).toBe(segmentAt(...S6));
+  });
+
+  it("never counts in a new game", () => {
+    const { phone, turn, a, b, picture } = twoCameras();
+    b.sees(...T20);
+    const before = picture();
+    phone.send({ type: "game.start", config: x01() });
+    expect(a.sees(...T20, 0.9, before)).toBe("late");
+    expect(turn()).toBe("");
+    b.visitOver();
+    expect(b.sees(...S6)).toBe("changed");
+    a.visitOver();
+    expect(a.sees(...S6)).toBe("merged");
+    expect(turn()).toBe(segmentAt(...S6));
+  });
+
+  it("counts in its own turn when a person changed another dart in the meantime", () => {
+    const { clock, phone, turn, a, picture } = twoCameras();
+    a.sees(...T20);
+    clock.now += 1500;
+    const before = picture();
+    phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S20" } });
+    expect(a.sees(...S6, 0.9, before)).toBe("changed");
+    expect(turn()).toBe(`S20 ${segmentAt(...S6)}`);
   });
 });

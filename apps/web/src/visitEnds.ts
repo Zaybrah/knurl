@@ -1,7 +1,7 @@
 import type { ServerMessage } from "@knurl/protocol";
 import type { Detector, DetectorEvent } from "@knurl/protocol/detector";
 
-type Count = Required<Pick<Detector, "visitOver" | "visitBack">>;
+type Count = Required<Pick<Detector, "visitOver" | "visitBack">> & { newGame?(): void };
 
 /**
  * Tells the camera's own count when a person ended the visit, with Darts out here or Next on another device, and when
@@ -19,6 +19,7 @@ export function visitEnds() {
   /** The visit that another camera ended, while the count may still hold darts of it. */
   let past: number | null = null;
   let me: string | undefined;
+  let heard = false;
   const end = (turn: number) => {
     unsure = false;
     past = null;
@@ -41,6 +42,9 @@ export function visitEnds() {
       const before = now;
       now = m.game && { game: m.game.id, turn: m.game.summary.turnIndex };
       if (now?.game !== before?.game) over = past = null;
+      // A dart that was thrown just before it isn't for this game, also when the camera needs one more look to count it.
+      if (heard && now && now.game !== before?.game) for (const c of counts) c.newGame?.();
+      heard = true;
       if (!now || !before || now.game !== before.game || !m.cause) return;
       const { command, by } = m.cause;
       if (command.type === "undo") {

@@ -5,7 +5,7 @@ import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
-import { cameraViews, type CameraView, type Now } from "../cameraView";
+import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
@@ -144,6 +144,7 @@ export function Camera({ code }: { code: string }) {
     },
     [drawn],
   );
+  const picture = useMemo(() => pictureGame(ahead), [ahead]);
   const model = useMemo(
     () =>
       cameraModelDetector(
@@ -157,22 +158,24 @@ export function Camera({ code }: { code: string }) {
           drawingFailed,
           (result, video, frame) => {
             onTv.look(result, video);
-            training?.look(result, frame, () => {
+            // A picture from before the last change would get the darts from after it.
+            training?.look(result, picture.isSame() ? frame : null, () => {
               const now = ahead();
               if (!now || now.game.finished) return null;
               return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
             });
           },
         ),
+        picture.taken,
       ),
-    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, onTv],
+    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, picture, onTv],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
   // the next player's visit or skipping a player.
   const onEvent = useCallback(
     (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
-      const now = ahead();
+      const now = id === model.id ? picture.place() : ahead();
       const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
       if (id === model.id) setCounted((c) => countedAfter(c, e, placeOf(now)));
       // On a test evening people score, and nobody may see what the model counted.
@@ -192,7 +195,7 @@ export function Camera({ code }: { code: string }) {
         if (id === manual.id) ends.clear(now.expect.turn);
       }
     },
-    [ahead, queue, manual, ends, model],
+    [ahead, queue, manual, ends, model, picture],
   );
   // Not on Darts out: without it that is a person's choice, not something the camera saw.
   const manualOnEvent = useMemo(

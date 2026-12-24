@@ -17,6 +17,31 @@ export interface Now {
 }
 
 /**
+ * Where something counts that the camera saw: in the turn of the picture, also when the game went on while the model
+ * looked at it. The server then refuses it. How many darts the turn has is as it is now: two can come from one picture.
+ */
+export function placeSeen<T extends { expect: { game: string; turn: number }; seq: number }>(
+  picture: T | null,
+  now: T | null,
+): T | null {
+  if (!picture || !now) return null;
+  const same = picture.expect.game === now.expect.game && picture.expect.turn === now.expect.turn;
+  return same ? { ...now, seq: picture.seq } : picture;
+}
+
+/** The game at the moment of the picture that the model looks at. `ahead`: how it is now. */
+export function pictureGame<T extends { expect: { game: string; turn: number }; seq: number }>(ahead: () => T | null) {
+  let picture: T | null = null;
+  return {
+    taken: () => void (picture = ahead()),
+    /** For what the model saw in it. */
+    place: () => placeSeen(picture, ahead()),
+    /** Whether nothing was thrown or changed since. */
+    isSame: () => JSON.stringify(picture?.expect) === JSON.stringify(ahead()?.expect),
+  };
+}
+
+/**
  * Keeps a detector's `view` from its events. A detector that starts sees the darts already in the board as
  * new, so it gets a new id then; a lost connection doesn't change it. In visit 0 the darts may be from before
  * it started, so an empty board before the first dart makes it visit 1. Only darts seen during the game get a

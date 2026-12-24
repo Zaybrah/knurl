@@ -44,6 +44,27 @@ it("leaves the count alone when a camera saw the darts come out, or without know
   expect(calls()).toBe("");
 });
 
+it("tells the model about a new game, because what is in the board is from before it", () => {
+  const calls: string[] = [];
+  const ends = visitEnds();
+  ends.follow({
+    visitOver: () => calls.push("over"),
+    visitBack: () => calls.push("back"),
+    newGame: () => calls.push("new game"),
+  });
+  // The page was opened during this game: nobody has seen anything yet.
+  ends.received(state(3, "throw"));
+  ends.received(state(4, "takeout"));
+  ends.received(state(0, "game.start", "remote", "g2"));
+  // Not again after a lost connection, and no undo brings the old darts back.
+  ends.received({ ...state(0, "throw", "remote", "g2"), cause: undefined } as ServerMessage);
+  ends.received(state(0, "undo", "remote", "g2"));
+  expect(calls).toEqual(["over", "new game"]);
+  ends.received({ type: "state", seq: 9, game: null } as unknown as ServerMessage);
+  ends.received(state(0, "game.start", "remote", "g3"));
+  expect(calls).toEqual(["over", "new game", "new game"]);
+});
+
 it("gives the darts back when that is undone, and only then", () => {
   const { ends, calls } = setUp();
   ends.received(state(1, "takeout"));
