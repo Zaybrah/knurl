@@ -60,9 +60,9 @@ A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives y
 
 ## Camera model (experimental)
 
-The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and its source menu shows "Camera model (not installed yet)". Camera scoring is experimental and makes mistakes, so players check each dart.
+The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and says that the camera can't count on this server. Camera scoring is experimental and makes mistakes, most of all on a board it doesn't know, so players check each dart.
 
-The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.1.0.onnx`) and is served from `/models/`. Once it's there, phones choose **Camera model** on the camera page, and the choice is remembered per phone. The camera page needs HTTPS (see above).
+The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.1.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
 
 - **Build it into the image** with the `KNURL_CAMERA_MODEL` build argument, which is off by default:
   `KNURL_CAMERA_MODEL=true docker compose up -d --build`, or `docker build --build-arg KNURL_CAMERA_MODEL=true -t knurl .`

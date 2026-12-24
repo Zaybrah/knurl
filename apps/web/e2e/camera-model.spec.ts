@@ -1,8 +1,9 @@
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { dartsInScene } from "./drawn-dart";
 import { fakeModel } from "./fake-model";
-import { apiRoom, expectOpen } from "./helpers";
+import { apiRoom, expectOpen, SEES_BOARD, letCameraCount } from "./helpers";
 
 // A fake camera (Chromium's test pattern), allowed without a prompt.
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
@@ -34,6 +35,25 @@ async function cameraWithModel(
     if (route.request().method() !== "HEAD") await sendModel;
     await route.fulfill({ status: 200, contentType: "application/octet-stream", body });
   });
+  await dartsInScene(ctx);
+  await ctx.addInitScript(() => {
+    const page = window as unknown as { seesDart: () => boolean };
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [1920, 1080];
+    const c = canvas.getContext("2d")!;
+    setInterval(() => {
+      c.fillStyle = "#246";
+      c.fillRect(0, 0, 1920, 1080);
+      c.fillStyle = page.seesDart() ? "#fff" : "#111";
+      c.fillRect(930, 510, 60, 60);
+      // A live camera is never perfectly still.
+      for (let i = 0; i < 200; i++) {
+        c.fillStyle = `rgb(36 ${60 + Math.floor(Math.random() * 16)} 102)`;
+        c.fillRect(Math.random() * 850, Math.random() * 1080, 10, 10);
+      }
+    }, 100);
+    navigator.mediaDevices.getUserMedia = () => Promise.resolve(canvas.captureStream(10));
+  });
   const camera = await ctx.newPage();
   await camera.goto(`/r/${code}/camera`);
   await expectOpen(camera);
@@ -47,14 +67,12 @@ test("with the model file on the server, the camera model scores darts and the c
   browser,
 }) => {
   const { ctx, scoreboard, code } = await room(browser);
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   const select = camera.getByLabel("Scoring source");
-  await expect(camera.getByRole("option", { name: "Camera model (experimental)" })).toBeEnabled();
-  await expect(select).toHaveValue("manual");
-  await select.selectOption("model");
+  await letCameraCount(camera);
   await expect(camera.getByTestId("camera-video")).toBeVisible();
   // ONNX Runtime and the model load, then the stand-in model reports the board and one dart in the bull.
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
   // The page asks for 1080p; without a size, this camera gives 640x480.
   const size = await camera
@@ -66,7 +84,7 @@ test("with the model file on the server, the camera model scores darts and the c
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
   // Tapping still works next to the model.
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
 
   await camera.reload();
   await expect(select).toHaveValue("model");
@@ -86,8 +104,8 @@ test("the camera model scores with the camera picture scrolled out of view", asy
   const { ctx, scoreboard, code } = await room(browser);
   const model = moment();
   const options = { viewport: { width: 320, height: 640 }, sendModel: model.wait };
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()), options);
-  await camera.getByLabel("Scoring source").selectOption("model");
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })), options);
+  await letCameraCount(camera);
   const video = camera.getByTestId("camera-video");
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
   // Browsers pause some videos that are scrolled out of view, a moment later.
@@ -102,7 +120,7 @@ test("the camera model scores with the camera picture scrolled out of view", asy
   model.come();
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
   await camera.waitForTimeout(4000);
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
   await expect(video).not.toBeInViewport();
   await camera.context().close();
   await ctx.close();
@@ -111,7 +129,9 @@ test("the camera model scores with the camera picture scrolled out of view", asy
 test("a frozen camera picture shows as paused, and scoring starts once it moves", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const model = moment();
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()), { sendModel: model.wait });
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })), {
+    sendModel: model.wait,
+  });
   const status = camera.getByTestId("detector-status");
   const video = camera.getByTestId("camera-video");
   /** The browser pauses the video and doesn't let the page start it again. */
@@ -125,20 +145,20 @@ test("a frozen camera picture shows as paused, and scoring starts once it moves"
       delete (v as { play?: unknown }).play;
       return v.play();
     });
-  await camera.getByLabel("Scoring source").selectOption("model");
+  await letCameraCount(camera);
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
   await freeze();
   model.come();
   await expect(status).toHaveText("Camera paused", { timeout: 30_000 });
   await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
   await unfreeze();
-  await expect(status).toHaveText("Ready");
+  await expect(status).toHaveText(SEES_BOARD);
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
 
   await freeze();
   await expect(status).toHaveText("Camera paused", { timeout: 10_000 });
   await unfreeze();
-  await expect(status).toHaveText("Ready");
+  await expect(status).toHaveText(SEES_BOARD);
   // Paused by the browser and free to go on: the page starts it again itself.
   await video.evaluate((v: HTMLVideoElement) => v.pause());
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
@@ -151,13 +171,15 @@ test("in a browser that doesn't report frames, a frozen picture confirms no dart
 }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const model = moment();
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()), { sendModel: model.wait });
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })), {
+    sendModel: model.wait,
+  });
   const video = camera.getByTestId("camera-video");
   await camera.evaluate(() => {
     HTMLVideoElement.prototype.requestVideoFrameCallback = () => 1;
     HTMLVideoElement.prototype.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0 }) as VideoPlaybackQuality;
   });
-  await camera.getByLabel("Scoring source").selectOption("model");
+  await letCameraCount(camera);
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0);
   // The picture stands still, but the video says that it is playing.
   await video.evaluate((v: HTMLVideoElement) => {
@@ -180,11 +202,11 @@ test("in a browser that doesn't report frames, a frozen picture confirms no dart
 });
 
 /**
- * A camera page in a browser that doesn't report frames, with a drawn picture for a camera. `draw` puts a dart of 60
- * pixels in it, well away from the middle; `noise` changes about 1% of the picture all the time.
+ * A camera page in a browser that doesn't report frames, with a drawn picture for a camera. `draw` changes 60 pixels of
+ * it, well away from the middle, and puts a dart in the middle or not; `noise` changes about 1% of the picture all the time.
  */
 async function cameraWithDrawing(browser: Browser, code: string, noise: boolean) {
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   await camera.evaluate((withNoise) => {
     HTMLVideoElement.prototype.requestVideoFrameCallback = () => 1;
     HTMLVideoElement.prototype.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0 }) as VideoPlaybackQuality;
@@ -193,10 +215,15 @@ async function cameraWithDrawing(browser: Browser, code: string, noise: boolean)
     const context = canvas.getContext("2d")!;
     context.fillStyle = "#246";
     context.fillRect(0, 0, 1920, 1080);
-    const page = window as unknown as { drawDart: (x: number) => void };
-    page.drawDart = (x) => {
+    const page = window as unknown as { change: (x: number, dart: boolean) => void; seesDart: () => boolean };
+    const middle = (dart: boolean) => {
+      context.fillStyle = dart ? "#fff" : "#111";
+      context.fillRect(930, 510, 60, 60);
+    };
+    page.change = (x, dart) => {
       context.fillStyle = "#fff";
       context.fillRect(x, 850, 60, 60);
+      middle(dart);
     };
     if (withNoise) {
       setInterval(() => {
@@ -204,15 +231,18 @@ async function cameraWithDrawing(browser: Browser, code: string, noise: boolean)
           context.fillStyle = `rgb(36 ${60 + Math.floor(Math.random() * 16)} 102)`;
           context.fillRect(Math.random() * 1920, Math.random() * 1080, 10, 10);
         }
+        middle(page.seesDart());
       }, 100);
     }
     navigator.mediaDevices.getUserMedia = () => Promise.resolve(canvas.captureStream(10));
   }, noise);
-  await camera.getByLabel("Scoring source").selectOption("model");
+  await letCameraCount(camera);
   return {
     camera,
-    draw: (x: number) =>
-      camera.evaluate((at) => (window as unknown as { drawDart: (x: number) => void }).drawDart(at), x),
+    draw: (x: number, dart: boolean) =>
+      camera.evaluate(([at, d]) => (window as unknown as { change: (x: number, d: boolean) => void }).change(at, d), [
+        ...[x, dart],
+      ] as [number, boolean]),
   };
 }
 
@@ -221,9 +251,10 @@ test("in a browser that doesn't report frames, a change anywhere on the board is
   const { camera, draw } = await cameraWithDrawing(browser, code, false);
   await expect(camera.getByTestId("detector-status")).toHaveText("Camera paused", { timeout: 30_000 });
   await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
-  // One look for each new picture, and a dart counts after three.
-  for (const x of [600, 670, 740]) {
-    await draw(x);
+  // One look for each new picture. The board counts as empty after five, and then a dart after three.
+  for (let i = 0; i < 9; i++) {
+    await expect(scoreboard.getByTestId("score-0")).toHaveText("501");
+    await draw(450 + 70 * i, i > 5);
     await camera.waitForTimeout(800);
   }
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451");
@@ -239,7 +270,7 @@ test("in a browser that doesn't report frames, a still board with a little noise
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
   for (let i = 0; i < 5; i++) {
     await camera.waitForTimeout(1000);
-    await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 1 });
+    await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 1 });
   }
   await camera.context().close();
   await ctx.close();
@@ -247,9 +278,9 @@ test("in a browser that doesn't report frames, a still board with a little noise
 
 test("a video that keeps being paused is started again at most once a second", async ({ browser }) => {
   const { ctx, code } = await room(browser);
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
-  await camera.getByLabel("Scoring source").selectOption("model");
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
+  await letCameraCount(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   const tries = await camera.getByTestId("camera-video").evaluate(async (v: HTMLVideoElement) => {
     let count = 0;
     v.play = () => {
@@ -269,7 +300,7 @@ test("a video that keeps being paused is started again at most once a second", a
 
 test("the camera page tells the room whether it sees the board, and says so when it only taps", async ({ browser }) => {
   const { ctx, code } = await room(browser);
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   const sent: string[] = [];
   camera.on("websocket", (socket) =>
     socket.on("framesent", ({ payload }) => {
@@ -279,8 +310,8 @@ test("the camera page tells the room whether it sees the board, and says so when
   );
   await camera.reload();
   await expect.poll(() => sent).toEqual(["off"]);
-  await camera.getByLabel("Scoring source").selectOption("model");
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await letCameraCount(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   await expect.poll(() => sent.at(-1)).toBe("watching");
   // Repeated, also when nothing changes.
   const before = sent.length;
@@ -312,10 +343,10 @@ test("a camera log records only when asked, goes on after a reload, and is saved
   browser,
 }) => {
   const { ctx, code } = await room(browser);
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   await expect(camera.getByTestId("camera-log")).toHaveCount(0);
-  await camera.getByLabel("Scoring source").selectOption("model");
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await letCameraCount(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   await expect(camera.getByTestId("log-recording")).toHaveCount(0);
   await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
@@ -328,7 +359,7 @@ test("a camera log records only when asked, goes on after a reload, and is saved
   await expect(camera.getByRole("button", { name: /Save log/ })).toBeVisible({ timeout: 10_000 });
   await camera.reload();
   await expect(camera.getByTestId("log-recording")).toBeVisible();
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await camera.getByRole("button", { name: "Stop recording" }).click();
@@ -360,7 +391,7 @@ test("a saved camera log of two games has nothing in it to look up the games, th
   browser,
 }) => {
   const { ctx, scoreboard, code } = await room(browser);
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   // A log from the first version, which held game ids.
   await camera.evaluate(
     () =>
@@ -386,11 +417,12 @@ test("a saved camera log of two games has nothing in it to look up the games, th
     socket.on("framereceived", ({ payload }) => collect(JSON.parse(String(payload))));
   });
   await camera.reload();
-  await camera.getByLabel("Scoring source").selectOption("model");
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await letCameraCount(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   expect(await camera.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).toEqual([
     "knurl-camera-log-2",
   ]);
+  await expect(camera.locator(".k-slot").first()).toContainText("DB");
   await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await camera.getByRole("button", { name: "Start recording" }).click();
@@ -460,13 +492,13 @@ test("a saved camera log of two games has nothing in it to look up the games, th
 
 test("a camera log that can't be stored says so, and scoring goes on", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
-  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel()));
+  const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   await camera.evaluate(() => {
     IDBObjectStore.prototype.add = () => {
       throw new DOMException("The storage is full", "QuotaExceededError");
     };
   });
-  await camera.getByLabel("Scoring source").selectOption("model");
+  await letCameraCount(camera);
   await expect(scoreboard.getByTestId("score-0")).toHaveText("451", { timeout: 30_000 });
   await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
@@ -476,13 +508,13 @@ test("a camera log that can't be stored says so, and scoring goes on", async ({ 
   await expect(camera.getByTestId("camera-log").getByRole("alert")).toContainText("this phone can't store the log");
   await expect(camera.getByRole("button", { name: "Start recording" })).toBeVisible();
 
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
   await camera.getByRole("button", { name: "Darts out" }).click();
   await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
   // The model sees its dart as before, now in the next visit or not at all; the page itself still works.
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
   await camera.context().close();
   await ctx.close();
 });
@@ -492,15 +524,15 @@ async function scores(camera: Page, scoreboard: Page, round: number) {
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
   await camera.getByRole("button", { name: "Darts out" }).click();
   await expect(scoreboard.getByTestId("round")).toHaveText(`Round ${round}`);
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
 }
 
 async function recordingCamera(browser: Browser, code: string, prepare: () => void) {
   const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: false })));
   await camera.addInitScript(prepare);
   await camera.reload();
-  await camera.getByLabel("Scoring source").selectOption("model");
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await letCameraCount(camera);
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await camera.getByRole("button", { name: "Start recording" }).click();
@@ -626,7 +658,7 @@ test("after deleting a camera log while the storage doesn't answer, nothing is r
   };
   await nothing();
   await camera.reload();
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   await openSettings(camera);
   await camera.getByText("Camera log", { exact: true }).click();
   await nothing();
@@ -640,7 +672,7 @@ test("after deleting a camera log while the storage doesn't answer, nothing is r
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));
-  await camera.getByLabel("Scoring source").selectOption("model");
+  await letCameraCount(camera);
   await expect(camera.getByTestId("detector-status")).toHaveText("Detector error", { timeout: 30_000 });
   // The runtime loaded and tried the file: the error is about the model, not a missing script.
   await expect(camera.getByTestId("detector-message")).toContainText("no execution provider worked");

@@ -1736,6 +1736,24 @@ describe("taking the darts out", () => {
     expect(g.turn()).toBe("T20");
   });
 
+  it.each([
+    ["nobody pressed Next", false],
+    ["someone pressed Next", true],
+  ])("ends the visit in which its page was reloaded, without its darts: %s", (_, next) => {
+    const s = setup();
+    const a = s.camera("a");
+    const [first, second] = [segmentCenter("S20"), segmentCenter("T1")];
+    a.sees(first.x, first.y);
+    if (next) s.next();
+    // It gives no dart until it has seen the board empty, but does say that they came out.
+    a.restart();
+    expect(a.takeout()).toBe(next ? "late" : "changed");
+    expect(a.sees(second.x, second.y)).toBe("changed");
+    expect([s.turn(0), s.turn(1), s.player()]).toEqual(["S20 MISS MISS", "T1", 1]);
+    expect(a.takeout()).toBe("changed");
+    expect(s.player()).toBe(0);
+  });
+
   it("doesn't end a visit again that someone brought back with undo", () => {
     const g = start();
     g.both(T20);
