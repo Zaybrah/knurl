@@ -23,8 +23,10 @@ export function visitEnds() {
     follow: (...all: readonly Count[]) => {
       counts = all;
     },
-    /** Darts out on this phone's own page, in this turn. Also for "the board is empty": what is there now is old. */
+    /** Darts out on this phone's own page, in this turn. */
     clear: end,
+    /** A person says that the board is empty: what the camera sees there is old. No undo brings that back. */
+    boardIsEmpty: () => end(-1),
     received: (m: ServerMessage) => {
       if (m.type !== "state") return;
       const before = now;

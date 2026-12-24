@@ -12,6 +12,7 @@ import { CameraSigns } from "../components/CameraSigns";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
+import { countedAfter, NOTHING_COUNTED } from "../counting";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
@@ -24,7 +25,6 @@ import { cameraAllowed } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
-import { unaskedDarts } from "../unaskedDarts";
 import { GameResult } from "../components/GameResult";
 import { AFTER_GAME, CameraModelPage, NO_GAME } from "./CameraModelPage";
 
@@ -102,7 +102,14 @@ export function Camera({ code }: { code: string }) {
       // Private mode: the choice lasts until the page is closed.
     }
   };
-  const [unasked, setUnasked] = useState(0);
+  const [counted, setCounted] = useState(NOTHING_COUNTED);
+  const countedVisit = useMemo(
+    () => ({
+      visitOver: () => setCounted((c) => countedAfter(c, "over")),
+      visitBack: () => setCounted((c) => countedAfter(c, "back")),
+    }),
+    [],
+  );
   /** Which start of the camera waits for an empty board before it counts, if any. */
   const [waiting, setWaiting] = useState<number | null>(null);
   /** The camera can't be opened, or isn't allowed: then the model never gets a picture, and never says so. */
@@ -151,7 +158,7 @@ export function Camera({ code }: { code: string }) {
     (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
       const now = ahead();
       const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
-      if (id === model.id) setUnasked((n) => unaskedDarts(n, e, now !== null && !now.game.finished));
+      if (id === model.id) setCounted((c) => countedAfter(c, e, now && !now.game.finished ? now.expect : null));
       if (!now) return;
       if (e.type === "dart") {
         const { segment, x, y, confidence } = e.dart;
@@ -190,7 +197,7 @@ export function Camera({ code }: { code: string }) {
       (e) => emptyFirst.passed && training?.event(e),
     );
   }, [onEvent, model, modelViews, emptyFirst, ends, drawn, drawingFailed, training]);
-  useEffect(() => ends.follow(model, emptyFirst, drawn), [ends, model, emptyFirst, drawn]);
+  useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
   useEffect(() => (looking ? () => training?.release() : undefined), [looking, training]);
@@ -274,7 +281,8 @@ export function Camera({ code }: { code: string }) {
         drawn={drawn}
         log={log}
         training={training}
-        unasked={unasked}
+        counted={counted}
+        onBoardEmpty={ends.boardIsEmpty}
         waiting={waiting}
         onUnavailable={setUnavailable}
         source={sourceChoice}

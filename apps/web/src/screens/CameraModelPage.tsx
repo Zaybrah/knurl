@@ -1,5 +1,6 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
 import { turnDarts, type GameState } from "@knurl/rules";
+import { Button } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
@@ -11,7 +12,17 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
-import { countingText, SETTLE_MS, useAfter } from "../counting";
+import {
+  boardEmpty,
+  countingText,
+  NOTHING_SEEN_MS,
+  PULLING_MS,
+  SETTLE_MS,
+  STILL_THERE_MS,
+  useAfter,
+  type Counted,
+  type CountingText,
+} from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
 import { currentTurn } from "../format";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
@@ -81,7 +92,8 @@ export function CameraModelPage({
   drawn,
   log,
   training,
-  unasked,
+  counted,
+  onBoardEmpty,
   waiting,
   onUnavailable,
   source,
@@ -98,8 +110,10 @@ export function CameraModelPage({
   drawn: DrawnBoard;
   log: CameraLog;
   training: Training | null;
-  /** Darts it counted while there was no game. */
-  unasked: number;
+  /** What the camera counted for itself. */
+  counted: Counted;
+  /** Someone says that the board is empty. */
+  onBoardEmpty: () => void;
   /** Which start of the camera waits for an empty board before it counts, if any. */
   waiting: number | null;
   onUnavailable: (unavailable: boolean) => void;
@@ -116,14 +130,26 @@ export function CameraModelPage({
     return () => onUnavailable(false);
   }, [unavailable, onUnavailable]);
   const status: ShownStatus = unavailable ? "unavailable" : detected;
-  const settled = useAfter(waiting === null ? null : String(waiting), SETTLE_MS, status === "ready");
-  const counting = playing
-    ? countingText({
-        ...{ status, waiting: waiting !== null, settling: !settled },
-        ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed },
-      })
-    : null;
+  const unasked = counted.darts.filter((d) => d === null).length;
+  const counting = useCounting({
+    game: playing ? game : null,
+    id: room.snapshot?.id,
+    connected: room.status === "open",
+    status,
+    waiting,
+    counted,
+    hints: drawn.hints,
+  });
   const tone = counting?.unsure ? "neutral" : TONE[status];
+  const settings = useRef<HTMLDetailsElement>(null);
+  const now = useRef<HTMLDivElement>(null);
+  // The button goes, and something else would be under the finger. The status says that it worked.
+  const countAgain = () => {
+    onBoardEmpty();
+    settings.current!.open = false;
+    settings.current!.querySelector("summary")!.focus({ preventScroll: true });
+    now.current!.scrollIntoView({ block: "nearest" });
+  };
   const signs = <CameraSigns log={log} training={training} />;
 
   return (
@@ -139,11 +165,11 @@ export function CameraModelPage({
         <div className="camera-top">
           <Picture video={video} status={status} tone={tone} drawn={drawn} playing={playing} />
           <div className="camera-side">
-            <div className="camera-now">
+            <div className="camera-now" ref={now}>
               <p className="camera-status" role="status">
                 <span className={`dot dot--${tone}`} aria-hidden="true" />
                 <span data-testid="detector-status">
-                  {counting ? counting.status : status === "ready" ? "Board found" : STATUS_TEXT[status]}
+                  {counting?.status ?? (status === "ready" ? "Board found" : STATUS_TEXT[status])}
                 </span>
               </p>
               {playing && (
@@ -179,9 +205,19 @@ export function CameraModelPage({
         {children}
       </div>
       <div className="camera-settings">
-        <details data-testid="camera-settings">
+        <details ref={settings} data-testid="camera-settings">
           <summary>Camera settings</summary>
           <div className="stack">
+            {counting?.isEmpty && (
+              <div className="board-empty">
+                <Button block onClick={countAgain} aria-describedby="board-empty-when">
+                  The board is empty: count again
+                </Button>
+                <p id="board-empty-when" className="muted">
+                  Only press this when no dart is left in the board.
+                </p>
+              </div>
+            )}
             {source}
             <p className="muted">
               Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
@@ -211,6 +247,45 @@ export function CameraModelPage({
       </div>
     </main>
   );
+}
+
+/** What to say about counting during a game, or null when there is none, or the camera has a problem. */
+function useCounting({
+  game,
+  id,
+  connected,
+  status,
+  waiting,
+  counted,
+  hints,
+}: {
+  /** The game that is going on. */
+  game: GameState | null;
+  id: string | undefined;
+  connected: boolean;
+  status: ShownStatus;
+  waiting: number | null;
+  counted: Counted;
+  hints: DrawnBoard["hints"];
+}): CountingText | null {
+  const place = game && id !== undefined ? { game: id, turn: game.turnIndex } : null;
+  const visit = place && `${place.game} ${place.turn}`;
+  const ready = status === "ready";
+  const settled = useAfter(waiting === null ? null : String(waiting), SETTLE_MS, ready);
+  const pulled = useAfter(visit, PULLING_MS);
+  const without = waiting === null && counted.game !== id;
+  const longWithout = useAfter(place && place.game, NOTHING_SEEN_MS, ready && without);
+  const hint = useSyncExternalStore(hints.subscribe, hints.current);
+  const said =
+    game && place
+      ? countingText({
+          ...{ status, waiting: waiting !== null, settling: !settled },
+          ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed, connected },
+          ...{ counted, place, pulling: !pulled, longWithout, hint },
+        })
+      : null;
+  const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);
+  return said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said;
 }
 
 const seenWithoutGame = (darts: number) =>
