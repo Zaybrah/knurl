@@ -62,9 +62,13 @@ export function measured(
       ...(part.hiddenMs >= 1000 ? [`  the page was out of view for ${clock(part.hiddenMs)}`] : []),
     ];
   });
-  return ["Knurl: the camera with and without video", ...lines, `Battery: ${battery}`, `Browser: ${browser}`].join(
-    "\n",
-  );
+  return [
+    "Knurl: the camera with and without video",
+    ...lines,
+    ...(notes.length > 0 ? ["The picture:", ...notes.map(({ at, what }) => `  ${clock(at)} ${what}`)] : []),
+    `Battery: ${battery}`,
+    `Browser: ${browser}`,
+  ].join("\n");
 }
 
 interface Battery {
