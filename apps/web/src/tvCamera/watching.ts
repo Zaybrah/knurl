@@ -7,6 +7,8 @@ export const NO_PICTURE_MS = 15_000;
 export const FROZEN_MS = 2000;
 /** So long the picture has to be good before it comes back. */
 export const GOOD_MS = 2000;
+/** The phone stops believing it when it doesn't hear it for a while: one message can get lost. */
+export const REPEAT_MS = 10_000;
 /** So often it may be lost in one game. After that it stays away until the next one. */
 export const MAX_LOST = 3;
 /** How long each text stays in the place of the picture. */
@@ -37,7 +39,8 @@ interface Call {
   receiver: Receiver;
   /** A picture has been in the window. */
   shown: boolean;
-  said: boolean;
+  /** When the phone last heard that the picture is there; null when it isn't. */
+  saidAt: number | null;
   stopped: StopReason | null;
   since: number;
   pictures: number;
@@ -112,7 +115,7 @@ export class Watching {
       } else if (!at.shown && now - at.since >= NO_PICTURE_MS) {
         this.end();
         this.show({ is: "text", why: "unreachable" });
-      } else if (at.shown && at.said && now - at.pictureAt >= FROZEN_MS) this.lose(at);
+      } else if (at.shown && at.saidAt !== null && now - at.pictureAt >= FROZEN_MS) this.lose(at);
     });
   }
 
@@ -128,7 +131,7 @@ export class Watching {
     if (!this.hasRoom) return no("no-room");
     const now = performance.now();
     const at: Call = {
-      ...{ from, call, receiver: receiver(), shown: false, said: false, stopped: null },
+      ...{ from, call, receiver: receiver(), shown: false, saidAt: null, stopped: null },
       ...{ since: now, pictures: 0, pictureAt: now, goodSince: null },
     };
     this.at = at;
@@ -146,12 +149,14 @@ export class Watching {
   private shows(at: Call): void {
     at.shown = true;
     this.show({ is: "picture" });
-    if (!at.said) this.say(at, { kind: "shows", on: true });
-    at.said = true;
+    const now = performance.now();
+    if (at.saidAt !== null && now - at.saidAt < REPEAT_MS) return;
+    at.saidAt = now;
+    this.say(at, { kind: "shows", on: true });
   }
 
   private lose(at: Call): void {
-    at.said = false;
+    at.saidAt = null;
     at.goodSince = null;
     this.say(at, { kind: "shows", on: false });
     this.show(++this.lost >= MAX_LOST ? { is: "nothing" } : { is: "text", why: "lost" });

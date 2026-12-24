@@ -61,8 +61,13 @@ describe("the window", () => {
     s.wait(250);
     expect(s.now()).toEqual(PICTURE);
     expect(s.sent).toEqual(["p1 a answer", "p1 a shows true"]);
+    // Again every 10 seconds, for as long as it is there.
     s.wait(30_000);
-    expect([s.sent.length, s.windows.length]).toEqual([2, 1]);
+    expect(s.sent.slice(2)).toEqual(["p1 a shows true", "p1 a shows true", "p1 a shows true"]);
+    expect(s.windows).toHaveLength(1);
+    s.wait(2000, false);
+    s.wait(1500, false);
+    expect(s.sent.at(-1)).toBe("p1 a shows false");
   });
 
   it("says after 15 seconds that they can't reach each other, for 20 seconds", async () => {
