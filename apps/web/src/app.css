@@ -609,7 +609,7 @@ a {
 }
 /* For everyone in the room, so it stands out from the rest of the bar and is never cut short. */
 .tv-bar .device--ink {
-  max-width: 16em;
+  max-width: 18em;
   color: var(--k-ink);
   font-weight: var(--k-weight-medium);
 }

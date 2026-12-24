@@ -12,11 +12,11 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, PicturesLine, picturesText, TvBar } from "../components/Bars";
+import { DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
-import { lobbyEntries, useShownCameras, type Entry } from "../lobbyDevices";
+import { LOST_IN_GAME_MS, lobbyEntries, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
@@ -35,6 +35,9 @@ export function Scoreboard({ code }: { code: string }) {
   const { game, snapshot, send } = room;
   const watching = room.members.filter((m) => m.camera?.status === "watching").length;
   const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
+  const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
+  const pictures = picturesText(room.members, room.testEvening) !== null;
+  const lost = lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
@@ -62,25 +65,28 @@ export function Scoreboard({ code }: { code: string }) {
   return (
     <div className="tv">
       <TvBar room={room}>
-        <span data-testid="game-label">
-          {gameLabel(game.log.config)}
-          {!game.finished && (
-            <>
-              {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
-              {/* Checkout practice counts finishes on the stage; a round number would only crowd the bar. */}
-              {game.kind !== "checkout" && !picturesText(room.members, room.testEvening) && (
-                <>
-                  {" · "}
-                  <span data-testid="round">Round {game.round}</span>
-                </>
-              )}
-            </>
-          )}
-        </span>
+        {/* What people have to know about the cameras needs its room. */}
+        {!(pictures && lost) && (
+          <span data-testid="game-label">
+            {gameLabel(game.log.config)}
+            {!game.finished && (
+              <>
+                {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
+                {/* Checkout practice counts finishes on the stage; a round number would only crowd the bar. */}
+                {game.kind !== "checkout" && !pictures && !lost && (
+                  <>
+                    {" · "}
+                    <span data-testid="round">Round {game.round}</span>
+                  </>
+                )}
+              </>
+            )}
+          </span>
+        )}
         <span>
           Room <strong>{code}</strong>
         </span>
-        <DeviceDots room={room} />
+        <DeviceDots room={room} shown={shown} />
         {caller.availability !== "hidden" && (
           <CallerToggle
             settings={caller.settings}

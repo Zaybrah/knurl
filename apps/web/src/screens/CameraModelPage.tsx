@@ -4,7 +4,7 @@ import { Button } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
-import { isIdle, PhoneBar } from "../components/Bars";
+import { isIdle, othersCountText, PhoneBar } from "../components/Bars";
 import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
@@ -138,13 +138,15 @@ export function CameraModelPage({
   }, [unavailable, onUnavailable]);
   const status: ShownStatus = unavailable ? "unavailable" : detected;
   const withoutGame = unasked(counted.darts);
+  const others = room.members.filter((m) => m.role === "camera" && m.clientId !== room.clientId);
+  const othersCount = testEvening || unavailable ? null : othersCountText(others);
   const counting = useCounting({
     // On a test evening it would tell what the camera counted, and people score on a remote.
     game: playing && !testEvening ? game : null,
     id: room.snapshot?.id,
     connected: room.status === "open",
     // What another camera counted, this one may just have seen later.
-    alone: !room.members.some((m) => m.role === "camera" && !isIdle(m) && m.clientId !== room.clientId),
+    alone: others.every(isIdle),
     status,
     waiting,
     counted,
@@ -242,6 +244,11 @@ export function CameraModelPage({
               </div>
             )}
             {source}
+            {othersCount && (
+              <p className="muted" data-testid="others-count">
+                {othersCount}
+              </p>
+            )}
             {!testEvening && (
               <p className="muted">
                 Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
