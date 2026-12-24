@@ -64,6 +64,8 @@ function reportModelError(step: string, on: string, e: unknown): void {
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   visitOver: () => void;
   visitBack: () => void;
+  /** A new game began: what is in the board is from before it. */
+  newGame: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
 }
@@ -98,11 +100,13 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * The camera model as a Detector. ONNX Runtime and the model are only downloaded when it first starts,
  * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
  * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame of the video,
- * and that frame itself, for as long as the call lasts and until the events that follow from it.
+ * and that frame itself, for as long as the call lasts and until the events that follow from it. `onPicture` is
+ * called when the picture is taken that it looks at: the game can go on before the answer comes.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
   onFrame: (result: DetectionResult, video: HTMLVideoElement, frame: CanvasImageSource | null) => void,
+  onPicture: () => void,
 ): CameraModelDetector {
   let emptyFrames = 0;
   let lastFrame = 0;
@@ -124,6 +128,7 @@ export function cameraModelDetector(
       detector: {
         release: () => model.release(),
         async detect(video, stopped) {
+          onPicture();
           // Rejects after a stop, so nothing below hears of an old frame.
           const r = await model.detect(video, { stopped }).catch((e: unknown) => {
             if (!stopped?.()) reportModelError("looking at a frame", model.backend, e);
@@ -160,6 +165,7 @@ export function cameraModelDetector(
     stop: () => inner?.stop() ?? Promise.resolve(),
     visitOver: () => inner?.visitOver?.(),
     visitBack: () => inner?.visitBack?.(),
+    newGame: () => inner?.visitOver?.(),
     lastFrameAt: () => lastFrame,
   };
 }

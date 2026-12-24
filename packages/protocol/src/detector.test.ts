@@ -122,6 +122,95 @@ describe("fromFrameDetector", () => {
     vi.useRealTimers();
   });
 
+  /** Every look waits for its answer, so that something can happen in the meantime. */
+  async function slowly() {
+    vi.useFakeTimers();
+    const answers: ((f: FrameResult) => void)[] = [];
+    let t = 0;
+    const d = fromFrameDetector({
+      ...{ id: "fake", label: "Fake", maxFps: 10, now: () => t },
+      detector: { detect: () => new Promise<FrameResult>((r) => answers.push(r)) },
+    });
+    const events: DetectorEvent[] = [];
+    await d.start({ video: {}, emit: (e) => events.push(e), signal: controller().signal });
+    const wait = async (ms: number) => {
+      t += ms;
+      await vi.advanceTimersByTimeAsync(ms);
+    };
+    const look = async (f: FrameResult, meanwhile = () => {}, ms = 100) => {
+      await wait(100);
+      meanwhile();
+      await wait(ms);
+      answers.shift()!(f);
+      await wait(0);
+    };
+    return { d, look, counted: () => darts(events).length, events };
+  }
+  afterEach(() => void vi.useRealTimers());
+
+  it("doesn't give a dart to the next player when the visit ended while the model looked at it", async () => {
+    const { d, look, counted } = await slowly();
+    const a = tip(0, -103);
+    await look(frame());
+    // Someone presses Next just after this picture was made, and the dart is in it for the first time.
+    await look(frame(a), () => d.visitOver!());
+    for (let i = 0; i < 6; i++) await look(frame(a));
+    expect(counted()).toBe(0);
+    const b = tip(60, 0);
+    for (let i = 0; i < 3; i++) await look(frame(a, b));
+    expect(counted()).toBe(1);
+  });
+
+  it("goes on with the visit when that was undone during the same look", async () => {
+    const { d, look, counted } = await slowly();
+    const a = tip(0, -103);
+    await look(frame());
+    await look(frame(a), () => {
+      d.visitOver!();
+      d.visitBack!();
+    });
+    await look(frame(a));
+    await look(frame(a));
+    expect(counted()).toBe(1);
+  });
+
+  it("goes by when the picture was made, and not by when the answer came", async () => {
+    const { look, events } = await slowly();
+    const weak = tip(0, -103, "S20", 0.4);
+    for (let i = 0; i < 3; i++) await look(frame(weak));
+    // The board is out of view in one picture, 100 ms before the next, whose answer takes a second.
+    await look({ boardFound: false, darts: [] });
+    await look(frame(), () => {}, 1000);
+    for (let i = 0; i < 6; i++) await look(frame());
+    // Nobody was in front of the board, so it can't know that the weak dart is out.
+    expect(events.filter((e) => e.type === "takeout")).toEqual([]);
+    expect(events).toContainEqual({ type: "unsure", unsure: true });
+  });
+
+  it.each([
+    ["a weak dart that goes out of sight", 0.4],
+    ["a dart that is taken out", 0.9],
+  ])("needs the same looks for %s, however long each one takes", async (_, confidence) => {
+    /** In which look each event came. */
+    const run = async (takes: number) => {
+      const { look, events } = await slowly();
+      const a = tip(0, -103, "S20", confidence);
+      const said: string[] = [];
+      const pictures = [frame(), frame(a), frame(a), frame(a), frame(a), ...Array.from({ length: 12 }, () => frame())];
+      for (const [i, picture] of pictures.entries()) {
+        const before = events.length;
+        // The next picture is only made after the answer.
+        await look(picture, () => {}, takes);
+        for (const e of events.slice(before)) said.push(`${i} ${JSON.stringify(e)}`);
+      }
+      vi.useRealTimers();
+      return said;
+    };
+    const quick = await run(10);
+    expect(quick.length).toBeGreaterThan(2);
+    expect(await run(1000)).toEqual(quick);
+  });
+
   it("requires a camera", async () => {
     const d = fromFrameDetector({ id: "fake", label: "Fake", detector: { detect: () => Promise.resolve(frame()) } });
     await expect(d.start({ video: null, emit: () => {}, signal: controller().signal })).rejects.toThrow(
