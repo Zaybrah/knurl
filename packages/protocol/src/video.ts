@@ -7,6 +7,8 @@ import { z } from "zod";
 
 /** Longer than any browser's, and with its line ends as JSON still under the server's limit of 16 KB for a message. */
 export const MAX_SDP = 12_000;
+/** A browser's have up to 140. Going through thousands of short ones takes a lot of memory. */
+export const MAX_LINES = 1000;
 /** A phone has one or two: Wi-Fi, and perhaps a cable or a VPN. */
 const MAX_ADDRESSES = 16;
 
@@ -67,9 +69,20 @@ export function homeOnly(sdp: string): string {
   return `${lines.join("\r\n")}\r\n`;
 }
 
+/** Counts without making anything of the lines. */
+function hasTooManyLines(sdp: string): boolean {
+  let lines = 1;
+  for (let i = 0; i < sdp.length; i++) {
+    const isEnd = sdp[i] === "\n" || (sdp[i] === "\r" && sdp[i + 1] !== "\n");
+    if (isEnd && ++lines > MAX_LINES + 1) return true;
+  }
+  return false;
+}
+
 const SdpSchema = z
   .string()
   .max(MAX_SDP)
+  .refine((sdp) => !hasTooManyLines(sdp), "Too many lines")
   // Printable text and line ends.
   .regex(/^v=0[\r\n][\x20-\x7e\r\n]*$/)
   .transform(homeOnly)

@@ -82,7 +82,7 @@ export default function TrainingPanel({
   if (!known) return null;
   return (
     <section className="training-panel stack" aria-label="Training pictures" data-testid="training-panel">
-      <label className="training-switch">
+      <label className="switch">
         <input
           type="checkbox"
           role="switch"
@@ -124,7 +124,7 @@ export default function TrainingPanel({
       )}
       {(room.testEvening || (isSaving(state) && !tapping)) && (
         <div className="training-panel__test">
-          <label className="training-switch">
+          <label className="switch">
             <input
               type="checkbox"
               role="switch"
