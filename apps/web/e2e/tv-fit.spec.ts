@@ -82,6 +82,37 @@ for (const [width, height] of [
   });
 }
 
+test("the legs in a match are as big as the rest of the TV, and stay on it", async ({ page: tv }) => {
+  const { start } = await room(tv);
+  const players = ["Bartholomeus van den Ber", "Maximiliaan van der Berg", "Theodora van Oosterwijk"];
+  for (const [config, circles] of [
+    [{ kind: "x01", players, startScore: 501, legs: 5 }, 15],
+    // Not beside a long name in the rail.
+    [{ kind: "x01", players, startScore: 501, legs: 11 }, 11],
+    [{ kind: "cricket", players: players.slice(0, 2), legs: 11 }, 22],
+    [{ kind: "cricket", players, legs: 5 }, 15],
+  ] as const) {
+    await start(config);
+    const legs = tv.getByRole("img", { name: `0 of ${config.legs} legs`, exact: true });
+    await expect(legs).toHaveCount(config.players.length);
+    for (const [width, height] of [
+      [1920, 1080],
+      [1280, 720],
+      [1024, 576],
+    ] as const) {
+      await tv.setViewportSize({ width, height });
+      const at = `${config.kind}, first to ${config.legs} at ${width}`;
+      const sizes = await tv
+        .locator(".k-legs i")
+        .evaluateAll((all) => all.map((e) => Math.round((e.getBoundingClientRect().width * 1920) / innerWidth)));
+      expect.soft(sizes, at).toEqual(Array.from({ length: circles }, () => 24));
+      const edge = (await tv.locator(".tv-bar").boundingBox())!;
+      for (const box of await legs.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().right)))
+        expect.soft(box, at).toBeLessThanOrEqual(edge.x + edge.width + 0.5);
+    }
+  }
+});
+
 test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", async ({ page: tv }) => {
   test.slow();
   const { start, ask, hand } = await room(tv);

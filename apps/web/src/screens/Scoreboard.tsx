@@ -322,7 +322,8 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
               <div key={i} className="tv-other">
                 <span className="spread">
                   <span className="tv-other__name">{players[i]}</span>
-                  <MatchLegs game={game} player={i} />
+                  {/* What is left of the rail beside the longest word of a name, such as Bartholomeus. */}
+                  <MatchLegs game={game} player={i} room={172} />
                 </span>
                 <span data-testid={`score-${i}`}>
                   <Score size="tv-m" value={game.remaining[i]!} label={`${players[i]}, ${game.remaining[i]} left`} />
@@ -583,12 +584,12 @@ function MatchLegs({ game, player, room = Infinity }: { game: GameState; player:
   if (of <= 1) return null;
   if (of * 36 - 12 > room)
     return (
-      <span role="img" aria-label={`${won} of ${of} legs`}>
+      <span className="tv-label" role="img" aria-label={`${won} of ${of} legs`}>
         {won}/{of}
       </span>
     );
   return (
-    <span style={{ fontSize: "calc(var(--k-u) * 24)" }}>
+    <span className="tv-legs">
       <Legs won={won} of={of} />
     </span>
   );
