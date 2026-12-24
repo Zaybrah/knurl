@@ -823,38 +823,65 @@ a {
   padding-top: calc(var(--k-u) * 40);
   border-top: 1px solid var(--k-line);
 }
+.tv-start {
+  margin-top: calc(var(--k-u) * 24);
+}
+.tv-start .row {
+  margin-top: calc(var(--k-u) * 8);
+}
+.tv-list {
+  display: grid;
+  gap: calc(var(--k-u) * 12) calc(var(--k-u) * 32);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tv-list[data-columns="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* No empty place before one that takes the whole width. */
+  grid-auto-flow: dense;
+}
+.tv-list[data-columns="2"] .is-wide {
+  grid-column: 1 / -1;
+}
 .tv-device {
   display: grid;
-  grid-template-columns: calc(var(--k-u) * 76) 1fr auto;
+  grid-template-columns: calc(var(--k-u) * 56) minmax(0, 1fr);
   align-items: center;
-  gap: calc(var(--k-u) * 28);
+  gap: calc(var(--k-u) * 24);
+}
+.tv-device.tv-text {
+  display: flex;
 }
 .tv-device__icon {
   display: grid;
   place-items: center;
-  width: calc(var(--k-u) * 76);
-  height: calc(var(--k-u) * 76);
+  width: calc(var(--k-u) * 56);
+  height: calc(var(--k-u) * 56);
   border-radius: var(--k-radius-md);
   background: var(--k-raise);
 }
 .tv-device__icon svg {
-  width: calc(var(--k-u) * 36);
-  height: calc(var(--k-u) * 36);
+  width: calc(var(--k-u) * 28);
+  height: calc(var(--k-u) * 28);
+}
+.tv-device__title,
+.tv-device .tv-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tv-device__title {
-  font-size: var(--k-tv-name);
+  font-size: calc(var(--k-u) * 40);
   font-weight: var(--k-weight-medium);
   line-height: 1.1;
 }
-.tv-device__role::first-letter {
-  text-transform: capitalize;
+.tv-device .tv-label {
+  line-height: 1.2;
 }
-.tv-device__role .ink {
+.tv-device .ink {
   color: var(--k-ink);
-}
-.tv-device__state {
-  font-size: var(--k-tv-label);
-  color: var(--k-ok);
 }
 /* The new-game form on a TV: settings and Start on the left, players on the right, at TV sizes. */
 .setup-part,

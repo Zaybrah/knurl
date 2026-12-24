@@ -281,7 +281,6 @@ test("the TV says of each camera whether it counts, and nowhere that it is ready
   await expectOpen(tapping);
   await expect(devices.filter({ hasText: "Doesn't count darts by itself" })).toHaveCount(1);
   await expect(p.tv.getByText("Ready")).toHaveCount(0);
-  await expect(p.tv.getByText("Connected", { exact: true })).toHaveCount(3);
   await noProblems(p.tv, "lobby");
   await shot(p.tv, "lobby-1280");
   await p.start();
