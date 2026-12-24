@@ -330,7 +330,8 @@ function useCounting({
   const hint = useSyncExternalStore(hints.subscribe, hints.current);
   const darts = game ? turnDarts(currentTurn(game)) : 0;
   const full = darts >= 3 || game?.turnClosed;
-  const outOfSight = game !== null && counted.unsure === true && waiting === null && connected;
+  // Not after an undo of the only dart: Darts out would fill the turn with misses.
+  const outOfSight = darts > 0 && counted.unsure === true && waiting === null && connected;
   const longEnough = useAfter(
     outOfSight ? `${visit} ${darts} ${full}` : null,
     DARTS_OUT_MS[full ? "full" : "open"],
