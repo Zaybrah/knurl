@@ -32,7 +32,8 @@ export function Scoreboard({ code }: { code: string }) {
   const [setupFor, setSetupFor] = useState<string | null>(null);
   useWakeLock(true);
   const { game, snapshot, send } = room;
-  const caller = useCaller(snapshot?.id ?? null, game, room.status === "open");
+  const watching = room.members.filter((m) => m.camera?.status === "watching").length;
+  const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);

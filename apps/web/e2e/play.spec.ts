@@ -1220,6 +1220,64 @@ test("the caller stays silent while the TV page is hidden, and carries on when i
   await remoteContext.close();
 });
 
+test("with two cameras the caller waits for the second one, which can still move a dart over a wire", async ({
+  browser,
+}) => {
+  const ctx = await newContext(browser, { viewport: { width: 1280, height: 720 } });
+  const scoreboard = await ctx.newPage();
+  const spoken = await recordSpeech(scoreboard);
+  const code = await apiRoom(scoreboard);
+  await scoreboard.goto(`/r/${code}/scoreboard`);
+  const remote = await ctx.newPage();
+  await remote.goto(`/r/${code}/remote`);
+  await remote.getByRole("button", { name: "Start game" }).click();
+  await scoreboard.getByRole("button", { name: /^Caller/ }).click();
+  await expect.poll(spoken).toEqual(["Caller on"]);
+  await scoreboard.evaluate(async (room) => {
+    const sees: Record<string, (visit: number, dart: number, segment: string, x: number, y: number) => void> = {};
+    for (const id of ["left", "right"]) {
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      await new Promise((r) => (ws.onopen = r));
+      const joined = new Promise((r) => (ws.onmessage = r));
+      ws.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "camera" }));
+      await joined;
+      ws.send(JSON.stringify({ type: "camera.status", status: "watching", view: id }));
+      sees[id] = (visit, dart, segment, x, y) =>
+        ws.send(
+          JSON.stringify({
+            ...{ type: "throw", source: id, op: `${id}-${visit}-${dart}` },
+            ...{ dart: { segment, x, y, confidence: 0.9 }, view: { id, visit, dart } },
+          }),
+        );
+    }
+    Object.assign(window, { sees });
+  }, code);
+  const sees = (id: string, dart: number, segment: string, x: number, y: number) =>
+    scoreboard.evaluate(
+      ([i, ...rest]) => (window as unknown as { sees: Record<string, (...a: unknown[]) => void> }).sees[i]!(1, ...rest),
+      [id, dart, segment, x, y] as const,
+    );
+  for (const [i, [segment, x, y]] of (
+    [
+      ["S19", -40, 125],
+      ["S7", -76, 105],
+    ] as const
+  ).entries()) {
+    for (const id of ["left", "right"]) await sees(id, i + 1, segment, x, y);
+    await scoreboard.waitForTimeout(1100);
+  }
+  // 1 mm on the side of the 20, and then 3 mm on the side of the 1.
+  await sees("left", 3, "T20", 14.97, -100.9);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("415");
+  await scoreboard.waitForTimeout(300);
+  await sees("right", 3, "T1", 18.92, -100.27);
+  await expect(scoreboard.getByTestId("score-0")).toHaveText("472");
+  await expect.poll(spoken).toEqual(["Caller on", "Twenty-nine"]);
+  await scoreboard.waitForTimeout(1500);
+  expect(await spoken()).toEqual(["Caller on", "Twenty-nine"]);
+  await ctx.close();
+});
+
 test("without a voice on the device the caller cannot be switched on and says why", async ({ browser }) => {
   const ctx = await newContext(browser, { viewport: { width: 1280, height: 720 } });
   const scoreboard = await ctx.newPage();
