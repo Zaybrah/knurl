@@ -64,8 +64,8 @@ export function Home() {
             </h2>
             <p>
               If this server has the camera model, your phone can watch the board and score each dart. Don't rely on it
-              yet. On the one real board we have tried, it got fewer than half of the darts right, against 95% on its
-              test photos. Tapping always works.
+              yet. On photos of one board it didn't know, it got about 4 in 5 darts right, but it made a mistake in half
+              of the turns. In a game it can do worse. Tapping always works.
             </p>
           </div>
         </section>
