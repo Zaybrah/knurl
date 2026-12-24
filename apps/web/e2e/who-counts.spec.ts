@@ -56,6 +56,8 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await noProblems(p.camera, "tapping without a game");
     await shot(p.camera, `tapping-no-game-${size}`);
     await p.start();
+    // The game has reached the phone: only then is the panel small.
+    await expect(p.camera.getByRole("button", { name: "Darts out" })).toBeVisible();
     if (viewport.height > 740) await expect(p.panel).toContainText("Tap each dart on the board below.");
     // One row on a small phone, so that everything fits. The title can take two lines.
     else {
