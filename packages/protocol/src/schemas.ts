@@ -159,7 +159,14 @@ export const ThrowSchema = z.object({
 });
 /** The current player's whole visit as a total, in a turn with no darts yet (X01). */
 export const VisitSchema = z.object({ type: z.literal("visit"), ...id, visit: EnteredVisitSchema, ...queued });
-export const TakeoutSchema = z.object({ type: z.literal("takeout"), ...id, view: ViewSchema.optional(), ...queued });
+export const TakeoutSchema = z.object({
+  type: z.literal("takeout"),
+  ...id,
+  /** "manual": a person tapped it, also on a camera's own screen. */
+  source: z.string().min(1).max(40).optional(),
+  view: ViewSchema.optional(),
+  ...queued,
+});
 export const CorrectSchema = z.object({
   type: z.literal("correct"),
   ...id,
@@ -330,7 +337,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     clientId: z.string(),
     role: RoleSchema,
   }),
-  z.object({ type: z.literal("members"), members: z.array(MemberSchema) }),
+  /** `testEvening`: people score by hand here, and what a camera sees doesn't count. */
+  z.object({ type: z.literal("members"), members: z.array(MemberSchema), testEvening: z.boolean().optional() }),
   z.object({
     type: z.literal("state"),
     /** Increases with every change in the room. */

@@ -505,7 +505,7 @@ function Overview({
             <input
               type="checkbox"
               checked={e.testOnly !== (marking === e.id)}
-              disabled={busy}
+              disabled={busy || e.test}
               onChange={() => {
                 setMarking(e.id);
                 const save = () => askTraining({ code }, "PATCH", `/evenings/${e.id}`, { testOnly: !e.testOnly });
@@ -514,6 +514,7 @@ function Overview({
             />{" "}
             Test only: never train on these
           </label>
+          {e.test && <p className="muted">Scored by hand on a test evening</p>}
         </div>
         <div className="training-block__actions">
           <Button

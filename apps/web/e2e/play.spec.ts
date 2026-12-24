@@ -263,9 +263,8 @@ test("the camera role scores through the manual detector", async ({ browser }) =
   await camera.goto(`/r/${code}`);
   await camera.getByRole("link", { name: /Camera/ }).click();
   await expectOpen(camera);
-  await expect(camera.getByTestId("detector-status")).toHaveText("Ready");
   // No model file on this server.
-  await expect(camera.getByRole("option", { name: /Camera model \(not installed yet\)/ })).toBeDisabled();
+  await expect(camera.getByRole("heading", { name: "The camera can't count on this server" })).toBeVisible();
   await expect(camera.getByTestId("camera-player")).toHaveText("Ann to throw");
 
   for (const s of ["T20", "S20", "MISS"]) await tap(camera, s);

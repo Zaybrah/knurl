@@ -1,9 +1,10 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
-import type { GameState } from "@knurl/rules";
+import { turnDarts, type GameState } from "@knurl/rules";
+import { Button } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
-import { PhoneBar } from "../components/Bars";
+import { isIdle, PhoneBar } from "../components/Bars";
 import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
@@ -11,16 +12,36 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
+import {
+  boardEmpty,
+  countingText,
+  missedVisit,
+  NOTHING_SEEN_MS,
+  PULLING_MS,
+  SETTLE_MS,
+  STILL_THERE_MS,
+  useAfter,
+  type Counted,
+  type CountingText,
+} from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
+import { currentTurn } from "../format";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import type { RoomConnection } from "../useRoom";
 
-export const STATUS_TEXT: Record<ShownStatus, string> = {
+/** Nothing that is thrown counts then, and people should know. */
+export const noGameText = (finished: GameState | null, testEvening: boolean) =>
+  testEvening
+    ? "Test evening: the camera only watches and its darts don't count. Score every dart on a remote."
+    : finished
+      ? "Darts don't count until the next game."
+      : "Darts don't count yet. Start a game on the TV or a remote.";
+
+const STATUS_TEXT: Record<Exclude<ShownStatus, "ready">, string> = {
   starting: "Starting",
-  ready: "Ready",
   "no-board": "Board not in view",
   paused: "Camera paused",
   error: "Detector error",
@@ -76,6 +97,10 @@ export function CameraModelPage({
   drawn,
   log,
   training,
+  counted,
+  onBoardEmpty,
+  waiting,
+  onUnavailable,
   source,
   children,
 }: {
@@ -90,14 +115,50 @@ export function CameraModelPage({
   drawn: DrawnBoard;
   log: CameraLog;
   training: Training | null;
+  /** What the camera counted for itself. */
+  counted: Counted;
+  /** Someone says that the board is empty. */
+  onBoardEmpty: () => void;
+  /** Which start of the camera waits for an empty board before it counts, if any. */
+  waiting: number | null;
+  onUnavailable: (unavailable: boolean) => void;
   source: ReactNode;
   children: ReactNode;
 }) {
   const playing = game !== null && !game.finished;
+  const { testEvening } = room;
   const { video, error } = useCameraStream(useModel, onVideo);
   const landscape = useMedia(LANDSCAPE);
   const detected = useShownStatus(useModel ? detector.status : "starting", playing);
-  const status: ShownStatus = error !== null || !cameraAllowed() ? "unavailable" : detected;
+  const unavailable = error !== null || !cameraAllowed();
+  useEffect(() => {
+    onUnavailable(unavailable);
+    return () => onUnavailable(false);
+  }, [unavailable, onUnavailable]);
+  const status: ShownStatus = unavailable ? "unavailable" : detected;
+  const unasked = counted.darts.filter((d) => d === null).length;
+  const counting = useCounting({
+    // On a test evening it would tell what the camera counted, and people score on a remote.
+    game: playing && !testEvening ? game : null,
+    id: room.snapshot?.id,
+    connected: room.status === "open",
+    // What another camera counted, this one may just have seen later.
+    alone: !room.members.some((m) => m.role === "camera" && !isIdle(m) && m.clientId !== room.clientId),
+    status,
+    waiting,
+    counted,
+    hints: drawn.hints,
+  });
+  const tone = counting?.unsure ? "neutral" : TONE[status];
+  const settings = useRef<HTMLDetailsElement>(null);
+  const now = useRef<HTMLDivElement>(null);
+  // The button goes, and something else would be under the finger. The status says that it worked.
+  const countAgain = () => {
+    onBoardEmpty();
+    settings.current!.open = false;
+    settings.current!.querySelector("summary")!.focus({ preventScroll: true });
+    now.current!.scrollIntoView({ block: "nearest" });
+  };
   const signs = <CameraSigns log={log} training={training} />;
 
   return (
@@ -105,18 +166,40 @@ export function CameraModelPage({
       <div className="camera-screen">
         <div className="camera-bar">
           <div className="camera-bar__room">
-            <PhoneBar code={code} room={room} context="Camera" offlineLine="Offline · scores are safe" />
+            <PhoneBar
+              code={code}
+              room={room}
+              context={testEvening ? "Test evening" : "Camera"}
+              offlineLine="Offline · scores are safe"
+            />
           </div>
           {landscape && signs}
         </div>
         {/* The picture keeps its place in the page: a new video element would restart the camera. */}
         <div className="camera-top">
-          <Picture video={video} status={status} drawn={drawn} playing={playing} />
+          <Picture
+            video={video}
+            status={status}
+            tone={tone}
+            drawn={drawn}
+            playing={playing}
+            testEvening={testEvening}
+          />
           <div className="camera-side">
-            <p className="camera-status" role="status">
-              <span className={`dot dot--${TONE[status]}`} aria-hidden="true" />
-              <span data-testid="detector-status">{STATUS_TEXT[status]}</span>
-            </p>
+            <div className="camera-now" ref={now}>
+              <p className="camera-status" role="status">
+                <span className={`dot dot--${tone}`} aria-hidden="true" />
+                <span data-testid="detector-status">
+                  {counting?.status ??
+                    (status !== "ready" ? STATUS_TEXT[status] : testEvening ? "Watching, not scoring" : "Board found")}
+                </span>
+              </p>
+              {playing && (
+                <p className="camera-line" role="status" data-testid="counting-line">
+                  {counting?.line}
+                </p>
+              )}
+            </div>
             {playing ? (
               <div>
                 <h2 className="camera-name" data-testid="camera-player">
@@ -125,24 +208,45 @@ export function CameraModelPage({
                 </h2>
                 <PlayerScore game={game} />
               </div>
-            ) : game ? (
-              <GameResult game={game} as="h2" className="phone-title" />
             ) : (
-              <Aim status={status} hints={drawn.hints} />
+              <>
+                {game && <GameResult game={game} as="h2" className="phone-title" />}
+                <p className="does-it-count" role="status" data-testid="does-it-count">
+                  {unasked > 0 && !testEvening ? seenWithoutGame(unasked) : noGameText(game, testEvening)}
+                </p>
+                {!game && (
+                  <>
+                    <Aim status={status} hints={drawn.hints} />
+                    {!testEvening && <p className="camera-reminder">Experimental: check every dart.</p>}
+                  </>
+                )}
+              </>
             )}
           </div>
         </div>
         {children}
       </div>
       <div className="camera-settings">
-        <details data-testid="camera-settings">
+        <details ref={settings} data-testid="camera-settings">
           <summary>Camera settings</summary>
           <div className="stack">
+            {counting?.isEmpty && (
+              <div className="board-empty">
+                <Button block onClick={countAgain} aria-describedby="board-empty-when">
+                  The board is empty: count again
+                </Button>
+                <p id="board-empty-when" className="muted">
+                  Only press this when no dart is left in the board.
+                </p>
+              </div>
+            )}
             {source}
-            <p className="muted">
-              Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
-              missed. Correct a wrong one from a remote.
-            </p>
+            {!testEvening && (
+              <p className="muted">
+                Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
+                missed. Correct a wrong one from a remote.
+              </p>
+            )}
             {!cameraAllowed() ? (
               <p role="alert" data-testid="camera-insecure">
                 The camera needs a secure (HTTPS) connection. See the self-hosting guide for HTTPS options.
@@ -159,7 +263,7 @@ export function CameraModelPage({
                 {detector.message}
               </p>
             )}
-            <TrainingSwitch training={training} />
+            <TrainingSwitch training={training} room={room} />
             <CameraLogPanel log={log} available={useModel} />
           </div>
         </details>
@@ -169,28 +273,77 @@ export function CameraModelPage({
   );
 }
 
-function Aim({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"] }) {
+/** What to say about counting during a game, or null when there is none, or the camera has a problem. */
+function useCounting({
+  game,
+  id,
+  connected,
+  alone,
+  status,
+  waiting,
+  counted,
+  hints,
+}: {
+  /** The game that is going on. */
+  game: GameState | null;
+  id: string | undefined;
+  connected: boolean;
+  /** No other camera counts darts in this room. */
+  alone: boolean;
+  status: ShownStatus;
+  waiting: number | null;
+  counted: Counted;
+  hints: DrawnBoard["hints"];
+}): CountingText | null {
+  const place = game && id !== undefined ? { game: id, turn: game.turnIndex } : null;
+  const visit = place && `${place.game} ${place.turn}`;
+  const ready = status === "ready";
+  const settled = useAfter(waiting === null ? null : String(waiting), SETTLE_MS, ready);
+  const pulled = useAfter(visit, PULLING_MS);
+  const without = waiting === null && counted.game !== id;
+  const longWithout = useAfter(place && place.game, NOTHING_SEEN_MS, ready && without);
+  const hint = useSyncExternalStore(hints.subscribe, hints.current);
+  const said =
+    game && place
+      ? countingText({
+          ...{ status, waiting: waiting !== null, settling: !settled },
+          ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed, connected },
+          ...{ counted, place, pulling: !pulled, longWithout, hint },
+          missed: alone && missedVisit(place.game, game, counted),
+        })
+      : null;
+  const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);
+  return said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said;
+}
+
+const seenWithoutGame = (darts: number) =>
+  darts === 1
+    ? "Dart seen, but there's no game. Take it out, then start one."
+    : "Darts seen, but there's no game. Take them out, then start one.";
+
+const AIM_TEXT: Partial<Record<ShownStatus, string>> = {
+  ready: "The real 20 must be between the long lines, and the others on the wires. If not, move the phone.",
+  "no-board": "Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.",
+  starting: "Getting the camera ready. The first time, this downloads about 18 MB.",
+};
+
+interface Aiming {
+  status: ShownStatus;
+  hints: DrawnBoard["hints"];
+}
+
+function Aim({ status, hints }: Aiming) {
+  const text = AIM_TEXT[status];
+  const instruction = text ? <p>{text}</p> : null;
   return (
-    <>
-      {status === "ready" ? (
-        <p>
-          If the real 20 is between the long lines and the others lie on the wires, start a game. If not, move the
-          phone.
-        </p>
-      ) : (
-        (status === "no-board" || status === "starting") && (
-          <p>Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.</p>
-        )
-      )}
-      <ErrorBoundary instead={<Warning />}>
-        <Hint status={status} hints={hints} />
-      </ErrorBoundary>
-    </>
+    <ErrorBoundary instead={instruction}>
+      <Hint status={status} hints={hints} otherwise={instruction} />
+    </ErrorBoundary>
   );
 }
 
-/** What would help the camera to see the board better, or else the warning. */
-function Hint({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints"] }) {
+/** What would help the camera to see the board better: moving the phone comes first then. */
+function Hint({ status, hints, otherwise }: Aiming & { otherwise: ReactNode }) {
   const found = useSyncExternalStore(hints.subscribe, hints.current);
   const hint = status === "ready" ? found : null;
   useEffect(() => hints.restart(), [hints, status]);
@@ -199,16 +352,8 @@ function Hint({ status, hints }: { status: ShownStatus; hints: DrawnBoard["hints
       <p className="camera-hint" role="status" data-testid="camera-hint">
         {hint && HINT_TEXT[hint]}
       </p>
-      {!hint && <Warning />}
+      {!hint && otherwise}
     </>
-  );
-}
-
-function Warning() {
-  return (
-    <p className="camera-warning">
-      Experimental: check each dart. Tap the board to add one it missed; correct a wrong one from a remote.
-    </p>
   );
 }
 
@@ -216,13 +361,17 @@ function Warning() {
 function Picture({
   video,
   status,
+  tone,
   drawn,
   playing,
+  testEvening,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   status: ShownStatus;
+  tone: "ok" | "neutral" | "bad";
   drawn: DrawnBoard;
   playing: boolean;
+  testEvening: boolean;
 }) {
   const [frame, setFrame] = useState<FrameSize | null>(null);
   const picture = useRef<HTMLDivElement>(null);
@@ -232,14 +381,15 @@ function Picture({
     observer.observe(picture.current!);
     return () => observer.disconnect();
   }, []);
-  const over = OVER_PICTURE[status];
+  const problem = OVER_PICTURE[status];
+  const over = testEvening ? problem?.replace("Not scoring.", "Not watching.") : problem;
   const dimmed = over !== undefined || status === "starting";
   // The camera's picture can change shape when the phone is turned.
   const measure = ({ currentTarget: v }: { currentTarget: HTMLVideoElement }) => {
     if (v.videoWidth) setFrame({ width: v.videoWidth, height: v.videoHeight });
   };
   return (
-    <div ref={picture} className={`camera-picture is-${TONE[status]}`} data-dimmed={dimmed}>
+    <div ref={picture} className={`camera-picture is-${tone}`} data-dimmed={dimmed}>
       <video
         ref={video}
         style={frame ? framePlace(frame) : undefined}
@@ -252,7 +402,7 @@ function Picture({
       />
       {frame && !dimmed && (
         <ErrorBoundary instead={null}>
-          <BoardLines board={drawn} frame={frame} width={width} playing={playing} />
+          <BoardLines board={drawn} frame={frame} width={width} playing={playing} darts={!testEvening} />
         </ErrorBoundary>
       )}
       {over && (

@@ -93,6 +93,9 @@
             ],
             "additionalProperties": false
           }
+        },
+        "testEvening": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1173,6 +1176,11 @@
                     "id": {
                       "type": "string",
                       "maxLength": 64
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
                     },
                     "view": {
                       "type": "object",

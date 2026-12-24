@@ -61,22 +61,56 @@ export function PhoneBar({
 
 export const savesPictures = (m: Member) => m.role === "camera" && m.camera?.pictures === true;
 
-/** "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. */
-export function picturesText(members: Member[]): string | null {
-  const cameras = members.filter((m) => m.role === "camera").length;
+/**
+ * A phone that doesn't count darts by itself: someone taps them in, or nobody has chosen yet. An outside camera that
+ * says nothing about itself has a name.
+ */
+export const isIdle = (m: Member) => m.role === "camera" && !m.camera && !m.name;
+const isActive = (m: Member) => m.role === "camera" && !isIdle(m);
+
+/**
+ * "Camera saves pictures", or null when none does. Everyone who can get in a picture should be able to read it. On a
+ * test evening it also says that no camera scores.
+ */
+export function picturesText(members: Member[], testEvening: boolean): string | null {
+  const cameras = members.filter(isActive).length;
   const saving = members.filter(savesPictures).length;
+  if (testEvening && cameras > 0) {
+    const [who, only] = cameras === 1 ? ["Camera", "only saves"] : [`${cameras} cameras`, "only save"];
+    return saving > 0 ? `${who} ${only} pictures` : `${who} only ${cameras === 1 ? "watches" : "watch"}`;
+  }
   if (saving === 0) return null;
   if (cameras === 1) return "Camera saves pictures";
   if (saving === cameras) return `${cameras} cameras save pictures`;
   return `${saving} of ${cameras} cameras ${saving === 1 ? "saves" : "save"} pictures`;
 }
 
+/**
+ * What a remote says on a test evening: without a game, and above the board during one. Its banner may be the only place
+ * where people can read that they can get in a picture, when there is no TV.
+ */
+export function remoteTestText(members: Member[]): { banner: string; hint: string } {
+  const cameras = members.filter(isActive).length;
+  const text = (what: string, hint: string) => ({
+    banner: `Test evening: ${what}. Enter every dart here.`,
+    hint: `${hint}: tap every dart`,
+  });
+  if (cameras === 0) return text("no camera scores", "No camera scores");
+  const saves = members.some(savesPictures);
+  if (cameras === 1) {
+    const does = saves ? "saves pictures" : "only watches";
+    return text(`the camera ${does}, and its darts don't count`, `The camera ${does}`);
+  }
+  const they = saves ? "save pictures" : "only watch";
+  return text(`the cameras ${they}, and their darts don't count`, `The cameras ${they}`);
+}
+
 /** For TV screens that don't show which devices there are. */
-export function PicturesLine({ members }: { members: Member[] }) {
-  const text = picturesText(members);
+export function PicturesLine({ room }: { room: RoomConnection }) {
+  const text = picturesText(room.members, room.testEvening);
   if (!text) return null;
   return (
-    <span className="device device--pictures" data-testid="device-pictures">
+    <span className="device device--ink" data-testid="device-pictures">
       <Camera aria-hidden="true" />
       {text}
     </span>
@@ -84,36 +118,48 @@ export function PicturesLine({ members }: { members: Member[] }) {
 }
 
 /**
- * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A camera that
- * names itself in its hello (an outside detector) is shown as "Camera: Garage rig": always after the role,
- * so a camera named "Remote" can't pass for one, and cut short when long (the full name is in the title).
+ * What the top bar says of the cameras, when there are any. One that names itself in its hello (an outside detector) is
+ * shown as "Camera: Garage rig": always after the role, so a camera named "Remote" can't pass for one.
  */
-export function DeviceDots({ members }: { members: Member[] }) {
+export function camerasText(members: Member[], testEvening: boolean): string {
+  const cameras = members.filter(isActive);
+  const pictures = picturesText(members, testEvening);
+  if (pictures) return pictures;
+  if (cameras.length > 1) return `${cameras.length} cameras`;
+  const name = cameras[0]?.name?.trim();
+  return name ? `Camera: ${name}` : cameras.length === 1 ? "Camera" : "Camera: not counting";
+}
+
+/**
+ * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A long name of a camera is cut
+ * short; all of it is in the title.
+ */
+export function DeviceDots({ room: { members, testEvening } }: { room: RoomConnection }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
-  const cameras = members.filter((m) => m.role === "camera");
-  const named = cameras.length === 1 ? cameras[0]!.name?.trim() : undefined;
-  const pictures = picturesText(members);
-  const cameraName =
-    pictures ?? (cameras.length > 1 ? `${cameras.length} cameras` : named ? `Camera: ${named}` : "Camera");
+  const pictures = picturesText(members, testEvening);
+  const cameraName = camerasText(members, testEvening);
   return (
     <>
       {(["camera", "remote"] as const).map((role) => {
         const on = has(role);
-        const name = role === "camera" ? cameraName : "Remote";
         const saves = role === "camera" && pictures !== null;
+        // Where people look when a dart isn't counted, so it says who scores.
+        const scores = role === "remote" && testEvening;
+        const name = role === "camera" ? cameraName : scores ? "Score on a remote" : "Remote";
+        const none = scores ? "No remote to score on" : `No ${role}`;
         return (
           <span
             key={role}
-            className={`device${on ? "" : " dim"}${saves ? " device--pictures" : ""}`}
+            className={`device${saves || scores ? " device--ink" : on ? "" : " dim"}`}
             data-testid={`device-${role}`}
-            title={on && role === "camera" && named ? cameraName : undefined}
+            title={on && role === "camera" && cameraName.startsWith("Camera: ") ? cameraName : undefined}
           >
             {saves ? (
               <Camera aria-hidden="true" />
             ) : (
               <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
             )}
-            {on ? name : `No ${role}`}
+            {on ? name : none}
           </span>
         );
       })}

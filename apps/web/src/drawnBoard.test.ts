@@ -410,3 +410,20 @@ describe("hints for a better spot", () => {
     expect(see(0.6, 50, 1100)).toBe("steep");
   });
 });
+
+it("takes the rings away when a person ends the visit, and gives them back when that is undone", () => {
+  const drawn = new DrawnBoard();
+  const dart = (x: number) => ({ type: "dart", dart: { segment: "S20", x, y: -110 } }) as const;
+  const rings = () => drawn.current().darts.map((p) => p.x);
+  drawn.event(dart(1));
+  drawn.event(dart(2));
+  drawn.visitOver();
+  drawn.visitOver();
+  expect(rings()).toEqual([]);
+  drawn.visitBack();
+  expect(rings()).toEqual([1, 2]);
+  drawn.visitOver();
+  drawn.event(dart(3));
+  drawn.visitBack();
+  expect(rings()).toEqual([3]);
+});

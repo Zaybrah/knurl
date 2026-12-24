@@ -22,6 +22,8 @@ export interface TrainingEvening {
   /** Their numbers, in the order in which they are called A, B and so on. */
   phones: number[];
   testOnly: boolean;
+  /** People scored by hand here, so it stays test only. */
+  test: boolean;
   going: boolean;
   /** `changed`: a picture or a change of the score came after the last download. */
   downloaded: "yes" | "changed" | "no";
@@ -79,6 +81,9 @@ const PROBLEMS: Record<number, TrainingProblem> = {
   ...{ 401: "code", 404: "missing", 413: "too-large", 429: "too-many" },
 };
 
+/** A server that takes the connection and never answers. Deleting a lot takes a while. */
+const GIVE_UP_MS = 30_000;
+
 /** Whoever asks: the owner with the private code, or a phone with its own key. */
 export type Asker = { code: string } | { key: string };
 
@@ -88,7 +93,11 @@ export async function askTraining<T = void>(
   path = "",
   body?: object,
 ): Promise<T> {
-  const text = await (await send(asker, method, path, body)).text();
+  // The limit is for all of it: headers can come without the rest.
+  const res = await send(asker, method, path, body, AbortSignal.timeout(GIVE_UP_MS));
+  const text = await res.text().catch(() => {
+    throw new TrainingError("offline");
+  });
   return (text ? JSON.parse(text) : undefined) as T;
 }
 

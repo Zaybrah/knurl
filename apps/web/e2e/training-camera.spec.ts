@@ -40,8 +40,12 @@ test.describe("training pictures on the camera page", () => {
     test.setTimeout(120_000);
     const p = await open(browser);
     await p.go();
-    await expect.poll(p.stored, { timeout: 15_000 }).toEqual([["dart", 0, false]]);
-    const [first] = p.sent;
+    await expect.poll(p.stored, { timeout: 15_000 }).toEqual([
+      ["empty", 0, false],
+      ["dart", 0, false],
+    ]);
+    const [empty, first] = p.sent;
+    expect(empty!.info).toMatchObject({ room: p.room, game: p.game, tips: [] });
     expect(first!.info).toMatchObject({ room: p.room, game: p.game, dart: 1, moved: false, model: manifest.file });
     expect(first!.info.tips).toMatchObject([{ segment: "DB" }]);
     expect(first!.url).not.toContain(p.key);
@@ -55,6 +59,7 @@ test.describe("training pictures on the camera page", () => {
 
     await p.remote({ type: "throw", dart: { segment: "T20" } });
     await expect.poll(p.stored).toEqual([
+      ["empty", 0, false],
       ["dart", 0, false],
       ["person", 0, false],
     ]);
@@ -63,18 +68,18 @@ test.describe("training pictures on the camera page", () => {
     await p.away(true);
     await p.camera.waitForTimeout(500);
     await p.remote({ type: "throw", dart: { segment: "S5" } });
-    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(3);
-    expect((await p.stored())[2]).toEqual(["person", 0, true]);
-    expect(p.sent[2]!.info).toMatchObject({ board: null, tips: [] });
+    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(4);
+    expect((await p.stored())[3]).toEqual(["person", 0, true]);
+    expect(p.sent[3]!.info).toMatchObject({ board: null, tips: [] });
     // Back, and gone again for more than ten seconds.
     await expect(p.camera.getByTestId("detector-status")).toHaveText("Board not in view");
     await p.away(false);
-    await expect(p.camera.getByTestId("detector-status")).toHaveText("Ready");
+    await expect(p.camera.getByTestId("detector-status")).toHaveText("Take the darts out");
     await p.away(true);
     await p.camera.waitForTimeout(8000);
-    expect(p.sent).toHaveLength(3);
-    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(4);
-    expect((await p.stored())[3]).toEqual(["no-board", 0, true]);
+    expect(p.sent).toHaveLength(4);
+    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(5);
+    expect((await p.stored())[4]).toEqual(["no-board", 0, true]);
     await p.ctx.close();
   });
 
@@ -92,7 +97,7 @@ test.describe("training pictures on the camera page", () => {
     await p.camera.unroute(PICTURES);
     await p.camera.reload();
     await expect.poll(async () => (await p.stored()).length, { timeout: 15_000 }).toBeGreaterThan(0);
-    expect((await p.stored())[0]).toEqual(["dart", 0, false]);
+    expect((await p.stored())[0]).toEqual(["empty", 0, false]);
     await p.ctx.close();
   });
 
@@ -101,9 +106,10 @@ test.describe("training pictures on the camera page", () => {
     await p.camera.route(PICTURES, (route) => route.abort());
     await p.go();
     await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(p.darts).toBe(1);
     await p.remote({ type: "throw", dart: { segment: "T20" } });
     await p.camera.waitForTimeout(1000);
-    // Two wait on the phone, which the server never had. Then everything is deleted.
+    // These wait on the phone, and the server never had them. Then everything is deleted.
     await asOwner("DELETE", "/pictures");
     await p.camera.unroute(PICTURES);
     p.sent.length = 0;
@@ -114,7 +120,7 @@ test.describe("training pictures on the camera page", () => {
     const now = await deletes();
     await p.remote({ type: "undo" });
     await expect.poll(p.stored, { timeout: 15_000 }).toContainEqual(["person", 0, false]);
-    // Of the two that waited, at most one was sent before the phone heard of it, and that was refused. All that is
+    // Of those that waited, at most one was sent before the phone heard of it, and that was refused. All that is
     // stored was made after it.
     const numbers = p.sent.map((x) => x.info.deletes);
     const old = numbers.filter((n) => n !== now);
@@ -144,7 +150,7 @@ test.describe("training pictures on the camera page", () => {
         db.close();
         return count;
       });
-    await expect.poll(waiting).toBe(1);
+    await expect.poll(waiting).toBe(2);
     // The camera page stays open: it has to let go of its storage, and stop.
     // At /training, without the code: the phone is on, and is turned off.
     await p.helper.goto(`${TRAINING_URL}/training`);

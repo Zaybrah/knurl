@@ -2,6 +2,8 @@ import { Detector as ModelDetector, type DetectionResult } from "@knurl/detector
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
+import { looksEmpty } from "./emptyFirst";
+import { reportError } from "./errors";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
 export const MODEL_URL = `/models/${manifest.file}`;
@@ -14,23 +16,54 @@ const EMPTY_FRAMES = 3;
 /** More than a visit has: print on the board can look like a dart, and must not take the place of a real one. */
 const MAX_TIPS = 10;
 
+/** Model files of earlier versions, which a phone can still have in its browser's cache. */
+const OLD_MODELS = ["knurl-darts-0.1.0.onnx"].filter((file) => file !== manifest.file);
+
+/**
+ * Frees the 12.5 MB that an earlier model takes on this phone. A page can't delete from the browser's cache, but it can
+ * ask for the file again: the server no longer has it, and that answer takes its place. Asks first whether the server
+ * has it, because then it would only be downloaded again. (Not with `only-if-cached`: not every browser keeps to it.)
+ */
+export async function dropOldModels(): Promise<void> {
+  for (const file of OLD_MODELS) {
+    const url = `/models/${file}`;
+    try {
+      const there = await fetch(url, { method: "HEAD", cache: "no-store" });
+      if (there.status === 404) await fetch(url, { cache: "reload" });
+    } catch {
+      // No connection: the next time will do.
+    }
+  }
+}
+
 /** The source id on throws from the camera model. */
 export const MODEL_SOURCE = "knurl-onnx";
 
 /**
- * Whether this server has the model file. The app shell answers unknown paths in some setups, so an
- * HTML answer means no.
+ * Whether this server has the model file, or "unknown" when it gives no answer to that. The app shell answers unknown
+ * paths in some setups, so an HTML answer means no.
  */
-export async function modelInstalled(): Promise<boolean> {
+export async function modelInstalled(): Promise<boolean | "unknown"> {
   try {
     const res = await fetch(MODEL_URL, { method: "HEAD", cache: "no-store" });
+    // Something in front of the server, such as a proxy during an update.
+    if (res.status >= 500) return "unknown";
     return res.ok && !(res.headers.get("content-type") ?? "").includes("text/html");
   } catch {
-    return false;
+    return "unknown";
   }
 }
 
+/** To the server's log, because otherwise only the person with the phone knows. With the step, and what ran the model. */
+function reportModelError(step: string, on: string, e: unknown): void {
+  const error = new Error(`Camera model: ${step} failed (${on}): ${e instanceof Error ? e.message : String(e)}`);
+  if (e instanceof Error && e.stack) error.stack = e.stack;
+  reportError(error);
+}
+
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
+  visitOver: () => void;
+  visitBack: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
 }
@@ -75,11 +108,15 @@ export function cameraModelDetector(
   let lastFrame = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
+  let step = "";
   const load = async () => {
+    step = "loading ONNX Runtime";
     const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
+    step = "starting the model";
     ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
     const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true, maxDarts: MAX_TIPS });
+    void dropOldModels();
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
@@ -88,20 +125,17 @@ export function cameraModelDetector(
         release: () => model.release(),
         async detect(video, stopped) {
           // Rejects after a stop, so nothing below hears of an old frame.
-          const r = await model.detect(video, { stopped });
+          const r = await model.detect(video, { stopped }).catch((e: unknown) => {
+            if (!stopped?.()) reportModelError("looking at a frame", model.backend, e);
+            throw e;
+          });
           lastFrame = Date.now();
           onFrame(r, video, model.lookedAt);
-          emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
+          emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
-          return {
-            boardFound: r.boardFound,
-            darts: r.darts.map((d) => ({
-              boardX: d.boardX,
-              boardY: d.boardY,
-              segment: d.segment,
-              confidence: d.confidence,
-            })),
-          };
+          const tips = (darts: DetectionResult["darts"]) =>
+            darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));
+          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others) };
         },
       },
     });
@@ -118,11 +152,14 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
+        reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }
       if (!ctx.signal.aborted) await inner.start(ctx);
     },
     stop: () => inner?.stop() ?? Promise.resolve(),
+    visitOver: () => inner?.visitOver?.(),
+    visitBack: () => inner?.visitBack?.(),
     lastFrameAt: () => lastFrame,
   };
 }

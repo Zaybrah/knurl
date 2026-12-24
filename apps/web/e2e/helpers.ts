@@ -105,3 +105,9 @@ export async function expectOpen(page: Page, timeout = 10_000): Promise<void> {
     throw new Error(`The room connection did not open.\n  ${details}`, { cause: e });
   }
 }
+
+/** What the camera page says when it sees the board: without a game, or during one. */
+export const SEES_BOARD = /^(Board found|Counting darts)$/;
+
+/** On a phone that is asked who counts, or one on which people tap. */
+export const letCameraCount = (camera: Page) => camera.getByRole("button", { name: "Try the camera" }).click();

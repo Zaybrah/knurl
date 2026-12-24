@@ -1,3 +1,4 @@
+import type { Member } from "@knurl/protocol";
 import {
   playerStats,
   rematchConfig,
@@ -6,11 +7,11 @@ import {
   type GameState,
   type TurnSummary,
 } from "@knurl/rules";
-import { Board, Button, DartSlots, Legs, spokenSegment, type BoardSelection } from "@knurl/ui";
+import { Banner, Board, Button, DartSlots, Legs, spokenSegment, type BoardSelection } from "@knurl/ui";
 import { Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "wouter";
-import { PhoneBar } from "../components/Bars";
+import { PhoneBar, remoteTestText } from "../components/Bars";
 import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
@@ -75,6 +76,13 @@ function savedInput(): Input {
   }
 }
 
+/** Tapping cameras have no status: they don't score by themselves. */
+function testEnded(members: Member[]): string {
+  const cameras = members.filter((m) => m.role === "camera" && m.camera).length;
+  const again = ["", " The camera scores again."][cameras] ?? " The cameras score again.";
+  return `The test evening has ended.${again}`;
+}
+
 interface SlotRef {
   turn: number;
   index: number;
@@ -130,6 +138,14 @@ export function Remote({ code }: { code: string }) {
       ? selection
       : null;
   if (selection && !selected) setSelection(null);
+  // Otherwise people would go on entering darts that the camera counts too. Until the next game starts.
+  const [test, setTest] = useState({ on: room.testEvening, ended: false, game: snapshot?.id });
+  if (room.testEvening !== test.on) {
+    // With a game open there is no place for the banner.
+    const playing = game !== null && !game.finished;
+    setTest({ on: room.testEvening, ended: test.on && !playing, game: snapshot?.id });
+    if (test.on && playing) setToast({ text: testEnded(room.members), long: true });
+  } else if (test.ended && snapshot && snapshot.id !== test.game) setTest({ ...test, ended: false });
   // Commands the server refused (another device moved the game on first): say which, and why.
   const [seenDropped, setSeenDropped] = useState(room.dropped);
   if (room.dropped !== seenDropped) {
@@ -170,6 +186,11 @@ export function Remote({ code }: { code: string }) {
         {region}
         <main className="phone">
           <PhoneBar code={code} room={room} />
+          {(room.testEvening || test.ended) && (
+            <Banner tone="info">
+              {room.testEvening ? remoteTestText(room.members).banner : testEnded(room.members)}
+            </Banner>
+          )}
           {game?.finished && (
             <section className="stack" aria-label="Result">
               <GameResult game={game} as="h2" className="phone-title" />
@@ -222,7 +243,8 @@ export function Remote({ code }: { code: string }) {
   const current = currentTurn(game);
   const previous = game.previousTurn ?? undefined;
   const lastDart = current.darts.at(-1);
-  const totalMode = game.kind === "x01" && input === "total";
+  // On a test evening every dart counts: a total doesn't say where they landed. The choice itself is kept for later.
+  const totalMode = game.kind === "x01" && input === "total" && !room.testEvening;
 
   const at = () => expectFrom(snapshot!.id, game);
   const enter = (dart: Dart) => {
@@ -329,7 +351,11 @@ export function Remote({ code }: { code: string }) {
           room={room}
           offline="Connection lost. Keep scoring: your taps are kept and sent when it is back."
           offlineLine={`Offline · ${waitingCount === 0 ? "nothing" : waitingCount} waiting`}
-          context={`${gameLabel(game.log.config).split(" · ")[0]}${game.legsToWin > 1 ? ` · Leg ${game.leg + 1}` : ""}`}
+          context={
+            room.testEvening
+              ? "Test evening"
+              : `${gameLabel(game.log.config).split(" · ")[0]}${game.legsToWin > 1 ? ` · Leg ${game.leg + 1}` : ""}`
+          }
         />
         <div className="remote-head" data-testid="remote-player">
           <div>
@@ -376,7 +402,7 @@ export function Remote({ code }: { code: string }) {
             </span>
           </p>
         )}
-        {game.kind === "x01" && (
+        {game.kind === "x01" && !room.testEvening && (
           <Seg
             label="Score by"
             hideLabel
@@ -475,7 +501,9 @@ export function Remote({ code }: { code: string }) {
                               ? lastDart
                                 ? "This visit has darts: finish it on the board (Darts)"
                                 : "Enter the visit's score"
-                              : "Tap where the dart landed"}
+                              : room.testEvening
+                                ? remoteTestText(room.members).hint
+                                : "Tap where the dart landed"}
             </p>
           )}
         </div>

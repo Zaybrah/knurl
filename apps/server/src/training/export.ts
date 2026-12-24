@@ -52,8 +52,8 @@ pictures.jsonl: one line per picture.
   tips: the darts the model saw, in pixels
   moved: the camera stands somewhere else than at the picture before
   model and app: the versions
-  check: an empty board at the start of a game. The phone takes it for empty because the model sees no darts, so one
-         that the model misses can still be in it. Don't train on it before someone has looked at it
+  check: an empty board. The phone takes it for empty because the model sees no darts, so one that the model misses
+         can still be in it. Don't train on it before someone has looked at it
 
 visits.jsonl: one line per visit in the score.
   game and turn: the same numbers as for the pictures
@@ -64,14 +64,14 @@ visits.jsonl: one line per visit in the score.
             undone and maybe played again. Then it isn't known who entered these darts, and some of the pictures may
             show other ones
   check: it isn't certain that these darts belong to the pictures, because complete is false, because a picture shows
-         a dart that isn't in the score, or because what a camera saw last isn't all that is in the score. Don't train on these before someone has looked at them
+         a dart that isn't in the score, or because what a camera saw last isn't all that is in the score. Don't train
+         or test on these before someone has looked at them. A visit of which only a total was entered has it too, and
+         can't be used at all: nobody knows where those darts landed
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
 `;
 
 const isDarts = (turn: Turn): turn is Extract<Turn, readonly unknown[]> => Array.isArray(turn);
-/** Later on, the camera has seen the darts come out before it calls the board empty. Not in a game's first turn. */
-const perhapsEmpty = ({ why, turn }: StoredPicture) => why === "empty" && turn === 0;
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** Whether these darts may not be the ones in the pictures: then someone has to look first. */
@@ -116,7 +116,7 @@ export async function* exportEntries(
       yield { name: `${folder}/${file}`, data };
       const seconds = Math.round((takenAt - e.from) / 1000);
       const info = { file, phone: letter, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
-      lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: perhapsEmpty(p) }));
+      lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty" }));
     }
     const visits = e.visits.map((v) => {
       const mine = e.pictures.filter((p) => p.game === v.game && p.turn === v.turn);

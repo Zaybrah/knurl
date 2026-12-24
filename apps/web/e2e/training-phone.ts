@@ -1,6 +1,8 @@
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { unpackPicture, type TrainingPicture } from "@knurl/protocol/training";
 import { expect, type Browser, type Page } from "@playwright/test";
+import { SEES_BOARD } from "./helpers";
+import { dartsInScene } from "./drawn-dart";
 import { fakeModel } from "./fake-model";
 import { addPhone, asOwner, playedRoom, TRAINING_URL } from "./training-server";
 
@@ -13,7 +15,10 @@ async function emptyRoom(page: Page): Promise<string> {
   return ((await (await page.request.post(`${TRAINING_URL}/api/rooms`)).json()) as { code: string }).code;
 }
 
-/** A phone that scores with the model, with a drawn board for a camera, in a room where a game goes on. */
+/**
+ * A phone that scores with the model, with a drawn board for a camera, in a room where a game goes on. Then it makes a picture
+ * of the empty board, and then of a dart in the bull.
+ */
 export async function trainingPhone(
   browser: Browser,
   { saving = true, playing = true, viewport = { width: 390, height: 844 } } = {},
@@ -24,7 +29,7 @@ export async function trainingPhone(
     permissions: ["camera"],
     serviceWorkers: "block",
   });
-  const body = Buffer.from(fakeModel({ blinded: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
@@ -38,11 +43,13 @@ export async function trainingPhone(
     },
     [phone, saving] as const,
   );
+  // Long enough for a picture of the empty board first.
+  await dartsInScene(ctx, playing, 1500);
   await ctx.addInitScript(({ outer, inner }) => {
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [1920, 1080];
     const c = canvas.getContext("2d")!;
-    const page = Object.assign(window, { away: false });
+    const page = Object.assign(window as unknown as { seesDart: () => boolean }, { away: false });
     const disc = (r: number, colour: string) => {
       c.beginPath();
       c.arc(960, 540, r, 0, 7);
@@ -56,6 +63,7 @@ export async function trainingPhone(
         disc(500, "#111");
         disc(outer, "#2a8a52");
         disc(inner, "#e8dcc0");
+        disc(20, page.seesDart() ? "#fff" : "#111");
       }
       // A live camera is never perfectly still, and never gives the same picture twice.
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
@@ -95,7 +103,7 @@ export async function trainingPhone(
   const go = async (again = false) => {
     if (again) await camera.reload();
     else await camera.goto(`${TRAINING_URL}/r/${at.room}/camera`);
-    await expect(camera.getByTestId("detector-status")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
   };
   const stored = async () => {
     const { evenings } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };

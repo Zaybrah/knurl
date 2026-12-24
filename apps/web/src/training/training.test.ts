@@ -21,7 +21,7 @@ const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, ho
 const NOW = at(24, 9);
 const evening: TrainingEvening = {
   ...{ id: "ab12", from: at(23, 20), to: at(23, 22, 10), pictures: 184, bytes: 36_800_000, phones: [1, 2] },
-  ...{ testOnly: false, going: false, downloaded: "yes" },
+  ...{ testOnly: false, test: false, going: false, downloaded: "yes" },
 };
 
 describe("the words on the page", () => {
@@ -197,6 +197,30 @@ describe("asking the server", () => {
     expect(fetched.mock.calls).toHaveLength(0);
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
     expect(await problem()).toEqual(["offline", null]);
+  });
+
+  it("gives up on a server that takes the question and never answers, or stops halfway", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(), ms);
+      return c.signal;
+    });
+    const stuck = (signal: AbortSignal) =>
+      new Promise<never>((_, reject) =>
+        signal.addEventListener("abort", () => reject(new DOMException("", "AbortError"))),
+      );
+    for (const fetched of [
+      (_: string, { signal }: RequestInit) => stuck(signal!),
+      (_: string, { signal }: RequestInit) => Promise.resolve({ ok: true, text: () => stuck(signal!) }),
+    ]) {
+      vi.stubGlobal("fetch", fetched);
+      const asked = askTraining({ key: "k" }, "GET", "/phone").catch((e: unknown) => (e as TrainingError).problem);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await asked).toBe("offline");
+    }
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("knows a server that doesn't collect pictures", async () => {
