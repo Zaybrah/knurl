@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 const frame = {} as CanvasImageSource;
-const place = () => ({ game: "g1", turn: 4, darts: 0 });
+const place = () => ({ game: "g1", turn: 4, darts: 0, segments: [] });
 const look = (darts = 0, boardFound = true): Look => ({
   boardFound,
   calibration: CALIBRATION_MM.map((p) => ({ x: 960 + 1.2 * p.x, y: 540 + 1.2 * p.y, confidence: 0.9 })),

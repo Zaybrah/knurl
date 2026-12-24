@@ -1547,7 +1547,7 @@ describe("looking and downloading", () => {
     for (const never of ["Annemarie", "Bob", "ROOM22", s.game, s.a.key, CODE]) expect(all).not.toContain(never);
   });
 
-  it("asks to look at an empty board from the start of a game, where a missed dart can still be in it", async () => {
+  it("asks to look at every picture of an empty board, where a missed dart can still be in it", async () => {
     const s = await evening();
     for (const turn of [0, 1])
       await s.send(s.b.key, { game: s.game, turn, why: "empty", tips: [] }, s.picture(6 + turn));
@@ -1565,7 +1565,7 @@ describe("looking and downloading", () => {
       ["person", 1, false],
       ["no-board", 1, false],
       ["empty", 0, true],
-      ["empty", 1, false],
+      ["empty", 1, true],
     ]);
   });
 
