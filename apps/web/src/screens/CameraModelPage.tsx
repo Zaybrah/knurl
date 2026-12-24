@@ -10,6 +10,7 @@ import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
+import { MeasurePanel, wantsToMeasure } from "../components/MeasurePanel";
 import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
@@ -174,6 +175,7 @@ export function CameraModelPage({
 
   return (
     <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
+      {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} />}
       <div className="camera-screen">
         <div className="camera-bar">
           <div className="camera-bar__room">

@@ -2064,3 +2064,17 @@ a {
 .on-tv p:empty {
   display: none;
 }
+.measure {
+  padding: var(--k-space-4);
+  border: 2px solid var(--k-brass);
+  border-radius: var(--k-radius-md);
+}
+.measure textarea {
+  width: 100%;
+  padding: var(--k-space-3);
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-surface);
+  color: var(--k-ink-muted);
+  font: var(--k-text-xs) monospace;
+}

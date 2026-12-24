@@ -291,3 +291,30 @@ for (const [what, breakIt] of Object.entries({
     await expect(p.status).toHaveText("Counting darts");
     await p.ctx.close();
   });
+
+test("measures the camera with one button, shows that it does, and gives a result to copy", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser, { viewport: SIZES["320x568"] });
+  await expect(p.camera.getByTestId("measure")).toHaveCount(0);
+  await screen(p.tv, p.code, "tv");
+  await p.camera.goto(`/r/${p.code}/camera?measure`);
+  await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
+  await noProblems(p.camera, "before measuring");
+  await shot(p.camera, "measure-before");
+  await p.camera.getByRole("button", { name: "Start measuring" }).click();
+  await expect(p.camera.getByText("Measuring, part 1 of 3: without video.")).toBeVisible();
+  await expect(p.camera.getByTestId("measure-left")).toHaveText(/^4:5\d left\.$/);
+  await noProblems(p.camera, "measuring");
+  await shot(p.camera, "measuring");
+  await p.camera.waitForTimeout(3000);
+  await p.camera.getByRole("button", { name: "Stop measuring" }).click();
+  const result = p.camera.getByLabel("The result");
+  await expect(result).toHaveValue(
+    /^Knurl: the camera with and without video\nWithout video, 0:0\d: [\d.]+ looks a second/,
+  );
+  await expect(result).toHaveValue(/\nBattery: (?!one moment).+\nBrowser: Mozilla/);
+  expect(await result.inputValue()).not.toContain(p.code);
+  await noProblems(p.camera, "measured");
+  await shot(p.camera, "measured");
+  await p.ctx.close();
+});

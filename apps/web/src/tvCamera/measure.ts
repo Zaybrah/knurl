@@ -8,6 +8,7 @@ export const PLAN = [
 ] as const;
 /** The lowest speed is over so long: that is what decides whether a dart is missed. */
 const SPAN_MS = 5000;
+const TICK_MS = 250;
 
 export interface Part {
   video: boolean;
@@ -16,9 +17,17 @@ export interface Part {
   looks: number[];
   /** How much of this part the picture was on the TV. */
   shownMs: number;
+  /** How often the video stopped because the camera looked too little. */
+  stops: number;
+  /** How much of this part the page was out of view, for example behind the lock screen. */
+  hiddenMs: number;
 }
 
 const perSecond = (looks: number, ms: number) => (ms > 0 ? (looks * 1000) / ms : 0);
+export const clock = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 /** The fewest looks a second over any five seconds, second by second. */
 export function lowest({ looks, ms }: Pick<Part, "looks" | "ms">): number {
@@ -31,18 +40,142 @@ export function lowest({ looks, ms }: Pick<Part, "looks" | "ms">): number {
 }
 
 /** As text to copy. Nothing in it says where someone is: no address and no room. */
-export function measured(parts: readonly Part[], browser: string): string {
+export function measured(parts: readonly Part[], battery: string, browser: string): string {
   const one = (n: number) => n.toFixed(1);
-  const lines = parts.map((part) => {
+  const lines = parts.flatMap((part) => {
     const minutes = Array.from({ length: Math.ceil(part.ms / MINUTE) }, (_, i) => {
-      const length = Math.min(MINUTE, part.ms - i * MINUTE);
       const n = part.looks.filter((t) => t >= i * MINUTE && t < (i + 1) * MINUTE).length;
-      return one(perSecond(n, length));
+      return one(perSecond(n, Math.min(MINUTE, part.ms - i * MINUTE)));
     });
-    const shown = part.video
-      ? `, on the TV ${Math.round((100 * part.shownMs) / Math.max(1, part.ms))}% of the time`
-      : "";
-    return `${part.video ? "With video" : "Without video"}: ${one(perSecond(part.looks.length, part.ms))} looks a second, lowest ${one(lowest(part))}${shown}\n  each minute: ${minutes.join(" ")}`;
+    return [
+      `${part.video ? "With" : "Without"} video, ${clock(part.ms)}: ${one(perSecond(part.looks.length, part.ms))} looks a second, lowest ${one(lowest(part))}`,
+      `  each minute: ${minutes.join(" ")}`,
+      ...(part.video ? [`  on the TV for ${clock(part.shownMs)}, times stopped by itself: ${part.stops}`] : []),
+      ...(part.hiddenMs >= 1000 ? [`  the page was out of view for ${clock(part.hiddenMs)}`] : []),
+    ];
   });
-  return ["Knurl: the camera with and without video", ...lines, `Browser: ${browser}`].join("\n");
+  return ["Knurl: the camera with and without video", ...lines, `Battery: ${battery}`, `Browser: ${browser}`].join(
+    "\n",
+  );
+}
+
+interface Battery {
+  charging: boolean;
+  level: number;
+}
+
+/** What it needs of the page. */
+export interface Measurable {
+  /** Turns the video on or off. */
+  turn(on: boolean): void;
+  video(): "shown" | "slow" | "other";
+  /** Null when the browser doesn't say. */
+  battery(): Promise<Battery | null>;
+  isHidden(): boolean;
+  browser: string;
+}
+
+export interface Measurement {
+  /** Null when nothing is being measured. */
+  now: { part: number; of: number; video: boolean; leftMs: number } | null;
+  /** To copy, once it is done or stopped. */
+  result: string | null;
+}
+
+const say = (b: Battery | null) =>
+  b ? `${Math.round(b.level * 100)}%, ${b.charging ? "charging" : "not charging"}` : null;
+
+/** Goes through the plan by itself, and leaves the switch as it was. */
+export class Measuring {
+  private state: Measurement = { now: null, result: null };
+  private readonly listeners = new Set<() => void>();
+  private parts: Part[] = [];
+  private began = 0;
+  private tickedAt = 0;
+  private was: ReturnType<Measurable["video"]> = "other";
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private battery: Promise<Battery | null> = Promise.resolve(null);
+  private wasOn = false;
+
+  constructor(
+    private readonly page: Measurable,
+    private readonly plan: readonly { video: boolean; ms: number }[] = PLAN,
+  ) {}
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  readonly current = (): Measurement => this.state;
+
+  start(wasOn: boolean): void {
+    if (this.state.now) return;
+    this.wasOn = wasOn;
+    this.parts = [];
+    this.battery = this.page.battery().catch(() => null);
+    this.next();
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+  }
+
+  /** The model looked at a picture. */
+  readonly looked = (at: number): void => {
+    if (this.state.now) this.parts.at(-1)!.looks.push(at - this.began);
+  };
+
+  /** Also when someone doesn't want to wait for the end: what there is so far can be copied. */
+  readonly stop = (): void => {
+    if (!this.state.now) return;
+    this.count();
+    clearInterval(this.timer);
+    this.page.turn(this.wasOn);
+    const parts = this.parts;
+    this.set({ now: null, result: measured(parts, "one moment", this.page.browser) });
+    void Promise.all([this.battery, this.page.battery().catch(() => null)]).then(([before, after]) => {
+      const text =
+        before && after ? `${say(before)} at the start, ${say(after)} at the end` : "the browser doesn't say";
+      if (!this.state.now && this.parts === parts)
+        this.set({ now: null, result: measured(parts, text, this.page.browser) });
+    });
+  };
+
+  private tick(): void {
+    this.count();
+    const part = this.plan[this.parts.length - 1]!;
+    if (this.parts.at(-1)!.ms >= part.ms) return this.parts.length < this.plan.length ? this.next() : this.stop();
+    this.tell();
+  }
+
+  private next(): void {
+    const { video } = this.plan[this.parts.length]!;
+    this.parts.push({ video, ms: 0, looks: [], shownMs: 0, stops: 0, hiddenMs: 0 });
+    this.began = this.tickedAt = performance.now();
+    this.was = "other";
+    this.page.turn(video);
+    this.tell();
+  }
+
+  private count(): void {
+    const part = this.parts.at(-1)!;
+    const now = performance.now();
+    const passed = now - this.tickedAt;
+    this.tickedAt = now;
+    part.ms = now - this.began;
+    const is = this.page.video();
+    if (is === "shown") part.shownMs += passed;
+    if (is === "slow" && this.was !== "slow") part.stops++;
+    this.was = is;
+    if (this.page.isHidden()) part.hiddenMs += passed;
+  }
+
+  private tell(): void {
+    const { video, ms } = this.plan[this.parts.length - 1]!;
+    const leftMs = Math.ceil((ms - this.parts.at(-1)!.ms) / 1000) * 1000;
+    if (this.state.now?.part === this.parts.length && this.state.now.leftMs === leftMs) return;
+    this.set({ now: { part: this.parts.length, of: this.plan.length, video, leftMs }, result: null });
+  }
+
+  private set(state: Measurement): void {
+    this.state = state;
+    for (const listener of this.listeners) listener();
+  }
 }

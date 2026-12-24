@@ -3,6 +3,7 @@ import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import type { DetectorStatus } from "@knurl/protocol/detector";
 import { reportError } from "../errors";
 import { boardSquare } from "../training/square";
+import { Measuring } from "./measure";
 import { SteadySquare } from "./steadySquare";
 import { TvCamera, type Link, type Situation, type TvState } from "./tvCamera";
 import { videoLink } from "./videoLink";
@@ -24,6 +25,10 @@ export interface OnTvState {
   tv: TvState;
 }
 
+/** Only some browsers say. */
+const battery = async () =>
+  (await (navigator as { getBattery?: () => Promise<{ charging: boolean; level: number }> }).getBattery?.()) ?? null;
+
 const wasOn = () => {
   try {
     return sessionStorage.getItem(KEY) === "1";
@@ -41,6 +46,18 @@ export class OnTv {
   private readonly listeners = new Set<() => void>();
   private readonly square = new SteadySquare();
   private readonly tv: TvCamera;
+  /** For the page with ?measure. */
+  readonly measuring = new Measuring({
+    turn: (on) => this.turn(on),
+    video: () => {
+      const { tv } = this.state;
+      return tv.is === "shown" ? "shown" : tv.is === "stopped" && tv.why === "slow" ? "slow" : "other";
+    },
+    // Not the object itself: it changes along.
+    battery: () => battery().then((b) => b && { charging: b.charging, level: b.level }),
+    isHidden: () => document.visibilityState !== "visible",
+    browser: navigator.userAgent,
+  });
   private send: (m: ClientMessageInput) => void = () => undefined;
   private situation: Situation = {
     ...{ on: false, connected: false, screens: [], game: null },
@@ -124,6 +141,7 @@ export class OnTv {
     try {
       const at = performance.now();
       this.tv.looked(at);
+      this.measuring.looked(at);
       this.video = video;
       const shape = `${frame.width} ${frame.height}`;
       if (shape !== this.frame) this.square.forget();
@@ -138,6 +156,7 @@ export class OnTv {
   }
 
   close(): void {
+    this.measuring.stop();
     this.tv.close();
     this.draw(false);
   }
