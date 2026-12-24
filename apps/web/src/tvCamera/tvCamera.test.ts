@@ -11,7 +11,10 @@ const PLAYING: Situation = {
   ...{ legOver: false, seesBoard: true, paused: false },
 };
 
-function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?: boolean; sending?: boolean } = {}) {
+function setup(
+  start: Partial<Situation> = {},
+  breaks: { link?: boolean; offer?: boolean; sending?: boolean; enoughLooks?: number | undefined } = {},
+) {
   const sent: { to: string; data: VideoSignal }[] = [];
   const out: boolean[] = [];
   const links: { up: () => void; lost: () => void; closed: boolean; sends: boolean; answer?: string }[] = [];
@@ -44,6 +47,7 @@ function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?:
     failed: (step) => void failed.push(step),
     note: (what) => void notes.push(what),
     newCall: () => `call${++calls}`,
+    enoughLooks: breaks.enoughLooks,
   });
   let now = { ...PLAYING, ...start };
   const change = (next: Partial<Situation>) => tv.update((now = { ...now, ...next }));
@@ -341,6 +345,20 @@ describe("why the pictures stop", () => {
     expect([s.state(), s.links.length]).toEqual([{ is: "stopped", why: "slow" }, 1]);
     s.change({ game: "g2" });
     expect([s.state(), s.links.length]).toEqual([{ is: "connecting" }, 2]);
+  });
+
+  it("needs three looks a second, unless a test says otherwise", async () => {
+    for (const [enoughLooks, perSecond, is] of [
+      [undefined, 3.4, "shown"],
+      [undefined, 2.6, "stopped"],
+      [0, 0.5, "shown"],
+      [1000, 10, "stopped"],
+    ] as const) {
+      const s = setup({}, { enoughLooks });
+      await s.shows();
+      await s.look(perSecond, 8000);
+      expect(s.state(), `${enoughLooks}, ${perSecond} a second`).toMatchObject({ is });
+    }
   });
 
   it("also notices when the camera doesn't look at all, but not while nothing is sent", async () => {
