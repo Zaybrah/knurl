@@ -89,7 +89,7 @@ Several phones can watch the same board, and each dart counts once. A second pho
 
 **To set it up:**
 
-1. Put the phones in different places, for example one a little to the left of the board and one a little to the right. Not too far to the side: the model has never been tested at more than about 25 degrees from straight on. The camera page says so when the angle is very steep.
+1. Put the phones in different places, for example one a little to the left of the board and one a little to the right. Not too far to the side: on real photos the model was never tested at more than about 25 degrees from straight on. The camera page says so when the angle is very steep.
 2. Open the same room on both, choose **Camera**, and then **Try the camera**.
 3. Aim each phone until it says "Board found" and the drawn lines lie on the real wires.
 4. Take all darts out of the board, and start a game on the TV or a remote.
@@ -113,7 +113,7 @@ If one phone stops or loses the board, the others go on.
 - A dart next to a wire can change in the first 2 seconds, for example from T20 to T1, when the second phone sees it on the other side. A game that seemed won can go on because of that, or the other way around. The caller on the TV waits a second for it.
 - If the darts come out before the third one was thrown, the turn can wait up to 5 seconds, when the other phone still sees them. **Next player** on a remote always works at once.
 
-**What the tests say, and what they don't:** in simulated games two cameras got every dart of a visit right in about 80% of the visits, against 64% for one. The simulated cameras make the mistakes that the model made on its test photos, which show boards that it was trained on. On another board it makes many more mistakes (see above), and that two phones make theirs independently of each other is only an assumption.
+**What the tests say, and what they don't:** in simulated games, two cameras got more turns completely right than one. Those cameras made the mistakes that the first model, 0.1.0, made on its own test photos, and we assumed that two phones don't make the same mistakes. So we can't say how many turns come out right with two phones and the current model. With one phone, it made a mistake in half of the turns on the one real board we have tried.
 
 If you try it, a [camera log](camera-log.md) on both phones shows afterwards what each of them saw. For your own cameras, see [several cameras](protocol.md#several-cameras-view) in the protocol.
 
