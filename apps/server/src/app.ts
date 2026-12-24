@@ -344,7 +344,13 @@ export async function buildApp(o: AppOptions) {
 
   if (training && o.training?.code !== undefined)
     await app.register(trainingRoutes({ store: training, now }), { prefix: "/api/training" });
-  if (o.videoTest) await app.register(videoTest(o.videoTest === true ? {} : o.videoTest), { prefix: "/api/tv" });
+  if (o.videoTest) {
+    const options = o.videoTest === true ? {} : o.videoTest;
+    await app.register(
+      videoTest((req) => addressKey(clientAddress(req)), options),
+      { prefix: "/api/tv" },
+    );
+  }
 
   // Sockets per IP that haven't sent hello: the hello timeout is long (see helloTimeoutMs), so this caps
   // how many one address can hold open without joining. The total bounds them however many addresses

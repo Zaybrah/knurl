@@ -46,30 +46,36 @@ function connect(hello, onMessage, onLost) {
     ws.send(JSON.stringify(hello));
     timer = setInterval(function () { if (ws.readyState === 1) ws.send('{"k":"ping"}'); }, 25000);
   };
-  ws.onmessage = function (e) { onMessage(JSON.parse(e.data)); };
+  ws.onmessage = function (e) {
+    var m = JSON.parse(e.data);
+    // Another code can be on its way before this connection has closed.
+    if (m.k === "refused") { ws.onclose = null; clearInterval(timer); ws.close(); }
+    onMessage(m);
+  };
   ws.onclose = function () { clearInterval(timer); onLost(); };
   return function (m) { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
 }
-// Only addresses that work inside a home are given to the other device. What is counted here holds no address.
+// Only addresses that work inside a home are given to the other device, and only those are taken from it: someone can
+// have changed its page. What is counted here holds no address.
 function kindOf(address) {
-  if (/\\.local$/i.test(address)) return "hidden name";
-  if (/^(10\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.|169\\.254\\.)/.test(address)) return "home IPv4";
-  if (/^f[cd][0-9a-f]{2}:/i.test(address)) return "home IPv6";
+  if (/^[0-9a-f-]+\\.local$/i.test(address)) return "hidden name";
+  if (/^(10(\\.\\d{1,3}){3}|192\\.168(\\.\\d{1,3}){2}|172\\.(1[6-9]|2\\d|3[01])(\\.\\d{1,3}){2}|169\\.254(\\.\\d{1,3}){2})$/.test(address)) return "home IPv4";
+  if (/^f[cd][0-9a-f]{2}:[0-9a-f:]+$/i.test(address)) return "home IPv6";
   return null;
 }
 function onlyHome(sdp, counts) {
   var out = [];
-  var lines = sdp.split("\\r\\n");
+  var lines = sdp.split(/\\r\\n|\\n|\\r/);
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
-    if (line.indexOf("a=candidate:") === 0) {
+    if (/candidate:/i.test(line)) {
       var part = line.split(" ");
-      var kind = part[2].toLowerCase() === "udp" ? kindOf(part[4]) : null;
+      var kind = line.indexOf("a=candidate:") === 0 && (part[2] || "").toLowerCase() === "udp" && part[7] === "host" ? kindOf(part[4]) : null;
       var name = kind || "left out";
       counts[name] = (counts[name] || 0) + 1;
       if (!kind) continue;
     }
-    if (line.indexOf("c=IN ") === 0) line = "c=IN IP4 0.0.0.0";
+    if (/^\\s*c=/i.test(line)) line = "c=IN IP4 0.0.0.0";
     out.push(line);
   }
   return out.join("\\r\\n");
@@ -157,7 +163,7 @@ function tell(result, why, extra) {
   var m = { k: "state", result: result, why: why };
   for (var k in extra) m[k] = extra[k];
   var now = JSON.stringify(m);
-  if (now !== told) { told = now; send(m); }
+  if (now !== told) { told = now; send(m); setTimeout(details, 1000); }
 }
 function drop() {
   if (pc) { try { pc.close(); } catch (e) {} pc = null; }
@@ -182,7 +188,7 @@ function start(offer) {
   mine.ontrack = function (e) { note("video announced"); play(e.streams[0]); };
   if (!("ontrack" in RTC.prototype)) mine.onaddstream = function (e) { note("video announced"); play(e.stream); };
   mine.oniceconnectionstatechange = function () { note("connection " + mine.iceConnectionState); };
-  mine.setRemoteDescription({ type: "offer", sdp: offer }).then(function () {
+  mine.setRemoteDescription({ type: "offer", sdp: onlyHome(offer, {}) }).then(function () {
     return mine.createAnswer();
   }).then(function (answer) {
     return mine.setLocalDescription(answer);
@@ -212,7 +218,7 @@ function look() {
     if (!stopped) { stopped = true; note("picture stopped"); }
     return tell("The picture stopped.", "It was there for " + clock(lastMoved - from - first) + ".", { failed: true });
   }
-  if (first) return tell("There is a picture, after " + seconds(first) + ".", "It has been there for " + clock(Math.floor((now - from - first) / 10000) * 10000) + ".", { ok: true });
+  if (first) return tell("There is a picture, after " + seconds(first) + ".", "It has been there for " + clock(Math.floor((now - from - first) / 30000) * 30000) + ".", { ok: true });
   if (now - from < 15000) return;
   var linked = pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed";
   tell("No picture after 15 seconds.", linked ? "The phone and this TV are connected, but this TV doesn't show the picture." : NOT_REACHED, { failed: true });
@@ -233,12 +239,12 @@ function run() {
       text("code", m.code); text("address", location.host + "/api/tv/phone");
       el("qr").innerHTML = m.qr; show("qr", true); show("how", true);
     }
-    if (m.k === "refused") { text("line", "There are too many tests at the moment. Try again later."); over = true; }
+    if (m.k === "refused") { text("line", "There are too many tests at the moment. Close other test pages, or try again in a few minutes."); over = true; }
     if (m.k === "phone-here") text("line", "Your phone is here. Press Start on it.");
     if (m.k === "phone-gone" || m.k === "bye") wait("Your phone has stopped. You can use the same code again.");
     if (m.k === "offer") start(m.sdp);
     if (m.k === "over") {
-      over = true; wait("The test ended after ${minutes(lastsMs)}. Reload this page to start again.");
+      over = true; wait("The test has ended. It takes ${minutes(lastsMs)} at most. Reload this page to start again.");
       text("code", ""); show("qr", false); show("how", false);
     }
   }, function () {
@@ -247,7 +253,7 @@ function run() {
     text("code", ""); show("qr", false); show("how", false);
   });
   setInterval(look, 250);
-  setInterval(details, 5000);
+  setInterval(details, 15000);
 }
 run();
 `,
@@ -291,6 +297,7 @@ textarea { width: 100%; box-sizing: border-box; height: 150px; background: #1a1d
     `
 var code = location.hash.slice(1).toUpperCase().replace(/[^A-Z0-9]/g, "");
 var send = null, pc = null, camera = null, timer = null, frames = null, video = null, over = false;
+var attempt = 0, lock = null;
 var from = 0, counts = {}, answered = false, tvDetails = "", ownDetails = "", tvSays = null, events = [], direct = false;
 
 function note(what) { events.push(clock(new Date() - from) + " " + what); }
@@ -299,10 +306,14 @@ function end(line) {
   show("ready", false); show("running", false); show("ask", false); text("line", line);
 }
 function result(r, why, failed) { text("result", r); text("why", why); show("again", !!failed); }
+function release(stream) { stream.getTracks().forEach(function (t) { t.stop(); }); }
 function stop(tell) {
+  // A camera that is still starting belongs to an attempt that is over.
+  attempt++;
+  if (lock) { lock.release()["catch"](function () {}); lock = null; }
   if (tell && send) send({ k: "bye" });
   if (pc) { pc.close(); pc = null; }
-  if (camera) { camera.getTracks().forEach(function (t) { t.stop(); }); camera = null; }
+  if (camera) { release(camera); camera = null; }
   clearInterval(frames); clearInterval(timer);
 }
 // The square in the middle, as large as Knurl would send it.
@@ -317,17 +328,23 @@ function square() {
   return direct ? camera : canvas.captureStream(15);
 }
 function begin() {
+  var mine = ++attempt;
   show("ready", false); show("running", true); text("line", "");
   result("Starting the camera...", "", false);
   navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }).then(function (s) {
+    if (mine !== attempt) { release(s); return; }
     camera = s;
     video = document.createElement("video");
     video.muted = true; video.setAttribute("playsinline", ""); video.srcObject = s;
     return video.play();
   }).then(function () {
-    try { navigator.wakeLock.request("screen")["catch"](function () {}); } catch (e) {}
+    if (mine !== attempt) return;
+    try {
+      navigator.wakeLock.request("screen").then(function (l) { if (mine === attempt) lock = l; else l.release(); }, function () {});
+    } catch (e) {}
     offer(square());
   })["catch"](function (e) {
+    if (mine !== attempt) return;
     stop(false);
     result("The camera didn't start.", e.name === "NotAllowedError" ? "This page isn't allowed to use it. Allow the camera for this site in your browser, and try again." : "The browser says: " + e.name + ".", true);
   });
@@ -341,7 +358,7 @@ function offer(stream) {
   mine.createOffer().then(function (o) { return mine.setLocalDescription(o); }).then(function () { return gathered(mine); }).then(function () {
     note("offer sent");
     if (pc === mine) send({ k: "offer", sdp: onlyHome(mine.localDescription.sdp, counts) });
-  })["catch"](function (e) { result("No picture.", "This phone's browser stopped with an error: " + e.name + ".", true); });
+  })["catch"](function (e) { if (pc === mine) result("No picture.", "This phone's browser stopped with an error: " + e.name + ".", true); });
   clearInterval(timer);
   timer = setInterval(watch, 1000);
 }
@@ -364,13 +381,13 @@ function join() {
       setTimeout(function () { if (!over) end("The test ended after ${minutes(lastsMs)}."); }, ${lastsMs});
     }
     if (m.k === "refused") {
-      over = true;
-      text("line", m.why === "taken" ? "Another phone is already using this code." : "There is no TV with this code. Codes stop working after ${minutes(lastsMs)}. Look at the TV and try again.");
+      over = true; send = null;
+      text("line", m.why === "taken" ? "Another phone is already using this code." : m.why === "later" ? "Too many tries. Wait a minute and try again." : "There is no TV with this code. Codes stop working after ${minutes(lastsMs)}. Look at the TV and try again.");
       code = ""; show("ask", true);
     }
     if (m.k === "answer" && pc) {
       answered = true; note("answer from the TV");
-      pc.setRemoteDescription({ type: "answer", sdp: m.sdp })["catch"](function (e) { note("error " + e.name); });
+      pc.setRemoteDescription({ type: "answer", sdp: onlyHome(m.sdp, {}) })["catch"](function (e) { note("error " + e.name); });
     }
     if (m.k === "state") {
       tvSays = m;
@@ -378,7 +395,7 @@ function join() {
     }
     if (m.k === "details") tvDetails = m.text;
     if (m.k === "tv-gone") end("The TV has closed the test page.");
-    if (m.k === "over") end("The test ended after ${minutes(lastsMs)}.");
+    if (m.k === "over") end("The test has ended. It takes ${minutes(lastsMs)} at most.");
   }, function () { if (!over) end("The connection to the server was lost. Reload this page."); });
 }
 function typed() {

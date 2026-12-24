@@ -42,11 +42,12 @@ const noProblems = async (page: Page) => {
 };
 
 /** A TV and a phone that has opened its QR code. `onPhone`: changed on the phone before its page starts. */
-async function pair(browser: Browser, onPhone?: () => void) {
+async function pair(browser: Browser, onPhone?: () => void, before?: (page: Page) => Promise<unknown>) {
   const tvs = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const tv = await tvs.newPage();
   const asked: string[] = [];
   for (const context of [tvs]) context.on("request", (r) => asked.push(r.url()));
+  await before?.(tv);
   await tv.goto(`${URL}/api/tv`);
   const code = (await tv
     .locator("#code")
@@ -56,6 +57,7 @@ async function pair(browser: Browser, onPhone?: () => void) {
   const phone = await phones.newPage();
   phones.on("request", (r) => asked.push(r.url()));
   if (onPhone) await phone.addInitScript(onPhone);
+  await before?.(phone);
   await phone.goto(`${URL}/api/tv/phone#${code}`);
   await expect(phone.getByText(`Found the TV with code ${code}.`)).toBeVisible();
   const close = async () => {
@@ -140,6 +142,106 @@ test("says after 15 seconds that they can't reach each other, and what is likely
   await noProblems(tv);
   await shot(tv, "tv-no-picture");
   await shot(phone, "phone-no-picture");
+  await close();
+});
+
+interface LateCamera {
+  arrive: () => Promise<void>;
+  /** Of every camera that has started. */
+  tracks: MediaStreamTrack[];
+}
+const lateCamera = () => {
+  const late = window as unknown as LateCamera;
+  late.tracks = [];
+  const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = (asked) =>
+    new Promise((give) => {
+      late.arrive = async () => {
+        const stream = await real(asked);
+        late.tracks.push(...stream.getTracks());
+        give(stream);
+      };
+    });
+};
+const cameras = async (phone: Page) => {
+  await phone.evaluate(() => (window as unknown as LateCamera).arrive());
+  await phone.waitForTimeout(500);
+  return phone.evaluate(() => (window as unknown as LateCamera).tracks.map((t) => t.readyState));
+};
+
+test("a camera that comes on after Stop, or after the TV has gone, goes off at once", async ({ browser }) => {
+  const { tv, phone, close } = await pair(browser, lateCamera);
+  const begin = phone.getByRole("button", { name: "Start the camera" });
+  await begin.click();
+  await expect(phone.locator("#result")).toHaveText("Starting the camera...");
+  await phone.getByRole("button", { name: "Stop" }).click();
+  expect(await cameras(phone)).toEqual(["ended"]);
+  await expect(begin).toBeVisible();
+  await expect(tv.locator("#playing")).toBeHidden();
+  // The next one is an ordinary one.
+  await begin.click();
+  expect(await cameras(phone)).toEqual(["ended", "live"]);
+  await expect(phone.locator("#result")).toHaveText("The TV shows the picture.", { timeout: 20_000 });
+  await phone.getByRole("button", { name: "Stop" }).click();
+  await begin.click();
+  await tv.close();
+  await expect(phone.getByText("The TV has closed the test page.")).toBeVisible();
+  expect(await cameras(phone)).toEqual(["ended", "ended", "ended"]);
+  await close();
+});
+
+test("neither page uses an address outside the home that it is given", async ({ browser }) => {
+  const outside = "a=candidate:9 1 udp 2122260223 203.0.113.50 5000 typ host";
+  const used: string[] = [];
+  const { phone, close } = await pair(browser, undefined, async (page) => {
+    await page.exposeFunction("use", (sdp: string) => void used.push(sdp));
+    await page.addInitScript(() => {
+      const peers = RTCPeerConnection.prototype as unknown as {
+        setRemoteDescription: (d: { sdp: string }) => Promise<void>;
+      };
+      const real = peers.setRemoteDescription;
+      peers.setRemoteDescription = function (d) {
+        (window as unknown as { use: (sdp: string) => void }).use(d.sdp);
+        return real.call(this, d);
+      };
+    });
+    // As if the server let it through.
+    await page.routeWebSocket(/\/api\/tv\/ws/, (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((text) => {
+        const m = JSON.parse(String(text)) as { sdp?: string };
+        ws.send(JSON.stringify(m.sdp ? { ...m, sdp: `${m.sdp}${outside}\r\n` } : m));
+      });
+    });
+  });
+  await phone.getByRole("button", { name: "Start the camera" }).click();
+  await expect(phone.locator("#result")).toHaveText("The TV shows the picture.", { timeout: 20_000 });
+  expect(used).toHaveLength(2);
+  expect(used.join("")).toContain("a=candidate:");
+  expect(used.join("")).not.toContain("203.0.113.50");
+  await close();
+});
+
+test("a wrong code that is still closing doesn't end the right one", async ({ browser }) => {
+  const { phone, code, close } = await pair(browser);
+  await phone.close();
+  const other = await (await browser.newContext({ permissions: ["camera"] })).newPage();
+  await other.addInitScript(() => {
+    const real = Object.getOwnPropertyDescriptor(WebSocket.prototype, "onclose")!;
+    Object.defineProperty(WebSocket.prototype, "onclose", {
+      set(this: WebSocket, f: (() => void) | null) {
+        real.set!.call(this, f && (() => setTimeout(f, 1500)));
+      },
+    });
+  });
+  await other.goto(`${URL}/api/tv/phone#AAAAAA`);
+  await expect(other.getByText("There is no TV with this code.", { exact: false })).toBeVisible();
+  await other.getByLabel("The code on the TV").fill(code);
+  await other.getByRole("button", { name: "Continue" }).click();
+  await expect(other.getByText(`Found the TV with code ${code}.`)).toBeVisible();
+  await other.waitForTimeout(2000);
+  await expect(other.getByRole("button", { name: "Start the camera" })).toBeVisible();
+  await other.context().close();
   await close();
 });
 
