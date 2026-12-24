@@ -87,14 +87,26 @@ test("the legs in a match are as big as the rest of the TV, and stay on it", asy
   const players = ["Bartholomeus van den Ber", "Maximiliaan van der Berg", "Theodora van Oosterwijk"];
   for (const [config, circles] of [
     [{ kind: "x01", players, startScore: 501, legs: 5 }, 15],
-    // Not beside a long name in the rail.
-    [{ kind: "x01", players, startScore: 501, legs: 11 }, 11],
-    [{ kind: "cricket", players: players.slice(0, 2), legs: 11 }, 22],
+    // As a number, for everyone alike: the circles don't fit beside a long name in the rail.
+    [{ kind: "x01", players, startScore: 501, legs: 6 }, 0],
+    [{ kind: "cricket", players: players.slice(0, 2), legs: 5 }, 10],
+    [{ kind: "cricket", players: players.slice(0, 2), legs: 11 }, 0],
+    [{ kind: "cricket", players, legs: 11 }, 0],
     [{ kind: "cricket", players, legs: 5 }, 15],
   ] as const) {
     await start(config);
     const legs = tv.getByRole("img", { name: `0 of ${config.legs} legs`, exact: true });
     await expect(legs).toHaveCount(config.players.length);
+    if (circles === 0) {
+      const ink = await tv
+        .locator(".tv-bar strong")
+        .first()
+        .evaluate((e) => getComputedStyle(e).color);
+      for (const one of await legs.all()) {
+        await expect(one).toHaveText(`0/${config.legs}`);
+        await expect(one).toHaveCSS("color", ink);
+      }
+    }
     for (const [width, height] of [
       [1920, 1080],
       [1280, 720],

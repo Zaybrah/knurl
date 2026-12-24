@@ -322,8 +322,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
               <div key={i} className="tv-other">
                 <span className="spread">
                   <span className="tv-other__name">{players[i]}</span>
-                  {/* What is left of the rail beside the longest word of a name, such as Bartholomeus. */}
-                  <MatchLegs game={game} player={i} room={172} />
+                  <MatchLegs game={game} player={i} />
                 </span>
                 <span data-testid={`score-${i}`}>
                   <Score size="tv-m" value={game.remaining[i]!} label={`${players[i]}, ${game.remaining[i]} left`} />
@@ -578,13 +577,16 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
   );
 }
 /** Legs won as dots, only in matches of more than one leg. */
-/** `room`: how wide it may be, in units of the TV's canvas. Where the circles don't fit it is a number. */
-function MatchLegs({ game, player, room = Infinity }: { game: GameState; player: number; room?: number }) {
+/**
+ * `room`: how wide it may be, in units of the TV's canvas. Where the circles don't fit it is a number. By default that is
+ * what the rail leaves beside the longest word of a name, such as Bartholomeus, and the thrower follows it.
+ */
+function MatchLegs({ game, player, room = 172 }: { game: GameState; player: number; room?: number }) {
   const [won, of] = [game.legsWon[player]!, game.legsToWin];
   if (of <= 1) return null;
   if (of * 36 - 12 > room)
     return (
-      <span className="tv-label" role="img" aria-label={`${won} of ${of} legs`}>
+      <span className="tv-label tv-legs" role="img" aria-label={`${won} of ${of} legs`}>
         {won}/{of}
       </span>
     );

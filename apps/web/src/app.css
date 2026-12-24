@@ -1030,6 +1030,10 @@ a {
   gap: calc(var(--k-u) * 20);
   font-size: var(--k-tv-name);
 }
+/* As a number it would otherwise read as one text with the name beside it. */
+.tv-legs {
+  color: var(--k-ink);
+}
 .tv-legs .k-legs,
 .tv-standing .k-legs {
   font-size: calc(var(--k-u) * 24);
