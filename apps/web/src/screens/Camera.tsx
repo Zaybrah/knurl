@@ -19,6 +19,7 @@ import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { useCameraStatus } from "../useCameraStatus";
+import { visitEnds } from "../visitEnds";
 import { cameraAllowed } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
@@ -50,15 +51,17 @@ function savedSource(): Source | null {
 export function Camera({ code }: { code: string }) {
   const log = useCameraLog();
   const training = useTraining(code);
+  const ends = useMemo(() => visitEnds(), []);
   const observer = useMemo(
     () => ({
       sent: (c: QueuedCommand) => log.sent(c),
       received: (m: ServerMessage) => {
         log.received(m);
+        ends.received(m);
         training?.received(m);
       },
     }),
-    [log, training],
+    [log, ends, training],
   );
   const room = useRoom(code, "camera", observer);
   const { snapshot, pending, ahead, turn, queue } = room;
@@ -162,9 +165,10 @@ export function Camera({ code }: { code: string }) {
       } else if (e.type === "takeout") {
         // The server knows which darts the model saw, so its takeout never ends another player's visit.
         queue({ type: "takeout", ...(view && { view }) }, now.expect);
+        if (id === manual.id) ends.clear(now.expect.turn);
       }
     },
-    [ahead, queue, model],
+    [ahead, queue, manual, ends, model],
   );
   // Not on Darts out: without it that is a person's choice, not something the camera saw.
   const manualOnEvent = useMemo(
@@ -178,11 +182,15 @@ export function Camera({ code }: { code: string }) {
         if (emptyFirst.passes(e)) count(e);
       },
       // A dart that doesn't count is still one that the camera sees.
-      (e) => drawn.event(e),
+      (e) => {
+        ends.event(e);
+        drawn.event(e);
+      },
       drawingFailed,
       (e) => emptyFirst.passed && training?.event(e),
     );
-  }, [onEvent, model, modelViews, emptyFirst, drawn, drawingFailed, training]);
+  }, [onEvent, model, modelViews, emptyFirst, ends, drawn, drawingFailed, training]);
+  useEffect(() => ends.follow(model, emptyFirst, drawn), [ends, model, emptyFirst, drawn]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
   useEffect(() => (looking ? () => training?.release() : undefined), [looking, training]);

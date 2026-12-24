@@ -2,6 +2,7 @@ import { Detector as ModelDetector, type DetectionResult } from "@knurl/detector
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
+import { reportError } from "./errors";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
 export const MODEL_URL = `/models/${manifest.file}`;
@@ -32,7 +33,16 @@ export async function modelInstalled(): Promise<boolean | "unknown"> {
   }
 }
 
+/** To the server's log, because otherwise only the person with the phone knows. With the step, and what ran the model. */
+function reportModelError(step: string, on: string, e: unknown): void {
+  const error = new Error(`Camera model: ${step} failed (${on}): ${e instanceof Error ? e.message : String(e)}`);
+  if (e instanceof Error && e.stack) error.stack = e.stack;
+  reportError(error);
+}
+
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
+  visitOver: () => void;
+  visitBack: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
 }
@@ -77,8 +87,11 @@ export function cameraModelDetector(
   let lastFrame = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
+  let step = "";
   const load = async () => {
+    step = "loading ONNX Runtime";
     const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
+    step = "starting the model";
     ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
     const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true, maxDarts: MAX_TIPS });
@@ -90,20 +103,17 @@ export function cameraModelDetector(
         release: () => model.release(),
         async detect(video, stopped) {
           // Rejects after a stop, so nothing below hears of an old frame.
-          const r = await model.detect(video, { stopped });
+          const r = await model.detect(video, { stopped }).catch((e: unknown) => {
+            if (!stopped?.()) reportModelError("looking at a frame", model.backend, e);
+            throw e;
+          });
           lastFrame = Date.now();
           onFrame(r, video, model.lookedAt);
           emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
-          return {
-            boardFound: r.boardFound,
-            darts: r.darts.map((d) => ({
-              boardX: d.boardX,
-              boardY: d.boardY,
-              segment: d.segment,
-              confidence: d.confidence,
-            })),
-          };
+          const tips = (darts: DetectionResult["darts"]) =>
+            darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));
+          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others) };
         },
       },
     });
@@ -120,11 +130,14 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
+        reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }
       if (!ctx.signal.aborted) await inner.start(ctx);
     },
     stop: () => inner?.stop() ?? Promise.resolve(),
+    visitOver: () => inner?.visitOver?.(),
+    visitBack: () => inner?.visitBack?.(),
     lastFrameAt: () => lastFrame,
   };
 }

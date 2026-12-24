@@ -79,6 +79,8 @@ export class DrawnBoard {
   private nth = 0;
   /** Something went wrong: no lines until the detector starts again, or they would blink. */
   private broken = false;
+  /** The rings of a visit that a person ended, for when that is undone. */
+  private taken: Drawing["darts"] | null = null;
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -115,8 +117,20 @@ export class DrawnBoard {
     }
   }
 
+  /** A person ended the visit: the rings go, because these darts are not counted any more. */
+  visitOver(): void {
+    this.taken ??= this.drawing.darts;
+    this.update({ darts: [] });
+  }
+
+  visitBack(): void {
+    if (this.taken) this.update({ darts: this.taken });
+    this.taken = null;
+  }
+
   /** The detector's own events: the darts it counted, and when it can't be trusted to see. */
   event(e: DetectorEvent): void {
+    if (e.type !== "status" || e.status === "starting") this.taken = null;
     if (e.type === "dart") {
       const { x, y } = e.dart;
       if (x !== undefined && y !== undefined) this.update({ darts: [...this.drawing.darts, { x, y }] });

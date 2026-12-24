@@ -14,8 +14,9 @@ export interface DetectedDart {
 /** `paused`: no new camera frame has come in for a few seconds. It goes on by itself when one does. */
 export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "error";
 
+/** `newVisit`: the first dart of a visit that began without a takeout, because a person had ended the one before. */
 export type DetectorEvent =
-  | { type: "dart"; dart: DetectedDart }
+  | { type: "dart"; dart: DetectedDart; newVisit?: true }
   | { type: "takeout" }
   | { type: "status"; status: DetectorStatus; message?: string };
 
@@ -42,6 +43,10 @@ export interface Detector<Video = unknown> {
   readonly needsCamera: boolean;
   start(ctx: DetectorContext<Video>): Promise<void>;
   stop(): Promise<void>;
+  /** A person ended the visit. What is in the board now is old: it isn't counted again while it stays there. */
+  visitOver?(): void;
+  /** That was undone: the darts are those of the visit again. */
+  visitBack?(): void;
 }
 
 /** One tip found in one frame by a frame-level detector. */
@@ -55,6 +60,11 @@ export interface FrameDart {
 export interface FrameResult {
   boardFound: boolean;
   darts: FrameDart[];
+  /**
+   * Tips the detector saw but leaves out of `darts`, most confident first: too weak, or more than fit in a visit. They
+   * never count as a dart by themselves; they only help to recognise what was already in the board.
+   */
+  others?: FrameDart[];
 }
 
 /** A stateless model that finds the board and dart tips in one frame. */

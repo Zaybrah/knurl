@@ -24,7 +24,7 @@ export interface LogState {
   problem: string | null;
 }
 
-/** About 4 hours at 10 frames a second. */
+/** About 2 to 4 hours at 10 frames a second: a board with a lot of print takes more. */
 export const MAX_LOG_BYTES = 20_000_000;
 const PIECE_BYTES = 32_000;
 /** A reload, a crash or an empty battery loses at most this much. */
@@ -75,7 +75,8 @@ export class CameraLog {
   private length = 0;
   private storedAt = 0;
   private stored: { id: number; size: number }[] = [];
-  private frameSize = "";
+  /** The size of its picture and what runs the model, as last written. */
+  private camera = "";
   private about: Record<string, unknown> = {};
   /** Recording stopped only because the storage didn't answer. */
   private goOn = false;
@@ -111,7 +112,7 @@ export class CameraLog {
     this.about = about;
     this.goOn = false;
     this.storedAt = this.now();
-    this.frameSize = "";
+    this.camera = "";
     this.games = new Map();
     this.ops = new Map();
     this.update({ recording: true, problem: null });
@@ -126,14 +127,18 @@ export class CameraLog {
 
   frame(r: DetectionResult, width: number, height: number): void {
     if (!this.state.recording) return;
-    const size = `${width}x${height}`;
-    if (size !== this.frameSize) this.write({ type: "camera", width, height });
-    this.frameSize = size;
+    const { backend } = r;
+    const camera = `${width}x${height} ${backend}`;
+    if (camera !== this.camera) this.write({ type: "camera", width, height, backend });
+    this.camera = camera;
+    const tips = (darts: DetectionResult["darts"]) =>
+      darts.map((d) => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
     this.write({
       type: "frame",
       ms: Math.round(r.totalMs),
       board: r.boardFound,
-      tips: r.darts.map((d) => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]),
+      tips: tips(r.darts),
+      ...(r.others.length > 0 && { others: tips(r.others) }),
     });
   }
 

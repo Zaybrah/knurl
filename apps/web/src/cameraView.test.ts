@@ -30,6 +30,19 @@ it("counts a camera's visits by its takeouts, and starts afresh when the detecto
   expect(view(dart)).toMatchObject({ visit: 1, dart: 1 });
 });
 
+it("starts a new visit without a takeout when a person had ended the one before", () => {
+  const views = cameraViews(() => "id");
+  const dart = { type: "dart", dart: { segment: "T20" } } as const;
+  const now = { game: "g", seq: 1 };
+  views.emptyBoard();
+  views.of(dart, now);
+  expect(views.of(dart, now)).toMatchObject({ visit: 1, dart: 2 });
+  expect(views.of({ ...dart, newVisit: true }, now)).toMatchObject({ visit: 2, dart: 1 });
+  expect(views.of(dart, now)).toMatchObject({ visit: 2, dart: 2 });
+  expect(views.of({ type: "takeout" }, now)).toMatchObject({ visit: 2 });
+  expect(views.of(dart, now)).toMatchObject({ visit: 3, dart: 1 });
+});
+
 it("numbers only the darts of the game, not the practice darts before it", () => {
   const views = cameraViews(() => "id");
   const dart = { type: "dart", dart: { segment: "T20" } } as const;

@@ -216,7 +216,8 @@ test.describe("the switch for training pictures", () => {
     await p.camera.getByRole("button", { name: "Try again" }).click();
     await expect(sign(p)).toHaveText("Saving pictures");
     await expect(camera(board)).toHaveText("Camera saves pictures");
-    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(1);
+    // The picture that waited, and often the next one right after it.
+    await expect.poll(async () => (await p.stored()).length, { timeout: 15_000 }).toBeGreaterThan(0);
     // After a stop no dart is trusted until the board was empty. So start afresh.
     await p.go(true);
     await settings(p);
