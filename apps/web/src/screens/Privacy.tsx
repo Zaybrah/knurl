@@ -86,9 +86,10 @@ export function Privacy() {
           says "On TV".
         </li>
         <li>
-          <b>Where it goes:</b> straight from the phone to that screen, not through the Knurl server. It only works
-          inside your own home network. To find each other, they exchange their addresses in that network through the
-          server, which doesn't keep them.
+          <b>Where it goes:</b> straight from the phone to that screen, not through the Knurl server. That only works
+          when the two can reach each other directly, for example on the same Wi-Fi at home, or through a VPN that
+          connects two homes. To find each other, they exchange their network addresses through the server, which
+          doesn't keep them.
         </li>
         <li>
           <b>The video isn't saved,</b> not on the phone, not on the TV and not on the server. Training pictures are
