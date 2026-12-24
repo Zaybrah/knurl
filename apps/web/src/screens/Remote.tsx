@@ -11,7 +11,7 @@ import { Banner, Board, Button, DartSlots, Legs, spokenSegment, type BoardSelect
 import { Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "wouter";
-import { PhoneBar } from "../components/Bars";
+import { PhoneBar, remoteTestText } from "../components/Bars";
 import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
@@ -188,9 +188,7 @@ export function Remote({ code }: { code: string }) {
           <PhoneBar code={code} room={room} />
           {(room.testEvening || test.ended) && (
             <Banner tone="info">
-              {room.testEvening
-                ? "Test evening: the camera only watches and its darts don't count. Enter every dart here."
-                : testEnded(room.members)}
+              {room.testEvening ? remoteTestText(room.members).banner : testEnded(room.members)}
             </Banner>
           )}
           {game?.finished && (
@@ -504,7 +502,7 @@ export function Remote({ code }: { code: string }) {
                                 ? "This visit has darts: finish it on the board (Darts)"
                                 : "Enter the visit's score"
                               : room.testEvening
-                                ? "The camera only watches: tap every dart"
+                                ? remoteTestText(room.members).hint
                                 : "Tap where the dart landed"}
             </p>
           )}
