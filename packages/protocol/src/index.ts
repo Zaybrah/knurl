@@ -2,5 +2,6 @@
 export * from "./schemas";
 export * from "./codec";
 export * from "./player-id";
+export * from "./video";
 export { ServerMessageSchemaV0, type ServerMessageV0 } from "./legacy-v0";
 export * from "./client-error";

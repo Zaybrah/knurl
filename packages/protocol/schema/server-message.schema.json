@@ -28,6 +28,9 @@
             "remote",
             "camera"
           ]
+        },
+        "video": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -81,6 +84,9 @@
                     "type": "boolean"
                   },
                   "asksDartsOut": {
+                    "type": "boolean"
+                  },
+                  "video": {
                     "type": "boolean"
                   }
                 },
@@ -1360,6 +1366,9 @@
                     },
                     "asksDartsOut": {
                       "type": "boolean"
+                    },
+                    "video": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -1404,6 +1413,164 @@
         "type",
         "seq",
         "game"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "video.signal"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "data": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "offer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {}
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "stops"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "slow",
+                    "no-board",
+                    "paused",
+                    "leg-over"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "resumes"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                }
+              },
+              "required": [
+                "kind",
+                "call"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "answer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {}
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "cant"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "unsupported",
+                    "no-room"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "shows"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "on"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "from",
+        "data"
       ],
       "additionalProperties": false
     },

@@ -62,10 +62,37 @@ Optional, for a camera that scores by itself: whether it can see the board now. 
 - `"doubtsDartsOut": true` means that it no longer sees the darts that it counted, and doesn't know whether they are out. Send it as soon as that starts, also within a second of the last status: then another camera that did see them come out needn't be kept waiting. Leave it out when that is over. A dart that you report also ends it. People hear nothing of it, and `asksDartsOut` counts as a doubt too.
 - `"asksDartsOut": true` means that for a few seconds now it hasn't known whether the darts are out, for example because it hardly saw them. Then don't send a `takeout`: it would end the turn. When no other camera sees them either, people are asked to press Darts out or Next ([`dartsOut`](#state)). Leave it out when that is over: when you see a dart again or somebody in front of the board, and after anything that changes the darts of the turn. The screens show a question only for the visit in which it began, so after a new dart, Next or an undo leave it out first, and ask again if you still have to.
 - `seq` (optional, with `asksDartsOut`): the `seq` of the last `state` you had when you began to ask. With it a question that arrives late never shows in a later turn.
+- `"video": true` means that someone turned on this phone's camera for the TV (see [`video.signal`](#videosignal)). The camera that began to say so last is the one. When it stops, leaves or turns `off`, no other camera takes its place by itself: leave `video` out once and send it again.
 
 There is no answer. When a status changes, everyone gets `members` with it. In a busy room that can take until your next status: it draws on the same limit as the commands, and darts go first.
 
 If people only tap on your camera page, send `off` once after joining. Otherwise the server takes it for a camera that may see the board.
+
+### `video.signal`
+
+**Being built: only on a server with `CAMERA_ON_TV=true`,** which then says `"video": true` in [`welcome`](#welcome). Knurl's own pages don't use it yet.
+
+Live video of the board goes straight from a camera phone to a screen, over WebRTC. The server never sees it; it only passes on what the two need to find each other.
+
+```json
+{ "type": "video.signal", "to": "c_81d0", "data": { "kind": "offer", "call": "k3f97c", "sdp": "v=0\r\n…" } }
+```
+
+| `kind`    | From   | More                                                 | Means                                                                  |
+| --------- | ------ | ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| `offer`   | Camera | `sdp`                                                | How the phone wants to send, with all its addresses in it              |
+| `answer`  | Screen | `sdp`                                                | The screen's answer to that                                            |
+| `stops`   | Camera | `reason`: `slow`, `no-board`, `paused` or `leg-over` | The pictures stop, and why. Sent before they do                        |
+| `resumes` | Camera |                                                      | They go on                                                             |
+| `cant`    | Screen | `reason`: `unsupported` or `no-room`                 | This browser can't show live video, or has no room for it in this game |
+| `shows`   | Screen | `on`                                                 | Whether the picture is on the screen now. `false` when it was lost     |
+
+- `to` is the `clientId` of the other device, from [`members`](#members). It has to be in the same room: a screen for the camera with `"video": true`, and that camera for a screen.
+- `call` is 1 to 16 letters and digits, new for each offer. The other messages carry the `call` of the offer they are about. Ignore one about an earlier call.
+- `sdp` is at most 12,000 characters, and a whole message at most 16 KB: a longer one closes the connection. **Only addresses that work inside a home are passed on.** The server leaves out all others, and everything behind `typ host`. Do the same with what you send and receive (`homeOnly` in `packages/protocol`), and use no STUN or TURN server.
+- One device may send 20 of these a minute, and one IP address 100. They don't draw on the room's limit for darts.
+- **There is no answer.** What can't be passed on is dropped: beyond a limit, to a device that has gone or doesn't read, or from a camera that isn't the one for the TV any more. An odd message gets `bad-message`.
+- Nothing of it is kept or logged.
 
 ### `game.start`
 
@@ -235,9 +262,11 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 { "type": "welcome", "protocol": 4, "room": "K7QP2M", "clientId": "c_3f9a", "role": "remote" }
 ```
 
+`"video": true` is in it when this server passes on [`video.signal`](#videosignal).
+
 ### `members`
 
-Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`, and also `"pictures": true` in it while it saves [training pictures](self-hosting.md#training-pictures).
+Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`, and also `"pictures": true` in it while it saves [training pictures](self-hosting.md#training-pictures). `"video": true` is in it for the one camera that is for the TV.
 
 On a [test evening](self-hosting.md#test-evenings) the message also has `"testEvening": true`. People then score by hand: the server doesn't count what a camera reports. From a camera, only a `throw` or `takeout` with `"source": "manual"` counts then. Anything else gets `{ "type": "ack", "op": "…", "result": "late" }`. A camera needn't send them.
 
@@ -348,6 +377,10 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `cause` is the command that produced this state, and who sent it. It is absent on join, and when only `fourthDart` or `dartsOut` changed.
 - `fourthDart` is the turn with three darts in which the cameras saw a fourth, so one of the three is probably wrong. It goes when a person changes a dart of that turn, when the cameras agree after all, and at the first dart of the next turn. It is absent most of the time: also with one camera, when a person tapped or corrected a dart in that turn before, after the match and on a test evening.
 - `dartsOut` is the current turn, when a camera asks whether its darts are out ([`camera.status`](#camerastatus)). The turn then won't end by itself, so screens can ask people to press Next. It goes at once when anything happens to the darts of that turn, when it ends, when no camera asks any more, or when another camera still sees the darts. Never without darts in the turn, after a leg or a match, or on a test evening.
+
+### `video.signal` from another device
+
+`{ "type": "video.signal", "from": "c_3f9a", "data": { … } }`: the `data` of a [`video.signal`](#videosignal) for you, and the `clientId` it came from. Only a camera and a screen get these, and only from each other.
 
 ### `ack`
 

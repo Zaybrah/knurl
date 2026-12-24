@@ -102,11 +102,177 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "video": {
+          "type": "boolean"
         }
       },
       "required": [
         "type",
         "status"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "video.signal"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "data": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "offer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {
+                  "type": "string",
+                  "maxLength": 12000,
+                  "pattern": "^v=0[\\r\\n][\\x20-\\x7e\\r\\n]*$"
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "stops"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "slow",
+                    "no-board",
+                    "paused",
+                    "leg-over"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "reason"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "resumes"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                }
+              },
+              "required": [
+                "kind",
+                "call"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "answer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {
+                  "type": "string",
+                  "maxLength": 12000,
+                  "pattern": "^v=0[\\r\\n][\\x20-\\x7e\\r\\n]*$"
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "cant"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "unsupported",
+                    "no-room"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "reason"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "shows"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "on"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "to",
+        "data"
       ]
     },
     {
