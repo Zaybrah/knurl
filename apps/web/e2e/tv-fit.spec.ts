@@ -145,6 +145,56 @@ test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", asy
     }
   }
 
+  // In a match: the legs beside each name, and everything else as big as before.
+  const sizes = () =>
+    tv
+      .locator(".tv-table tr, .tv-table .k-score")
+      .evaluateAll((all) => all.map((e) => Math.round((e.getBoundingClientRect().height * 1080) / innerHeight)));
+  await tv.setViewportSize({ width: 1280, height: 720 });
+  for (const n of [1, 3, 4, 5, 6]) {
+    const players = names.slice(0, n);
+    await start({ kind: "cricket", players });
+    await expect(tv.getByTestId(`score-${n - 1}`)).toBeVisible();
+    await expect(tv.locator(".tv-table [aria-label$=legs]")).toHaveCount(0);
+    const before = await sizes();
+    for (const legs of [3, 5, 11]) {
+      // The server takes ten messages a second from one device.
+      await tv.waitForTimeout(400);
+      await start({ kind: "cricket", players, legs });
+      const each = tv.locator(".tv-table").getByRole("img", { name: `0 of ${legs} legs`, exact: true });
+      await expect(each).toHaveCount(n);
+      const at = `${n} players, first to ${legs}`;
+      expect.soft(await problems(), at).toEqual({ bad: [], counts: [7 * n, 7, n, 3] });
+      expect.soft(await sizes(), at).toEqual(before);
+      const heads = await tv.locator(".tv-cricket-all__head").evaluateAll((all) =>
+        all.map((head) => {
+          const [name, won] = [...head.children].map((e) => e.getBoundingClientRect());
+          const [cell, unit] = [head.closest("th")!.getBoundingClientRect(), innerWidth / 1920];
+          const isWhole = won!.left >= cell.left && won!.right <= name!.left;
+          return [isWhole, name!.width >= 99 * unit || head.children[0]!.scrollWidth <= name!.width + 1];
+        }),
+      );
+      expect.soft(heads, at).toEqual(players.map(() => [true, true]));
+    }
+  }
+  await expect(tv.locator(".tv-table .k-legs")).toHaveCount(0);
+  await tv.waitForTimeout(3000);
+  await start({ kind: "cricket", players: ["Ann", "Bob", "Cas"], legs: 3 });
+  for (const visit of [
+    ["T20", "T19", "T18"],
+    ["T17", "T16", "T15"],
+    ["DB", "SB"],
+  ]) {
+    await tv.waitForTimeout(1500);
+    for (const segment of visit) await hand({ type: "throw", dart: { segment } });
+    await hand({ type: "takeout" });
+    if (visit.length === 3)
+      for (const type of ["throw", "takeout", "throw", "takeout"])
+        await hand({ type, ...(type === "throw" && { dart: { segment: "MISS" } }) });
+  }
+  await expect(tv.locator(".tv-table .k-legs").first()).toHaveAccessibleName("1 of 3 legs");
+  await expect(tv.locator(".tv-table .k-legs .is-won")).toHaveCount(1);
+
   // The darts stay in place, whatever stands before them.
   await start({ kind: "cricket", players: ["Ann", "Bob", "Cas"] });
   const slots = tv.locator(".tv-head .k-slots");

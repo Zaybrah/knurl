@@ -455,6 +455,8 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
       </div>
     );
   }
+  // Of a column (see .tv-cricket-all .tv-table), what is left beside about six letters of the name.
+  const legsRoom = Math.min(480, 1616 / players.length) - 136;
   return (
     <div className="tv-cricket-all">
       <div className="tv-head">
@@ -474,7 +476,10 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
             <th />
             {players.map((name, i) => (
               <th key={i} className={i === p ? "is-now" : undefined}>
-                <span className="tv-cricket-all__name">{name}</span>
+                <span className="tv-cricket-all__head">
+                  <span className="tv-cricket-all__name">{name}</span>
+                  <MatchLegs game={game} player={i} room={legsRoom} />
+                </span>
                 <span data-testid={`score-${i}`}>
                   <Score size="tv-s" value={game.points[i]!} label={`${game.points[i]} points`} />
                 </span>
@@ -572,11 +577,19 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
   );
 }
 /** Legs won as dots, only in matches of more than one leg. */
-function MatchLegs({ game, player }: { game: GameState; player: number }) {
-  if (game.legsToWin <= 1) return null;
+/** `room`: how wide it may be, in units of the TV's canvas. Where the circles don't fit it is a number. */
+function MatchLegs({ game, player, room = Infinity }: { game: GameState; player: number; room?: number }) {
+  const [won, of] = [game.legsWon[player]!, game.legsToWin];
+  if (of <= 1) return null;
+  if (of * 36 - 12 > room)
+    return (
+      <span role="img" aria-label={`${won} of ${of} legs`}>
+        {won}/{of}
+      </span>
+    );
   return (
     <span style={{ fontSize: "calc(var(--k-u) * 24)" }}>
-      <Legs won={game.legsWon[player]!} of={game.legsToWin} />
+      <Legs won={won} of={of} />
     </span>
   );
 }

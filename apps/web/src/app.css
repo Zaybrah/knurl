@@ -1191,8 +1191,18 @@ a {
 .tv-cricket-all .tv-table th:first-child {
   width: calc(var(--k-u) * 160);
 }
+/* The legs before the name, so that the name ends above its column. */
+.tv-cricket-all__head {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: calc(var(--k-u) * 12);
+}
+.tv-cricket-all__head > :not(.tv-cricket-all__name) {
+  flex: none;
+}
 .tv-cricket-all__name {
-  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
