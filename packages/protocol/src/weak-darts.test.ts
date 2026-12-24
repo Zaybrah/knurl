@@ -171,3 +171,15 @@ describe("TurnTracker with print that comes and goes", () => {
     expect(look(8, [b])).toEqual([]);
   });
 });
+
+it("says for how long it hasn't seen the darts when it begins to doubt", () => {
+  for (const ms of [100, 250, 670]) {
+    const t = new TurnTracker();
+    let time = 0;
+    const look = (times: number, darts: Tip[]) =>
+      Array.from({ length: times }, () => t.update({ boardFound: true, darts }, (time += ms))).flat();
+    look(12, []);
+    look(5, [weak(a)]);
+    expect(look(5, [])).toEqual([{ type: "unsure", unsure: true, goneFor: 4 * ms }]);
+  }
+});

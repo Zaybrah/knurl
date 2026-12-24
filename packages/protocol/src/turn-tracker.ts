@@ -97,6 +97,8 @@ export class TurnTracker {
   private foundAt = 0;
   /** The host was told that the darts may be out. */
   private unsure = false;
+  /** Since when the board has looked empty, on the clock of `at`. */
+  private emptySince = 0;
   /** Every tip of the last seconds, also the weak ones, frame by frame. */
   private recent: { at: number; tips: FrameDart[] }[] = [];
   /** The last frame, on the host's clock. */
@@ -221,10 +223,11 @@ export class TurnTracker {
     // Until the next dart, what is old can be the darts of the visit that a person ended: they still have to come out.
     if (this.over ? tips.length === 0 : tips.every(isOld)) {
       this.candidates = [];
+      if (this.emptyFrames === 0) this.emptySince = this.at;
       if (this.known.length > 0 && ++this.emptyFrames >= this.o.emptyFramesForTakeout) {
         const { old, over, sure, covered } = this;
         if (!over && !sure && !covered) {
-          if (!this.unsure) events.push({ type: "unsure", unsure: true });
+          if (!this.unsure) events.push({ type: "unsure", unsure: true, goneFor: this.at - this.emptySince });
           this.unsure = true;
           return events;
         }
