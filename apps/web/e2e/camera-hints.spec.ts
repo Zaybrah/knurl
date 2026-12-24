@@ -1,5 +1,5 @@
 /** What the camera page says during a game when the camera can't count, or counts nothing. SHOTS=<folder> */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { noProblems, phone, shot, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
 
@@ -266,5 +266,143 @@ test("says that it saw no darts after a turn that people entered by hand, until 
   await shot(p.camera, "offline-turn-320x568");
   await p.ctx.setOffline(false);
   await expect(p.status).toHaveText("Tap this turn", { timeout: 15_000 });
+  await p.ctx.close();
+});
+
+for (const [size, viewport] of Object.entries({ ...SIZES, "844x390": PLAYING["844x390"] }))
+  test(`asks whether the darts are out when a weak one drops out of sight: ${size}`, async ({ browser }) => {
+    test.setTimeout(90_000);
+    const p = await phone(browser, { viewport, chose: "model", dart: false, confidence: 0.4 });
+    const picture = p.camera.locator(".camera-picture");
+    const player = p.camera.getByTestId("camera-player");
+    const miss = p.camera.getByRole("button", { name: "Miss", exact: true });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    await p.start();
+    await putDart(p.camera, true);
+    await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+    const name = await p.nameAt();
+
+    // Nobody was in front of the board, so the turn stays.
+    await putDart(p.camera, false);
+    await p.camera.waitForTimeout(3500);
+    await expect(p.status).toHaveText("Counting darts");
+    await expect(p.status).toHaveText("Darts out?", { timeout: 5000 });
+    await expect(p.line).toHaveText("Then press Darts out. If not, throw on.");
+    await expect(p.line).toBeVisible({ visible: viewport.height > 500 });
+    await expect(picture).toHaveClass(/is-ok/);
+    expect(await p.nameAt()).toBeCloseTo(name, 0);
+    await expect(player).toHaveText("Player 1 to throw");
+    await noProblems(p.camera, "darts out, one dart");
+    await shot(p.camera, `darts-out-1-${size}`);
+    // The camera sees it again: it was there all the time, and doesn't count twice.
+    await putDart(p.camera, true);
+    await expect(p.status).toHaveText("Counting darts");
+    await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+
+    // Someone taps the next two while it is out of sight.
+    await putDart(p.camera, false);
+    await expect(p.status).toHaveText("Darts out?", { timeout: 10_000 });
+    await miss.click();
+    await expect(p.status).toHaveText("Counting darts");
+    await miss.click();
+    await expect(p.status).toHaveText("Take the darts out");
+    await expect(p.status).toHaveText("Darts out?", { timeout: 5000 });
+    await expect(p.line).toHaveText("Press Darts out before the next throw.");
+    expect(await p.nameAt()).toBeCloseTo(name, 0);
+    await noProblems(p.camera, "darts out, three darts");
+    await shot(p.camera, `darts-out-3-${size}`);
+
+    // Then somebody comes to take them out: no need to press anything.
+    await p.see(false);
+    await expect(p.status).not.toHaveText("Darts out?", { timeout: 2000 });
+    await expect(player).toHaveText("Player 1 to throw");
+    // Out of view for less than half a second is a missed look, not a person.
+    await p.camera.waitForTimeout(1000);
+    await p.see(true);
+    await expect(player).toHaveText("Player 2 to throw");
+    await expect(p.status).toHaveText("Counting darts");
+
+    // Or somebody presses it.
+    await putDart(p.camera, true);
+    await expect(p.tv.getByTestId("score-1")).toHaveText("451");
+    await putDart(p.camera, false);
+    await expect(p.status).toHaveText("Darts out?", { timeout: 10_000 });
+    await p.camera.getByRole("button", { name: "Darts out" }).click();
+    await expect(player).toHaveText("Player 1 to throw");
+    await expect(p.status).toHaveText("Counting darts");
+    // The board has been empty for a while, so a new dart in the same place counts.
+    await p.camera.waitForTimeout(3500);
+    await putDart(p.camera, true);
+    await expect(p.tv.getByTestId("score-0")).toHaveText("401");
+    await p.ctx.close();
+  });
+
+/** What the camera page tells the room about itself, after a reload. */
+async function statuses(camera: Page) {
+  type Status = { type: string; doubtsDartsOut?: boolean; asksDartsOut?: boolean };
+  const told: Status[] = [];
+  camera.on("websocket", (ws) =>
+    ws.on("framesent", ({ payload }) => {
+      const message = JSON.parse(String(payload)) as Status;
+      if (message.type === "camera.status") told.push(message);
+    }),
+  );
+  await camera.reload();
+  return told;
+}
+
+test("tells the room at once that it doubts, and asks again only after a new wait when a dart is taken back", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const p = await phone(browser, { chose: "model", dart: false, confidence: 0.4 });
+  const told = await statuses(p.camera);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  const remote = await p.ctx.newPage();
+  await remote.goto(`/r/${p.code}/remote`);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  expect(told.some((m) => m.doubtsDartsOut)).toBe(false);
+  await putDart(p.camera, false);
+  await expect.poll(() => told.at(-1)?.doubtsDartsOut, { timeout: 3000 }).toBe(true);
+  expect(told.at(-1)!.asksDartsOut).toBeUndefined();
+  await expect(p.status).toHaveText("Darts out?", { timeout: 10_000 });
+  await expect.poll(() => told.at(-1)?.asksDartsOut, { timeout: 3000 }).toBe(true);
+  expect(told.at(-1)!.doubtsDartsOut).toBe(true);
+  await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(p.status).toHaveText("Counting darts");
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await p.camera.waitForTimeout(2500);
+  await expect(p.status).toHaveText("Counting darts");
+  await expect(p.status).toHaveText("Darts out?", { timeout: 5000 });
+  await p.camera.getByRole("button", { name: "Darts out" }).click();
+  await expect.poll(() => told.at(-1)?.doubtsDartsOut, { timeout: 3000 }).toBeUndefined();
+  await p.ctx.close();
+});
+
+test("doesn't ask when the only dart was taken back", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const p = await phone(browser, { chose: "model", dart: false, confidence: 0.4 });
+  const told = await statuses(p.camera);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  const remote = await p.ctx.newPage();
+  await remote.goto(`/r/${p.code}/remote`);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(p.tv.getByTestId("score-0")).toHaveText("501");
+  await putDart(p.camera, false);
+  await expect.poll(() => told.at(-1)?.doubtsDartsOut, { timeout: 3000 }).toBe(true);
+  // Darts out would give the player three misses.
+  for (let i = 0; i < 14; i++) {
+    await p.camera.waitForTimeout(500);
+    await expect(p.status).toHaveText("Counting darts", { timeout: 1 });
+  }
+  expect(told.some((m) => m.asksDartsOut)).toBe(false);
+  // With a dart in the turn it does.
+  await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(p.status).toHaveText("Darts out?", { timeout: 10_000 });
   await p.ctx.close();
 });

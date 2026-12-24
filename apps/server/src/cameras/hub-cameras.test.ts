@@ -97,6 +97,11 @@ function setup(config: Extract<ClientMessageInput, { type: "game.start" }>["conf
         visit = 0;
         dart = 0;
       },
+      /** It didn't see the darts come out, but knows that the visit is over: what it sees next is a new one. */
+      visitOver: () => {
+        visit++;
+        dart = 0;
+      },
       /** Darts it saw before the game started, still in the board. */
       practised: (darts: number) => (dart = darts),
       /** Someone taps a dart on this phone. */
@@ -1585,6 +1590,23 @@ it("doesn't tell the room a camera's `view`, so nobody else can speak for it", (
 });
 
 describe("taking the darts out", () => {
+  it("ends the turn when one camera saw somebody take them out and the other doesn't know", () => {
+    const g = setup();
+    const [sees, doubts] = [g.camera("sees"), g.camera("doubts")];
+    for (const c of [sees, doubts]) c.status("watching");
+    sees.sees(...T20);
+    doubts.sees(T20[0] + 2, T20[1], 0.35);
+    expect(sees.takeout()).toBe("acked");
+    g.clock.now += 5100;
+    for (const c of [sees, doubts]) c.status("watching");
+    expect([g.turn(0), g.player()]).toEqual(["T20 MISS MISS", 1]);
+    // Its next dart is the next player's, and counts once.
+    doubts.visitOver();
+    expect(doubts.sees(...S11)).toBe("changed");
+    expect(sees.sees(S11[0] + 1, S11[1])).toBe("merged");
+    expect([g.turn(0), g.turn(1), g.player()]).toEqual(["T20 MISS MISS", "S11", 1]);
+  });
+
   const start = (config?: Parameters<typeof setup>[0]) => {
     const g = setup(config);
     const [a, b] = [g.camera("a"), g.camera("b")];

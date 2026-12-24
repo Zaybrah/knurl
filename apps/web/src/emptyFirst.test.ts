@@ -158,3 +158,18 @@ it("waits again when that Next is undone, unless it has counted since", () => {
   first.visitBack();
   expect(waits).toEqual([1, null, 1, null]);
 });
+
+it("goes on waiting when a weak dart from before drops out of sight, until somebody took it out", () => {
+  const weak = { ...S6, confidence: 0.35 };
+  look(5, weak);
+  // Nobody was in front of the board: it can still be there.
+  expect(look(40).filter((e) => e !== "unsure")).toEqual([]);
+  expect(waits).toEqual([1]);
+  look(3, weak);
+  for (let i = 0; i < 8; i++) {
+    first.look({ boardFound: false, darts: [] });
+    tracker.update({ boardFound: false, darts: [] });
+  }
+  expect(look(5).filter((e) => e !== "unsure")).toEqual(["takeout"]);
+  expect(waits).toEqual([1, null]);
+});

@@ -130,6 +130,8 @@ export class DrawnBoard {
 
   /** The detector's own events: the darts it counted, and when it can't be trusted to see. */
   event(e: DetectorEvent): void {
+    // The rings stay: these darts still count.
+    if (e.type === "unsure") return;
     if (e.type !== "status" || e.status === "starting") this.taken = null;
     if (e.type === "dart") {
       const { x, y } = e.dart;

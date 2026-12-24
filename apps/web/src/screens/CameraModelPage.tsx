@@ -14,16 +14,18 @@ import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
   boardEmpty,
+  type Counted,
   countingText,
+  type CountingText,
+  DARTS_OUT_MS,
+  mayStillSee,
   missedVisit,
   NOTHING_SEEN_MS,
   PULLING_MS,
   SETTLE_MS,
-  unasked,
   STILL_THERE_MS,
+  unasked,
   useAfter,
-  type Counted,
-  type CountingText,
 } from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
 import { currentTurn } from "../format";
@@ -92,6 +94,7 @@ export function CameraModelPage({
   onBoardEmpty,
   waiting,
   onUnavailable,
+  onAsksDartsOut,
   source,
   children,
 }: {
@@ -113,6 +116,8 @@ export function CameraModelPage({
   /** Which start of the camera waits for an empty board before it counts, if any. */
   waiting: number | null;
   onUnavailable: (unavailable: boolean) => void;
+  /** Whether this camera hasn't known for a few seconds now if the darts are out. */
+  onAsksDartsOut: (asks: boolean) => void;
   source: ReactNode;
   children: ReactNode;
 }) {
@@ -130,7 +135,8 @@ export function CameraModelPage({
   const withoutGame = unasked(counted.darts);
   const others = room.members.filter((m) => m.role === "camera" && m.clientId !== room.clientId);
   const othersCount = testEvening || unavailable ? null : othersCountText(others);
-  const counting = useCounting({
+  const lost = useAfter(detector.status === "ready" ? null : "lost", LOST_MS);
+  const { counting, unsure } = useCounting({
     // On a test evening it would tell what the camera counted, and people score on a remote.
     game: playing && !testEvening ? game : null,
     fourthDart: room.fourthDart,
@@ -138,11 +144,17 @@ export function CameraModelPage({
     connected: room.status === "open",
     // What another camera counted, this one may just have seen later.
     alone: others.every(isIdle),
+    othersSee: others.some(mayStillSee),
     status,
+    seesBoard: status === "ready" && !lost,
     waiting,
     counted,
     hints: drawn.hints,
   });
+  useEffect(() => {
+    onAsksDartsOut(unsure);
+    return () => onAsksDartsOut(false);
+  }, [unsure, onAsksDartsOut]);
   const tone = counting?.unsure ? "neutral" : TONE[status];
   const settings = useRef<HTMLDetailsElement>(null);
   const now = useRef<HTMLDivElement>(null);
@@ -272,14 +284,22 @@ export function CameraModelPage({
   );
 }
 
-/** What to say about counting during a game, or null when there is none, or the camera has a problem. */
+/** One look without the board is only a miss. After this somebody is in front of it. */
+const LOST_MS = 500;
+
+/**
+ * What to say about counting during a game, or null when there is none, or the camera has a problem. `unsure`: for a few
+ * seconds now it hasn't known whether the darts are out.
+ */
 function useCounting({
   game,
   fourthDart,
   id,
   connected,
   alone,
+  othersSee,
   status,
+  seesBoard,
   waiting,
   counted,
   hints,
@@ -291,11 +311,15 @@ function useCounting({
   connected: boolean;
   /** No other camera counts darts in this room. */
   alone: boolean;
+  /** Another camera may still see the darts. */
+  othersSee: boolean;
   status: ShownStatus;
+  /** Now, while `status` waits a few seconds before it says that the board is gone. */
+  seesBoard: boolean;
   waiting: number | null;
   counted: Counted;
   hints: DrawnBoard["hints"];
-}): CountingText | null {
+}): { counting: CountingText | null; unsure: boolean } {
   const place = game && id !== undefined ? { game: id, turn: game.turnIndex } : null;
   const visit = place && `${place.game} ${place.turn}`;
   const ready = status === "ready";
@@ -304,18 +328,33 @@ function useCounting({
   const without = waiting === null && counted.game !== id;
   const longWithout = useAfter(place && place.game, NOTHING_SEEN_MS, ready && without);
   const hint = useSyncExternalStore(hints.subscribe, hints.current);
+  const darts = game ? turnDarts(currentTurn(game)) : 0;
+  const full = darts >= 3 || game?.turnClosed;
+  // Not after an undo of the only dart: Darts out would fill the turn with misses.
+  const outOfSight = darts > 0 && counted.unsure === true && waiting === null && connected;
+  const longEnough = useAfter(
+    outOfSight ? `${visit} ${darts} ${full}` : null,
+    DARTS_OUT_MS[full ? "full" : "open"],
+    seesBoard,
+  );
+  const unsure = longEnough && seesBoard;
   const said =
     game && place
       ? countingText({
           ...{ status, waiting: waiting !== null, settling: !settled },
-          ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed, connected },
+          ...{ darts, over: game.turnClosed, connected },
+          // Another camera still sees them, or it will end the turn.
+          maybeOut: unsure && !othersSee,
           fourth: fourthDart === game.turnIndex,
           ...{ counted, place, pulling: !pulled, longWithout, hint },
           missed: alone && missedVisit(place.game, game, counted),
         })
       : null;
   const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);
-  return said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said;
+  return {
+    counting: said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said,
+    unsure,
+  };
 }
 
 const seenWithoutGame = (darts: number) =>

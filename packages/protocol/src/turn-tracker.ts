@@ -13,6 +13,8 @@ const SETTLE_FRAMES = 10;
 const OLD_GONE_MS = 5000;
 /** With nothing else in the board either, they are out: a hand doesn't hide them all for this long. */
 const EMPTY_MS = 3000;
+/** A board that is out of view for less than this was only missed. Someone who takes darts out hides it for longer. */
+const COVERED_MS = 500;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
@@ -33,6 +35,11 @@ export interface TurnTrackerOptions {
    * every one of its stableFrames. Models often report a flight or barrel as a weak second tip there.
    */
   closeMinConfidence?: number;
+  /**
+   * A dart that is counted with less confidence than this can drop out of sight while it is still in the board. When all
+   * darts of a visit are like that, they are only out once somebody was in front of the board.
+   */
+  sureConfidence?: number;
   maxDartsPerTurn?: number;
 }
 
@@ -82,6 +89,14 @@ export class TurnTracker {
   private old: Old[] = [];
   /** What was old before that, for when it is undone. */
   private oldBefore: Old[] = [];
+  /** One of the known darts was easy to see when it was counted. */
+  private sure = false;
+  /** Somebody was in front of the board since one of the known darts was last seen. */
+  private covered = false;
+  /** The last frame with the board in it. */
+  private foundAt = 0;
+  /** The host was told that the darts may be out. */
+  private unsure = false;
   /** Every tip of the last seconds, also the weak ones, frame by frame. */
   private recent: { at: number; tips: FrameDart[] }[] = [];
   /** The last frame, on the host's clock. */
@@ -99,6 +114,7 @@ export class TurnTracker {
       emptyFramesForTakeout: options.emptyFramesForTakeout ?? 5,
       minConfidence: options.minConfidence ?? 0.3,
       closeMinConfidence: options.closeMinConfidence ?? 0.65,
+      sureConfidence: options.sureConfidence ?? 0.5,
       maxDartsPerTurn: options.maxDartsPerTurn ?? 3,
     };
   }
@@ -114,6 +130,7 @@ export class TurnTracker {
     this.reported = 0;
     this.candidates = [];
     this.emptyFrames = 0;
+    this.sure = this.covered = this.unsure = false;
     this.over = false;
     this.old = [];
   }
@@ -126,9 +143,15 @@ export class TurnTracker {
   visitOver(): void {
     if (!this.over) this.oldBefore = this.old;
     this.over = true;
+    // The empty looks from before it may have been a dart out of sight.
+    if (this.unsure) this.emptyFrames = 0;
+    this.unsure = false;
     this.candidates = [];
     const old = [...this.old];
-    const seen = [this.known, ...this.recent.map((r) => r.tips.map((t) => ({ x: t.boardX, y: t.boardY })))];
+    const seen = [
+      this.known,
+      ...this.recent.map((r) => r.tips.filter((t) => !this.flickers(t)).map((t) => ({ x: t.boardX, y: t.boardY }))),
+    ];
     for (const points of seen) {
       const tips = points.map(({ x, y }) => ({ boardX: x, boardY: y, segment: "", confidence: 1 }));
       matchTips(tips, old, old.length, this.o.matchRadiusMm).forEach((j, i) => {
@@ -144,6 +167,7 @@ export class TurnTracker {
     this.over = false;
     this.old = this.oldBefore;
     this.candidates = [];
+    this.emptyFrames = 0;
   }
 
   /** `at`: when the frame was made, in ms on any clock. */
@@ -151,6 +175,7 @@ export class TurnTracker {
     if (frame.boardFound && this.boardVisible) this.at += at - this.frameAt;
     this.frameAt = at;
     const events: DetectorEvent[] = [];
+    const lost = this.boardVisible === false;
     if (frame.boardFound !== this.boardVisible) {
       this.boardVisible = frame.boardFound;
       events.push({ type: "status", status: frame.boardFound ? "ready" : "no-board" });
@@ -160,6 +185,12 @@ export class TurnTracker {
       this.empty = null;
       return events;
     }
+
+    if (at - this.foundAt >= COVERED_MS && lost) {
+      this.covered = true;
+      this.emptyFrames = 0;
+    }
+    this.foundAt = at;
 
     const everything = [...frame.darts, ...(frame.others ?? [])];
     this.recent = [...this.recent, { at: this.at, tips: everything }].filter(
@@ -183,14 +214,24 @@ export class TurnTracker {
     const isOld = (tip: FrameDart, i: number) =>
       (match[i]! >= 0 && match[i]! < this.old.length) ||
       (match[i]! < 0 && tip.confidence < this.o.closeMinConfidence && near(tip, this.old));
+    if (!this.over && match.some((m) => m >= this.old.length && m < fixed.length)) {
+      this.covered = false;
+      this.isSure(events);
+    }
     // Until the next dart, what is old can be the darts of the visit that a person ended: they still have to come out.
     if (this.over ? tips.length === 0 : tips.every(isOld)) {
       this.candidates = [];
       if (this.known.length > 0 && ++this.emptyFrames >= this.o.emptyFramesForTakeout) {
-        const { old } = this;
+        const { old, over, sure, covered } = this;
+        if (!over && !sure && !covered) {
+          if (!this.unsure) events.push({ type: "unsure", unsure: true });
+          this.unsure = true;
+          return events;
+        }
+        this.isSure(events);
         this.reset();
         this.old = old;
-        events.push({ type: "takeout" });
+        events.push({ type: "takeout", ...(!over && !sure && { covered: true as const }) });
       }
       return events;
     }
@@ -217,10 +258,14 @@ export class TurnTracker {
         this.over = false;
         this.known = [];
         this.reported = 0;
+        this.sure = false;
       }
       if (this.known.length >= this.o.maxDartsPerTurn && !isOutside(c)) this.missesWerePrint();
       if (this.known.length >= this.o.maxDartsPerTurn) continue;
       this.known.push({ x: c.x, y: c.y });
+      this.sure ||= c.confidence >= this.o.sureConfidence;
+      this.covered = false;
+      this.isSure(events);
       if (this.reported >= this.o.maxDartsPerTurn) continue;
       this.reported++;
       const dart = { segment: c.segment, x: c.x, y: c.y, confidence: c.confidence };
@@ -264,6 +309,27 @@ export class TurnTracker {
   private missesWerePrint(): void {
     this.printed.push(...this.known.filter(isOutside));
     this.known = this.known.filter((k) => !isOutside(k));
+  }
+
+  private isSure(events: DetectorEvent[]): void {
+    if (this.unsure) events.push({ type: "unsure", unsure: false });
+    this.unsure = false;
+  }
+
+  /**
+   * A tip outside the double ring that was never strong, and that came and went: print, also when it wasn't there in the
+   * first frames. As something old it would keep the board from being empty. Inside the ring it can be a dart behind
+   * another one.
+   */
+  private flickers({ boardX: x, boardY: y }: FrameDart): boolean {
+    const near = (p: Point) => apart(p, { x, y }) <= this.o.matchRadiusMm;
+    if (!isOutside({ x, y }) || this.known.some(near)) return false;
+    const seen = this.recent.map((r) =>
+      Math.max(0, ...r.tips.filter((t) => near({ x: t.boardX, y: t.boardY })).map((t) => t.confidence)),
+    );
+    const since = seen.slice(seen.findIndex((c) => c > 0));
+    const often = since.filter((c) => c >= this.o.minConfidence).length >= since.length / 2;
+    return !often && Math.max(...since) < this.o.sureConfidence;
   }
 
   /** Once the board is really empty, nothing is old: the next player may aim at the same place. */

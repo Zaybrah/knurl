@@ -1,5 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { GameCommand, ServerMessage } from "@knurl/protocol";
+import type { DetectorEvent } from "@knurl/protocol/detector";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
 import type { QueuedCommand } from "./pending";
@@ -139,6 +140,19 @@ export class CameraLog {
       board: r.boardFound,
       tips: tips(r.darts),
       ...(r.others.length > 0 && { others: tips(r.others) }),
+    });
+  }
+
+  /** What the camera made of it, also when nothing is sent: why a turn ended by itself, or didn't. */
+  saw(e: DetectorEvent, counts: boolean): void {
+    if (!this.state.recording || e.type === "status") return;
+    this.write({
+      type: "saw",
+      what: e.type,
+      ...(e.type === "dart" && { segment: e.dart.segment, confidence: e.dart.confidence, newVisit: e.newVisit }),
+      ...(e.type === "takeout" && { covered: e.covered }),
+      ...(e.type === "unsure" && { unsure: e.unsure }),
+      counts,
     });
   }
 

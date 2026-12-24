@@ -83,6 +83,8 @@ export class EmptyFirst {
       if (e.status === "starting") this.start();
       return true;
     }
+    // It says nothing about the board: while it waits, it goes on waiting.
+    if (e.type === "unsure") return true;
     if (!this.waits()) {
       this.ended = false;
       return true;
