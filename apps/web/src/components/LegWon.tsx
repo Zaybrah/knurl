@@ -1,9 +1,9 @@
 import { turnDarts, type GameState } from "@knurl/rules";
 import { Button, Legs } from "@knurl/ui";
-import { currentTurn, oneDecimal } from "../format";
+import { CHECK_DARTS, currentTurn, oneDecimal } from "../format";
 
 /** Between legs: who won, how, the standings, and who throws first next. */
-export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }) {
+export function LegWon({ game, check, onNext }: { game: GameState; check: boolean; onNext: () => void }) {
   const players = game.log.config.players;
   const winner = game.legWinner!;
   const legTurns = game.turns.filter((t) => t.leg === game.leg);
@@ -15,7 +15,9 @@ export function LegWon({ game, onNext }: { game: GameState; onNext: () => void }
   return (
     <div className="tv-won" style={{ gridTemplateColumns: "1fr" }}>
       <section aria-label={`Leg ${game.leg + 1} won`}>
-        <span className="tv-state">Leg {game.leg + 1} won</span>
+        <span className="tv-state">
+          Leg {game.leg + 1} won{check && ` · ${CHECK_DARTS}`}
+        </span>
         <h1 data-testid="leg-winner">
           {players[winner]} wins leg {game.leg + 1}
         </h1>

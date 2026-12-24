@@ -56,6 +56,8 @@ interface Room {
   seq: number;
   /** Whether the room was last told that this is a test evening. */
   toldTest: boolean;
+  /** Which turn with a fourth dart everyone was told about. */
+  toldFourth?: number | undefined;
   /** Room-wide budget for game commands, shared by all members. */
   tokens: number;
   refilledAt: number;
@@ -381,7 +383,7 @@ export class Hub {
             if (op !== null && (report.result || report.waits)) {
               conn.send({ type: "ack", op, ...(report.result && { result: report.result }) });
             }
-            if (!report.cause) return;
+            if (!report.cause) return this.tellFourthDart(room);
             cause = report.cause;
           } else {
             const before = room.game && gameState(room.game.log);
@@ -389,7 +391,7 @@ export class Hub {
             const test = msg.type === "game.start" && this.isTestEvening(room, false);
             this.apply(room, msg);
             if (msg.type === "game.start") {
-              room.cameras.newGame();
+              room.cameras.newGame(this.now());
               if (test) this.tests!.gameStarted(room.game!.id);
             } else if (before && room.game) {
               room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
@@ -397,7 +399,10 @@ export class Hub {
             if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op);
           }
         } catch (e) {
-          if (e instanceof GameError || e instanceof HubError) return error(e.code, e.message, msg.id);
+          if (e instanceof GameError || e instanceof HubError) {
+            error(e.code, e.message, msg.id);
+            return this.tellFourthDart(room);
+          }
           throw e;
         }
         this.gameChanged(room, { command: cause, by: member });
@@ -635,16 +640,19 @@ export class Hub {
       room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
+    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
+    // Made for the last game, so this camera knows that dart: what it sees beside it from now on is a new one.
+    if (expect && expect.game !== game.id) room.cameras.isFromLastGame(visit.camera, visit.visit, sighting);
     if (cmd.view && !isCurrent) return { result: "late" };
 
     const moved = () => new HubError("game-moved", "The game moved on before this was sent");
     if (!cmd.view && expect && (afterMissing || expect.game !== game.id || expect.turn !== s.turnIndex)) throw moved();
     // Made without knowing the darts that are there now: it can be one of them, but not a new one.
     const crossed = !cmd.view && expect !== undefined && expect.darts !== dartsIn(s.log.turns[s.turnIndex]!);
-    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
     if (cmd.view && visit.isNew && room.cameras.isFromLastTurn(cmd.view.id, sighting, s, game.id)) {
       return { result: "late" };
     }
+    if (room.cameras.isFromLastGame(visit.camera, visit.visit, sighting)) return { result: "late" };
     const merge = room.cameras.current(s);
     const open = !s.finished && !s.turnClosed;
     const { changes, outcome } = merge.report(visit.camera, sighting, {
@@ -730,6 +738,7 @@ export class Hub {
   private gameChanged(room: Room, cause?: { command: GameCommand; by: Member }): void {
     room.seq++;
     if (room.game) room.cameras.turnIs(gameState(room.game.log).turnIndex, this.now());
+    room.toldFourth = this.fourthDart(room);
     this.broadcast(room, this.stateMessage(room, cause));
     if (room.game)
       this.onGame?.({
@@ -740,11 +749,27 @@ export class Hub {
     this.tellTestEvening(room);
   }
 
+  /** Not on a test evening: people score then. */
+  private fourthDart(room: Room): number | undefined {
+    if (!room.game || this.isTestEvening(room)) return undefined;
+    return room.cameras.fourthDart(gameState(room.game.log));
+  }
+
+  /** A report that doesn't change the game can still be of a fourth dart, or settle which three landed. */
+  private tellFourthDart(room: Room): void {
+    const fourth = this.fourthDart(room);
+    if (fourth === room.toldFourth) return;
+    room.toldFourth = fourth;
+    room.seq++;
+    this.broadcast(room, this.stateMessage(room));
+  }
+
   private stateMessage(room: Room, cause?: { command: GameCommand; by: Member }): ServerMessage {
     return {
       type: "state",
       seq: room.seq,
       game: room.game ? toSnapshot(room.game.id, room.game.log) : null,
+      ...(room.toldFourth !== undefined && { fourthDart: room.toldFourth }),
       ...(cause && { cause: { ...cause, command: asStored(cause.command) } }),
     };
   }

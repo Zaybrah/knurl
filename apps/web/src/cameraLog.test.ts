@@ -69,6 +69,15 @@ it("records nothing until someone starts it, and nothing after they stop", async
   expect((await lines(log)).map((l) => l.type)).toEqual(["start", "stop"]);
 });
 
+it("records when the cameras saw a fourth dart, and what people corrected after it", async () => {
+  const log = new CameraLog(memory().pieces);
+  log.start({});
+  log.received({ type: "state", seq: 13, game: null, fourthDart: 3 });
+  log.received(state({ type: "correct", turn: 3, index: 0, dart: { segment: "S20" } }));
+  expect((await lines(log)).slice(1)).toMatchObject([{ fourthDart: 3 }, { cause: { type: "correct", turn: 3 } }]);
+  expect((await lines(log))[2]).not.toHaveProperty("fourthDart");
+});
+
 it("records frames, what was sent, the answers and the game's state", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
   log.start({ version: "abc" });

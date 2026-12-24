@@ -1,6 +1,6 @@
 import type { Member } from "@knurl/protocol";
 import { expect, it } from "vitest";
-import { camerasText, remoteTestText } from "./Bars";
+import { camerasText, lostText, othersCountText, remoteTestText } from "./Bars";
 
 let n = 0;
 const device = (role: Member["role"], more: Partial<Member> = {}): Member => ({ clientId: `c${n++}`, role, ...more });
@@ -21,6 +21,26 @@ it("counts only the cameras that count by themselves, in the top bar", () => {
 it.each([false, true])("says that no camera counts when people tap on all of them (test evening: %s)", (test) => {
   expect(camerasText([tapping()], test)).toBe("Camera: not counting");
   expect(camerasText([tapping(), tapping()], test)).toBe("Camera: not counting");
+});
+
+it("says how many cameras can't see the board, and in short beside the text about pictures", () => {
+  const is = (status: NonNullable<Member["camera"]>["status"]) => device("camera", { camera: { status } });
+  const says = (...members: Member[]) =>
+    [false, true].map((short) => lostText([device("scoreboard"), ...members], (m) => m.camera?.status, false, short));
+  expect(says(is("no-board"))).toEqual(["Camera can't see the board", "Can't see the board"]);
+  expect(says(is("error"), tapping())).toEqual(["Camera can't see the board", "Can't see the board"]);
+  expect(says(is("no-board"), camera())).toEqual(["1 of 2 cameras can't see the board", "1 of 2 can't see the board"]);
+  expect(says(is("no-board"), is("error"))).toEqual(["No camera sees the board", "None sees the board"]);
+  // One that starts changes nothing, and one that never says what it sees counts as seeing the board.
+  expect(says(is("starting"), device("camera", { name: "Garage rig" }), tapping())).toEqual([null, null]);
+  expect(says(is("no-board"), device("camera", { name: "Garage rig" }))[0]).toBe("1 of 2 cameras can't see the board");
+  expect(lostText([is("no-board")], (m) => m.camera?.status, true)).toBeNull();
+});
+
+it("says on a camera page that others count too", () => {
+  expect(othersCountText([tapping(), device("camera", { camera: { status: "error" } })])).toBeNull();
+  expect(othersCountText([camera(), tapping()])).toBe("Another camera counts too. Each dart counts once.");
+  expect(othersCountText([camera(), camera()])).toBe("2 other cameras count too. Each dart counts once.");
 });
 
 it("says on a test evening what the cameras do, without the phones on which people tap", () => {

@@ -1375,6 +1375,11 @@
           ],
           "additionalProperties": false
         },
+        "fourthDart": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "applied": {
           "type": "array",
           "items": {

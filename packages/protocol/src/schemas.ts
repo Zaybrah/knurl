@@ -346,6 +346,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     game: GameSnapshotSchema.nullable(),
     /** The command that produced this state, and who sent it; absent on join. */
     cause: z.object({ command: GameCommandSchema, by: MemberSchema }).optional(),
+    /**
+     * The turn with three darts in which the cameras saw a fourth: one of the three is probably wrong. Absent once a
+     * person has changed that turn, and from the first dart of the next turn on.
+     */
+    fourthDart: z.number().int().nonnegative().optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),

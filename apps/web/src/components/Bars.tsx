@@ -1,7 +1,7 @@
-import type { Member } from "@knurl/protocol";
+import type { CameraStatus, Member } from "@knurl/protocol";
 import { Banner } from "@knurl/ui";
-import { Camera } from "lucide-react";
-import type { ReactNode } from "react";
+import { Camera, CameraOff } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import type { RoomConnection } from "../useRoom";
 
 const CONNECTION = {
@@ -85,6 +85,29 @@ export function picturesText(members: Member[], testEvening: boolean): string | 
   return `${saving} of ${cameras} cameras ${saving === 1 ? "saves" : "save"} pictures`;
 }
 
+/** Which status to show for a camera: see useShownCameras. */
+type Shown = (m: Member) => CameraStatus | undefined;
+
+/**
+ * "1 of 2 cameras can't see the board", or null when they all can. `short` when it stands beside the text about pictures.
+ * Not on a test evening: no camera scores then.
+ */
+export function lostText(members: Member[], shown: Shown, testEvening: boolean, short = false): string | null {
+  const cameras = members.filter(isActive);
+  const lost = cameras.map(shown).filter((s) => s === "no-board" || s === "error").length;
+  if (testEvening || lost === 0) return null;
+  if (cameras.length === 1) return short ? "Can't see the board" : "Camera can't see the board";
+  if (lost === cameras.length) return short ? "None sees the board" : "No camera sees the board";
+  return `${lost} of ${cameras.length}${short ? "" : " cameras"} can't see the board`;
+}
+
+/** Under Camera settings, for someone who wonders whether two phones count a dart twice. Null when it is the only one. */
+export function othersCountText(others: Member[]): string | null {
+  const n = others.filter((m) => isActive(m) && m.camera?.status !== "error").length;
+  if (n === 0) return null;
+  return `${n === 1 ? "Another camera counts" : `${n} other cameras count`} too. Each dart counts once.`;
+}
+
 /**
  * What a remote says on a test evening: without a game, and above the board during one. Its banner may be the only place
  * where people can read that they can get in a picture, when there is no TV.
@@ -134,33 +157,44 @@ export function camerasText(members: Member[], testEvening: boolean): string {
  * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A long name of a camera is cut
  * short; all of it is in the title.
  */
-export function DeviceDots({ room: { members, testEvening } }: { room: RoomConnection }) {
+export function DeviceDots({ room: { members, testEvening }, shown }: { room: RoomConnection; shown: Shown }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
   const pictures = picturesText(members, testEvening);
-  const cameraName = camerasText(members, testEvening);
+  const lost = lostText(members, shown, testEvening, pictures !== null);
+  const cameraName = (!pictures && lost) || camerasText(members, testEvening);
   return (
     <>
       {(["camera", "remote"] as const).map((role) => {
         const on = has(role);
         const saves = role === "camera" && pictures !== null;
+        const blind = role === "camera" && !saves && lost !== null;
         // Where people look when a dart isn't counted, so it says who scores.
         const scores = role === "remote" && testEvening;
         const name = role === "camera" ? cameraName : scores ? "Score on a remote" : "Remote";
         const none = scores ? "No remote to score on" : `No ${role}`;
         return (
-          <span
-            key={role}
-            className={`device${saves || scores ? " device--ink" : on ? "" : " dim"}`}
-            data-testid={`device-${role}`}
-            title={on && role === "camera" && cameraName.startsWith("Camera: ") ? cameraName : undefined}
-          >
-            {saves ? (
-              <Camera aria-hidden="true" />
-            ) : (
-              <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
+          <Fragment key={role}>
+            <span
+              className={`device${saves || blind || scores ? " device--ink" : on ? "" : " dim"}`}
+              data-testid={`device-${role}`}
+              title={on && role === "camera" && cameraName.startsWith("Camera: ") ? cameraName : undefined}
+            >
+              {saves ? (
+                <Camera aria-hidden="true" />
+              ) : blind ? (
+                <CameraOff aria-hidden="true" />
+              ) : (
+                <span className={`dot${on ? " dot--ok" : ""}`} aria-hidden="true" />
+              )}
+              {on ? name : none}
+            </span>
+            {saves && lost && (
+              <span className="device device--ink" data-testid="device-lost">
+                <CameraOff aria-hidden="true" />
+                {lost}
+              </span>
             )}
-            {on ? name : none}
-          </span>
+          </Fragment>
         );
       })}
     </>

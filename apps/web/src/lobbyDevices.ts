@@ -6,6 +6,8 @@ import { isIdle, savesPictures } from "./components/Bars";
 export const MAX_ENTRIES = 8;
 /** Someone who walks past the board doesn't change what the TV says. */
 const LOST_MS = 5000;
+/** During a game everyone stands in front of the board after each turn, to take the darts out. */
+export const LOST_IN_GAME_MS = 10_000;
 
 /** What the lobby says about one device, or about several that are the same. */
 export interface Entry {
@@ -93,7 +95,7 @@ export function lobbyEntries(
 }
 
 /** The status to show for each camera: one that loses the board keeps the status it had for a few seconds. */
-export function useShownCameras(members: readonly Member[]): (m: Member) => CameraStatus | undefined {
+export function useShownCameras(members: readonly Member[], lostMs = LOST_MS): (m: Member) => CameraStatus | undefined {
   const [shown, setShown] = useState<ReadonlyMap<string, CameraStatus>>(new Map());
   const next = new Map(
     members.flatMap(({ clientId, camera }) => {
@@ -113,8 +115,8 @@ export function useShownCameras(members: readonly Member[]): (m: Member) => Came
     since.current = new Map(ids.map((id) => [id, since.current.get(id) ?? now]));
     const [first] = [...since.current].sort((a, b) => a[1] - b[1]);
     if (!first) return;
-    const timer = setTimeout(() => setShown((s) => new Map(s).set(first[0], "no-board")), LOST_MS - (now - first[1]));
+    const timer = setTimeout(() => setShown((s) => new Map(s).set(first[0], "no-board")), lostMs - (now - first[1]));
     return () => clearTimeout(timer);
-  }, [lost]);
+  }, [lost, lostMs]);
   return (m) => next.get(m.clientId);
 }

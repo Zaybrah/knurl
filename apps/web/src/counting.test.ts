@@ -7,6 +7,8 @@ import {
   countingText,
   missedVisit,
   NOTHING_COUNTED,
+  placeOf,
+  unasked,
   type Counted,
   type Place,
 } from "./counting";
@@ -21,7 +23,7 @@ const after = (...events: [Parameters<typeof countedAfter>[1], (Place | null)?][
 
 const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
   countingText({
-    ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, connected: true },
+    ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
     ...o,
   });
@@ -125,12 +127,32 @@ it("says after a long time that it has seen no dart, and what may help, until it
   expect(line({ counted: after([dart, at(0, "g0")], [takeout]) })).toBeDefined();
 });
 
+it("asks to check the darts when the cameras saw a fourth, if this one counts", () => {
+  const fourth = { darts: 3, over: true, fourth: true };
+  expect(says(fourth)).toEqual({ status: "Check the darts first", line: "Wrong? Use a remote." });
+  expect(says({ ...fourth, connected: false })).toEqual({ status: "Check the darts first" });
+  expect(says({ ...fourth, waiting: true }).status).toBe("Take the darts out");
+  expect(says({ ...fourth, status: "no-board" }).status).toBeUndefined();
+});
+
 it("asks whether the board is empty only where it asked to take darts out", () => {
   const asks = (o: Parameters<typeof says>[0]) => says(o).asks === true;
   expect([0, 1, 2, 3].map((darts) => asks({ waiting: true, darts }))).toEqual([true, false, false, true]);
   // Then "Darts out" does it.
   expect(asks({ over: true })).toBe(false);
   expect(asks({ longWithout: true })).toBe(false);
+});
+
+it("counts a dart after the win for this turn, if another camera takes the win back", () => {
+  const seen = after([dart, at(3)], [dart, placeOf({ game: { finished: true }, expect: at(3) })]);
+  expect(placeOf({ game: { finished: false }, expect: at(3) })).toEqual(at(3));
+  // The game goes on in the same turn.
+  expect(says({ counted: seen, darts: 2 })).toEqual({ status: "Counting darts" });
+  // While the game is over there is nothing to score it for. In the next one it is an old dart.
+  expect(unasked(seen.darts)).toBe(1);
+  expect(unasked(after([dart]).darts)).toBe(1);
+  expect(unasked(after([dart, at(3)]).darts)).toBe(0);
+  expect(says({ counted: seen, place: at(0, "g2") }).status).toBe("Take all darts out");
 });
 
 /** A game in which people entered these visits. An empty one was skipped. */

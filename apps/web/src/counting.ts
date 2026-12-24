@@ -1,6 +1,7 @@
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
+import { CHECK_DARTS } from "./format";
 import type { ShownStatus } from "./shownStatus";
 import type { SpotHint } from "./spotHints";
 
@@ -8,7 +9,16 @@ import type { SpotHint } from "./spotHints";
 export interface Place {
   game: string;
   turn: number;
+  /** The game was won before this dart. It can still count: another camera may have been wrong about the last one. */
+  over?: boolean;
 }
+
+/** The visit for what the camera sees now. */
+export const placeOf = (now: { game: Pick<GameState, "finished">; expect: Place } | null): Place | null =>
+  now && { game: now.expect.game, turn: now.expect.turn, ...(now.game.finished && { over: true }) };
+
+/** How many darts it saw while there was nothing to score. */
+export const unasked = (darts: Counted["darts"]) => darts.filter((d) => !d || d.over).length;
 
 /** What the camera counted for itself, which can be something else than what is in the score. */
 export interface Counted {
@@ -101,7 +111,7 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
 
 /**
  * `waiting`: it hasn't seen an empty board yet (see EmptyFirst). `settling`: it only just started to look.
- * `darts`: how many the turn has in the score. `over`: nothing can be added to it. `counted`: what the camera counted for
+ * `darts`: how many the turn has in the score. `over`: nothing can be added to it. `fourth`: the cameras saw one more. `counted`: what the camera counted for
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better.
  */
@@ -111,6 +121,7 @@ function text({
   settling,
   darts,
   over,
+  fourth,
   connected,
   counted,
   place,
@@ -124,6 +135,7 @@ function text({
   settling: boolean;
   darts: number;
   over: boolean;
+  fourth: boolean;
   connected: boolean;
   counted: Counted;
   place: Place;
@@ -143,6 +155,7 @@ function text({
     if (!connected) return { status: "Not counting yet", unsure: true };
     return { status: "Tap this turn", line: "The camera counts the next one.", unsure: true };
   }
+  if (fourth) return { status: CHECK_DARTS, line: "Wrong? Use a remote." };
   if (over) return { status: "Take the darts out" };
   // The camera counts three darts until it has seen an empty board, so one that stays in takes the place of a new one.
   const fromBefore = counted.darts.some((d) => d?.game !== place.game || (d.turn !== place.turn && !pulling));

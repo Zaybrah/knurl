@@ -31,6 +31,8 @@ Tapping the board always works. Scoring with the phone's camera is an experiment
 
 It needs the [camera model](docs/self-hosting.md#camera-model-experimental) on the server and HTTPS. You choose it on the camera page, and you can correct every dart.
 
+[Two or more phones](docs/self-hosting.md#two-or-more-phones) can watch the same board, and each dart then counts once. That works with simulated cameras, but nobody has tried it with two real phones yet.
+
 ### Read more
 
 - Research: [`docs/research/`](docs/research/), starting with [Autodarts Lens and open-source alternatives](docs/research/autodarts-lens.md).

@@ -198,9 +198,11 @@ What the server does when more cameras watch:
 - **A camera may change a dart only in the first 2 seconds after it was first counted.** The `state` then has a `correct` as its `cause`, and the camera's answer is an [`ack`](#ack) with `merged`. A game that seemed won can go on again this way, or the other way around.
 - **People go first.** A dart someone tapped, corrected or undid is never changed or added again by a camera. A tapped dart that a camera also reports counts once.
 - **A `view.visit` belongs to the turn of its first report** (`expect.turn`). Anything later in it never touches another turn, so a second camera's takeout doesn't pass a player by. If that turn is undone, the visit moves back to the turn before it. `expect.darts` is not checked.
+- **A dart of the last game isn't counted in a new one** that someone starts while it is still in the board. In the first 5 seconds of a game, a dart where the last turn had one is that dart, if the camera that reports it hadn't reported it before.
 - **The first takeout ends a complete visit** (three darts, bust or won). In a visit with fewer than three darts it waits while another camera is watching and still sees darts (see [`camera.status`](#camerastatus)), but at most 5 seconds. The visit ends sooner when that camera sees them come out too, loses the board or leaves, or when the camera that took out sees a dart that isn't one of that visit: that one is for the next player. A person's Next always ends it at once.
 - **A takeout by mistake** is withdrawn when the camera reports darts of the visit again while it waits. If the visit had already ended, those darts are ignored in the first 5 seconds after its takeout, as long as another camera in the room never saw them come out.
 - **A dart that was undone** stays out, unless the camera has seen an empty board since: then it is a new dart.
+- **A fourth dart in a visit** isn't counted, but everyone is told: see `fourthDart` in [`state`](#state).
 
 When the game doesn't change, the answer is an [`ack`](#ack) with a `result`, not an error.
 
@@ -340,7 +342,8 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `earlier` holds each player's totals over the earlier legs (darts, points, first-nine, best turn, tons, 180s, checkout attempts and checkouts, Cricket marks), so match stats need no old darts.
 - `summary` gives simple consumers the essentials. `scores` holds, per player in the current leg: the remaining score for X01, points for Cricket, targets done for Around the Clock (21 at the end), the score for Bob's 27, and checkouts made for checkout practice. Anything else (Cricket marks, checkout suggestions, stats) can be derived with the rules engine: `windowState(fromSnapshot(game))` from `packages/rules` and `packages/protocol` gives the same state as replaying the whole match.
 - A match's result, and stats with a heatmap over every leg, come from `GET /api/rooms/:code/games/:id`. A game id alone shows nothing: every address needs the room code.
-- `cause` is the command that produced this state, and who sent it. It is absent on join.
+- `cause` is the command that produced this state, and who sent it. It is absent on join, and when only `fourthDart` changed.
+- `fourthDart` is the turn with three darts in which the cameras saw a fourth, so one of the three is probably wrong. It goes when a person changes a dart of that turn, when the cameras agree after all, and at the first dart of the next turn. It is absent most of the time: also with one camera, when a person tapped or corrected a dart in that turn before, after the match and on a test evening.
 
 ### `ack`
 
