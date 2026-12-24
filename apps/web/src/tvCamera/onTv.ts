@@ -70,6 +70,12 @@ export class OnTv {
     // Not the object itself: it changes along.
     battery: () => battery().then((b) => b && { charging: b.charging, level: b.level }),
     isHidden: () => document.visibilityState !== "visible",
+    sent: async () => {
+      const { now } = this;
+      const pictures = this.state.sends && now ? await now.sent() : null;
+      return pictures === null ? null : { of: now, pictures };
+    },
+    model: () => this.model,
     browser: navigator.userAgent,
   });
   private send: (m: ClientMessageInput) => void = () => undefined;
@@ -92,6 +98,10 @@ export class OnTv {
   private open = false;
   private video: HTMLVideoElement | null = null;
   private frame = "";
+  /** What runs the camera model. */
+  private model: string | null = null;
+  /** The last connection to a screen. */
+  private now: Link | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private drawing: ReturnType<typeof setInterval> | undefined;
   /** Where the camera was at the last picture. */
@@ -174,12 +184,13 @@ export class OnTv {
   }
 
   /** The model looked at this picture of the camera. */
-  look({ boardFound, calibration, frame }: DetectionResult, video: HTMLVideoElement): void {
+  look({ boardFound, calibration, frame, backend }: DetectionResult, video: HTMLVideoElement): void {
     try {
       const at = performance.now();
       this.tv.looked(at);
       if (this.state.on && Date.now() - this.savedAt > SAVE_MS) this.save();
       this.measuring.looked(at);
+      this.model = backend;
       this.video = video;
       const shape = `${frame.width} ${frame.height}`;
       if (shape !== this.frame) this.square.forget();
@@ -232,6 +243,7 @@ export class OnTv {
     clearInterval(this.drawing);
     // Also while the pictures are held back: it has to see when the camera goes on.
     this.drawing = setInterval(next, 1000 / PICTURES_PER_SECOND);
+    this.now = link;
     return {
       ...link,
       sending: (on) => {

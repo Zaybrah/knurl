@@ -40,13 +40,14 @@ interface Screen {
 }
 
 /** A screen that joins the room from its own page, and shows the video or says that it can't. */
-async function screen(page: Page, code: string, name: string, cant?: "unsupported" | "no-room" | "silent") {
+async function screen(page: Page, code: string, name: string, cant?: "unsupported" | "no-room" | "silent" | "drops") {
   await page.evaluate(
     async ([room, key, reason]) => {
       const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
       const video = Object.assign(document.createElement("video"), { muted: true });
       const heard: Screen["heard"] = [];
       let pc: RTCPeerConnection | null = null;
+      let dropped = false;
       const screens = ((window as unknown as { screens?: Record<string, Screen> }).screens ??= {});
       screens[key] = {
         heard,
@@ -74,10 +75,17 @@ async function screen(page: Page, code: string, name: string, cant?: "unsupporte
         const say = (data: object) =>
           ws.send(JSON.stringify({ type: "video.signal", to: m.from, data: { call, ...data } }));
         if (kind !== "offer") return;
-        if (reason && reason !== "silent") return say({ kind: "cant", reason });
+        if (reason === "unsupported" || reason === "no-room") return say({ kind: "cant", reason });
         pc?.close();
         const mine = (pc = new RTCPeerConnection({ iceServers: [] }));
+        if (reason === "drops" && !dropped)
+          mine.oniceconnectionstatechange = () => {
+            if (mine.iceConnectionState !== "connected") return;
+            dropped = true;
+            setTimeout(() => mine.close(), 500);
+          };
         mine.ontrack = ({ track }) => {
+          if (reason === "drops" && !dropped) return;
           video.srcObject = new MediaStream([track]);
           void video.play().then(() => {
             if (reason === "silent") return;
@@ -317,6 +325,17 @@ test("stays on after a moment without Wi-Fi, and only in the room where someone 
   await p.ctx.close();
 });
 
+test("tries again by itself when the connection goes before the screen has the picture", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  const tv = await screen(p.tv, p.code, "tv", "drops");
+  await p.toggle.click();
+  await expect(p.line2).toHaveText("The picture dropped out. Trying again…", { timeout: 25_000 });
+  await expect(p.line2).toHaveText("On the TV now.", { timeout: 20_000 });
+  expect((await tv.heard()).map((m) => m.kind)).toEqual(["offer", "offer"]);
+  await p.ctx.close();
+});
+
 test("the second phone takes over, and the first one says so", async ({ browser }) => {
   test.setTimeout(120_000);
   const p = await start(browser);
@@ -379,8 +398,25 @@ test("measures the camera with one button, shows that it does, and gives a resul
   test.setTimeout(120_000);
   const p = await start(browser, { viewport: SIZES["320x568"] });
   await expect(p.camera.getByTestId("measure")).toHaveCount(0);
-  await screen(p.tv, p.code, "tv");
+  const tv = await screen(p.tv, p.code, "tv");
+  // The first part would come out too low.
+  let load = () => undefined as void;
+  const loaded = new Promise<void>((r) => (load = r));
+  await p.camera.route("**/models/*", async (route) => {
+    if (route.request().method() !== "HEAD") await loaded;
+    await route.fallback();
+  });
+  await p.camera.addInitScript(() => {
+    const now = performance.now.bind(performance);
+    const page = Object.assign(window, { later: 0 });
+    performance.now = () => now() + page.later;
+  });
   await p.camera.goto(`/r/${p.code}/camera?measure`);
+  await expect(p.camera.getByText('Wait until this page says "Counting darts".')).toBeVisible();
+  await expect(p.camera.getByRole("button", { name: "Start measuring" })).toBeDisabled();
+  await noProblems(p.camera, "not counting yet");
+  await shot(p.camera, "measure-waiting");
+  load();
   await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
   await noProblems(p.camera, "before measuring");
   await shot(p.camera, "measure-before");
@@ -395,9 +431,28 @@ test("measures the camera with one button, shows that it does, and gives a resul
   await expect(result).toHaveValue(
     /^Knurl: the camera with and without video\nWithout video, 0:0\d: [\d.]+ looks a second/,
   );
-  await expect(result).toHaveValue(/\nBattery: (?!one moment).+\nBrowser: Mozilla/);
+  await expect(result).toHaveValue(/\nModel: (WASM|WebGPU)\nBattery: (?!one moment).+\nBrowser: Mozilla/);
+  await expect(result).toHaveValue(/ {2}pictures sent: none\n/);
   expect(await result.inputValue()).not.toContain(p.code);
   await noProblems(p.camera, "measured");
   await shot(p.camera, "measured");
+
+  // Five minutes later there is video, and it says how many pictures really went out.
+  await p.camera.getByRole("button", { name: "Copy the result" }).waitFor();
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
+  await p.camera.getByRole("button", { name: "Start measuring" }).click();
+  await p.camera.evaluate(() => void Object.assign(window, { later: 5 * 60_000 }));
+  await expect(p.camera.getByText("Measuring, part 2 of 3: with video.")).toBeVisible();
+  await expect(p.sign).toHaveText("On TV", { timeout: 20_000 });
+  await p.camera.waitForTimeout(1000);
+  const [[before], from] = [await tv.shown(), Date.now()];
+  await p.camera.waitForTimeout(6000);
+  const seen = (((await tv.shown())[0] - before) * 1000) / (Date.now() - from);
+  await p.camera.getByRole("button", { name: "Stop measuring" }).click();
+  const text = await result.inputValue();
+  const sent = Number(/With video[^]*? {2}pictures sent: ([\d.]+) a second/.exec(text)?.[1]);
+  expect(Math.abs(sent - seen), `${sent} sent, ${seen} seen\n${text}`).toBeLessThan(3);
+  expect(sent).toBeGreaterThan(1);
   await p.ctx.close();
 });

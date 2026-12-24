@@ -21,6 +21,9 @@ export interface Part {
   stops: number;
   /** How much of this part the page was out of view, for example behind the lock screen. */
   hiddenMs: number;
+  /** Pictures that left the phone, and in how much time. */
+  sent: number;
+  sentMs: number;
 }
 
 const perSecond = (looks: number, ms: number) => (ms > 0 ? (looks * 1000) / ms : 0);
@@ -45,10 +48,9 @@ const MAX_NOTES = 60;
 /** As text to copy. Nothing in it says where someone is: no address and no room. */
 export function measured(
   parts: readonly Part[],
-  battery: string,
-  browser: string,
-  notes: readonly { at: number; what: string }[] = [],
+  about: { battery: string; browser: string; model: string | null; notes: readonly { at: number; what: string }[] },
 ): string {
+  const { battery, browser, model, notes } = about;
   const one = (n: number) => n.toFixed(1);
   const lines = parts.flatMap((part) => {
     const minutes = Array.from({ length: Math.max(1, Math.ceil((part.ms - SPAN_MS) / MINUTE)) }, (_, i) => {
@@ -58,6 +60,7 @@ export function measured(
     return [
       `${part.video ? "With" : "Without"} video, ${clock(part.ms)}: ${one(perSecond(part.looks.length, part.ms))} looks a second, lowest ${one(lowest(part))}`,
       `  each minute: ${minutes.join(" ")}`,
+      `  pictures sent: ${part.sentMs > 0 ? `${one(perSecond(part.sent, part.sentMs))} a second` : part.shownMs > 0 ? "the browser doesn't say" : "none"}`,
       ...(part.video ? [`  on the TV for ${clock(part.shownMs)}, times stopped by itself: ${part.stops}`] : []),
       ...(part.hiddenMs >= 1000 ? [`  the page was out of view for ${clock(part.hiddenMs)}`] : []),
     ];
@@ -66,6 +69,7 @@ export function measured(
     "Knurl: the camera with and without video",
     ...lines,
     ...(notes.length > 0 ? ["The picture:", ...notes.map(({ at, what }) => `  ${clock(at)} ${what}`)] : []),
+    `Model: ${model === null ? "it didn't look" : model === "webgpu" ? "WebGPU" : model.toUpperCase()}`,
     `Battery: ${battery}`,
     `Browser: ${browser}`,
   ].join("\n");
@@ -84,6 +88,10 @@ export interface Measurable {
   /** Null when the browser doesn't say. */
   battery(): Promise<Battery | null>;
   isHidden(): boolean;
+  /** So many pictures so far over this connection. Null while nothing is sent, or when the browser doesn't say. */
+  sent(): Promise<{ of: unknown; pictures: number } | null>;
+  /** What runs the camera model, null before it looked. */
+  model(): string | null;
   browser: string;
 }
 
@@ -111,6 +119,7 @@ export class Measuring {
   private timer: ReturnType<typeof setInterval> | undefined;
   private battery: Promise<Battery | null> = Promise.resolve(null);
   private wasOn = false;
+  private sent: { of: unknown; pictures: number; at: number } | null = null;
 
   constructor(
     private readonly page: Measurable,
@@ -151,17 +160,19 @@ export class Measuring {
     clearInterval(this.timer);
     this.page.turn(this.wasOn);
     const { parts, notes } = this;
-    this.set({ now: null, result: measured(parts, "one moment", this.page.browser, notes) });
+    const about = { browser: this.page.browser, model: this.page.model(), notes };
+    this.set({ now: null, result: measured(parts, { ...about, battery: "one moment" }) });
     void Promise.all([this.battery, this.page.battery().catch(() => null)]).then(([before, after]) => {
       const text =
         before && after ? `${say(before)} at the start, ${say(after)} at the end` : "the browser doesn't say";
       if (!this.state.now && this.parts === parts)
-        this.set({ now: null, result: measured(parts, text, this.page.browser, notes) });
+        this.set({ now: null, result: measured(parts, { ...about, battery: text }) });
     });
   };
 
   private tick(): void {
     this.count();
+    void this.countSent(this.parts.at(-1)!);
     const part = this.plan[this.parts.length - 1]!;
     if (this.parts.at(-1)!.ms >= part.ms) return this.parts.length < this.plan.length ? this.next() : this.stop();
     this.tell();
@@ -169,7 +180,8 @@ export class Measuring {
 
   private next(): void {
     const { video } = this.plan[this.parts.length]!;
-    this.parts.push({ video, ms: 0, looks: [], shownMs: 0, stops: 0, hiddenMs: 0 });
+    this.parts.push({ video, ms: 0, looks: [], shownMs: 0, stops: 0, hiddenMs: 0, sent: 0, sentMs: 0 });
+    this.sent = null;
     this.began = this.tickedAt = performance.now();
     this.was = "other";
     this.page.turn(video);
@@ -187,6 +199,15 @@ export class Measuring {
     if (is === "slow" && this.was !== "slow") part.stops++;
     this.was = is;
     if (this.page.isHidden()) part.hiddenMs += passed;
+  }
+
+  private async countSent(part: Part): Promise<void> {
+    const so = await this.page.sent().catch(() => null);
+    const [before, at] = [this.sent, performance.now()];
+    this.sent = so && { ...so, at };
+    if (!so || before?.of !== so.of) return;
+    part.sent += so.pictures - before!.pictures;
+    part.sentMs += at - before!.at;
   }
 
   private tell(): void {

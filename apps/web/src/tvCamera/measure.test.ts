@@ -4,35 +4,48 @@ import { lowest, measured, Measuring, type Measurable, type Part } from "./measu
 /** Looks this often from one moment to another, in seconds. */
 const looks = (perSecond: number, from: number, to: number) =>
   Array.from({ length: Math.round((to - from) * perSecond) }, (_, i) => from * 1000 + (i * 1000) / perSecond);
-const part = (o: Partial<Part>): Part => ({ video: false, ms: 0, looks: [], shownMs: 0, stops: 0, hiddenMs: 0, ...o });
+const part = (o: Partial<Part>): Part => ({
+  ...{ video: false, ms: 0, looks: [], shownMs: 0, stops: 0, hiddenMs: 0, sent: 0, sentMs: 0 },
+  ...o,
+});
+const ABOUT = { battery: "80%, charging", browser: "Test 1.0", model: "wasm", notes: [] };
 
 it("says how often the camera looked, minute by minute, and the lowest five seconds", () => {
   const parts = [
     // A part ends just after its time, and those last looks aren't a minute.
     part({ ms: 120_040, looks: looks(8, 0, 120.04) }),
     part({
-      ...{ video: true, ms: 90_000, shownMs: 81_000, stops: 1, hiddenMs: 3000 },
+      ...{ video: true, ms: 90_000, shownMs: 81_000, stops: 1, hiddenMs: 3000, sent: 440, sentMs: 80_000 },
       looks: [...looks(6, 0, 60), ...looks(2, 60, 70), ...looks(4, 70, 90)],
     }),
   ];
-  expect(measured(parts, "80%, charging", "Test 1.0").split("\n")).toEqual([
+  expect(measured(parts, ABOUT).split("\n")).toEqual([
     "Knurl: the camera with and without video",
     "Without video, 2:00: 8.0 looks a second, lowest 8.0",
     "  each minute: 8.0 8.0",
+    "  pictures sent: none",
     "With video, 1:30: 5.1 looks a second, lowest 2.0",
     "  each minute: 6.0 3.3",
+    "  pictures sent: 5.5 a second",
     "  on the TV for 1:21, times stopped by itself: 1",
     "  the page was out of view for 0:03",
+    "Model: WASM",
     "Battery: 80%, charging",
     "Browser: Test 1.0",
   ]);
+  expect(measured(parts, { ...ABOUT, model: "webgpu" })).toContain("\nModel: WebGPU\n");
+  expect(measured(parts, { ...ABOUT, model: null })).toContain("\nModel: it didn't look\n");
+  // It was on the TV, so pictures were sent.
+  expect(measured([part({ video: true, ms: 9000, shownMs: 8000 })], ABOUT)).toContain(
+    "  pictures sent: the browser doesn't say",
+  );
 });
 
 it("also counts a camera that stands still, and a part that was cut short", () => {
   expect(lowest({ ms: 20_000, looks: [...looks(5, 0, 8), ...looks(5, 14, 20)] })).toBe(0);
   expect(lowest({ ms: 2000, looks: looks(5, 0, 2) })).toBe(5);
   expect(lowest({ ms: 0, looks: [] })).toBe(0);
-  expect(measured([part({ video: true })], "", "x")).toContain("0.0 looks a second");
+  expect(measured([part({ video: true })], ABOUT)).toContain("0.0 looks a second");
 });
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] }));
@@ -40,14 +53,21 @@ afterEach(() => void vi.useRealTimers());
 
 function setup(battery: Measurable["battery"] = () => Promise.resolve({ charging: true, level: 0.8 })) {
   const turned: boolean[] = [];
-  const page = { video: "other" as ReturnType<Measurable["video"]>, hidden: false };
+  const page = {
+    ...{ video: "other" as ReturnType<Measurable["video"]>, hidden: false },
+    /** Pictures over this connection so far. */
+    sent: null as Awaited<ReturnType<Measurable["sent"]>>,
+  };
   const plan = [
     { video: false, ms: 10_000 },
     { video: true, ms: 20_000 },
     { video: false, ms: 10_000 },
   ];
   const m = new Measuring(
-    { turn: (on) => turned.push(on), video: () => page.video, isHidden: () => page.hidden, battery, browser: "Test" },
+    {
+      ...{ turn: (on) => turned.push(on), video: () => page.video, isHidden: () => page.hidden, battery },
+      ...{ browser: "Test", model: () => "webgpu", sent: () => Promise.resolve(page.sent) },
+    },
     plan,
   );
   const look = async (perSecond: number, ms: number) => {
@@ -85,17 +105,47 @@ it("goes through the parts by itself, says where it is, and leaves the switch as
     "Knurl: the camera with and without video",
     expect.stringMatching(/^Without video, 0:10: [78]\.\d looks a second, lowest [78]\.\d$/),
     expect.stringMatching(/^ {2}each minute: [78]\.\d$/),
+    "  pictures sent: none",
     expect.stringMatching(/^With video, 0:20: 8\.\d looks/),
     expect.stringMatching(/^ {2}each/),
+    "  pictures sent: the browser doesn't say",
     "  on the TV for 0:10, times stopped by itself: 1",
     expect.stringMatching(/^Without video, 0:10/),
     expect.stringMatching(/^ {2}each/),
+    "  pictures sent: none",
     "  the page was out of view for 0:02",
     "The picture:",
     "  0:20 gone: the connection was lost",
+    "Model: WebGPU",
     "Battery: 80%, charging at the start, 80%, charging at the end",
     "Browser: Test",
   ]);
+});
+
+it("counts the pictures that were sent, only while they were, and over every connection", async () => {
+  const { m, page, look, lines } = setup();
+  m.start(false);
+  await look(5, 10_000);
+  const send = async (of: string, perSecond: number, from: number, seconds: number) => {
+    for (let i = 0; i <= seconds * 4; i++) {
+      page.sent = { of, pictures: from + (i * perSecond) / 4 };
+      await look(4, 250);
+    }
+  };
+  await send("one", 4, 100, 5);
+  // The board was out of view for a while.
+  page.sent = null;
+  await look(5, 3000);
+  await send("one", 4, 120, 5);
+  // It dropped out, and another connection starts at nothing.
+  await send("two", 12, 0, 5);
+  page.sent = null;
+  await look(5, 1000);
+  m.stop();
+  const line = lines().find((l) => /sent: \d/.test(l))!;
+  // 100 pictures in 15 seconds.
+  expect(Number(/[\d.]+/.exec(line)![0])).toBeCloseTo(6.7, 0);
+  expect(lines().filter((l) => l.includes("sent: none"))).toHaveLength(1);
 });
 
 it("can be stopped, and gives what there is so far", async () => {
@@ -106,7 +156,7 @@ it("can be stopped, and gives what there is so far", async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(m.current().now).toBeNull();
   expect(turned.at(-1)).toBe(false);
-  expect(lines()).toHaveLength(8);
+  expect(lines()).toHaveLength(11);
   expect(lines()).toContain("Battery: the browser doesn't say");
   const before = m.current().result;
   await look(5, 60_000);

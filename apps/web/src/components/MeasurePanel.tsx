@@ -7,7 +7,8 @@ import type { OnTv } from "../tvCamera/onTv";
 export const wantsToMeasure = () => new URLSearchParams(location.search).has("measure");
 
 /** At the top of the page, so it's always clear that something is being measured. */
-export function MeasurePanel({ onTv, playing }: { onTv: OnTv; playing: boolean }) {
+/** `counts`: the camera counts darts now. Before that the first part would come out too low. */
+export function MeasurePanel({ onTv, playing, counts }: { onTv: OnTv; playing: boolean; counts: boolean }) {
   const { available } = useSyncExternalStore(onTv.subscribe, onTv.current);
   const { now, result } = useSyncExternalStore(onTv.measuring.subscribe, onTv.measuring.current);
   const [copied, setCopied] = useState(false);
@@ -49,13 +50,15 @@ export function MeasurePanel({ onTv, playing }: { onTv: OnTv; playing: boolean }
             <b>Measure the camera.</b> It takes 20 minutes and goes by itself: 5 without video, 10 with, 5 without.
           </p>
           <p className="muted">
-            {playing
-              ? "Open the scoreboard on the screen you use, and aim this phone at the board. You don't have to throw."
-              : "Start a game first, and open the scoreboard on the screen you use."}
+            {!playing
+              ? "Start a game first, and open the scoreboard on the screen you use."
+              : counts
+                ? "Open the scoreboard on the screen you use, and aim this phone at the board. You don't have to throw."
+                : 'Wait until this page says "Counting darts".'}
           </p>
           <Button
             variant="primary"
-            disabled={!playing}
+            disabled={!playing || !counts}
             onClick={() => {
               setCopied(false);
               onTv.measuring.start(onTv.current().on);

@@ -56,6 +56,13 @@ export function videoLink(stream: MediaStream, { up, lost }: { up: () => void; l
       set({ maxBitrate: MAX_BITS_PER_SECOND });
     },
     sending: (on) => set({ active: on }),
+    async sent() {
+      let pictures: number | null = null;
+      (await pc.getStats()).forEach((s: { type: string; framesSent?: number; framesEncoded?: number }) => {
+        if (s.type === "outbound-rtp") pictures = s.framesSent ?? s.framesEncoded ?? null;
+      });
+      return pictures;
+    },
     close() {
       clearTimeout(gone);
       pc.close();

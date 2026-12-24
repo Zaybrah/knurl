@@ -36,6 +36,7 @@ function setup(start: Partial<Situation> = {}, breaks: { link?: boolean; offer?:
           if (breaks.sending) throw new Error("no");
           link.sends = on;
         },
+        sent: () => Promise.resolve(null),
         close: () => void (link.closed = true),
       };
     },
@@ -193,6 +194,40 @@ describe("when it drops out", () => {
     s.change({ game: "g2" });
     await s.shows();
     expect(s.state()).toEqual({ is: "shown", otherScreens: false });
+  });
+
+  it("tries again by itself when the connection was there and went before the screen said that it has the picture", async () => {
+    const s = setup();
+    await s.wait(0);
+    s.links[0]!.up();
+    s.links[0]!.lost();
+    expect(s.state()).toEqual({ is: "dropped" });
+    // The Wi-Fi is still gone, and the phone finds that out later than it tries again.
+    await s.wait(CONNECT_MS);
+    expect(s.state()).toEqual({ is: "failed", why: "unreachable" });
+    s.change({ connected: false });
+    s.change({ connected: true });
+    await s.shows();
+    expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 3]);
+  });
+
+  it("doesn't ask a screen again that can't show it, also not after a lost connection to the server", async () => {
+    const s = setup();
+    await s.wait(0);
+    s.say({ kind: "cant", reason: "unsupported" });
+    s.change({ connected: false });
+    s.change({ connected: true });
+    expect([s.state(), s.links.length]).toEqual([{ is: "failed", why: "unsupported" }, 1]);
+  });
+
+  it("gives up for this game on a connection that keeps going before there is a picture", async () => {
+    const s = setup();
+    for (let i = 0; i < 3; i++) {
+      await s.wait(0);
+      s.links.at(-1)!.up();
+      s.links.at(-1)!.lost();
+    }
+    expect([s.state(), s.links.length]).toEqual([{ is: "given-up" }, 3]);
   });
 
   it("doesn't go on saying that it's on the TV when the screen is silent about it", async () => {
