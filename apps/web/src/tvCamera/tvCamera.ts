@@ -27,6 +27,8 @@ export interface Link {
   answered(sdp: string): Promise<void>;
   /** Whether pictures go out. The connection stays. */
   sending(on: boolean): void;
+  /** How many pictures left this phone so far, null when the browser doesn't say. */
+  sent(): Promise<number | null>;
   close(): void;
 }
 
@@ -130,6 +132,12 @@ export class TvCamera {
       // A new game is a new chance for everything. A page that only lost its connection for a moment has no game then.
       if (next.game !== null && next.game !== before.game) this.startOver();
       if (next.on && !before.on) this.startOver();
+      // The phone had no connection itself, so it doesn't know which screens it can reach.
+      if (next.connected && !before.connected) {
+        for (const [screen, why] of this.skipped) if (why === "unreachable") this.skipped.delete(screen);
+        // It has another name in the room now, so the screen can't confirm this try any more.
+        if (this.at && !this.at.shown) this.end();
+      }
       if (next.seesBoard) {
         clearTimeout(this.noBoardTimer);
         this.noBoardTimer = undefined;
@@ -328,8 +336,8 @@ export class TvCamera {
   private dropped(at: Try, why: string): void {
     if (this.at !== at) return;
     this.o.note?.(`gone: ${why}`);
-    // It never worked: that isn't dropping out.
-    if (!at.shown) return this.skip(at, "unreachable");
+    // They never found each other: that isn't dropping out.
+    if (!at.shown && !at.up) return this.skip(at, "unreachable");
     this.drops++;
     this.end();
     this.settle();

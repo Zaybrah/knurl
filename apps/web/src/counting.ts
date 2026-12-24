@@ -113,6 +113,8 @@ interface Hands {
   connected: boolean;
 }
 
+export const COUNTS = "Counting darts";
+
 export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
   status: "Board empty?",
   line: !connected ? undefined : over ? "See Camera settings." : "Tap below, or see Camera settings.",
@@ -186,9 +188,9 @@ function text({
   if (fromBefore) return { status: "Take all darts out", line: "Not counted? Tap below.", unsure: true, asks: true };
   // Only until it counts one: a phone that works shouldn't be moved.
   const nothingYet = counted.game !== place.game && longWithout;
-  if (!nothingYet && !missed) return { status: "Counting darts" };
+  if (!nothingYet && !missed) return { status: COUNTS };
   const line = hint === null && nothingYet ? "No darts seen yet. Tap them below." : NOTHING_SEEN[hint ?? "none"];
-  return { status: "Counting darts", line };
+  return { status: COUNTS, line };
 }
 
 /** True once `ms` have passed for this key, counting only the time while `runs`. Another key starts again. */

@@ -28,6 +28,7 @@ import {
   STILL_THERE_MS,
   unasked,
   useAfter,
+  COUNTS,
 } from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
 import { currentTurn } from "../format";
@@ -175,7 +176,7 @@ export function CameraModelPage({
 
   return (
     <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
-      {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} />}
+      {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} counts={counting?.status === COUNTS} />}
       <div className="camera-screen">
         <div className="camera-bar">
           <div className="camera-bar__room">
