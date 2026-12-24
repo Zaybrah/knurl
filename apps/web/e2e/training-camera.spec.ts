@@ -1,7 +1,6 @@
 /** A phone that makes training pictures while the camera model scores, and sends them to a server that takes them. */
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, test, type Page } from "@playwright/test";
-import { SEES_BOARD } from "./helpers";
 import { PICTURES, trainingPhone as open } from "./training-phone";
 import { asOwner, TRAINING_URL, trainingServer } from "./training-server";
 
@@ -75,7 +74,7 @@ test.describe("training pictures on the camera page", () => {
     // Back, and gone again for more than ten seconds.
     await expect(p.camera.getByTestId("detector-status")).toHaveText("Board not in view");
     await p.away(false);
-    await expect(p.camera.getByTestId("detector-status")).toHaveText(SEES_BOARD);
+    await expect(p.camera.getByTestId("detector-status")).toHaveText("Take the darts out");
     await p.away(true);
     await p.camera.waitForTimeout(8000);
     expect(p.sent).toHaveLength(4);

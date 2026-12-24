@@ -222,3 +222,49 @@ test("says that people can tap when the camera has a problem, but not without a 
   for (const [i, room] of free.entries()) expect(room, texts[i]!.join(": ")).toBeGreaterThanOrEqual(0);
   await p.ctx.close();
 });
+
+test("says that it saw no darts after a turn that people entered by hand, until it counts one again", async ({
+  browser,
+}) => {
+  const p = await phone(browser, { viewport: SIZES["320x568"], chose: "model", dart: false });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts");
+  const player = p.camera.getByTestId("camera-player");
+  const press = (name: string) => p.camera.getByRole("button", { name, exact: true }).click();
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  await putDart(p.camera, false);
+  await expect(player).toHaveText("Player 2 to throw");
+  await expect(p.line).toBeEmpty();
+  const name = await p.nameAt();
+  // Someone skips a turn: that says nothing about the camera.
+  await press("Darts out");
+  await expect(player).toHaveText("Player 1 to throw");
+  await expect(p.line).toBeEmpty();
+  // A turn that was tapped in.
+  await press("Miss");
+  await press("Darts out");
+  await expect(player).toHaveText("Player 2 to throw");
+  await expect(p.status).toHaveText("Counting darts");
+  await expect(p.line).toHaveText("No darts seen lately. Tap them below.");
+  expect(await p.nameAt()).toBeCloseTo(name, 0);
+  await noProblems(p.camera, "a missed turn");
+  await shot(p.camera, "missed-turn-320x568");
+  // A dart in the same place is only new when the old one has been gone for 5 seconds.
+  await p.camera.waitForTimeout(6000);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-1")).toHaveText("451");
+  await expect(p.line).toBeEmpty();
+
+  // It starts in the middle of a turn, and then the connection goes: the board can't be tapped.
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Tap this turn", { timeout: 30_000 });
+  await p.ctx.setOffline(true);
+  await expect(p.status).toHaveText("Not counting yet");
+  await expect(p.line).toBeEmpty();
+  await shot(p.camera, "offline-turn-320x568");
+  await p.ctx.setOffline(false);
+  await expect(p.status).toHaveText("Tap this turn", { timeout: 15_000 });
+  await p.ctx.close();
+});
