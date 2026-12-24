@@ -24,7 +24,7 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 Someone can turn on "Show on the TV" on a camera phone. It is off until then, and off again when its camera page has been closed.
 
 - **What is shown:** live video of a square around the board, only during a game, and it stops when the phone can't find the board for 10 seconds. No sound. People at the board can be in view.
-- **Who can see it:** the people at one screen that shows the score of that room. While it is on, the phone says "On TV".
+- **Who can see it:** the people at one screen that shows the score of that room. While the phone sends pictures, it says "On TV".
 - **Where it goes:** straight from the phone to that screen, not through the Knurl server. That only works when the two can reach each other directly, for example on the same Wi-Fi at home, or through a VPN that connects two homes. To find each other, they exchange their network addresses through the server, which doesn't keep them.
 - **The video isn't saved,** not on the phone, not on the TV and not on the server. Training pictures are separate; see below.
 

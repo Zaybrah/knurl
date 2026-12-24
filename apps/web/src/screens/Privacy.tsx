@@ -82,8 +82,8 @@ export function Privacy() {
           can't find the board for 10 seconds. No sound. People at the board can be in view.
         </li>
         <li>
-          <b>Who can see it:</b> the people at one screen that shows the score of that room. While it is on, the phone
-          says "On TV".
+          <b>Who can see it:</b> the people at one screen that shows the score of that room. While the phone sends
+          pictures, it says "On TV".
         </li>
         <li>
           <b>Where it goes:</b> straight from the phone to that screen, not through the Knurl server. That only works
