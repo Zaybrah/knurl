@@ -234,7 +234,14 @@ export class OnTv {
   private link(events: { up: () => void; lost: () => void }): Link {
     this.canvas ??= Object.assign(document.createElement("canvas"), { width: SIDE, height: SIDE });
     const context = this.canvas.getContext("2d", { alpha: false })!;
-    const link = videoLink(this.canvas.captureStream(PICTURES_PER_SECOND), events);
+    // Only the pictures that are asked for. With a number a second the browser keeps time itself, with a clock that also
+    // stands still during a look, and then it leaves some out. Firefox can't be asked.
+    const canAsk = "requestFrame" in (globalThis.CanvasCaptureMediaStreamTrack?.prototype ?? {});
+    const stream = this.canvas.captureStream(canAsk ? 0 : PICTURES_PER_SECOND);
+    const track = stream.getVideoTracks()[0]!;
+    // Sharp from the start. Without it a browser begins with a picture of 240 wide, and takes up to a minute to grow.
+    track.contentHint = "detail";
+    const link = videoLink(stream, events);
     let passes = true;
     this.time = -1;
     const orLost = (work: () => void) => () => {
@@ -246,7 +253,9 @@ export class OnTv {
         events.lost();
       }
     };
-    const show = orLost(() => passes && this.draw(context));
+    const show = orLost(() => {
+      if (passes && this.draw(context) && canAsk) (track as CanvasCaptureMediaStreamTrack).requestFrame();
+    });
     const next = orLost(() => {
       const moves = this.cameraMoves();
       if (moves && this.goesOn()) show();
@@ -266,6 +275,8 @@ export class OnTv {
       close: () => {
         clearInterval(this.drawing);
         this.show = null;
+        // Or it goes on costing time without a connection.
+        track.stop();
         link.close();
       },
     };
@@ -283,11 +294,12 @@ export class OnTv {
   }
 
   /** The square goes on a canvas that nobody sees, and only that is sent: the rest of the room never leaves the phone. */
-  private draw(context: CanvasRenderingContext2D): void {
+  private draw(context: CanvasRenderingContext2D): boolean {
     const square = this.square.current();
-    if (!square) return;
+    if (!square) return false;
     const { x, y, size } = square;
     context.drawImage(this.video!, x, y, size, size, 0, 0, SIDE, SIDE);
+    return true;
   }
 
   private save(): void {

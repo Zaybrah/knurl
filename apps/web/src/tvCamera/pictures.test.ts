@@ -14,14 +14,17 @@ vi.mock("./videoLink", () => ({
 }));
 
 const drawImage = vi.fn<(...args: unknown[]) => void>();
+const track = { requestFrame: vi.fn(), stop: vi.fn(), contentHint: "" };
+const captureStream = vi.fn(() => ({ getVideoTracks: () => [track] }));
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   drawImage.mockReset();
+  vi.stubGlobal("CanvasCaptureMediaStreamTrack", { prototype: { requestFrame: null } });
   vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
   vi.stubGlobal("document", {
     visibilityState: "visible",
-    createElement: () => ({ getContext: () => ({ drawImage }), captureStream: () => ({}) }),
+    createElement: () => ({ getContext: () => ({ drawImage }), captureStream }),
   });
 });
 afterEach(() => {
@@ -72,13 +75,26 @@ function phone(backend: "webgpu" | "wasm") {
 
 it("draws one picture right after each look when the model keeps the page busy, so that they come evenly", () => {
   const { look } = phone("wasm");
+  // The browser takes none by itself: with a number a second it would leave some out.
+  expect(captureStream).toHaveBeenCalledExactlyOnceWith(0);
+  expect(track.contentHint).toBe("detail");
+  track.requestFrame.mockClear();
   for (let i = 0; i < 10; i++) {
     // In a real page nothing else gets a turn during a look.
     vi.advanceTimersByTime(200);
     expect(drawImage).toHaveBeenCalledTimes(i);
     look();
-    expect(drawImage).toHaveBeenCalledTimes(i + 1);
+    expect([drawImage.mock.calls.length, track.requestFrame.mock.calls.length]).toEqual([i + 1, i + 1]);
   }
+});
+
+it("leaves it to the browser which pictures it takes when it can't be asked, as in Firefox", () => {
+  vi.stubGlobal("CanvasCaptureMediaStreamTrack", undefined);
+  const { look } = phone("wasm");
+  expect(captureStream).toHaveBeenCalledExactlyOnceWith(15);
+  look();
+  expect([drawImage.mock.calls.length, track.requestFrame.mock.calls.length]).toEqual([1, 0]);
+  expect(reportError).not.toHaveBeenCalled();
 });
 
 it("draws 15 a second beside the looks when the page goes on during a look", () => {
@@ -110,6 +126,7 @@ it("draws nothing while the pictures are held back, after someone turned it off,
   look();
   // The connection goes, and the look itself is fine.
   expect(close).toHaveBeenCalled();
+  expect(track.stop).toHaveBeenCalled();
   expect((reportError.mock.calls.at(-1)![0] as Error).message).toBe(
     "Camera on the TV: drawing the picture failed (InvalidStateError)",
   );
