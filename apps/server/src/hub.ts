@@ -8,6 +8,7 @@ import {
   isOtherProtocolHello,
   parseClientMessage,
   toSnapshot,
+  type ClientMessage,
   type ErrorCode,
   type GameCommand,
   type Member,
@@ -28,7 +29,7 @@ import {
   type GameLog,
   type Turn,
 } from "@knurl/rules";
-import { CameraVisits } from "./cameras/camera-visits";
+import { CameraVisits, type Question } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
 import type { JoinGate } from "./join-limit";
 import type { Store } from "./store";
@@ -58,6 +59,11 @@ interface Room {
   toldTest: boolean;
   /** Which turn with a fourth dart everyone was told about. */
   toldFourth?: number | undefined;
+  /** Of which turn everyone was told that a camera asks whether its darts are out. */
+  toldOut?: number | undefined;
+  /** The visit as it was last told, and the `seq` since when it has been so. */
+  visit?: string;
+  visitSince: number;
   /** Room-wide budget for game commands, shared by all members. */
   tokens: number;
   refilledAt: number;
@@ -291,6 +297,8 @@ export class Hub {
         if (msg.type === "ping") {
           // Every page sends these all the time, also when nothing else happens.
           if (joined?.room.toldTest) this.tellTestEvening(joined.room);
+          // The camera that asked can have gone silent.
+          if (joined?.room.toldOut !== undefined) this.tellAsides(joined.room);
           return conn.send({ type: "pong" });
         }
         if (msg.type === "hello") {
@@ -331,15 +339,21 @@ export class Hub {
         const { room, member } = joined;
         if (msg.type === "camera.status") {
           if (member.role !== "camera") return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
-          room.cameras.setStatus(member.clientId, msg.status, msg.view, this.now());
+          const doubts = msg.doubtsDartsOut === true || msg.asksDartsOut === true;
+          room.cameras.setStatus(member.clientId, msg.status, msg.view, this.now(), this.question(room, msg), doubts);
           // Telling the room is a message to everyone, so it draws on the room's budget, but never on the half that is
           // left for darts. If it has to wait, the camera's next status tells it.
           const status = msg.status === "off" ? undefined : msg.status;
           const pictures = status !== undefined && msg.pictures === true;
           const savedBefore = member.camera?.pictures ?? false;
-          const isNews = member.camera?.status !== status || savedBefore !== pictures;
+          const asksDartsOut = status !== undefined && msg.asksDartsOut === true;
+          const isNews =
+            member.camera?.status !== status ||
+            savedBefore !== pictures ||
+            (member.camera?.asksDartsOut ?? false) !== asksDartsOut;
           if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
-            if (status) member.camera = { status, ...(pictures && { pictures }) };
+            if (status)
+              member.camera = { status, ...(pictures && { pictures }), ...(asksDartsOut && { asksDartsOut }) };
             else delete member.camera;
             // It says itself that it stopped, so there is no need to wait for it.
             if (savedBefore && !savesPictures(room) && this.savedAt.has(room.code))
@@ -347,7 +361,9 @@ export class Hub {
             this.broadcastMembers(room);
           }
           this.tellTestEvening(room);
-          return this.endWaitingVisit(room);
+          this.endWaitingVisit(room);
+          if (this.dartsOut(room) !== room.toldOut && this.roomAllows(room, this.roomBurst / 2)) this.tellAsides(room);
+          return;
         }
         if (!ROLE_COMMANDS[member.role].includes(msg.type)) {
           return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
@@ -383,7 +399,7 @@ export class Hub {
             if (op !== null && (report.result || report.waits)) {
               conn.send({ type: "ack", op, ...(report.result && { result: report.result }) });
             }
-            if (!report.cause) return this.tellFourthDart(room);
+            if (!report.cause) return this.tellAsides(room);
             cause = report.cause;
           } else {
             const before = room.game && gameState(room.game.log);
@@ -401,7 +417,7 @@ export class Hub {
         } catch (e) {
           if (e instanceof GameError || e instanceof HubError) {
             error(e.code, e.message, msg.id);
-            return this.tellFourthDart(room);
+            return this.tellAsides(room);
           }
           throw e;
         }
@@ -420,6 +436,7 @@ export class Hub {
         if (room.members.size === 0) return void this.rooms.delete(room.code);
         this.broadcastMembers(room);
         this.endWaitingVisit(room);
+        this.tellAsides(room);
       },
     };
   }
@@ -493,6 +510,7 @@ export class Hub {
         game: g ? { id: g.id, log: g.log } : null,
         cameras: new CameraVisits(),
         seq: this.now(),
+        visitSince: this.now(),
         toldTest: false,
         tokens: this.roomBurst,
         refilledAt: this.now(),
@@ -738,7 +756,11 @@ export class Hub {
   private gameChanged(room: Room, cause?: { command: GameCommand; by: Member }): void {
     room.seq++;
     if (room.game) room.cameras.turnIs(gameState(room.game.log).turnIndex, this.now());
+    const visit = room.game ? JSON.stringify(this.visitNow(room.game)) : "";
+    if (visit !== room.visit) room.visitSince = room.seq;
+    room.visit = visit;
     room.toldFourth = this.fourthDart(room);
+    room.toldOut = this.dartsOut(room);
     this.broadcast(room, this.stateMessage(room, cause));
     if (room.game)
       this.onGame?.({
@@ -755,11 +777,32 @@ export class Hub {
     return room.cameras.fourthDart(gameState(room.game.log));
   }
 
-  /** A report that doesn't change the game can still be of a fourth dart, or settle which three landed. */
-  private tellFourthDart(room: Room): void {
-    const fourth = this.fourthDart(room);
-    if (fourth === room.toldFourth) return;
+  /** What a camera asks about: the visit as it is now, or null when it began to ask before that. */
+  private question(room: Room, msg: Extract<ClientMessage, { type: "camera.status" }>): Question | null | undefined {
+    if (msg.asksDartsOut !== true) return undefined;
+    if (!room.game || (msg.seq !== undefined && msg.seq < room.visitSince)) return null;
+    return this.visitNow(room.game);
+  }
+
+  private visitNow({ id, log }: { id: string; log: GameLog }): Question {
+    const { turnIndex: turn, log: now } = gameState(log);
+    return { game: id, turn, darts: dartsIn(now.turns[turn]!) };
+  }
+
+  private dartsOut(room: Room): number | undefined {
+    if (!room.game || this.isTestEvening(room)) return undefined;
+    return room.cameras.dartsOut(gameState(room.game.log), room.game.id, this.now());
+  }
+
+  /**
+   * What the screens show beside the game, when that changed without the game. A report can be of a fourth dart, or settle
+   * which three landed; a camera can begin or stop to ask whether the darts are out, or be gone.
+   */
+  private tellAsides(room: Room): void {
+    const [fourth, out] = [this.fourthDart(room), this.dartsOut(room)];
+    if (fourth === room.toldFourth && out === room.toldOut) return;
     room.toldFourth = fourth;
+    room.toldOut = out;
     room.seq++;
     this.broadcast(room, this.stateMessage(room));
   }
@@ -770,6 +813,7 @@ export class Hub {
       seq: room.seq,
       game: room.game ? toSnapshot(room.game.id, room.game.log) : null,
       ...(room.toldFourth !== undefined && { fourthDart: room.toldFourth }),
+      ...(room.toldOut !== undefined && { dartsOut: room.toldOut }),
       ...(cause && { cause: { ...cause, command: asStored(cause.command) } }),
     };
   }

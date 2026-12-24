@@ -199,7 +199,8 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
  * its darts. `pictures`: it also saves training pictures, which the others in the room should know. `doubtsDartsOut`: it no
  * longer sees the darts that it counted, and doesn't know whether they are out. `asksDartsOut`: for a
  * few seconds now it hasn't known whether the darts are out. When no other camera sees them either, people are asked to
- * press Darts out or Next.
+ * press Darts out or Next. `seq`: with that, the last `state` it had when it began to ask, so that a question that comes
+ * late isn't taken for one about a later turn.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),
@@ -209,6 +210,7 @@ export const CameraStatusMessageSchema = z.object({
   pictures: z.boolean().optional(),
   doubtsDartsOut: z.boolean().optional(),
   asksDartsOut: z.boolean().optional(),
+  seq: z.number().int().nonnegative().optional(),
 });
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
@@ -362,6 +364,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
      * person has changed that turn, and from the first dart of the next turn on.
      */
     fourthDart: z.number().int().nonnegative().optional(),
+    /** The turn, always the current one, of which a camera asks whether its darts are out: it won't end by itself. */
+    dartsOut: z.number().int().nonnegative().optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),

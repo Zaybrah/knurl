@@ -111,3 +111,33 @@ export const SEES_BOARD = /^(Board found|Counting darts)$/;
 
 /** On a phone that is asked who counts, or one on which people tap. */
 export const letCameraCount = (camera: Page) => camera.getByRole("button", { name: "Try the camera" }).click();
+
+/**
+ * Sends this over one of the page's own sockets, and waits until the server has handled it: over the internet a later
+ * message on another connection can be there first. A server answers one connection in order, so a pong is enough.
+ */
+export const handled = (page: Page, socket: string | number, m: object) =>
+  page.evaluate(
+    ([name, text]) =>
+      new Promise<void>((resolve, reject) => {
+        const ws = (window as unknown as { sockets: Record<string, WebSocket> }).sockets[name]!;
+        const heard: string[] = [];
+        const done = (then: () => void) => {
+          clearTimeout(late);
+          ws.removeEventListener("message", hear);
+          then();
+        };
+        const hear = (e: MessageEvent) => {
+          heard.push(String(e.data).slice(0, 200));
+          if ((JSON.parse(String(e.data)) as { type: string }).type === "pong") done(resolve);
+        };
+        const late = setTimeout(
+          () => done(() => reject(new Error(`No pong (socket ${ws.readyState}) after ${text}: ${heard.join(" ")}`))),
+          10_000,
+        );
+        ws.addEventListener("message", hear);
+        ws.send(text);
+        ws.send('{"type":"ping"}');
+      }),
+    [String(socket), JSON.stringify(m)] as const,
+  );
