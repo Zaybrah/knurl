@@ -41,8 +41,9 @@ export function Privacy() {
       <ul>
         <li>
           The camera image is processed on the phone, also by the camera model, which the phone downloads from the same
-          Knurl server. Video is never sent to the server, only the darts it scores. A phone that was turned on for
-          training pictures also sends still pictures; see below.
+          Knurl server. <b>Video is never sent to the server,</b> only the darts it scores. It can go straight to the TV
+          if someone turns that on, and a phone that was turned on for training pictures also sends still pictures; see
+          below.
         </li>
         <li>
           The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so
@@ -53,7 +54,8 @@ export function Privacy() {
           is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model;
           on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for training
           pictures also keeps its key, whether saving is on, the pictures it still has to send, and when it last saved
-          pictures of the whole view. The app's own files are cached, so it starts quickly and keeps working offline.
+          pictures of the whole view. While its page is open, a camera phone remembers whether "Show on the TV" is on.
+          The app's own files are cached, so it starts quickly and keeps working offline.
         </li>
         <li>
           A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong.
@@ -66,6 +68,31 @@ export function Privacy() {
           If Knurl is updated while a phone still has darts waiting to be sent, the phone keeps those darts in the tab's
           session storage, so the page can send them after its reload. They are deleted as soon as the reloaded page has
           them, and when the tab is closed.
+        </li>
+      </ul>
+
+      <h2>The camera on the TV</h2>
+      <p>
+        Someone can turn on "Show on the TV" on a camera phone. It is off until then, and off again when its camera page
+        has been closed.
+      </p>
+      <ul>
+        <li>
+          <b>What is shown:</b> live video of a square around the board, only during a game, and it stops when the phone
+          can't find the board for 10 seconds. No sound. People at the board can be in view.
+        </li>
+        <li>
+          <b>Who can see it:</b> the people at one screen that shows the score of that room. While it is on, the phone
+          says "On TV".
+        </li>
+        <li>
+          <b>Where it goes:</b> straight from the phone to that screen, not through the Knurl server. It only works
+          inside your own home network. To find each other, they exchange their addresses in that network through the
+          server, which doesn't keep them.
+        </li>
+        <li>
+          <b>The video isn't saved,</b> not on the phone, not on the TV and not on the server. Training pictures are
+          separate; see below.
         </li>
       </ul>
 

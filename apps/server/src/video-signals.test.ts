@@ -290,11 +290,14 @@ describe("a message about the video", () => {
     }
     expect(pair().tv.inbox[0]).toMatchObject({ type: "welcome", video: true });
     for (const [value, on] of [
-      [undefined, false],
-      ["1", false],
-      ["true", true],
+      [undefined, true],
+      ["", true],
+      ["TRUE", true],
+      ["false", false],
+      ["off", false],
     ] as const)
       expect(loadConfig({ CAMERA_ON_TV: value }).cameraOnTv).toBe(on);
+    expect(() => loadConfig({ CAMERA_ON_TV: "flase" })).toThrow("CAMERA_ON_TV must be true or false");
   });
 });
 

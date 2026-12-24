@@ -15,7 +15,6 @@ const app = await buildApp({
   pendingSocketsTotal: config.pendingSocketsTotal,
   logClientAddress: config.logClientAddress,
   training: config.training,
-  videoTest: config.videoTest,
   cameraOnTv: config.cameraOnTv,
   roomTtlMs: config.roomTtlDays * 24 * 60 * 60 * 1000,
 });

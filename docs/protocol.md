@@ -70,7 +70,7 @@ If people only tap on your camera page, send `off` once after joining. Otherwise
 
 ### `video.signal`
 
-**Being built: only on a server with `CAMERA_ON_TV=true`,** which then says `"video": true` in [`welcome`](#welcome). Knurl's own pages don't use it yet.
+Only when the server says `"video": true` in [`welcome`](#welcome): it can be turned off with `CAMERA_ON_TV=false`.
 
 Live video of the board goes straight from a camera phone to a screen, over WebRTC. The server never sees it; it only passes on what the two need to find each other.
 

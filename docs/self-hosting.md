@@ -128,6 +128,19 @@ docker compose cp knurl:/data/backup.db ./knurl-backup.db
 
 Or stop the container and copy the volume.
 
+## The camera on the TV
+
+A camera phone can show live video of the board on the TV, beside the score. Nobody sees it until someone turns on **Show on the TV** under Camera settings on that phone.
+
+- **What you need:** a phone that counts with the [camera model](#camera-model-experimental), and the scoreboard open on a laptop, a PC or a TV whose browser can show live video. A TV that can't keeps the statistics, and the phone says so.
+- **On the same Wi-Fi.** The video goes straight from the phone to that one screen, never through your server or anyone else's. The server only passes on how the two find each other, and keeps nothing of it. It doesn't work over mobile data, on a guest network or on a second router.
+- **Nothing to open or set up.** There is no STUN or TURN server, and no port to forward.
+- **In X01 and practice games with up to 4 players, and in Cricket with 1 or 2.** The other games need the whole screen.
+- **Counting goes first.** When the camera looks at the board fewer than 3 times a second, the video stops for that game.
+- **To leave it out,** set `CAMERA_ON_TV=false` and restart. The switch is then gone from every phone.
+
+**Tried so far:** simulated phones and screens in one browser, and the connection itself from one iPhone to Firefox on a Windows PC. Not yet: Android, the browser of a TV, and a whole evening. [What Knurl keeps](privacy.md#the-camera-on-the-tv) is on the privacy page.
+
 ## Training pictures
 
 To train the camera model on your own board, phones that you choose can save pictures of the board during a game. It is off, and doesn't exist on your server, until you set a private code:

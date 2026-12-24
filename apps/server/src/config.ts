@@ -23,9 +23,7 @@ export interface Config {
   logClientAddress: LogClientAddress;
   /** Training pictures. Without a code no phone can send any, and the server only looks after those it has. */
   training: { dir: string; code: string | undefined; maxBytes: number; minFreeBytes?: number } | undefined;
-  /** The test page for live video from a phone to a TV (see video-test). */
-  videoTest: boolean;
-  /** Whether a phone can show its camera on the TV. Off until all of it has been built. */
+  /** Whether a phone may show its camera on the TV. */
   cameraOnTv: boolean;
 }
 
@@ -64,9 +62,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxMb: int("TRAINING_MAX_MB", 2000, 10, 1_000_000),
       minFreeGb: get("TRAINING_MIN_FREE_GB") && int("TRAINING_MIN_FREE_GB", 5, 1, 1_000_000),
     }),
-    videoTest: get("VIDEO_TEST")?.toLowerCase() === "true",
-    cameraOnTv: get("CAMERA_ON_TV")?.toLowerCase() === "true",
+    cameraOnTv: isOn("CAMERA_ON_TV", get("CAMERA_ON_TV")),
   };
+}
+
+/** On unless it is turned off. A typing mistake is told, or something would be on that someone thinks is off. */
+function isOn(name: string, raw: string | undefined): boolean {
+  const v = raw?.toLowerCase();
+  if (v === undefined || ["true", "yes", "on", "1"].includes(v)) return true;
+  if (["false", "no", "off", "0"].includes(v)) return false;
+  throw new Error(`${name} must be true or false, got ${raw}`);
 }
 
 /** The pictures go beside the database, so they are on the same disk that survives an update. */
