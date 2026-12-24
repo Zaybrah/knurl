@@ -34,6 +34,8 @@ export class OnScreen {
       changed: () => {
         for (const listener of this.listeners) listener();
       },
+      // In this browser's own console, to find out why a picture went.
+      note: (what) => console.info(`Camera on this screen, ${new Date().toLocaleTimeString("en-GB")}: ${what}`),
       // Only which step and what kind of error: a browser can put an address from this home in its message.
       failed: (step, e) =>
         reportError(new Error(`Camera on this screen: ${step} failed (${e instanceof Error ? e.name : typeof e})`)),

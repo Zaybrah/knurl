@@ -30,6 +30,8 @@ export interface WatchingOptions {
   /** Null when this browser can't show live video. */
   receiver: (() => Receiver) | null;
   changed(window: Window): void;
+  /** Why the window comes or goes, in a few words, for who wants to know. Never an address. */
+  note?(what: string): void;
   failed(step: string, e: unknown): void;
 }
 
@@ -69,14 +71,15 @@ export class Watching {
     this.safely("a change in the room", () => {
       if (game !== null && game !== this.game) this.lost = 0;
       // The picture goes on in a new game. A text was about the one before.
-      if (game === null || (game !== this.game && this.window.is === "text")) this.show({ is: "nothing" });
+      if (game === null || (game !== this.game && this.window.is === "text"))
+        this.show({ is: "nothing" }, game === null ? "no game on this screen" : "a new game");
       this.game = game;
       this.hasRoom = hasRoom;
       // Someone turned it off, or it's another phone: that phone calls by itself.
-      if (this.at && this.at.from !== phone) this.end();
+      if (this.at && this.at.from !== phone) this.end("this phone is no longer for the TV");
       if (this.at && !hasRoom) {
         this.say(this.at, { kind: "cant", reason: "no-room" });
-        this.end();
+        this.end("no room in this game");
       }
     });
   }
@@ -89,7 +92,10 @@ export class Watching {
       if (data.kind === "stops") {
         at.stopped = data.reason;
         at.goodSince = null;
-        this.show(data.reason === "leg-over" ? { is: "nothing" } : { is: "text", why: data.reason });
+        this.show(
+          data.reason === "leg-over" ? { is: "nothing" } : { is: "text", why: data.reason },
+          `the phone stops: ${data.reason}`,
+        );
       } else if (data.kind === "resumes") {
         at.stopped = null;
         at.pictureAt = performance.now();
@@ -101,7 +107,8 @@ export class Watching {
   look(): void {
     this.safely("the picture", () => {
       const now = performance.now();
-      if (this.window.is === "text" && now >= this.textUntil) this.show({ is: "nothing" });
+      if (this.window.is === "text" && now >= this.textUntil)
+        this.show({ is: "nothing" }, "the text was there long enough");
       const { at } = this;
       if (!at || at.stopped !== null) return;
       const pictures = at.receiver.pictures();
@@ -114,18 +121,18 @@ export class Watching {
         // The first one shows at once. After a break it first has to prove itself, also over a new connection.
         if ((!at.shown && this.window.is !== "text") || now - at.goodSince >= GOOD_MS) this.shows(at);
       } else if (!at.shown && now - at.since >= NO_PICTURE_MS) {
-        this.end();
-        this.show({ is: "text", why: "unreachable" });
+        this.end("no picture came");
+        this.show({ is: "text", why: "unreachable" }, "no picture came");
       } else if (at.shown && at.saidAt !== null && now - at.pictureAt >= FROZEN_MS) this.lose(at);
     });
   }
 
   close(): void {
-    this.end();
+    this.end("the page closes");
   }
 
   private called(from: string, call: string, offer: string): void {
-    this.end();
+    this.end("the phone calls again");
     const { receiver } = this.o;
     const no = (reason: "unsupported" | "no-room") => this.o.send(from, { kind: "cant", call, reason });
     if (!receiver) return no("unsupported");
@@ -141,7 +148,7 @@ export class Watching {
       (e: unknown) => {
         if (this.at !== at) return;
         this.o.failed("the answer", e);
-        this.end();
+        this.end("the answer failed");
         this.safely("the answer", () => no("unsupported"));
       },
     );
@@ -149,7 +156,7 @@ export class Watching {
 
   private shows(at: Call): void {
     at.shown = true;
-    this.show({ is: "picture" });
+    this.show({ is: "picture" }, "new pictures");
     const now = performance.now();
     if (at.saidAt !== null && now - at.saidAt < REPEAT_MS) return;
     at.saidAt = now;
@@ -160,24 +167,28 @@ export class Watching {
     at.saidAt = null;
     at.goodSince = null;
     this.say(at, { kind: "shows", on: false });
-    this.show(++this.lost >= MAX_LOST ? { is: "nothing" } : { is: "text", why: "lost" });
+    this.show(
+      ++this.lost >= MAX_LOST ? { is: "nothing" } : { is: "text", why: "lost" },
+      "no new picture for 2 seconds",
+    );
   }
 
   private say(at: Call, data: DistributiveOmit<VideoSignal, "call">): void {
     this.o.send(at.from, { ...data, call: at.call });
   }
 
-  private show(window: Window): void {
+  private show(window: Window, why: string): void {
     if (JSON.stringify(window) === JSON.stringify(this.window)) return;
+    this.o.note?.(`${window.is}: ${why}`);
     this.window = window;
     if (window.is === "text") this.textUntil = performance.now() + TEXT_MS[window.why];
     this.o.changed(window);
   }
 
-  private end(): void {
+  private end(why: string): void {
     const { at } = this;
     this.at = null;
-    if (this.window.is === "picture") this.show({ is: "nothing" });
+    if (this.window.is === "picture") this.show({ is: "nothing" }, why);
     at?.receiver.close();
   }
 
@@ -187,7 +198,7 @@ export class Watching {
     } catch (e) {
       this.o.failed(step, e);
       this.at = null;
-      this.show({ is: "nothing" });
+      this.show({ is: "nothing" }, "an error");
     }
   }
 }

@@ -1128,21 +1128,23 @@ a {
 .tv-camera[data-shows="text"] video {
   opacity: 0;
 }
+/* Small and in the corner: the 12 of the board is close to it. */
 .tv-camera__live {
   position: absolute;
-  top: calc(var(--k-u) * 16);
-  left: calc(var(--k-u) * 16);
+  top: calc(var(--k-u) * 8);
+  left: calc(var(--k-u) * 8);
   display: inline-flex;
   align-items: center;
-  gap: calc(var(--k-u) * 10);
-  padding: calc(var(--k-u) * 4) calc(var(--k-u) * 18);
+  gap: calc(var(--k-u) * 6);
+  height: calc(var(--k-u) * 40);
+  padding: 0 calc(var(--k-u) * 12);
   border-radius: var(--k-radius-pill);
   background: color-mix(in srgb, var(--k-bg) 80%, transparent);
-  font-size: var(--k-tv-label);
+  font-size: calc(var(--k-u) * 28);
 }
 .tv-camera__live svg {
-  width: 1.1em;
-  height: 1.1em;
+  width: calc(var(--k-u) * 24);
+  height: calc(var(--k-u) * 24);
 }
 .tv-camera__text {
   position: absolute;

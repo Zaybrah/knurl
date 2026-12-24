@@ -8,6 +8,7 @@ afterEach(() => void vi.useRealTimers());
 function setup({ unsupported = false, breaks = false } = {}) {
   const sent: string[] = [];
   const failed: string[] = [];
+  const notes: string[] = [];
   const windows: Window[] = [];
   const receivers: { pictures: number; closed: boolean }[] = [];
   const tv = new Watching({
@@ -28,6 +29,7 @@ function setup({ unsupported = false, breaks = false } = {}) {
         },
     changed: (w) => void windows.push(w),
     failed: (step) => void failed.push(step),
+    note: (what) => void notes.push(what),
   });
   const room = { game: "g1" as string | null, phone: "p1" as string | null, hasRoom: true };
   const change = (next: Partial<typeof room>) => tv.update(Object.assign(room, next));
@@ -46,7 +48,7 @@ function setup({ unsupported = false, breaks = false } = {}) {
     }
   };
   change({});
-  return { tv, sent, failed, windows, receivers, change, say, call, wait, now: () => tv.current() };
+  return { tv, sent, failed, notes, windows, receivers, change, say, call, wait, now: () => tv.current() };
 }
 const PICTURE = { is: "picture" };
 const NOTHING = { is: "nothing" };
@@ -179,6 +181,28 @@ it("stays where it is when someone starts a new game right away, but a text goes
   s.say({ kind: "stops", reason: "slow" });
   s.change({ game: "g3" });
   expect(s.now()).toEqual(NOTHING);
+});
+
+it("tells why, each time the window comes or goes", async () => {
+  const s = setup();
+  await s.call();
+  s.wait(1000);
+  s.wait(2000, false);
+  s.wait(2500);
+  s.say({ kind: "stops", reason: "slow" });
+  s.wait(10_000, false);
+  s.say({ kind: "resumes" });
+  s.wait(2500);
+  s.change({ phone: null });
+  expect(s.notes).toEqual([
+    "picture: new pictures",
+    "text: no new picture for 2 seconds",
+    "picture: new pictures",
+    "text: the phone stops: slow",
+    "nothing: the text was there long enough",
+    "picture: new pictures",
+    "nothing: this phone is no longer for the TV",
+  ]);
 });
 
 describe("a call", () => {
