@@ -898,6 +898,23 @@ describe("a new game right after the last dart of the old one", () => {
     expect(g.turn()).toBe("D20");
   });
 
+  it("counts a new one in the place of a tapped one that the camera only reported for the old game", () => {
+    for (const cameras of [1, 2]) {
+      const g = setup(short);
+      const [a] = Array.from({ length: cameras }, (_, i) => g.camera(`c${i}`));
+      const old = a!.at();
+      g.tap("D20");
+      g.phone.send({ type: "game.start", config: short });
+      g.clock.now += 300;
+      // It crossed the start of the new game.
+      expect(a!.sees(...D20, 0.9, old)).toBe("late");
+      a!.takeout();
+      g.clock.now += 2000;
+      expect(a!.sees(4, -164)).toBe("changed");
+      expect(g.turn()).toBe("D20");
+    }
+  });
+
   it("doesn't count it again after a false takeout, while the other camera still sees it", () => {
     const again = (bothOut: boolean) => {
       const { g, a, b } = start((_, first) => first.sees(...D20));

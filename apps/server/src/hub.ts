@@ -640,13 +640,15 @@ export class Hub {
       room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
+    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
+    // Made for the last game, so this camera knows that dart: what it sees beside it from now on is a new one.
+    if (expect && expect.game !== game.id) room.cameras.isFromLastGame(visit.camera, visit.visit, sighting);
     if (cmd.view && !isCurrent) return { result: "late" };
 
     const moved = () => new HubError("game-moved", "The game moved on before this was sent");
     if (!cmd.view && expect && (afterMissing || expect.game !== game.id || expect.turn !== s.turnIndex)) throw moved();
     // Made without knowing the darts that are there now: it can be one of them, but not a new one.
     const crossed = !cmd.view && expect !== undefined && expect.darts !== dartsIn(s.log.turns[s.turnIndex]!);
-    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
     if (cmd.view && visit.isNew && room.cameras.isFromLastTurn(cmd.view.id, sighting, s, game.id)) {
       return { result: "late" };
     }
