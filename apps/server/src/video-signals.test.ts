@@ -26,7 +26,11 @@ function setup(options: HubOptions = { video: true }) {
   };
   const device = (room: string, role: Role, o: { waiting?: () => number; mayPassOn?: () => boolean } = {}) => {
     const inbox: ServerMessage[] = [];
-    const conn = { send: (m: unknown) => void inbox.push(m as ServerMessage), close: () => {} };
+    // A copy, as over a connection: the server's own objects change afterwards.
+    const conn = {
+      send: (m: unknown) => void inbox.push(JSON.parse(JSON.stringify(m)) as ServerMessage),
+      close: () => {},
+    };
     const s = hub.open({ ...conn, ...(o.waiting && { waiting: o.waiting }) }, undefined, o.mayPassOn);
     const send = (m: object) => s.message(JSON.stringify(m));
     send({ type: "hello", protocol: PROTOCOL_VERSION, room, role });
@@ -125,6 +129,77 @@ describe("which camera is for the TV", () => {
     s.clock.now += 5000;
     phone.status({ video: true });
     expect(tv.shown()).toEqual([phone.id]);
+  });
+});
+
+describe("what people see in a busy room", () => {
+  const busy = () => {
+    const s = setup({ video: true, roomBurst: 8, roomCommandsPerSecond: 1 });
+    const tv = s.enter("scoreboard");
+    return {
+      ...s,
+      tv,
+      /** Nothing is left for news about cameras. */
+      drain: () => {
+        for (let i = 0; i < 12; i++)
+          tv.send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 501 } });
+      },
+      /** Whether the server passes on what this phone sends. */
+      isPassedOn: (phone: ReturnType<typeof s.enter>) => {
+        s.clock.now += 60_000;
+        const n = tv.signals().length;
+        phone.signal(tv.id, offer);
+        return tv.signals().length > n;
+      },
+    };
+  };
+
+  it.each(["turned it on and off", "turned it on and left"])(
+    "is what the server uses, also when a second phone %s before anyone heard of it",
+    (what) => {
+      const s = busy();
+      const [a, b] = [s.enter("camera"), s.enter("camera")];
+      b.status();
+      a.status({ video: true });
+      expect(s.tv.shown()).toEqual([a.id]);
+      s.drain();
+      b.status({ video: true });
+      if (what.endsWith("left")) b.leave();
+      else b.status();
+      s.clock.now += 5000;
+      a.status({ video: true });
+      expect(s.tv.shown()).toEqual([a.id]);
+      expect(s.isPassedOn(a)).toBe(true);
+    },
+  );
+
+  it("corrects itself with the next status, after whatever happened", () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+    for (let round = 0; round < 300; round++) {
+      const s = busy();
+      let phones = [0, 1, 2].map(() => ({ ...s.enter("camera"), on: false }));
+      for (const p of phones) p.status();
+      for (let step = 0; step < 12; step++) {
+        const p = phones[random(phones.length)]!;
+        const what = random(6);
+        if (what === 0) s.drain();
+        else if (what === 1) s.clock.now += random(4000);
+        else if (what === 2 && phones.length > 1) {
+          p.leave();
+          phones = phones.filter((o) => o !== p);
+        } else {
+          p.on = what === 3 ? p.on : !p.on;
+          p.status(p.on ? { video: true } : {});
+        }
+      }
+      s.clock.now += 60_000;
+      // One status of any camera is enough.
+      phones[0]!.status(phones[0]!.on ? { video: true } : {});
+      const used = phones.filter(s.isPassedOn).map((p) => p.id);
+      expect(s.tv.shown(), `round ${round}`).toEqual(used);
+      expect(phones.filter((p) => used.includes(p.id) && !p.on)).toEqual([]);
+    }
   });
 });
 

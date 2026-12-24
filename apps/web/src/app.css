@@ -770,13 +770,18 @@ a {
 }
 .tv-compact {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: calc(var(--k-u) * 8) calc(var(--k-u) * 24);
   padding: calc(var(--k-u) * 20) calc(var(--k-u) * 48);
   border-bottom: 1px solid var(--k-line);
 }
+/* One line, or with six players the last row falls off the screen. */
 .tv-compact__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: calc(var(--k-u) * 40);
   font-weight: var(--k-weight-medium);
 }
@@ -1030,6 +1035,11 @@ a {
   gap: calc(var(--k-u) * 20);
   font-size: var(--k-tv-name);
 }
+/* As a number it would otherwise read as one text with the name beside it. */
+.tv-legs {
+  color: var(--k-ink);
+}
+.tv-legs .k-legs,
 .tv-standing .k-legs {
   font-size: calc(var(--k-u) * 24);
 }
@@ -1092,6 +1102,19 @@ a {
 }
 .tv-cricket__side {
   position: relative;
+}
+/* One line, so the two sides stay level however long a name is. */
+.tv-cricket__side > .row {
+  max-width: 100%;
+}
+.tv-cricket__side > .row > :not(.tv-other__name) {
+  flex: none;
+}
+.tv-cricket__side .tv-other__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* The knurled band marks the thrower's side, as on the X01 stage. */
 .tv-cricket__side.is-now::before {
@@ -1166,6 +1189,65 @@ a {
 .tv-table th:first-child,
 .tv-table td:first-child {
   text-align: left;
+}
+/* Cricket with other than 2 players. The rows are as high as with 2, so that Bull fits on the screen. */
+.tv-cricket-all {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--k-u) * 32);
+  min-width: 0;
+  padding-top: calc(var(--k-u) * 40);
+}
+/* At the right edge, so they stay in place when the text before them gets longer. */
+.tv-cricket-all .tv-head .k-slots {
+  margin-left: auto;
+}
+/* Columns of the same width: a long name is cut short, and doesn't push the others off the screen. With few players
+   they don't fill the screen, or the marks would be far from their numbers. */
+.tv-cricket-all .tv-table {
+  width: min(100%, calc(var(--k-u) * (160 + 480 * var(--players))));
+  table-layout: fixed;
+}
+.tv-cricket-all .tv-table th {
+  padding: 0 calc(var(--k-u) * 12) calc(var(--k-u) * 12);
+}
+.tv-cricket-all .tv-table th:first-child {
+  width: calc(var(--k-u) * 160);
+}
+/* The legs before the name, so that the name ends above its column. */
+.tv-cricket-all__head {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: calc(var(--k-u) * 12);
+}
+.tv-cricket-all__head > :not(.tv-cricket-all__name) {
+  flex: none;
+}
+.tv-cricket-all__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-cricket-all .is-now .tv-cricket-all__name {
+  color: var(--k-brass);
+}
+.tv-cricket-all .tv-table .k-score {
+  color: var(--k-ink);
+}
+.tv-cricket-all .tv-table td {
+  height: calc(var(--k-u) * 72);
+  padding: 0 calc(var(--k-u) * 12);
+  font-size: calc(var(--k-u) * 56);
+  line-height: 1;
+}
+.tv-cricket-all .tv-table td:first-child {
+  font-size: calc(var(--k-u) * 64);
+  font-stretch: var(--k-num-stretch);
+}
+.tv-cricket-all .tv-table td.dim {
+  text-decoration: line-through;
 }
 .tv-table a {
   text-decoration-thickness: 1px;
