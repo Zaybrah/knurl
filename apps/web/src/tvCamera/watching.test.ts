@@ -112,7 +112,8 @@ describe("the window", () => {
     const s = setup();
     for (const n of [1, 2, 3]) {
       await s.call(`c${n}`);
-      s.wait(1000);
+      s.wait(2500);
+      expect(s.now()).toEqual(PICTURE);
       s.wait(2000, false);
       expect(s.now()).toEqual(n < 3 ? text("lost") : NOTHING);
     }
