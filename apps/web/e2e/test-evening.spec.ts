@@ -49,6 +49,15 @@ const withCaller = (context: BrowserContext) =>
 const QUESTION =
   "Start a test evening for everyone in this room? No camera scores then: people enter every dart on a remote.";
 
+/** All that a remote can say above the board. */
+const HINTS = [
+  "The camera saves pictures: tap every dart",
+  "The cameras save pictures: tap every dart",
+  "The camera only watches: tap every dart",
+  "The cameras only watch: tap every dart",
+  "No camera scores: tap every dart",
+];
+
 const config = { kind: "x01", players: ["Annemarie", "Bob"], startScore: 501, legs: 2 };
 
 test("people score by hand, no camera does, and every screen says so", async ({ browser }) => {
@@ -79,7 +88,7 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   const [remote, tv, second] = [await open("remote"), await open("scoreboard"), await open("camera")];
   await tv.setViewportSize({ width: 1280, height: 720 });
   const banner = remote.getByText(
-    "Test evening: the camera only watches and its darts don't count. Enter every dart here.",
+    "Test evening: the camera saves pictures, and its darts don't count. Enter every dart here.",
   );
   await expect(remote.getByRole("button", { name: "Start game" })).toBeVisible();
   await expect(banner).toHaveCount(0);
@@ -119,7 +128,7 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   // One that only just started is a game too.
   await expect(row).toBeDisabled();
   await expect(remote.getByTestId("phone-bar")).toContainText(`Room ${p.room} · Test evening`);
-  await expect(remote.getByTestId("remote-hint")).toHaveText("The camera only watches: tap every dart");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("The camera saves pictures: tap every dart");
   await expect(remote.getByRole("radio", { name: "Total" })).toHaveCount(0);
   await expect(remote.getByText("Total", { exact: true })).toHaveCount(0);
   await expect(tv.getByTestId("device-camera")).toHaveText("Camera only saves pictures");
@@ -147,11 +156,20 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   await expect(row).toBeDisabled();
   await expect.poll(async () => (await p.stored()).map(([why]) => why), { timeout: 15_000 }).toContain("person");
   for (const page of [remote, tv, p.camera]) expect(await fits(page)).toBe(true);
-  // The hint stays on one line, so the board doesn't move.
-  const hint = await remote
-    .getByTestId("remote-hint")
-    .evaluate((e) => [e.scrollWidth <= e.clientWidth, e.getClientRects().length]);
-  expect(hint).toEqual([true, 1]);
+  // The hint stays on one line, whatever the cameras do.
+  const lines = await remote.getByTestId("remote-hint").evaluate((e, hints) => {
+    const copy = e.cloneNode() as HTMLElement;
+    e.after(copy);
+    const height = (text: string) => {
+      copy.textContent = text;
+      return copy.getBoundingClientRect().height;
+    };
+    const one = height("One");
+    const all = [...hints, "One ".repeat(40)].map((h) => height(h) / one);
+    copy.remove();
+    return all;
+  }, HINTS);
+  expect(lines).toEqual([1, 1, 1, 1, 1, 2]);
   // The top line isn't cut short, also with a room code of wide letters.
   const cut = await remote.getByTestId("phone-bar").evaluate((e, room) => {
     // A copy: React loses its place when its own text is changed.
@@ -250,7 +268,7 @@ test("a remote also says that it's over when that comes just as a game starts", 
   await remote.goto(`${TRAINING_URL}/r/${p.room}/remote`);
   await expect(remote.getByText("Enter every dart here.", { exact: false })).toBeVisible();
   await p.remote({ type: "game.start", config });
-  await expect(remote.getByTestId("remote-hint")).toHaveText("The camera only watches: tap every dart");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("The camera saves pictures: tap every dart");
   over = true;
   // Anyone who joins or leaves gives everyone a new list.
   await p.remote({ type: "ping" });
