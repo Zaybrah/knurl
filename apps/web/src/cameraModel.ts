@@ -2,6 +2,7 @@ import { Detector as ModelDetector, type DetectionResult } from "@knurl/detector
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
+import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -130,7 +131,7 @@ export function cameraModelDetector(
           });
           lastFrame = Date.now();
           onFrame(r, video, model.lookedAt);
-          emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
+          emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           const tips = (darts: DetectionResult["darts"]) =>
             darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));
