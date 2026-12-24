@@ -269,6 +269,31 @@ test("says after a game that darts don't count until the next one", async ({ bro
   }
 });
 
+test("a dart after the win belongs to the turn again when the win is taken back", async ({ browser }) => {
+  const p = await phone(browser, { chose: "model", dart: false });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.tv.evaluate(async (room) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    const send = (m: object) => ws.send(JSON.stringify(m));
+    send({ type: "hello", protocol: 4, room, role: "remote" });
+    send({ type: "game.start", config: { kind: "x01", players: ["Ann"], startScore: 50 } });
+    Object.assign(window, { send });
+  }, p.code);
+  const send = (m: object) => p.tv.evaluate((x) => (window as unknown as { send: (m: object) => void }).send(x), m);
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await send({ type: "throw", dart: { segment: "DB" } });
+  await expect(p.camera.getByText("Darts don't count until the next game.")).toBeVisible();
+  await putDart(p.camera, true);
+  await expect(p.camera.getByText("Dart seen, but there's no game.", { exact: false })).toBeVisible();
+  await send({ type: "correct", turn: 0, index: 0, dart: { segment: "SB" } });
+  await expect(p.camera.getByTestId("camera-player")).toBeVisible();
+  await p.camera.waitForTimeout(1500);
+  await expect(p.status).toHaveText("Counting darts");
+  await expect(p.line).toBeEmpty();
+  await p.ctx.close();
+});
+
 test("the TV says of each camera whether it counts, and nowhere that it is ready", async ({ browser }) => {
   const p = await phone(browser, { chose: "model", dart: false });
   const top = p.tv.getByTestId("device-camera");

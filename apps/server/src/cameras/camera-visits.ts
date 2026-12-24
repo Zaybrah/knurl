@@ -70,6 +70,8 @@ export class CameraVisits {
   /** By connection. One that switched its camera off stays here: it isn't one that never says what it sees. */
   private readonly statuses = new Map<string, { status: CameraStatus | "off"; at: number }>();
   private turn = { index: -1, since: 0 };
+  /** The last darts of the game before this one, and when this one started. */
+  private before: { merge: VisitMerge; at: number } | null = null;
 
   /**
    * The camera's visit this command belongs to, and its turn (-1 when that is over for good). With several
@@ -239,6 +241,25 @@ export class CameraVisits {
   }
 
   /**
+   * Whether a dart is one of the last game's, still in the board when someone started a new one right away: another
+   * camera saw it or a person tapped it, and this camera only sees it now. By the server's own clock, and one to one:
+   * a camera that already reported the old dart sees a new one beside it.
+   */
+  isFromLastGame(camera: string, visit: number, sighting: Sighting): boolean {
+    if (!this.before || sighting.at - this.before.at > SEEN_AGAIN_MS) return false;
+    const { merge } = this.before;
+    // It saw an empty board since. That was a mistake if another camera still sees the dart.
+    if (merge.hasEarlierVisit(camera, visit)) {
+      const stillSees = (o: { camera: string; visit: number }) => {
+        const view = this.views.get(o.camera);
+        return view?.visit === o.visit && view.out === undefined && this.statuses.get(view.member)?.status !== "off";
+      };
+      if (!merge.othersThatSaw(camera, sighting).some(stillSees)) return false;
+    }
+    return merge.report(camera, sighting, { othersWatching: true, visit, confirmOnly: true }).outcome === "merged";
+  }
+
+  /**
    * Whether a takeout from a detector without `view` is for darts whose turn is already over: another camera
    * was first. Without this the next player would be passed over.
    */
@@ -301,7 +322,9 @@ export class CameraVisits {
     for (const v of this.views.values()) if (v.sawOut === turn && v.turn === turn) v.turn = turn + 1;
   }
 
-  newGame(): void {
+  newGame(now: number): void {
+    const last = [...this.merges].sort(([a], [b]) => b - a).find(([, merge]) => merge.darts.length > 0);
+    this.before = last ? { merge: last[1], at: now } : null;
     this.merges.clear();
     this.touches = [];
     this.turn = { index: -1, since: 0 };

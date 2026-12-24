@@ -84,6 +84,7 @@ interface Removed extends Track {
 
 const keyOf = (camera: string, visit: number) => `${camera}/${visit}`;
 const cameraOf = (key: string) => key.slice(0, key.lastIndexOf("/"));
+const visitIn = (key: string) => Number(key.slice(key.lastIndexOf("/") + 1));
 /** How many cameras reported it: one that saw it again in a later visit is still one. */
 const camerasOf = (t: Track) => new Set([...t.by.keys()].map(cameraOf)).size;
 
@@ -119,6 +120,19 @@ export class VisitMerge {
   /** Whether this fits any dart that was seen in this visit. */
   knows(sighting: Sighting): boolean {
     return [...this.counted, ...this.held, ...this.removed].some((t) => fitMm(sighting, t) !== null);
+  }
+
+  /** Whether this camera reported something here before this visit of its own: it saw an empty board since. */
+  hasEarlierVisit(camera: string, visit: number): boolean {
+    return [...this.reported.keys()].some((k) => cameraOf(k) === camera && visitIn(k) < visit);
+  }
+
+  /** The other cameras that saw a dart here, and in which of their visits. */
+  othersThatSaw(camera: string, sighting: Sighting): { camera: string; visit: number }[] {
+    return this.counted
+      .filter((t) => fitMm(sighting, t) !== null)
+      .flatMap((t) => [...t.by.keys()].map((k) => ({ camera: cameraOf(k), visit: visitIn(k) })))
+      .filter((other) => other.camera !== camera);
   }
 
   /** A person entered a dart. It may be one that was held: then that one is settled. */

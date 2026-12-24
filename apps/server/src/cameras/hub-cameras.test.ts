@@ -736,6 +736,72 @@ describe("joining, leaving and coming back", () => {
   });
 });
 
+describe("a new game right after the last dart of the old one", () => {
+  const D20 = [0, -165] as const;
+  const short = { kind: "x01" as const, players: ["Ann", "Bob"], startScore: 40 };
+  const start = (end: (g: ReturnType<typeof setup>, a: ReturnType<ReturnType<typeof setup>["camera"]>) => void) => {
+    const g = setup(short);
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    for (const c of [a, b]) c.status("watching");
+    end(g, a);
+    expect(g.phone.lastState().game!.summary.finished).toBe(true);
+    g.clock.now += 300;
+    g.phone.send({ type: "game.start", config: short });
+    g.clock.now += 300;
+    return { g, a, b };
+  };
+
+  it("doesn't count that dart when the other camera only sees it then", () => {
+    const { g, a, b } = start((_, first) => first.sees(...D20));
+    expect(b.sees(3, -163)).toBe("late");
+    expect(g.turn()).toBe("");
+    for (const c of [b, a]) c.takeout();
+    expect(g.player()).toBe(0);
+    // A new one in the same place, thrown quickly.
+    g.clock.now += 2000;
+    expect(b.sees(...D20)).toBe("changed");
+    expect(a.sees(...D20)).toBe("merged");
+    expect(g.turn()).toBe("D20");
+  });
+
+  it("doesn't count one that someone tapped before the camera saw it", () => {
+    const { g, a } = start((game) => game.tap("D20"));
+    expect(a.sees(...D20)).toBe("late");
+    expect(g.turn()).toBe("");
+  });
+
+  it("counts a new one that lands beside it", () => {
+    const { g, a, b } = start((_, first) => first.sees(...D20));
+    // This camera reported the old one, so it knows them apart.
+    expect(a.sees(8, -163)).toBe("changed");
+    expect(g.turn()).toBe("D20");
+    // The other one reports both.
+    expect(b.sees(...D20)).toBe("late");
+    expect(b.sees(8, -163)).toBe("merged");
+    expect(g.turn()).toBe("D20");
+  });
+
+  it("doesn't count it again after a false takeout, while the other camera still sees it", () => {
+    const again = (bothOut: boolean) => {
+      const { g, a, b } = start((_, first) => first.sees(...D20));
+      expect(b.sees(...D20)).toBe("late");
+      if (bothOut) b.takeout();
+      a.takeout();
+      const answer = a.sees(...D20);
+      return [answer, g.turn()];
+    };
+    expect(again(false)).toEqual(["late", ""]);
+    expect(again(true)).toEqual(["changed", "D20"]);
+  });
+
+  it("only takes a dart for an old one in the first 5 seconds", () => {
+    const { g, b } = start((_, first) => first.sees(...D20));
+    g.clock.now += 5000;
+    expect(b.sees(...D20)).toBe("changed");
+    expect(g.turn()).toBe("D20");
+  });
+});
+
 describe("a phone that was offline", () => {
   /** Ann has an S11 that every camera saw; then `a` loses its connection. The others don't see what comes next. */
   const start = (cameras: number, options?: { old: boolean }) => {

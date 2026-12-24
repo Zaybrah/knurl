@@ -7,6 +7,8 @@ import {
   countingText,
   missedVisit,
   NOTHING_COUNTED,
+  placeOf,
+  unasked,
   type Counted,
   type Place,
 } from "./counting";
@@ -131,6 +133,18 @@ it("asks whether the board is empty only where it asked to take darts out", () =
   // Then "Darts out" does it.
   expect(asks({ over: true })).toBe(false);
   expect(asks({ longWithout: true })).toBe(false);
+});
+
+it("counts a dart after the win for this turn, if another camera takes the win back", () => {
+  const seen = after([dart, at(3)], [dart, placeOf({ game: { finished: true }, expect: at(3) })]);
+  expect(placeOf({ game: { finished: false }, expect: at(3) })).toEqual(at(3));
+  // The game goes on in the same turn.
+  expect(says({ counted: seen, darts: 2 })).toEqual({ status: "Counting darts" });
+  // While the game is over there is nothing to score it for. In the next one it is an old dart.
+  expect(unasked(seen.darts)).toBe(1);
+  expect(unasked(after([dart]).darts)).toBe(1);
+  expect(unasked(after([dart, at(3)]).darts)).toBe(0);
+  expect(says({ counted: seen, place: at(0, "g2") }).status).toBe("Take all darts out");
 });
 
 /** A game in which people entered these visits. An empty one was skipped. */

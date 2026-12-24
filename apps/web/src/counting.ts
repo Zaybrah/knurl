@@ -8,7 +8,16 @@ import type { SpotHint } from "./spotHints";
 export interface Place {
   game: string;
   turn: number;
+  /** The game was won before this dart. It can still count: another camera may have been wrong about the last one. */
+  over?: boolean;
 }
+
+/** The visit for what the camera sees now. */
+export const placeOf = (now: { game: Pick<GameState, "finished">; expect: Place } | null): Place | null =>
+  now && { game: now.expect.game, turn: now.expect.turn, ...(now.game.finished && { over: true }) };
+
+/** How many darts it saw while there was nothing to score. */
+export const unasked = (darts: Counted["darts"]) => darts.filter((d) => !d || d.over).length;
 
 /** What the camera counted for itself, which can be something else than what is in the score. */
 export interface Counted {

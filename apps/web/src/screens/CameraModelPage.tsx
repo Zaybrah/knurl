@@ -19,6 +19,7 @@ import {
   NOTHING_SEEN_MS,
   PULLING_MS,
   SETTLE_MS,
+  unasked,
   STILL_THERE_MS,
   useAfter,
   type Counted,
@@ -136,7 +137,7 @@ export function CameraModelPage({
     return () => onUnavailable(false);
   }, [unavailable, onUnavailable]);
   const status: ShownStatus = unavailable ? "unavailable" : detected;
-  const unasked = counted.darts.filter((d) => d === null).length;
+  const withoutGame = unasked(counted.darts);
   const counting = useCounting({
     // On a test evening it would tell what the camera counted, and people score on a remote.
     game: playing && !testEvening ? game : null,
@@ -212,7 +213,7 @@ export function CameraModelPage({
               <>
                 {game && <GameResult game={game} as="h2" className="phone-title" />}
                 <p className="does-it-count" role="status" data-testid="does-it-count">
-                  {unasked > 0 && !testEvening ? seenWithoutGame(unasked) : noGameText(game, testEvening)}
+                  {withoutGame > 0 && !testEvening ? seenWithoutGame(withoutGame) : noGameText(game, testEvening)}
                 </p>
                 {!game && (
                   <>

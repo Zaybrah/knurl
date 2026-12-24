@@ -389,7 +389,7 @@ export class Hub {
             const test = msg.type === "game.start" && this.isTestEvening(room, false);
             this.apply(room, msg);
             if (msg.type === "game.start") {
-              room.cameras.newGame();
+              room.cameras.newGame(this.now());
               if (test) this.tests!.gameStarted(room.game!.id);
             } else if (before && room.game) {
               room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
@@ -645,6 +645,7 @@ export class Hub {
     if (cmd.view && visit.isNew && room.cameras.isFromLastTurn(cmd.view.id, sighting, s, game.id)) {
       return { result: "late" };
     }
+    if (room.cameras.isFromLastGame(visit.camera, visit.visit, sighting)) return { result: "late" };
     const merge = room.cameras.current(s);
     const open = !s.finished && !s.turnClosed;
     const { changes, outcome } = merge.report(visit.camera, sighting, {

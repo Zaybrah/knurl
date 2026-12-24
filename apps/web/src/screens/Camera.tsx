@@ -12,7 +12,7 @@ import { CameraSigns } from "../components/CameraSigns";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
-import { countedAfter, NOTHING_COUNTED } from "../counting";
+import { countedAfter, NOTHING_COUNTED, placeOf } from "../counting";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
@@ -166,7 +166,7 @@ export function Camera({ code }: { code: string }) {
     (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
       const now = ahead();
       const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
-      if (id === model.id) setCounted((c) => countedAfter(c, e, now && !now.game.finished ? now.expect : null));
+      if (id === model.id) setCounted((c) => countedAfter(c, e, placeOf(now)));
       // On a test evening people score, and nobody may see what the model counted.
       if (!now || (id === model.id && now.testEvening)) return;
       if (e.type === "dart") {
