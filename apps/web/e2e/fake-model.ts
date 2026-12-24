@@ -8,7 +8,7 @@
  * front. Opposite ones lie on lines through the bull, so the tip in the middle maps to the bull (DB) whatever the
  * camera shows.
  *
- * `dart: false` leaves out the tip. `turned` finds the board that many degrees too far clockwise. With `blinded` it finds nothing in a picture that is mostly light,
+ * `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise. With `blinded` it finds nothing in a picture that is mostly light,
  * such as a white wall.
  */
 
@@ -48,7 +48,11 @@ const valueInfo = (name: string, dims: number[]) => {
   return cat(str(1, name), bytes(2, bytes(1, cat(int(1, FLOAT), bytes(2, shape)))));
 };
 
-export function fakeModel({ dart = true, blinded = false, turned = 0 } = {}): Uint8Array {
+export function fakeModel({
+  dart = true,
+  blinded = false,
+  turned = 0,
+}: { dart?: boolean | "drawn"; blinded?: boolean; turned?: number } = {}): Uint8Array {
   const g = 160;
   const c = 80;
   // Calibration top, bottom, left and right, then the dart tip. The detector fits its next look around a board of
@@ -71,7 +75,29 @@ export function fakeModel({ dart = true, blinded = false, turned = 0 } = {}): Ui
   const zero = tensor("", [1], FLOAT, floats([0]));
   const graph = cat(
     bytes(1, node("ConstantOfShape", ["peaks_shape"], ["p0"], [tensorAttr("value", zero)])),
-    bytes(1, node("ScatterND", ["p0", "peak_at", "peak_value"], ["p1"])),
+    bytes(1, node("ScatterND", ["p0", "peak_at", dart === "drawn" ? "peak_seen" : "peak_value"], ["p1"])),
+    // How far the green in the middle is above a half, times a lot, and between 0 and 1. For the tip only, the last peak.
+    ...(dart === "drawn"
+      ? [
+          bytes(1, node("Slice", ["image", "mid_from", "mid_to"], ["mid"])),
+          bytes(1, node("ReduceMean", ["mid"], ["mid_mean"])),
+          bytes(1, node("Sub", ["mid_mean", "mid_half"], ["above"])),
+          bytes(1, node("Mul", ["above", "mid_many"], ["above_much"])),
+          bytes(1, node("Min", ["above_much", "mid_one"], ["above_most"])),
+          bytes(1, node("Max", ["above_most", "zero"], ["is_light"])),
+          bytes(1, node("Reshape", ["is_light", "mid_flat"], ["is_light_1"])),
+          bytes(1, node("Mul", ["is_light_1", "peak_tip"], ["tip_seen"])),
+          bytes(1, node("Add", ["tip_seen", "peak_board"], ["peak_seen"])),
+          bytes(5, tensor("mid_from", [4], INT64, int64s([0, 1, 316, 316]))),
+          bytes(5, tensor("mid_to", [4], INT64, int64s([1, 2, 324, 324]))),
+          bytes(5, tensor("mid_half", [], FLOAT, floats([0.5]))),
+          bytes(5, tensor("mid_many", [], FLOAT, floats([1000]))),
+          bytes(5, tensor("mid_one", [], FLOAT, floats([1]))),
+          bytes(5, tensor("mid_flat", [1], INT64, int64s([1]))),
+          bytes(5, tensor("peak_tip", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i === 4 ? 0.9 : 0))))),
+          bytes(5, tensor("peak_board", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i === 4 ? 0 : 0.9))))),
+        ]
+      : []),
     // Uses the image (times zero), so the graph has no unused input.
     bytes(1, node("ReduceMean", ["image"], ["mean"])),
     bytes(1, node("Mul", ["mean", "zero"], ["nothing"])),

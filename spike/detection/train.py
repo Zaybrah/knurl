@@ -1,5 +1,6 @@
 """Train the dart keypoint detector on DeepDarts (D1 + D2 train splits)."""
 import argparse
+import glob
 import math
 import os
 import time
@@ -46,6 +47,8 @@ def main():
     ap.add_argument("--from_scratch", action="store_true",
                     help="random initialisation instead of torchvision's ImageNet weights (whose terms derive from ImageNet's)")
     ap.add_argument("--amp", action="store_true", help="bfloat16 autocast (xpu)")
+    ap.add_argument("--made", default=None, help="folder with made-up pictures")
+    ap.add_argument("--made_share", type=float, default=0.45)
     ap.add_argument("--epoch_size", type=int, default=0, help="samples per epoch (default: whole train set)")
     args = ap.parse_args()
     if args.save_every and not args.thread_loader:
@@ -58,8 +61,19 @@ def main():
     d2 = DartsDataset(load_split(args.labels, "d2", "train"), args.images, args.size, train=True, seed=1)
     # separate copies with their own seeds, so each repeat of D2 gets different augmentation
     d2s = [DartsDataset(d2.df, args.images, args.size, train=True, seed=1 + k) for k in range(args.d2_repeat)]
-    train_ds = ConcatDataset([d1] + d2s)
     val = {k: DartsDataset(load_split(args.labels, k, "val"), args.images, args.size) for k in ("d1", "d2")}
+    parts = [d1] + d2s
+    if args.made:
+        tiles = [cv2.cvtColor(cv2.imread(p, cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGBA) for p in sorted(glob.glob(args.made + "/tiles/*.png"))]
+        for p in parts:
+            p.tiles = tiles
+        made = pd.read_pickle(args.made + "/train.pkl")
+        # Never more made-up pictures than real ones.
+        times = max(1, round(args.made_share / (1 - args.made_share) * sum(map(len, parts)) / len(made)))
+        parts += [DartsDataset(made, args.made + "/images", args.size, train=True, seed=100 + k) for k in range(times)]
+        val["made"] = DartsDataset(pd.read_pickle(args.made + "/check.pkl"), args.made + "/images", args.size)
+        print(f"made-up {len(made)} x {times} of {sum(map(len, parts))}, tiles {len(tiles)}", flush=True)
+    train_ds = ConcatDataset(parts)
     sampler = RandomSampler(train_ds, replacement=False, num_samples=args.epoch_size or len(train_ds),
                             generator=torch.Generator() if args.save_every else None)
     if args.thread_loader:
@@ -149,6 +163,8 @@ def main():
         print(line, flush=True)
         with open(os.path.join(args.out, "log.txt"), "a") as f:
             f.write(line + "\n")
+        torch.save({"model": {k: v.cpu() for k, v in net.state_dict().items()}, "size": args.size, "epoch": epoch},
+                   os.path.join(args.out, f"ep{epoch:02d}.pt"))
         if metric > best:
             best = metric
             torch.save({"model": {k: v.cpu() for k, v in net.state_dict().items()}, "size": args.size, "epoch": epoch, "val": metric},

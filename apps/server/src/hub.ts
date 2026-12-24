@@ -54,9 +54,22 @@ interface Room {
   /** Set while a takeout waits, for when it no longer has to. */
   waiting?: ReturnType<typeof setTimeout>;
   seq: number;
+  /** Whether the room was last told that this is a test evening. */
+  toldTest: boolean;
   /** Room-wide budget for game commands, shared by all members. */
   tokens: number;
   refilledAt: number;
+}
+
+/** Evenings on which people score by hand and no camera does, to test the camera model with. Never throws. */
+export interface TestEvenings {
+  /** `old`: without a picture for a while, so it ends as soon as no game is going on. */
+  state(room: string): "on" | "old" | null;
+  /** False when it couldn't be saved. */
+  turn(room: string, on: boolean): boolean;
+  gameStarted(game: string): void;
+  /** Whether this game started on a test evening. */
+  isTest(game: string): boolean;
 }
 
 export interface HubOptions {
@@ -79,8 +92,11 @@ export interface HubOptions {
    * darts, on whatever device; not when a camera did, or when a visit only ended.
    */
   onGame?: (change: { game: string; turns: readonly Turn[]; byPerson: boolean }) => void;
+  testEvenings?: TestEvenings;
 }
 
+/** A test evening ends when no phone in the room has saved pictures for this long. */
+export const TEST_WITHOUT_PICTURES_MS = 5 * 60_000;
 export const MAX_MEMBERS_PER_ROOM = 16;
 export const MAX_TURNS_PER_LEG = 300;
 export const ROOM_COMMANDS_PER_SECOND = 10;
@@ -139,6 +155,9 @@ export class Hub {
   private readonly roomPerSecond: number;
   private readonly now: () => number;
   private readonly onGame: HubOptions["onGame"];
+  private readonly tests: TestEvenings | undefined;
+  /** For rooms with a test evening: when a phone there last had saving on. Kept when everyone leaves for a moment. */
+  private readonly savedAt = new Map<string, number>();
   private readonly ids: { client(): string; game(): string };
 
   constructor(
@@ -154,6 +173,7 @@ export class Hub {
     this.roomPerSecond = options.roomCommandsPerSecond ?? ROOM_COMMANDS_PER_SECOND;
     this.now = options.now ?? Date.now;
     this.onGame = options.onGame;
+    this.tests = options.testEvenings;
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
   }
 
@@ -177,6 +197,47 @@ export class Hub {
     if (room) return { members: [...room.members.values()].map((m) => m.member), game: room.game };
     const g = this.store.currentGame(code);
     return { members: [], game: g ? { id: g.id, log: g.log } : null };
+  }
+
+  /**
+   * Starts or ends a test evening, for the whole room and only between games, so that each game is all test or not at
+   * all. `by`: the phone that asks, which has to be in the room, and to save pictures when it starts one.
+   */
+  turnTestEvening(code: string, by: string, on: boolean): "done" | "not-there" | "playing" | "failed" {
+    const room = this.rooms.get(code);
+    const phone = room?.members.get(by)?.member;
+    if (!room || !this.tests || phone?.role !== "camera" || (on && !phone.camera?.pictures)) return "not-there";
+    if (this.isPlaying(room)) return "playing";
+    const done = this.tests.turn(room.code, on);
+    this.tellTestEvening(room);
+    return done ? "done" : "failed";
+  }
+
+  /**
+   * Whether no camera scores in this room now. During a game that is what it was when the game started: someone can take
+   * back the last dart of a game that was over, after the test evening has started or ended.
+   */
+  private isTestEvening(room: Room, playing = this.isPlaying(room)): boolean {
+    const state = this.tests?.state(room.code) ?? null;
+    if (state !== null && (savesPictures(room) || !this.savedAt.has(room.code))) {
+      this.savedAt.set(room.code, this.now());
+    }
+    if (playing) return this.tests?.isTest(room.game!.id) ?? false;
+    if (state === null) return false;
+    const without = this.now() - this.savedAt.get(room.code)!;
+    if (state === "on" && without < TEST_WITHOUT_PICTURES_MS) return true;
+    // The next game shouldn't go without a camera that scores by surprise.
+    this.tests!.turn(room.code, false);
+    this.savedAt.delete(room.code);
+    return false;
+  }
+
+  private tellTestEvening(room: Room): void {
+    if (this.isTestEvening(room) !== room.toldTest) this.broadcastMembers(room);
+  }
+
+  private isPlaying(room: Room): boolean {
+    return room.game !== null && !gameState(room.game.log).finished;
   }
 
   /** `gate`: whether this connection may still try to join a room. */
@@ -225,7 +286,11 @@ export class Hub {
           return error("bad-message", parsed.error, parsed.id);
         }
         const msg = parsed.value;
-        if (msg.type === "ping") return conn.send({ type: "pong" });
+        if (msg.type === "ping") {
+          // Every page sends these all the time, also when nothing else happens.
+          if (joined?.room.toldTest) this.tellTestEvening(joined.room);
+          return conn.send({ type: "pong" });
+        }
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);
           if (gate && !gate.allows(msg.room)) return conn.close(CLOSE.later, "try again later");
@@ -269,12 +334,17 @@ export class Hub {
           // left for darts. If it has to wait, the camera's next status tells it.
           const status = msg.status === "off" ? undefined : msg.status;
           const pictures = status !== undefined && msg.pictures === true;
-          const isNews = member.camera?.status !== status || (member.camera?.pictures ?? false) !== pictures;
+          const savedBefore = member.camera?.pictures ?? false;
+          const isNews = member.camera?.status !== status || savedBefore !== pictures;
           if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
             if (status) member.camera = { status, ...(pictures && { pictures }) };
             else delete member.camera;
+            // It says itself that it stopped, so there is no need to wait for it.
+            if (savedBefore && !savesPictures(room) && this.savedAt.has(room.code))
+              this.savedAt.set(room.code, -Infinity);
             this.broadcastMembers(room);
           }
+          this.tellTestEvening(room);
           return this.endWaitingVisit(room);
         }
         if (!ROLE_COMMANDS[member.role].includes(msg.type)) {
@@ -286,6 +356,13 @@ export class Hub {
         if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
         let cause: GameCommand = msg;
         try {
+          if (member.role === "camera" && isReport(msg) && !isTap(msg) && room.game && this.isTestEvening(room)) {
+            if (op !== null) {
+              this.rememberOp(room.code, room.game.id, op, true);
+              conn.send({ type: "ack", op, result: "late" });
+            }
+            return;
+          }
           if (member.role === "camera" && isReport(msg)) {
             // First what was due by now, so this dart never lands on a visit that should be over.
             this.endWaitingVisit(room);
@@ -308,9 +385,13 @@ export class Hub {
             cause = report.cause;
           } else {
             const before = room.game && gameState(room.game.log);
+            // It may be over by now. The new game may be one of a test, but doesn't keep it going.
+            const test = msg.type === "game.start" && this.isTestEvening(room, false);
             this.apply(room, msg);
-            if (msg.type === "game.start") room.cameras.newGame();
-            else if (before && room.game) {
+            if (msg.type === "game.start") {
+              room.cameras.newGame();
+              if (test) this.tests!.gameStarted(room.game!.id);
+            } else if (before && room.game) {
               room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
             }
             if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op);
@@ -407,6 +488,7 @@ export class Hub {
         game: g ? { id: g.id, log: g.log } : null,
         cameras: new CameraVisits(),
         seq: this.now(),
+        toldTest: false,
         tokens: this.roomBurst,
         refilledAt: this.now(),
       };
@@ -655,6 +737,7 @@ export class Hub {
         turns: room.game.log.turns,
         byPerson: cause !== undefined && isByPerson(cause),
       });
+    this.tellTestEvening(room);
   }
 
   private stateMessage(room: Room, cause?: { command: GameCommand; by: Member }): ServerMessage {
@@ -667,7 +750,12 @@ export class Hub {
   }
 
   private broadcastMembers(room: Room): void {
-    this.broadcast(room, { type: "members", members: [...room.members.values()].map((m) => m.member) });
+    room.toldTest = this.isTestEvening(room);
+    this.broadcast(room, {
+      type: "members",
+      members: [...room.members.values()].map((m) => m.member),
+      ...(room.toldTest && { testEvening: true }),
+    });
   }
 
   private broadcast(room: Room, message: ServerMessage): void {
@@ -692,6 +780,10 @@ function isByPerson({ command: c, by }: { command: GameCommand; by: Member }): b
 function isReport(c: GameCommand): c is Report {
   return c.type === "takeout" || (c.type === "throw" && c.source !== "manual");
 }
+
+/** On a test evening only a tap counts. */
+const isTap = (c: Report) => c.source === "manual";
+const savesPictures = (room: Room) => [...room.members.values()].some((m) => m.member.camera?.pictures);
 
 const asDart = ({ segment, x, y, confidence }: Change["dart"]) => ({
   segment,

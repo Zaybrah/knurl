@@ -23,11 +23,16 @@ function memory() {
   return { kept, pieces };
 }
 
-const seen = (...tips: [number, number, string, number][]) =>
+type Tip = [number, number, string, number];
+const tips = (list: Tip[]) =>
+  list.map(([boardX, boardY, segment, confidence]) => ({ boardX, boardY, segment, confidence }));
+const seen = (...list: Tip[]) =>
   ({
     boardFound: true,
     totalMs: 41.7,
-    darts: tips.map(([boardX, boardY, segment, confidence]) => ({ boardX, boardY, segment, confidence })),
+    backend: "wasm",
+    darts: tips(list),
+    others: [],
   }) as unknown as DetectionResult;
 
 const lines = async (log: CameraLog) =>
@@ -82,7 +87,7 @@ it("records frames, what was sent, the answers and the game's state", async () =
   log.received(state({ type: "correct", turn: 3, index: 0, dart: { segment: "S20" } }));
   expect(await lines(log)).toEqual([
     { t: 5000, type: "start", format: 2, version: "abc" },
-    { t: 5000, type: "camera", width: 1920, height: 1080 },
+    { t: 5000, type: "camera", width: 1920, height: 1080, backend: "wasm" },
     { t: 5000, type: "frame", ms: 42, board: true, tips: [[1.2, -102.4, "T20", 0.912]] },
     { t: 5000, type: "frame", ms: 42, board: true, tips: [] },
     {
@@ -111,6 +116,21 @@ it("records frames, what was sent, the answers and the game's state", async () =
       by: "remote",
     },
   ]);
+});
+
+it("keeps the tips that don't count apart, and says once what runs the model", async () => {
+  const log = new CameraLog(memory().pieces, () => 0);
+  log.start({});
+  const look = {
+    ...seen([0, -102, "T20", 0.9]),
+    others: tips([[12.34, 50, "S3", 0.12345]]),
+  } as unknown as DetectionResult;
+  log.frame(look, 1920, 1080);
+  log.frame(look, 1920, 1080);
+  log.frame({ ...look, backend: "webgpu" }, 1920, 1080);
+  const all = await lines(log);
+  expect(all.filter((l) => l.type === "camera").map((l) => l.backend)).toEqual(["wasm", "webgpu"]);
+  expect(all[2]).toMatchObject({ tips: [[0, -102, "T20", 0.9]], others: [[12.3, 50, "S3", 0.123]] });
 });
 
 it("numbers games and this phone's commands, and starts again with each recording", async () => {

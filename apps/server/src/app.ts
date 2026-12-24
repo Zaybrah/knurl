@@ -110,7 +110,26 @@ export async function buildApp(o: AppOptions) {
         app.log.error({ err }, "the score of training pictures couldn't be saved");
       }
     },
+    testEvenings: {
+      state: (room) => orElse(null, () => training?.testEvening(room) ?? null),
+      turn: (room, on) =>
+        orElse(false, () => {
+          training?.turnTestEvening(room, on);
+          return training !== undefined;
+        }),
+      gameStarted: (game) => orElse(undefined, () => training?.testGame(game)),
+      isTest: (game) => orElse(false, () => training?.isTest(game) ?? false),
+    },
   });
+  /** Games go on whatever happens to the training pictures. */
+  const orElse = <T>(otherwise: T, work: () => T): T => {
+    try {
+      return work();
+    } catch (err) {
+      app.log.error({ err }, "a test evening couldn't be read or saved");
+      return otherwise;
+    }
+  };
   const joins = new JoinLimit({ now, ...(o.unknownRoomsPerMinute && { unknownPerMinute: o.unknownRoomsPerMinute }) });
   await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
@@ -343,7 +362,10 @@ export async function buildApp(o: AppOptions) {
   );
 
   if (training && o.training?.code !== undefined)
-    await app.register(trainingRoutes({ store: training, now }), { prefix: "/api/training" });
+    await app.register(
+      trainingRoutes({ store: training, now, turnTestEvening: (room, by, on) => hub.turnTestEvening(room, by, on) }),
+      { prefix: "/api/training" },
+    );
   if (o.videoTest) {
     const options = o.videoTest === true ? {} : o.videoTest;
     await app.register(

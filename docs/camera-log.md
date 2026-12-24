@@ -4,7 +4,7 @@ A phone that scores with the [camera model](self-hosting.md#camera-model-experim
 
 ## Recording one
 
-1. On the camera page, choose **Camera model** as the scoring source.
+1. On the camera page, choose **Try the camera**.
 2. Open **Camera settings**, then **Camera log**, and press **Start recording**. The page shows "Recording log" next to Camera settings, also when those are closed. With the phone on its side it is at the top.
 3. Play. Correct wrong darts on a remote: the log then also holds what they should have been.
 4. Press **Save log as a file**, and share the file if you want to. **Delete log** removes it from the phone.
@@ -14,7 +14,7 @@ With several phones, record on each of them and save each file.
 - **It is off** until you start it, and **Stop recording** turns it off again. It goes on after a reload of the page, and a new tab starts without it.
 - **It stays on the phone** until you save it as a file. It isn't sent to the Knurl server or anywhere else.
 - **It has no pictures, player names or room code,** and no ids with which someone could look them up: games and commands are only numbered.
-- **It keeps at most 20 MB,** about 4 hours. After that, new parts replace the oldest ones, and the page says so ("Recording (full)").
+- **It keeps at most 20 MB,** about 2 to 4 hours. After that, new parts replace the oldest ones, and the page says so ("Recording (full)").
 - **If the phone can't store it,** for example because its storage is full, recording stops and the page says "Log stopped". It says the same when the phone's storage doesn't respond for 10 seconds; if it responds later, recording goes on by itself. Scoring goes on either way.
 
 ## The file
@@ -24,8 +24,8 @@ One JSON object per line. `t` is the phone's clock in milliseconds since 1970. P
 | `type`    | What happened                           | Fields                                                                                                                                                                                                                                            |
 | --------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `start`   | Recording started, or the page reloaded | `format` (2), `version` of Knurl, `model` file                                                                                                                                                                                                    |
-| `camera`  | The size of the camera's picture        | `width`, `height`                                                                                                                                                                                                                                 |
-| `frame`   | The model looked at a frame             | `ms` it took, `board` (found or not), `tips`: a list of `[x, y, segment, confidence]`                                                                                                                                                             |
+| `camera`  | The camera's picture and the model      | `width`, `height`, `backend`: what runs the model, `webgpu` or `wasm` (slower)                                                                                                                                                                    |
+| `frame`   | The model looked at a frame             | `ms` it took, `board` (found or not), `tips`: a list of `[x, y, segment, confidence]`, and `others` in the same form: at most five tips that don't count, because the model isn't sure enough (from 0.1) or because there are more than ten       |
 | `sent`    | The phone sent a dart or a takeout      | `what` (`throw` or `takeout`), `op` (a number), `dart`, `source` (`manual` for a tap), `visit` and `nth` (the camera's own count: `view.visit` and `view.dart`), `seq` (the last `state` it had when it saw this), `turn` and `darts` it expected |
 | `answer`  | The server's `ack`                      | `op`, `result`                                                                                                                                                                                                                                    |
 | `refused` | The server's `error`                    | `op`, `code`                                                                                                                                                                                                                                      |

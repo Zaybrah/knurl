@@ -107,6 +107,12 @@ a {
   font-size: var(--k-text-sm);
   color: var(--k-ink-muted);
 }
+/* At 320 px, "Room WQS7QP · Test evening" fits just beside "Connected". */
+@media (max-width: 340px) {
+  .phone-bar.spread {
+    gap: var(--k-space-2);
+  }
+}
 .phone-title {
   font-size: var(--k-text-2xl);
   font-weight: var(--k-weight-bold);
@@ -602,12 +608,12 @@ a {
   white-space: nowrap;
 }
 /* For everyone in the room, so it stands out from the rest of the bar and is never cut short. */
-.tv-bar .device--pictures {
+.tv-bar .device--ink {
   max-width: 16em;
   color: var(--k-ink);
   font-weight: var(--k-weight-medium);
 }
-.tv-bar .device--pictures svg {
+.tv-bar .device--ink svg {
   width: calc(var(--k-u) * 30);
   height: calc(var(--k-u) * 30);
   margin-right: 0.3em;
@@ -823,38 +829,69 @@ a {
   padding-top: calc(var(--k-u) * 40);
   border-top: 1px solid var(--k-line);
 }
+.tv-devices__test {
+  font-weight: inherit;
+  color: var(--k-ink);
+}
+.tv-start {
+  margin-top: calc(var(--k-u) * 24);
+}
+.tv-start .row {
+  margin-top: calc(var(--k-u) * 8);
+}
+.tv-list {
+  display: grid;
+  gap: calc(var(--k-u) * 12) calc(var(--k-u) * 32);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tv-list[data-columns="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* No empty place before one that takes the whole width. */
+  grid-auto-flow: dense;
+}
+.tv-list[data-columns="2"] .is-wide {
+  grid-column: 1 / -1;
+}
 .tv-device {
   display: grid;
-  grid-template-columns: calc(var(--k-u) * 76) 1fr auto;
+  grid-template-columns: calc(var(--k-u) * 56) minmax(0, 1fr);
   align-items: center;
-  gap: calc(var(--k-u) * 28);
+  gap: calc(var(--k-u) * 24);
+}
+.tv-device.tv-text {
+  display: flex;
 }
 .tv-device__icon {
   display: grid;
   place-items: center;
-  width: calc(var(--k-u) * 76);
-  height: calc(var(--k-u) * 76);
+  width: calc(var(--k-u) * 56);
+  height: calc(var(--k-u) * 56);
   border-radius: var(--k-radius-md);
   background: var(--k-raise);
 }
 .tv-device__icon svg {
-  width: calc(var(--k-u) * 36);
-  height: calc(var(--k-u) * 36);
+  width: calc(var(--k-u) * 28);
+  height: calc(var(--k-u) * 28);
+}
+.tv-device__title,
+.tv-device .tv-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tv-device__title {
-  font-size: var(--k-tv-name);
+  font-size: calc(var(--k-u) * 40);
   font-weight: var(--k-weight-medium);
   line-height: 1.1;
 }
-.tv-device__role {
-  text-transform: capitalize;
+.tv-device .tv-label {
+  line-height: 1.2;
 }
-.tv-device__pictures {
+.tv-device .ink {
   color: var(--k-ink);
-}
-.tv-device__state {
-  font-size: var(--k-tv-label);
-  color: var(--k-ok);
 }
 /* The new-game form on a TV: settings and Start on the left, players on the right, at TV sizes. */
 .setup-part,
@@ -1410,11 +1447,6 @@ a {
 }
 
 /* Camera */
-.camera-pills {
-  display: flex;
-  gap: var(--k-space-2);
-  flex-wrap: wrap;
-}
 .camera-log > summary {
   padding: var(--k-space-3) 0;
   color: var(--k-ink-muted);
@@ -1449,11 +1481,6 @@ a {
   border: 0;
   padding: 0;
   background: transparent;
-}
-.camera-video {
-  width: 100%;
-  border-radius: var(--k-radius-md);
-  background: var(--k-surface);
 }
 
 /* The camera page while the camera model scores. The first screen holds everything down to Miss and Darts out, with
@@ -1607,17 +1634,20 @@ a {
   justify-content: space-between;
   min-width: 0;
 }
-/* Always two lines high, so the name and the score never move. */
 .camera-status {
   display: flex;
   align-items: baseline;
-  height: 44px;
   font-size: 18px;
   font-weight: var(--k-weight-medium);
   line-height: 22px;
 }
 .camera-status .dot {
   flex: none;
+}
+/* Whether a dart counts now, and what to do if not. The name and the score below it never move. */
+.camera-line {
+  font-size: 13px;
+  line-height: 16px;
 }
 .camera-name {
   /* Also cuts off its text for screen readers, which would widen the page behind a long name. */
@@ -1627,6 +1657,7 @@ a {
   white-space: nowrap;
   font-size: var(--k-text-xl);
   font-weight: var(--k-weight-medium);
+  line-height: 26px;
 }
 .camera-model .k-score--phone {
   font-size: 56px;
@@ -1659,6 +1690,12 @@ a {
 .camera-settings .source-choice > select {
   min-height: 48px;
 }
+/* The longest choice has to fit beside the arrow on a screen of 320 px. Not in smaller letters: iPhones zoom in then. */
+@media (max-width: 340px) {
+  .camera-settings .source-choice {
+    padding-inline: 6px;
+  }
+}
 .camera-hint {
   font-size: var(--k-text-sm);
 }
@@ -1666,9 +1703,56 @@ a {
 .camera-hint:empty {
   position: absolute;
 }
-.camera-warning {
+.board-empty {
+  display: grid;
+  gap: var(--k-space-2);
+}
+.camera-reminder {
   font-size: var(--k-text-sm);
   color: var(--k-ink-muted);
+}
+/* Whether darts count now. */
+.does-it-count {
+  font-weight: var(--k-weight-medium);
+}
+.who-counts {
+  display: grid;
+  gap: var(--k-space-5);
+}
+.who-counts > div {
+  display: grid;
+  gap: var(--k-space-2);
+}
+.tapping-panel {
+  display: grid;
+  gap: var(--k-space-3);
+  padding: var(--k-space-4);
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+}
+.tapping-panel h2 {
+  font-size: 18px;
+  font-weight: var(--k-weight-medium);
+  line-height: 1.3;
+}
+/* One row during a game, so that the board, Miss and Darts out fit without scrolling. */
+@media (max-height: 740px) {
+  .tapping-panel[data-playing="true"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  /* Leaves the title enough for two lines at 320 px. */
+  .tapping-panel[data-playing="true"] .k-btn {
+    padding-inline: 12px;
+  }
+  .tapping-panel[data-playing="true"] h2 {
+    font-size: var(--k-text-md);
+  }
+  .tapping-panel[data-playing="true"] p {
+    display: none;
+  }
 }
 @media (max-height: 600px) {
   .camera-model {
@@ -1678,6 +1762,9 @@ a {
   .camera-model .k-score--phone {
     font-size: 48px;
   }
+  .who-counts {
+    gap: var(--k-space-4);
+  }
 }
 @media (min-height: 741px) and (min-width: 360px) {
   .camera-model {
@@ -1686,7 +1773,6 @@ a {
     --row-gap: var(--k-space-3);
   }
   .camera-status {
-    height: 52px;
     font-size: 22px;
     line-height: 26px;
   }
@@ -1712,11 +1798,14 @@ a {
   width: 100%;
 }
 .camera-model[data-state="aiming"] .camera-status {
-  height: auto;
   font-size: 28px;
   line-height: 34px;
 }
 @media (orientation: landscape) and (max-height: 500px) {
+  /* No room beside so small a picture. */
+  .camera-line {
+    display: none;
+  }
   .camera-model {
     --pic: 120px;
     --pic-gap: var(--k-space-3);

@@ -1,16 +1,25 @@
 import { lazy, Suspense, useEffect } from "react";
 import type { Training } from "../training/useTraining";
+import type { RoomConnection } from "../useRoom";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 const TrainingPanel = lazy(() => import("./TrainingPanel"));
 
 /** `tapping`: this phone scores by tapping, so it makes no pictures. Those that wait are still sent. */
-export function TrainingSwitch({ training, tapping = false }: { training: Training | null; tapping?: boolean }) {
+export function TrainingSwitch({
+  training,
+  room,
+  tapping = false,
+}: {
+  training: Training | null;
+  room: RoomConnection;
+  tapping?: boolean;
+}) {
   if (!training) return null;
   return (
     <ErrorBoundary instead={<NoSwitch training={training} />}>
       <Suspense>
-        <TrainingPanel training={training} tapping={tapping} />
+        <TrainingPanel training={training} room={room} tapping={tapping} />
       </Suspense>
     </ErrorBoundary>
   );

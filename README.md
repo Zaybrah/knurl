@@ -16,11 +16,22 @@ cd knurl
 docker compose up -d
 ```
 
-Open `http://<this machine>:8080` on a TV or laptop and press **Create room**. Scan the QR code with your phone and choose **Remote** to score by tapping the board. Camera scoring needs HTTPS and is still experimental; see [Self-hosting](docs/self-hosting.md) for HTTPS options, configuration, backups and updates.
+Open `http://<this machine>:8080` on a TV or laptop and press **Create room**. Scan the QR code with your phone and choose **Remote** to score by tapping the board. Camera scoring is experimental and [not good enough yet to rely on](#camera-scoring). See [Self-hosting](docs/self-hosting.md) for HTTPS options, configuration, backups and updates.
 
 ## Status
 
-Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus Around the Clock, Bob's 27 and checkout practice, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station. Camera scoring is experimental and optional: it needs the [camera model](docs/self-hosting.md#camera-model-experimental) on the server, you choose it on the camera page, and it makes mistakes you can correct. Tapping the board is the default.
+Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus Around the Clock, Bob's 27 and checkout practice, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station.
+
+### Camera scoring
+
+Tapping the board always works. Scoring with the phone's camera is an experiment that you can try, and it isn't good enough yet to rely on:
+
+- **On a real board that it had never seen, it got about 4 in 5 darts right, but it made a mistake in half of the turns.** That is one board, on photos of 14 turns, so your board can do better or worse. It hasn't been tested on live video yet.
+- **On its test photos it gets 94% right,** but those are of boards it was trained on. For other boards, darts and light it learned from pictures of made-up boards. Pictures of more real boards would help.
+
+It needs the [camera model](docs/self-hosting.md#camera-model-experimental) on the server and HTTPS. You choose it on the camera page, and you can correct every dart.
+
+### Read more
 
 - Research: [`docs/research/`](docs/research/), starting with [Autodarts Lens and open-source alternatives](docs/research/autodarts-lens.md).
 - Decisions: [`docs/decisions/`](docs/decisions/), covering the name, licenses, first-version scope and steel-tip focus.
@@ -110,4 +121,4 @@ What Knurl stores and logs, and what self-hosters control: [docs/privacy.md](doc
 
 Knurl's code is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). If you run a modified version of Knurl as a network service, you must offer its source code to the people who use it.
 
-The [detection model](https://github.com/Zaybrah/knurl/releases/tag/model-v0.1.0) is released under Apache-2.0. It is trained on the [DeepDarts dataset](https://dx.doi.org/10.21227/05e7-xs69) by William McNally (CC BY 4.0). Knurl has not collected any pictures of its own. If it does, with permission, they are only used for training and testing the model and are not published; see [decision 0007](docs/decisions/0007-own-pictures-private.md).
+The [detection model](https://github.com/Zaybrah/knurl/releases/tag/model-v0.2.0) is released under Apache-2.0. It is trained on the [DeepDarts dataset](https://dx.doi.org/10.21227/05e7-xs69) by William McNally (CC BY 4.0), and on [pictures of made-up boards](spike/detection/made_up) that Knurl makes itself. No pictures of real boards that Knurl collected were used to train it; it was tested on a few photos of one board. Pictures of real boards are only used with permission, for training and testing the model, and are not published; see [decision 0007](docs/decisions/0007-own-pictures-private.md).

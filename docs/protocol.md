@@ -123,6 +123,8 @@ The darts were pulled from the board: the turn ends and the next player is up. D
 { "type": "takeout" }
 ```
 
+`source` (optional): `manual` when a person tapped it, also on a camera's own screen.
+
 ### `correct`
 
 Replaces any dart in the game: `turn` is the 0-based turn number in the game, `index` the dart in that turn (0–2).
@@ -229,6 +231,8 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 ### `members`
 
 Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`, and also `"pictures": true` in it while it saves [training pictures](self-hosting.md#training-pictures).
+
+On a [test evening](self-hosting.md#test-evenings) the message also has `"testEvening": true`. People then score by hand: the server doesn't count what a camera reports. From a camera, only a `throw` or `takeout` with `"source": "manual"` counts then. Anything else gets `{ "type": "ack", "op": "…", "result": "late" }`. A camera needn't send them.
 
 ```json
 {
@@ -433,7 +437,7 @@ A detector that only reports segments, without positions, works fine: its darts 
 
 ```ts
 type DetectorEvent =
-  | { type: "dart"; dart: { segment: string; x?: number; y?: number; confidence?: number } }
+  | { type: "dart"; dart: { segment: string; x?: number; y?: number; confidence?: number }; newVisit?: true }
   | { type: "takeout" }
   | { type: "status"; status: "starting" | "ready" | "no-board" | "paused" | "error"; message?: string };
 
@@ -443,17 +447,20 @@ interface Detector<Video = unknown> {
   readonly needsCamera: boolean;
   start(ctx: { video: Video | null; emit(e: DetectorEvent): void; signal: AbortSignal }): Promise<void>;
   stop(): Promise<void>;
+  visitOver?(): void; // a person ended the visit: what is in the board now is old
+  visitBack?(): void; // that was undone
 }
 ```
 
 In the browser, `Video` is the camera's `HTMLVideoElement`. The types are generic so the package does not depend on DOM types.
 
-A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. In each frame, every dart already counted takes at most one tip within 10 mm of it. A tip that is left over in 3 consecutive frames is a new dart. Within 10 mm of a dart already counted, or of a more confident new tip, it also needs a confidence of at least 0.65 (`closeMinConfidence`) in each of those frames, because models often report a flight or barrel as a weak second tip there. If your model scores confidence differently, set that option to match. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. Print outside the double ring, such as a logo or a number, can look like a dart: a place there where a tip is seen in the first 10 frames without anything inside the ring, or where one shows up and then stays away for 5 frames before it counts, is part of the board until the detector starts again. It never counts and never holds up a takeout. Any other tip outside the ring is a miss. So a model should give all tips it finds, not just three: the tracker uses the three most confident ones that are not print. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
+A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. In each frame, every dart already counted takes at most one tip within 10 mm of it. A tip that is left over in 3 consecutive frames is a new dart. Within 10 mm of a dart already counted, or of a more confident new tip, it also needs a confidence of at least 0.65 (`closeMinConfidence`) in each of those frames, because models often report a flight or barrel as a weak second tip there. If your model scores confidence differently, set that option to match. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. Print outside the double ring, such as a logo or a number, can look like a dart: a place there where a tip is seen in the first 10 frames without anything inside the ring, or where one shows up and then stays away for 5 frames before it counts, is part of the board until the detector starts again. It never counts and never holds up a takeout. Any other tip outside the ring is a miss. So a model should give all tips it finds, not just three: the tracker uses the three most confident ones that are not print. When a person ends the visit (`visitOver`), the darts of the visit and all tips seen in the last 5 seconds are old. They don't count for as long as they stay, and one can only count again after it was gone for 5 seconds and at least 5 frames, or once the board has been empty for 3 seconds and at least 5 frames. Time without the board in view doesn't count. A tip within 5 mm of print is that print: it doesn't keep an old dart in the board, nor the board from being empty. For this, a tip outside the ring that is too weak to count in the first 10 frames is print too. Before the first new dart, a tip that shows up within 20 mm of an old one that is out of sight is that same dart, pushed aside. Until the darts are out, so is one that shows up within 20 mm of print. The next new dart then starts a new visit without a takeout (`newVisit`), unless the board was seen empty first. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
 
 ```ts
 interface FrameResult {
   boardFound: boolean;
   darts: Array<{ boardX: number; boardY: number; segment: string; confidence: number }>;
+  others?: Array<{ boardX: number; boardY: number; segment: string; confidence: number }>; // tips that don't count
 }
 
 interface BoardFrameDetector<Frame = unknown> {

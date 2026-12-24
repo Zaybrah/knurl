@@ -36,25 +36,25 @@ Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `par
 
 ## Model
 
-`image`: float32 RGB in [0, 1], `1x3x640x640` (the model file's size; pass `inputSize` to `Detector.create` for a model exported at another size). Outputs: `peaks` (`1x5x160x160`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x160x160`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: Apache-2.0. Training data: William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-xs69](https://dx.doi.org/10.21227/05e7-xs69), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+`image`: float32 RGB in [0, 1], `1x3x640x640` (the model file's size; pass `inputSize` to `Detector.create` for a model exported at another size). Outputs: `peaks` (`1x5x160x160`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x160x160`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: Apache-2.0. Training data: William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-xs69](https://dx.doi.org/10.21227/05e7-xs69), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and [pictures of made-up boards](../../spike/detection/made_up) by the Knurl project.
 
 ## Getting the model file
 
 The model is not in git. Each version is published as a GitHub Release asset (tag `model-v<version>`) with a model card and a SHA-256. [`model.json`](model.json) names the current version, its download URL and its hash.
 
-The current model, 0.1.0, is **experimental**. It scores 94.9% of darts correctly on the DeepDarts test photos (89.4% on angled ones), just below Knurl's 95% target, and its accuracy on real boards is unknown. Offer manual correction alongside it. See the model card in the [`model-v0.1.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.1.0).
+The current model, 0.2.0, is **experimental**. On 14 photos of one real board that it had never seen, it gets 33 of 42 darts right, where 0.1.0 got 16. It also sees 7 darts that aren't there, and makes a mistake in 7 of the 14 turns. That is one board, on photos: it was not tested on live video. On the DeepDarts test photos it scores 94.2% of darts correctly (89.6% on angled ones), a little less than 0.1.0 (94.9%); those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.2.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.2.0).
 
 ```powershell
 pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models
 # or, offline / self-hosted, from a file you already have:
-node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.1.0.onnx
+node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.2.0.onnx
 ```
 
 The script writes `<out>/<file>` with the versioned name from `model.json`, skips the download when a file with the right hash is already there, and exits non-zero on a hash mismatch so a build fails instead of serving a wrong model.
 
 To serve it from a web app:
 
-- Serve the model as a static file, for example `/models/knurl-darts-0.1.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
+- Serve the model as a static file, for example `/models/knurl-darts-0.2.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
 - Serve onnxruntime-web's `ort-wasm-simd-threaded*.wasm` and `*.mjs` files (from `node_modules/onnxruntime-web/dist/`) and point `ort.env.wasm.wasmPaths` at them. Serve `.wasm` as `application/wasm`.
 - The camera needs HTTPS.
 - Optional but worth it: send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on the camera page. With them the WASM fallback can use several threads, which is several times faster on phones without WebGPU. They also block cross-origin resources without CORP/CORS headers on that page.

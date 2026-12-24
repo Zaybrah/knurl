@@ -1,0 +1,125 @@
+/** A camera phone beside a TV, for tests about whether darts count. SHOTS=<folder> */
+import AxeBuilder from "@axe-core/playwright";
+import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
+import { expect, type Browser, type Page } from "@playwright/test";
+import { dartsInScene } from "./drawn-dart";
+import { fakeModel } from "./fake-model";
+import { apiRoom, expectOpen } from "./helpers";
+
+export const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/who-${name}.png` });
+};
+export const noProblems = async (page: Page, state: string) => {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(
+    violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`),
+    state,
+  ).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+};
+
+export const SIZES = { "390x844": { width: 390, height: 844 }, "320x568": { width: 320, height: 568 } };
+export const QUESTION = "Who counts the darts?";
+
+/**
+ * A camera phone and a TV in a new room. `model`: whether the server has one. The camera sees a drawn board: `see` says
+ * whether it is in view, and the stand-in model finds a dart in it with `dart`.
+ */
+export async function phone(
+  browser: Browser,
+  { viewport = SIZES["390x844"], model = true, dart = true, secure = true, allowed = true, chose = "" } = {},
+) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
+  let downloads = 0;
+  // Also without one: the server under test may have it.
+  await ctx.route(`**/models/${manifest.file}`, (route) => {
+    if (!model) return route.fulfill({ status: 404 });
+    if (route.request().method() !== "HEAD") downloads++;
+    return route.fulfill({ status: 200, contentType: "application/octet-stream", body });
+  });
+  await dartsInScene(ctx, dart);
+  await ctx.addInitScript(
+    ([source, https, mayUse]) => {
+      if (source && !localStorage.getItem("knurl.cameraSource")) localStorage.setItem("knurl.cameraSource", source);
+      if (!https) Object.defineProperty(window, "isSecureContext", { value: false });
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [1920, 1080];
+      const c = canvas.getContext("2d")!;
+      const page = Object.assign(window as unknown as { seesDart: () => boolean }, {
+        away: false,
+        small: false,
+        cameras: 0,
+      });
+      const disc = (r: number, colour: string) => {
+        c.beginPath();
+        c.arc(960, 540, r, 0, 7);
+        c.fillStyle = colour;
+        c.fill();
+      };
+      setInterval(() => {
+        // More of the wall around the same board: the camera's picture is larger.
+        if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [4480, 2520];
+        c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
+        c.fillRect(0, 0, canvas.width, canvas.height);
+        if (!page.away) {
+          disc(500, "#111");
+          disc(407, "#2a8a52");
+          disc(383, "#e8dcc0");
+          disc(20, page.seesDart() ? "#fff" : "#111");
+        }
+        c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
+        c.fillRect(500 + 200 * Math.random(), 60, 40, 40);
+      }, 100);
+      navigator.mediaDevices.getUserMedia = () => {
+        page.cameras++;
+        if (!mayUse) return Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+        return Promise.resolve(canvas.captureStream(10));
+      };
+    },
+    [chose, secure, allowed] as const,
+  );
+  const tv = await ctx.newPage();
+  await tv.setViewportSize({ width: 1280, height: 720 });
+  const code = await apiRoom(tv);
+  await tv.goto(`/r/${code}/scoreboard`);
+  const camera = await ctx.newPage();
+  await camera.goto(`/r/${code}/camera`);
+  await expectOpen(camera);
+  const start = async () => {
+    await tv.getByRole("button", { name: "or set one up here" }).click();
+    await tv.getByRole("button", { name: "Start game" }).click();
+  };
+  return {
+    ...{ ctx, tv, camera, code, start },
+    status: camera.getByTestId("detector-status"),
+    line: camera.getByTestId("counting-line"),
+    counts: camera.getByTestId("does-it-count"),
+    bar: camera.getByTestId("phone-bar"),
+    panel: camera.getByTestId("tapping-panel"),
+    question: camera.getByRole("heading", { name: QUESTION }),
+    downloads: () => downloads,
+    cameras: () => camera.evaluate(() => (window as unknown as { cameras: number }).cameras),
+    farther: () => camera.evaluate(() => void Object.assign(window, { small: true })),
+    /** Where the name is, after checking that all that is beside the picture fits there. */
+    nameAt: async () => {
+      const side = await camera.locator(".camera-side").evaluate((el) => {
+        const [now, name] = [el.querySelector(".camera-now")!, el.querySelector(".camera-name")!].map((e) =>
+          e.getBoundingClientRect(),
+        ) as [DOMRect, DOMRect];
+        const picture = document.querySelector(".camera-picture")!.getBoundingClientRect();
+        return {
+          free: name.top - now.bottom,
+          below: el.lastElementChild!.getBoundingClientRect().bottom - picture.bottom,
+          name: name.top + scrollY,
+        };
+      });
+      expect(side.free, "between the line and the name").toBeGreaterThanOrEqual(0);
+      expect(side.below, "below the picture").toBeLessThanOrEqual(0.5);
+      return side.name;
+    },
+    see: (board: boolean) => camera.evaluate((b) => void Object.assign(window, { away: !b }), board),
+  };
+}

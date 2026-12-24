@@ -19,7 +19,7 @@ let board: Point[] | null;
 let chooser: PictureChooser;
 beforeEach(() => {
   [taken, kept, still, now] = [[], [], true, 0];
-  place = { game: "g1", turn: 0, darts: 0 };
+  place = { game: "g1", turn: 0, darts: 0, segments: [] };
   board = seenAt();
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -55,14 +55,14 @@ function look(times: number, darts = 0) {
   }
 }
 /** A dart that lands: it counts at the third look. */
-function dart(nth: number) {
+function dart(nth: number, segment = "S20") {
   look(3, nth);
-  chooser.event({ type: "dart", dart: { segment: "S20", x: 0, y: -130 } }, now);
-  tap();
+  chooser.event({ type: "dart", dart: { segment, x: 0, y: -130 } }, now);
+  tap(segment);
 }
 /** A dart in the score, from whoever. */
-function tap() {
-  if (place) place = { ...place, darts: place.darts + 1 };
+function tap(segment = "S20") {
+  if (place) place = { ...place, darts: place.darts + 1, segments: [...place.segments, segment] };
 }
 /** The darts are pulled, which counts at the fifth look; then it is the next player's turn. */
 function takeout() {
@@ -72,7 +72,7 @@ function takeout() {
 }
 /** The next player's turn, also when someone presses Next. */
 function next() {
-  if (place) place = { ...place, turn: place.turn + 1, darts: 0 };
+  if (place) place = { ...place, turn: place.turn + 1, darts: 0, segments: [] };
 }
 const shown = () => taken.map((c) => [c.why, c.turn, ...(c.dart ? [c.dart] : []), ...(c.whole ? ["whole"] : [])]);
 
@@ -121,7 +121,7 @@ describe("which moments", () => {
     board = seenAt();
     look(5, 1);
     expect(taken).toEqual([]);
-    place = { game: "g1", turn: 0, darts: 0 };
+    place = { game: "g1", turn: 0, darts: 0, segments: [] };
     look(30, 1);
     takeout();
     expect(taken).toEqual([]);
@@ -136,7 +136,7 @@ describe("which moments", () => {
     board = seenAt(1000);
     look(20);
     expect(taken.map((c) => c.moved)).toEqual([false, true]);
-    place = { game: "g2", turn: 0, darts: 0 };
+    place = { game: "g2", turn: 0, darts: 0, segments: [] };
     look(20);
     expect(shown()).toHaveLength(3);
   });
@@ -257,7 +257,7 @@ describe("the empty board", () => {
     look(50);
     expect(shown()).toEqual([["person", 0]]);
     // Undone again: the dart itself can still be there.
-    place = { ...place!, darts: 0 };
+    place = { ...place!, darts: 0, segments: [] };
     look(50);
     expect(empties()).toBe(0);
   });
@@ -276,16 +276,46 @@ describe("the empty board", () => {
     look(50);
     expect(empties()).toBe(0);
     // It saw all of them come out.
-    dart(1);
-    dart(2);
-    look(5, 2);
+    dart(1, "T20");
+    dart(2, "S5");
+    dart(3, "S1");
+    look(5, 3);
     takeout();
     look(50);
     expect(empties()).toBe(1);
   });
 
+  it("isn't taken after a visit in which the camera may have missed a dart", () => {
+    place = { game: "g1", turn: 1, darts: 0, segments: [] };
+    // The score has two as well: nobody knows yet whether there is a third.
+    dart(1);
+    dart(2);
+    look(5, 2);
+    takeout();
+    look(50);
+    expect(empties()).toBe(0);
+    // It took a flight for the third dart, and someone put the real one in the score.
+    dart(1);
+    dart(2);
+    dart(3, "S5");
+    place = { ...place, segments: ["S20", "S20", "MISS"] };
+    look(5, 3);
+    takeout();
+    look(50);
+    expect(empties()).toBe(0);
+    // A total doesn't say which darts.
+    dart(1);
+    dart(2);
+    dart(3);
+    place = { ...place, segments: [] };
+    look(5, 3);
+    takeout();
+    look(50);
+    expect(empties()).toBe(0);
+  });
+
   it("isn't taken when the page opens in the middle of a game", () => {
-    place = { game: "g1", turn: 7, darts: 0 };
+    place = { game: "g1", turn: 7, darts: 0, segments: [] };
     look(50);
     expect(taken).toEqual([]);
   });
@@ -371,7 +401,7 @@ describe("when the board is gone", () => {
     place = null;
     board = null;
     look(200);
-    place = { game: "g1", turn: 0, darts: 0 };
+    place = { game: "g1", turn: 0, darts: 0, segments: [] };
     look(99);
     expect(taken).toEqual([]);
     look(3);

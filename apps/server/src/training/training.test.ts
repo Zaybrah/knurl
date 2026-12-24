@@ -68,10 +68,13 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, di
   const base = dir ?? mkdtempSync(join(tmpdir(), "knurl-training-"));
   if (!dir) cleanup.push(() => rmSync(base, { recursive: true, force: true }));
   const clock = { now };
+  const started = performance.now();
   const store = new Store(join(base, "knurl.db"), () => clock.now);
   const app = await buildApp({
     store,
     now: () => clock.now,
+    // That clock, but running: otherwise the room's budget for messages would never fill up again.
+    hub: { now: () => clock.now + performance.now() - started },
     training: {
       dir: join(base, "training"),
       code: code || undefined,
@@ -167,6 +170,7 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, di
       pictures: number;
       phones: number[];
       testOnly: boolean;
+      test: boolean;
       going: boolean;
       from: number;
       downloaded: "yes" | "changed" | "no";
@@ -784,9 +788,11 @@ async function playing(s: Awaited<ReturnType<typeof start>>) {
     const ws = await s.app.injectWS("/ws");
     cleanup.push(() => ws.terminate());
     const states: Extract<ServerMessage, { type: "state" }>[] = [];
+    const other: ServerMessage[] = [];
     ws.on("message", (data: Buffer) => {
       const m = JSON.parse(data.toString()) as ServerMessage;
       if (m.type === "state") states.push(m);
+      else other.push(m);
     });
     /** Sends it and waits for the state that follows. */
     const send = async (m: ClientMessageInput) => {
@@ -796,7 +802,9 @@ async function playing(s: Awaited<ReturnType<typeof start>>) {
       return states.at(-1)!.game;
     };
     await send({ type: "hello", protocol: PROTOCOL_VERSION, room: "ROOM22", role });
-    return send;
+    /** For what doesn't change the game. */
+    const say = (m: ClientMessageInput) => ws.send(JSON.stringify(m));
+    return Object.assign(send, { say, other, last: () => states.at(-1)?.game, leave: () => ws.terminate() });
   };
   const [remote, camera] = [await join("remote"), await join("camera")];
   const newGame = async () =>
@@ -804,7 +812,7 @@ async function playing(s: Awaited<ReturnType<typeof start>>) {
   const seen = (segment: string, x: number, y: number) =>
     camera({ type: "throw", dart: { segment, x, y }, source: "knurl-onnx" });
   const tap = (segment: string) => remote({ type: "throw", dart: { segment } });
-  return { remote, camera, newGame, seen, tap };
+  return { remote, camera, newGame, seen, tap, joinCamera: () => join("camera") };
 }
 type Playing = Awaited<ReturnType<typeof playing>>;
 
@@ -1057,6 +1065,384 @@ describe("the score beside the pictures", () => {
   });
 });
 
+describe("a test evening", () => {
+  async function evening() {
+    const s = await start();
+    const phone = await s.addPhone();
+    const p = await playing(s);
+    const idOf = (one: typeof p.camera) => one.other.find((m) => m.type === "welcome")!.clientId;
+    const turn = async (on: unknown, { room = "room22", key = phone.key, by = idOf(p.camera) } = {}) =>
+      (await s.ask("POST", "/test-evening", `Bearer ${key}`, { room, clientId: by, on })).statusCode;
+    const members = () => p.remote.other.filter((m) => m.type === "members").at(-1)!.members;
+    const isOn = () => {
+      const last = p.remote.other.filter((m) => m.type === "members").at(-1)!;
+      return last.testEvening === true;
+    };
+    const says = (pictures: boolean) =>
+      p.camera.say({ type: "camera.status", status: "watching", view: "cam", ...(pictures && { pictures }) });
+    let n = 0;
+    /** What the server answers to a dart that the camera saw, and how many darts there are then. */
+    const camera = async (segment = "T20") => {
+      const op = `op${n++}`;
+      p.camera.say({
+        type: "throw",
+        dart: { segment, x: 0, y: -102 },
+        source: "knurl-onnx",
+        op,
+        view: { id: "cam", visit: 1, dart: n },
+      });
+      await expect.poll(() => p.camera.other.some((m) => m.type === "ack" && m.op === op)).toBe(true);
+      return p.camera.other.find((m) => m.type === "ack" && m.op === op);
+    };
+    const tapOnCamera = (segment: string) => p.camera({ type: "throw", dart: { segment } });
+    // The one that was already going on.
+    await p.remote({ type: "game.abandon" });
+    says(true);
+    await expect.poll(() => members().some((m) => m.camera?.pictures)).toBe(true);
+    return { ...s, ...p, p, phone, turn, idOf, members, isOn, says, camera, tapOnCamera };
+  }
+  const HOURS_2 = 2 * HOUR;
+
+  it("is for a phone with a key that saves pictures in that room, and only between games", async () => {
+    const s = await evening();
+    expect(await s.turn(true, { key: "wrong" })).toBe(401);
+    // Not in another room, as another device, or as one that isn't there.
+    expect(await s.turn(true, { room: "OTHER2" })).toBe(403);
+    expect(await s.turn(true, { by: s.idOf(s.remote) })).toBe(403);
+    expect(await s.turn(true, { by: "c_nobody" })).toBe(403);
+    expect([await s.turn("yes"), await s.turn(true, { by: 7 as unknown as string })]).toEqual([400, 400]);
+    // A camera that saves nothing can't start one. It can end one that another phone started.
+    const other = await s.joinCamera();
+    expect(await s.turn(true, { by: s.idOf(other) })).toBe(403);
+    expect(await s.turn(true)).toBe(204);
+    await expect.poll(s.isOn).toBe(true);
+    expect(await s.turn(false, { by: s.idOf(other) })).toBe(204);
+    await expect.poll(s.isOn).toBe(false);
+    // A game that only just started is one too: its first picture is in an ordinary evening.
+    await s.newGame();
+    expect([await s.turn(false), await s.turn(true)]).toEqual([409, 409]);
+    await s.remote({ type: "game.abandon" });
+    expect(await s.turn(true)).toBe(204);
+  });
+
+  it("counts nothing that a camera sees, also after a restart, and everything that people enter", async () => {
+    const s = await evening();
+    await s.turn(true);
+    await s.newGame();
+    expect(await s.camera()).toMatchObject({ result: "late" });
+    const after = await s.tap("S5");
+    expect(after!.turns[0]).toMatchObject([{ segment: "S5" }]);
+    // One that is tapped on the camera's own page is a person's, and so is "Darts out" there. Not from a detector
+    // that doesn't say who it is.
+    const tapped = await s.tapOnCamera("D3");
+    expect(tapped!.turns[0]).toHaveLength(2);
+    s.p.camera.say({ type: "takeout", op: "plain" });
+    await expect.poll(() => s.p.camera.other.at(-1)).toMatchObject({ type: "ack", op: "plain", result: "late" });
+    expect((await s.tapOnCamera("S1"))!.turns).toHaveLength(1);
+    expect((await s.p.camera({ type: "takeout", source: "manual" }))!.summary.turnIndex).toBe(1);
+    await s.stop();
+
+    const again = await start({ dir: s.base });
+    const p = await playing(again);
+    expect(p.remote.other.filter((m) => m.type === "members").at(-1)).toMatchObject({ testEvening: true });
+    p.camera.say({
+      type: "throw",
+      dart: { segment: "T20" },
+      source: "knurl-onnx",
+      op: "later",
+      view: { id: "c", visit: 1 },
+    });
+    await expect.poll(() => p.camera.other.at(-1)).toMatchObject({ type: "ack", op: "later", result: "late" });
+    await p.tap("S1");
+    p.camera.say({ type: "takeout", op: "out", view: { id: "c", visit: 1 } });
+    await expect.poll(() => p.camera.other.at(-1)).toMatchObject({ type: "ack", op: "out", result: "late" });
+    const last = await p.tap("S2");
+    expect(last!.summary.turnIndex).toBe(1);
+    expect(last!.turns.at(-1)).toHaveLength(2);
+  });
+
+  it("keeps its pictures in an evening of their own, for testing only", async () => {
+    const s = await evening();
+    const shown = async () => (await s.overview()).evenings.map((e) => [e.pictures, e.testOnly]);
+    const normal = await s.newGame();
+    await s.send(s.phone.key, { game: normal });
+    await s.remote({ type: "game.abandon" });
+    await s.turn(true);
+    const test = await s.newGame();
+    s.clock.now += 60_000;
+    await s.send(s.phone.key, { game: test });
+    expect(await shown()).toEqual([
+      [1, true],
+      [1, false],
+    ]);
+    await s.remote({ type: "game.abandon" });
+    await s.turn(false);
+    // Afterwards, a picture that waited still goes where its game was.
+    s.clock.now += HOUR;
+    const next = await s.newGame();
+    await s.send(s.phone.key, { game: next });
+    await s.send(s.phone.key, { game: test, age: HOUR });
+    expect(await shown()).toEqual([
+      [2, true],
+      [2, false],
+    ]);
+    // It can't be used for training after all; the other one can still change.
+    const [tested, first] = (await s.overview()).evenings;
+    const mark = async (id: string, testOnly: boolean) =>
+      (await s.owner("PATCH", `/evenings/${id}`, { testOnly })).statusCode;
+    expect([tested!.test, first!.test]).toEqual([true, false]);
+    expect([await mark(tested!.id, false), await mark(tested!.id, true)]).toEqual([409, 204]);
+    expect([await mark(first!.id, true), await mark(first!.id, false)]).toEqual([204, 204]);
+    expect(await shown()).toEqual([
+      [2, true],
+      [2, false],
+    ]);
+    // One is deleted, and what still waits for the other is welcome.
+    await s.owner("DELETE", `/evenings/${first!.id}`);
+    expect((await s.send(s.phone.key, { game: next, age: 60_000 })).statusCode).toBe(410);
+    expect((await s.send(s.phone.key, { game: test, age: HOUR })).statusCode).toBe(201);
+    // Neither the room nor the game can be read back from what is kept about it.
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    const kept = JSON.stringify([
+      db.prepare("SELECT * FROM test_rooms").all(),
+      db.prepare("SELECT * FROM test_games").all(),
+    ]);
+    db.close();
+    expect(kept).not.toMatch(/ROOM22|g_/);
+  });
+
+  it("takes a total as a score, but says that it can't be tested with", async () => {
+    const s = await evening();
+    await s.turn(true);
+    const game = await s.newGame();
+    // From here on every change is written down.
+    await s.send(s.phone.key, { game, why: "empty" });
+    for (const segment of ["S1", "S2", "S3"]) await s.tap(segment);
+    const point = { x: 500, y: 300, confidence: 0.9 };
+    await s.send(s.phone.key, {
+      ...{ game, why: "person" },
+      tips: ["S1", "S2", "S3"].map((segment) => ({ ...point, segment })) as TrainingPicture["tips"],
+    });
+    await s.remote({ type: "takeout" });
+    // From a remote that was opened before this version, for example.
+    const after = await s.remote({ type: "visit", visit: { total: 60, darts: 3 } });
+    expect(after!.turns.at(-1)).toMatchObject({ total: 60 });
+    await s.send(s.phone.key, { game, turn: 1, why: "person" });
+    const { url } = (await s.owner("POST", "/download")).json<{ url: string }>();
+    const files = [...unzip((await s.app.inject({ url })).rawPayload)];
+    const [name, visits] = files.find(([file]) => file.endsWith("visits.jsonl"))!;
+    expect(name).toMatch(/^test-only\//);
+    const lines = visits.toString().trim().split("\n");
+    const checks = lines.map((l) => JSON.parse(l) as { turn: number; check: boolean });
+    expect(checks.map((v) => [v.turn, v.check])).toEqual([
+      [0, false],
+      [1, true],
+    ]);
+  });
+
+  it.each(["tap", "camera"] as const)("counts a dart right after it once, with the %s first", async (first) => {
+    const s = await evening();
+    s.says(true);
+    await s.turn(true);
+    const before = await s.newGame();
+    // The camera has seen darts that nobody counted.
+    await s.camera();
+    await s.camera();
+    await s.tap("S1");
+    await s.remote({ type: "game.abandon" });
+    await s.turn(false);
+    const game = await s.newGame();
+    expect(game).not.toBe(before);
+    const expectAt = { game, turn: 0, darts: 0 };
+    const T20 = { segment: "T20", x: 1, y: -101 } as const;
+    const tap = () => s.remote.say({ type: "throw", dart: T20, id: "tap", op: "tap", expect: expectAt });
+    const report = () =>
+      s.p.camera.say({
+        ...{ type: "throw", dart: { ...T20, x: 4 }, source: "knurl-onnx", id: "seen", op: "seen", expect: expectAt },
+        view: { id: "cam", visit: 1, dart: 1 },
+      });
+    const settled = () => [...s.remote.other, ...s.p.camera.other];
+    if (first === "tap") {
+      tap();
+      await expect.poll(() => s.remote.last()?.turns[0]).toHaveLength(1);
+      report();
+      await expect.poll(settled).toContainEqual({ type: "ack", op: "seen", result: "merged" });
+    } else {
+      report();
+      await expect.poll(() => s.remote.last()?.turns[0]).toHaveLength(1);
+      // As in any game: the remote didn't know of that dart yet, so its tap is refused, and it says so.
+      tap();
+      await expect
+        .poll(settled)
+        .toContainEqual(expect.objectContaining({ type: "error", code: "game-moved", id: "tap" }));
+    }
+    expect((await s.tap("S5"))!.turns[0]).toMatchObject([{ segment: "T20" }, { segment: "S5" }]);
+  });
+
+  it.each([true, false])(
+    "leaves a game as it started when its last dart is taken back afterwards: a test is %s",
+    async (test) => {
+      const s = await evening();
+      await s.turn(test);
+      await s.remote({ type: "game.start", config: { kind: "x01", players: ["Sanne"], startScore: 101 } });
+      for (const segment of ["T20", "S1"]) await s.tap(segment);
+      expect((await s.tap("D20"))!.summary.finished).toBe(true);
+      expect(await s.turn(!test)).toBe(204);
+      await expect.poll(s.isOn).toBe(!test);
+      // Back in the same game.
+      expect((await s.remote({ type: "undo" }))!.summary.finished).toBe(false);
+      await expect.poll(s.isOn).toBe(test);
+      if (test) expect(await s.camera("D20")).toMatchObject({ result: "late" });
+      else expect((await s.seen("S5", 80, -100))!.turns[0]).toHaveLength(3);
+      // What was chosen in between is for the next game.
+      await s.remote({ type: "game.abandon" });
+      await expect.poll(s.isOn).toBe(!test);
+      await s.newGame();
+      expect(s.isOn()).toBe(!test);
+    },
+  );
+
+  it("ends after two hours without a picture, but not during a game", async () => {
+    const s = await evening();
+    s.says(true);
+    await s.turn(true);
+    const game = await s.newGame();
+    await s.tap("S1");
+    s.clock.now += HOURS_2 - 60_000;
+    await s.send(s.phone.key, { game });
+    s.clock.now += HOURS_2 - 60_000;
+    await s.remote({ type: "game.abandon" });
+    await s.newGame();
+    expect(await s.camera()).toMatchObject({ result: "late" });
+    await s.tap("S1");
+    // Long past it now, but people are playing.
+    s.clock.now += HOUR;
+    expect(await s.camera()).toMatchObject({ result: "late" });
+    expect(s.isOn()).toBe(true);
+    await s.remote({ type: "game.abandon" });
+    await expect.poll(s.isOn).toBe(false);
+    // Without a game the room hears it too, from a phone that only says that it is still there.
+    await s.turn(true);
+    await expect.poll(s.isOn).toBe(true);
+    s.clock.now += HOURS_2;
+    s.says(true);
+    await expect.poll(s.isOn).toBe(false);
+    await s.newGame();
+    expect((await s.seen("T20", 0, -102))!.turns[0]).toHaveLength(1);
+  });
+
+  it("ends when the last phone says that it stopped saving, but not during a game", async () => {
+    const s = await evening();
+    await s.turn(true);
+    await s.newGame();
+    s.says(false);
+    expect(await s.camera()).toMatchObject({ result: "late" });
+    expect(s.isOn()).toBe(true);
+    // Back on during the game: then it goes on after it.
+    s.says(true);
+    await s.remote({ type: "game.abandon" });
+    expect(await s.turn(true)).toBe(204);
+    expect(s.isOn()).toBe(true);
+    s.says(false);
+    await expect.poll(s.isOn).toBe(false);
+  });
+
+  it("ends when no phone has saved pictures for five minutes, not when one is only gone for a moment", async () => {
+    const s = await evening();
+    const ping = async (one = s.remote) => {
+      const pongs = () => one.other.filter((m) => m.type === "pong").length;
+      const before = pongs();
+      one.say({ type: "ping" });
+      await expect.poll(pongs).toBeGreaterThan(before);
+    };
+    await s.turn(true);
+    s.p.camera.leave();
+    await expect.poll(() => s.members().length).toBe(1);
+    s.clock.now += 4 * 60_000;
+    await ping();
+    expect(s.isOn()).toBe(true);
+    // It is back, and then it is taken home during a game.
+    const back = await s.joinCamera();
+    back.say({ type: "camera.status", status: "watching", view: "cam", pictures: true });
+    await expect.poll(() => s.members().some((m) => m.camera?.pictures)).toBe(true);
+    await s.newGame();
+    back.leave();
+    await expect.poll(() => s.members().length).toBe(1);
+    s.clock.now += 6 * 60_000;
+    await ping();
+    expect(s.isOn()).toBe(true);
+    await s.remote({ type: "game.abandon" });
+    await expect.poll(s.isOn).toBe(false);
+    // The room hears it too when nothing else happens there.
+    const again = await s.joinCamera();
+    again.say({ type: "camera.status", status: "watching", view: "cam", pictures: true });
+    await expect.poll(() => s.members().some((m) => m.camera?.pictures)).toBe(true);
+    expect(await s.turn(true, { by: s.idOf(again) })).toBe(204);
+    await expect.poll(s.isOn).toBe(true);
+    again.leave();
+    await expect.poll(() => s.members().length).toBe(1);
+    s.clock.now += 6 * 60_000;
+    await ping();
+    await expect.poll(s.isOn).toBe(false);
+  });
+
+  it("isn't kept going by a new game that takes the place of one that wasn't over", async () => {
+    const s = await evening();
+    await s.turn(true);
+    await s.newGame();
+    const other = await s.joinCamera();
+    s.p.camera.leave();
+    await expect.poll(() => s.members().length).toBe(2);
+    s.clock.now += 6 * 60_000;
+    await s.newGame();
+    const seen = await other({ type: "throw", dart: { segment: "T20", x: 0, y: -102 }, source: "knurl-onnx" });
+    expect(seen!.turns[0]).toHaveLength(1);
+    await expect.poll(s.isOn).toBe(false);
+  });
+
+  it("is over for the next game when the phone came back without saving, also after everyone was gone", async () => {
+    const s = await evening();
+    await s.turn(true);
+    s.p.camera.leave();
+    await expect.poll(() => s.members().length).toBe(1);
+    s.remote.leave();
+    s.clock.now += 6 * 60_000;
+    // Nobody in the room yet knows that it is over. A game doesn't bring it back.
+    const p = await playing(s);
+    p.camera.say({ type: "camera.status", status: "watching", view: "cam" });
+    await p.newGame();
+    expect((await p.seen("T20", 0, -102))!.turns[0]).toHaveLength(1);
+  });
+
+  it("isn't there without a code, and a database that fails never stops a game", async () => {
+    const s = await evening();
+    await s.turn(true);
+    await s.stop();
+    const without = await start({ code: "", dir: s.base });
+    const p = await playing(without);
+    await p.newGame();
+    expect((await p.seen("T20", 0, -102))!.turns[0]).toHaveLength(1);
+    await without.stop();
+
+    const again = await start({ dir: s.base });
+    const q = await playing(again);
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    db.exec("DROP TABLE test_rooms");
+    db.close();
+    await q.newGame();
+    expect((await q.seen("T20", 0, -102))!.turns[0]).toHaveLength(1);
+    const { key } = await again.addPhone();
+    await q.remote({ type: "game.abandon" });
+    q.camera.say({ type: "camera.status", status: "watching", pictures: true });
+    const seen = () => q.remote.other.some((m) => m.type === "members" && m.members.some((x) => x.camera?.pictures));
+    await expect.poll(seen).toBe(true);
+    const { clientId } = q.camera.other.find((m) => m.type === "welcome")!;
+    const asked = { room: "ROOM22", clientId, on: true };
+    const failed = await again.ask("POST", "/test-evening", `Bearer ${key}`, asked);
+    expect(failed.statusCode).toBe(500);
+  });
+});
+
 describe("looking and downloading", () => {
   async function evening() {
     const s = await start();
@@ -1161,7 +1547,7 @@ describe("looking and downloading", () => {
     for (const never of ["Annemarie", "Bob", "ROOM22", s.game, s.a.key, CODE]) expect(all).not.toContain(never);
   });
 
-  it("asks to look at an empty board from the start of a game, where a missed dart can still be in it", async () => {
+  it("asks to look at every picture of an empty board, where a missed dart can still be in it", async () => {
     const s = await evening();
     for (const turn of [0, 1])
       await s.send(s.b.key, { game: s.game, turn, why: "empty", tips: [] }, s.picture(6 + turn));
@@ -1179,7 +1565,7 @@ describe("looking and downloading", () => {
       ["person", 1, false],
       ["no-board", 1, false],
       ["empty", 0, true],
-      ["empty", 1, false],
+      ["empty", 1, true],
     ]);
   });
 
