@@ -290,8 +290,8 @@ describe("a message about the video", () => {
     }
     expect(pair().tv.inbox[0]).toMatchObject({ type: "welcome", video: true });
     for (const [value, on] of [
-      [undefined, true],
-      ["", true],
+      [undefined, false],
+      ["", false],
       ["TRUE", true],
       ["false", false],
       ["off", false],

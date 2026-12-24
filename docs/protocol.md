@@ -70,7 +70,7 @@ If people only tap on your camera page, send `off` once after joining. Otherwise
 
 ### `video.signal`
 
-Only when the server says `"video": true` in [`welcome`](#welcome): it can be turned off with `CAMERA_ON_TV=false`.
+Only when the server says `"video": true` in [`welcome`](#welcome): it has to be turned on there with `CAMERA_ON_TV=true`.
 
 Live video of the board goes straight from a camera phone to a screen, over WebRTC. The server never sees it; it only passes on what the two need to find each other.
 

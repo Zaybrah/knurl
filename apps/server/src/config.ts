@@ -66,11 +66,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
-/** On unless it is turned off. A typing mistake is told, or something would be on that someone thinks is off. */
+/** Off unless it is turned on. A typing mistake is told, or something would be off that someone thinks is on. */
 function isOn(name: string, raw: string | undefined): boolean {
   const v = raw?.toLowerCase();
-  if (v === undefined || ["true", "yes", "on", "1"].includes(v)) return true;
-  if (["false", "no", "off", "0"].includes(v)) return false;
+  if (v === undefined || ["false", "no", "off", "0"].includes(v)) return false;
+  if (["true", "yes", "on", "1"].includes(v)) return true;
   throw new Error(`${name} must be true or false, got ${raw}`);
 }
 
