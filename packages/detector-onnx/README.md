@@ -42,7 +42,7 @@ Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `par
 
 The model is not in git. Each version is published as a GitHub Release asset (tag `model-v<version>`) with a model card and a SHA-256. [`model.json`](model.json) names the current version, its download URL and its hash.
 
-The current model, 0.2.0, is **experimental**. On 14 photos of one board that it had never seen, it gets 33 of 42 darts right, where 0.1.0 got 16. That is one board, on photos: it was not tested on live video. On the DeepDarts test photos it scores 94.2% of darts correctly (89.6% on angled ones), a little less than 0.1.0 (94.9%). Offer manual correction alongside it. See the model card in the [`model-v0.2.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.2.0).
+The current model, 0.2.0, is **experimental**. On 14 photos of one real board that it had never seen, it gets 33 of 42 darts right, where 0.1.0 got 16. That is one board, on photos: it was not tested on live video. On the DeepDarts test photos it scores 94.2% of darts correctly (89.6% on angled ones), a little less than 0.1.0 (94.9%); those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.2.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.2.0).
 
 ```powershell
 pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models

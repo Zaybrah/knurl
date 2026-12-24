@@ -60,7 +60,9 @@ A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives y
 
 ## Camera model (experimental)
 
-The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and says that the camera can't count on this server. Camera scoring is experimental and makes mistakes, most of all on a board it doesn't know, so players check each dart. On photos of one such board the model gets about 4 in 5 darts right; on live video that isn't known yet.
+The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and says that the camera can't count on this server.
+
+**Don't expect too much of it yet.** On 14 photos of the one real board we have tried, which it had never seen, the current model got 33 of 42 darts right. We don't know yet how it does on other boards, or on live video. On its test photos it gets 94% right, but those are of boards it was trained on. So players have to check each dart. Tapping always works, with or without the model.
 
 The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.2.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
 
