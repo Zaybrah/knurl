@@ -2,6 +2,7 @@ import { Detector as ModelDetector, type DetectionResult } from "@knurl/detector
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
+import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -14,6 +15,26 @@ const ORT_MODULE = `${ORT_DIR}ort.webgpu.bundle.min.mjs`;
 const EMPTY_FRAMES = 3;
 /** More than a visit has: print on the board can look like a dart, and must not take the place of a real one. */
 const MAX_TIPS = 10;
+
+/** Model files of earlier versions, which a phone can still have in its browser's cache. */
+const OLD_MODELS = ["knurl-darts-0.1.0.onnx"].filter((file) => file !== manifest.file);
+
+/**
+ * Frees the 12.5 MB that an earlier model takes on this phone. A page can't delete from the browser's cache, but it can
+ * ask for the file again: the server no longer has it, and that answer takes its place. Asks first whether the server
+ * has it, because then it would only be downloaded again. (Not with `only-if-cached`: not every browser keeps to it.)
+ */
+export async function dropOldModels(): Promise<void> {
+  for (const file of OLD_MODELS) {
+    const url = `/models/${file}`;
+    try {
+      const there = await fetch(url, { method: "HEAD", cache: "no-store" });
+      if (there.status === 404) await fetch(url, { cache: "reload" });
+    } catch {
+      // No connection: the next time will do.
+    }
+  }
+}
 
 /** The source id on throws from the camera model. */
 export const MODEL_SOURCE = "knurl-onnx";
@@ -95,6 +116,7 @@ export function cameraModelDetector(
     ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
     const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true, maxDarts: MAX_TIPS });
+    void dropOldModels();
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
@@ -109,7 +131,7 @@ export function cameraModelDetector(
           });
           lastFrame = Date.now();
           onFrame(r, video, model.lookedAt);
-          emptyFrames = r.boardFound && r.darts.length === 0 ? emptyFrames + 1 : 0;
+          emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           const tips = (darts: DetectionResult["darts"]) =>
             darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));

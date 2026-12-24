@@ -9,6 +9,10 @@ interface Look {
   darts: readonly { segment: string }[];
 }
 
+/** Outside the double ring it can be print on the board, which never goes away. Darts there score nothing. */
+export const looksEmpty = ({ boardFound, darts }: Look): boolean =>
+  boardFound && darts.every((d) => d.segment === "MISS");
+
 /**
  * A camera that starts during a game only counts darts once it has seen an empty board. Someone may have tapped in what
  * is there, and then it would count twice; or it is from the player before. When those darts come out, that ends the turn
@@ -41,11 +45,10 @@ export class EmptyFirst {
   ) {}
 
   /** Each look of the model, before the events that follow from it. */
-  look({ boardFound, darts }: Look): void {
+  look(look: Look): void {
     if (!this.waits()) return;
-    if (boardFound) this.looks++;
-    // Outside the double ring it can be print on the board, which never goes away. Darts there score nothing.
-    this.empty = boardFound && darts.every((d) => d.segment === "MISS") ? this.empty + 1 : 0;
+    if (look.boardFound) this.looks++;
+    this.empty = looksEmpty(look) ? this.empty + 1 : 0;
     if (this.darts > 0 || this.empty < EMPTY_LOOKS) return;
     this.stop();
     this.onEmpty();

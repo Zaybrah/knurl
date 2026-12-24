@@ -108,6 +108,26 @@ export function othersCountText(others: Member[]): string | null {
   return `${n === 1 ? "Another camera counts" : `${n} other cameras count`} too. Each dart counts once.`;
 }
 
+/**
+ * What a remote says on a test evening: without a game, and above the board during one. Its banner may be the only place
+ * where people can read that they can get in a picture, when there is no TV.
+ */
+export function remoteTestText(members: Member[]): { banner: string; hint: string } {
+  const cameras = members.filter(isActive).length;
+  const text = (what: string, hint: string) => ({
+    banner: `Test evening: ${what}. Enter every dart here.`,
+    hint: `${hint}: tap every dart`,
+  });
+  if (cameras === 0) return text("no camera scores", "No camera scores");
+  const saves = members.some(savesPictures);
+  if (cameras === 1) {
+    const does = saves ? "saves pictures" : "only watches";
+    return text(`the camera ${does}, and its darts don't count`, `The camera ${does}`);
+  }
+  const they = saves ? "save pictures" : "only watch";
+  return text(`the cameras ${they}, and their darts don't count`, `The cameras ${they}`);
+}
+
 /** For TV screens that don't show which devices there are. */
 export function PicturesLine({ room }: { room: RoomConnection }) {
   const text = picturesText(room.members, room.testEvening);

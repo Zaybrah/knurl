@@ -91,7 +91,7 @@ async function open(page: Page) {
         const points = marks.slice(0, 4).map(([x, y]) => ({ x, y, confidence: 0.9 }));
         const tips = darts.map(([x, y]) => ({ x, y, segment: "S20" as const, confidence: 0.9 }));
         const result = { boardFound, calibration: points, darts: tips, frame: { width, height } };
-        camera.look(result, frame, () => ({ game: "g1", turn: 0, darts: 0 }));
+        camera.look(result, frame, () => ({ game: "g1", turn: 0, darts: 0, segments: [] }));
       };
       const tips = marks.slice(4);
       if (wanted === "whole") {

@@ -1,6 +1,7 @@
 import type { CalibrationPoint, Dart } from "@knurl/detector-onnx";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { TrainingReason } from "@knurl/protocol/training";
+import { DARTS_PER_TURN } from "@knurl/rules";
 import { boardShift } from "../boardShift";
 import type { FrameSize } from "../cameraPicture";
 
@@ -37,9 +38,10 @@ export interface Place {
   turn: number;
 }
 
-/** With how many darts of it are in the score. */
+/** With how many darts of it are in the score, and which ones where that is known. */
 export interface Score extends Place {
   darts: number;
+  segments: readonly string[];
 }
 
 export interface Choice extends Place {
@@ -79,7 +81,7 @@ export class PictureChooser {
   private still = false;
   private place: Score | null = null;
   /** The darts this camera counted since they were last taken out, and the visit they are from. */
-  private counted = 0;
+  private segments: string[] = [];
   private dartsOf: Place | null = null;
   private kept: Choice | null = null;
   private wanted: { why: "dart" | "person"; place: Place; dart?: number; since: number } | null = null;
@@ -87,7 +89,10 @@ export class PictureChooser {
   private withoutDarts = 0;
   /** The last picture of the empty board. */
   private empty: Choice | null = null;
-  /** Nothing can be in the board that the model doesn't see: a game starts, or it saw all darts of a visit come out. */
+  /**
+   * Nothing should be in the board that the model doesn't see: a game starts, or it saw all three darts of a visit come
+   * out. It can still be wrong, so somebody looks at each of these pictures before they are used (see export.ts).
+   */
   private clear = false;
   /** It saw the darts come out, so the next turn starts with an empty board. */
   private tookOut = false;
@@ -97,6 +102,10 @@ export class PictureChooser {
   private gone: { since: number; done: boolean } | null = null;
 
   constructor(private readonly hands: Hands) {}
+
+  private get counted(): number {
+    return this.segments.length;
+  }
 
   /** Every look of the model. `place`: null while no game is being played. */
   look(look: Look, place: Score | null, at: number): void {
@@ -128,15 +137,15 @@ export class PictureChooser {
     if (this.paused && e.type === "dart") this.unsure = true;
     if (this.unsure && e.type === "dart") return;
     if (e.type === "dart") {
-      if (this.counted++ === 0) this.dartsOf = this.place;
+      if (this.counted === 0) this.dartsOf = this.place;
+      this.segments.push(e.dart.segment);
       if (!this.place || this.wanted?.why === "person") return;
       this.wanted = { why: "dart", place: this.place, dart: this.counted, since: at };
       if (this.still) this.takeWanted(at);
     } else if (e.type === "takeout") {
       const kept = this.kept;
       const already = this.saved && same(this.saved, kept) && kept!.at - this.saved.at < SAME_MS;
-      // Not when it had missed one: that can still be there.
-      this.clear = this.place !== null && same(this.dartsOf, this.place) && this.counted >= this.place.darts;
+      this.clear = this.place !== null && same(this.dartsOf, this.place) && this.sawAll(this.place);
       this.tookOut = this.clear;
       this.dartsAreOut();
       if (kept && !already && this.place?.game === kept.game) {
@@ -177,12 +186,20 @@ export class PictureChooser {
     this.wanted = { why: "person", place, since: at };
   }
 
+  /**
+   * With fewer than three darts, or when the score says something else, it can have missed one: that can still be there.
+   */
+  private sawAll({ segments }: Score): boolean {
+    const list = (all: readonly string[]) => [...all].sort().join(" ");
+    return this.counted === DARTS_PER_TURN && list(this.segments) === list(segments);
+  }
+
   private patience(): number {
     return this.wanted?.why === "person" ? PERSON_WAIT_MS : DART_WAIT_MS;
   }
 
   private dartsAreOut(): void {
-    this.counted = 0;
+    this.segments = [];
     this.dartsOf = this.kept = null;
     if (this.wanted?.why === "dart") this.wanted = null;
   }

@@ -153,7 +153,8 @@ export function Camera({ code }: { code: string }) {
           (result, _video, frame) =>
             training?.look(result, frame, () => {
               const now = ahead();
-              return now && !now.game.finished ? now.expect : null;
+              if (!now || now.game.finished) return null;
+              return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
             }),
         ),
       ),

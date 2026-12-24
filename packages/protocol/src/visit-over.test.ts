@@ -128,11 +128,30 @@ describe("TurnTracker when a person ends the visit", () => {
     expect(darts(show(t, 10, [a, b, c]))).toEqual([]);
   });
 
+  it("doesn't count the last dart again after a hand in front of it, but says at once that the darts are out", () => {
+    for (const [ms, frames] of [
+      [100, 29],
+      [200, 14],
+    ] as const) {
+      const t = new TurnTracker();
+      let at = 0;
+      const look = (times: number, ...d: Tip[]) =>
+        Array.from({ length: times }, () => t.update({ boardFound: true, darts: d }, (at += ms))).flat();
+      look(5, a, b, c);
+      t.visitOver();
+      look(3, a, b, c);
+      look(3, a);
+      // The end of a turn doesn't wait for it.
+      expect(darts(look(5))).toEqual(["takeout"]);
+      expect(darts([...look(frames - 5), ...look(10, a)])).toEqual([]);
+    }
+  });
+
   it("counts a new dart in the same place soon after the board was empty, for a quick next player", () => {
     for (const nextFirst of [true, false])
       for (const [ms, frames] of [
-        [100, 25],
-        [200, 13],
+        [100, 31],
+        [200, 16],
         [1000, 5],
       ] as const) {
         const t = new TurnTracker();
@@ -200,6 +219,92 @@ describe("TurnTracker when a person ends the visit", () => {
     // Nothing to give back any more.
     t.visitBack();
     expect(darts(show(t, 5, [a]))).toEqual(["S20"]);
+  });
+
+  describe("on a board with logos, which never go away", () => {
+    /** Measured on a real board: one that is seen well, one that comes and goes, and one too weak to count. */
+    const [strong, weak, faint] = [
+      tip(167, 95, "MISS", 0.78),
+      tip(-170, 77, "MISS", 0.44),
+      tip(176, -77, "MISS", 0.22),
+    ];
+    const beside = (logo: Tip, mm: number) => ({
+      ...logo,
+      boardX: logo.boardX,
+      boardY: logo.boardY + mm,
+      confidence: 0.8,
+    });
+    const board = () => {
+      const t = new TurnTracker();
+      const look = (frames: number, ...d: Tip[]) => darts(show(t, frames, [...d, strong, weak], [faint]));
+      look(12);
+      return { t, look };
+    };
+
+    it("counts a new dart in the same place as soon as on any other board", () => {
+      const { t, look } = board();
+      for (let turn = 0; turn < 3; turn++) {
+        look(5, a, b, c);
+        t.visitOver();
+        look(5, a, b, c);
+        expect(look(31)).toEqual(["takeout"]);
+        expect(look(4, a)).toEqual(["S20"]);
+        expect(look(8)).toEqual(["takeout"]);
+      }
+    });
+
+    it("does that too for a logo that it only gets to know after the visit", () => {
+      const t = new TurnTracker();
+      show(t, 12, []);
+      show(t, 5, [a, b]);
+      // Seen only once, and it stays away for long enough to know it, but only after the visit.
+      show(t, 1, [a, b, strong]);
+      show(t, 1, [a, b]);
+      t.visitOver();
+      show(t, 6, [a, b]);
+      expect(darts(show(t, 31, [strong]))).toEqual(["takeout"]);
+      expect(darts(show(t, 4, [a, strong]))).toEqual(["S20"]);
+    });
+
+    it("doesn't count a dart beside a logo for the next player, also when it is pushed aside", () => {
+      for (const mm of [0, 4, 7, 9])
+        for (const aside of [0, 5, 11, 16]) {
+          const { t, look } = board();
+          look(5, a, b, beside(strong, mm));
+          t.visitOver();
+          look(3, a, b, beside(strong, mm));
+          const counts = (...d: Tip[]) => look(10, ...d).filter((e) => e !== "takeout");
+          expect(counts(b, beside(strong, mm + aside)), `${mm} mm, pushed ${aside} mm`).toEqual([]);
+          expect(counts(beside(strong, mm + aside)), `${mm} mm, pushed ${aside} mm, alone`).toEqual([]);
+        }
+    });
+
+    it("nor when that happens after a while", () => {
+      // On the logo itself, while the others are still in the board.
+      const first = board();
+      first.look(5, a, b, beside(strong, 2));
+      first.t.visitOver();
+      first.look(60, a, b, beside(strong, 2));
+      expect(first.look(10, a, b, beside(strong, 13))).toEqual([]);
+      // Beside it, as the last one in the board.
+      const second = board();
+      second.look(5, a, b, beside(strong, 8));
+      second.t.visitOver();
+      second.look(60, beside(strong, 8));
+      expect(second.look(10, beside(strong, 12))).toEqual([]);
+    });
+
+    it("isn't slower for the rest of the evening after a dart beside a logo", () => {
+      const { t, look } = board();
+      look(5, a, b, beside(strong, 8));
+      t.visitOver();
+      look(5, a, b, beside(strong, 8));
+      look(60);
+      look(5, a, b, c);
+      t.visitOver();
+      look(31);
+      expect(look(4, a)).toEqual(["S20"]);
+    });
   });
 
   it("changes nothing when the board was already empty", () => {

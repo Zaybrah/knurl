@@ -12,7 +12,7 @@ const SETTLE_FRAMES = 10;
  */
 const OLD_GONE_MS = 5000;
 /** With nothing else in the board either, they are out: a hand doesn't hide them all for this long. */
-const EMPTY_MS = 2000;
+const EMPTY_MS = 3000;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
@@ -72,6 +72,8 @@ export class TurnTracker {
    * or a number. They don't count as darts, and don't keep the board from being empty.
    */
   private printed: Point[] = [];
+  /** Places there with a tip too weak to count, before anyone can have thrown: a logo that the model hardly sees. */
+  private faint: Point[] = [];
   /** Places there where a tip was seen and lost again before it counted. It can still be a dart that is hard to see. */
   private lost: (Point & { unseen: number })[] = [];
   private settling = SETTLE_FRAMES;
@@ -163,8 +165,9 @@ export class TurnTracker {
     this.recent = [...this.recent, { at: this.at, tips: everything }].filter(
       (r, i, all) => this.at - r.at < OLD_GONE_MS || i >= all.length - this.o.emptyFramesForTakeout,
     );
-    this.followOld(everything);
+    this.followOld(everything.filter((tip) => !this.isLogo(tip)));
     const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
+    if (this.settling > 0) this.learnFaint(everything);
     this.learnPrinted(seen);
     const tips = seen
       .filter((tip) => !this.isPrinted(tip))
@@ -248,6 +251,12 @@ export class TurnTracker {
     if (this.settling > 0 && tips.every(isOutside)) this.settling--;
   }
 
+  private learnFaint(tips: FrameDart[]): void {
+    for (const { boardX: x, boardY: y, confidence } of tips)
+      if (confidence < this.o.minConfidence && isOutside({ x, y }) && !this.faint.some((f) => apart(f, { x, y }) <= 1))
+        this.faint.push({ x, y });
+  }
+
   /**
    * There is one dart too many: then what counted as a miss was print, seen for the first time after the start. This
    * visit stays as it was reported, but it ends when the real darts are out, and the next one is right.
@@ -276,12 +285,15 @@ export class TurnTracker {
     const pairs = matchTips(tips, this.old, this.old.length, matchRadiusMm);
     const hidden = this.old.filter((_, i) => !pairs.includes(i));
     // Someone who takes a dart out can push the one beside it aside. Before the first dart of the next visit, a tip too
-    // many close to an old dart that is out of sight is that dart.
+    // many close to an old dart that is out of sight is that dart. Until the darts are out, print can hide one as well.
+    const hiding = this.over && this.known.length > 0 ? [...this.printed, ...this.faint] : [];
     const moved =
       this.over || this.known.length === 0
         ? tips.filter(
             (t, i) =>
-              pairs[i]! < 0 && t.confidence >= minConfidence && hidden.some((o) => dist(o, t) <= 2 * matchRadiusMm),
+              pairs[i]! < 0 &&
+              t.confidence >= minConfidence &&
+              [...hidden, ...hiding].some((o) => dist(o, t) <= 2 * matchRadiusMm),
           )
         : [];
     this.old = [
@@ -292,6 +304,15 @@ export class TurnTracker {
       ),
       ...moved.map((t) => ({ x: t.boardX, y: t.boardY, seenAt: this.at, unseen: 0 })),
     ].filter((o) => o.unseen < emptyFramesForTakeout || this.at - o.seenAt < OLD_GONE_MS);
+  }
+
+  /**
+   * Print itself, and not a dart beside it. It never comes out, so as something old it would keep the board from ever
+   * being empty. A little further away it doesn't count as a dart, but it can be one that still has to come out.
+   */
+  private isLogo({ boardX: x, boardY: y, confidence }: FrameDart): boolean {
+    const print = confidence < this.o.minConfidence ? [...this.printed, ...this.faint] : this.printed;
+    return isOutside({ x, y }) && print.some((p) => apart(p, { x, y }) <= this.o.matchRadiusMm / 2);
   }
 
   /** A counted dart can be measured a little further out later on: a tip nearer to it than to the print is the dart. */

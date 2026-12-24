@@ -62,20 +62,22 @@ A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives y
 
 The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and says that the camera can't count on this server.
 
-**Don't expect too much of it yet.** On the one real board we have tried, on photos from one evening, the current model got fewer than half of the darts right. On its test photos that is 95%, but those are of the boards it was trained on. So players have to check each dart. Tapping always works, with or without the model.
+**Don't expect too much of it yet.** On 14 photos of the one real board we have tried, which it had never seen, the current model got 33 of 42 darts right, but it also saw 7 darts that weren't there, and made a mistake in 7 of the 14 turns. We don't know yet how it does on other boards, or on live video. On its test photos it gets 94% right, but those are of boards it was trained on. So players have to check each dart. Tapping always works, with or without the model. On a worn board that is small in the picture and seen from the side, it can count darts that aren't there, and end turns by itself. Tap in the darts there.
 
-The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.1.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
+The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.2.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
 
 - **Build it into the image** with the `KNURL_CAMERA_MODEL` build argument, which is off by default:
   `KNURL_CAMERA_MODEL=true docker compose up -d --build`, or `docker build --build-arg KNURL_CAMERA_MODEL=true -t knurl .`
   The build downloads the model from its GitHub release (about 12.5 MB, which the image grows by) and fails if the download fails or the file's SHA-256 is wrong. With Compose, put `KNURL_CAMERA_MODEL=true` in a `.env` file next to `docker-compose.yml`, so later updates keep the model.
 - **With an image that doesn't have it**, mount the file read-only into the public folder:
-  `docker run ... -v ./knurl-darts-0.1.0.onnx:/app/public/models/knurl-darts-0.1.0.onnx:ro knurl`
+  `docker run ... -v ./knurl-darts-0.2.0.onnx:/app/public/models/knurl-darts-0.2.0.onnx:ro knurl`
   A file copied into `/app/public/models/` of a running container works too, without a restart.
 - **Without Docker**, before building the web app, fetch it into `apps/web/public/models`. The script checks the file's SHA-256 and fails on a mismatch:
   `pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models` (or `--from <file>` for a file you already have).
 
-Phones download ONNX Runtime and the model only when they first use the camera model. ONNX Runtime comes from `/ort/<its version>/`, compressed to about 5 MB for browsers that accept Brotli (all of them over HTTPS), and browsers keep it until ONNX Runtime itself is updated, so a Knurl update doesn't download it again. The model (about 12.5 MB) is kept the same way, until a new model version. Neither is stored for offline use.
+Phones download ONNX Runtime and the model only when they first use the camera model. ONNX Runtime comes from `/ort/<its version>/`, compressed to about 5 MB for browsers that accept Brotli (all of them over HTTPS), and browsers keep it until ONNX Runtime itself is updated, so a Knurl update doesn't download it again. The model (about 12.5 MB) is kept the same way, until a new model version: then a phone downloads that one, and drops the old one. Neither is stored for offline use.
+
+**After an update of Knurl with a new model,** the file has another name. With the build argument the new image has it. If you mount or copy the file yourself, add the new one, or the camera page offers only tapping. **To go back to the model before,** go back to the Knurl version before it: each version of Knurl uses its own model.
 
 To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone.
 
@@ -132,7 +134,7 @@ To train the camera model on your own board, phones that you choose can save pic
 
 1. Make a code: `openssl rand -base64 18`. Set it as `TRAINING_CODE` and restart. Knurl refuses to start with fewer than 20 characters.
 2. Open `/training` on your server and enter the code. Nothing links to this page, and the code is asked for again after a reload.
-3. Open the same page on a phone and turn it on. Its camera page then has a switch, "Save training pictures", under Camera settings. It makes pictures only while the camera model scores a game.
+3. Open the same page on a phone and turn it on. Its camera page then has a switch, "Save training pictures", under Camera settings. It makes pictures only during a game, while the camera model scores or watches (see [test evenings](#test-evenings)).
 4. On the page you also see, download and delete the pictures.
 
 **Tell everyone you play with:** people can get in a picture. While a phone saves them, its camera page says "Saving pictures" and the TV says "Camera saves pictures". **Reload the TV page once before the first game:** a page that was opened before the update to this version doesn't show that. [Privacy](privacy.md#training-pictures) has the details.
@@ -140,6 +142,7 @@ To train the camera model on your own board, phones that you choose can save pic
 - **Where they are:** in `/data/training`, beside the database. An update keeps them.
 - **There is no backup of them.** The backup above copies only `knurl.db`. **Deleting the volume deletes the pictures too,** also when a cleanup of "unused" volumes in Docker, Dokploy or Portainer does it while the container isn't running. So download each evening at `/training`; the list shows which evenings you haven't downloaded yet, or that changed since.
 - **How much room:** at most `TRAINING_MAX_MB` (2,000). Saving also stops when the disk gets too full (`TRAINING_MIN_FREE_GB`). Knurl never deletes a picture by itself. Scoring always goes on.
+- **Look at every picture of an empty board before you train on it,** and leave out those with a dart in them. The phone takes the board for empty because the model sees no darts, so a dart that it misses can still be there. In a simulation that was so in 1 to 3% of those from the first turn of a game. In the download they have `"why": "empty"` in `pictures.jsonl`, and "empty" in their name.
 - **To turn all phones off,** change the code. To stop altogether, remove it; the pictures stay in the folder until you delete them.
 
 ### Test evenings
