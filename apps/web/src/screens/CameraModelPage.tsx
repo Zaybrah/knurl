@@ -4,7 +4,7 @@ import { Button } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
-import { PhoneBar } from "../components/Bars";
+import { isIdle, PhoneBar } from "../components/Bars";
 import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
@@ -15,6 +15,7 @@ import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
   boardEmpty,
   countingText,
+  missedVisit,
   NOTHING_SEEN_MS,
   PULLING_MS,
   SETTLE_MS,
@@ -141,6 +142,8 @@ export function CameraModelPage({
     game: playing && !testEvening ? game : null,
     id: room.snapshot?.id,
     connected: room.status === "open",
+    // What another camera counted, this one may just have seen later.
+    alone: !room.members.some((m) => m.role === "camera" && !isIdle(m) && m.clientId !== room.clientId),
     status,
     waiting,
     counted,
@@ -275,6 +278,7 @@ function useCounting({
   game,
   id,
   connected,
+  alone,
   status,
   waiting,
   counted,
@@ -284,6 +288,8 @@ function useCounting({
   game: GameState | null;
   id: string | undefined;
   connected: boolean;
+  /** No other camera counts darts in this room. */
+  alone: boolean;
   status: ShownStatus;
   waiting: number | null;
   counted: Counted;
@@ -303,6 +309,7 @@ function useCounting({
           ...{ status, waiting: waiting !== null, settling: !settled },
           ...{ darts: turnDarts(currentTurn(game)), over: game.turnClosed, connected },
           ...{ counted, place, pulling: !pulled, longWithout, hint },
+          missed: alone && missedVisit(place.game, game, counted),
         })
       : null;
   const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);

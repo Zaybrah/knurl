@@ -122,11 +122,15 @@ export function Camera({ code }: { code: string }) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
-  const emptyFirst = useMemo(
+  const emptyFirst = useMemo(() => {
+    const onWait = (start: number | null) => {
+      setWaiting(start);
+      // What people tapped in while it waited says nothing about the camera.
+      if (start === null) setCounted((c) => countedAfter(c, "counts", ahead()?.expect));
+    };
     // On a test evening its darts don't count at all, and the pictures of them shouldn't wait.
-    () => new EmptyFirst(() => (ahead()?.testEvening ? false : turn()), setWaiting, modelViews.emptyBoard),
-    [ahead, turn, modelViews],
-  );
+    return new EmptyFirst(() => (ahead()?.testEvening ? false : turn()), onWait, modelViews.emptyBoard);
+  }, [turn, ahead, modelViews]);
   const drawn = useMemo(() => new DrawnBoard(), []);
   const drawingFailed = useCallback(
     (e: unknown) => {
