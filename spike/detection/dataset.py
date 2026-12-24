@@ -85,6 +85,40 @@ def photometric(img, rng):
     return np.clip(img, 0, 255).astype(np.float32)
 
 
+def paste_print(img, xy, tiles, rng):
+    """Loose print around the double ring, lying in the plane of the board. Not close to a dart's tip."""
+    from board import calibration_points_mm, homography, apply_h
+    to_px = homography(calibration_points_mm(), xy[:4])
+    to_mm = np.linalg.inv(to_px)
+    tips = apply_h(to_mm, xy[4:]) if len(xy) > 4 else np.zeros((0, 2))
+    h, w = img.shape[:2]
+    out = img.copy()
+    dim = rng.uniform(0.45, 1.0)
+    for _ in range(int(rng.integers(1, 7))):
+        t = tiles[int(rng.integers(len(tiles)))]
+        th, tw = t.shape[:2]
+        r, a = rng.uniform(176, 206), rng.uniform(0, 2 * math.pi)
+        c = np.array([r * math.sin(a), -r * math.cos(a)])
+        if len(tips) and np.min(np.hypot(*(tips - c).T)) < 22:
+            continue
+        turn = a + rng.choice([0, math.pi, rng.uniform(-1, 1)])
+        s = rng.uniform(0.7, 1.4) / 4.0  # the tiles have 4 pixels per mm
+        m = np.array([[s * math.cos(turn), -s * math.sin(turn), c[0]], [s * math.sin(turn), s * math.cos(turn), c[1]], [0, 0, 1]])
+        m = to_px @ m @ np.array([[1, 0, -tw / 2], [0, 1, -th / 2], [0, 0, 1]])
+        # Only the piece of the photo that it covers.
+        box = apply_h(m, [[0, 0], [tw, 0], [tw, th], [0, th]])
+        x0, y0 = np.maximum(np.floor(box.min(0)).astype(int) - 1, 0)
+        x1, y1 = np.minimum(np.ceil(box.max(0)).astype(int) + 2, [w, h])
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            continue
+        m = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], np.float64) @ m
+        q = cv2.warpPerspective(t, m, (int(x1 - x0), int(y1 - y0)), flags=cv2.INTER_AREA).astype(np.float32)
+        k = q[..., 3:] / 255
+        part = out[y0:y1, x0:x1]
+        out[y0:y1, x0:x1] = (part * (1 - k) + q[..., :3] * dim * k).astype(np.uint8)
+    return out
+
+
 def draw_gaussian(heat, cx, cy, sigma):
     h, w = heat.shape
     r = int(3 * sigma + 1)
@@ -136,7 +170,8 @@ class ThreadLoader:
 
 
 class DartsDataset(Dataset):
-    def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0):
+    def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0, tiles=None):
+        self.tiles = tiles
         self.df = df
         self.img_root = img_root
         self.size = size
@@ -166,6 +201,8 @@ class DartsDataset(Dataset):
         img, xy = self.load(i)
         h, w = img.shape[:2]
         m = np.diag([self.size / w, self.size / h, 1.0])
+        if self.train and self.tiles and rng.uniform() < 0.5:
+            img = paste_print(img, xy, self.tiles, rng)
         if self.train:
             m = random_homography(self.size, rng) @ m
         border = tuple(int(v) for v in rng.integers(0, 256, 3)) if self.train else (0, 0, 0)

@@ -60,20 +60,22 @@ A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives y
 
 ## Camera model (experimental)
 
-The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and says that the camera can't count on this server. Camera scoring is experimental and makes mistakes, most of all on a board it doesn't know, so players check each dart.
+The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and says that the camera can't count on this server. Camera scoring is experimental and makes mistakes, most of all on a board it doesn't know, so players check each dart. On photos of one such board the model gets about 4 in 5 darts right; on live video that isn't known yet.
 
-The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.1.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
+The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.2.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
 
 - **Build it into the image** with the `KNURL_CAMERA_MODEL` build argument, which is off by default:
   `KNURL_CAMERA_MODEL=true docker compose up -d --build`, or `docker build --build-arg KNURL_CAMERA_MODEL=true -t knurl .`
   The build downloads the model from its GitHub release (about 12.5 MB, which the image grows by) and fails if the download fails or the file's SHA-256 is wrong. With Compose, put `KNURL_CAMERA_MODEL=true` in a `.env` file next to `docker-compose.yml`, so later updates keep the model.
 - **With an image that doesn't have it**, mount the file read-only into the public folder:
-  `docker run ... -v ./knurl-darts-0.1.0.onnx:/app/public/models/knurl-darts-0.1.0.onnx:ro knurl`
+  `docker run ... -v ./knurl-darts-0.2.0.onnx:/app/public/models/knurl-darts-0.2.0.onnx:ro knurl`
   A file copied into `/app/public/models/` of a running container works too, without a restart.
 - **Without Docker**, before building the web app, fetch it into `apps/web/public/models`. The script checks the file's SHA-256 and fails on a mismatch:
   `pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models` (or `--from <file>` for a file you already have).
 
-Phones download ONNX Runtime and the model only when they first use the camera model. ONNX Runtime comes from `/ort/<its version>/`, compressed to about 5 MB for browsers that accept Brotli (all of them over HTTPS), and browsers keep it until ONNX Runtime itself is updated, so a Knurl update doesn't download it again. The model (about 12.5 MB) is kept the same way, until a new model version. Neither is stored for offline use.
+Phones download ONNX Runtime and the model only when they first use the camera model. ONNX Runtime comes from `/ort/<its version>/`, compressed to about 5 MB for browsers that accept Brotli (all of them over HTTPS), and browsers keep it until ONNX Runtime itself is updated, so a Knurl update doesn't download it again. The model (about 12.5 MB) is kept the same way, until a new model version: then a phone downloads that one, and drops the old one. Neither is stored for offline use.
+
+**After an update of Knurl with a new model,** the file has another name. With the build argument the new image has it. If you mount or copy the file yourself, add the new one, or the camera page offers only tapping. **To go back to the model before,** go back to the Knurl version before it: each version of Knurl uses its own model.
 
 To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone.
 

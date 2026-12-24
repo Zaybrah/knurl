@@ -16,7 +16,7 @@ const CHOICES: { source: Source; name: string; about: string }[] = [
     source: "model",
     name: TRY_CAMERA,
     about:
-      "It enters your darts for you, but it's experimental. On a board it doesn't know, it can get half of them wrong, so check every dart. The first time, it downloads about 18 MB and asks to use the camera.",
+      "It enters your darts for you, but it's experimental. On photos of a board it didn't know, it got about 4 in 5 right. While you play it can be less, so check every dart. The first time, it downloads about 18 MB and asks to use the camera.",
   },
 ];
 /** The same choice under Camera settings. */
