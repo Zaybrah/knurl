@@ -163,7 +163,7 @@ test("never shows an old picture, says why it is gone, and the score goes on", a
     const page = Object.assign(window as unknown as { still: boolean }, { still: true });
     CanvasRenderingContext2D.prototype.drawImage = function (this: CanvasRenderingContext2D, ...args: unknown[]) {
       if (this.canvas.width !== 720 || !page.still) draw.apply(this, args);
-    } as typeof CanvasRenderingContext2D.prototype.drawImage;
+    };
   });
   await expect(p.view).toHaveText("Camera picture lost. Trying again…", { timeout: 5000 });
   await expect(p.line2).toHaveText("The picture dropped out. Trying again…");
