@@ -1167,6 +1167,55 @@ a {
 .tv-table td:first-child {
   text-align: left;
 }
+/* Cricket with other than 2 players. The rows are as high as with 2, so that Bull fits on the screen. */
+.tv-cricket-all {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--k-u) * 32);
+  min-width: 0;
+  padding-top: calc(var(--k-u) * 40);
+}
+/* At the right edge, so they stay in place when the text before them gets longer. */
+.tv-cricket-all .tv-head .k-slots {
+  margin-left: auto;
+}
+/* Columns of the same width: a long name is cut short, and doesn't push the others off the screen. With few players
+   they don't fill the screen, or the marks would be far from their numbers. */
+.tv-cricket-all .tv-table {
+  width: min(100%, calc(var(--k-u) * (160 + 480 * var(--players))));
+  table-layout: fixed;
+}
+.tv-cricket-all .tv-table th {
+  padding: 0 calc(var(--k-u) * 12) calc(var(--k-u) * 12);
+}
+.tv-cricket-all .tv-table th:first-child {
+  width: calc(var(--k-u) * 160);
+}
+.tv-cricket-all__name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-cricket-all .is-now .tv-cricket-all__name {
+  color: var(--k-brass);
+}
+.tv-cricket-all .tv-table .k-score {
+  color: var(--k-ink);
+}
+.tv-cricket-all .tv-table td {
+  height: calc(var(--k-u) * 72);
+  padding: 0 calc(var(--k-u) * 12);
+  font-size: calc(var(--k-u) * 56);
+  line-height: 1;
+}
+.tv-cricket-all .tv-table td:first-child {
+  font-size: calc(var(--k-u) * 64);
+  font-stretch: var(--k-num-stretch);
+}
+.tv-cricket-all .tv-table td.dim {
+  text-decoration: line-through;
+}
 .tv-table a {
   text-decoration-thickness: 1px;
   text-underline-offset: 0.15em;
