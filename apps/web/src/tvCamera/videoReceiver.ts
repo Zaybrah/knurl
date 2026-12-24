@@ -13,7 +13,7 @@ function shownSoFar(video: HTMLVideoElement): number {
   return old.webkitDecodedFrameCount ?? video.currentTime;
 }
 
-/** Plays what a phone on the same home network sends, in this video element. No server helps to connect. */
+/** Plays what a phone sends straight to this screen, in this video element. No server helps to connect. */
 export function videoReceiver(video: HTMLVideoElement): Receiver {
   const pc = new RTCPeerConnection({ iceServers: [] });
   pc.addEventListener("track", ({ track }) => {

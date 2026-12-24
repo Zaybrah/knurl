@@ -39,39 +39,20 @@ async function start(browser: Browser) {
   /** Someone else in the room starts games. */
   const other = await p.ctx.newPage();
   await other.goto("/privacy");
-  await other.evaluate(async (room) => {
-    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
-    await new Promise((r) => (ws.onopen = r));
-    ws.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "remote" }));
-    Object.assign(window, { ws });
-  }, p.code);
+  const join = () =>
+    other.evaluate(async (room) => {
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "hello", protocol: 4, room, role: "remote" }));
+      Object.assign(window, { ws });
+    }, p.code);
+  await join();
   const say = (m: object) =>
     other.evaluate((text) => (window as unknown as { ws: WebSocket }).ws.send(text), JSON.stringify(m));
   const view = p.tv.getByTestId("tv-camera");
-  return {
-    ...{ ...p, say, view },
-    sign: p.camera.getByTestId("on-tv-sign"),
-    line2: p.camera.getByTestId("on-tv-line"),
-    shows: (what: string) => expect(view).toHaveAttribute("data-shows", what, { timeout: 25_000 }),
-    /** Pictures shown so far. */
-    pictures: () =>
-      view.locator("video").evaluate((v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames),
-    game: (config: object) => say({ type: "game.start", config }),
-  };
-}
-const x01 = (players: number, more: object = {}) => ({
-  ...{ kind: "x01", players: NAMES.slice(0, players), startScore: 501 },
-  ...more,
-});
-
-test("the TV shows the board beside the score in every game that has room for it", async ({ browser }) => {
-  test.setTimeout(240_000);
-  const p = await start(browser);
-  // Not in the lobby.
-  await expect(p.view).toHaveCount(0);
   /** The window in units of the canvas, what it covers and what is off the screen. */
   const look = () =>
-    p.view.evaluate((w) => {
+    view.evaluate((w) => {
       const u = innerWidth / 1920;
       const box = w.getBoundingClientRect();
       const texts = [...document.querySelectorAll(".tv-stage *, .tv-cricket *, .tv-cricket-all *")].filter(
@@ -93,6 +74,44 @@ test("the TV shows the board beside the score in every game that has room for it
         inside: box.right <= innerWidth - 72 * u + 1 && box.bottom <= innerHeight - 40 * u && box.top >= 104 * u,
       };
     });
+  /** On every size of TV: nothing is covered or off the screen. */
+  const fits = async (name: string, size: number) => {
+    for (const [width, height] of [
+      [1920, 1080],
+      [1280, 720],
+      [1024, 576],
+    ] as const) {
+      await p.tv.setViewportSize({ width, height });
+      const found = await look();
+      expect
+        .soft(found, `${name} at ${width}`)
+        .toEqual({ size, high: size, covered: [], off: [], shows: "picture", inside: true });
+      if (width === 1280) await shot(p.tv, name);
+    }
+  };
+  return {
+    ...{ ...p, say, view, fits, join },
+    /** Nobody has a remote any more. */
+    leave: () => other.evaluate(() => (window as unknown as { ws: WebSocket }).ws.close()),
+    sign: p.camera.getByTestId("on-tv-sign"),
+    line2: p.camera.getByTestId("on-tv-line"),
+    shows: (what: string) => expect(view).toHaveAttribute("data-shows", what, { timeout: 25_000 }),
+    /** Pictures shown so far. */
+    pictures: () =>
+      view.locator("video").evaluate((v: HTMLVideoElement) => v.getVideoPlaybackQuality().totalVideoFrames),
+    game: (config: object) => say({ type: "game.start", config }),
+  };
+}
+const x01 = (players: number, more: object = {}) => ({
+  ...{ kind: "x01", players: NAMES.slice(0, players), startScore: 501 },
+  ...more,
+});
+
+test("the TV shows the board beside the score in every game that has room for it", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const p = await start(browser);
+  // Not in the lobby.
+  await expect(p.view).toHaveCount(0);
   for (const [name, config, size] of [
     ["x01-1", x01(1), 504],
     ["x01-2", x01(2, { legs: 3 }), 504],
@@ -114,18 +133,7 @@ test("the TV shows the board beside the score in every game that has room for it
       for (const segment of ["T17", "S16", "SB"]) await p.say({ type: "throw", dart: { segment } });
     }
     await p.tv.waitForTimeout(900);
-    for (const [width, height] of [
-      [1920, 1080],
-      [1280, 720],
-      [1024, 576],
-    ] as const) {
-      await p.tv.setViewportSize({ width, height });
-      const found = await look();
-      expect
-        .soft(found, `${name} at ${width}`)
-        .toEqual({ size, high: size, covered: [], off: [], shows: "picture", inside: true });
-      if (width === 1280) await shot(p.tv, name);
-    }
+    await p.fits(name, size);
     if (name === "x01-3") {
       const { violations } = await new AxeBuilder({ page: p.tv }).withTags(["wcag2a", "wcag2aa"]).analyze();
       expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
@@ -135,6 +143,115 @@ test("the TV shows the board beside the score in every game that has room for it
     await p.game(config);
     await expect(p.line2).toHaveText("The TV has no room for it in this game.", { timeout: 20_000 });
     await p.shows("nothing");
+  }
+  await p.ctx.close();
+});
+
+test("the window covers nothing in any game, also with the longest texts and the question about the darts", async ({
+  browser,
+}) => {
+  test.setTimeout(480_000);
+  const p = await start(browser);
+  // The phone asks it when the test says so, and tells that at once.
+  await p.camera.evaluate(() => {
+    const send = Object.getOwnPropertyDescriptor(WebSocket.prototype, "send")!.value as (m: unknown) => void;
+    let asks = false;
+    let last: (() => void) | undefined;
+    WebSocket.prototype.send = function (this: WebSocket, m: unknown) {
+      if (!String(m).includes('"camera.status"')) return send.call(this, m);
+      const status = JSON.parse(String(m)) as object;
+      last = () => send.call(this, JSON.stringify({ ...status, ...(asks && { asksDartsOut: true }) }));
+      last();
+    };
+    Object.assign(window, {
+      ask: (on: boolean) => {
+        asks = on;
+        last?.();
+      },
+    });
+  });
+  const asks = (on: boolean) =>
+    p.camera.evaluate((on) => (window as unknown as { ask: (on: boolean) => void }).ask(on), on);
+  /** The server takes ten messages a second. */
+  const play = async (...segments: string[]) => {
+    for (const segment of segments) {
+      await p.say(segment === "out" ? { type: "takeout" } : { type: "throw", dart: { segment } });
+      await p.tv.waitForTimeout(110);
+    }
+  };
+  /** Everyone has the same darts. */
+  const all = async (players: number, visits: string[][]) => {
+    for (const visit of visits) for (let i = 0; i < players; i++) await play(...visit, "out");
+  };
+  const upToBull = Array.from({ length: 7 }, (_, v) =>
+    [1, 2, 3].map((d) => 3 * v + d).map((n) => (n > 20 ? "MISS" : `T${n}`)),
+  );
+  const clock = (n: number) => ({ kind: "clock", mode: "trebles", players: NAMES.slice(0, n), legs: 3 });
+  const four = NAMES.slice(0, 4);
+  const LABELS: Record<string, string> = {
+    ...{ x01: "170", clock: "clock", bobs27: "Bob's 27", checkout: "heckout", cricket: "Cricket" },
+  };
+  for (const [name, size, config, before] of [
+    ["long-x01-1", 504, x01(1, { startScore: 170, legs: 3 }), null],
+    ["long-x01-2", 504, x01(2, { startScore: 170, legs: 3 }), null],
+    ["long-x01-3", 504, x01(3, { startScore: 170, legs: 3 }), null],
+    ["long-x01-4", 456, x01(4, { startScore: 170, legs: 3 }), null],
+    ["long-clock-3", 504, clock(3), () => all(3, upToBull)],
+    ["long-clock-4", 456, clock(4), () => all(4, upToBull)],
+    [
+      ...(["long-bobs27-4", 456, { kind: "bobs27", players: four }] as const),
+      () =>
+        all(
+          4,
+          Array.from({ length: 20 }, (_, i) => [`D${i + 1}`]),
+        ),
+    ],
+    [
+      "long-checkout-4",
+      456,
+      { kind: "checkout", players: four, range: "high", seed: 9 },
+      () => all(4, [["MISS"], ["MISS"]]),
+    ],
+    [
+      ...(["long-cricket-1", 640, { kind: "cricket", players: NAMES.slice(0, 1), legs: 3 }] as const),
+      () =>
+        all(
+          1,
+          Array.from({ length: 4 }, () => ["T20", "T20", "T20"]),
+        ),
+    ],
+    [
+      ...(["long-cricket-2", 480, { kind: "cricket", players: NAMES.slice(0, 2), legs: 5 }] as const),
+      () =>
+        all(
+          2,
+          Array.from({ length: 4 }, () => ["T20", "T19", "T18"]),
+        ),
+    ],
+  ] as const) {
+    await p.tv.waitForTimeout(1000);
+    await p.game(config);
+    await expect(p.tv.getByTestId("game-label")).toContainText(LABELS[config.kind]!);
+    await p.tv.waitForTimeout(500);
+    await before?.();
+    await play("T1");
+    await p.shows("picture");
+    await p.tv.waitForTimeout(900);
+    if (config.kind === "clock") {
+      const rows = p.tv.locator(".tv-compact");
+      await expect.soft(rows.last()).toContainText("20 of 21 hit");
+      await expect.soft(rows.last().locator(".k-score")).toHaveText("DB");
+      await expect(p.tv.locator(".tv-thrower")).toContainText("Double bull, 20 of 21 hit");
+    }
+    if (config.kind === "bobs27") await expect(p.tv.locator(".tv-compact").last()).toContainText("Next: Double bull");
+    await p.fits(name, size);
+    await asks(true);
+    // Without a remote it is the longest.
+    await p.leave();
+    await expect(p.tv.getByText("Darts out? Press it on the phone")).toBeVisible({ timeout: 20_000 });
+    await p.fits(`${name}-asks`, size);
+    await asks(false);
+    await p.join();
   }
   await p.ctx.close();
 });
@@ -167,7 +284,9 @@ test("never shows an old picture, says why it is gone, and the score goes on", a
   });
   await expect(p.view).toHaveText("Camera picture lost. Trying again…", { timeout: 5000 });
   await expect(p.line2).toHaveText("The picture dropped out. Trying again…");
-  await expect(p.sign).toHaveText("Not on TV");
+  // It sends again before the TV has seen enough of it.
+  await expect(p.sign).toHaveText("On TV");
+  await expect(p.line2).toHaveText("The picture dropped out. Trying again…");
   await p.say({ type: "throw", dart: { segment: "S20" } });
   await expect(p.tv.getByTestId("score-0")).toHaveText("40");
   await p.camera.evaluate(() => Object.assign(window, { still: false }));
