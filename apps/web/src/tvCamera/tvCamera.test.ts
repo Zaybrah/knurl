@@ -331,6 +331,11 @@ describe("why the pictures stop", () => {
       s.tv.camera(true);
     }
     expect([s.state(), s.links.length]).toEqual([{ is: "shown", otherScreens: false }, 1]);
+    // A phone that is only just fast enough, too.
+    s.say({ kind: "shows", on: true });
+    await s.look(3.4, 6000);
+    await stands(PAUSED - 1);
+    expect(s.state()).toMatchObject({ is: "shown" });
   });
 
   it("still sees a slow phone when the model keeps the page so busy that it hardly looks at the camera", async () => {
@@ -373,6 +378,10 @@ describe("why the pictures stop", () => {
     expect([s.out.at(-1), s.state()]).toEqual([false, { is: "failed", why: "unreachable" }]);
     s.tv.tryAgain();
     await s.wait(0);
+    // Not connected yet, so nothing can leave.
+    s.change({ legOver: true });
+    s.change({ legOver: false });
+    expect(s.out.at(-1)).toBe(false);
     s.links.at(-1)!.up();
     s.change({ on: false });
     expect(s.out).toEqual([true, false, true, false, true, false]);

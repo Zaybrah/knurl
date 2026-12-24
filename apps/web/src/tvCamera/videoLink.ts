@@ -22,8 +22,8 @@ function gathered(pc: RTCPeerConnection): Promise<void> {
 }
 
 /**
- * Sends this stream straight to one screen on the same home network. No server helps to connect, and only addresses that
- * work inside a home are given or used.
+ * Sends this stream straight to one screen. No server helps to connect, and only addresses that work inside a home are
+ * given or used. A VPN can still make two homes into one.
  */
 export function videoLink(stream: MediaStream, { up, lost }: { up: () => void; lost: () => void }): Link {
   const pc = new RTCPeerConnection({ iceServers: [] });
