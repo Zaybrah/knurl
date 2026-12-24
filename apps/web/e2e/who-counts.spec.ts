@@ -232,8 +232,8 @@ for (const [size, viewport] of Object.entries(SIZES))
     await expect(p.status).toHaveText("Counting darts");
     await p.camera.waitForTimeout(1000);
     await putDart(p.camera, false);
-    // A new dart in the same place counts once the board was empty for 2 seconds.
-    await p.camera.waitForTimeout(3000);
+    // A new dart in the same place counts once the board was empty for 3 seconds.
+    await p.camera.waitForTimeout(4000);
     await expect(score).toHaveText("371");
     await expect(player).toHaveText("Player 1 to throw");
     await putDart(p.camera, true);
