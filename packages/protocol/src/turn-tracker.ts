@@ -18,7 +18,7 @@ const COVERED_MS = 500;
 /** A dart that a person took back and that is out of sight for this long isn't in the board, or not any more. */
 const LET_GO_MS = 3000;
 /** The model sees a tip in something that isn't a dart. It is over once nothing at all was seen there for this long. */
-const DENIED_MS = 10_000;
+const DENIED_MS = 60_000;
 /** How far (mm) from such a place a tip can be the same thing. */
 const DENIED_MM = 8;
 /** A tip there that is this much surer than the wrong one was, can be a dart. */

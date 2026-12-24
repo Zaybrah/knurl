@@ -63,9 +63,11 @@ describe("a dart that a person took back", () => {
     t.takenBack(at(wrong));
     look(16, []);
     // Too weak to count, but still there.
-    look(60, [], [{ ...wrong, confidence: 0.15 }]);
+    look(400, [], [{ ...wrong, confidence: 0.15 }]);
     expect(look(5, [wrong])).toEqual([]);
-    look(51, []);
+    look(250, []);
+    expect(look(5, [wrong])).toEqual([]);
+    look(301, []);
     expect(look(5, [wrong])).toEqual(["T1"]);
   });
 

@@ -406,8 +406,9 @@ test("doesn't ask when the only dart was taken back", async ({ browser }) => {
   await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
   await p.camera.waitForTimeout(6000);
   await expect(p.status).toHaveText("Counting darts");
-  // The place is free again, for the next dart of this turn.
+  // What the camera saw there comes back, and doesn't count again.
   await putDart(p.camera, true);
-  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  await p.camera.waitForTimeout(3000);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("501");
   await p.ctx.close();
 });
