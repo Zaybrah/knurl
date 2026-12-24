@@ -104,6 +104,8 @@ export class OnTv {
   private now: Link | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private drawing: ReturnType<typeof setInterval> | undefined;
+  /** Draws a picture for the TV now, while there is a connection. */
+  private show: (() => void) | null = null;
   /** Where the camera was at the last picture. */
   private time = -1;
 
@@ -199,6 +201,7 @@ export class OnTv {
       if (square) this.square.seen(square, at);
       if (boardFound !== this.situation.seesBoard || this.situation.game !== this.shownGame())
         this.update({ seesBoard: boardFound });
+      if (!this.goesOn()) this.show?.();
     } catch (e) {
       this.failed("a look at the board", e);
     }
@@ -208,6 +211,11 @@ export class OnTv {
     this.measuring.stop();
     this.tv.close();
     clearInterval(this.drawing);
+  }
+
+  /** Whether the page goes on while the model looks. If not, a timer only gets a turn now and then between two looks. */
+  private goesOn(): boolean {
+    return this.model === "webgpu";
   }
 
   /** Without a square there is nothing to show yet. */
@@ -229,17 +237,22 @@ export class OnTv {
     const link = videoLink(this.canvas.captureStream(PICTURES_PER_SECOND), events);
     let passes = true;
     this.time = -1;
-    const next = () => {
+    const orLost = (work: () => void) => () => {
       try {
-        const moves = this.cameraMoves();
-        if (moves && passes) this.draw(context);
-        this.tv.camera(moves);
+        work();
       } catch (e) {
         clearInterval(this.drawing);
         this.failed("drawing the picture", e);
         events.lost();
       }
     };
+    const show = orLost(() => passes && this.draw(context));
+    const next = orLost(() => {
+      const moves = this.cameraMoves();
+      if (moves && this.goesOn()) show();
+      this.tv.camera(moves);
+    });
+    this.show = show;
     clearInterval(this.drawing);
     // Also while the pictures are held back: it has to see when the camera goes on.
     this.drawing = setInterval(next, 1000 / PICTURES_PER_SECOND);
@@ -252,6 +265,7 @@ export class OnTv {
       },
       close: () => {
         clearInterval(this.drawing);
+        this.show = null;
         link.close();
       },
     };

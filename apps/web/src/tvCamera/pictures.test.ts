@@ -1,0 +1,131 @@
+/** When the phone draws a picture for the TV. */
+import type { DetectionResult } from "@knurl/detector-onnx";
+import type { ServerMessage } from "@knurl/protocol";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { OnTv } from "./onTv";
+
+const { reportError, sending, close } = vi.hoisted(() => ({ reportError: vi.fn(), sending: vi.fn(), close: vi.fn() }));
+vi.mock("../errors", () => ({ reportError }));
+vi.mock("./videoLink", () => ({
+  videoLink: () => ({
+    ...{ offer: () => Promise.resolve("v=0"), answered: () => Promise.resolve(), sent: () => Promise.resolve(0) },
+    ...{ sending, close },
+  }),
+}));
+
+const drawImage = vi.fn<(...args: unknown[]) => void>();
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  drawImage.mockReset();
+  vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    createElement: () => ({ getContext: () => ({ drawImage }), captureStream: () => ({}) }),
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** A phone in a game with a screen in the room, whose camera sees the board. */
+function phone(backend: "webgpu" | "wasm") {
+  const onTv = new OnTv("ROOM1");
+  // A camera of 30 pictures a second.
+  let frozen: number | null = null;
+  const video = {
+    videoWidth: 1920,
+    getVideoPlaybackQuality: () => ({ totalVideoFrames: frozen ?? Math.floor(performance.now() / 33) + 1 }),
+  } as unknown as HTMLVideoElement;
+  const received = (m: object) => onTv.received(m as ServerMessage);
+  onTv.camera(true, "ready");
+  onTv.connected(() => undefined);
+  onTv.turn(true);
+  received({ type: "welcome", clientId: "me", video: true });
+  const members = [
+    { clientId: "me", role: "camera", camera: { status: "watching", video: true } },
+    { clientId: "tv", role: "scoreboard" },
+  ];
+  received({ type: "members", members });
+  const state = (legWinner: number | null) =>
+    received({ type: "state", seq: 1, game: { id: "g", summary: { finished: false, legWinner } } });
+  state(null);
+  const calibration = [
+    { x: 960, y: 240 },
+    { x: 960, y: 840 },
+    { x: 660, y: 540 },
+    { x: 1260, y: 540 },
+  ];
+  const look = () =>
+    onTv.look(
+      { boardFound: true, calibration, frame: { width: 1920, height: 1080 }, backend } as unknown as DetectionResult,
+      video,
+    );
+  look();
+  drawImage.mockClear();
+  return {
+    ...{ onTv, look, state },
+    freeze: (on: boolean) => (frozen = on ? Math.floor(performance.now() / 33) + 1 : null),
+  };
+}
+
+it("draws one picture right after each look when the model keeps the page busy, so that they come evenly", () => {
+  const { look } = phone("wasm");
+  for (let i = 0; i < 10; i++) {
+    // In a real page nothing else gets a turn during a look.
+    vi.advanceTimersByTime(200);
+    expect(drawImage).toHaveBeenCalledTimes(i);
+    look();
+    expect(drawImage).toHaveBeenCalledTimes(i + 1);
+  }
+});
+
+it("draws 15 a second beside the looks when the page goes on during a look", () => {
+  const { look } = phone("webgpu");
+  for (let i = 0; i < 10; i++) {
+    vi.advanceTimersByTime(125);
+    const before = drawImage.mock.calls.length;
+    look();
+    expect(drawImage).toHaveBeenCalledTimes(before);
+  }
+  expect(drawImage.mock.calls.length).toBeGreaterThanOrEqual(17);
+  expect(drawImage.mock.calls.length).toBeLessThanOrEqual(19);
+});
+
+it("draws nothing while the pictures are held back, after someone turned it off, or after an error", () => {
+  const { onTv, look, state } = phone("wasm");
+  state(0);
+  vi.advanceTimersByTime(300);
+  expect(sending).toHaveBeenLastCalledWith(false);
+  look();
+  expect(drawImage).not.toHaveBeenCalled();
+  state(null);
+  look();
+  expect(drawImage).toHaveBeenCalledTimes(1);
+
+  drawImage.mockImplementation(() => {
+    throw new DOMException("192.168.7.7", "InvalidStateError");
+  });
+  look();
+  // The connection goes, and the look itself is fine.
+  expect(close).toHaveBeenCalled();
+  expect((reportError.mock.calls.at(-1)![0] as Error).message).toBe(
+    "Camera on the TV: drawing the picture failed (InvalidStateError)",
+  );
+  onTv.turn(false);
+  drawImage.mockClear();
+  look();
+  vi.advanceTimersByTime(1000);
+  expect(drawImage).not.toHaveBeenCalled();
+});
+
+it("still sees that the camera stands still, and that it goes on", () => {
+  const { onTv, freeze } = phone("wasm");
+  freeze(true);
+  vi.advanceTimersByTime(1500);
+  expect(onTv.current().tv).toEqual({ is: "stopped", why: "paused" });
+  freeze(false);
+  vi.advanceTimersByTime(100);
+  expect(onTv.current().tv.is).not.toBe("stopped");
+});
