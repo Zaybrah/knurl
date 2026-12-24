@@ -1,0 +1,207 @@
+import type { DetectionResult } from "@knurl/detector-onnx";
+import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
+import type { DetectorStatus } from "@knurl/protocol/detector";
+import { reportError } from "../errors";
+import { boardSquare } from "../training/square";
+import { SteadySquare } from "./steadySquare";
+import { TvCamera, type Link, type Situation, type TvState } from "./tvCamera";
+import { videoLink } from "./videoLink";
+
+/** The double ring's part of the picture: the numbers around it are in view too. */
+const RING_ON_TV = 0.75;
+const SIDE = 720;
+const PICTURES_PER_SECOND = 15;
+/** Until the page is closed, also over a reload. The next evening it is off again. */
+const KEY = "knurl.onTv";
+
+export interface OnTvState {
+  /** Whether this server does this. */
+  available: boolean;
+  /** The switch. */
+  on: boolean;
+  /** It was on, and someone turned it on at another phone. */
+  taken: boolean;
+  tv: TvState;
+}
+
+const wasOn = () => {
+  try {
+    return sessionStorage.getItem(KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * This phone's camera on the TV: the switch, the square around the board and what goes on in the room. It comes after the
+ * scoring, and keeps its own errors.
+ */
+export class OnTv {
+  private state: OnTvState = { available: false, on: wasOn(), taken: false, tv: { is: "off" } };
+  private readonly listeners = new Set<() => void>();
+  private readonly square = new SteadySquare();
+  private readonly tv: TvCamera;
+  private send: (m: ClientMessageInput) => void = () => undefined;
+  private situation: Situation = {
+    ...{ on: false, connected: false, screens: [], game: null },
+    ...{ legOver: false, seesBoard: false, paused: false },
+  };
+  private game: string | null = null;
+  private counts = false;
+  private me = "";
+  /** The room has said that it is this phone. Until then the server passes nothing on. */
+  private known = false;
+  private open = false;
+  private video: HTMLVideoElement | null = null;
+  private frame = "";
+  private canvas: HTMLCanvasElement | null = null;
+  private drawing: ReturnType<typeof setInterval> | undefined;
+
+  constructor() {
+    this.tv = new TvCamera({
+      send: (to, data) => this.send({ type: "video.signal", to, data }),
+      link: (lost) => this.link(lost),
+      changed: (tv) => this.set({ tv }),
+      failed: (step, e) => this.failed(step, e),
+    });
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  readonly current = (): OnTvState => this.state;
+
+  /** `send`: null while there is no connection to the room. */
+  connected(send: ((m: ClientMessageInput) => void) | null): void {
+    if (send) this.send = send;
+    this.open = send !== null;
+    this.update({});
+  }
+
+  /** `counts`: the camera model scores on this phone. */
+  camera(counts: boolean, status: DetectorStatus | "unavailable"): void {
+    this.counts = counts;
+    this.update({ paused: status === "paused" || status === "error" || status === "unavailable" });
+  }
+
+  turn(on: boolean): void {
+    try {
+      if (on) sessionStorage.setItem(KEY, "1");
+      else sessionStorage.removeItem(KEY);
+    } catch {
+      // Private mode: it lasts until the page is closed or loaded again.
+    }
+    this.known = false;
+    this.set({ on, taken: false });
+    this.update({});
+  }
+
+  readonly tryAgain = (): void => this.tv.tryAgain();
+
+  received(m: ServerMessage): void {
+    if (m.type === "welcome") {
+      this.me = m.clientId;
+      this.known = false;
+      this.set({ available: m.video === true });
+      this.update({});
+    } else if (m.type === "members") {
+      const shows = m.members.find((o) => o.camera?.video)?.clientId;
+      if (shows === this.me) this.known = true;
+      else if (shows !== undefined && this.known && this.state.on) {
+        this.turn(false);
+        this.set({ taken: true });
+      }
+      this.update({ screens: m.members.filter((o) => o.role === "scoreboard").map((o) => o.clientId) });
+    } else if (m.type === "state") {
+      this.game = m.game && !m.game.summary.finished ? m.game.id : null;
+      this.update({ legOver: m.game !== null && m.game.summary.legWinner !== null });
+    } else if (m.type === "video.signal") this.tv.received(m.from, m.data);
+  }
+
+  /** The model looked at this picture of the camera. */
+  look({ boardFound, calibration, frame }: DetectionResult, video: HTMLVideoElement): void {
+    try {
+      const at = performance.now();
+      this.tv.looked(at);
+      this.video = video;
+      const shape = `${frame.width} ${frame.height}`;
+      if (shape !== this.frame) this.square.forget();
+      this.frame = shape;
+      const square = boardFound ? boardSquare(calibration, frame, RING_ON_TV) : null;
+      if (square) this.square.seen(square, at);
+      if (boardFound !== this.situation.seesBoard || this.situation.game !== this.shownGame())
+        this.update({ seesBoard: boardFound });
+    } catch (e) {
+      this.failed("a look at the board", e);
+    }
+  }
+
+  close(): void {
+    this.tv.close();
+    this.draw(false);
+  }
+
+  /** Without a square there is nothing to show yet. */
+  private shownGame(): string | null {
+    return this.square.current() ? this.game : null;
+  }
+
+  private update(next: Partial<Situation>): void {
+    const on = this.state.on && this.state.available && this.counts;
+    this.situation = { ...this.situation, ...next, on, connected: this.open && this.known, game: this.shownGame() };
+    this.tv.update(this.situation);
+  }
+
+  private link(lost: () => void): Link {
+    this.canvas ??= Object.assign(document.createElement("canvas"), { width: SIDE, height: SIDE });
+    this.draw(true, lost);
+    const link = videoLink(this.canvas.captureStream(PICTURES_PER_SECOND), lost);
+    return {
+      ...link,
+      sending: (on) => {
+        this.draw(on, lost);
+        link.sending(on);
+      },
+      close: () => {
+        this.draw(false);
+        link.close();
+      },
+    };
+  }
+
+  /** The square goes on a canvas that nobody sees, and only that is sent: the rest of the room never leaves the phone. */
+  private draw(on: boolean, lost?: () => void): void {
+    clearInterval(this.drawing);
+    if (!on) return;
+    const context = this.canvas!.getContext("2d", { alpha: false })!;
+    const picture = () => {
+      const square = this.square.current();
+      if (!square || !this.video?.videoWidth) return;
+      const { x, y, size } = square;
+      context.drawImage(this.video, x, y, size, size, 0, 0, SIDE, SIDE);
+    };
+    const next = () => {
+      try {
+        picture();
+        this.tv.checkSpeed();
+      } catch (e) {
+        clearInterval(this.drawing);
+        this.failed("drawing the picture", e);
+        lost?.();
+      }
+    };
+    next();
+    this.drawing = setInterval(next, 1000 / PICTURES_PER_SECOND);
+  }
+
+  /** Only which step and what kind of error: a browser can put an address from this home in its message. */
+  private failed(step: string, e: unknown): void {
+    reportError(new Error(`Camera on the TV: ${step} failed (${e instanceof Error ? e.name : typeof e})`));
+  }
+
+  private set(next: Partial<OnTvState>): void {
+    this.state = { ...this.state, ...next };
+    for (const listener of this.listeners) listener();
+  }
+}

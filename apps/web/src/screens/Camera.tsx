@@ -19,6 +19,7 @@ import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
+import { OnTv } from "../tvCamera/onTv";
 import { useCameraStatus } from "../useCameraStatus";
 import { visitEnds } from "../visitEnds";
 import { cameraAllowed } from "../useCameraStream";
@@ -52,6 +53,7 @@ export function Camera({ code }: { code: string }) {
   const log = useCameraLog();
   const training = useTraining(code);
   const ends = useMemo(() => visitEnds(), []);
+  const onTv = useMemo(() => new OnTv(), []);
   const observer = useMemo(
     () => ({
       sent: (c: QueuedCommand) => log.sent(c),
@@ -59,9 +61,10 @@ export function Camera({ code }: { code: string }) {
         log.received(m);
         ends.received(m);
         training?.received(m);
+        onTv.received(m);
       },
     }),
-    [log, ends, training],
+    [log, ends, training, onTv],
   );
   const room = useRoom(code, "camera", observer);
   const { snapshot, pending, ahead, turn, queue } = room;
@@ -152,15 +155,17 @@ export function Camera({ code }: { code: string }) {
           },
           (result, video) => drawn.seen(result, result.frame, video.clientWidth / result.frame.width),
           drawingFailed,
-          (result, _video, frame) =>
+          (result, video, frame) => {
+            onTv.look(result, video);
             training?.look(result, frame, () => {
               const now = ahead();
               if (!now || now.game.finished) return null;
               return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
-            }),
+            });
+          },
         ),
       ),
-    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead],
+    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, onTv],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
@@ -227,7 +232,13 @@ export function Camera({ code }: { code: string }) {
     saving && useModel,
     counted.unsure === true && waiting === null,
     asksDartsOut,
+    useSyncExternalStore(onTv.subscribe, () => onTv.current().available && onTv.current().on),
   );
+  const { send, status: connection } = room;
+  useEffect(() => onTv.connected(connection === "open" ? (m) => send(m, true) : null), [onTv, connection, send]);
+  const seen = unavailable ? "unavailable" : modelState.status;
+  useEffect(() => onTv.camera(looking, seen), [onTv, looking, seen]);
+  useEffect(() => () => onTv.close(), [onTv]);
 
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
@@ -297,6 +308,7 @@ export function Camera({ code }: { code: string }) {
         drawn={drawn}
         log={log}
         training={training}
+        onTv={onTv}
         counted={counted}
         onBoardEmpty={ends.boardIsEmpty}
         waiting={waiting}

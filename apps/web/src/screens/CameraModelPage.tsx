@@ -10,6 +10,7 @@ import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
+import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
@@ -32,6 +33,7 @@ import { currentTurn } from "../format";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
+import type { OnTv } from "../tvCamera/onTv";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useMedia } from "../useMedia";
 import type { RoomConnection } from "../useRoom";
@@ -90,6 +92,7 @@ export function CameraModelPage({
   drawn,
   log,
   training,
+  onTv,
   counted,
   onBoardEmpty,
   waiting,
@@ -109,6 +112,8 @@ export function CameraModelPage({
   drawn: DrawnBoard;
   log: CameraLog;
   training: Training | null;
+  /** This phone's camera on the TV. */
+  onTv: OnTv;
   /** What the camera counted for itself. */
   counted: Counted;
   /** Someone says that the board is empty. */
@@ -190,6 +195,7 @@ export function CameraModelPage({
             drawn={drawn}
             playing={playing}
             testEvening={testEvening}
+            sign={<OnTvSign onTv={onTv} />}
           />
           <div className="camera-side">
             <div className="camera-now" ref={now}>
@@ -273,6 +279,11 @@ export function CameraModelPage({
               >
                 {detector.message}
               </p>
+            )}
+            {useModel && (
+              <ErrorBoundary instead={null}>
+                <OnTvSwitch onTv={onTv} />
+              </ErrorBoundary>
             )}
             <TrainingSwitch training={training} room={room} />
             <CameraLogPanel log={log} available={useModel} />
@@ -406,6 +417,7 @@ function Picture({
   drawn,
   playing,
   testEvening,
+  sign,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   status: ShownStatus;
@@ -413,6 +425,8 @@ function Picture({
   drawn: DrawnBoard;
   playing: boolean;
   testEvening: boolean;
+  /** Bottom left, where the board isn't. */
+  sign: ReactNode;
 }) {
   const [frame, setFrame] = useState<FrameSize | null>(null);
   const picture = useRef<HTMLDivElement>(null);
@@ -451,6 +465,7 @@ function Picture({
           {over}
         </p>
       )}
+      <ErrorBoundary instead={null}>{sign}</ErrorBoundary>
     </div>
   );
 }

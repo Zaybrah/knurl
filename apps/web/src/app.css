@@ -1632,6 +1632,25 @@ a {
   font-size: var(--k-text-sm);
   text-align: center;
 }
+/* Whether others see this picture now. */
+.on-tv-sign {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--k-radius-pill);
+  background: color-mix(in srgb, var(--k-bg) 80%, transparent);
+  font-size: var(--k-text-xs);
+  font-weight: var(--k-weight-medium);
+  line-height: 1.2;
+}
+.on-tv-sign svg {
+  width: 14px;
+  height: 14px;
+}
 .camera-side {
   display: flex;
   flex-direction: column;
@@ -1979,4 +1998,69 @@ a {
     grid-area: board;
     width: 100%;
   }
+}
+
+/* A switch under Camera settings */
+.switch {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-3);
+  width: 100%;
+  min-height: 48px;
+  cursor: pointer;
+}
+.switch input {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 28px;
+  margin: 0;
+  border: 1px solid var(--k-line-strong);
+  border-radius: var(--k-radius-pill);
+  background: var(--k-surface);
+  appearance: none;
+  cursor: pointer;
+}
+.switch input::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--k-ink-muted);
+  transition: transform var(--k-dur-state) var(--k-ease-out);
+}
+.switch input:checked {
+  border-color: var(--k-brass);
+  background: var(--k-brass);
+}
+.switch input:checked::before {
+  background: var(--k-on-brass);
+  transform: translateX(20px);
+}
+.switch:has(input:disabled) {
+  cursor: default;
+}
+.switch input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* The colours of a system theme don't show the difference; the browser's own box does. */
+@media (forced-colors: active) {
+  .switch input {
+    appearance: auto;
+  }
+  .switch input::before {
+    content: none;
+  }
+}
+.on-tv {
+  justify-items: start;
+  padding-top: var(--k-space-3);
+  border-top: 1px solid var(--k-line);
+}
+.on-tv p:empty {
+  display: none;
 }
