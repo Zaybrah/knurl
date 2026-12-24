@@ -95,10 +95,10 @@ it("records frames, what was sent, the answers and the game's state", async () =
   log.received({ type: "ack", op: "o1", result: "merged" });
   log.received(state({ type: "correct", turn: 3, index: 0, dart: { segment: "S20" } }));
   expect(await lines(log)).toEqual([
-    { t: 5000, type: "start", format: 2, version: "abc" },
+    { t: 5000, type: "start", format: 3, version: "abc" },
     { t: 5000, type: "camera", width: 1920, height: 1080, backend: "wasm" },
-    { t: 5000, type: "frame", ms: 42, board: true, tips: [[1.2, -102.4, "T20", 0.912]] },
-    { t: 5000, type: "frame", ms: 42, board: true, tips: [] },
+    { t: 4958, type: "frame", ms: 42, board: true, tips: [[1.2, -102.4, "T20", 0.912]] },
+    { t: 4958, type: "frame", ms: 42, board: true, tips: [] },
     {
       t: 5000,
       type: "sent",
@@ -266,7 +266,8 @@ it("drops the oldest part at the size limit", async () => {
   await next.store();
   expect(next.current()).toMatchObject({ full: true, recording: false });
   expect(log.current().size).toBeGreaterThan(190_000);
-  expect(all.at(-1)!.t).toBe(599_900);
+  // The picture was made 42 ms before the answer.
+  expect(all.at(-1)!.t).toBe(599_858);
   expect(all[0]!.t).toBeGreaterThan(100_000);
   await log.clear();
   expect(log.current()).toMatchObject({ size: 0, full: false });

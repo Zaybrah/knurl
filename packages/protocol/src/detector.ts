@@ -179,6 +179,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
           .detect(video, () => !running)
           .then((frame) => {
             if (!running) return;
+            if (!frame) return schedule();
             lastDone = now();
             const events = tracker.update(frame, last);
             // What is in this picture was there before, also when nobody had seen it yet.

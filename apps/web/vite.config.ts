@@ -114,6 +114,8 @@ export default defineConfig({
       },
     }),
   ],
+  // The camera model's worker loads ONNX Runtime with import().
+  worker: { format: "es" },
   server: {
     proxy: {
       "/api": api,

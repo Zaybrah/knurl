@@ -78,9 +78,9 @@ export interface FrameResult {
 export interface BoardFrameDetector<Frame = unknown> {
   /**
    * `stopped` says whether the result is still wanted, for a detector that takes several steps or does something with
-   * the result itself. It may then reject.
+   * the result itself. It may then reject. Null: nothing came of this picture, and the next one is as good.
    */
-  detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult>;
+  detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult | null>;
   /** Called at every stop: let go of the last picture. */
   release?(): void;
 }

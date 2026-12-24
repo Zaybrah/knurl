@@ -34,6 +34,7 @@ it("says how often the camera looked, minute by minute, and the lowest five seco
     "Browser: Test 1.0",
   ]);
   expect(measured(parts, { ...ABOUT, model: "webgpu" })).toContain("\nModel: WebGPU\n");
+  expect(measured(parts, { ...ABOUT, model: "wasm-worker" })).toContain("\nModel: WASM, in a worker\n");
   expect(measured(parts, { ...ABOUT, model: null })).toContain("\nModel: it didn't look\n");
   // It was on the TV, so pictures were sent.
   expect(measured([part({ video: true, ms: 9000, shownMs: 8000 })], ABOUT)).toContain(

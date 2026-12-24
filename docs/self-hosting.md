@@ -77,6 +77,10 @@ The file is named after its version in [`packages/detector-onnx/model.json`](../
 
 Phones download ONNX Runtime and the model only when they first use the camera model. ONNX Runtime comes from `/ort/<its version>/`, compressed to about 5 MB for browsers that accept Brotli (all of them over HTTPS), and browsers keep it until ONNX Runtime itself is updated, so a Knurl update doesn't download it again. The model (about 12.5 MB) is kept the same way, until a new model version: then a phone downloads that one, and drops the old one. Neither is stored for offline use.
 
+**On a phone without WebGPU the model runs in a worker,** a thread beside the page, so the page stays quick while the model looks. That needs a browser that can load modules in a worker: Safari on iOS 15, Chrome 80 or Firefox 114, or later. In an older one, or when the worker fails, the model runs in the page: it finds the same darts, but the page and the [video on the TV](#the-camera-on-the-tv) are less smooth. The page then reports that to [the server's log](#errors-from-browsers).
+
+If your reverse proxy sets a `Content-Security-Policy`, the camera model needs `script-src 'self' 'wasm-unsafe-eval'` and `worker-src 'self'`. Knurl sets none itself.
+
 **After an update of Knurl with a new model,** the file has another name. With the build argument the new image has it. If you mount or copy the file yourself, add the new one, or the camera page offers only tapping. **To go back to the model before,** go back to the Knurl version before it: each version of Knurl uses its own model.
 
 To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone.

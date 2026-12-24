@@ -222,6 +222,7 @@ export function Camera({ code }: { code: string }) {
   useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
+  useEffect(() => () => model.dispose(), [model]);
   useEffect(() => (looking ? () => training?.release() : undefined), [looking, training]);
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.

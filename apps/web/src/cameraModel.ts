@@ -4,6 +4,7 @@ import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
+import { LookLost, wasmInWorker, type ModelInWorker, type WorkerLike } from "./modelSession";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
 export const MODEL_URL = `/models/${manifest.file}`;
@@ -68,7 +69,25 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   newGame: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
+  /** Lets go of the model. A later start loads it again. */
+  dispose: () => void;
 }
+
+/** From the browser's own storage: it has the file since the first time. */
+async function readModel(): Promise<Uint8Array> {
+  const res = await fetch(MODEL_URL);
+  if (!res.ok) throw new Error(`could not load the model again: HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/**
+ * For tests that compare the two: set before the page loads, the model runs in the page. There is no way to it for
+ * people, and no address or setting that does it.
+ */
+const inPageForTest = () => (globalThis as { knurlModelInPage?: boolean }).knurlModelInPage === true;
+
+const makeWorker = () =>
+  new Worker(new URL("./modelWorker.ts", import.meta.url), { type: "module" }) as unknown as WorkerLike;
 
 /**
  * Compares 64 x 64 points, spread over the square the model starts from, with those of the picture before. Single
@@ -113,13 +132,23 @@ export function cameraModelDetector(
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
   let step = "";
+  let wasm: ModelInWorker | null = null;
   const load = async () => {
     step = "loading ONNX Runtime";
     const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
     step = "starting the model";
-    ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
+    const paths = { ort: new URL(ORT_MODULE, location.href).href, wasm: new URL(ORT_DIR, location.href).href };
+    ort.env.wasm.wasmPaths = paths.wasm;
+    const mine = (wasm = wasmInWorker(ort, { makeWorker, readModel, ...paths }, (what, e) =>
+      reportModelError(what, "wasm", e),
+    ));
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
-    const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true, maxDarts: MAX_TIPS });
+    const model = await ModelDetector.create({
+      model: MODEL_URL,
+      ort: inPageForTest() ? ort : mine.ort,
+      trackBoard: true,
+      maxDarts: MAX_TIPS,
+    });
     void dropOldModels();
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
@@ -130,10 +159,13 @@ export function cameraModelDetector(
         async detect(video, stopped) {
           onPicture();
           // Rejects after a stop, so nothing below hears of an old frame.
-          const r = await model.detect(video, { stopped }).catch((e: unknown) => {
+          const seen = await model.detect(video, { stopped }).catch((e: unknown) => {
+            if (e instanceof LookLost) return null;
             if (!stopped?.()) reportModelError("looking at a frame", model.backend, e);
             throw e;
           });
+          if (!seen) return null;
+          const r = seen.backend === "wasm" ? { ...seen, backend: mine.where() } : seen;
           lastFrame = Date.now();
           onFrame(r, video, model.lookedAt);
           emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
@@ -151,12 +183,14 @@ export function cameraModelDetector(
     needsCamera: true,
     async start(ctx) {
       ctx.emit({ type: "status", status: "starting", message: "Loading the camera model" });
-      loading ??= load();
+      const mine = (loading ??= load());
       try {
-        inner = await loading;
+        inner = await mine;
       } catch (e) {
         // Let the next start try again, for example after a network error.
-        loading = null;
+        if (loading === mine) loading = null;
+        // Someone left the page while it loaded, and that ends the worker.
+        if (ctx.signal.aborted) return;
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }
@@ -167,5 +201,9 @@ export function cameraModelDetector(
     visitBack: () => inner?.visitBack?.(),
     newGame: () => inner?.visitOver?.(),
     lastFrameAt: () => lastFrame,
+    dispose: () => {
+      wasm?.dispose();
+      loading = wasm = inner = null;
+    },
   };
 }

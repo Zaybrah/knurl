@@ -117,7 +117,7 @@ export class CameraLog {
     this.games = new Map();
     this.ops = new Map();
     this.update({ recording: true, problem: null });
-    this.write({ type: "start", format: 2, ...about });
+    this.write({ type: "start", format: 3, ...about });
   }
 
   stop(): Promise<void> {
@@ -134,9 +134,12 @@ export class CameraLog {
     this.camera = camera;
     const tips = (darts: DetectionResult["darts"]) =>
       darts.map((d) => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
+    const ms = Math.round(r.totalMs);
     this.write({
+      // When the picture was made: the game can have gone on before the answer came.
+      t: this.now() - ms,
       type: "frame",
-      ms: Math.round(r.totalMs),
+      ms,
       board: r.boardFound,
       tips: tips(r.darts),
       ...(r.others.length > 0 && { others: tips(r.others) }),

@@ -45,6 +45,8 @@ export function lowest({ looks, ms }: Pick<Part, "looks" | "ms">): number {
 /** More than this only says that it went wrong all the time. */
 const MAX_NOTES = 60;
 
+const MODELS: Record<string, string> = { webgpu: "WebGPU", wasm: "WASM", "wasm-worker": "WASM, in a worker" };
+
 /** As text to copy. Nothing in it says where someone is: no address and no room. */
 export function measured(
   parts: readonly Part[],
@@ -69,7 +71,7 @@ export function measured(
     "Knurl: the camera with and without video",
     ...lines,
     ...(notes.length > 0 ? ["The picture:", ...notes.map(({ at, what }) => `  ${clock(at)} ${what}`)] : []),
-    `Model: ${model === null ? "it didn't look" : model === "webgpu" ? "WebGPU" : model.toUpperCase()}`,
+    `Model: ${model === null ? "it didn't look" : (MODELS[model] ?? model)}`,
     `Battery: ${battery}`,
     `Browser: ${browser}`,
   ].join("\n");

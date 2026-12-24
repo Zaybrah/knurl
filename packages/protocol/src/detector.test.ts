@@ -125,11 +125,11 @@ describe("fromFrameDetector", () => {
   /** Every look waits for its answer, so that something can happen in the meantime. */
   async function slowly() {
     vi.useFakeTimers();
-    const answers: ((f: FrameResult) => void)[] = [];
+    const answers: ((f: FrameResult | null) => void)[] = [];
     let t = 0;
     const d = fromFrameDetector({
       ...{ id: "fake", label: "Fake", maxFps: 10, now: () => t },
-      detector: { detect: () => new Promise<FrameResult>((r) => answers.push(r)) },
+      detector: { detect: () => new Promise<FrameResult | null>((r) => answers.push(r)) },
     });
     const events: DetectorEvent[] = [];
     await d.start({ video: {}, emit: (e) => events.push(e), signal: controller().signal });
@@ -137,14 +137,14 @@ describe("fromFrameDetector", () => {
       t += ms;
       await vi.advanceTimersByTimeAsync(ms);
     };
-    const look = async (f: FrameResult, meanwhile = () => {}, ms = 100) => {
+    const look = async (f: FrameResult | null, meanwhile = () => {}, ms = 100) => {
       await wait(100);
       meanwhile();
       await wait(ms);
       answers.shift()!(f);
       await wait(0);
     };
-    return { d, look, counted: () => darts(events).length, events, clock: () => t };
+    return { d, look, wait, answers, counted: () => darts(events).length, events, clock: () => t };
   }
   afterEach(() => void vi.useRealTimers());
 
@@ -172,6 +172,31 @@ describe("fromFrameDetector", () => {
     await look(frame(a));
     await look(frame(a));
     expect(counted()).toBe(1);
+  });
+
+  it("asks about one picture at a time, however long it takes, and says that it is paused", async () => {
+    const { answers, wait, events } = await slowly();
+    await wait(100);
+    for (let i = 0; i < 100; i++) await wait(100);
+    expect(answers).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ type: "status", status: "paused" });
+  });
+
+  it("takes a new picture when nothing came of one, and says nothing about it", async () => {
+    const { look, counted, events, answers } = await slowly();
+    const a = tip(0, -103);
+    await look(frame(a));
+    await look(frame(a));
+    const before = events.length;
+    await look(null, () => {}, 5000);
+    expect(events.slice(before)).toEqual([{ type: "status", status: "paused" }]);
+    expect(counted()).toBe(0);
+    await look(frame(a));
+    expect([counted(), events.filter((e) => e.type === "status").at(-1)]).toEqual([
+      1,
+      { type: "status", status: "ready" },
+    ]);
+    expect(answers).toHaveLength(0);
   });
 
   it("goes by when the picture was made, and not by when the answer came", async () => {
