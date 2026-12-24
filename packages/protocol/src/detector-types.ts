@@ -14,10 +14,17 @@ export interface DetectedDart {
 /** `paused`: no new camera frame has come in for a few seconds. It goes on by itself when one does. */
 export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "error";
 
-/** `newVisit`: the first dart of a visit that began without a takeout, because a person had ended the one before. */
+/**
+ * `newVisit`: the first dart of a visit that began without a takeout, because a person had ended the one before.
+ * `covered`: its darts were hard to see, and they were gone after somebody had been in front of the board.
+ * `unsure`: from now on it doesn't know whether the darts are out. All of them were hard to see, and they went out of
+ * sight without anybody in front of the board. So the visit goes on until it sees more, or a person ends it. False when
+ * that is over; after `visitOver` it isn't said.
+ */
 export type DetectorEvent =
   | { type: "dart"; dart: DetectedDart; newVisit?: true }
-  | { type: "takeout" }
+  | { type: "takeout"; covered?: true }
+  | { type: "unsure"; unsure: boolean }
   | { type: "status"; status: DetectorStatus; message?: string };
 
 /** The parts of AbortSignal a detector uses. */

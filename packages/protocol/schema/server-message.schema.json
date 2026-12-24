@@ -79,6 +79,9 @@
                   },
                   "pictures": {
                     "type": "boolean"
+                  },
+                  "asksDartsOut": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1353,6 +1356,9 @@
                       ]
                     },
                     "pictures": {
+                      "type": "boolean"
+                    },
+                    "asksDartsOut": {
                       "type": "boolean"
                     }
                   },

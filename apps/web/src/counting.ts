@@ -1,3 +1,4 @@
+import type { Member } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
@@ -30,6 +31,8 @@ export interface Counted {
   upTo: Place | null;
   /** The darts of a visit that a person ended, for when that is undone (see visitEnds). */
   taken?: readonly (Place | null)[] | undefined;
+  /** They are out of sight, and the camera doesn't know whether they are out (see DetectorEvent). */
+  unsure?: boolean;
 }
 
 export const NOTHING_COUNTED: Counted = { darts: [], game: null, upTo: null };
@@ -47,6 +50,7 @@ export function countedAfter(
   if (e === "counts") return { ...before, upTo: place };
   if (e === "over") return { darts: [], game, upTo, taken: taken ?? darts };
   if (e === "back") return { darts: taken ?? darts, game, upTo };
+  if (e.type === "unsure") return { ...before, unsure: e.unsure };
   if (e.type === "dart") return { darts: [...darts, place], game: place?.game ?? game, upTo: place };
   // When it starts, it looks from scratch: what is still in the board is new to it.
   return e.type === "takeout" || e.status === "starting" ? { darts: [], game, upTo } : before;
@@ -70,6 +74,11 @@ export const SETTLE_MS = 2000;
 export const PULLING_MS = 10_000;
 /** So long without a dart, with the board in view, and something may be wrong. */
 export const NOTHING_SEEN_MS = 60_000;
+/**
+ * So long out of sight before the page asks whether the darts are out. A weak dart that was still in the board came back
+ * within about 3 seconds. Sooner when nothing can be added to the visit: the next throw is another player's.
+ */
+export const DARTS_OUT_MS = { open: 5000, full: 3000 };
 /** Someone who was asked to take the darts out has done that by now, so the camera sees something else in them. */
 export const STILL_THERE_MS = 30_000;
 
@@ -90,6 +99,10 @@ const NOTHING_SEEN = {
   far: "Tap darts below, or move the phone closer.",
   steep: "Tap darts below, or move the phone to the front.",
 };
+
+/** Whether another camera may still see the darts, so that this one needn't ask whether they are out. */
+export const mayStillSee = ({ camera }: Pick<Member, "camera">): boolean =>
+  camera?.status === "watching" && !camera.asksDartsOut;
 
 /** What people can do now: `over`: nothing can be added to the visit. Without a connection the board can't be tapped. */
 interface Hands {
@@ -113,7 +126,8 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * `waiting`: it hasn't seen an empty board yet (see EmptyFirst). `settling`: it only just started to look.
  * `darts`: how many the turn has in the score. `over`: nothing can be added to it. `fourth`: the cameras saw one more. `counted`: what the camera counted for
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
- * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better.
+ * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
+ * whether the darts are out.
  */
 function text({
   status,
@@ -129,6 +143,7 @@ function text({
   longWithout,
   missed,
   hint,
+  maybeOut,
 }: {
   status: ShownStatus;
   waiting: boolean;
@@ -143,6 +158,7 @@ function text({
   longWithout: boolean;
   missed: boolean;
   hint: SpotHint | null;
+  maybeOut: boolean;
 }): CountingText {
   if (status === "starting" || (status === "ready" && waiting && settling))
     return { status: "Starting", line: `Darts don't count yet.${over ? "" : " Tap them below."}`, unsure: true };
@@ -154,6 +170,11 @@ function text({
     // Not to take them out: that ends the turn, and the rest of it would be lost.
     if (!connected) return { status: "Not counting yet", unsure: true };
     return { status: "Tap this turn", line: "The camera counts the next one.", unsure: true };
+  }
+  if (maybeOut) {
+    const full = over || darts >= 3;
+    const line = full ? "Press Darts out before the next throw." : "Then press Darts out. If not, throw on.";
+    return { status: "Darts out?", line };
   }
   if (fourth) return { status: CHECK_DARTS, line: "Wrong? Use a remote." };
   if (over) return { status: "Take the darts out" };

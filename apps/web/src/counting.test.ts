@@ -25,6 +25,7 @@ const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
   countingText({
     ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
+    maybeOut: false,
     ...o,
   });
 const STARTING = { status: "Starting", line: "Darts don't count yet. Tap them below.", unsure: true };

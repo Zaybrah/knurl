@@ -91,6 +91,9 @@
         },
         "pictures": {
           "type": "boolean"
+        },
+        "asksDartsOut": {
+          "type": "boolean"
         }
       },
       "required": [

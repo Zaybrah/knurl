@@ -129,6 +129,7 @@ export class PictureChooser {
 
   /** What the detector made of the last look. Comes right after it, before the next. */
   event(e: DetectorEvent, at: number): void {
+    if (e.type === "unsure") return;
     // A person ended the visit before, and the board wasn't seen empty: those darts can still be there.
     if (e.type === "dart" && e.newVisit) {
       this.dartsAreOut();

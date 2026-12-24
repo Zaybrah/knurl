@@ -114,6 +114,8 @@ export function Camera({ code }: { code: string }) {
   const [waiting, setWaiting] = useState<number | null>(null);
   /** The camera can't be opened, or isn't allowed: then the model never gets a picture, and never says so. */
   const [unavailable, setUnavailable] = useState(false);
+  /** The camera hasn't known for a few seconds now if the darts are out: the others in the room can say so as well. */
+  const [asksDartsOut, setAsksDartsOut] = useState(false);
   // Everyone in the room is told, also before the first picture. Without the model there are none.
   const saving = useSyncExternalStore(
     training?.subscribe ?? never,
@@ -196,7 +198,9 @@ export function Camera({ code }: { code: string }) {
     const count = onEvent(model.id, modelViews.of);
     return drawingLast<[DetectorEvent]>(
       (e) => {
-        if (emptyFirst.passes(e)) count(e);
+        const counts = emptyFirst.passes(e);
+        log.saw(e, counts);
+        if (counts) count(e);
       },
       // A dart that doesn't count is still one that the camera sees.
       (e) => {
@@ -206,7 +210,7 @@ export function Camera({ code }: { code: string }) {
       drawingFailed,
       (e) => emptyFirst.passed && training?.event(e),
     );
-  }, [onEvent, model, modelViews, emptyFirst, ends, drawn, drawingFailed, training]);
+  }, [onEvent, model, modelViews, emptyFirst, log, ends, drawn, drawingFailed, training]);
   useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
@@ -221,6 +225,7 @@ export function Camera({ code }: { code: string }) {
     modelViews.id,
     model.lastFrameAt,
     saving && useModel,
+    asksDartsOut,
   );
 
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
@@ -295,6 +300,7 @@ export function Camera({ code }: { code: string }) {
         onBoardEmpty={ends.boardIsEmpty}
         waiting={waiting}
         onUnavailable={setUnavailable}
+        onAsksDartsOut={setAsksDartsOut}
         source={sourceChoice}
       >
         {scoring}
