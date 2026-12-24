@@ -1,4 +1,5 @@
-import { BOARD_NUMBERS, type BoardNumber, type Segment } from "@knurl/rules";
+import { BOARD_NUMBERS, segmentAt, type BoardNumber, type Segment } from "@knurl/rules";
+import { AVERAGE_MM } from "./rules";
 
 /** One dart as one camera reported it. */
 export interface Sighting {
@@ -19,6 +20,26 @@ type Place = Pick<Sighting, "x" | "y">;
 export function gapMm(a: Place, b: Place): number | null {
   if (a.x === undefined || a.y === undefined || b.x === undefined || b.y === undefined) return null;
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/** Without a confidence a detector is trusted. */
+export const stronger = (a: Sighting, b: Sighting) => (a.confidence ?? 1) > (b.confidence ?? 1);
+
+/**
+ * What several cameras make of one dart, from the first report to the last: the average of those close to the most
+ * confident one. When one has no position, the segment that most of them read. In a tie the first one stays.
+ */
+export function combined(readings: readonly [Sighting, ...Sighting[]]): Sighting {
+  const best = readings.reduce((a, b) => (stronger(b, a) ? b : a));
+  const near = readings.filter((r) => (gapMm(r, best) ?? Infinity) <= AVERAGE_MM);
+  if (readings.some((r) => gapMm(r, r) === null)) {
+    const votes = (r: Sighting) => readings.filter((o) => o.segment === r.segment).length;
+    return readings.reduce((a, b) => (votes(b) > votes(a) ? b : a));
+  }
+  if (near.length < 2) return best;
+  const mean = (of: (r: Sighting) => number) => near.reduce((sum, r) => sum + of(r), 0) / near.length;
+  const [x, y] = [mean((r) => r.x!), mean((r) => r.y!)];
+  return { ...best, x, y, segment: segmentAt(x, y) };
 }
 
 /** Whether two segments share a wire, so that a dart next to it can be read as either. */

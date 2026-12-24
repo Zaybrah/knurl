@@ -1,6 +1,6 @@
 import { DARTS_PER_TURN, type Dart } from "@knurl/rules";
 import { BURST_MS, ONE_EACH_MM, type MergeRules } from "./rules";
-import { areNeighbours, gapMm, type Sighting } from "./sighting";
+import { areNeighbours, combined, gapMm, stronger, type Sighting } from "./sighting";
 
 /** Two cameras' readings of one dart are at most this far apart, unless one of them has the wrong spot. */
 export const MATCH_MM = 15;
@@ -241,6 +241,7 @@ export class VisitMerge {
       }
     }
     changes.push(...this.settleHeld(sighting.at, options.open ?? true));
+    if (this.rules.combine) this.combineReadings(sighting.at, changes);
     if (changes.length > 0) return { changes, outcome: "counted" };
     const waits = this.held.some((t) => t.reason !== "one-each" && t.by.get(key) === sighting);
     return { changes, outcome: waits ? "held" : "merged" };
@@ -363,9 +364,9 @@ export class VisitMerge {
 
   /** Puts a held dart in the place of a counted one, which is then held. */
   private swap(held: Held, place: Counted): Change {
-    const { dart, seen, by } = held;
+    const { seen, by } = held;
     Object.assign(held, { dart: place.dart, seen: place.seen, by: place.by });
-    Object.assign(place, { dart, seen, by });
+    Object.assign(place, { dart: seen, seen, by });
     return { type: "replace", index: this.counted.indexOf(place), dart: seen };
   }
 
@@ -432,6 +433,37 @@ export class VisitMerge {
     return mine[trackOf.indexOf(-1)];
   }
 
+  /**
+   * Puts each dart that may still change in the segment that its cameras make of it together. Adds that to `changes`,
+   * so that a dart this report brought in comes in right at once. Where a dart only moves within its segment nothing
+   * changes: that is worth no message to everyone.
+   */
+  private combineReadings(now: number, changes: Change[]): void {
+    this.counted.forEach((place, index) => {
+      if (!canChange(place, now) || !place.seen) return;
+      const dart = this.readingOf(place, place.seen);
+      if (dart.segment === place.dart.segment) return;
+      const change = changes.find((c) => c.dart === place.dart);
+      if (change) change.dart = dart;
+      else changes.push({ type: "replace", index, dart });
+      place.dart = dart;
+    });
+  }
+
+  /** `first`: the report it was counted for. That stays until two cameras certainly mean this dart. */
+  private readingOf(place: Counted, first: Sighting): Sighting {
+    const others = [...this.counted, ...this.held.filter((h) => h.sameAs !== place), ...this.removed];
+    // With another dart so close that this can be a reading of it, a camera has no say until it has reported both.
+    const isSure = (key: string, s: Sighting) =>
+      others.every((o) => o === place || o.by.has(key) || fitMm(s, o) === null);
+    // Per camera: one that saw it again in a later visit is still one.
+    const sure = new Map(
+      [...place.by].filter(([key, s]) => !s.queued && isSure(key, s)).map(([key, s]) => [cameraOf(key), s]),
+    );
+    const [a, ...rest] = [...sure.values()].sort((x, y) => x.at - y.at);
+    return a && rest.length > 0 ? combined([a, ...rest]) : first;
+  }
+
   /** Looks at the held darts again, now that a camera has reported something. */
   private settleHeld(now: number, open: boolean): Change[] {
     const changes: Change[] = [];
@@ -471,7 +503,6 @@ function cameWith(counted: Track, held: Track): boolean {
 }
 
 const canChange = (t: Counted, now: number) => !t.byHand && now - t.since <= SETTLE_MS;
-const stronger = (a: Sighting, b: Sighting) => (a.confidence ?? 1) > (b.confidence ?? 1);
 
 /** How far a sighting is from a dart, in mm, or null when it can't be that dart. */
 function fitMm(s: Sighting, t: Track & { byHand?: boolean }): number | null {

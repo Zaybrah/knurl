@@ -31,6 +31,7 @@ const RULES: Record<string, MergeRules> = {
   "1 second + one each": mergeRules({ holdBursts: true, oneEach: true }),
   "weak + one each": mergeRules({ holdWeak: true, oneEach: true }),
   "all three": mergeRules({ holdBursts: true, holdWeak: true, oneEach: true }),
+  "in use: 1 second + one each + combine": mergeRules({ holdBursts: true, oneEach: true, combine: true }),
 };
 
 interface Mix {
@@ -258,6 +259,9 @@ it("two cameras with the rules beat one camera, and beat counting everything", (
   const both = rows.get("1 second + one each")!;
   expect(both.perfect).toBeGreaterThan(rows.get("one camera")!.perfect);
   expect(total(both)).toBeLessThan(total(rows.get("count everything")!));
+  const combined = rows.get("in use: 1 second + one each + combine")!;
+  expect(combined.wrong).toBeLessThan(both.wrong);
+  expect([combined.missed, combined.extra]).toEqual([both.missed, both.extra]);
 });
 
 it.runIf(process.env.VISITS)(
