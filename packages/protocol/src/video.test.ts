@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseClientMessage, parseServerMessage } from "./codec";
-import { homeOnly, MAX_SDP } from "./video";
+import { homeOnly, MAX_LINES, MAX_SDP } from "./video";
 
 const line = (address: string, rest = "") => `a=candidate:1 1 udp 2122 ${address} 5000 typ host${rest}`;
 const NAME = "1f47aa00-12ab-4cde-8f00-0123456789ab.local";
@@ -159,6 +159,17 @@ describe("video messages", () => {
     }
     // As many as fit in a message that the server takes.
     expect(signal({ kind: "offer", call: "a1", sdp: `v=0\n${"c=\n".repeat(3950)}` }).ok).toBe(false);
+  });
+
+  it.each(["\n", "\r", "\r\n"])("have at most a thousand lines, that end in %j", (end) => {
+    const sdp = (lines: number) => ["v=0", ...Array.from({ length: lines - 1 }, () => "a=x")].join(end) + end;
+    const isTaken = (lines: number) => signal({ kind: "answer", call: "a1", sdp: sdp(lines) }).ok;
+    expect([isTaken(140), isTaken(MAX_LINES), isTaken(MAX_LINES + 1), isTaken(2000)]).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 
   it("don't cost much time, whatever is in them", () => {
