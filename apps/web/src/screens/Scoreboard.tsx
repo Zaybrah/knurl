@@ -9,7 +9,7 @@ import {
 } from "@knurl/rules";
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useState, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
 import { DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
@@ -282,7 +282,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
           </h1>
-          <MatchLegs game={game} player={p} />
+          <MatchLegs game={game} player={p} {...(players.length >= 4 && { room: ROW_LEGS })} />
           <span className={`tv-state${bust ? " is-bad" : ""}`}>{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
@@ -351,6 +351,7 @@ function X01Stage({ game, news }: { game: X01State; news: string | null }) {
                   <span>
                     <span className="tv-compact__name">{players[i]}</span>
                     <span className="tv-meta">
+                      <MatchLegs game={game} player={i} room={ROW_LEGS} />
                       {route ? (
                         <span className="brass">{route.join(" ")}</span>
                       ) : (
@@ -455,8 +456,10 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
       </div>
     );
   }
+  // Of a column (see .tv-cricket-all .tv-table), what is left beside about six letters of the name.
+  const legsRoom = Math.min(480, 1616 / players.length) - 136;
   return (
-    <div className="stack" style={{ paddingTop: "calc(var(--k-u) * 40)", gap: "calc(var(--k-u) * 32)" }}>
+    <div className="tv-cricket-all">
       <div className="tv-head">
         <h1 className="tv-name" data-testid="current-player">
           {players[p]}
@@ -468,13 +471,19 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
           label="This visit"
         />
       </div>
-      <table className="tv-table" aria-label="Cricket marks">
+      <table className="tv-table" aria-label="Cricket marks" style={{ "--players": players.length } as CSSProperties}>
         <thead>
           <tr>
             <th />
             {players.map((name, i) => (
-              <th key={i} className={i === p ? "brass" : undefined}>
-                {name} · <span data-testid={`score-${i}`}>{game.points[i]}</span>
+              <th key={i} className={i === p ? "is-now" : undefined}>
+                <span className="tv-cricket-all__head">
+                  <span className="tv-cricket-all__name">{name}</span>
+                  <MatchLegs game={game} player={i} room={legsRoom} />
+                </span>
+                <span data-testid={`score-${i}`}>
+                  <Score size="tv-s" value={game.points[i]!} label={`${game.points[i]} points`} />
+                </span>
               </th>
             ))}
           </tr>
@@ -517,7 +526,7 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
           </h1>
-          <MatchLegs game={game} player={p} />
+          <MatchLegs game={game} player={p} {...(order.length > 0 && { room: ROW_LEGS })} />
           <span className="tv-state">{state}</span>
         </div>
         <span data-testid={`score-${p}`}>
@@ -549,6 +558,7 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
                 <span>
                   <span className="tv-compact__name">{players[i]}</span>
                   <span className="tv-meta">
+                    <MatchLegs game={game} player={i} room={ROW_LEGS} />
                     <span>{game.kind === "bobs27" && next ? `Next: ${next}` : practiceNote(game, i)}</span>
                   </span>
                 </span>
@@ -568,12 +578,25 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
     </div>
   );
 }
-/** Legs won as dots, only in matches of more than one leg. */
-function MatchLegs({ game, player }: { game: GameState; player: number }) {
-  if (game.legsToWin <= 1) return null;
+/** What the circles may take in a compact row, beside a checkout of three darts. The thrower follows it there. */
+const ROW_LEGS = 100;
+
+/**
+ * Legs won as dots, only in matches of more than one leg. `room`: how wide it may be, in units of the TV's canvas. Where the circles don't fit it is a number. By default that is
+ * what the rail leaves beside the longest word of a name, such as Bartholomeus, and the thrower follows it.
+ */
+function MatchLegs({ game, player, room = 172 }: { game: GameState; player: number; room?: number }) {
+  const [won, of] = [game.legsWon[player]!, game.legsToWin];
+  if (of <= 1) return null;
+  if (of * 36 - 12 > room)
+    return (
+      <span className="tv-label tv-legs" role="img" aria-label={`${won} of ${of} legs`}>
+        {won}/{of}
+      </span>
+    );
   return (
-    <span style={{ fontSize: "calc(var(--k-u) * 24)" }}>
-      <Legs won={game.legsWon[player]!} of={game.legsToWin} />
+    <span className="tv-legs">
+      <Legs won={won} of={of} />
     </span>
   );
 }
