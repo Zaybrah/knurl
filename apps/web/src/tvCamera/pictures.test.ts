@@ -4,13 +4,19 @@ import type { ServerMessage } from "@knurl/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OnTv } from "./onTv";
 
-const { reportError, sending, close } = vi.hoisted(() => ({ reportError: vi.fn(), sending: vi.fn(), close: vi.fn() }));
+const { reportError, sending, close, events } = vi.hoisted(() => ({
+  ...{ reportError: vi.fn(), sending: vi.fn(), close: vi.fn() },
+  events: { up: () => {}, lost: () => {} },
+}));
 vi.mock("../errors", () => ({ reportError }));
 vi.mock("./videoLink", () => ({
-  videoLink: () => ({
-    ...{ offer: () => Promise.resolve("v=0"), answered: () => Promise.resolve(), sent: () => Promise.resolve(0) },
-    ...{ sending, close },
-  }),
+  videoLink: (_stream: unknown, given: typeof events) => {
+    Object.assign(events, given);
+    return {
+      ...{ offer: () => Promise.resolve("v=0"), answered: () => Promise.resolve(), sent: () => Promise.resolve(0) },
+      ...{ sending, close },
+    };
+  },
 }));
 
 const drawImage = vi.fn<(...args: unknown[]) => void>();
@@ -20,6 +26,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   drawImage.mockReset();
+  track.contentHint = "";
   vi.stubGlobal("CanvasCaptureMediaStreamTrack", { prototype: { requestFrame: null } });
   vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
   vi.stubGlobal("document", {
@@ -37,8 +44,10 @@ function phone(backend: "webgpu" | "wasm") {
   const onTv = new OnTv("ROOM1");
   // A camera of 30 pictures a second.
   let frozen: number | null = null;
+  const camera = { muted: false };
   const video = {
     videoWidth: 1920,
+    srcObject: { getVideoTracks: () => [camera] },
     getVideoPlaybackQuality: () => ({ totalVideoFrames: frozen ?? Math.floor(performance.now() / 33) + 1 }),
   } as unknown as HTMLVideoElement;
   const received = (m: object) => onTv.received(m as ServerMessage);
@@ -51,8 +60,8 @@ function phone(backend: "webgpu" | "wasm") {
     { clientId: "tv", role: "scoreboard" },
   ];
   received({ type: "members", members });
-  const state = (legWinner: number | null) =>
-    received({ type: "state", seq: 1, game: { id: "g", summary: { finished: false, legWinner } } });
+  const state = (legWinner: number | null, id = "g") =>
+    received({ type: "state", seq: 1, game: { id, summary: { finished: false, legWinner } } });
   state(null);
   const calibration = [
     { x: 960, y: 240 },
@@ -68,7 +77,7 @@ function phone(backend: "webgpu" | "wasm") {
   look();
   drawImage.mockClear();
   return {
-    ...{ onTv, look, state },
+    ...{ onTv, look, state, camera },
     freeze: (on: boolean) => (frozen = on ? Math.floor(performance.now() / 33) + 1 : null),
   };
 }
@@ -95,6 +104,45 @@ it("leaves it to the browser which pictures it takes when it can't be asked, as 
   look();
   expect([drawImage.mock.calls.length, track.requestFrame.mock.calls.length]).toEqual([1, 0]);
   expect(reportError).not.toHaveBeenCalled();
+});
+
+it("starts small again after the picture dropped out, and sharp again in the next game", () => {
+  const { state } = phone("wasm");
+  const again = () => {
+    track.contentHint = "";
+    events.up();
+    events.lost();
+    return track.contentHint;
+  };
+  expect(track.contentHint).toBe("detail");
+  expect(again()).toBe("");
+  expect(captureStream).toHaveBeenCalledTimes(2);
+  expect(again()).toBe("");
+  expect(captureStream).toHaveBeenCalledTimes(3);
+  // The third time is the last one in this game.
+  again();
+  expect(captureStream).toHaveBeenCalledTimes(3);
+  state(null, "next");
+  expect(captureStream).toHaveBeenCalledTimes(4);
+  expect(track.contentHint).toBe("detail");
+});
+
+it.each(["wasm", "webgpu"] as const)("sends no black picture during a phone call: %s", (backend) => {
+  const { onTv, look, camera } = phone(backend);
+  camera.muted = true;
+  // The model can still look, and the board was in the picture a moment ago.
+  for (let i = 0; i < 3; i++) {
+    look();
+    vi.advanceTimersByTime(200);
+  }
+  expect(drawImage).not.toHaveBeenCalled();
+  // Also when the browser goes on counting pictures.
+  vi.advanceTimersByTime(1000);
+  expect(onTv.current().tv).toEqual({ is: "stopped", why: "paused" });
+  camera.muted = false;
+  vi.advanceTimersByTime(200);
+  look();
+  expect(drawImage).toHaveBeenCalled();
 });
 
 it("draws 15 a second beside the looks when the page goes on during a look", () => {

@@ -117,7 +117,7 @@ export class OnTv {
     if (before) this.mine.add(before.me);
     this.tv = new TvCamera({
       send: (to, data) => this.send({ type: "video.signal", to, data }),
-      link: (events) => this.link(events),
+      link: (events, again) => this.link(events, again),
       sends: (sends) => this.set({ sends }),
       changed: (tv) => this.set({ tv }),
       note: (what) => this.measuring.note(what),
@@ -231,7 +231,7 @@ export class OnTv {
     this.tv.update(this.situation);
   }
 
-  private link(events: { up: () => void; lost: () => void }): Link {
+  private link(events: { up: () => void; lost: () => void }, again: boolean): Link {
     this.canvas ??= Object.assign(document.createElement("canvas"), { width: SIDE, height: SIDE });
     const context = this.canvas.getContext("2d", { alpha: false })!;
     // Only the pictures that are asked for. With a number a second the browser keeps time itself, with a clock that also
@@ -240,7 +240,9 @@ export class OnTv {
     const stream = this.canvas.captureStream(canAsk ? 0 : PICTURES_PER_SECOND);
     const track = stream.getVideoTracks()[0]!;
     // Sharp from the start. Without it a browser begins with a picture of 240 wide, and takes up to a minute to grow.
-    track.contentHint = "detail";
+    // But then it leaves out pictures on a weak connection instead of making them smaller, and the TV takes a long gap
+    // for a lost picture. So only until that happens.
+    if (!again) track.contentHint = "detail";
     const link = videoLink(stream, events);
     let passes = true;
     this.time = -1;
@@ -254,7 +256,8 @@ export class OnTv {
       }
     };
     const show = orLost(() => {
-      if (passes && this.draw(context) && canAsk) (track as CanvasCaptureMediaStreamTrack).requestFrame();
+      if (passes && !this.muted() && this.draw(context) && canAsk)
+        (track as CanvasCaptureMediaStreamTrack).requestFrame();
     });
     const next = orLost(() => {
       const moves = this.cameraMoves();
@@ -282,7 +285,11 @@ export class OnTv {
     };
   }
 
-  /** During a phone call the last picture stays, and it would look live on the TV. */
+  /** During a phone call the last picture stays or it turns black, and it would look live on the TV. */
+  private muted(): boolean {
+    return !!(this.video?.srcObject as MediaStream | null)?.getVideoTracks().some((track) => track.muted);
+  }
+
   private cameraMoves(): boolean {
     const { video } = this;
     if (!video?.videoWidth) return false;
@@ -290,7 +297,7 @@ export class OnTv {
     const time = video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
     if (time === this.time) return false;
     this.time = time;
-    return !(video.srcObject as MediaStream | null)?.getVideoTracks().some((track) => track.muted);
+    return !this.muted();
   }
 
   /** The square goes on a canvas that nobody sees, and only that is sent: the rest of the room never leaves the phone. */
