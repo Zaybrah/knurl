@@ -33,7 +33,7 @@ It needs the [camera model](docs/self-hosting.md#camera-model-experimental) on t
 
 [Two or more phones](docs/self-hosting.md#two-or-more-phones) can watch the same board, and each dart then counts once. That works with simulated cameras, but nobody has tried it with two real phones yet.
 
-A camera phone can also [show the board on the TV](docs/self-hosting.md#the-camera-on-the-tv), beside the score: live video, straight over your own Wi-Fi. It's off until someone turns it on.
+A camera phone can also [show the board on the TV](docs/self-hosting.md#the-camera-on-the-tv), beside the score: live video, straight from the phone to that screen. It's off until someone turns it on.
 
 ### Read more
 
