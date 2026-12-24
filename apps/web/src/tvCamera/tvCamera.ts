@@ -8,6 +8,13 @@ export const BELIEVE_MS = 25_000;
 export const NO_BOARD_MS = 10_000;
 /** Fewer looks than this a second, for this long: then the camera misses darts. */
 export const SLOW = { looks: 3, forMs: 5000 };
+/**
+ * So many times in a row without a new picture of the camera, at 15 a second: then it isn't running, and that says
+ * nothing about speed. Not in milliseconds: the model keeps a slow phone busy for longer than that.
+ */
+export const STILL = 7;
+/** And then it is paused, for example during a phone call. */
+export const PAUSED = 15;
 /** So often it may drop out in one game before it waits for the next one. */
 export const MAX_DROPS = 3;
 /** The reason goes over the server and the pictures don't, so it gets a small start. */
@@ -55,8 +62,10 @@ export type TvState =
 
 export interface TvCameraOptions {
   send(to: string, data: VideoSignal): void;
-  /** `lost`: this connection dropped out. */
-  link(lost: () => void): Link;
+  /** `up`: from now on pictures can leave this phone. `lost`: this connection dropped out. */
+  link(events: { up: () => void; lost: () => void }): Link;
+  /** Whether pictures leave this phone now, whatever the screen says about it. */
+  sends(on: boolean): void;
   changed(state: TvState): void;
   /** Why a try ended or the pictures stopped, in a few words, for who wants to know. Never an address. */
   note?(what: string): void;
@@ -69,6 +78,9 @@ interface Try {
   screen: string;
   call: string;
   link: Link;
+  /** The two are connected, and pictures aren't held back. */
+  up: boolean;
+  active: boolean;
   /** The picture has been on the screen. */
   shown: boolean;
   /** When the screen last said that the picture is there, or when it could say so again. */
@@ -101,6 +113,9 @@ export class TvCamera {
   /** When the camera looked, in the last seconds. */
   private looks: number[] = [];
   private sendingSince: number | null = null;
+  /** So many times in a row the camera had no new picture. */
+  private same = 0;
+  private out = false;
 
   constructor(private readonly o: TvCameraOptions) {}
 
@@ -135,8 +150,19 @@ export class TvCamera {
     this.checkSpeed(at);
   }
 
+  /** Many times a second while there is a connection: whether the camera has a new picture since the last time. */
+  camera(moves: boolean, at = performance.now()): void {
+    const before = this.same;
+    this.same = moves ? 0 : before + 1;
+    // What it missed while it stood still doesn't count.
+    if (moves && before >= STILL && this.sendingSince !== null) this.sendingSince = at;
+    if (moves ? before >= PAUSED : this.same === PAUSED) this.safely("the camera's pictures", () => this.settle());
+    this.checkSpeed(at);
+  }
+
   /** Also when no look comes at all. */
   checkSpeed(at = performance.now()): void {
+    if (this.same >= STILL) return;
     while (this.looks.length > 0 && at - this.looks[0]! > SLOW.forMs) this.looks.shift();
     if (this.slow || this.sendingSince === null || at - this.sendingSince < SLOW.forMs) return;
     if (this.looks.length >= SLOW.looks * (SLOW.forMs / 1000)) return;
@@ -196,7 +222,7 @@ export class TvCamera {
       ? "slow"
       : game === null || legOver
         ? "leg-over"
-        : paused
+        : paused || this.same >= PAUSED
           ? "paused"
           : this.noBoard
             ? "no-board"
@@ -226,8 +252,14 @@ export class TvCamera {
   private connect(screen: string): void {
     const call = (this.o.newCall ?? newCall)();
     const at: Try = {
-      ...{ screen, call, shown: false, saidAt: 0, stopped: null, timers: new Set() },
-      link: this.o.link(() => this.safely("a lost connection", () => this.dropped(at, "the connection was lost"))),
+      ...{ screen, call, up: false, active: true, shown: false, saidAt: 0, stopped: null, timers: new Set() },
+      link: this.o.link({
+        up: () => {
+          at.up = true;
+          this.report();
+        },
+        lost: () => this.safely("a lost connection", () => this.dropped(at, "the connection was lost")),
+      }),
     };
     this.at = at;
     this.sendingSince = performance.now();
@@ -240,13 +272,13 @@ export class TvCamera {
 
   private stopOrGoOn(at: Try, reason: StopReason | null): void {
     if (reason === at.stopped) return;
-    const { screen, call, link } = at;
+    const { screen, call } = at;
     const wasStopped = at.stopped !== null;
     at.stopped = reason;
     this.o.note?.(reason === null ? "goes on" : `stops: ${reason}`);
     if (reason === null) {
       this.o.send(screen, { kind: "resumes", call });
-      link.sending(true);
+      this.pass(at, true);
       this.sendingSince = performance.now();
       if (at.shown) this.believe(at);
       else this.later(at, CONNECT_MS, () => !at.shown && at.stopped === null && this.skip(at, "unreachable"));
@@ -257,8 +289,22 @@ export class TvCamera {
     if (wasStopped) return;
     this.later(at, REASON_FIRST_MS, () => {
       if (at.stopped === "slow") this.end();
-      else if (at.stopped !== null) link.sending(false);
+      else if (at.stopped !== null) this.pass(at, false);
     });
+  }
+
+  private pass(at: Try, on: boolean): void {
+    at.link.sending(on);
+    at.active = on;
+    this.report();
+  }
+
+  /** Not by what the screen says: any device in the room can join as one, and take the video without a word. */
+  private report(): void {
+    const out = this.at !== null && this.at.up && this.at.active;
+    if (out === this.out) return;
+    this.out = out;
+    this.o.sends(out);
   }
 
   private believe(at: Try): void {
@@ -299,9 +345,12 @@ export class TvCamera {
     const { at } = this;
     this.at = null;
     this.sendingSince = null;
+    // Nobody looks at the camera's pictures without a connection.
+    this.same = 0;
     if (!at) return;
     for (const timer of at.timers) clearTimeout(timer);
     at.link.close();
+    this.report();
   }
 
   private later(at: Try, ms: number, work: () => unknown): void {

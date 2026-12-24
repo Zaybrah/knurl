@@ -53,7 +53,7 @@ export function Camera({ code }: { code: string }) {
   const log = useCameraLog();
   const training = useTraining(code);
   const ends = useMemo(() => visitEnds(), []);
-  const onTv = useMemo(() => new OnTv(), []);
+  const onTv = useMemo(() => new OnTv(code), [code]);
   const observer = useMemo(
     () => ({
       sent: (c: QueuedCommand) => log.sent(c),

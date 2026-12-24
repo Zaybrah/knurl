@@ -16,7 +16,7 @@ const FAILED = {
 };
 
 /** How it goes, under the switch. */
-export function onTvText({ on, taken, tv }: OnTvState): string | null {
+export function onTvText({ on, sends, taken, tv }: OnTvState): string | null {
   if (!on) return taken ? "The other camera is on the TV now." : null;
   switch (tv.is) {
     case "off":
@@ -25,7 +25,7 @@ export function onTvText({ on, taken, tv }: OnTvState): string | null {
     case "no-screen":
       return "No TV in this room yet.";
     case "connecting":
-      return "Connecting to the TV…";
+      return sends ? "Sending to the TV…" : "Connecting to the TV…";
     case "shown":
       return tv.otherScreens
         ? "On one screen now. To use another, close Knurl on that screen first."
@@ -64,15 +64,26 @@ export function OnTvSwitch({ onTv }: { onTv: OnTv }) {
   );
 }
 
+/**
+ * By what leaves this phone, and not by what the TV says about it: people in front of the camera must never think that
+ * it is off while it isn't.
+ */
+export function onTvSign({ on, available, sends, tv }: OnTvState): string | null {
+  if (sends) return "On TV";
+  if (!available || !on || tv.is === "off") return null;
+  if (tv.is === "waiting") return "On TV during games";
+  const over = tv.is === "failed" || tv.is === "given-up" || (tv.is === "stopped" && tv.why === "slow");
+  return over ? "Not on TV" : "On TV soon";
+}
+
 /** On the camera's picture: whether others see it now. */
 export function OnTvSign({ onTv }: { onTv: OnTv }) {
-  const { available, on, tv } = useSyncExternalStore(onTv.subscribe, onTv.current);
-  if (!available || !on || tv.is === "off") return null;
-  const bad = tv.is !== "shown" && tv.is !== "waiting";
+  const sign = onTvSign(useSyncExternalStore(onTv.subscribe, onTv.current));
+  if (!sign) return null;
   return (
     <p className="on-tv-sign" data-testid="on-tv-sign">
-      {bad ? <span className="dot dot--bad" aria-hidden="true" /> : <Tv aria-hidden="true" />}
-      {tv.is === "shown" ? "On TV" : bad ? "Not on TV" : "On TV during games"}
+      {sign === "Not on TV" ? <span className="dot dot--bad" aria-hidden="true" /> : <Tv aria-hidden="true" />}
+      {sign}
     </p>
   );
 }

@@ -51,7 +51,7 @@ export function measured(
 ): string {
   const one = (n: number) => n.toFixed(1);
   const lines = parts.flatMap((part) => {
-    const minutes = Array.from({ length: Math.ceil(part.ms / MINUTE) }, (_, i) => {
+    const minutes = Array.from({ length: Math.max(1, Math.ceil((part.ms - SPAN_MS) / MINUTE)) }, (_, i) => {
       const n = part.looks.filter((t) => t >= i * MINUTE && t < (i + 1) * MINUTE).length;
       return one(perSecond(n, Math.min(MINUTE, part.ms - i * MINUTE)));
     });

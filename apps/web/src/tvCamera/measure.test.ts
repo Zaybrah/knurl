@@ -8,7 +8,8 @@ const part = (o: Partial<Part>): Part => ({ video: false, ms: 0, looks: [], show
 
 it("says how often the camera looked, minute by minute, and the lowest five seconds", () => {
   const parts = [
-    part({ ms: 120_000, looks: looks(8, 0, 120) }),
+    // A part ends just after its time, and those last looks aren't a minute.
+    part({ ms: 120_040, looks: looks(8, 0, 120.04) }),
     part({
       ...{ video: true, ms: 90_000, shownMs: 81_000, stops: 1, hiddenMs: 3000 },
       looks: [...looks(6, 0, 60), ...looks(2, 60, 70), ...looks(4, 70, 90)],
