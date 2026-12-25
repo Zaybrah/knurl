@@ -1,6 +1,6 @@
 import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl/protocol/training";
 import { browserStore, done } from "../browserStore";
-import { WAITING } from "./phone";
+import { WAITING, WAITING_STORE } from "./phone";
 
 export interface WaitingPicture {
   info: Omit<TrainingPicture, "age">;
@@ -365,7 +365,7 @@ function parsed(text: string): Answer["json"] {
 
 /** In this browser's IndexedDB. A picture's key holds all that its label does, so no picture is read to look through. */
 export function storedShelf(): Shelf {
-  const run = browserStore(WAITING, "pictures");
+  const run = browserStore(WAITING, WAITING_STORE);
   type Key = [id: number, size: number, person: number, at: number, deletes: number];
   const keys = async (s: IDBObjectStore) => (await done(s.getAllKeys())) as Key[];
   return {

@@ -1,3 +1,5 @@
+import { done } from "../browserStore";
+
 export const KEY = "knurl.training";
 
 /** What a phone keeps once its owner turned it on at /training. */
@@ -56,6 +58,36 @@ export function countWholeView(now = Date.now()): boolean {
 
 /** Where pictures wait until they are sent. */
 export const WAITING = "knurl-training";
+export const WAITING_STORE = "pictures";
+
+/**
+ * Throws away all that waits, without the code that makes and sends it. Not by deleting the database: another tab that
+ * has it open, and is asleep, would hold that up.
+ */
+export async function emptyWaiting(): Promise<void> {
+  const request = indexedDB.open(WAITING, 1);
+  let isNew = false;
+  request.onupgradeneeded = () => {
+    // There is none, so nothing waits. This phone doesn't get one now either.
+    isNew = true;
+    request.transaction!.abort();
+  };
+  const db = await done(request).catch((e: unknown) => {
+    if (!isNew) throw e;
+    return null;
+  });
+  if (!db) return;
+  try {
+    const tx = db.transaction(WAITING_STORE, "readwrite");
+    tx.objectStore(WAITING_STORE).clear();
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(tx.error ?? new Error("IndexedDB failed"));
+    });
+  } finally {
+    db.close();
+  }
+}
 
 /**
  * False when this browser keeps nothing: then the phone would have forgotten it after a reload. Without a key, or with

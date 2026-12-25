@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { picturesText } from "../components/Bars";
 import { deleteQuestion, progressText } from "../components/TrainingPanel";
-import type { OutboxState } from "./outbox";
+import { Outbox, type OutboxState, type Shelf } from "./outbox";
 import { savedKey, saveKey } from "./phone";
 import type { TrainingSession } from "./trainingSession";
 import { isSaving, Training } from "./useTraining";
@@ -37,7 +37,10 @@ afterEach(() => {
 
 const quiet: OutboxState = { sent: 0, waiting: 0, thrownAway: false, trouble: null, failingSince: null };
 
-function start({ load = () => Promise.resolve() }: { load?: () => Promise<void> } = {}) {
+function start({
+  load = () => Promise.resolve(),
+  empty = () => Promise.resolve(),
+}: { load?: () => Promise<void>; empty?: () => Promise<void> } = {}) {
   const said: string[] = [];
   const failures: unknown[] = [];
   const allowed: boolean[] = [];
@@ -88,6 +91,7 @@ function start({ load = () => Promise.resolve() }: { load?: () => Promise<void> 
       return { trainingSession: session };
     },
     (e) => failures.push(e),
+    () => (said.push("empty"), empty()),
   );
   training.inRoom({ told: true, paused: false });
   training.control("shown");
@@ -154,7 +158,7 @@ describe("the switch", () => {
     expect(t.said).not.toContain("turnOff");
     saveKey({ ...savedKey()!, saving: false });
     await t.training.changed();
-    expect(t.said.slice(-2)).toEqual(["discard", "turnOff"]);
+    expect(t.said.slice(-3)).toEqual(["discard", "turnOff", "empty"]);
     expect(about()).toMatchObject({ saving: false, known: true });
     t.training.event({ type: "takeout" });
     expect(t.said).not.toContain("event");
@@ -216,6 +220,127 @@ describe("the switch", () => {
     expect(t.failures).toHaveLength(1);
     expect(t.training.current()).toMatchObject({ saving: true, trouble: "not-loaded" });
     expect(isSaving(t.training.current())).toBe(false);
+  });
+});
+
+describe("what waited when it was turned off", () => {
+  /** Two pages after each other on one phone, with what the first one left behind. */
+  function phone() {
+    const kept = new Set([1, 2]);
+    const at = { closed: false, broken: false };
+    const never = () => new Promise<never>(() => undefined);
+    const label = (id: number) => ({ id, size: 1, person: false, at: Date.now(), deletes: 5 });
+    const info = {
+      ...{ room: "ROOM22", game: "g1", turn: 1, why: "dart" as const, board: null, tips: [], moved: false, deletes: 5 },
+      ...{ model: "m", app: "a" },
+    };
+    const shelf: Shelf = {
+      add: never,
+      list: () => Promise.resolve([...kept].map(label)),
+      read: (id) => Promise.resolve(kept.has(id) ? { info, at: Date.now(), jpeg: new ArrayBuffer(1) } : undefined),
+      remove: (ids) => (at.closed ? never() : (ids.forEach((id) => kept.delete(id)), Promise.resolve())),
+    };
+    const failures: unknown[] = [];
+    const page = () => {
+      const training = new Training(
+        "ROOM22",
+        () =>
+          Promise.resolve({
+            trainingSession: () =>
+              ({
+                camera: { allow: () => undefined, discard: () => undefined, release: () => undefined },
+                outbox: new Outbox({ shelf, key: () => "k1", deletes: 5 }),
+              }) as unknown as TrainingSession,
+          }),
+        (e) => failures.push(e),
+        () => (at.broken ? Promise.reject(new Error("no storage")) : (kept.clear(), Promise.resolve())),
+      );
+      training.inRoom({ told: true, paused: false });
+      training.control("shown");
+      return training;
+    };
+    const posted = () => asked.filter((x) => x === "POST /pictures").length;
+    return { kept, at, failures, page, posted };
+  }
+
+  /** The first page turns it off, and closes before anything was deleted. */
+  async function leftBehind() {
+    const p = phone();
+    answers["POST /pictures"] = () => Promise.reject(new TypeError("offline"));
+    const first = p.page();
+    await first.start();
+    await vi.waitFor(() => expect(first.current().waiting).toBe(2));
+    p.at.closed = true;
+    void first.turn(false);
+    expect(first.current().saving).toBe(false);
+    first.stop();
+    await new Promise((r) => setTimeout(r, 20));
+    expect([savedKey()!.saving, p.kept.size]).toEqual([false, 2]);
+    p.at.closed = false;
+    asked = [];
+    answers["POST /pictures"] = () => Response.json({ deletes: 5 }, { status: 201 });
+    return p;
+  }
+
+  it("goes when the next page opens, also when the one before closed too soon", async () => {
+    const p = await leftBehind();
+    const next = p.page();
+    await next.start();
+    await vi.waitFor(() => expect(p.kept.size).toBe(0));
+    await next.turn(true);
+    expect(next.current()).toMatchObject({ saving: true, waiting: 0 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(p.posted()).toBe(0);
+  });
+
+  it("goes before it can be on again, and it stays off for as long as that fails", async () => {
+    const p = await leftBehind();
+    p.at.broken = true;
+    const next = p.page();
+    await next.start();
+    await next.turn(true);
+    expect(next.current()).toMatchObject({ saving: true, trouble: "not-loaded" });
+    expect(isSaving(next.current())).toBe(false);
+    // Also after a reload: the next page must not find it on, with the old ones still there.
+    expect([savedKey()!.saving, p.kept.size, p.posted()]).toEqual([false, 2, 0]);
+    expect(p.failures.length).toBeGreaterThan(0);
+    p.at.broken = false;
+    await next.turn(false);
+    await next.turn(true);
+    expect(next.current()).toMatchObject({ saving: true, waiting: 0, trouble: null });
+    expect([savedKey()!.saving, p.kept.size]).toEqual([true, 0]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(p.posted()).toBe(0);
+  });
+
+  it("stays when the page closes while it is on, and is sent the next time", async () => {
+    const p = phone();
+    answers["POST /pictures"] = () => Promise.reject(new TypeError("offline"));
+    const first = p.page();
+    await first.start();
+    first.stop();
+    answers["POST /pictures"] = () => Response.json({ deletes: 5 }, { status: 201 });
+    asked = [];
+    await p.page().start();
+    await vi.waitFor(() => expect(p.kept.size).toBe(0));
+    expect(p.posted()).toBe(2);
+  });
+
+  it("stays off when someone turns it off again before the old ones are gone", async () => {
+    saveKey({ ...savedKey()!, saving: false });
+    const gone: (() => void)[] = [];
+    const t = start({ empty: () => new Promise((resolve) => gone.push(resolve)) });
+    const opened = t.training.start();
+    await vi.waitFor(() => expect(gone).toHaveLength(1));
+    gone[0]!();
+    await opened;
+    const on = t.training.turn(true);
+    await vi.waitFor(() => expect(gone).toHaveLength(2));
+    expect(savedKey()!.saving).toBe(false);
+    const off = t.training.turn(false);
+    gone[1]!();
+    await Promise.all([on, off]);
+    expect([t.made(), savedKey()!.saving, t.training.current().saving]).toEqual([0, false, false]);
   });
 });
 
