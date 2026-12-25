@@ -26,7 +26,8 @@ export const QUESTION = "Who counts the darts?";
 /**
  * A camera phone and a TV in a new room. `model`: whether the server has one. The camera sees a drawn board: `see` says
  * whether it is in view, and the stand-in model finds a dart in it with `dart`, as sure as `confidence`. `enoughLooks`:
- * with fewer looks a second the phone stops its video on the TV. None by default: this computer can be busy.
+ * with fewer looks a second the phone stops its video on the TV. None by default: this computer can be busy. `close`: the
+ * model finds a board that is larger than the picture, so its numbers aren't in it.
  */
 export async function phone(
   browser: Browser,
@@ -39,10 +40,11 @@ export async function phone(
     chose = "",
     confidence = 0.9,
     enoughLooks = 0,
+    close = false,
   } = {},
 ) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
-  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, confidence }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, confidence, ...(close && { radius: 0.45 }) }));
   let downloads = 0;
   // Also without one: the server under test may have it.
   await ctx.route(`**/models/${manifest.file}`, (route) => {

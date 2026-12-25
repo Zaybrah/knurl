@@ -26,8 +26,8 @@ import {
   mayStillSee,
   missedVisit,
   NOTHING_SEEN_MS,
+  PRESS_HERE,
   PULLING_MS,
-  PUT_STRAIGHT,
   SETTLE_MS,
   STILL_THERE_MS,
   unasked,
@@ -184,6 +184,9 @@ export function CameraModelPage({
   const tone = doubtsTwenty ? "bad" : counting?.unsure ? "neutral" : TONE[status];
   const settings = useRef<HTMLDetailsElement>(null);
   const now = useRef<HTMLDivElement>(null);
+  const question = useRef<HTMLParagraphElement>(null);
+  /** The status opened the settings, for the question. They close when that is over. */
+  const [ledThere, setLedThere] = useState(false);
   // The button goes, and something else would be under the finger. The status says that it worked.
   const countAgain = (after: () => void) => {
     after();
@@ -191,13 +194,33 @@ export function CameraModelPage({
     settings.current!.querySelector("summary")!.focus({ preventScroll: true });
     now.current!.scrollIntoView({ block: "nearest" });
   };
+  useEffect(() => {
+    if (!ledThere || doubts) return;
+    const { activeElement: at, body } = document;
+    // Not when someone is tapping on the board already.
+    const losesFocus = at === body || settings.current!.contains(at);
+    settings.current!.open = false;
+    if (losesFocus) settings.current!.querySelector("summary")!.focus({ preventScroll: true });
+    now.current!.scrollIntoView({ block: "nearest" });
+  }, [ledThere, doubts]);
   const signs = <CameraSigns log={log} training={training} />;
-  const the20 = doubtsTwenty && (
-    <>
-      {!testEvening && <p>{STRAIGHT_TEXT}</p>}
-      <IsThisThe20 twenty={twenty} video={video} onYes={(place) => countAgain(() => twenty.answer(place))} />
-    </>
+  // Whoever picks up the phone to follow the advice loses the board for a moment.
+  const asksTwenty = doubtsTwenty || (ledThere && doubts && playing && useModel && !unavailable);
+  const the20 = asksTwenty && (
+    <IsThisThe20
+      {...{ twenty, video, question }}
+      saysWhy={!playing && !testEvening}
+      away={!doubtsTwenty}
+      onTwenty={(place) => countAgain(() => twenty.answer(place))}
+    />
   );
+  // Only when someone presses for it: people may be tapping a dart.
+  const toQuestion = () => {
+    if (!settings.current!.open) setLedThere(true);
+    settings.current!.open = true;
+    question.current!.focus({ preventScroll: true });
+    question.current!.scrollIntoView({ block: "start" });
+  };
 
   return (
     <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
@@ -231,20 +254,26 @@ export function CameraModelPage({
             <div className="camera-now" ref={now}>
               <p className="camera-status" role="status">
                 <span className={`dot dot--${tone}`} aria-hidden="true" />
-                <span data-testid="detector-status">
-                  {doubtsTwenty
-                    ? CHECK_THE_20
-                    : (counting?.status ??
-                      (status !== "ready"
-                        ? STATUS_TEXT[status]
-                        : testEvening
-                          ? "Watching, not scoring"
-                          : "Board found"))}
-                </span>
+                {playing && doubtsTwenty ? (
+                  <button type="button" className="camera-status__ask" onClick={toQuestion}>
+                    <span data-testid="detector-status">{CHECK_THE_20}</span>
+                  </button>
+                ) : (
+                  <span data-testid="detector-status">
+                    {doubtsTwenty
+                      ? CHECK_THE_20
+                      : (counting?.status ??
+                        (status !== "ready"
+                          ? STATUS_TEXT[status]
+                          : testEvening
+                            ? "Watching, not scoring"
+                            : "Board found"))}
+                  </span>
+                )}
               </p>
               {playing && (
                 <p className="camera-line" role="status" data-testid="counting-line">
-                  {doubtsTwenty && testEvening ? PUT_STRAIGHT : counting?.line}
+                  {doubtsTwenty && testEvening ? PRESS_HERE : counting?.line}
                 </p>
               )}
             </div>
@@ -259,16 +288,11 @@ export function CameraModelPage({
             ) : (
               <>
                 {game && <GameResult game={game} as="h2" className="phone-title" />}
-                <p className="does-it-count" role="status" data-testid="does-it-count">
-                  {doubtsTwenty
-                    ? testEvening
-                      ? PUT_STRAIGHT
-                      : NOT_SURE_TEXT
-                    : withoutGame > 0 && !testEvening
-                      ? seenWithoutGame(withoutGame)
-                      : noGameText(game, testEvening)}
-                </p>
-                {the20}
+                {the20 || (
+                  <p className="does-it-count" role="status" data-testid="does-it-count">
+                    {withoutGame > 0 && !testEvening ? seenWithoutGame(withoutGame) : noGameText(game, testEvening)}
+                  </p>
+                )}
                 {!game && !doubtsTwenty && (
                   <>
                     <Aim status={status} hints={drawn.hints} />
@@ -282,9 +306,13 @@ export function CameraModelPage({
         {children}
       </div>
       <div className="camera-settings">
-        <details ref={settings} data-testid="camera-settings">
-          <summary className={playing && doubtsTwenty ? "is-asking" : undefined}>
-            {playing && doubtsTwenty ? CHECK_THE_20 : "Camera settings"}
+        <details
+          ref={settings}
+          data-testid="camera-settings"
+          onToggle={(e) => !e.currentTarget.open && setLedThere(false)}
+        >
+          <summary className={playing && asksTwenty ? "is-asking" : undefined}>
+            {playing && asksTwenty ? CHECK_THE_20 : "Camera settings"}
           </summary>
           <div className="stack">
             {playing && the20}
@@ -342,9 +370,6 @@ export function CameraModelPage({
 }
 
 const NO_PICTURE: ReadonlySet<DetectorStatus> = new Set(["paused", "error"]);
-const NOT_SURE_TEXT = "The camera isn't counting yet: it isn't sure where the 20 is.";
-const STRAIGHT_TEXT =
-  "Put the phone straight, with the real 20 at the top of the picture. Does it have to stay on its side? Then turn off the rotation lock.";
 
 /** One look without the board is only a miss. After this somebody is in front of it. */
 const LOST_MS = 500;
