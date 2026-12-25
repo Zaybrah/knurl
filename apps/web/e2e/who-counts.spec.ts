@@ -1,6 +1,7 @@
 /** Whether darts count now, and if not, what to do: the camera page and the TV's lobby. SHOTS=<folder> */
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, test } from "@playwright/test";
+import { TURNS_WRONG } from "../src/howGood";
 import { noProblems, phone, shot, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
 import { expectOpen, letCameraCount } from "./helpers";
@@ -19,7 +20,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await expect(answers.first()).toHaveClass(/k-btn--primary/);
     await expect(answers.last()).not.toHaveClass(/k-btn--primary/);
     await expect(answers.last()).toHaveAccessibleDescription(
-      /it's experimental.*a mistake in more than 1 in 3 turns.*so check every dart/,
+      new RegExp(`it's experimental.*a mistake in ${TURNS_WRONG}\\..*so check every turn`),
     );
     expect(await p.camera.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(viewport.height);
     await noProblems(p.camera, "question");
@@ -84,7 +85,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
     await expect(p.counts).toHaveText(NO_GAME);
     await expect(p.camera.getByText("The real 20 must be between the long lines", { exact: false })).toBeVisible();
-    await expect(p.camera.getByText("Experimental: check every dart.")).toBeVisible();
+    await expect(p.camera.getByText("Experimental: check every turn.")).toBeVisible();
     await noProblems(p.camera, "no game");
     await shot(p.camera, `no-game-${size}`);
     // Also with the board out of view.
