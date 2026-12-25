@@ -1,3 +1,4 @@
+import type { CameraStatus, Member } from "@knurl/protocol";
 import { expect, it } from "vitest";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import { gameState, newGame, takeout as endVisit, throwDart, type GameLog, type Segment } from "@knurl/rules";
@@ -5,6 +6,7 @@ import {
   boardEmpty,
   countedAfter,
   countingText,
+  countsTurn,
   mayStillSee,
   missedVisit,
   NOTHING_COUNTED,
@@ -27,7 +29,7 @@ const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
   countingText({
     ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
-    ...{ maybeOut: false, doubtsTwenty: false, leftToPeople: false },
+    ...{ maybeOut: false, doubtsTwenty: false, leftToPeople: false, anotherCounts: false },
     ...o,
   });
 const STARTING = { status: "Starting", line: "Darts don't count yet. Tap them below.", unsure: true };
@@ -79,6 +81,19 @@ it("says that people finish a turn, before it asks or says anything else about t
   expect(left({ connected: false })).toEqual({ status: "Not counting yet", unsure: true, line: undefined });
 });
 
+it("doesn't ask people to tap darts that another camera counts", () => {
+  const said = { status: "Not counting yet", line: "Another camera counts.", unsure: true };
+  for (const why of [{ leftToPeople: true }, { waiting: true }])
+    for (const o of [{}, { darts: 1 }, { darts: 3 }, { over: true }, { maybeOut: true }, { fourth: true }]) {
+      expect(says({ ...why, ...o, anotherCounts: true })).toEqual(said);
+      expect(says({ ...why, ...o, anotherCounts: true, connected: false })).toEqual({ ...said, line: undefined });
+    }
+  expect(says({ leftToPeople: true, anotherCounts: true, doubtsTwenty: true }).status).toBe("Check the 20");
+  // A phone that counts itself says what it always does.
+  expect(says({ anotherCounts: true })).toEqual({ status: "Counting darts" });
+  expect(says({ anotherCounts: true, over: true })).toEqual({ status: "Take the darts out" });
+});
+
 it("says so in the room only when no other camera counts", () => {
   const moved = { clientId: "a", role: "camera" as const, camera: { status: "starting" as const, leavesTurn: 3 } };
   const other = (status: "watching" | "no-board" | "starting") => ({
@@ -87,13 +102,27 @@ it("says so in the room only when no other camera counts", () => {
   });
   const tapping = { clientId: "c", role: "camera" as const };
   const tv = { clientId: "t", role: "scoreboard" as const, name: "TV" };
-  expect(peopleFinish([moved, tapping, tv], 3)).toBe(true);
+  const now = (m: Member) => m.camera?.status;
+  const finish = (members: Member[], turn: number, shown: (m: Member) => CameraStatus | undefined = now) =>
+    peopleFinish(members, shown, turn);
+  expect(finish([moved, tapping, tv], 3)).toBe(true);
   // The next turn: the camera's word can come a moment later.
-  expect(peopleFinish([moved], 4)).toBe(false);
-  expect(peopleFinish([other("watching")], 3)).toBe(false);
-  expect(peopleFinish([moved, other("watching")], 3)).toBe(false);
-  expect(peopleFinish([moved, { ...tapping, name: "Garage rig" }], 3)).toBe(false);
-  for (const status of ["no-board", "starting"] as const) expect(peopleFinish([moved, other(status)], 3)).toBe(true);
+  expect(finish([moved], 4)).toBe(false);
+  expect(finish([other("watching")], 3)).toBe(false);
+  expect(finish([moved, other("watching")], 3)).toBe(false);
+  expect(finish([moved, { ...tapping, name: "Garage rig" }], 3)).toBe(false);
+  for (const status of ["no-board", "starting"] as const) expect(finish([moved, other(status)], 3)).toBe(true);
+  // Somebody is in front of the board to take the darts out. That camera will see it, and end the turn.
+  expect(finish([moved, other("no-board")], 3, (m) => (m === moved ? "starting" : "watching"))).toBe(false);
+  // It asks whether the darts are out: it still counts.
+  const asking = { ...other("watching"), camera: { status: "watching" as const, asksDartsOut: true } };
+  expect(finish([moved, asking], 3)).toBe(false);
+  // One that leaves this turn to people too, whatever else it says.
+  const both = { ...moved, clientId: "b", camera: { status: "watching" as const, leavesTurn: 3 } };
+  expect(finish([moved, both], 3)).toBe(true);
+  expect(countsTurn([both], now, 3)).toBe(false);
+  expect(countsTurn([both], now, 4)).toBe(true);
+  expect(countsTurn([tapping, tv], now, 3)).toBe(false);
 });
 
 it("doesn't ask to tap when nothing can be added to the turn", () => {

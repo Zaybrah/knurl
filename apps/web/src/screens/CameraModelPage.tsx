@@ -20,6 +20,7 @@ import {
   CHECK_THE_20,
   type Counted,
   countingText,
+  countsTurn,
   type CountingText,
   DARTS_OUT_MS,
   mayStillSee,
@@ -35,6 +36,7 @@ import {
 } from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
 import { currentTurn } from "../format";
+import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
@@ -151,6 +153,7 @@ export function CameraModelPage({
   const status: ShownStatus = unavailable ? "unavailable" : detected;
   const withoutGame = unasked(counted.darts);
   const others = room.members.filter((m) => m.role === "camera" && m.clientId !== room.clientId);
+  const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
   const othersCount = testEvening || unavailable ? null : othersCountText(others);
   const { doubts, sees } = useSyncExternalStore(twenty.subscribe, twenty.current);
   // Without a picture, or without the board in it, that comes first.
@@ -165,6 +168,7 @@ export function CameraModelPage({
     // What another camera counted, this one may just have seen later.
     alone: others.every(isIdle),
     othersSee: others.some(mayStillSee),
+    anotherCounts: game !== null && countsTurn(others, shown, game.turnIndex),
     status,
     doubtsTwenty,
     seesBoard: status === "ready" && !lost,
@@ -356,6 +360,7 @@ function useCounting({
   connected,
   alone,
   othersSee,
+  anotherCounts,
   status,
   doubtsTwenty,
   seesBoard,
@@ -373,6 +378,8 @@ function useCounting({
   alone: boolean;
   /** Another camera may still see the darts. */
   othersSee: boolean;
+  /** Another camera counts the darts of this turn. */
+  anotherCounts: boolean;
   status: ShownStatus;
   doubtsTwenty: boolean;
   /** Now, while `status` waits a few seconds before it says that the board is gone. */
@@ -403,7 +410,7 @@ function useCounting({
   const said =
     game && place
       ? countingText({
-          ...{ status, doubtsTwenty, leftToPeople, waiting: waiting !== null, settling: !settled },
+          ...{ status, doubtsTwenty, leftToPeople, anotherCounts, waiting: waiting !== null, settling: !settled },
           ...{ darts, over: game.turnClosed, connected },
           // Another camera still sees them, or it will end the turn.
           maybeOut: unsure && !othersSee,

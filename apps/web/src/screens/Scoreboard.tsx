@@ -93,7 +93,7 @@ export function Scoreboard({ code }: { code: string }) {
     `Darts out? ${room.members.some((m) => m.role === "remote") ? "Press Next" : "Press it on the phone"}`;
   const finish =
     !room.testEvening &&
-    peopleFinish(room.members, game.turnIndex) &&
+    peopleFinish(room.members, shown, game.turnIndex) &&
     (room.members.some((m) => m.role === "remote") ? "Tap the rest, then press Next" : "Finish this turn on the phone");
   const news = finish || asks || (check && CHECK_DARTS) || null;
   return (

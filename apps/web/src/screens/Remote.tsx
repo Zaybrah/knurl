@@ -18,6 +18,7 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
 import { peopleFinish } from "../counting";
+import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
 import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
@@ -127,6 +128,7 @@ export function Remote({ code }: { code: string }) {
     [snapshot, room.pending],
   );
   const game = view?.game ?? null;
+  const shownCameras = useShownCameras(room.members, LOST_IN_GAME_MS);
   // Two-tap correction: tap a dart slot, then tap where the dart really landed.
   const [selection, setSelection] = useState<SlotRef | null>(null);
   // Put back only applies to the turn it came from: same game, same turn, same number of darts.
@@ -274,7 +276,8 @@ export function Remote({ code }: { code: string }) {
     previous !== undefined && room.fourthDart === previous.turn && !lastDart && !current.entered && !game.turnClosed;
   // Not once something was tapped here that is still on its way: that answers it.
   const asksOut = room.dartsOut === game.turnIndex && room.pending.length === 0;
-  const finish = !room.testEvening && game.legWinner === null && peopleFinish(room.members, game.turnIndex);
+  const finish =
+    !room.testEvening && game.legWinner === null && peopleFinish(room.members, shownCameras, game.turnIndex);
   const hadFourth = !totalMode && ((room.fourthDart === game.turnIndex && !asksOut) || lastHadFourth);
   // Where the row with the last visit is hidden, its darts stand in the slots that the next player doesn't need yet.
   const picked = selected?.fourth ? turnAt(game, selected.turn) : undefined;
@@ -529,7 +532,7 @@ export function Remote({ code }: { code: string }) {
                     : selected
                       ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
                       : finish
-                        ? "The camera moved. Tap the rest of this turn, then press Next player."
+                        ? "The camera isn't counting this turn. Tap the rest, then press Next player."
                         : asksOut && !game.turnClosed
                           ? "Darts out? Press Next player. If not, throw on."
                           : hadFourth

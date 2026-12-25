@@ -150,7 +150,9 @@ test("during a game no dart counts until someone says that it is the 20, and peo
   await p.ctx.close();
 });
 
-test("the TV and the remote say that people finish the turn of a camera that moved", async ({ page: tv }) => {
+test("the TV and the remote say that people finish the turn when the camera leaves it to them", async ({
+  page: tv,
+}) => {
   const { start, hand, code } = await room(tv);
   const camera = (m: object) => handled(tv, "camera", { type: "camera.status", ...m });
   const shot = async (page: typeof tv, name: string) => {
@@ -185,10 +187,10 @@ test("the TV and the remote say that people finish the turn of a camera that mov
   await expectOpen(remote);
   await fits("Tap the rest, then press Next", "finish-tv-remote");
   const hint = remote.getByTestId("remote-hint");
-  const MOVED = "The camera moved. Tap the rest of this turn, then press Next player.";
-  await expect(hint).toHaveText(MOVED);
+  const FINISH = "The camera isn't counting this turn. Tap the rest, then press Next player.";
+  await expect(hint).toHaveText(FINISH);
   expect(await hint.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
-  await noProblems(remote, "the remote says that the camera moved");
+  await noProblems(remote, "the remote says that the camera isn't counting this turn");
   await shot(remote, "finish-remote-320");
   // Also with the turn full, when somebody still has to press.
   for (const segment of ["S5", "D3"]) await hand({ type: "throw", dart: { segment } });
