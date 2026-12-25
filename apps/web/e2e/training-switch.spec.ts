@@ -235,6 +235,54 @@ test.describe("the switch for training pictures", () => {
     await p.ctx.close();
   });
 
+  test("never sends what waited when it was turned off, also when the page closes at that moment", async ({
+    browser,
+  }) => {
+    const p = await trainingPhone(browser);
+    /** How many wait on this phone, read from its storage. */
+    const waiting = () =>
+      p.camera.evaluate(async () => {
+        if (!(await indexedDB.databases()).some((d) => d.name === "knurl-training")) return 0;
+        const db = await new Promise<IDBDatabase>((resolve) => {
+          const r = indexedDB.open("knurl-training");
+          r.onsuccess = () => resolve(r.result);
+        });
+        const n = await new Promise<number>((resolve) => {
+          const r = db.transaction("pictures").objectStore("pictures").count();
+          r.onsuccess = () => resolve(r.result);
+        });
+        db.close();
+        return n;
+      });
+    await p.camera.route(PICTURES, (route) => route.abort());
+    await p.go();
+    await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
+    await settings(p);
+    await expect(progress(p)).toContainText("2 waiting");
+    await p.camera.getByLabel("Scoring source").selectOption("manual");
+    // The page closes after "Off", and before anything is deleted: until then this one deletes nothing.
+    await p.camera.evaluate(() => {
+      const nothing = function (this: IDBObjectStore) {
+        return this.count();
+      };
+      Object.assign(IDBObjectStore.prototype, { delete: nothing, clear: nothing });
+    });
+    await toggle(p).uncheck();
+    await expect(p.camera.getByText("Off. No pictures are saved.")).toBeVisible();
+    expect(await waiting()).toBe(2);
+    await p.camera.unroute(PICTURES);
+    p.sent.length = 0;
+    await p.camera.reload();
+    await expect(toggle(p)).not.toBeChecked();
+    await expect.poll(waiting).toBe(0);
+    await toggle(p).check();
+    await expect(progress(p)).toHaveText("0 sent · 0 waiting");
+    await p.camera.waitForTimeout(1500);
+    expect(p.sent).toEqual([]);
+    await expect(progress(p)).toHaveText("0 sent · 0 waiting");
+    await p.ctx.close();
+  });
+
   test("says that it stopped, on the phone and on the TV", async ({ browser }) => {
     const p = await trainingPhone(browser);
     const board = await tv(p);

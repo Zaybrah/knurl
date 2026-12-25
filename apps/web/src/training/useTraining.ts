@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { reportError } from "../errors";
 import type { Look, Score } from "./chooser";
 import type { Trouble } from "./outbox";
-import { KEY, saveDeletes, savedKey, saveKey } from "./phone";
+import { emptyWaiting, KEY, saveDeletes, savedKey, saveKey } from "./phone";
 import type { TrainingSession } from "./trainingSession";
 import type { RoomConnection } from "../useRoom";
 
@@ -72,6 +72,7 @@ export class Training {
     private readonly load: () => Promise<{ trainingSession: (room: string) => TrainingSession }> = () =>
       import("./trainingSession"),
     private readonly failed: (e: unknown) => void = reportError,
+    private readonly empty: () => Promise<void> = emptyWaiting,
   ) {
     const saving = savedKey()?.saving ?? false;
     this.state = {
@@ -95,6 +96,8 @@ export class Training {
 
   async start(): Promise<void> {
     this.open = true;
+    // It says off as soon as someone turns it off. A page that closes right then hasn't deleted what waited yet.
+    if (!this.state.saving) void this.sweep();
     await Promise.all([this.begin(), this.count().catch(() => undefined)]);
   }
 
@@ -107,10 +110,35 @@ export class Training {
   }
 
   async turn(on: boolean): Promise<void> {
-    const mine = savedKey();
-    if (mine) saveKey({ ...mine, saving: on });
     this.update({ saving: on });
-    return on ? this.begin() : this.end();
+    if (!on) {
+      this.keep(false);
+      // Also when the code that makes and sends them isn't there, or couldn't delete them.
+      await Promise.all([this.end(), this.sweep()]);
+      return;
+    }
+    // What is left from before goes first. Only then does this phone remember that it is on: a page that opens with it on
+    // sends all it finds.
+    await this.closing;
+    try {
+      await this.empty();
+    } catch (e) {
+      this.failed(e);
+      return this.update({ trouble: "not-loaded" });
+    }
+    if (!this.state.saving) return;
+    this.keep(true);
+    return this.begin();
+  }
+
+  /** Throws away what waits, after what the last session still does. */
+  private sweep(): Promise<void> {
+    return (this.closing = this.closing.then(this.empty).catch((e: unknown) => this.failed(e)));
+  }
+
+  private keep(saving: boolean): void {
+    const mine = savedKey();
+    if (mine) saveKey({ ...mine, saving });
   }
 
   /** Another tab changed what this phone keeps: this one follows. */
