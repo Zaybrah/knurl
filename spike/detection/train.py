@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import ConcatDataset, DataLoader, RandomSampler
+from torch.utils.data import ConcatDataset, DataLoader, RandomSampler, Sampler
 
 from dataset import DartsDataset, ThreadLoader, load_split
 from evaluate import evaluate_outputs, run_model
@@ -19,6 +19,25 @@ from model import DartNet, focal_loss, offset_loss
 def worker_init(_):
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
+
+
+class MixSampler(Sampler):
+    """A fixed share of every epoch comes from the end of the dataset (the made-up pictures), however many there are."""
+
+    def __init__(self, n_real, n_made, share, size, generator=None):
+        self.n_real, self.n_made, self.size, self.generator = n_real, n_made, size, generator
+        self.k = min(round(size * share), n_made)
+        if size - self.k > n_real:
+            raise ValueError(f"{size - self.k} real pictures needed for an epoch, only {n_real} there")
+
+    def __len__(self):
+        return self.size
+
+    def __iter__(self):
+        real = torch.randperm(self.n_real, generator=self.generator)[:self.size - self.k]
+        made = torch.randperm(self.n_made, generator=self.generator)[:self.k] + self.n_real
+        both = torch.cat([real, made])
+        return iter(both[torch.randperm(len(both), generator=self.generator)].tolist())
 
 
 def main():
@@ -43,19 +62,25 @@ def main():
                     help="also checkpoint every N steps within an epoch (needs --thread_loader)")
     ap.add_argument("--init", default=None, help="start from these weights (fine-tuning)")
     ap.add_argument("--init_ssl", default=None, help="start from pretrain.py weights (all but the output heads)")
-    ap.add_argument("--device", default="cpu", help="cpu or xpu (Intel GPU)")
+    ap.add_argument("--device", default="cpu", help="cpu, xpu (Intel GPU) or cuda")
     ap.add_argument("--from_scratch", action="store_true",
                     help="random initialisation instead of torchvision's ImageNet weights (whose terms derive from ImageNet's)")
-    ap.add_argument("--amp", action="store_true", help="bfloat16 autocast (xpu)")
+    ap.add_argument("--amp", action="store_true", help="bfloat16 autocast (xpu or cuda)")
     ap.add_argument("--made", default=None, help="folder with made-up pictures")
     ap.add_argument("--made_share", type=float, default=0.45)
+    ap.add_argument("--made_sets", default="train", help="comma-separated sets in that folder to train on")
+    ap.add_argument("--made_check", default="check", help="the set to choose the epoch with")
+    ap.add_argument("--fixed_share", action="store_true", help="exactly --made_share of every epoch is made up (needs --epoch_size)")
+    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--epoch_size", type=int, default=0, help="samples per epoch (default: whole train set)")
     args = ap.parse_args()
     if args.save_every and not args.thread_loader:
         ap.error("--save_every needs --thread_loader")
+    if args.fixed_share and not (args.made and args.epoch_size):
+        ap.error("--fixed_share needs --made and --epoch_size")
     os.makedirs(args.out, exist_ok=True)
     torch.set_num_threads(args.threads)
-    torch.manual_seed(0)
+    torch.manual_seed(args.seed)
 
     d1 = DartsDataset(load_split(args.labels, "d1", "train"), args.images, args.size, train=True)
     d2 = DartsDataset(load_split(args.labels, "d2", "train"), args.images, args.size, train=True, seed=1)
@@ -67,15 +92,19 @@ def main():
         tiles = [cv2.cvtColor(cv2.imread(p, cv2.IMREAD_UNCHANGED), cv2.COLOR_BGRA2RGBA) for p in sorted(glob.glob(args.made + "/tiles/*.png"))]
         for p in parts:
             p.tiles = tiles
-        made = pd.read_pickle(args.made + "/train.pkl")
+        made = pd.concat([pd.read_pickle(f"{args.made}/{s}.pkl") for s in args.made_sets.split(",")], ignore_index=True)
+        n_real = sum(map(len, parts))
         # Never more made-up pictures than real ones.
         times = max(1, round(args.made_share / (1 - args.made_share) * sum(map(len, parts)) / len(made)))
         parts += [DartsDataset(made, args.made + "/images", args.size, train=True, seed=100 + k) for k in range(times)]
-        val["made"] = DartsDataset(pd.read_pickle(args.made + "/check.pkl"), args.made + "/images", args.size)
+        val["made"] = DartsDataset(pd.read_pickle(f"{args.made}/{args.made_check}.pkl"), args.made + "/images", args.size)
         print(f"made-up {len(made)} x {times} of {sum(map(len, parts))}, tiles {len(tiles)}", flush=True)
     train_ds = ConcatDataset(parts)
-    sampler = RandomSampler(train_ds, replacement=False, num_samples=args.epoch_size or len(train_ds),
-                            generator=torch.Generator() if args.save_every else None)
+    gen = torch.Generator() if args.save_every else None
+    if args.fixed_share:
+        sampler = MixSampler(n_real, len(train_ds) - n_real, args.made_share, args.epoch_size, gen)
+    else:
+        sampler = RandomSampler(train_ds, replacement=False, num_samples=args.epoch_size or len(train_ds), generator=gen)
     if args.thread_loader:
         cv2.setNumThreads(1)
         loader = ThreadLoader(train_ds, args.batch, sampler, args.workers)
@@ -110,7 +139,7 @@ def main():
         it0, agg0, sec0 = ck.get("it", 0), ck.get("agg", agg0), ck.get("sec", 0.0)
         if it0 and not args.save_every:
             ap.error(f"{args.resume} was saved {it0} steps into an epoch; resume it with --thread_loader --save_every N")
-        torch.manual_seed(start * 100000 + it0)  # otherwise a resumed run replays the samples and augmentation of epoch 0
+        torch.manual_seed(args.seed * 10000019 + start * 100000 + it0)  # otherwise a resumed run replays the samples and augmentation of epoch 0
 
     print(f"train images/epoch={len(train_ds)} steps/epoch={len(loader)}", flush=True)
     step = start * len(loader) + it0
@@ -127,7 +156,7 @@ def main():
         t0 = time.time() - sec0
         agg = np.array(agg0)
         if args.save_every:
-            sampler.generator.manual_seed(epoch)  # a mid-epoch resume must rebuild this epoch's order
+            gen.manual_seed(args.seed * 1000 + epoch)  # a mid-epoch resume must rebuild this epoch's order
             loader.skip = it0
         for i, (img, tgt) in enumerate(loader, start=it0):
             img = img.to(dev, non_blocking=True).contiguous(memory_format=torch.channels_last)

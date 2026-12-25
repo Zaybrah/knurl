@@ -1,6 +1,6 @@
 # Pictures of made-up boards
 
-Model 0.2.0 is trained on DeepDarts and on 6,500 of these. Everything in them is made by these scripts: the boards, the darts, the walls and the light. There are no textures, 3D models or photos from others in them. The letters are drawn with the typefaces that come with Windows, so `gen.py` needs Windows, or other paths in `FONTS`.
+Model 0.2.0 is trained on DeepDarts and on 6,500 of these, and 0.3.0 on 50,000 more (see [below](#worn-cracked-and-empty-boards)). Everything in them is made by these scripts: the boards, the darts, the walls and the light. There are no textures, 3D models or photos from others in them. The letters are drawn with the typefaces that come with Windows, so `gen.py` needs Windows, or other paths in `FONTS`.
 
 The pictures themselves are not in git. They go to the folder in `KNURL_MADE_UP`, by default `knurl-work/synth` next to the repository.
 
@@ -17,5 +17,34 @@ python made_up/choose.py <run>
 ```
 
 - With 0 boards, `gen.py` only makes the loose print (`tiles`).
-- `render.py` skips what is there already, so it can be stopped and started again. Blender ran at 1 to 2 seconds a picture on an Intel graphics chip, and sometimes reports "Shadow buffer full": then shadows are missing in that picture.
+- `render.py` skips what is there already, so it can be stopped and started again. Blender ran at 1 to 2 seconds a picture on an Intel graphics chip, and sometimes reports "Shadow buffer full": then shadows are missing in that picture. `KNURL_SHADOW_POOL` sets the room for shadows in MB (512).
+- `finish.py` leaves out the pictures where Blender reported that, and can run while Blender is still busy.
 - `choose.py` has the figures of model 0.1.0 on the DeepDarts validation photos in it.
+
+## Worn, cracked and empty boards
+
+`--worn` makes another mix: wide dark cracks, faded and yellowed boards, 30% without darts, more views from the side, and flights that hide their own tip. Without it, `gen.py` makes the same pictures as for 0.2.0.
+
+First two test sets, with names, typefaces and flights that aren't in the training. One is only for choosing the round, the other only for judging the result:
+
+```powershell
+foreach ($t in @('choose', 9101), @('judge', 9201)) {
+  python made_up/gen.py check 40 300 $t[1] --name $t[0] --worn
+  blender -b --factory-startup -P made_up/render.py -- $t[0] BLENDER_EEVEE 0 300
+  python made_up/finish.py $t[0] drop
+}
+```
+
+To compare models that were trained on different PCs, copy `choose` instead of making it again: another video card can draw it a little differently. Keep `judge` on one PC and measure every model there.
+
+Then the whole night, with the number of boards, pictures and rounds as options:
+
+```powershell
+made_up/night.ps1 -Work <knurl-work> -Python <python> -Device cuda -Init <0.2.0 checkpoint> -Baseline <0.2.0 .onnx> -Run <run> -Boards 1500 -Pictures 20000 -Seed 6262 -MaxRounds 40 -MinutesPerRound 5
+```
+
+**Model 0.3.0** was made with two of these sets, one after the other, from the checkpoint of 0.2.0: `-Name train2 -Boards 1500 -Pictures 20000 -Seed 6262` and `-Name train3 -Boards 2250 -Pictures 30000 -Seed 7272`. The training that became 0.3.0 used both, with `-Also 'train,train2' -TrainSeed 2 -MaxRounds 80`.
+
+- It can be stopped and started again. The end times are fixed at the first start.
+- `--fixed_share` in `train.py` keeps the share of made-up pictures at 45% of a round, however many there are.
+- `steady.py` counts how often a dart drops out of sight over 24 looks at the same picture, and the false darts beside real ones and on empty boards.

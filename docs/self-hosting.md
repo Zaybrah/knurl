@@ -62,15 +62,15 @@ A tunnel such as Tailscale (`tailscale serve 8080`) or Cloudflare Tunnel gives y
 
 The camera role can score darts automatically with the Knurl detection model. The model isn't in git, and only in the image if you ask for it: until a server has the file, the camera page offers only tapping, and says that the camera can't count on this server.
 
-**Don't expect too much of it yet.** On 14 photos of the one real board we have tried, which it had never seen, the current model got 33 of 42 darts right, but it also saw 7 darts that weren't there, and made a mistake in 7 of the 14 turns. We don't know yet how it does on other boards, or on live video. On its test photos it gets 94% right, but those are of boards it was trained on. So players have to check each dart. Tapping always works, with or without the model. On a worn board that is small in the picture and seen from the side, it can count darts that aren't there, and end turns by itself. Tap in the darts there.
+**Don't expect too much of it yet.** On 14 photos of the one real board we have tried, which it wasn't trained on, the current model got 36 of 42 darts right, but it also saw 6 darts that weren't there, and made a mistake in 5 of the 14 turns. We don't know yet how it does on other boards, or on a real phone. On its test photos it gets 95% right, but those are of boards it was trained on. So players have to check each dart. Tapping always works, with or without the model. It can count darts that aren't there, most of all on a worn board. Tap in the darts there if it keeps doing that.
 
-The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.2.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
+The file is named after its version in [`packages/detector-onnx/model.json`](../packages/detector-onnx/model.json) (for example `knurl-darts-0.3.0.onnx`) and is served from `/models/`. Once it's there, a phone that opens the camera page is asked once who counts the darts: **Tap in the darts myself**, or **Try the camera**. The choice is remembered per phone, and can be changed there later. The camera page needs HTTPS (see above).
 
 - **Build it into the image** with the `KNURL_CAMERA_MODEL` build argument, which is off by default:
   `KNURL_CAMERA_MODEL=true docker compose up -d --build`, or `docker build --build-arg KNURL_CAMERA_MODEL=true -t knurl .`
   The build downloads the model from its GitHub release (about 12.5 MB, which the image grows by) and fails if the download fails or the file's SHA-256 is wrong. With Compose, put `KNURL_CAMERA_MODEL=true` in a `.env` file next to `docker-compose.yml`, so later updates keep the model.
 - **With an image that doesn't have it**, mount the file read-only into the public folder:
-  `docker run ... -v ./knurl-darts-0.2.0.onnx:/app/public/models/knurl-darts-0.2.0.onnx:ro knurl`
+  `docker run ... -v ./knurl-darts-0.3.0.onnx:/app/public/models/knurl-darts-0.3.0.onnx:ro knurl`
   A file copied into `/app/public/models/` of a running container works too, without a restart.
 - **Without Docker**, before building the web app, fetch it into `apps/web/public/models`. The script checks the file's SHA-256 and fails on a mismatch:
   `pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models` (or `--from <file>` for a file you already have).
@@ -113,7 +113,7 @@ If one phone stops or loses the board, the others go on.
 - A dart next to a wire can change in the first 2 seconds, for example from T20 to T1, when the second phone sees it on the other side. A game that seemed won can go on because of that, or the other way around. The caller on the TV waits a second for it.
 - If the darts come out before the third one was thrown, the turn can wait up to 5 seconds, when the other phone still sees them. **Next player** on a remote always works at once.
 
-**What the tests say, and what they don't:** in simulated games, two cameras got more turns completely right than one. Those cameras made the mistakes that the first model, 0.1.0, made on its own test photos, and we assumed that two phones don't make the same mistakes. So we can't say how many turns come out right with two phones and the current model. With one phone, it made a mistake in half of the turns on the one real board we have tried.
+**What the tests say, and what they don't:** in simulated games, two cameras got more turns completely right than one. Those cameras made the mistakes that the first model, 0.1.0, made on its own test photos, and we assumed that two phones don't make the same mistakes. So we can't say how many turns come out right with two phones and the current model. With one phone, it made a mistake in more than 1 in 3 turns, on photos of the one real board we have tried.
 
 If you try it, a [camera log](camera-log.md) on both phones shows afterwards what each of them saw. For your own cameras, see [several cameras](protocol.md#several-cameras-view) in the protocol.
 

@@ -17,7 +17,7 @@ const EMPTY_FRAMES = 3;
 const MAX_TIPS = 10;
 
 /** Model files of earlier versions, which a phone can still have in its browser's cache. */
-const OLD_MODELS = ["knurl-darts-0.1.0.onnx"].filter((file) => file !== manifest.file);
+const OLD_MODELS = ["knurl-darts-0.1.0.onnx", "knurl-darts-0.2.0.onnx"].filter((file) => file !== manifest.file);
 
 /**
  * Frees the 12.5 MB that an earlier model takes on this phone. A page can't delete from the browser's cache, but it can

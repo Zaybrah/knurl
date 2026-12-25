@@ -42,19 +42,19 @@ Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `par
 
 The model is not in git. Each version is published as a GitHub Release asset (tag `model-v<version>`) with a model card and a SHA-256. [`model.json`](model.json) names the current version, its download URL and its hash.
 
-The current model, 0.2.0, is **experimental**. On 14 photos of one real board that it had never seen, it gets 33 of 42 darts right, where 0.1.0 got 16. It also sees 7 darts that aren't there, and makes a mistake in 7 of the 14 turns. That is one board, on photos: it was not tested on live video. On the DeepDarts test photos it scores 94.2% of darts correctly (89.6% on angled ones), a little less than 0.1.0 (94.9%); those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.2.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.2.0).
+The current model, 0.3.0, is **experimental**. On 14 photos of one real board that it wasn't trained on, it gets 36 of 42 darts right, where 0.2.0 got 33. It also sees 6 darts that aren't there, and makes a mistake in 5 of the 14 turns. That is one board, on photos that were used for the earlier models too, and the difference with 0.2.0 can be chance: it was not tested on a real phone. On empty boards it sees far fewer darts that aren't there: 1 on five photos, where 0.2.0 saw 10. On the DeepDarts test photos it scores 94.9% of darts correctly (88.6% on angled ones); those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.3.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.3.0).
 
 ```powershell
 pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models
 # or, offline / self-hosted, from a file you already have:
-node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.2.0.onnx
+node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.3.0.onnx
 ```
 
 The script writes `<out>/<file>` with the versioned name from `model.json`, skips the download when a file with the right hash is already there, and exits non-zero on a hash mismatch so a build fails instead of serving a wrong model.
 
 To serve it from a web app:
 
-- Serve the model as a static file, for example `/models/knurl-darts-0.2.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
+- Serve the model as a static file, for example `/models/knurl-darts-0.3.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
 - Serve onnxruntime-web's `ort-wasm-simd-threaded*.wasm` and `*.mjs` files (from `node_modules/onnxruntime-web/dist/`) and point `ort.env.wasm.wasmPaths` at them. Serve `.wasm` as `application/wasm`.
 - The camera needs HTTPS.
 - Optional but worth it: send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on the camera page. With them the WASM fallback can use several threads, which is several times faster on phones without WebGPU. They also block cross-origin resources without CORP/CORS headers on that page.
