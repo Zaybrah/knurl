@@ -138,7 +138,8 @@ export const COUNTS = "Counting darts";
 /** Its darts are in the score already, or will be: tapping them would count them twice. */
 const ANOTHER_COUNTS = { status: "Not counting yet", line: "Another camera counts.", unsure: true } as const;
 export const CHECK_THE_20 = "Check the 20";
-export const PUT_STRAIGHT = "Put the phone straight.";
+/** The status above it is a button then, for this line too. */
+export const PRESS_HERE = "Press here.";
 
 export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
   status: "Board empty?",
@@ -150,7 +151,7 @@ export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
 export function countingText(now: Parameters<typeof text>[0] & Hands): CountingText {
   const said = text(now);
   // That helps without a connection too.
-  if (now.doubtsTwenty && !now.connected) return { ...said, line: PUT_STRAIGHT };
+  if (now.doubtsTwenty && !now.connected) return { ...said, line: PRESS_HERE };
   return now.connected ? said : { ...said, line: undefined };
 }
 
@@ -199,7 +200,7 @@ function text({
   hint: SpotHint | null;
   maybeOut: boolean;
 }): CountingText {
-  if (doubtsTwenty) return { status: CHECK_THE_20, line: `${PUT_STRAIGHT}${over ? "" : " Tap until then."}` };
+  if (doubtsTwenty) return { status: CHECK_THE_20, line: `${PRESS_HERE}${over ? "" : " Until then, tap your darts."}` };
   if (status === "starting" || (status === "ready" && waiting && settling))
     return { status: "Starting", line: `Darts don't count yet.${over ? "" : " Tap them below."}`, unsure: true };
   if (status !== "ready") return over ? {} : { line: "Tap darts below." };

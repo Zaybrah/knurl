@@ -1,15 +1,21 @@
 /** The camera isn't sure which number is the 20, so it doesn't count and people are asked. SHOTS=<folder> */
-import { expect, test, type Browser } from "@playwright/test";
+import { expect, test, type Browser, type Locator } from "@playwright/test";
 import { noProblems, phone, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
 import { expectOpen, handled } from "./helpers";
 import { room } from "./tv-room";
 
-const INSTRUCTION = /^Put the phone straight, with the real 20 at the top of the picture\./;
+const QUESTION = "Which number is between the blue lines?";
+const ADVICE =
+  /^Another number, or none to read\? Put the phone straight, with the real 20 at the top of the picture\./;
+const bottom = async (of: Locator) => {
+  const { y, height } = (await of.boundingBox())!;
+  return y + height;
+};
 
-/** A phone of 320 x 568, on which the check doesn't agree (see drawn-dart.ts). */
-async function start(browser: Browser) {
-  const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"] });
+/** A phone on which the check doesn't agree (see drawn-dart.ts). */
+async function start(browser: Browser, { viewport = SIZES["320x568"], close = false } = {}) {
+  const p = await phone(browser, { chose: "model", dart: false, viewport, close });
   await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
   await p.ctx.addInitScript(() =>
     Object.assign(window, { doubtsTwenty: sessionStorage.getItem("e2e.doubts") === "yes" }),
@@ -31,26 +37,36 @@ async function start(browser: Browser) {
   };
   return {
     ...{ ...p, doubts, reload, shot },
-    yes: p.camera.getByRole("button", { name: "Yes, this is the 20" }),
+    twenty: p.camera.getByRole("button", { name: "20", exact: true }),
+    another: p.camera.getByRole("button", { name: "Another number" }),
+    question: p.camera.getByTestId("the-20-question"),
+    /** The status, which is a button during a game. */
+    press: p.camera.getByRole("button", { name: "Check the 20" }),
     block: p.camera.getByTestId("is-this-the-20"),
     summary: p.camera.locator("[data-testid=camera-settings] > summary"),
-    instruction: p.camera.getByText(INSTRUCTION),
+    advice: p.camera.getByText(ADVICE),
     /** The "20" of the drawn board. */
     label: p.camera.locator(".camera-picture text", { hasText: /^20$/ }),
   };
 }
 
-test("without a game it asks to put the phone straight, and goes on by itself or after an answer", async ({
-  browser,
-}) => {
+test("without a game it asks which number it is, and goes on by itself or after an answer", async ({ browser }) => {
   test.setTimeout(120_000);
   const p = await start(browser);
   await p.reload();
-  await expect(p.counts).toHaveText("The camera isn't counting yet: it isn't sure where the 20 is.");
-  await expect(p.instruction).toBeVisible();
-  await expect(p.yes).toBeVisible();
+  await expect(p.question).toHaveText(`The camera isn't counting yet. ${QUESTION}`);
+  await expect(p.counts).toHaveCount(0);
+  await expect(p.press).toHaveCount(0);
+  // Two equal answers, and people don't have to scroll for them.
+  const boxes = [(await p.twenty.boundingBox())!, (await p.another.boundingBox())!] as const;
+  expect(boxes[1].width / boxes[0].width).toBeCloseTo(1.6, 1);
+  expect(boxes.map((b) => Math.round(b.height))).toEqual([48, 48]);
+  expect(boxes[0].y).toBe(boxes[1].y);
+  expect(await p.camera.evaluate(() => scrollY)).toBe(0);
+  expect(await bottom(p.twenty), "the answers on a screen of 568 px").toBeLessThanOrEqual(568);
   // The picture shows which number it is about.
   const picture = p.camera.locator(".camera-picture");
+  expect(await picture.boundingBox()).toMatchObject({ width: 200, height: 200 });
   await expect(picture).toHaveAttribute("data-dimmed", "false");
   await expect(picture).toHaveClass(/is-bad/);
   await expect(p.camera.getByTestId("camera-lines")).toHaveAttribute("data-visible", "true");
@@ -73,18 +89,29 @@ test("without a game it asks to put the phone straight, and goes on by itself or
   expect(await colours()).not.toContainEqual([0, 0, 0, 0]);
   await noProblems(p.camera, "asks without a game");
   await p.shot("aiming-320");
+  if (process.env.SHOTS) await p.camera.screenshot({ path: `${process.env.SHOTS}/the-20-aiming-screen-320.png` });
+
+  // It leads to the advice, and changes nothing.
+  await p.another.click();
+  await expect(p.advice).toBeFocused();
+  await expect(p.advice).toBeInViewport({ ratio: 1 });
+  await p.camera.waitForTimeout(1500);
+  await expect(p.status).toHaveText("Check the 20");
+  await expect(p.question).toBeVisible();
 
   // Straight again: nobody has to press anything.
   await p.doubts(false);
   await expect(p.status).toHaveText("Board found", { timeout: 8000 });
   await expect(p.block).toHaveCount(0);
   await expect(p.label).toHaveCount(1);
+  expect((await picture.boundingBox())!.width).toBeGreaterThan(200);
   await expect(p.tv.getByText("Counts darts once a game starts")).toBeVisible();
 
   // What someone says goes before what the check finds.
   await p.reload();
-  await p.yes.click();
+  await p.twenty.click();
   await expect(p.status).toHaveText("Board found");
+  await expect(p.status).toBeInViewport();
   await p.camera.waitForTimeout(4000);
   await expect(p.status).toHaveText("Board found");
   await p.ctx.close();
@@ -98,7 +125,7 @@ test("during a game no dart counts until someone says that it is the 20, and peo
   await p.start();
   await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
   await p.reload();
-  await expect(p.line).toHaveText("Put the phone straight. Tap until then.");
+  await expect(p.line).toHaveText("Press here. Until then, tap your darts.");
   await expect(p.summary).toHaveText("Check the 20");
   await expect(p.block).toBeHidden();
   await expect(p.camera.locator(".camera-picture")).toHaveAttribute("data-dimmed", "false");
@@ -113,11 +140,22 @@ test("during a game no dart counts until someone says that it is the 20, and peo
   await expect(p.tv.getByTestId("score-0")).toHaveText("501");
   // Someone taps it in, and says that the 20 is right. The dart in the board doesn't count a second time.
   await p.camera.getByRole("button", { name: "Miss" }).click();
-  await p.summary.click();
-  await expect(p.instruction).toBeVisible();
+  // The line is part of what people press. Nothing opened by itself.
+  await expect(p.block).toBeHidden();
+  const line = (await p.line.boundingBox())!;
+  const status = (await p.press.boundingBox())!;
+  expect(line.y + line.height - status.y).toBeGreaterThanOrEqual(48);
+  await p.camera.mouse.click(line.x + 20, line.y + line.height - 4);
+  await expect(p.question).toHaveText(QUESTION);
+  await expect(p.question).toBeFocused();
+  for (const part of [p.question, p.twenty, p.another]) await expect(part).toBeInViewport({ ratio: 1 });
+  if (process.env.SHOTS) await p.camera.screenshot({ path: `${process.env.SHOTS}/the-20-game-pressed-320.png` });
+  await p.another.click();
+  await expect(p.advice).toBeFocused();
+  await expect(p.advice).toBeInViewport({ ratio: 1 });
   await noProblems(p.camera, "asks during a game");
   await p.shot("game-open-320");
-  await p.yes.click();
+  await p.twenty.click();
   await expect(p.block).toHaveCount(0);
   await expect(p.summary).toHaveText("Camera settings");
   await expect(p.camera.getByTestId("camera-settings")).not.toHaveAttribute("open", /.*/);
@@ -147,6 +185,50 @@ test("during a game no dart counts until someone says that it is the 20, and peo
   await putDart(p.camera, true);
   await expect(p.tv.getByTestId("score-1")).toHaveText("451", { timeout: 10_000 });
   await expect(p.tv.getByTestId("score-0")).toHaveText("501");
+  await p.ctx.close();
+});
+
+test("in landscape the answers are in view too, and the status leads to them", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const p = await start(browser, { viewport: { width: 844, height: 390 } });
+  const screen = async (name: string) => {
+    if (process.env.SHOTS) await p.camera.screenshot({ path: `${process.env.SHOTS}/the-20-${name}.png` });
+  };
+  await p.reload();
+  await expect(p.question).toHaveText(`The camera isn't counting yet. ${QUESTION}`);
+  await noProblems(p.camera, "asks in landscape");
+  await screen("aiming-844");
+  await p.doubts(false);
+  await expect(p.status).toHaveText("Board found", { timeout: 8000 });
+  await p.start();
+  await p.reload();
+  await expect(p.line).toBeHidden();
+  await expect(p.block).toBeHidden();
+  await screen("game-844");
+  // At least 48 px high, also without a line below it.
+  const { x, y } = (await p.press.boundingBox())!;
+  await p.camera.mouse.click(x + 10, y + 46);
+  await expect(p.question).toBeFocused();
+  for (const part of [p.question, p.twenty, p.another]) await expect(part).toBeInViewport({ ratio: 1 });
+  await noProblems(p.camera, "asks during a game in landscape");
+  await screen("game-open-844");
+  await p.twenty.click();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  await expect(p.status).toBeInViewport();
+  await p.ctx.close();
+});
+
+test("asks nothing that nobody can read when the numbers aren't in the picture", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const p = await start(browser, { close: true });
+  await p.reload();
+  await expect(p.question).toHaveText(
+    "The camera isn't counting yet. The numbers aren't in the picture: move the phone back a little.",
+  );
+  for (const part of [p.twenty, p.another, p.camera.getByText("Look closely")]) await expect(part).toBeHidden();
+  await expect(p.advice).toBeVisible();
+  await noProblems(p.camera, "numbers out of the picture");
+  await p.shot("no-numbers-320");
   await p.ctx.close();
 });
 
