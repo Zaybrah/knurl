@@ -65,16 +65,6 @@ describe("at the start", () => {
     expect(s.twenty.current()).toEqual({ doubts: false, sees: true });
   });
 
-  it("begins without a gap when the camera was off for a while", () => {
-    const s = setup(true);
-    s.look(board(), 3);
-    s.look(NONE, 60);
-    expect(s.look(board(), 2)).toBe("~cc");
-    s.look(NONE, 60);
-    s.twenty.cameraStarts();
-    expect(s.look(board(), 2)).toBe("Cc");
-  });
-
   it("lets one odd check stop nobody, and says nothing about it", () => {
     const s = setup(false, true, true);
     const heard = vi.fn();
@@ -439,39 +429,90 @@ describe("in a game", () => {
     expect(g.turns).toEqual([["T20"], []]);
   });
 
-  it.each([
-    ["in the same place", board()],
-    ["somewhere else in the picture", board(1, 60)],
-  ])("doesn't give Bob's dart to Ann when nobody saw the board for a while: it is back %s", async (_, back) => {
-    const g = await game();
-    await g.look(board(), 5, T20);
-    await g.look(board(), 5, T20, S6);
-    await g.look(NONE, 55);
-    // She took hers out, and he has thrown.
-    await g.look(back, 25, D3);
-    expect(g.turns).toEqual([["T20", "S6"], []]);
-    // He taps that one, and the next one counts.
-    await g.look(back, 5, D3, S11);
-    expect(g.turns).toEqual([["T20", "S6"], ["S11"]]);
+  describe("after somebody was in front of the board", () => {
+    /** Ann has two darts in the score, and nobody sees the board for so many seconds. */
+    async function hidden(seconds: number) {
+      const g = await game();
+      await g.look(board(), 5, T20);
+      await g.look(board(), 5, T20, S6);
+      await g.look(NONE, seconds * 5);
+      return g;
+    }
+
+    it.each([4, 5, 7, 9, 11, 30])("doesn't give Bob's dart to Ann when hers are gone: %i seconds", async (seconds) => {
+      const g = await hidden(seconds);
+      await g.look(board(), 8, D3);
+      expect(g.turns).toEqual([["T20", "S6"], []]);
+      // He taps that one, and the next one counts.
+      await g.look(board(), 5, D3, S11);
+      expect(g.turns).toEqual([["T20", "S6"], ["S11"]]);
+    });
+
+    it("nor his second one, when there are only a few looks between them", async () => {
+      const g = await hidden(11);
+      await g.look(board(), 2, D3);
+      await g.look(board(), 8, D3, S11);
+      expect(g.turns).toEqual([["T20", "S6"], []]);
+    });
+
+    it("also when the board is somewhere else in the picture by then", async () => {
+      const g = await hidden(7);
+      await g.look(board(1, 60), 20, D3);
+      expect(g.turns).toEqual([["T20", "S6"], []]);
+    });
+
+    it.each([4, 5, 7, 9, 11, 30])("counts Ann's third when one of hers is still there: %i seconds", async (seconds) => {
+      const g = await hidden(seconds);
+      await g.look(board(), 4, S6, D3);
+      expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+    });
+
+    it("waits for a dart of hers that isn't seen at once, and then counts the new one", async () => {
+      const g = await hidden(5);
+      await g.look(board(), 4, D3);
+      expect(g.turns).toEqual([["T20", "S6"]]);
+      await g.look(board(), 1, D3, S6);
+      expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+    });
+
+    it("counts her third as before when it was only for a moment", async () => {
+      const g = await hidden(2);
+      await g.look(board(), 3, D3);
+      expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+    });
   });
 
-  it("counts Ann's third dart when somebody was in front of the board for a moment", async () => {
-    const g = await game();
-    await g.look(board(), 5, T20);
-    await g.look(board(), 5, T20, S6);
-    await g.look(NONE, 40);
-    await g.look(board(), 5, T20, S6, D3);
-    expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+  describe("when it saw none of the darts of this turn", () => {
+    /** Ann tapped a dart that fell out, and nobody sees the board for so many seconds. */
+    async function hidden(seconds: number) {
+      const g = await game();
+      g.tap("MISS");
+      await g.look(board(), 5);
+      await g.look(NONE, seconds * 5);
+      return g;
+    }
+
+    it("counts the next one for the turn", async () => {
+      const g = await hidden(7);
+      await g.look(board(), 5, D3);
+      expect(g.turns).toEqual([["MISS", "D3"]]);
+    });
+
+    it("but not after more than 10 seconds, when it was there before anyone looked", async () => {
+      const g = await hidden(11);
+      await g.look(board(), 8, D3);
+      expect(g.turns).toEqual([["MISS"]]);
+      await g.look(board(), 5, D3, S11);
+      expect(g.turns).toEqual([["MISS", "S11"]]);
+    });
   });
 
-  it("goes on with the darts that it had after it saw no board for a while", async () => {
-    const g = await game();
-    await g.look(board(), 5, T20);
-    await g.look(NONE, 100);
-    await g.look(board(), 8, T20);
-    await g.look(board(), 5, T20, S6);
-    await g.look(board(), 8);
-    expect(g.turns).toEqual([["T20", "S6"], []]);
+  it("begins again when the camera takes another board: what it knew was about the wrong one", () => {
+    const s = setup(true);
+    s.look(board(), 3);
+    s.twenty.answer();
+    s.twenty.otherBoard();
+    expect(s.look(board(2, 300), 3)).toBe("!Ccc");
   });
 
   /** The phone fell and stands somewhere else, with one dart of Ann in the score. */

@@ -217,12 +217,6 @@ describe("a board that is partly outside the middle square", () => {
 });
 
 describe("after it lost a board that it knew", () => {
-  let now = 0;
-  beforeEach(() => {
-    now = 0;
-    vi.spyOn(performance, "now").mockImplementation(() => now);
-  });
-  afterEach(() => void vi.restoreAllMocks());
   const board = seen(0, 0.6, { x: W / 2 + 150 });
   /** Follows that board, and loses it because somebody is in front of it. */
   async function lost() {
@@ -245,14 +239,21 @@ describe("after it lost a board that it knew", () => {
     expect(looks.filter((_, i) => i % 2).map(isThere)).toEqual([true, false, true, false, true, false]);
   });
 
-  /** Another board, far to the side, with somebody in front of the one it knew. */
-  const beside = needsPixels(seen(0, 0.6, { x: 400 }), 200);
-
-  it("doesn't take another board beside it before 10 seconds are over, however often it looks", async () => {
+  it.each(["known", "ours"] as const)("never takes another board beside it when that one is %s", async (choice) => {
     const { d, sees } = await lost();
-    sees(beside);
-    for (now = 100; now < 10_000; now += 100) expect((await d.detect(frame)).boardFound).toBe(false);
+    // Somebody is in front of the one it knew.
+    sees(needsPixels(seen(0, 0.6, { x: 400 }), 200));
+    for (let i = 0; i < 60; i++) expect((await d.detect(frame, { board: choice })).boardFound).toBe(false);
     expect(looks.some(outside)).toBe(false);
+    sees(needsPixels(board, 200));
+    let found = false;
+    for (let i = 0; i < 2 && !found; i++) found = (await d.detect(frame, { board: choice })).boardFound;
+    expect(found).toBe(true);
+  });
+
+  it("looks everywhere again when it may take any", async () => {
+    const { d, sees } = await lost();
+    sees(needsPixels(seen(0, 0.6, { x: 400 }), 200));
     let found = false;
     for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
     expect(found).toBe(true);
@@ -277,6 +278,73 @@ describe("after it lost a board that it knew", () => {
     looks = [];
     for (let i = 0; i < 4; i++) expect((await d.detect(frame)).boardFound).toBe(true);
     expect(looks).toHaveLength(4);
+  });
+});
+
+describe("another board in the middle, while it follows one outside it", () => {
+  let now = 0;
+  beforeEach(() => {
+    now = 10_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => void vi.restoreAllMocks());
+  const [beside, ours] = [seen(0, 0.55, { x: 330 }), seen(0, 0.55, { x: W / 2 })];
+  const [seesBeside, seesOurs] = [needsPixels(beside, 200), needsPixels(ours, 200)];
+  /** The model sees both, and takes the one that is in the picture it gets, ours first. */
+  const both: Model = (crop) => seesOurs(crop) ?? seesBeside(crop);
+  const isOurs = (r: { calibration: Point[] }) => Math.abs(r.calibration[0]!.x - ours[0]!.x) < 1;
+
+  /** Somebody was in front of ours when the camera started. */
+  async function follows() {
+    let model: Model = seesBeside;
+    const d = await detector(() => model);
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame, { board: "known" })).boardFound;
+    expect(found).toBe(true);
+    model = both;
+    looks = [];
+    return d;
+  }
+
+  it.each(["any", "known"] as const)("takes that one within 2 seconds, and says so: %s", async (choice) => {
+    const d = await follows();
+    const found = [];
+    for (let i = 0; i < 12; i++, now += 200) found.push(await d.detect(frame, { board: choice }));
+    expect(found.filter((r) => r.other)).toHaveLength(1);
+    expect(found.slice(0, 11).some((r) => r.other)).toBe(true);
+    expect(isOurs(found.at(-1)!)).toBe(true);
+    // Then it is an ordinary board, with one look per picture.
+    looks = [];
+    for (let i = 0; i < 20; i++, now += 200) expect((await d.detect(frame, { board: choice })).other).toBeUndefined();
+    expect(looks).toHaveLength(20);
+  });
+
+  it("stays with the one it follows once a dart has counted, with one look per picture", async () => {
+    const d = await follows();
+    for (let i = 0; i < 30; i++, now += 200) expect(isOurs(await d.detect(frame, { board: "ours" }))).toBe(false);
+    expect(looks).toHaveLength(30);
+  });
+
+  it("doesn't take the same board for another one, and looks for it every 2 seconds", async () => {
+    // Large, and a little to the side. At first only the whole picture shows it, and later on the middle does too.
+    const large = seen(0, 0.85, { x: W / 2 + 60 });
+    let model: Model = (crop) => (crop.size > square.size ? { points: large } : null);
+    const d = await detector(() => model);
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    model = () => ({ points: large });
+    looks = [];
+    for (let i = 0; i < 20; i++, now += 200) expect((await d.detect(frame)).other).toBeUndefined();
+    expect(looks.filter((c) => c.x === square.x && c.size === square.size)).toHaveLength(2);
+    expect(looks.length).toBeLessThanOrEqual(24);
+  });
+
+  it("goes on with the one it follows when the middle shows none", async () => {
+    let model: Model = seesBeside;
+    const d = await detector(() => model);
+    for (let i = 0; i < 12; i++) await d.detect(frame);
+    model = seesBeside;
+    for (let i = 0; i < 20; i++, now += 200) expect(await d.detect(frame)).toMatchObject({ boardFound: true });
   });
 });
 

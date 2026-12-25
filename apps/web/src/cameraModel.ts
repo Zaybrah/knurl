@@ -1,4 +1,4 @@
-import { Detector as ModelDetector, type DetectionResult } from "@knurl/detector-onnx";
+import { type BoardChoice, Detector as ModelDetector, type DetectionResult } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
@@ -103,13 +103,14 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame of the video,
  * and that frame itself, for as long as the call lasts and until the events that follow from it. `counts`: false while
  * it isn't sure where the 20 is (see Twenty). `onPicture` is called when the picture is taken that it looks at: the game
- * can go on before the answer comes.
+ * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts).
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
   onFrame: (result: DetectionResult, video: HTMLVideoElement, frame: CanvasImageSource | null, counts: boolean) => void,
   onPicture: () => void,
   twenty: Twenty = new Twenty(),
+  board: () => BoardChoice = () => "any",
 ): CameraModelDetector {
   // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
@@ -117,6 +118,7 @@ export function cameraModelDetector(
   let lastFrame = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
+  let model: ModelDetector | null = null;
   let step = "";
   const load = async () => {
     step = "loading ONNX Runtime";
@@ -124,32 +126,38 @@ export function cameraModelDetector(
     step = "starting the model";
     ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
-    const model = await ModelDetector.create({ model: MODEL_URL, ort, trackBoard: true, maxDarts: MAX_TIPS });
+    const loaded = (model = await ModelDetector.create({
+      model: MODEL_URL,
+      ort,
+      trackBoard: true,
+      maxDarts: MAX_TIPS,
+    }));
     void dropOldModels();
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
       hasNewPicture: pictureCheck(),
       detector: {
-        release: () => model.release(),
+        release: () => loaded.release(),
         async detect(video, stopped, busy) {
           onPicture();
           // Rejects after a stop, so nothing below hears of an old frame.
           const failed = (e: unknown) => {
-            if (!stopped?.()) reportModelError("looking at a frame", model.backend, e);
+            if (!stopped?.()) reportModelError("looking at a frame", loaded.backend, e);
             throw e;
           };
-          const r = await model.detect(video, { stopped }).catch(failed);
+          const r = await loaded.detect(video, { stopped, board: board() }).catch(failed);
           busy?.();
+          if (r.other) twenty.otherBoard();
           const says = twenty.look(r, performance.now());
           let counts = says === "counts";
           if (says === "check") {
-            const check = await model.checkTwenty(r, { stopped, busy }).catch(failed);
+            const check = await loaded.checkTwenty(r, { stopped, busy }).catch(failed);
             if (knurlSameTwenty) check.agrees = knurlSameTwenty();
             counts = twenty.checked(check, performance.now());
           }
           lastFrame = Date.now();
-          onFrame(r, video, model.lookedAt, counts);
+          onFrame(r, video, loaded.lookedAt, counts);
           if (!counts) return null;
           emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
@@ -179,6 +187,8 @@ export function cameraModelDetector(
       }
       if (ctx.signal.aborted) return;
       twenty.cameraStarts();
+      // Somebody may have moved the phone.
+      model?.resetCrop();
       await inner.start(ctx);
     },
     stop: () => inner?.stop() ?? Promise.resolve(),

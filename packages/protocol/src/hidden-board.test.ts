@@ -1,0 +1,64 @@
+/** Somebody was in front of the board for a while. The page has more of this in apps/web/src/twenty.test.ts. */
+import { segmentAt } from "@knurl/rules";
+import { expect, it } from "vitest";
+import type { FrameDart } from "./detector-types";
+import { TurnTracker } from "./turn-tracker";
+
+const tip = (x: number, y: number, confidence = 0.9): FrameDart => ({
+  ...{ boardX: x, boardY: y, segment: segmentAt(x, y), confidence },
+});
+const [T20, S6, D3] = [tip(0, -103), tip(120, 0), tip(0, 165)];
+
+/** A camera page that has been open for a minute, with 5 looks a second. Gives the darts, and "out" for a takeout. */
+function camera() {
+  const tracker = new TurnTracker();
+  let at = 60_000;
+  const look = (boardFound: boolean, times: number, darts: FrameDart[]) => {
+    const out: string[] = [];
+    for (let i = 0; i < times; i++)
+      for (const e of tracker.update({ boardFound, darts }, (at += 200)))
+        if (e.type === "dart") out.push(e.dart.segment);
+        else if (e.type === "takeout") out.push("out");
+    return out;
+  };
+  return {
+    tracker,
+    sees: (times: number, ...darts: FrameDart[]) => look(true, times, darts),
+    hidden: (seconds: number) => void look(false, seconds * 5, []),
+  };
+}
+
+it("counts the darts that are in the board when it finds it for the first time, however long that took", () => {
+  const c = camera();
+  c.hidden(30);
+  expect(c.sees(4, T20, S6)).toEqual(["T20", "S6"]);
+});
+
+it("ends the visit, and doesn't count the new dart, when none of its darts is seen any more", () => {
+  const c = camera();
+  expect(c.sees(3, T20)).toEqual(["T20"]);
+  c.hidden(4);
+  expect(c.sees(10, D3)).toEqual(["out"]);
+  expect(c.sees(3, D3, S6)).toEqual(["S6"]);
+});
+
+it("counts the new dart as soon as one of the visit is seen, also a weak one", () => {
+  const c = camera();
+  c.sees(3, T20, S6);
+  c.hidden(4);
+  expect(c.sees(4, D3)).toEqual([]);
+  expect(c.sees(1, D3, tip(121, 1, 0.35))).toEqual(["D3"]);
+});
+
+it("doesn't take the darts of the next player for old after a Next, when it was hidden for less than 10 seconds", () => {
+  const next = (seconds: number) => {
+    const c = camera();
+    c.sees(3, T20);
+    c.tracker.visitOver();
+    c.hidden(seconds);
+    return c.sees(5, D3);
+  };
+  expect(next(5)).toEqual(["D3"]);
+  // It can be from before the Next.
+  expect(next(11)).toEqual([]);
+});
