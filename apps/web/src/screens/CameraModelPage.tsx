@@ -232,7 +232,7 @@ export function CameraModelPage({
                 {!game && (
                   <>
                     <Aim status={status} hints={drawn.hints} />
-                    {!testEvening && <p className="camera-reminder">Experimental: check every dart.</p>}
+                    {!testEvening && <p className="camera-reminder">Experimental: check every turn.</p>}
                   </>
                 )}
               </>
@@ -263,8 +263,8 @@ export function CameraModelPage({
             )}
             {!testEvening && (
               <p className="muted">
-                Camera scoring is experimental and makes mistakes: check each dart, and tap the board to add one it
-                missed. Correct a wrong one from a remote.
+                Camera scoring is experimental and makes mistakes, so check every turn. Tap the board to add a dart it
+                missed, and correct a wrong one from a remote.
               </p>
             )}
             {!cameraAllowed() ? (

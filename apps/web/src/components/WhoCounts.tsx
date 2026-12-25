@@ -1,5 +1,6 @@
 import { Button } from "@knurl/ui";
 import type { ReactNode } from "react";
+import { TURNS_WRONG } from "../howGood";
 
 /** Who enters the darts on this phone: a person who taps them in, or the camera model. */
 export type Source = "manual" | "model";
@@ -15,8 +16,7 @@ const CHOICES: { source: Source; name: string; about: string }[] = [
   {
     source: "model",
     name: TRY_CAMERA,
-    about:
-      "It enters your darts for you, but it's experimental. On photos of one board it wasn't trained on, it made a mistake in more than 1 in 3 turns. In a game it can do worse, so check every dart. The first time, it downloads about 18 MB and asks to use the camera.",
+    about: `It enters your darts for you, but it's experimental. On photos of one board it wasn't trained on, it made a mistake in ${TURNS_WRONG}. In a game it can do worse, so check every turn. The first time, it downloads about 18 MB and asks to use the camera.`,
   },
 ];
 /** The same choice under Camera settings. */

@@ -2,6 +2,7 @@ import { Board, Button } from "@knurl/ui";
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { createRoom } from "../api";
+import { DARTS_RIGHT, TURNS_WRONG } from "../howGood";
 
 export function Home() {
   const [, navigate] = useLocation();
@@ -63,9 +64,10 @@ export function Home() {
               Camera scoring <span className="tag">Experimental</span>
             </h2>
             <p>
-              If this server has the camera model, your phone can watch the board and score each dart. Don't rely on it
-              yet. On photos of one board it wasn't trained on, it got about 6 in 7 darts right, but it made a mistake
-              in more than 1 in 3 turns. In a game it can do worse. Tapping always works.
+              If this server has the camera model, your phone can watch the board and score each dart. You can try it,
+              but don't rely on it yet: check every turn. On photos of one board it wasn't trained on, it got{" "}
+              {DARTS_RIGHT} darts right, but it made a mistake in {TURNS_WRONG}. In a game it can do worse. Tapping
+              always works.
             </p>
           </div>
         </section>
