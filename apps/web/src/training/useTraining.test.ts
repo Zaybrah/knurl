@@ -120,7 +120,7 @@ describe("the switch", () => {
     t.outbox().set({ sent: 3, waiting: 4 });
     expect(t.training.current()).toMatchObject({ sent: 215, waiting: 4 });
     await t.training.turn(false);
-    expect(t.said.slice(-2)).toEqual(["discard", "turnOff"]);
+    expect(t.said.slice(-3)).toEqual(["discard", "turnOff", "empty"]);
     expect(t.training.current()).toMatchObject({ saving: false, sent: 215, waiting: 0 });
     expect(savedKey()!.saving).toBe(false);
     await t.training.turn(true);
@@ -227,7 +227,7 @@ describe("what waited when it was turned off", () => {
   /** Two pages after each other on one phone, with what the first one left behind. */
   function phone() {
     const kept = new Set([1, 2]);
-    const at = { closed: false, broken: false };
+    const at = { closed: false, broken: false, load: () => Promise.resolve(), remove: () => Promise.resolve() };
     const never = () => new Promise<never>(() => undefined);
     const label = (id: number) => ({ id, size: 1, person: false, at: Date.now(), deletes: 5 });
     const info = {
@@ -238,20 +238,20 @@ describe("what waited when it was turned off", () => {
       add: never,
       list: () => Promise.resolve([...kept].map(label)),
       read: (id) => Promise.resolve(kept.has(id) ? { info, at: Date.now(), jpeg: new ArrayBuffer(1) } : undefined),
-      remove: (ids) => (at.closed ? never() : (ids.forEach((id) => kept.delete(id)), Promise.resolve())),
+      remove: (ids) => (at.closed ? never() : at.remove().then(() => ids.forEach((id) => kept.delete(id)))),
     };
     const failures: unknown[] = [];
     const page = () => {
       const training = new Training(
         "ROOM22",
         () =>
-          Promise.resolve({
+          at.load().then(() => ({
             trainingSession: () =>
               ({
                 camera: { allow: () => undefined, discard: () => undefined, release: () => undefined },
                 outbox: new Outbox({ shelf, key: () => "k1", deletes: 5 }),
               }) as unknown as TrainingSession,
-          }),
+          })),
         (e) => failures.push(e),
         () => (at.broken ? Promise.reject(new Error("no storage")) : (kept.clear(), Promise.resolve())),
       );
@@ -313,6 +313,23 @@ describe("what waited when it was turned off", () => {
     expect(p.posted()).toBe(0);
   });
 
+  it.each([
+    ["the code for it is still loading", { load: () => new Promise<never>(() => undefined) }],
+    ["the code for it couldn't be loaded", { load: () => Promise.reject(new Error("no")) }],
+    ["that code can't delete it", { remove: () => Promise.reject(new Error("no")) }],
+  ])("goes at once when it is turned off, also when %s", async (_, broken) => {
+    const p = phone();
+    answers["POST /pictures"] = () => Promise.reject(new TypeError("offline"));
+    Object.assign(p.at, broken);
+    const page = p.page();
+    void page.start();
+    await vi.waitFor(() => expect(asked).toContain("GET /phone"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(p.kept.size).toBe(2);
+    await page.turn(false);
+    expect([page.current().saving, p.kept.size]).toEqual([false, 0]);
+  });
+
   it("stays when the page closes while it is on, and is sent the next time", async () => {
     const p = phone();
     answers["POST /pictures"] = () => Promise.reject(new TypeError("offline"));
@@ -339,6 +356,8 @@ describe("what waited when it was turned off", () => {
     expect(savedKey()!.saving).toBe(false);
     const off = t.training.turn(false);
     gone[1]!();
+    await vi.waitFor(() => expect(gone).toHaveLength(3));
+    gone[2]!();
     await Promise.all([on, off]);
     expect([t.made(), savedKey()!.saving, t.training.current().saving]).toEqual([0, false, false]);
   });

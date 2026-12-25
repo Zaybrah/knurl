@@ -97,7 +97,7 @@ export class Training {
   async start(): Promise<void> {
     this.open = true;
     // It says off as soon as someone turns it off. A page that closes right then hasn't deleted what waited yet.
-    if (!this.state.saving) this.closing = this.closing.then(this.empty).catch((e: unknown) => this.failed(e));
+    if (!this.state.saving) void this.sweep();
     await Promise.all([this.begin(), this.count().catch(() => undefined)]);
   }
 
@@ -113,7 +113,9 @@ export class Training {
     this.update({ saving: on });
     if (!on) {
       this.keep(false);
-      return this.end();
+      // Also when the code that makes and sends them isn't there, or couldn't delete them.
+      await Promise.all([this.end(), this.sweep()]);
+      return;
     }
     // What is left from before goes first. Only then does this phone remember that it is on: a page that opens with it on
     // sends all it finds.
@@ -127,6 +129,11 @@ export class Training {
     if (!this.state.saving) return;
     this.keep(true);
     return this.begin();
+  }
+
+  /** Throws away what waits, after what the last session still does. */
+  private sweep(): Promise<void> {
+    return (this.closing = this.closing.then(this.empty).catch((e: unknown) => this.failed(e)));
   }
 
   private keep(saving: boolean): void {
