@@ -981,6 +981,9 @@ describe("a camera that asks whether the darts are out", () => {
     const n = lists().length;
     say({ doubtsTwenty: true });
     expect(lists()).toHaveLength(n);
+    // And in which turn it counts nothing more.
+    say({ leavesTurn: 0 });
+    expect(camera()).toEqual({ status: "starting", leavesTurn: 0 });
     say({});
     expect(camera()).toEqual({ status: "starting" });
   });

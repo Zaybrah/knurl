@@ -376,18 +376,21 @@ export class Hub {
           const savedBefore = member.camera?.pictures ?? false;
           const asksDartsOut = status !== undefined && msg.asksDartsOut === true;
           const doubtsTwenty = status !== undefined && msg.doubtsTwenty === true;
+          const leavesTurn = status === undefined ? undefined : msg.leavesTurn;
           this.wantsVideo(room, member.clientId, status !== undefined && msg.video === true);
           const isNews =
             member.camera?.status !== status ||
             savedBefore !== pictures ||
             (member.camera?.asksDartsOut ?? false) !== asksDartsOut ||
             (member.camera?.doubtsTwenty ?? false) !== doubtsTwenty ||
+            member.camera?.leavesTurn !== leavesTurn ||
             room.video !== room.toldVideo;
           if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
             if (status)
               member.camera = {
                 ...{ status, ...(pictures && { pictures }) },
                 ...{ ...(asksDartsOut && { asksDartsOut }), ...(doubtsTwenty && { doubtsTwenty }) },
+                ...(leavesTurn !== undefined && { leavesTurn }),
               };
             else delete member.camera;
             // It says itself that it stopped, so there is no need to wait for it.

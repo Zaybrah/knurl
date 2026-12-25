@@ -156,6 +156,20 @@ export class TurnTracker {
     this.makeOld(this.recent.slice(-1).map((r) => this.steady(r.tips)));
   }
 
+  /** Whether it has had a frame. */
+  get hasSeen(): boolean {
+    return this.boardVisible !== null;
+  }
+
+  /**
+   * Nobody looked for a while: what is new in the last picture can be the next player's. It doesn't count, and doesn't keep
+   * the visit from being over once its own darts are out.
+   */
+  newIsOld(): void {
+    const isKnown = (p: Point) => !this.over && this.known.some((k) => apart(k, p) <= this.o.matchRadiusMm);
+    this.makeOld(this.recent.slice(-1).map((r) => this.steady(r.tips).filter((p) => !isKnown(p))));
+  }
+
   private steady(tips: FrameDart[]): Point[] {
     return tips.filter((t) => !this.flickers(t)).map((t) => ({ x: t.boardX, y: t.boardY }));
   }

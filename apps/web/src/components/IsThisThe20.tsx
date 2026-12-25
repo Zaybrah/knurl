@@ -1,7 +1,7 @@
 import { Button } from "@knurl/ui";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { reportError } from "../errors";
-import type { Twenty } from "../twenty";
+import type { BoardPlace, Twenty } from "../twenty";
 import { PART_MM, twentyLines, twentyPart } from "../twentyPicture";
 
 /** Of the drawing itself: sharp at twice the width of a small phone. */
@@ -20,8 +20,10 @@ export function IsThisThe20({
 }: {
   twenty: Twenty;
   video: RefObject<HTMLVideoElement | null>;
-  onYes: () => void;
+  /** What people saw when they said so. */
+  onYes: (place: BoardPlace | null) => void;
 }) {
+  const drawn = useRef<BoardPlace | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(true);
   useEffect(() => {
@@ -36,6 +38,7 @@ export function IsThisThe20({
       context.clearRect(0, 0, to.width, to.height);
       context.setTransform(...matrix);
       context.drawImage(from!, 0, 0, place!.frame.width, place!.frame.height);
+      drawn.current = place;
     };
     const safely = () => {
       try {
@@ -61,7 +64,7 @@ export function IsThisThe20({
             <path className="camera-lines__line is-twenty" d={twentyLines} />
           </svg>
         </div>
-        <Button block onClick={onYes} aria-describedby="the-20-when">
+        <Button block onClick={() => onYes(drawn.current)} aria-describedby="the-20-when">
           Yes, this is the 20
         </Button>
         <p id="the-20-when" className="muted">

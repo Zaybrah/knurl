@@ -103,6 +103,7 @@ export function CameraModelPage({
   counted,
   onBoardEmpty,
   waiting,
+  leftToPeople,
   onUnavailable,
   onAsksDartsOut,
   source,
@@ -129,6 +130,8 @@ export function CameraModelPage({
   onBoardEmpty: () => void;
   /** Which start of the camera waits for an empty board before it counts, if any. */
   waiting: number | null;
+  /** The camera counts nothing in this turn, because it couldn't for a while. */
+  leftToPeople: boolean;
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */
   onAsksDartsOut: (asks: boolean) => void;
@@ -166,6 +169,7 @@ export function CameraModelPage({
     doubtsTwenty,
     seesBoard: status === "ready" && !lost,
     waiting,
+    leftToPeople,
     counted,
     hints: drawn.hints,
   });
@@ -187,7 +191,7 @@ export function CameraModelPage({
   const the20 = doubtsTwenty && (
     <>
       {!testEvening && <p>{STRAIGHT_TEXT}</p>}
-      <IsThisThe20 twenty={twenty} video={video} onYes={() => countAgain(() => twenty.answer())} />
+      <IsThisThe20 twenty={twenty} video={video} onYes={(place) => countAgain(() => twenty.answer(place))} />
     </>
   );
 
@@ -210,7 +214,9 @@ export function CameraModelPage({
         <div className="camera-top">
           <Picture
             video={video}
-            status={status}
+            // People need the picture and its lines to see which number it takes for the 20.
+            status={doubtsTwenty ? "ready" : status}
+            doubts={doubtsTwenty}
             tone={tone}
             drawn={drawn}
             playing={playing}
@@ -334,7 +340,7 @@ export function CameraModelPage({
 const NO_PICTURE: ReadonlySet<DetectorStatus> = new Set(["paused", "error"]);
 const NOT_SURE_TEXT = "The camera isn't counting yet: it isn't sure where the 20 is.";
 const STRAIGHT_TEXT =
-  "Put the phone straight, with the 20 at the top of the picture. Does it have to stay on its side? Then turn off the rotation lock.";
+  "Put the phone straight, with the real 20 at the top of the picture. Does it have to stay on its side? Then turn off the rotation lock.";
 
 /** One look without the board is only a miss. After this somebody is in front of it. */
 const LOST_MS = 500;
@@ -354,6 +360,7 @@ function useCounting({
   doubtsTwenty,
   seesBoard,
   waiting,
+  leftToPeople,
   counted,
   hints,
 }: {
@@ -371,6 +378,7 @@ function useCounting({
   /** Now, while `status` waits a few seconds before it says that the board is gone. */
   seesBoard: boolean;
   waiting: number | null;
+  leftToPeople: boolean;
   counted: Counted;
   hints: DrawnBoard["hints"];
 }): { counting: CountingText | null; unsure: boolean } {
@@ -395,7 +403,7 @@ function useCounting({
   const said =
     game && place
       ? countingText({
-          ...{ status, doubtsTwenty, waiting: waiting !== null, settling: !settled },
+          ...{ status, doubtsTwenty, leftToPeople, waiting: waiting !== null, settling: !settled },
           ...{ darts, over: game.turnClosed, connected },
           // Another camera still sees them, or it will end the turn.
           maybeOut: unsure && !othersSee,
@@ -460,6 +468,7 @@ function Picture({
   drawn,
   playing,
   testEvening,
+  doubts,
   sign,
 }: {
   video: RefObject<HTMLVideoElement | null>;
@@ -468,6 +477,8 @@ function Picture({
   drawn: DrawnBoard;
   playing: boolean;
   testEvening: boolean;
+  /** The camera isn't sure where the 20 is. */
+  doubts: boolean;
   /** Bottom left, where the board isn't. */
   sign: ReactNode;
 }) {
@@ -500,7 +511,14 @@ function Picture({
       />
       {frame && !dimmed && (
         <ErrorBoundary instead={null}>
-          <BoardLines board={drawn} frame={frame} width={width} playing={playing} darts={!testEvening} />
+          <BoardLines
+            board={drawn}
+            frame={frame}
+            width={width}
+            playing={playing}
+            darts={!testEvening}
+            label={!doubts}
+          />
         </ErrorBoundary>
       )}
       {over && (

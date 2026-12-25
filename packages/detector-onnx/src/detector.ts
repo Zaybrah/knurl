@@ -250,11 +250,11 @@ export class Detector {
   /**
    * Looks twice more at the picture of the last result, slightly turned. A model that recognises the 20 keeps it. One
    * that took other wires, because the board is turned in the picture, mostly takes others again. For a video, or
-   * another frame that can change, directly after its detect(); give any other frame along.
+   * another frame that can change, directly after its detect(); give any other frame along. `busy` is called after each.
    */
   checkTwenty(
     result: DetectionResult,
-    { frame, stopped }: { frame?: Frame; stopped?: () => boolean } = {},
+    { frame, stopped, busy }: { frame?: Frame; stopped?: () => boolean; busy?: () => void } = {},
   ): Promise<TwentyCheck> {
     return this.inTurn({ ...(stopped && { stopped }) }, async () => {
       const picture = this.kept ?? frame;
@@ -267,6 +267,7 @@ export class Detector {
       for (const to of SLANTS) {
         await pause(stopped);
         const r = await this.runOnce(picture, crop, stopped, to - slant);
+        busy?.();
         const found = r.boardFound ? slantOf(r.calibration) : null;
         turned.push(found === null ? null : found - (to - slant));
       }

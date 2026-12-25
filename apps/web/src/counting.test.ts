@@ -8,6 +8,7 @@ import {
   mayStillSee,
   missedVisit,
   NOTHING_COUNTED,
+  peopleFinish,
   placeOf,
   unasked,
   type Counted,
@@ -26,7 +27,7 @@ const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
   countingText({
     ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
-    ...{ maybeOut: false, doubtsTwenty: false },
+    ...{ maybeOut: false, doubtsTwenty: false, leftToPeople: false },
     ...o,
   });
 const STARTING = { status: "Starting", line: "Darts don't count yet. Tap them below.", unsure: true };
@@ -66,6 +67,33 @@ it("asks to put the phone straight before anything else while it isn't sure wher
       });
   for (const o of [{ over: true }, { connected: false }])
     expect(says20(o)).toEqual({ status: "Check the 20", line: "Put the phone straight." });
+});
+
+it("says that people finish a turn, before it asks or says anything else about the darts", () => {
+  const left = (o: Parameters<typeof says>[0]) => says({ leftToPeople: true, ...o });
+  const said = { status: "Finish this turn", line: "Tap the rest, then press Darts out.", unsure: true };
+  for (const o of [{}, { darts: 3 }, { over: true }, { maybeOut: true, darts: 2 }, { fourth: true }, { missed: true }])
+    expect(left(o)).toEqual(said);
+  expect(left({ doubtsTwenty: true }).status).toBe("Check the 20");
+  // Without a connection the board can't be tapped.
+  expect(left({ connected: false })).toEqual({ status: "Not counting yet", unsure: true, line: undefined });
+});
+
+it("says so in the room only when no other camera counts", () => {
+  const moved = { clientId: "a", role: "camera" as const, camera: { status: "starting" as const, leavesTurn: 3 } };
+  const other = (status: "watching" | "no-board" | "starting") => ({
+    clientId: "b",
+    ...{ role: "camera" as const, camera: { status } },
+  });
+  const tapping = { clientId: "c", role: "camera" as const };
+  const tv = { clientId: "t", role: "scoreboard" as const, name: "TV" };
+  expect(peopleFinish([moved, tapping, tv], 3)).toBe(true);
+  // The next turn: the camera's word can come a moment later.
+  expect(peopleFinish([moved], 4)).toBe(false);
+  expect(peopleFinish([other("watching")], 3)).toBe(false);
+  expect(peopleFinish([moved, other("watching")], 3)).toBe(false);
+  expect(peopleFinish([moved, { ...tapping, name: "Garage rig" }], 3)).toBe(false);
+  for (const status of ["no-board", "starting"] as const) expect(peopleFinish([moved, other(status)], 3)).toBe(true);
 });
 
 it("doesn't ask to tap when nothing can be added to the turn", () => {

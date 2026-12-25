@@ -19,13 +19,14 @@ export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "err
  * `covered`: its darts were hard to see, and they were gone after somebody had been in front of the board.
  * `unsure`: from now on it doesn't know whether the darts are out. All of them were hard to see, and they went out of
  * sight without anybody in front of the board. So the visit goes on until it sees more, or a person ends it. False when
- * that is over; after `visitOver` it isn't said. `goneFor`: for how long it hasn't seen them, in ms.
+ * that is over; after `visitOver` it isn't said. `goneFor`: for how long it hasn't seen them, in ms. `again`: it begins
+ * again in the middle of a visit, after it couldn't count for a while.
  */
 export type DetectorEvent =
   | { type: "dart"; dart: DetectedDart; newVisit?: true }
   | { type: "takeout"; covered?: true }
   | { type: "unsure"; unsure: boolean; goneFor?: number }
-  | { type: "status"; status: DetectorStatus; message?: string };
+  | { type: "status"; status: DetectorStatus; message?: string; again?: true };
 
 /** The parts of AbortSignal a detector uses. */
 export interface AbortSignalLike {
@@ -72,8 +73,12 @@ export interface FrameResult {
    * never count as a dart by themselves; they only help to recognise what was already in the board.
    */
   others?: FrameDart[];
-  /** What was seen before this says nothing about it any more: the detector begins again with this frame. */
-  startsAgain?: boolean;
+  /**
+   * After frames that said nothing. "gap": the darts of this visit are still those, but nobody looked for a while, so what
+   * is new in this frame can be anyone's and doesn't count. "again": what was seen before says nothing about it any more,
+   * and the detector begins again with this frame.
+   */
+  after?: "gap" | "again";
 }
 
 /** A stateless model that finds the board and dart tips in one frame. */
@@ -81,9 +86,10 @@ export interface BoardFrameDetector<Frame = unknown> {
   /**
    * `stopped` says whether the result is still wanted, for a detector that takes several steps or does something with
    * the result itself. It may then reject. Null: this frame says nothing yet, and it is as if it was never taken. What is
-   * in it is then seen a little later.
+   * in it is then seen a little later. Call `busy` after each step when there are several: a detector that is slow isn't
+   * paused.
    */
-  detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult | null>;
+  detect(frame: Frame, stopped?: () => boolean, busy?: () => void): Promise<FrameResult | null>;
   /** Called at every stop: let go of the last picture. */
   release?(): void;
 }

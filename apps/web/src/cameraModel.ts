@@ -132,7 +132,7 @@ export function cameraModelDetector(
       hasNewPicture: pictureCheck(),
       detector: {
         release: () => model.release(),
-        async detect(video, stopped) {
+        async detect(video, stopped, busy) {
           onPicture();
           // Rejects after a stop, so nothing below hears of an old frame.
           const failed = (e: unknown) => {
@@ -140,10 +140,11 @@ export function cameraModelDetector(
             throw e;
           };
           const r = await model.detect(video, { stopped }).catch(failed);
+          busy?.();
           const says = twenty.look(r, performance.now());
           let counts = says === "counts";
           if (says === "check") {
-            const check = await model.checkTwenty(r, { stopped }).catch(failed);
+            const check = await model.checkTwenty(r, { stopped, busy }).catch(failed);
             if (knurlSameTwenty) check.agrees = knurlSameTwenty();
             counts = twenty.checked(check, performance.now());
           }
@@ -154,8 +155,9 @@ export function cameraModelDetector(
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           const tips = (darts: DetectionResult["darts"]) =>
             darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));
-          const startsAgain = r.boardFound && twenty.startsAgain();
-          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others), startsAgain };
+          const goes = r.boardFound ? twenty.goesOn() : "on";
+          const after = goes !== "on" && { after: goes };
+          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others), ...after };
         },
       },
     });
@@ -176,7 +178,7 @@ export function cameraModelDetector(
         throw e;
       }
       if (ctx.signal.aborted) return;
-      twenty.restart();
+      twenty.cameraStarts();
       await inner.start(ctx);
     },
     stop: () => inner?.stop() ?? Promise.resolve(),

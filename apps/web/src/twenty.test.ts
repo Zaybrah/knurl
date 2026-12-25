@@ -1,5 +1,8 @@
 import { CALIBRATION_MM, slantOf } from "@knurl/detector-onnx";
-import { describe, expect, it, vi } from "vitest";
+import { fromFrameDetector, type DetectorEvent, type FrameDart, type FrameResult } from "@knurl/protocol/detector";
+import { segmentAt } from "@knurl/rules";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EmptyFirst } from "./emptyFirst";
 import { Twenty, type TwentyNote } from "./twenty";
 
 const FRAME = { width: 1920, height: 1080 };
@@ -13,28 +16,45 @@ const board = (slant = 0, right = 0, frame = FRAME) => {
   return { boardFound: true, calibration, frame };
 };
 const NONE = { boardFound: false, calibration: [], frame: FRAME };
+type Seen = Parameters<Twenty["look"]>[0];
 
 /** Looks 5 times a second. `agrees`: what the next checks find; the last one goes on. */
 function setup(...agrees: boolean[]) {
   const notes: TwentyNote[] = [];
-  const twenty = new Twenty((n) => notes.push(n));
+  let happened: string | null = "5";
+  const twenty = new Twenty(
+    (n) => notes.push(n),
+    () => happened,
+  );
   let at = 0;
   let checks = 0;
-  /** For each look: "c" when it counts, "." when it waits, in capitals when it was checked, and "!" before a new start. */
-  const look = (seen: Parameters<Twenty["look"]>[0], times = 1) =>
+  /** Whether it counts now, and how it goes on. */
+  const step = (seen: Seen) => {
+    at += 200;
+    const says = twenty.look(seen, at);
+    let counts = says === "counts";
+    if (says === "check") {
+      checks++;
+      const right = agrees.length > 1 ? agrees.shift()! : agrees[0]!;
+      counts = twenty.checked({ slant: slantOf(seen.calibration)!, turned: [], agrees: right }, at);
+    }
+    return { says, counts, goes: counts && seen.boardFound ? twenty.goesOn() : "on" };
+  };
+  /**
+   * For each look: "c" when it counts, "." when it waits, in capitals when it was checked. Before it "!" when everything
+   * begins again, and "~" when it goes on after a gap.
+   */
+  const look = (seen: Seen, times = 1) =>
     Array.from({ length: times }, () => {
-      at += 200;
-      const says = twenty.look(seen, at);
-      let counts = says === "counts";
-      if (says === "check") {
-        checks++;
-        const right = agrees.length > 1 ? agrees.shift()! : agrees[0]!;
-        counts = twenty.checked({ slant: slantOf(seen.calibration)!, turned: [], agrees: right }, at);
-      }
-      const again = counts && seen.boardFound && twenty.startsAgain() ? "!" : "";
-      return again + (says === "check" ? (counts ? "C" : "X") : counts ? "c" : ".");
+      const { says, counts, goes } = step(seen);
+      const mark = goes === "again" ? "!" : goes === "gap" ? "~" : "";
+      return mark + (says === "check" ? (counts ? "C" : "X") : counts ? "c" : ".");
     }).join("");
-  return { twenty, look, notes, checks: () => checks, now: (next: boolean) => void (agrees = [next]) };
+  return {
+    ...{ twenty, step, look, notes, checks: () => checks, time: () => at },
+    now: (next: boolean) => void (agrees = [next]),
+    happens: (what: string | null) => void (happened = what),
+  };
 }
 
 describe("at the start", () => {
@@ -71,11 +91,12 @@ describe("while it doubts", () => {
     expect(s.look(board(), 40)).toBe("XX" + (".".repeat(14) + "X").repeat(2) + "........");
   });
 
-  it("checks at once when the phone was put straight, and counts after two that agree, from the beginning", () => {
+  it("checks once the phone was put straight and stands still, and counts after two that agree, from the beginning", () => {
     const s = setup(false);
     s.look(board(9), 4);
     s.now(true);
-    expect(s.look(board(1), 6)).toBe(".X!Cccc");
+    // One second in the new place.
+    expect(s.look(board(1), 10)).toBe(".....X!Cccc");
     expect(s.twenty.current().doubts).toBe(false);
   });
 
@@ -91,17 +112,17 @@ describe("while it doubts", () => {
     expect(s.twenty.current()).toEqual({ doubts: true, sees: true });
     s.look(NONE, 2);
     expect(s.twenty.current()).toEqual({ doubts: true, sees: false });
-    expect(s.look(board(), 1)).toMatch(/[.X]/);
+    s.look(board());
     expect(s.twenty.current()).toEqual({ doubts: true, sees: true });
   });
 });
 
 describe("when the board moves in the picture", () => {
-  it("waits until it stands still, checks once, and goes on where it was", () => {
+  it("waits until it has stood still for a second, checks once, and goes on where it was", () => {
     const s = setup(true);
     s.look(board(), 5);
-    expect(s.look(board(0, 20)) + s.look(board(0, 40)) + s.look(board(0, 60)) + s.look(board(0, 61), 4)).toBe(
-      "...Cccc",
+    expect(s.look(board(0, 20)) + s.look(board(0, 40)) + s.look(board(0, 60)) + s.look(board(0, 61), 8)).toBe(
+      ".......Cccc",
     );
     expect(s.twenty.current().doubts).toBe(false);
   });
@@ -116,50 +137,41 @@ describe("when the board moves in the picture", () => {
     expect(s.checks()).toBe(1);
   });
 
-  it("notices a slow slide, and a picture of another size", () => {
+  it("goes on without a check when an arm moved some points and they go back", () => {
+    const s = setup(true, false);
+    s.look(board(), 5);
+    // All kinds of places, for 3 seconds.
+    for (let i = 0; i < 15; i++) expect(s.look(board(3 * (i % 3), 12 + 7 * (i % 4)))).toBe(".");
+    expect(s.look(board(), 3)).toBe("ccc");
+    expect([s.checks(), s.twenty.current().doubts]).toEqual([1, false]);
+  });
+
+  it("notices a slow slide, a picture of another size, and other numbers in about the same place", () => {
     const s = setup(true);
     s.look(board());
-    for (let mm = 1; mm <= 20; mm++) s.look(board(0, mm));
-    expect(s.checks()).toBe(2);
-    s.look(board(0, 20, { width: 1080, height: 1920 }), 3);
-    expect(s.checks()).toBe(3);
+    for (let mm = 1; mm <= 30; mm++) s.look(board(0, mm));
+    expect(s.checks()).toBeGreaterThanOrEqual(2);
+    const before = s.checks();
+    s.look(board(0, 30, { width: 1080, height: 1920 }), 8);
+    expect(s.checks()).toBe(before + 1);
+    // A phone that suddenly stands 35 degrees turned, with wires that are 36 degrees off: 1 degree, and a little aside.
+    s.look(board(1, 40, { width: 1080, height: 1920 }), 8);
+    expect(s.checks()).toBe(before + 2);
   });
 
-  it("doubts when it can't tell any more, and starts from the beginning afterwards", () => {
+  it("doubts when two checks in the new place don't agree", () => {
     const s = setup(true);
     s.look(board(), 5);
     s.now(false);
-    expect(s.look(board(5), 4)).toBe(".XX.");
-    expect(s.twenty.current().doubts).toBe(true);
-    s.now(true);
-    expect(s.look(board(1, 20), 4)).toBe(".X!Cc");
-  });
-
-  it("goes on without a check when the board is back in its place, as after a hand in front of it", () => {
-    const s = setup(true);
-    s.look(board(), 5);
-    s.now(false);
-    // For a moment, and long enough to doubt.
-    expect(s.look(board(4, 9), 2) + s.look(board(), 2)).toBe(".Xcc");
-    expect(s.look(board(4, 9), 3) + s.look(board(), 2)).toBe(".XX!cc");
-    expect(s.twenty.current().doubts).toBe(false);
-  });
-
-  it("checks a board that is back in its place when it turned meanwhile: the phone can be on its side now", () => {
-    const s = setup(true);
-    s.look(board(), 5);
-    s.now(false);
-    const turned = s.look(board(12)) + s.look(board(17)) + s.look(board(-14)) + s.look(board(-7));
-    expect(turned + s.look(board(1), 6)).not.toMatch(/c/i);
+    expect(s.look(board(5), 9)).toBe(".....XX..");
     expect(s.twenty.current().doubts).toBe(true);
   });
 
   it("doesn't wait for ever for a board that keeps trembling", () => {
     const s = setup(true);
     s.look(board());
-    const said = Array.from({ length: 14 }, (_, i) => s.look(board(0, 30 + (i % 2) * 8))).join("");
+    const said = Array.from({ length: 30 }, (_, i) => s.look(board(0, 30 + (i % 2) * 8))).join("");
     expect(said).toContain("C");
-    // And the same when it doubts already.
     const d = setup(false);
     d.look(board(), 3);
     d.now(true);
@@ -167,30 +179,117 @@ describe("when the board moves in the picture", () => {
   });
 });
 
+describe("after a doubt during a game", () => {
+  /** The board moved, and it doubts. */
+  const doubting = () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.now(false);
+    s.look(board(5, 9), 9);
+    expect(s.twenty.current().doubts).toBe(true);
+    return s;
+  };
+
+  it("goes on with its darts when the board is back in its place and nothing happened", () => {
+    const s = doubting();
+    expect(s.look(board(1, 2), 3)).toBe("~ccc");
+    expect(s.twenty.current().doubts).toBe(false);
+  });
+
+  it.each([
+    ["something happened, also when the score is the same again", "7"],
+    ["the phone lost its connection", null],
+  ])("begins again when %s", (_, what) => {
+    const s = doubting();
+    s.happens(what);
+    expect(s.look(board(), 3)).toBe("!ccc");
+  });
+
+  it("also when it didn't know what happened at the start of the doubt", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.now(false);
+    s.happens(null);
+    s.look(board(5, 9), 9);
+    s.happens("5");
+    expect(s.look(board(), 3)).toBe("!ccc");
+  });
+
+  it("begins again when the board stays somewhere else", () => {
+    const s = doubting();
+    s.now(true);
+    expect(s.look(board(1, 30), 9)).toBe(".....X!Ccc");
+  });
+
+  it("checks a board that is back in its place when it turned meanwhile: the phone can be on its side now", () => {
+    for (const s of [setup(true), doubting()]) {
+      s.look(board(), 5);
+      s.now(false);
+      const turned = s.look(board(12, 9), 2) + s.look(board(17, 9)) + s.look(board(-14)) + s.look(board(-7));
+      expect(turned + s.look(board(1), 12)).not.toMatch(/c/i);
+      expect(s.twenty.current().doubts).toBe(true);
+    }
+  });
+
+  it("takes what is new for old when it only waited, but for long", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    const moves = Array.from({ length: 18 }, (_, i) => s.look(board(3 * (i % 3), 12 + 7 * (i % 4)))).join("");
+    expect(moves).toBe(".".repeat(18));
+    expect(s.look(board(), 2)).toBe("cc");
+    // And after more than 5 seconds. Such a board is checked too, and doesn't agree once.
+    s.now(false);
+    const longer = Array.from({ length: 22 }, (_, i) => s.look(board(3 * (i % 3), 12 + 7 * (i % 4)))).join("");
+    expect(longer).toMatch(/^\.+X$/);
+    s.look(NONE, 6);
+    expect(s.look(board(), 2)).toBe("~cc");
+  });
+});
+
 describe("someone who says that this is the 20", () => {
-  it("is never overruled, also after a small bump, a restart or somebody in front of the board", () => {
+  const answered = () => {
     const s = setup(false);
     s.look(board(), 3);
     s.twenty.answer();
     expect(s.twenty.current().doubts).toBe(false);
+    return s;
+  };
+
+  it("is never overruled while the board stays there, also after a restart or somebody in front of it", () => {
+    const s = answered();
     expect(s.look(board(), 3)).toBe("!ccc");
-    expect(s.look(board(8, 30), 3) + s.look(NONE, 20) + s.look(board(-8), 3)).toBe("c".repeat(26));
-    s.twenty.restart();
+    expect(s.look(board(2, 3), 3) + s.look(NONE, 20) + s.look(board(), 3)).toBe("c".repeat(26));
+    s.twenty.cameraStarts();
     expect(s.look(board(), 5)).toBe("ccccc");
     expect(s.checks()).toBe(2);
   });
 
-  it("said it of that number, and of no other", () => {
-    const s = setup(false);
+  it("said it of the board in that place, not only at that angle", () => {
+    const s = answered();
     s.look(board(), 3);
-    s.twenty.answer();
-    s.look(board());
-    // One odd look changes nothing, but doesn't count either.
-    expect(s.look(board(18)) + s.look(board(), 2)).toBe(".cc");
-    expect(s.look(board(18), 3)).toBe(".XX");
+    s.look(board(1, 40), 9);
     expect(s.twenty.current().doubts).toBe(true);
-    // Back to where it was: that answer is over.
-    expect(s.look(board(), 3)).not.toContain("c");
+    // Also not after a restart: that answer is over.
+    s.twenty.cameraStarts();
+    expect(s.look(board(), 3)).toBe("XX.");
+  });
+
+  it("needn't say it again when the check agrees in the new place", () => {
+    const s = answered();
+    s.look(board(), 3);
+    s.now(true);
+    expect(s.look(board(1, 40), 8)).toBe(".....Ccc");
+  });
+
+  it("said it of what they saw, also when the model took other wires just before the press", () => {
+    const s = setup(false);
+    s.look(board(3), 3);
+    const saw = s.twenty.place()!;
+    s.look(board(-15));
+    s.twenty.answer(saw);
+    // Not the number that the model takes now.
+    expect(s.look(board(-15)) + s.look(board(3), 2)).toBe(".!cc");
+    expect(s.look(board(-15), 9)).toBe(".....XX..");
   });
 
   it("isn't asked anything without a board", () => {
@@ -203,12 +302,205 @@ describe("someone who says that this is the 20", () => {
 it("tells the camera log what each check found, and what a person said", () => {
   const s = setup(true, false);
   s.look(board(3));
-  expect(s.notes).toEqual([{ slant: expect.closeTo(3, 5) as number, turned: [], agrees: true, counts: true }]);
-  s.look(board(40), 3);
+  const check = (slant: number, agrees: boolean) => ({
+    slant: expect.closeTo(slant, 5) as number,
+    ...{ turned: [], agrees, counts: agrees },
+  });
+  expect(s.notes).toEqual([check(3, true)]);
+  s.look(board(40), 8);
   s.twenty.answer();
   expect(s.notes.slice(1)).toEqual([
-    { slant: expect.closeTo(40, 5) as number, turned: [], agrees: false, counts: false },
-    { slant: expect.closeTo(40, 5) as number, turned: [], agrees: false, counts: false },
+    check(40, false),
+    check(40, false),
     { slant: expect.closeTo(40, 5) as number, said: true },
   ]);
+});
+
+/**
+ * Ann and Bob, with the parts that the camera page uses: this check, the count of the darts and what decides whether they
+ * count. What the camera reports changes a small game, as the server does.
+ */
+describe("in a game", () => {
+  afterEach(() => void vi.useRealTimers());
+  const tip = (x: number, y: number): FrameDart => ({
+    boardX: x,
+    boardY: y,
+    segment: segmentAt(x, y),
+    confidence: 0.9,
+  });
+  const [T20, S6, D3, S11] = [tip(0, -102), tip(120, 0), tip(0, 165), tip(-120, 0)];
+
+  async function game() {
+    vi.useFakeTimers();
+    const s = setup(true);
+    /** The darts of each turn: Ann, Bob, Ann and so on. */
+    const turns: string[][] = [[]];
+    let seq = 1;
+    const says: string[] = [];
+    const changed = () => s.happens(String(++seq));
+    s.happens("1");
+    let answer: ((f: FrameResult | null) => void) | undefined;
+    const detector = fromFrameDetector({
+      ...{ id: "camera", label: "Camera", maxFps: 1000, now: s.time },
+      detector: { detect: () => new Promise<FrameResult | null>((r) => (answer = r)) },
+    });
+    const first = new EmptyFirst(
+      () => `g ${turns.length - 1}`,
+      () => undefined,
+      () => undefined,
+      () => turns.at(-1)!.length,
+      (left) => {
+        says.push(left === null ? "counts" : `left ${left}`);
+        if (left === null) detector.visitOver!();
+      },
+    );
+    const report = (e: DetectorEvent) => {
+      if (!first.passes(e)) return;
+      if (e.type === "dart" && turns.at(-1)!.length < 3) turns.at(-1)!.push(e.dart.segment);
+      else if (e.type === "takeout" && turns.at(-1)!.length > 0) turns.push([]);
+      else return;
+      changed();
+    };
+    await detector.start({
+      ...{ video: {}, emit: report },
+      signal: { aborted: false, addEventListener: () => undefined, removeEventListener: () => undefined },
+    });
+    const look = async (seen: Seen, times: number, ...darts: FrameDart[]) => {
+      for (let i = 0; i < times; i++) {
+        await vi.advanceTimersByTimeAsync(10);
+        const { counts, goes } = s.step(seen);
+        if (counts) first.look({ boardFound: seen.boardFound, darts });
+        const after = goes !== "on" && { after: goes };
+        answer!(counts ? { boardFound: seen.boardFound, darts: seen.boardFound ? darts : [], ...after } : null);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+    };
+    await look(board(), 8);
+    return {
+      ...{ s, look, turns, says },
+      tap: (dart: string) => (turns.at(-1)!.push(dart), changed()),
+      next: () => {
+        turns.push([]);
+        changed();
+        detector.visitOver!();
+        first.visitOver();
+      },
+      undoNext: () => {
+        turns.pop();
+        changed();
+        detector.visitBack!();
+        first.visitBack();
+      },
+    };
+  }
+
+  it("counts as always", async () => {
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(board(), 5, T20, S6);
+    await g.look(board(), 8);
+    await g.look(board(), 5, D3);
+    expect(g.turns).toEqual([["T20", "S6"], ["D3"]]);
+  });
+
+  it("gives Bob's dart to Bob after Ann's arm was in front of the board, also when that led to a doubt", async () => {
+    for (const looks of [6, 20]) {
+      const g = await game();
+      await g.look(board(), 5, T20);
+      await g.look(board(), 5, T20, S6);
+      g.s.now(false);
+      // Her arm shifts the points while she pulls them out.
+      await g.look(board(4, 9), looks, T20);
+      expect(g.s.twenty.current().doubts).toBe(looks === 20);
+      await g.look(board(), 8);
+      await g.look(board(), 5, D3);
+      expect(g.turns).toEqual([["T20", "S6"], ["D3"]]);
+      expect(g.says).toEqual([]);
+    }
+  });
+
+  it("doesn't give Bob's dart to Ann when he threw during the doubt: her turn ends, and he taps his", async () => {
+    const g = await game();
+    await g.look(board(), 5, T20);
+    g.s.now(false);
+    await g.look(board(4, 9), 20);
+    await g.look(board(4, 9), 10, D3);
+    await g.look(board(), 10, D3);
+    expect(g.turns).toEqual([["T20"], []]);
+  });
+
+  /** The phone fell and stands somewhere else, with one dart of Ann in the score. */
+  async function moved() {
+    const g = await game();
+    await g.look(board(), 5, T20);
+    g.s.now(false);
+    await g.look(board(8, 40), 20, T20);
+    expect(g.s.twenty.current().doubts).toBe(true);
+    g.s.now(true);
+    await g.look(board(1, 30), 12, T20);
+    expect(g.s.twenty.current().doubts).toBe(false);
+    expect(g.says).toEqual(["left g 0"]);
+    return g;
+  }
+
+  it("leaves the rest of the turn to people when the phone stands somewhere else, whatever happens in the board", async () => {
+    const g = await moved();
+    await g.look(board(1, 30), 6, T20, S6);
+    await g.look(board(1, 30), 10);
+    // Bob already throws, nobody pressed anything, and his darts come out.
+    await g.look(board(1, 30), 10, D3);
+    await g.look(board(1, 30), 10);
+    expect(g.turns).toEqual([["T20"]]);
+    g.next();
+    await g.look(board(1, 30), 5);
+    await g.look(board(1, 30), 5, S11);
+    expect(g.turns).toEqual([["T20"], ["S11"]]);
+    expect(g.says).toEqual(["left g 0", "counts"]);
+  });
+
+  it("doesn't count what is still in the board at that Next, and waits again when it is undone", async () => {
+    const g = await moved();
+    await g.look(board(1, 30), 6, T20, S6);
+    g.next();
+    await g.look(board(1, 30), 8, T20, S6);
+    expect(g.turns).toEqual([["T20"], []]);
+    g.undoNext();
+    await g.look(board(1, 30), 8, T20, S6, D3);
+    expect(g.turns).toEqual([["T20"]]);
+    expect(g.says).toEqual(["left g 0", "counts", "left g 0"]);
+  });
+
+  it("is over when no dart is left in the score of that turn, or when another camera ended it", async () => {
+    const g = await moved();
+    g.turns[0] = [];
+    await g.look(board(1, 30), 10);
+    await g.look(board(1, 30), 5, S6);
+    expect(g.turns).toEqual([["S6"]]);
+    const other = await moved();
+    other.turns.push([]);
+    await other.look(board(1, 30), 10);
+    await other.look(board(1, 30), 5, S6);
+    expect(other.turns).toEqual([["T20"], ["S6"]]);
+  });
+
+  it("starts as always in a turn without darts in the score", async () => {
+    const g = await game();
+    g.s.now(false);
+    await g.look(board(8, 40), 20);
+    g.s.now(true);
+    await g.look(board(1, 30), 20);
+    await g.look(board(1, 30), 5, S6);
+    expect([g.turns, g.says]).toEqual([[["S6"]], []]);
+  });
+
+  it("leaves the turn to people when someone tapped during the doubt, also with the board back in its place", async () => {
+    const g = await game();
+    await g.look(board(), 5, T20);
+    g.s.now(false);
+    await g.look(board(4, 9), 20, T20, S6);
+    g.tap("S6");
+    await g.look(board(), 10, T20, S6);
+    await g.look(board(), 10);
+    expect([g.turns, g.says]).toEqual([[["T20", "S6"]], ["left g 0"]]);
+  });
 });

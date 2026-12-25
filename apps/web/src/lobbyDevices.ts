@@ -131,15 +131,18 @@ export function useDoubtsTwenty(members: readonly Member[], ms: number): (m: Mem
     .filter((m) => m.camera?.doubtsTwenty)
     .map((m) => m.clientId)
     .join(" ");
+  // The next doubt of the same phone isn't a long one yet.
+  const still = [...long].filter((id) => doubting.split(" ").includes(id));
+  if (still.length !== long.size) setLong(new Set(still));
   const since = useRef(new Map<string, number>());
   useEffect(() => {
     const now = performance.now();
     const ids = doubting === "" ? [] : doubting.split(" ");
     since.current = new Map(ids.map((id) => [id, since.current.get(id) ?? now]));
     const timers = [...since.current].map(([id, at]) =>
-      setTimeout(() => setLong((s) => new Set([...s].filter((x) => since.current.has(x)).concat(id))), ms - (now - at)),
+      setTimeout(() => setLong((s) => new Set([...s, id])), ms - (now - at)),
     );
     return () => timers.forEach(clearTimeout);
   }, [doubting, ms]);
-  return (m) => m.camera?.doubtsTwenty === true && long.has(m.clientId);
+  return (m) => still.includes(m.clientId);
 }

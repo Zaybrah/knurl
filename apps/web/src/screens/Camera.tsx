@@ -17,6 +17,7 @@ import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
+import { whatHappened } from "../happened";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { OnTv } from "../tvCamera/onTv";
@@ -53,6 +54,7 @@ function savedSource(): Source | null {
 export function Camera({ code }: { code: string }) {
   const log = useCameraLog();
   const training = useTraining(code);
+  const happened = useMemo(() => whatHappened(), []);
   const ends = useMemo(() => visitEnds(), []);
   const onTv = useMemo(() => new OnTv(code), [code]);
   const observer = useMemo(
@@ -60,15 +62,17 @@ export function Camera({ code }: { code: string }) {
       sent: (c: QueuedCommand) => log.sent(c),
       received: (m: ServerMessage) => {
         log.received(m);
+        happened.received(m);
         ends.received(m);
         training?.received(m);
         onTv.received(m);
       },
     }),
-    [log, ends, training, onTv],
+    [log, ends, training, onTv, happened],
   );
   const room = useRoom(code, "camera", observer);
   const { snapshot, pending, ahead, turn, queue } = room;
+  useEffect(() => happened.connected(room.status === "open", pending.length), [happened, room.status, pending]);
   const manual = useMemo(() => manualDetector(), []);
   // The game with this phone's darts still on their way, like the remote shows it. Not what the model
   // has sent: another camera may have reported that dart already, or still see darts after this one's takeout.
@@ -116,6 +120,8 @@ export function Camera({ code }: { code: string }) {
   );
   /** Which start of the camera waits for an empty board before it counts, if any. */
   const [waiting, setWaiting] = useState<number | null>(null);
+  /** The turn that is left to people (see EmptyFirst): the game and the turn. */
+  const [left, setLeft] = useState<string | null>(null);
   /** The camera can't be opened, or isn't allowed: then the model never gets a picture, and never says so. */
   const [unavailable, setUnavailable] = useState(false);
   /** The camera hasn't known for a few seconds now if the darts are out: the others in the room can say so as well. */
@@ -135,8 +141,20 @@ export function Camera({ code }: { code: string }) {
       if (start === null) setCounted((c) => countedAfter(c, "counts", ahead()?.expect));
     };
     // On a test evening its darts don't count at all, and the pictures of them shouldn't wait.
-    return new EmptyFirst(() => (ahead()?.testEvening ? false : turn()), onWait, modelViews.emptyBoard);
-  }, [turn, ahead, modelViews]);
+    const onLeft = (leaves: string | null) => {
+      setLeft(leaves);
+      if (leaves !== null) return;
+      ends.countsAgain();
+      setCounted((c) => countedAfter(c, "counts", ahead()?.expect));
+    };
+    return new EmptyFirst(
+      () => (ahead()?.testEvening ? false : turn()),
+      onWait,
+      modelViews.emptyBoard,
+      () => ahead()?.expect.darts ?? 0,
+      onLeft,
+    );
+  }, [turn, ahead, modelViews, ends]);
   const drawn = useMemo(() => new DrawnBoard(), []);
   const drawingFailed = useCallback(
     (e: unknown) => {
@@ -146,7 +164,7 @@ export function Camera({ code }: { code: string }) {
     [drawn],
   );
   const picture = useMemo(() => pictureGame(ahead), [ahead]);
-  const twenty = useMemo(() => new Twenty((note) => log.twenty(note)), [log]);
+  const twenty = useMemo(() => new Twenty((note) => log.twenty(note), happened.now), [log, happened]);
   const model = useMemo(
     () =>
       cameraModelDetector(
@@ -232,12 +250,14 @@ export function Camera({ code }: { code: string }) {
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
   const { doubts } = useSyncExternalStore(twenty.subscribe, twenty.current);
   const doubtsTwenty = doubts && looking;
+  // The game can be further already than the camera's last look.
+  const leavesTurn = looking && snapshot && game && left === `${snapshot.id} ${game.turnIndex}` ? game.turnIndex : null;
   useCameraStatus(
     room,
     source === "model" && installed === null ? null : useModel,
     unavailable
       ? "error"
-      : (waiting !== null || doubtsTwenty) && modelState.status !== "error"
+      : (waiting !== null || left !== null || doubtsTwenty) && modelState.status !== "error"
         ? "starting"
         : modelState.status,
     modelViews.id,
@@ -247,6 +267,7 @@ export function Camera({ code }: { code: string }) {
     asksDartsOut,
     useSyncExternalStore(onTv.subscribe, () => onTv.current().says),
     doubtsTwenty,
+    leavesTurn,
   );
   const { send, status: connection } = room;
   useEffect(() => onTv.connected(connection === "open" ? (m) => send(m, true) : null), [onTv, connection, send]);
@@ -327,6 +348,7 @@ export function Camera({ code }: { code: string }) {
         counted={counted}
         onBoardEmpty={ends.boardIsEmpty}
         waiting={waiting}
+        leftToPeople={leavesTurn !== null}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
         source={sourceChoice}

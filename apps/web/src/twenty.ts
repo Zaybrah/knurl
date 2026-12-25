@@ -8,14 +8,18 @@ const MOVED_MM = 10;
 const STILL_MM = 5;
 /** So many looks in a row somewhere else: one is a mistake. */
 const MOVED_LOOKS = 2;
+/** So long it has to stand still in another place. An arm in front of it moves some points, and they go back. */
+const REST_MS = 1000;
 /** After this long it isn't waited for any more: a small board in the picture can tremble all the time. */
-const RESTLESS_MS = 2000;
+const RESTLESS_MS = 4000;
 /** While it doubts it looks again this often. More would leave too few looks for the camera on the TV. */
 const AGAIN_MS = 3000;
 /** One look without the board is only a miss. */
 const LOST_MS = 1000;
-/** Half a number, in degrees. Beyond that it's another number that someone said is the 20. */
+/** Half a number, in degrees. */
 const HALF_NUMBER = 9;
+/** When nothing counted for this long, a dart that is new can be another player's: see OLD_GONE_MS of the TurnTracker. */
+const LONG_MS = 5000;
 
 /** Where the board is in one look. */
 export interface BoardPlace {
@@ -43,10 +47,17 @@ export interface TwentyState {
 export type TwentyNote = (TwentyCheck & { counts: boolean }) | { slant: number; said: true };
 
 /**
+ * How it goes on after looks that didn't count. "on": as if they weren't there. "gap": with the darts it had, but what is
+ * new can be anyone's. "again": from the beginning, and the rest of this turn is up to people.
+ */
+export type GoesOn = "on" | "gap" | "again";
+
+/**
  * Whether the camera may count: only when it is sure which number is the 20. The model takes other wires for it when the
  * board is turned in the picture, and then every score is wrong. It is checked at the start, and again once the board
- * has moved. Until then the looks aren't given to what counts the darts, so a dart is only seen a little later. A person
- * is never overruled: what someone says is the 20 stays so, for as long as that part of the board stays where it is.
+ * stands still somewhere else in the picture. Until then the looks aren't given to what counts the darts, so a dart is
+ * only seen a little later. In its old place the board has the same numbers, and it goes on where it was. A person is
+ * never overruled: what someone says is the 20 stays so, for as long as the page is open and the board stays there.
  */
 export class Twenty {
   private state: TwentyState = { doubts: false, sees: false };
@@ -57,20 +68,32 @@ export class Twenty {
   private spun = false;
   /** Where a person said that it is the 20. */
   private said: BoardPlace | null = null;
-  private away = 0;
   /** The last look with a board. */
   private last: BoardPlace | null = null;
   private seenAt = -Infinity;
+  /** Looks in a row somewhere else. */
   private moved = 0;
-  /** Since when it has been moving. */
   private movingSince: number | null = null;
-  /** Whether the checks since then agreed. */
+  /** Where it stands still, and since when. */
+  private rest: { place: BoardPlace; since: number } | null = null;
+  /** Whether the checks in this place agreed. */
   private rounds: boolean[] = [];
   private checkedAt = -Infinity;
   private checkedPlace: BoardPlace | null = null;
-  private fresh = false;
+  /** What had happened when it began to doubt. */
+  private before: string | null = null;
+  /** Since when no look with a board has counted. */
+  private waitingSince: number | null = null;
+  private goes: GoesOn = "on";
 
-  constructor(private readonly note: (what: TwentyNote) => void = () => undefined) {}
+  /**
+   * `happened`: something else after each thing that happens in the game, also when the score is the same again. Null while
+   * this phone may not have heard of it.
+   */
+  constructor(
+    private readonly note: (what: TwentyNote) => void = () => undefined,
+    private readonly happened: () => string | null = () => null,
+  ) {}
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -83,14 +106,15 @@ export class Twenty {
     return this.last;
   }
 
-  /** The camera starts. What a person said stays, for as long as the page is open. */
-  restart(): void {
-    this.sure = this.last = this.movingSince = this.checkedPlace = null;
-    this.moved = this.away = 0;
+  /** The camera starts, and knows nothing yet but what a person said. */
+  cameraStarts(): void {
+    this.sure = this.said;
+    this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = null;
+    this.moved = 0;
     this.spun = false;
     this.rounds = [];
     this.seenAt = -Infinity;
-    this.fresh = false;
+    this.goes = "on";
     this.update({ doubts: false, sees: false });
   }
 
@@ -102,78 +126,84 @@ export class Twenty {
     const slant = boardFound ? slantOf(calibration) : null;
     if (slant !== null) this.seenAt = at;
     this.update({ sees: at - this.seenAt < LOST_MS });
-    const before = this.last;
     if (slant === null) return "counts";
     const now: BoardPlace = { points: calibration.map(({ x, y }) => ({ x, y })), frame, slant };
+    const before = this.last;
     this.last = now;
-    if (this.isSaid(now)) {
-      this.becomeSure(now);
-      return "counts";
+    this.waitingSince ??= at;
+    if (!before || !this.rest || shift(now, before) > STILL_MM || shift(now, this.rest.place) > MOVED_MM)
+      this.rest = { place: now, since: at };
+    const rests = at - this.rest.since >= REST_MS;
+
+    if (this.sure) {
+      // Not when the board turned meanwhile: a phone on its side can see it in the same place, with other numbers.
+      if (!this.spun && isIn(now, this.sure)) {
+        if (this.state.doubts || this.movingSince !== null) this.becomeSure(this.sure);
+        this.moved = 0;
+        return this.counts(at);
+      }
+      if (++this.moved >= MOVED_LOOKS || this.state.doubts)
+        this.spun ||= Math.abs(turn(slant - this.sure.slant)) > HALF_NUMBER;
     }
-    const still = !before || shift(now, before) <= STILL_MM;
-    if (this.sure && !this.spun && shift(now, this.sure) <= MOVED_MM) {
-      // In the same place it has the same numbers, for example after somebody was in front of it. Not when the board
-      // turned meanwhile: a phone on its side can see it in the same place, with other numbers.
-      if (this.state.doubts || this.movingSince !== null) this.becomeSure(this.sure);
-      this.moved = 0;
-      return "counts";
+    if (this.state.doubts) {
+      const elsewhere = !this.checkedPlace || !isIn(now, this.checkedPlace);
+      const soon = rests && (elsewhere || this.rounds.at(-1) === true);
+      return soon || at - this.checkedAt >= AGAIN_MS ? "check" : "waits";
     }
-    if (this.sure && !this.state.doubts) {
-      // Its numbers can be others already.
-      if (++this.moved < MOVED_LOOKS) return "waits";
-      if (Math.abs(turn(slant - this.sure.slant)) > HALF_NUMBER) this.spun = true;
-      if (this.movingSince === null) this.rounds = [];
-      this.movingSince ??= at;
-      return still || at - this.movingSince >= RESTLESS_MS ? "check" : "waits";
-    }
-    if (!this.state.doubts) return "check";
-    const elsewhere = !this.checkedPlace || shift(now, this.checkedPlace) > MOVED_MM;
-    const soon = still && (elsewhere || this.rounds.at(-1) === true);
-    return soon || at - this.checkedAt >= AGAIN_MS ? "check" : "waits";
+    // At the start: nobody waits for a phone that stands still already.
+    if (!this.sure) return "check";
+    if (this.moved < MOVED_LOOKS) return "waits";
+    if (this.movingSince === null) this.rounds = [];
+    this.movingSince ??= at;
+    return rests || at - this.movingSince >= RESTLESS_MS ? "check" : "waits";
   }
 
   /** What two more looks said. Returns whether the look counts now. */
   checked(check: TwentyCheck, at: number): boolean {
     this.checkedAt = at;
     this.checkedPlace = this.last;
+    // The board is somewhere else now, so what someone said is over.
+    this.said = null;
     this.rounds.push(check.agrees);
     const { rounds } = this;
     // One odd look stops nobody: then it takes two of three. After a doubt it takes two in a row.
     const right = this.state.doubts
       ? rounds.length >= 2 && rounds.slice(-2).every(Boolean)
-      : rounds[0] || rounds.filter(Boolean).length >= 2;
+      : rounds[0] === true || rounds.filter(Boolean).length >= 2;
     if (right) this.becomeSure(this.last!);
     else if (rounds.filter((agrees) => !agrees).length >= 2) this.doubt();
-    this.note({ ...check, counts: right === true });
-    return right === true;
+    this.note({ ...check, counts: right });
+    if (right) this.counts(at);
+    return right;
   }
 
-  /** Someone says that this is the 20. */
-  answer(): void {
-    if (!this.last) return;
-    this.said = this.last;
-    this.away = 0;
-    this.note({ slant: this.last.slant, said: true });
-    this.becomeSure(this.last);
+  /** Someone says that this is the 20, about what they saw: the board can have moved since. */
+  answer(place: BoardPlace | null = this.last): void {
+    if (!place) return;
+    this.note({ slant: place.slant, said: true });
+    this.becomeSure(place);
+    this.said = place;
   }
 
-  /** Whether everything begins again with this look: it was in doubt, and people may have entered the darts meanwhile. */
-  startsAgain(): boolean {
-    const { fresh } = this;
-    this.fresh = false;
-    return fresh;
+  /** How the counting goes on with a look that counts. Asked once for each. */
+  goesOn(): GoesOn {
+    const { goes } = this;
+    this.goes = "on";
+    return goes;
   }
 
-  private isSaid(now: BoardPlace): boolean {
-    if (!this.said) return false;
-    const near = sameFrame(now, this.said) && Math.abs(turn(now.slant - this.said.slant)) <= HALF_NUMBER;
-    this.away = near ? 0 : this.away + 1;
-    if (this.away >= MOVED_LOOKS) this.said = null;
-    return near;
+  private counts(at: number): "counts" {
+    if (this.waitingSince !== null && at - this.waitingSince > LONG_MS && this.goes === "on") this.goes = "gap";
+    this.waitingSince = null;
+    return "counts";
   }
 
   private becomeSure(place: BoardPlace): void {
-    if (this.state.doubts) this.fresh = true;
+    if (this.state.doubts) {
+      // In its old place, and nothing happened: then the darts that the camera had are still those of this turn.
+      const nothing = this.before !== null && this.before === this.happened();
+      this.goes = nothing && this.sure !== null && isIn(place, this.sure) ? "gap" : "again";
+    }
     this.sure = place;
     this.spun = false;
     this.moved = 0;
@@ -184,6 +214,7 @@ export class Twenty {
 
   private doubt(): void {
     if (this.state.doubts) return;
+    this.before = this.happened();
     this.movingSince = null;
     this.moved = 0;
     this.rounds = [];
@@ -199,7 +230,8 @@ export class Twenty {
 }
 
 const turn = (degrees: number) => ((((degrees + 180) % 360) + 360) % 360) - 180;
-const sameFrame = (a: BoardPlace, b: BoardPlace) =>
-  a.frame.width === b.frame.width && a.frame.height === b.frame.height;
 const shift = (now: BoardPlace, from: BoardPlace) =>
-  sameFrame(now, from) ? boardShift(now.points, from.points) : Infinity;
+  now.frame.width === from.frame.width && now.frame.height === from.frame.height
+    ? boardShift(now.points, from.points)
+    : Infinity;
+const isIn = (now: BoardPlace, place: BoardPlace) => shift(now, place) <= MOVED_MM;
