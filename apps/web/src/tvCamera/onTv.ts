@@ -104,6 +104,8 @@ export class OnTv {
   private now: Link | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private drawing: ReturnType<typeof setInterval> | undefined;
+  /** Draws a picture for the TV now, while there is a connection. */
+  private show: (() => void) | null = null;
   /** Where the camera was at the last picture. */
   private time = -1;
 
@@ -115,7 +117,7 @@ export class OnTv {
     if (before) this.mine.add(before.me);
     this.tv = new TvCamera({
       send: (to, data) => this.send({ type: "video.signal", to, data }),
-      link: (events) => this.link(events),
+      link: (events, again) => this.link(events, again),
       sends: (sends) => this.set({ sends }),
       changed: (tv) => this.set({ tv }),
       note: (what) => this.measuring.note(what),
@@ -201,6 +203,7 @@ export class OnTv {
       if (square) this.square.seen(square, at);
       if (boardFound !== this.situation.seesBoard || this.situation.game !== this.shownGame())
         this.update({ seesBoard: boardFound });
+      if (!this.goesOn()) this.show?.();
     } catch (e) {
       this.failed("a look at the board", e);
     }
@@ -210,6 +213,11 @@ export class OnTv {
     this.measuring.stop();
     this.tv.close();
     clearInterval(this.drawing);
+  }
+
+  /** Whether the page goes on while the model looks. If not, a timer only gets a turn now and then between two looks. */
+  private goesOn(): boolean {
+    return this.model === "webgpu";
   }
 
   /** Without a square there is nothing to show yet. */
@@ -225,23 +233,40 @@ export class OnTv {
     this.tv.update(this.situation);
   }
 
-  private link(events: { up: () => void; lost: () => void }): Link {
+  private link(events: { up: () => void; lost: () => void }, again: boolean): Link {
     this.canvas ??= Object.assign(document.createElement("canvas"), { width: SIDE, height: SIDE });
     const context = this.canvas.getContext("2d", { alpha: false })!;
-    const link = videoLink(this.canvas.captureStream(PICTURES_PER_SECOND), events);
+    // Only the pictures that are asked for. With a number a second the browser keeps time itself, with a clock that also
+    // stands still during a look, and then it leaves some out. Firefox can't be asked.
+    const canAsk = "requestFrame" in (globalThis.CanvasCaptureMediaStreamTrack?.prototype ?? {});
+    const stream = this.canvas.captureStream(canAsk ? 0 : PICTURES_PER_SECOND);
+    const track = stream.getVideoTracks()[0]!;
+    // Sharp from the start. Without it a browser begins with a picture of 240 wide, and takes up to a minute to grow.
+    // But then it leaves out pictures on a weak connection instead of making them smaller, and the TV takes a long gap
+    // for a lost picture. So only until that happens.
+    if (!again) track.contentHint = "detail";
+    const link = videoLink(stream, events);
     let passes = true;
     this.time = -1;
-    const next = () => {
+    const orLost = (work: () => void) => () => {
       try {
-        const moves = this.cameraMoves();
-        if (moves && passes) this.draw(context);
-        this.tv.camera(moves);
+        work();
       } catch (e) {
         clearInterval(this.drawing);
         this.failed("drawing the picture", e);
         events.lost();
       }
     };
+    const show = orLost(() => {
+      if (passes && !this.muted() && this.draw(context) && canAsk)
+        (track as CanvasCaptureMediaStreamTrack).requestFrame();
+    });
+    const next = orLost(() => {
+      const moves = this.cameraMoves();
+      if (moves && this.goesOn()) show();
+      this.tv.camera(moves);
+    });
+    this.show = show;
     clearInterval(this.drawing);
     // Also while the pictures are held back: it has to see when the camera goes on.
     this.drawing = setInterval(next, 1000 / PICTURES_PER_SECOND);
@@ -254,12 +279,19 @@ export class OnTv {
       },
       close: () => {
         clearInterval(this.drawing);
+        this.show = null;
+        // Or it goes on costing time without a connection.
+        track.stop();
         link.close();
       },
     };
   }
 
-  /** During a phone call the last picture stays, and it would look live on the TV. */
+  /** During a phone call the last picture stays or it turns black, and it would look live on the TV. */
+  private muted(): boolean {
+    return !!(this.video?.srcObject as MediaStream | null)?.getVideoTracks().some((track) => track.muted);
+  }
+
   private cameraMoves(): boolean {
     const { video } = this;
     if (!video?.videoWidth) return false;
@@ -267,15 +299,16 @@ export class OnTv {
     const time = video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
     if (time === this.time) return false;
     this.time = time;
-    return !(video.srcObject as MediaStream | null)?.getVideoTracks().some((track) => track.muted);
+    return !this.muted();
   }
 
   /** The square goes on a canvas that nobody sees, and only that is sent: the rest of the room never leaves the phone. */
-  private draw(context: CanvasRenderingContext2D): void {
+  private draw(context: CanvasRenderingContext2D): boolean {
     const square = this.square.current();
-    if (!square) return;
+    if (!square) return false;
     const { x, y, size } = square;
     context.drawImage(this.video!, x, y, size, size, 0, 0, SIDE, SIDE);
+    return true;
   }
 
   private save(): void {

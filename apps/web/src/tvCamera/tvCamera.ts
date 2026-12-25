@@ -64,8 +64,11 @@ export type TvState =
 
 export interface TvCameraOptions {
   send(to: string, data: VideoSignal): void;
-  /** `up`: from now on pictures can leave this phone. `lost`: this connection dropped out. */
-  link(events: { up: () => void; lost: () => void }): Link;
+  /**
+   * `up`: from now on pictures can leave this phone. `lost`: this connection dropped out.
+   * `again`: the picture dropped out before in this game.
+   */
+  link(events: { up: () => void; lost: () => void }, again: boolean): Link;
   /** Whether pictures leave this phone now, whatever the screen says about it. */
   sends(on: boolean): void;
   changed(state: TvState): void;
@@ -263,13 +266,16 @@ export class TvCamera {
     const call = (this.o.newCall ?? newCall)();
     const at: Try = {
       ...{ screen, call, up: false, active: true, shown: false, saidAt: 0, stopped: null, timers: new Set() },
-      link: this.o.link({
-        up: () => {
-          at.up = true;
-          this.report();
+      link: this.o.link(
+        {
+          up: () => {
+            at.up = true;
+            this.report();
+          },
+          lost: () => this.safely("a lost connection", () => this.dropped(at, "the connection was lost")),
         },
-        lost: () => this.safely("a lost connection", () => this.dropped(at, "the connection was lost")),
-      }),
+        this.drops > 0,
+      ),
     };
     this.at = at;
     this.sendingSince = performance.now();
