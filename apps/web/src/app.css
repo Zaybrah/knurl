@@ -1930,7 +1930,7 @@ a {
 .the-20__part,
 .the-20__answers {
   width: 100%;
-  max-width: 448px;
+  max-width: var(--part, 448px);
 }
 .the-20__answers {
   display: grid;
@@ -2114,6 +2114,10 @@ a {
   }
   .camera-model[data-state="aiming"] {
     --pic: var(--rest);
+  }
+  /* The rest of what stands beside the picture is about 230 px high, down to the answers. */
+  .camera-model[data-state="aiming"] .the-20 {
+    --part: clamp(240px, (100dvh - 240px) * 2.4, 448px);
   }
   .camera-model[data-state="aiming"] .camera-bar {
     grid-area: auto;

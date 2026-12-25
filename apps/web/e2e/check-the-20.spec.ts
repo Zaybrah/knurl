@@ -262,6 +262,16 @@ test("in landscape the answers are in view too, and the status leads to them", a
   };
   await p.reload();
   await expect(p.question).toHaveText(`The camera isn't counting yet. ${QUESTION}`);
+  for (const [width, height] of [
+    [667, 375],
+    [932, 430],
+    [844, 390],
+  ] as const) {
+    await p.camera.setViewportSize({ width, height });
+    for (const part of [p.question, p.twenty, p.another])
+      await expect(part, `${width} x ${height}`).toBeInViewport({ ratio: 1 });
+    expect(await p.camera.evaluate(() => scrollY)).toBe(0);
+  }
   await noProblems(p.camera, "asks in landscape");
   await screen("aiming-844");
   await p.doubts(false);
