@@ -20,6 +20,10 @@ param(
   [double]$StartGB = 6, [double]$FloorGB = 0.7,  # memory that has to be free to start the training, and to go on
   [switch]$GradCheckpoint,
   [double]$WeighDarts = 0,                       # how many times a false tip on a made-up flight or barrel counts; 0: as anywhere
+  [switch]$Turned,                               # turn 4 in 10 pictures further than 10 degrees
+  [string]$BoardSets = '', [double]$BoardShare = 0.15,  # sets of real_boards/make.py, and their share of a round
+  [double]$MadeShare = 0.45,
+  [switch]$Steady,                               # choose the round with choose_steady.py: also by darts that drop out and by turned boards
   [string]$Blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -56,6 +60,9 @@ function Train([string[]]$extra, $kill) {
     '--epoch_size', $EpochSize, '--batch', $Batch, '--workers', $Workers, '--threads', '1', '--thread_loader', '--save_every', $SaveEvery, '--seed', $TrainSeed, '--out', $Run) + $extra
   if ($GradCheckpoint) { $a += '--grad_checkpoint' }
   if ($WeighDarts) { $a += '--weigh_darts', $WeighDarts.ToString([cultureinfo]::InvariantCulture) }
+  $a += '--made_share', $MadeShare.ToString([cultureinfo]::InvariantCulture)
+  if ($Turned) { $a += '--turned' }
+  if ($BoardSets) { $a += '--board_sets', $BoardSets, '--board_share', $BoardShare.ToString([cultureinfo]::InvariantCulture) }
   Log ('train ({0:n1} GB free) {1}' -f $free, ($extra -join ' '))
   $p = Start-Process $Python -ArgumentList (Quoted $a) -WorkingDirectory (Split-Path $PSScriptRoot) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError ($so -replace 'txt$', 'err')
   $null = $p.Handle; $min = 999.0; $why = ''
@@ -71,6 +78,7 @@ function Train([string[]]$extra, $kill) {
 try {
   (Get-Process -Id $PID).PriorityClass = 'Normal'
   Log "start, priority $((Get-Process -Id $PID).PriorityClass)"
+  foreach ($b in $BoardSets -split ',' | ? { $_ }) { if (-not (Test-Path "$s/$b.pkl")) { throw "missing: $s/$b.pkl" } }
   foreach ($f in $Init, "$s/choose.pkl", "$Work/data/labels.pkl") { if (-not (Test-Path $f)) { throw "missing: $f" } }
   if (-not (Test-Path "$Run/times.json")) {
     $next = { param($t) $d = [datetime]::ParseExact($t, 'HH:mm', $null); if ($d -lt (Get-Date)) { $d = $d.AddDays(1) }; $d.ToString('s') }
@@ -115,7 +123,8 @@ try {
 
   $env:OMP_NUM_THREADS = '6'
   $darts = (& $Tools -c "import pandas as pd; print(sum(len(v) - 4 for v in pd.read_pickle('$s/choose.pkl').xy))").Trim()
-  Py 'choose' @("$PSScriptRoot/choose.py", $Run, $darts) | Set-Content "$Run/chosen.txt"
+  if ($Steady) { Py 'choose' @("$PSScriptRoot/choose_steady.py", $Run, $darts) | Set-Content "$Run/chosen.txt" }
+  else { Py 'choose' @("$PSScriptRoot/choose.py", $Run, $darts) | Set-Content "$Run/chosen.txt" }
   Py 'export' @("$(Split-Path $PSScriptRoot)/export_onnx.py", '--ckpt', "$Run/chosen.pt", '--out', "$Run/chosen.onnx") | Out-Null
   if ($judge) { Py 'judge' @("$PSScriptRoot/steady.py", 'judge', "$Run/chosen.onnx", '--out', "$Run/judge.json") | Out-Null }
   Set-Content "$Run/night.done" (Get-Date -Format s); Log 'done'

@@ -22,21 +22,25 @@ def worker_init(_):
 
 
 class MixSampler(Sampler):
-    """A fixed share of every epoch comes from the end of the dataset (the made-up pictures), however many there are."""
+    """A fixed share of every epoch comes from the end of the dataset (the made-up pictures), however many there are.
+    `boards`: (number, share) of a third part behind those, the made-up darts in photos of real boards."""
 
-    def __init__(self, n_real, n_made, share, size, generator=None):
+    def __init__(self, n_real, n_made, share, size, generator=None, boards=(0, 0.0)):
         self.n_real, self.n_made, self.size, self.generator = n_real, n_made, size, generator
         self.k = min(round(size * share), n_made)
-        if size - self.k > n_real:
-            raise ValueError(f"{size - self.k} real pictures needed for an epoch, only {n_real} there")
+        self.n_boards, self.b = boards[0], min(round(size * boards[1]), boards[0])
+        if size - self.k - self.b > n_real:
+            raise ValueError(f"{size - self.k - self.b} real pictures needed for an epoch, only {n_real} there")
 
     def __len__(self):
         return self.size
 
     def __iter__(self):
-        real = torch.randperm(self.n_real, generator=self.generator)[:self.size - self.k]
+        real = torch.randperm(self.n_real, generator=self.generator)[:self.size - self.k - self.b]
         made = torch.randperm(self.n_made, generator=self.generator)[:self.k] + self.n_real
         both = torch.cat([real, made])
+        if self.b:
+            both = torch.cat([both, torch.randperm(self.n_boards, generator=self.generator)[:self.b] + self.n_real + self.n_made])
         return iter(both[torch.randperm(len(both), generator=self.generator)].tolist())
 
 
@@ -71,6 +75,9 @@ def main():
     ap.add_argument("--made_sets", default="train", help="comma-separated sets in that folder to train on")
     ap.add_argument("--made_check", default="check", help="the set to choose the epoch with")
     ap.add_argument("--fixed_share", action="store_true", help="exactly --made_share of every epoch is made up (needs --epoch_size)")
+    ap.add_argument("--turned", action="store_true", help="turn 4 in 10 pictures further than 10 degrees: up to 45, and some to any angle")
+    ap.add_argument("--board_sets", default="", help="comma-separated sets of real_boards/make.py to train on as well")
+    ap.add_argument("--board_share", type=float, default=0.15, help="their share of every epoch (needs --fixed_share)")
     ap.add_argument("--weigh_darts", type=float, default=0,
                     help="how many times a false tip on a flight corner or barrel of a made-up picture counts; 0: as anywhere (needs made_up/on_darts.py)")
     ap.add_argument("--seed", type=int, default=0)
@@ -80,6 +87,10 @@ def main():
         ap.error("--save_every needs --thread_loader")
     if args.fixed_share and not (args.made and args.epoch_size):
         ap.error("--fixed_share needs --made and --epoch_size")
+    if args.board_sets and not args.fixed_share:
+        ap.error("--board_sets needs --fixed_share")
+    if args.board_sets and args.weigh_darts:
+        ap.error("--weigh_darts doesn't know the places on the darts of --board_sets")
     if args.weigh_darts and not args.made:
         ap.error("--weigh_darts needs --made")
     os.makedirs(args.out, exist_ok=True)
@@ -111,10 +122,22 @@ def main():
         for p in parts:
             p.places = places
         print(f"a false tip at {sum(map(len, places.values()))} places on made-up darts counts {args.weigh_darts:g} times", flush=True)
+    n_boards = 0
+    if args.board_sets:
+        boards = pd.concat([pd.read_pickle(f"{args.made}/{s}.pkl") for s in args.board_sets.split(",")], ignore_index=True)
+        lacking = [f"{r.img_folder}/{r.img_name}" for r in boards.itertuples() if not os.path.exists(f"{args.made}/images/{r.img_folder}/{r.img_name}")]
+        if lacking:
+            ap.error(f"{len(lacking)} pictures of --board_sets aren't there, such as {lacking[0]}")
+        parts.append(DartsDataset(boards, args.made + "/images", args.size, train=True, seed=500))
+        n_boards = len(boards)
+        print(f"real boards {n_boards}, {args.board_share:.0%} of every epoch", flush=True)
+    for p in parts:
+        p.turned = args.turned
+    print("turned:", "6 in 10 up to 10 degrees, 3 up to 45, 1 any angle" if args.turned else "up to 10 degrees", flush=True)
     train_ds = ConcatDataset(parts)
     gen = torch.Generator() if args.save_every else None
     if args.fixed_share:
-        sampler = MixSampler(n_real, len(train_ds) - n_real, args.made_share, args.epoch_size, gen)
+        sampler = MixSampler(n_real, len(train_ds) - n_real - n_boards, args.made_share, args.epoch_size, gen, (n_boards, args.board_share if n_boards else 0.0))
     else:
         sampler = RandomSampler(train_ds, replacement=False, num_samples=args.epoch_size or len(train_ds), generator=gen)
     if args.thread_loader:

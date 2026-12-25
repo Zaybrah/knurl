@@ -38,9 +38,15 @@ def load_split(labels_path, dataset, split):
     return df[df.img_folder.isin(SPLITS[dataset][split])].reset_index(drop=True)
 
 
-def random_homography(size, rng):
+def random_turn(rng):
+    """How far a board is turned in the picture, in degrees: mostly a little, often up to 45, and sometimes any angle."""
+    kind = rng.uniform()
+    return rng.uniform(-10, 10) if kind < 0.6 else rng.uniform(-45, 45) if kind < 0.9 else rng.uniform(-180, 180)
+
+
+def random_homography(size, rng, turned=False):
     c = size / 2.0
-    ang = math.radians(rng.uniform(-10, 10))
+    ang = math.radians(random_turn(rng) if turned else rng.uniform(-10, 10))
     s = math.exp(rng.uniform(math.log(0.75), math.log(1.15)))
     tx, ty = rng.uniform(-0.07, 0.07, 2) * size
     a = np.array([[s * math.cos(ang), -s * math.sin(ang), 0], [s * math.sin(ang), s * math.cos(ang), 0], [0, 0, 1]])
@@ -192,8 +198,9 @@ class ThreadLoader:
 
 
 class DartsDataset(Dataset):
-    def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0, tiles=None):
+    def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0, tiles=None, turned=False):
         self.tiles = tiles
+        self.turned = turned
         self.places = None  # {picture: places on its darts (0 to 1)}; {} for photos of which nobody knows them
         self.df = df
         self.img_root = img_root
@@ -227,7 +234,7 @@ class DartsDataset(Dataset):
         if self.train and self.tiles and rng.uniform() < 0.5:
             img = paste_print(img, xy, self.tiles, rng)
         if self.train:
-            m = random_homography(self.size, rng) @ m
+            m = random_homography(self.size, rng, self.turned) @ m
         border = tuple(int(v) for v in rng.integers(0, 256, 3)) if self.train else (0, 0, 0)
         img = cv2.warpPerspective(img, m, (self.size, self.size), flags=cv2.INTER_AREA if not self.train else cv2.INTER_LINEAR,
                                   borderMode=cv2.BORDER_CONSTANT, borderValue=border)

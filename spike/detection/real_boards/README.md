@@ -1,0 +1,38 @@
+# Made-up darts in photos of real boards
+
+Photos of real, empty boards have real wear, light and walls. These scripts put made-up darts in them, with a shadow that fits the light of the photo. The labels are exact, because the place of each dart is chosen first.
+
+**No photos are in this repository.** You need your own, or photos with a licence that fits what you publish. A model that learns from CC BY-SA photos should get that licence too.
+
+```powershell
+$env:KNURL_REAL = '<folder with backs.json>'; $env:KNURL_MADE_UP = '<folder for the pictures>'
+python real_boards/scenes.py real1 6000 8181        # the recipe: which photo, camera, light and darts
+python real_boards/make.py real1 --device OPTIX     # the pictures and real1.pkl; without a video card: CPU
+python train.py ... --fixed_share --made_share 0.30 --board_sets real1 --board_share 0.15 --turned
+python test_real_boards.py
+```
+
+- **`scenes.py`** fixes everything about a picture with its own seed. So a set to test with can be locked, with a SHA-256 of `scenes.json`, before anything is rendered. `--kind check` uses other flights, colours and words than the training.
+- **`make.py`** works in portions and can be stopped and started again. It renders in Blender (`render.py`), and `paste.py` lays the darts over the photo: with its colour, contrast, softness and grain, measured in the photo itself.
+- **15% of the pictures have no darts.** In 7 of 10 others the darts are close together, as in a real turn.
+
+## backs.json
+
+A list with one entry for each photo:
+
+| Field | What |
+|---|---|
+| `id`, `board`, `file` | its name, which board it shows, and the file in `KNURL_REAL` |
+| `pictures` | how many pictures to make of it at most |
+| `cal` | the four points of the board in pixels: the outer edge of the double ring at the wires 5/20, 17/3, 8/11 and 13/6 |
+| `im`, `mm` | points in pixels and on the board in mm (x to the right, y down), for the camera. The four points will do |
+| `centre`, `long` | the middle and the longest side of the whole photo, in the pixels of `file` |
+| `lamp` | `kind` (lamp, ring or flash), `angle` (0 is above, 90 is right), `aside` and `height` in mm, `size` of the lamp in mm, and `ambient`: the part of the light that comes from everywhere and casts no shadow |
+| `wall` | true when there is a wall behind the board and no surround: then no shadow falls past the edge |
+| `aged` | above 1 when the light segments are brown with age, so that there was more light than they show |
+
+The direction of the light can be measured beside the wires: each wire borders one light segment, and its shadow makes that segment darker on one side of the board.
+
+## Turned boards
+
+`--turned` in `train.py` turns 4 in 10 pictures further than 10 degrees: 3 by up to 45, and 1 by any angle. Model 0.3.0 never saw a board turned by more than about 20 degrees, and puts a board that is turned further on the wrong wires. `made_up/turned.py` measures that, and `made_up/choose_steady.py` uses it to choose the round, together with the darts that drop out of sight.
