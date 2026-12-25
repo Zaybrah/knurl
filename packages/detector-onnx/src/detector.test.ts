@@ -550,3 +550,110 @@ describe("Tips that don't count", () => {
     expect(at(r.others)).toEqual([0.19, 0.18, 0.17, 0.16, 0.15]);
   });
 });
+
+describe("whether the model takes the same number for the 20 in a turned picture", () => {
+  /** How far each copy was turned, in degrees. */
+  let turns: number[] = [];
+
+  /**
+   * A model that holds on to the real 20 for as long as that is at most `keeps` degrees from the top. Further on it takes
+   * wires with the same colours that are nearer to the top, and it doesn't change them exactly halfway, as the real one.
+   */
+  async function looking(roll: number, keeps: number) {
+    let [turn, drawn] = [0, [] as number[]];
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        constructor(
+          public width: number,
+          public height: number,
+        ) {}
+        getContext = () => ({
+          fillRect: () => {},
+          clearRect: () => {},
+          save: () => {},
+          restore: () => {},
+          translate: () => {},
+          rotate: (a: number) => (turn = (a * 180) / Math.PI),
+          drawImage: (_: unknown, ...at: number[]) => (drawn = at),
+          getImageData: () => ({ data: new Uint8ClampedArray(4 * INPUT * INPUT) }),
+        });
+      },
+    );
+    const g = INPUT / 4;
+    const run = () => {
+      const [x, y, size] = drawn as [number, number, number, number];
+      // A turned copy is drawn as the whole picture, around the middle of the square.
+      const scale = turn === 0 ? INPUT / size : size / W;
+      const at = (p: Point) =>
+        turn === 0 ? { x: (p.x - x) * scale, y: (p.y - y) * scale } : { x: p.x * scale + x, y: p.y * scale + y };
+      if (turn !== 0) turns.push(turn);
+      const hangs = roll + turn;
+      const from = Math.abs(hangs) <= keeps ? 0 : -36 * Math.ceil((hangs - 15) / 36);
+      const points = seen(0, 0.6, { roll: roll + from })
+        .map(at)
+        .map((p) => {
+          if (turn === 0) return p;
+          const a = (turn * Math.PI) / 180;
+          return {
+            x: INPUT / 2 + p.x * Math.cos(a) - p.y * Math.sin(a),
+            y: INPUT / 2 + p.x * Math.sin(a) + p.y * Math.cos(a),
+          };
+        });
+      turn = 0;
+      const [peaks, offsets] = [new Float32Array(5 * g * g), new Float32Array(2 * g * g)];
+      points.forEach((p, c) => {
+        const [i, j] = [Math.floor(p.x / 4), Math.floor(p.y / 4)];
+        if (i < 0 || j < 0 || i >= g || j >= g) return;
+        peaks[c * g * g + j * g + i] = 0.9;
+        offsets[j * g + i] = p.x / 4 - i;
+        offsets[g * g + j * g + i] = p.y / 4 - j;
+      });
+      const tensor = (data: Float32Array) => ({ getData: () => Promise.resolve(data) });
+      return Promise.resolve({ peaks: tensor(peaks), offsets: tensor(offsets) });
+    };
+    const ort = { Tensor: class {}, InferenceSession: { create: () => Promise.resolve({ run }) } };
+    const d = await Detector.create({
+      ...{ model: new Uint8Array(1), ort: ort as never, executionProviders: ["wasm"], warmup: false, trackBoard: true },
+    });
+    const r = await d.detect(frame);
+    return { d, r, check: await d.checkTwenty(r, { frame }) };
+  }
+  beforeEach(() => (turns = []));
+
+  it.each([0, 8, -8])("looks at it as if the 20 were 17.5 degrees to each side: board at %i degrees", async (roll) => {
+    const { check } = await looking(roll, 25);
+    expect(turns).toEqual([expect.closeTo(-17.5 - roll, 1), expect.closeTo(17.5 - roll, 1)]);
+    expect(check.agrees).toBe(true);
+    for (const slant of [check.slant, ...check.turned]) expect(slant).toBeCloseTo(roll, 0);
+  });
+
+  it.each([
+    ["turned by 30 degrees, so that it takes other wires", 30],
+    ["on its side", 90],
+    ["on its other side", -90],
+  ])("doesn't agree when the board is %s", async (_, roll) => {
+    const { check } = await looking(roll, 15);
+    expect(check.agrees).toBe(false);
+  });
+
+  it("doesn't look again at a board that hangs more than 12 degrees slanted", async () => {
+    const { check } = await looking(13, 25);
+    expect([check.agrees, check.turned, turns]).toEqual([false, [], []]);
+    expect((await looking(11, 25)).check.agrees).toBe(true);
+  });
+
+  it("does nothing to the picture that the result is about, or to the next look", async () => {
+    const { d, r } = await looking(4, 25);
+    const next = await d.detect(frame);
+    next.calibration.forEach((p, i) =>
+      expect(Math.hypot(p.x - r.calibration[i]!.x, p.y - r.calibration[i]!.y)).toBeLessThan(1),
+    );
+    await expect(d.checkTwenty({ ...r, boardFound: false }, { frame })).rejects.toThrow("no board");
+  });
+
+  it("gives up when the camera stops meanwhile", async () => {
+    const { d, r } = await looking(4, 25);
+    await expect(d.checkTwenty(r, { frame, stopped: () => true })).rejects.toThrow("stopped");
+  });
+});

@@ -12,6 +12,7 @@ import {
   type Segment,
   segmentAt,
   segmentValue,
+  slantOf,
 } from "./board";
 
 export interface Crop {
@@ -52,6 +53,18 @@ export interface DetectionResult {
   /** Model run time and total time (crop + preprocess + model + decode), in ms. */
   inferenceMs: number;
   totalMs: number;
+}
+
+/** Whether the model takes the same number for the 20 when the picture is turned: see checkTwenty(). */
+export interface TwentyCheck {
+  /** How far the 20 is from the top of the picture, in degrees. */
+  slant: number;
+  /**
+   * The same in each copy that was turned, as if it were turned back: about equal to `slant` when it is the same number.
+   * Null when no board was found in it. Empty when the board hangs too slanted to look at all.
+   */
+  turned: (number | null)[];
+  agrees: boolean;
 }
 
 export type Frame = HTMLVideoElement | HTMLCanvasElement | HTMLImageElement | ImageBitmap | OffscreenCanvas;
@@ -101,6 +114,19 @@ const CAL_RADIUS_IN_CROP = 0.377;
  * that is small in the picture, or narrow because the phone stands to the side, is too small for the model there.
  */
 const EXTRA_LOOKS = [1.5, 2];
+/**
+ * A board that hangs more slanted than this in the picture (degrees) can have the wrong number for the 20. Lower stops
+ * more of the wrong ones on a phone on its side, and more phones that only lean a little.
+ */
+const MOST_SLANTED = 12;
+/**
+ * The copies are turned until the 20 would be this many degrees to the left and to the right of the top. The model goes
+ * for wires near the top: on the wrong ones it jumps to others there, and on the right ones it mostly stays. Measured in
+ * 67 photos of 10 boards.
+ */
+const SLANTS = [-17.5, 17.5];
+/** Less than half a number, with room for what the points tremble. */
+const SAME_WITHIN = 6;
 /** How long a new detect() waits for one that was stopped. After this it hangs, and may never end. */
 const STUCK_AFTER_MS = 2000;
 
@@ -217,7 +243,40 @@ export class Detector {
    * All looks are at the same picture, also of a playing video, and the page gets a turn between them. Calls wait for
    * each other, so the model doesn't run twice at once. Only one that was stopped and hangs is not waited for.
    */
-  async detect(frame: Frame, opts: DetectOptions = {}): Promise<DetectionResult> {
+  detect(frame: Frame, opts: DetectOptions = {}): Promise<DetectionResult> {
+    return this.inTurn(opts, () => this.detectNow(this.keep(frame), opts));
+  }
+
+  /**
+   * Looks twice more at the picture of the last result, slightly turned. A model that recognises the 20 keeps it. One
+   * that took other wires, because the board is turned in the picture, mostly takes others again. For a video, or
+   * another frame that can change, directly after its detect(); give any other frame along. `busy` is called after each.
+   */
+  checkTwenty(
+    result: DetectionResult,
+    { frame, stopped, busy }: { frame?: Frame; stopped?: () => boolean; busy?: () => void } = {},
+  ): Promise<TwentyCheck> {
+    return this.inTurn({ ...(stopped && { stopped }) }, async () => {
+      const picture = this.kept ?? frame;
+      const slant = result.boardFound ? slantOf(result.calibration) : null;
+      if (!picture || slant === null) throw new Error("no board to check");
+      if (Math.abs(slant) > MOST_SLANTED) return { slant, turned: [], agrees: false };
+      const { width, height } = frameSize(picture);
+      const crop = nextCrop(result.calibration, width, height);
+      const turned: (number | null)[] = [];
+      for (const to of SLANTS) {
+        await pause(stopped);
+        const r = await this.runOnce(picture, crop, stopped, to - slant);
+        busy?.();
+        const found = r.boardFound ? slantOf(r.calibration) : null;
+        turned.push(found === null ? null : found - (to - slant));
+      }
+      return { slant, turned, agrees: turned.every((t) => t !== null && Math.abs(t - slant) <= SAME_WITHIN) };
+    });
+  }
+
+  /** One at a time. */
+  private async inTurn<T>(opts: DetectOptions, work: () => Promise<T>): Promise<T> {
     const before = this.last;
     let finish!: () => void;
     const done = new Promise<void>((resolve) => (finish = resolve));
@@ -227,7 +286,7 @@ export class Detector {
       if (before) await itsEnd(before);
       stopIf(opts.stopped);
       pass.begun = true;
-      return await this.detectNow(this.keep(frame), opts);
+      return await work();
     } finally {
       // Not when a newer one is using the canvas already.
       if (this.last === pass) {
@@ -295,12 +354,19 @@ export class Detector {
     return { ...second, inferenceMs: first.inferenceMs + second.inferenceMs };
   }
 
-  private async runOnce(frame: Frame, crop: Crop, stopped: DetectOptions["stopped"]): Promise<DetectionResult> {
+  /** `turn`: turned by so many degrees clockwise around its middle. The points are then those of the turned picture. */
+  private async runOnce(
+    frame: Frame,
+    crop: Crop,
+    stopped: DetectOptions["stopped"],
+    turn = 0,
+  ): Promise<DetectionResult> {
     const t0 = performance.now();
     const s = this.size;
     this.ctx.fillStyle = "#000";
     this.ctx.fillRect(0, 0, s, s);
-    this.ctx.drawImage(frame, crop.x, crop.y, crop.size, crop.size, 0, 0, s, s);
+    if (turn === 0) this.ctx.drawImage(frame, crop.x, crop.y, crop.size, crop.size, 0, 0, s, s);
+    else this.drawTurned(frame, crop, turn);
     const px = this.ctx.getImageData(0, 0, s, s).data;
     const plane = s * s;
     for (let i = 0, j = 0; i < plane; i++, j += 4) {
@@ -333,6 +399,18 @@ export class Detector {
       inferenceMs,
       totalMs: performance.now() - t0,
     };
+  }
+
+  /** With what is around the square in its corners. */
+  private drawTurned(frame: Frame, crop: Crop, turn: number): void {
+    const { width, height } = frameSize(frame);
+    const scale = this.size / crop.size;
+    const [x, y] = [-(crop.x + crop.size / 2) * scale, -(crop.y + crop.size / 2) * scale];
+    this.ctx.save();
+    this.ctx.translate(this.size / 2, this.size / 2);
+    this.ctx.rotate((turn * Math.PI) / 180);
+    this.ctx.drawImage(frame, x, y, width * scale, height * scale);
+    this.ctx.restore();
   }
 
   async dispose(): Promise<void> {

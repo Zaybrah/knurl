@@ -29,6 +29,15 @@ it("says of each device what it does, cameras first", () => {
   ]);
 });
 
+it("says which camera isn't sure where the 20 is", () => {
+  const unsure = () => device("camera", { camera: { status: "starting", doubtsTwenty: true } });
+  expect(list(unsure(), camera("starting"))).toEqual([
+    "Camera: Getting ready",
+    "Camera: Not counting yet. Check the phone. (ink)",
+  ]);
+  expect(list(unsure(), unsure())).toEqual(["2 cameras: Not counting yet. Check the phones. (ink)"]);
+});
+
 it("makes one entry of the same devices", () => {
   const twice = (make: () => Member) => [make(), make()];
   expect(

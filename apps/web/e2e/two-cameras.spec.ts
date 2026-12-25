@@ -2,6 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { phone, SIZES } from "./camera-phone";
+import { putDart } from "./drawn-dart";
 import { apiRoom, expectOpen, handled } from "./helpers";
 
 const TV_SIZES = [
@@ -391,4 +392,50 @@ test("on a small remote the last visit takes the empty slots, and a correction n
   await expect(hint).toHaveText("Enter the visit's score");
   await expect(remote.locator(".k-slots:visible")).toHaveCount(0);
   await ctx.close();
+});
+
+test("a phone that starts in the middle of a turn asks nobody to tap while another camera counts", async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const p = await phone(browser, { viewport: SIZES["320x568"], chose: "model", dart: false });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  const say = await devices(p.tv, p.code, ["camera"]);
+  /** It repeats this, as a camera page does. */
+  const other = async (what: string) => {
+    await say(0, status(what));
+    await p.tv.evaluate(
+      (text) => {
+        const w = window as unknown as { sockets: WebSocket[]; repeats?: ReturnType<typeof setInterval> };
+        clearInterval(w.repeats);
+        w.repeats = setInterval(() => w.sockets[0]!.send(text), 2000);
+      },
+      JSON.stringify(status(what)),
+    );
+  };
+  const state = p.tv.locator(".tv-state");
+  // With the dart still in the board, and with it out.
+  for (const [dart, alone, onTv] of [
+    ["in", "Tap this turn", "Dart 2 of 3"],
+    ["out", "Finish this turn", "Finish this turn on the phone"],
+  ] as const) {
+    await other("watching");
+    await p.camera.evaluate((d) => sessionStorage.setItem("e2e.dart", d), dart);
+    await p.camera.reload();
+    await expect(p.status).toHaveText("Not counting yet", { timeout: 30_000 });
+    await expect(p.line).toHaveText("Another camera counts.");
+    await expect(state).toHaveText("Dart 2 of 3");
+    await shot(p.camera, `another-counts-${dart}-320`);
+    // Somebody is in front of the board.
+    await other("no-board");
+    await p.camera.waitForTimeout(6000);
+    await expect(p.status).toHaveText("Not counting yet");
+    await expect(state).toHaveText("Dart 2 of 3");
+    await expect(p.status).toHaveText(alone, { timeout: 8000 });
+    await expect(state).toHaveText(onTv);
+  }
+  await p.ctx.close();
 });

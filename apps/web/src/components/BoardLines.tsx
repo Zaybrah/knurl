@@ -7,7 +7,7 @@ import type { DrawnBoard } from "../drawnBoard";
 /**
  * The board as the model sees it, over the camera's picture: rings, wires, the 20 and the darts it counted.
  * `frame`: the size of the camera's picture now. `width`: of the picture on the page, in pixels. `darts`: false when
- * nobody may see what it counted.
+ * nobody may see what it counted. `label`: false when the 20 may be another number.
  */
 export function BoardLines({
   board,
@@ -15,12 +15,14 @@ export function BoardLines({
   width,
   playing,
   darts: showDarts,
+  label: showLabel,
 }: {
   board: DrawnBoard;
   frame: FrameSize;
   width: number;
   playing: boolean;
   darts: boolean;
+  label: boolean;
 }) {
   const { lines, darts } = useSyncExternalStore(board.subscribe, board.current);
   // From before the phone was turned.
@@ -50,7 +52,7 @@ export function BoardLines({
         <path className="camera-lines__line" d={path} />
         <path className="camera-lines__line is-twenty" d={twenty} />
       </svg>
-      {label && hasRoom(label, tips, width) && (
+      {showLabel && label && hasRoom(label, tips, width) && (
         <text x={percent(label.x)} y={percent(label.y)}>
           20
         </text>

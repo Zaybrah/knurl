@@ -125,11 +125,11 @@ describe("fromFrameDetector", () => {
   /** Every look waits for its answer, so that something can happen in the meantime. */
   async function slowly() {
     vi.useFakeTimers();
-    const answers: ((f: FrameResult) => void)[] = [];
+    const answers: ((f: FrameResult | null) => void)[] = [];
     let t = 0;
     const d = fromFrameDetector({
       ...{ id: "fake", label: "Fake", maxFps: 10, now: () => t },
-      detector: { detect: () => new Promise<FrameResult>((r) => answers.push(r)) },
+      detector: { detect: () => new Promise<FrameResult | null>((r) => answers.push(r)) },
     });
     const events: DetectorEvent[] = [];
     await d.start({ video: {}, emit: (e) => events.push(e), signal: controller().signal });
@@ -137,7 +137,7 @@ describe("fromFrameDetector", () => {
       t += ms;
       await vi.advanceTimersByTimeAsync(ms);
     };
-    const look = async (f: FrameResult, meanwhile = () => {}, ms = 100) => {
+    const look = async (f: FrameResult | null, meanwhile = () => {}, ms = 100) => {
       await wait(100);
       meanwhile();
       await wait(ms);
@@ -192,6 +192,110 @@ describe("fromFrameDetector", () => {
     await look(frame(a));
     await look(frame(a));
     expect(counted()).toBe(1);
+  });
+
+  it("sees a dart a little later when a picture says nothing yet, and counts it once", async () => {
+    const { look, counted, events } = await slowly();
+    const [a, b] = [tip(0, -103), tip(60, 0)];
+    for (let i = 0; i < 4; i++) await look(frame(a));
+    for (let i = 0; i < 6; i++) await look(null);
+    expect(counted()).toBe(1);
+    for (let i = 0; i < 6; i++) await look(frame(a, b));
+    expect(counted()).toBe(2);
+    expect(events.filter((e) => e.type !== "dart")).toHaveLength(2);
+  });
+
+  it("doesn't give that dart to the next player when the visit ended meanwhile", async () => {
+    const { d, look, counted } = await slowly();
+    const a = tip(0, -103);
+    await look(frame());
+    await look(null);
+    // The dart lands, and someone presses Next, all while the pictures say nothing.
+    await look(null, () => d.visitOver!());
+    for (let i = 0; i < 3; i++) await look(null);
+    for (let i = 0; i < 6; i++) await look(frame(a));
+    expect(counted()).toBe(0);
+    for (let i = 0; i < 3; i++) await look(frame(a, tip(60, 0)));
+    expect(counted()).toBe(1);
+  });
+
+  it("begins again when a frame says so: what is in the board is new to it, as after a start", async () => {
+    const { look, counted, events } = await slowly();
+    const a = tip(0, -103);
+    for (let i = 0; i < 4; i++) await look(frame(a));
+    await look(null);
+    await look({ ...frame(a), after: "again" });
+    expect(events.slice(-2)).toEqual([
+      { type: "status", status: "starting", again: true },
+      { type: "status", status: "ready" },
+    ]);
+    for (let i = 0; i < 3; i++) await look(frame(a));
+    expect(counted()).toBe(2);
+  });
+
+  it("takes a dart that is new after a gap for an old one, and still sees when the darts of the visit are out", async () => {
+    const { look, counted, events } = await slowly();
+    const [a, b] = [tip(0, -103), tip(60, 0)];
+    for (let i = 0; i < 4; i++) await look(frame(a));
+    for (let i = 0; i < 6; i++) await look(null);
+    await look({ ...frame(a, b), after: "gap" });
+    for (let i = 0; i < 8; i++) await look(frame(a, b));
+    expect(counted()).toBe(1);
+    expect(events.filter((e) => e.type === "takeout")).toEqual([]);
+    // The dart of the visit is out. The other one stays, and can be the next player's.
+    for (let i = 0; i < 6; i++) await look(frame(b));
+    expect(events.filter((e) => e.type === "takeout")).toHaveLength(1);
+    for (let i = 0; i < 6; i++) await look(frame(b, a));
+    expect(counted()).toBe(2);
+  });
+
+  it("goes on with its darts when the pictures stopped for a while and then say nothing yet", async () => {
+    const { look, events, counted } = await slowly();
+    const a = tip(0, -103);
+    for (let i = 0; i < 4; i++) await look(frame(a));
+    await look(null, () => {}, 4000);
+    const statuses = () => events.flatMap((e) => (e.type === "status" ? [e.status] : []));
+    expect(statuses()).toEqual(["starting", "ready", "paused", "ready"]);
+    for (let i = 0; i < 6; i++) await look(frame(a));
+    expect(counted()).toBe(1);
+  });
+
+  it("isn't paused while it is still busy with one picture, as on a slow phone", async () => {
+    vi.useFakeTimers();
+    let t = 0;
+    let busy: (() => void) | undefined;
+    const answers: ((f: FrameResult) => void)[] = [];
+    const d = fromFrameDetector({
+      ...{ id: "fake", label: "Fake", maxFps: 10, now: () => t },
+      detector: {
+        detect: (_: object, _stopped, b) => {
+          busy = b;
+          return new Promise<FrameResult>((r) => answers.push(r));
+        },
+      },
+    });
+    const events: DetectorEvent[] = [];
+    await d.start({ video: {}, emit: (e) => events.push(e), signal: controller().signal });
+    const wait = async (ms: number) => {
+      for (let i = 0; i < ms; i += 100) {
+        t += 100;
+        await vi.advanceTimersByTimeAsync(100);
+      }
+    };
+    await wait(200);
+    for (let i = 0; i < 3; i++) {
+      await wait(2000);
+      busy!();
+    }
+    answers.shift()!(frame());
+    await wait(100);
+    expect(events).toEqual([
+      { type: "status", status: "starting" },
+      { type: "status", status: "ready" },
+    ]);
+    // One that hangs is.
+    await wait(4000);
+    expect(events.at(-1)).toEqual({ type: "status", status: "paused" });
   });
 
   it("goes by when the picture was made, and not by when the answer came", async () => {

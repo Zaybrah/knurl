@@ -23,7 +23,8 @@ export function cameraStatus(detector: DetectorStatus, msSinceFrame: number): Ca
  * others needn't count on it. `lastFrame` is when the model last looked at a frame, `viewId` which camera this is (see cameraView.ts). `pictures`: it saves
  * training pictures, which the TV shows. `doubtsDartsOut`: it doesn't know whether the darts are out, `asksDartsOut`: and
  * that has been so for a few seconds. The question is about the visit in which it began, so it goes with the last state
- * from then. `video`: someone turned on "Show on the TV" here.
+ * from then. `video`: someone turned on "Show on the TV" here. `doubtsTwenty`: it isn't sure which number is the 20, so
+ * nothing counts. `leavesTurn`: the turn in which it counts nothing, because it couldn't for a while.
  */
 export function useCameraStatus(
   room: Pick<RoomConnection, "status" | "send" | "ahead">,
@@ -35,10 +36,13 @@ export function useCameraStatus(
   doubtsDartsOut: boolean,
   asksDartsOut: boolean,
   video: boolean,
+  doubtsTwenty: boolean,
+  leavesTurn: number | null,
 ): void {
   const { status, send, ahead } = room;
   const toldAt = useRef(-Infinity);
   const toldDoubt = useRef(false);
+  const toldTurn = useRef<number | null>(null);
   const askedAt = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!asksDartsOut) askedAt.current = undefined;
@@ -49,19 +53,36 @@ export function useCameraStatus(
     const tell = () => {
       toldAt.current = performance.now();
       toldDoubt.current = doubtsDartsOut;
+      toldTurn.current = leavesTurn;
       const seen = cameraStatus(detector, Date.now() - lastFrame());
       const more = {
         ...(pictures && { pictures }),
         ...(doubtsDartsOut && { doubtsDartsOut }),
         ...(asksDartsOut && { asksDartsOut, seq: askedAt.current }),
         ...(video && { video }),
+        ...(doubtsTwenty && { doubtsTwenty }),
+        ...(leavesTurn !== null && { leavesTurn }),
       };
       send({ type: "camera.status", status: seen, view: viewId(), ...more }, true);
       timer = setTimeout(tell, REPEAT_MS);
     };
-    // Another camera's takeout may be waiting for this one.
-    const atOnce = doubtsDartsOut && !toldDoubt.current;
+    // Another camera's takeout may be waiting for this one. And someone may be about to throw.
+    const atOnce = (doubtsDartsOut && !toldDoubt.current) || (leavesTurn !== null && toldTurn.current !== leavesTurn);
     let timer = setTimeout(tell, atOnce ? 0 : Math.max(0, toldAt.current + CHANGE_MS - performance.now()));
     return () => clearTimeout(timer);
-  }, [status, send, ahead, active, detector, viewId, lastFrame, pictures, doubtsDartsOut, asksDartsOut, video]);
+  }, [
+    status,
+    send,
+    ahead,
+    active,
+    detector,
+    viewId,
+    lastFrame,
+    pictures,
+    doubtsDartsOut,
+    asksDartsOut,
+    video,
+    doubtsTwenty,
+    leavesTurn,
+  ]);
 }

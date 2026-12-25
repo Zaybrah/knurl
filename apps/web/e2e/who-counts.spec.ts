@@ -12,7 +12,7 @@ const NO_GAME = "Darts don't count yet. Start a game on the TV or a remote.";
 
 for (const [size, viewport] of Object.entries(SIZES)) {
   test(`asks once who counts the darts, and starts nothing before that: ${size}`, async ({ browser }) => {
-    const p = await phone(browser, { viewport });
+    const p = await phone(browser, { viewport, dart: false });
     await expect(p.question).toBeVisible();
     // Tapping is what works for sure, so that comes first.
     const answers = p.camera.locator(".who-counts").getByRole("button");
@@ -75,6 +75,9 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     expect([p.downloads(), await p.cameras()]).toEqual([0, 0]);
     await noProblems(p.camera, "tapping");
     await shot(p.camera, `tapping-${size}`);
+    // In a new turn: with a dart in the score and an empty board it would leave the rest to people.
+    await p.camera.getByRole("button", { name: "Darts out" }).click();
+    await expect(p.tv.getByText("Dart 1 of 3")).toBeVisible();
     await letCameraCount(p.camera);
     await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
     await p.ctx.close();
@@ -369,5 +372,38 @@ test("the TV says what is wrong with a camera, and leaves out what lasts only a 
   await expect(watching).toHaveCount(1);
   await say("no-board", true);
   await expect(line("Saves pictures of the board. You can get in them.")).toHaveCount(1);
+  await p.ctx.close();
+});
+
+test("a reload in the middle of a turn, with the darts already out, never gives the next player's dart to this one", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const p = await phone(browser, { dart: false, chose: "model" });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  // The dart comes out while the page loads again.
+  await p.camera.evaluate(() => sessionStorage.setItem("e2e.dart", "out"));
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Finish this turn", { timeout: 30_000 });
+  await expect(p.line).toHaveText("Tap the rest, then press Darts out.");
+  const state = p.tv.locator(".tv-state");
+  await expect(state).toHaveText("Finish this turn on the phone");
+  await putDart(p.camera, true);
+  await p.camera.waitForTimeout(2500);
+  await putDart(p.camera, false);
+  await p.camera.waitForTimeout(3500);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  await expect(state).toHaveText("Finish this turn on the phone");
+  await p.camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  // What is in the first picture after the press is old, and nobody throws that soon.
+  await p.camera.waitForTimeout(1000);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-1")).toHaveText("451", { timeout: 10_000 });
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
   await p.ctx.close();
 });

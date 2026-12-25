@@ -1,0 +1,201 @@
+/** The camera isn't sure which number is the 20, so it doesn't count and people are asked. SHOTS=<folder> */
+import { expect, test, type Browser } from "@playwright/test";
+import { noProblems, phone, SIZES } from "./camera-phone";
+import { putDart } from "./drawn-dart";
+import { expectOpen, handled } from "./helpers";
+import { room } from "./tv-room";
+
+const INSTRUCTION = /^Put the phone straight, with the real 20 at the top of the picture\./;
+
+/** A phone of 320 x 568, on which the check doesn't agree (see drawn-dart.ts). */
+async function start(browser: Browser) {
+  const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"] });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.ctx.addInitScript(() =>
+    Object.assign(window, { doubtsTwenty: sessionStorage.getItem("e2e.doubts") === "yes" }),
+  );
+  /** From now on, or from the next time the page loads. */
+  const doubts = (on: boolean) =>
+    p.camera.evaluate((d) => {
+      sessionStorage.setItem("e2e.doubts", d ? "yes" : "no");
+      Object.assign(window, { doubtsTwenty: d });
+    }, on);
+  const reload = async () => {
+    await doubts(true);
+    await p.camera.reload();
+    await expect(p.status).toHaveText("Check the 20", { timeout: 30_000 });
+  };
+  const shot = async (name: string) => {
+    if (process.env.SHOTS)
+      await p.camera.screenshot({ path: `${process.env.SHOTS}/the-20-${name}.png`, fullPage: true });
+  };
+  return {
+    ...{ ...p, doubts, reload, shot },
+    yes: p.camera.getByRole("button", { name: "Yes, this is the 20" }),
+    block: p.camera.getByTestId("is-this-the-20"),
+    summary: p.camera.locator("[data-testid=camera-settings] > summary"),
+    instruction: p.camera.getByText(INSTRUCTION),
+    /** The "20" of the drawn board. */
+    label: p.camera.locator(".camera-picture text", { hasText: /^20$/ }),
+  };
+}
+
+test("without a game it asks to put the phone straight, and goes on by itself or after an answer", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  await p.reload();
+  await expect(p.counts).toHaveText("The camera isn't counting yet: it isn't sure where the 20 is.");
+  await expect(p.instruction).toBeVisible();
+  await expect(p.yes).toBeVisible();
+  // The picture shows which number it is about.
+  const picture = p.camera.locator(".camera-picture");
+  await expect(picture).toHaveAttribute("data-dimmed", "false");
+  await expect(picture).toHaveClass(/is-bad/);
+  await expect(p.camera.getByTestId("camera-lines")).toHaveAttribute("data-visible", "true");
+  await expect(p.label).toHaveCount(0);
+  await expect(p.camera.getByText("Experimental: check every turn.")).toHaveCount(0);
+  await expect(p.tv.getByText("Not counting yet. Check the phone.")).toBeVisible();
+  // The enlarged part is live, as wide as the page, and shows the board's edge: black, with the wall above it.
+  const part = p.block.getByRole("img", { name: "The part of the board that the camera takes for the 20" });
+  expect(await part.boundingBox()).toMatchObject({ width: 288, height: 120 });
+  const colours = () =>
+    part.locator("canvas").evaluate((c: HTMLCanvasElement) =>
+      [0.1, 0.9].map((y) => [
+        ...c
+          .getContext("2d")!
+          .getImageData(c.width / 2, c.height * y, 1, 1)
+          .data.slice(0, 3),
+      ]),
+    );
+  await expect.poll(async () => Math.max(...(await colours())[1]!)).toBeLessThan(200);
+  expect(await colours()).not.toContainEqual([0, 0, 0, 0]);
+  await noProblems(p.camera, "asks without a game");
+  await p.shot("aiming-320");
+
+  // Straight again: nobody has to press anything.
+  await p.doubts(false);
+  await expect(p.status).toHaveText("Board found", { timeout: 8000 });
+  await expect(p.block).toHaveCount(0);
+  await expect(p.label).toHaveCount(1);
+  await expect(p.tv.getByText("Counts darts once a game starts")).toBeVisible();
+
+  // What someone says goes before what the check finds.
+  await p.reload();
+  await p.yes.click();
+  await expect(p.status).toHaveText("Board found");
+  await p.camera.waitForTimeout(4000);
+  await expect(p.status).toHaveText("Board found");
+  await p.ctx.close();
+});
+
+test("during a game no dart counts until someone says that it is the 20, and people finish that turn", async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const p = await start(browser);
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await p.reload();
+  await expect(p.line).toHaveText("Put the phone straight. Tap until then.");
+  await expect(p.summary).toHaveText("Check the 20");
+  await expect(p.block).toBeHidden();
+  await expect(p.camera.locator(".camera-picture")).toHaveAttribute("data-dimmed", "false");
+  await expect(p.camera.getByTestId("camera-lines")).toHaveAttribute("data-visible", "true");
+  await p.shot("game-320");
+  // Not at once: someone may be putting it straight.
+  await expect(p.tv.getByTestId("device-camera")).toHaveText("Camera");
+  await expect(p.tv.getByTestId("device-camera")).toHaveText("Check the camera phone", { timeout: 15_000 });
+
+  await putDart(p.camera, true);
+  await p.camera.waitForTimeout(2500);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("501");
+  // Someone taps it in, and says that the 20 is right. The dart in the board doesn't count a second time.
+  await p.camera.getByRole("button", { name: "Miss" }).click();
+  await p.summary.click();
+  await expect(p.instruction).toBeVisible();
+  await noProblems(p.camera, "asks during a game");
+  await p.shot("game-open-320");
+  await p.yes.click();
+  await expect(p.block).toHaveCount(0);
+  await expect(p.summary).toHaveText("Camera settings");
+  await expect(p.camera.getByTestId("camera-settings")).not.toHaveAttribute("open", /.*/);
+  await expect(p.status).toHaveText("Finish this turn", { timeout: 8000 });
+  await expect(p.status).toBeInViewport();
+  await expect(p.line).toHaveText("Tap the rest, then press Darts out.");
+  const state = p.tv.locator(".tv-state");
+  await expect(state).toHaveText("Finish this turn on the phone");
+  await noProblems(p.camera, "people finish the turn");
+  await p.shot("finish-320");
+  await p.camera.waitForTimeout(1500);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("501");
+  await expect(p.tv.getByTestId("device-camera")).toHaveText("Camera");
+  // The camera doesn't end the turn, and counts nothing in it. After a press the next player's dart counts.
+  await putDart(p.camera, false);
+  await p.camera.waitForTimeout(4000);
+  await putDart(p.camera, true);
+  await p.camera.waitForTimeout(2500);
+  await expect(state).toHaveText("Finish this turn on the phone");
+  await expect(p.tv.getByTestId("score-0")).toHaveText("501");
+  await putDart(p.camera, false);
+  await p.camera.waitForTimeout(3500);
+  await p.camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(state).toHaveText("Dart 1 of 3");
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  await p.camera.waitForTimeout(1000);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-1")).toHaveText("451", { timeout: 10_000 });
+  await expect(p.tv.getByTestId("score-0")).toHaveText("501");
+  await p.ctx.close();
+});
+
+test("the TV and the remote say that people finish the turn when the camera leaves it to them", async ({
+  page: tv,
+}) => {
+  const { start, hand, code } = await room(tv);
+  const camera = (m: object) => handled(tv, "camera", { type: "camera.status", ...m });
+  const shot = async (page: typeof tv, name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/the-20-${name}.png` });
+  };
+  const state = tv.locator(".tv-state");
+  /** As long as a name can be. */
+  const LONG = "Bartholomeus van den Ber";
+  const fits = async (text: string, name: string) => {
+    await expect(state).toHaveText(text);
+    for (const [width, height] of [
+      [1920, 1080],
+      [1280, 720],
+      [1024, 576],
+    ] as const) {
+      await tv.setViewportSize({ width, height });
+      const at = await state.evaluate((e) => ({
+        room: e.parentElement!.getBoundingClientRect().right - e.getBoundingClientRect().right,
+        cut: e.scrollWidth > e.clientWidth + 1,
+        lines: e.getClientRects().length,
+      }));
+      expect([at.room >= -0.5, at.cut, at.lines], `${name} at ${width}`).toEqual([true, false, 1]);
+      if (width === 1280) await shot(tv, name);
+    }
+  };
+  await start({ kind: "x01", players: [LONG, "Bob"], startScore: 501 }, "T20");
+  await camera({ status: "starting", leavesTurn: 0 });
+  await fits("Finish this turn on the phone", "finish-tv");
+  const remote = await tv.context().newPage();
+  await remote.setViewportSize({ width: 320, height: 568 });
+  await remote.goto(`/r/${code}/remote`);
+  await expectOpen(remote);
+  await fits("Tap the rest, then press Next", "finish-tv-remote");
+  const hint = remote.getByTestId("remote-hint");
+  const FINISH = "The camera isn't counting this turn. Tap the rest, then press Next player.";
+  await expect(hint).toHaveText(FINISH);
+  expect(await hint.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+  await noProblems(remote, "the remote says that the camera isn't counting this turn");
+  await shot(remote, "finish-remote-320");
+  // Also with the turn full, when somebody still has to press.
+  for (const segment of ["S5", "D3"]) await hand({ type: "throw", dart: { segment } });
+  await expect(state).toHaveText("Tap the rest, then press Next");
+  await remote.getByRole("button", { name: "Next player" }).click();
+  await expect(state).toHaveText("Dart 1 of 3");
+  await expect(hint).toHaveText("Tap where the dart landed");
+});

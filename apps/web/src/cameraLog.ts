@@ -4,6 +4,7 @@ import type { DetectorEvent } from "@knurl/protocol/detector";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
 import type { QueuedCommand } from "./pending";
+import type { TwentyNote } from "./twenty";
 
 /** Where the log is kept: in pieces, so the oldest can go without rewriting the rest. */
 export interface Pieces {
@@ -161,6 +162,15 @@ export class CameraLog {
       tips: tips(r.darts),
       ...(r.others.length > 0 && { others: tips(r.others) }),
     });
+  }
+
+  /** Whether the camera is sure which number is the 20: what a check found, or that someone said so. */
+  twenty(n: TwentyNote): void {
+    if (!this.state.recording) return;
+    const slant = round(n.slant, 1);
+    if ("said" in n) return this.write({ type: "twenty", what: "said", slant });
+    const turned = n.turned.map((t) => t && round(t, 1));
+    this.write({ type: "twenty", what: "check", slant, turned, agrees: n.agrees, counts: n.counts });
   }
 
   /** What the camera made of it, also when nothing is sent: why a turn ended by itself, or didn't. */

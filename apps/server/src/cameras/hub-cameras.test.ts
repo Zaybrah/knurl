@@ -967,6 +967,27 @@ describe("a camera that asks whether the darts are out", () => {
     expect(camera()).toEqual({ status: "watching" });
   });
 
+  it("tells the room which camera isn't sure where the 20 is, once for each change", () => {
+    const g = setup();
+    const a = g.camera("a");
+    const lists = () => g.phone.inbox.flatMap((m) => (m.type === "members" ? [m.members] : []));
+    const camera = () =>
+      lists()
+        .at(-1)!
+        .find((m) => m.role === "camera")!.camera;
+    const say = (more: object) => a.send({ type: "camera.status", status: "starting", view: a.id, ...more });
+    say({ doubtsTwenty: true });
+    expect(camera()).toEqual({ status: "starting", doubtsTwenty: true });
+    const n = lists().length;
+    say({ doubtsTwenty: true });
+    expect(lists()).toHaveLength(n);
+    // And in which turn it counts nothing more.
+    say({ leavesTurn: 0 });
+    expect(camera()).toEqual({ status: "starting", leavesTurn: 0 });
+    say({});
+    expect(camera()).toEqual({ status: "starting" });
+  });
+
   it("asks nothing when another camera may still see the darts, and holds up none that sees them come out", () => {
     const g = setup();
     const [a, b] = [g.camera("a"), g.camera("b")];

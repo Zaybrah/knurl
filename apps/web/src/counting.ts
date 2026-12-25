@@ -1,4 +1,4 @@
-import type { Member } from "@knurl/protocol";
+import type { CameraStatus, Member } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
@@ -107,6 +107,27 @@ const NOTHING_SEEN = {
 export const mayStillSee = ({ camera }: Pick<Member, "camera">): boolean =>
   camera?.status === "watching" && !camera.asksDartsOut;
 
+/** Which status to show for a camera (see useShownCameras). */
+type Shown = (m: Member) => CameraStatus | undefined;
+
+/**
+ * Whether a camera in the room counts the darts of this turn. Also while somebody is in front of the board for a moment,
+ * and while it asks whether the darts are out. And an outside camera that says nothing about itself.
+ */
+export const countsTurn = (members: readonly Member[], shown: Shown, turn: number): boolean =>
+  members.some(
+    (m) =>
+      m.role === "camera" &&
+      (m.camera ? shown(m) === "watching" && m.camera.leavesTurn !== turn : m.name !== undefined),
+  );
+
+/**
+ * Whether people have to finish this turn, because a camera leaves it to them (see EmptyFirst). Not while another one
+ * counts: that one finishes it.
+ */
+export const peopleFinish = (members: readonly Member[], shown: Shown, turn: number): boolean =>
+  members.some((m) => m.camera?.leavesTurn === turn) && !countsTurn(members, shown, turn);
+
 /** What people can do now: `over`: nothing can be added to the visit. Without a connection the board can't be tapped. */
 interface Hands {
   over: boolean;
@@ -114,6 +135,10 @@ interface Hands {
 }
 
 export const COUNTS = "Counting darts";
+/** Its darts are in the score already, or will be: tapping them would count them twice. */
+const ANOTHER_COUNTS = { status: "Not counting yet", line: "Another camera counts.", unsure: true } as const;
+export const CHECK_THE_20 = "Check the 20";
+export const PUT_STRAIGHT = "Put the phone straight.";
 
 export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
   status: "Board empty?",
@@ -124,6 +149,8 @@ export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
 /** What the page says during a game: whether a dart counts now, and if not, why and what to do. See `text`. */
 export function countingText(now: Parameters<typeof text>[0] & Hands): CountingText {
   const said = text(now);
+  // That helps without a connection too.
+  if (now.doubtsTwenty && !now.connected) return { ...said, line: PUT_STRAIGHT };
   return now.connected ? said : { ...said, line: undefined };
 }
 
@@ -132,10 +159,14 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * `darts`: how many the turn has in the score. `over`: nothing can be added to it. `fourth`: the cameras saw one more. `counted`: what the camera counted for
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
- * whether the darts are out.
+ * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts. `leftToPeople`: it
+ * counts nothing in this turn (see EmptyFirst). `anotherCounts`: another camera does (see countsTurn).
  */
 function text({
   status,
+  doubtsTwenty,
+  leftToPeople,
+  anotherCounts,
   waiting,
   settling,
   darts,
@@ -151,6 +182,9 @@ function text({
   maybeOut,
 }: {
   status: ShownStatus;
+  doubtsTwenty: boolean;
+  leftToPeople: boolean;
+  anotherCounts: boolean;
   waiting: boolean;
   settling: boolean;
   darts: number;
@@ -165,9 +199,15 @@ function text({
   hint: SpotHint | null;
   maybeOut: boolean;
 }): CountingText {
+  if (doubtsTwenty) return { status: CHECK_THE_20, line: `${PUT_STRAIGHT}${over ? "" : " Tap until then."}` };
   if (status === "starting" || (status === "ready" && waiting && settling))
     return { status: "Starting", line: `Darts don't count yet.${over ? "" : " Tap them below."}`, unsure: true };
   if (status !== "ready") return over ? {} : { line: "Tap darts below." };
+  if ((leftToPeople || waiting) && anotherCounts) return ANOTHER_COUNTS;
+  if (leftToPeople)
+    return connected
+      ? { status: "Finish this turn", line: "Tap the rest, then press Darts out.", unsure: true }
+      : { status: "Not counting yet", unsure: true };
   if (waiting) {
     const asks = { unsure: true, asks: true } as const;
     if (over || darts >= 3) return { status: "Take the darts out", line: "Then the camera counts.", ...asks };

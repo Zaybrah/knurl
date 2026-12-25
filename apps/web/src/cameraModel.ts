@@ -4,6 +4,7 @@ import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
+import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
 export const MODEL_URL = `/models/${manifest.file}`;
@@ -100,14 +101,18 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * The camera model as a Detector. ONNX Runtime and the model are only downloaded when it first starts,
  * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
  * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame of the video,
- * and that frame itself, for as long as the call lasts and until the events that follow from it. `onPicture` is
- * called when the picture is taken that it looks at: the game can go on before the answer comes.
+ * and that frame itself, for as long as the call lasts and until the events that follow from it. `counts`: false while
+ * it isn't sure where the 20 is (see Twenty). `onPicture` is called when the picture is taken that it looks at: the game
+ * can go on before the answer comes.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
-  onFrame: (result: DetectionResult, video: HTMLVideoElement, frame: CanvasImageSource | null) => void,
+  onFrame: (result: DetectionResult, video: HTMLVideoElement, frame: CanvasImageSource | null, counts: boolean) => void,
   onPicture: () => void,
+  twenty: Twenty = new Twenty(),
 ): CameraModelDetector {
+  // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
+  const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
   let emptyFrames = 0;
   let lastFrame = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
@@ -127,20 +132,32 @@ export function cameraModelDetector(
       hasNewPicture: pictureCheck(),
       detector: {
         release: () => model.release(),
-        async detect(video, stopped) {
+        async detect(video, stopped, busy) {
           onPicture();
           // Rejects after a stop, so nothing below hears of an old frame.
-          const r = await model.detect(video, { stopped }).catch((e: unknown) => {
+          const failed = (e: unknown) => {
             if (!stopped?.()) reportModelError("looking at a frame", model.backend, e);
             throw e;
-          });
+          };
+          const r = await model.detect(video, { stopped }).catch(failed);
+          busy?.();
+          const says = twenty.look(r, performance.now());
+          let counts = says === "counts";
+          if (says === "check") {
+            const check = await model.checkTwenty(r, { stopped, busy }).catch(failed);
+            if (knurlSameTwenty) check.agrees = knurlSameTwenty();
+            counts = twenty.checked(check, performance.now());
+          }
           lastFrame = Date.now();
-          onFrame(r, video, model.lookedAt);
+          onFrame(r, video, model.lookedAt, counts);
+          if (!counts) return null;
           emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           const tips = (darts: DetectionResult["darts"]) =>
             darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));
-          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others) };
+          const goes = r.boardFound ? twenty.goesOn() : "on";
+          const after = goes !== "on" && { after: goes };
+          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others), ...after };
         },
       },
     });
@@ -160,7 +177,9 @@ export function cameraModelDetector(
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }
-      if (!ctx.signal.aborted) await inner.start(ctx);
+      if (ctx.signal.aborted) return;
+      twenty.cameraStarts();
+      await inner.start(ctx);
     },
     stop: () => inner?.stop() ?? Promise.resolve(),
     visitOver: () => inner?.visitOver?.(),

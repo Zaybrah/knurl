@@ -34,6 +34,10 @@ export function visitEnds() {
     },
     /** Darts out on this phone's own page, in this turn. */
     clear: end,
+    /** The camera counts again after a turn that was left to people: what is in the board is old. */
+    countsAgain: () => {
+      for (const c of counts) c.visitOver();
+    },
     /** A person says that the board is empty: what the camera sees there is old. No undo brings that back. */
     boardIsEmpty: () => end(-1),
     received: (m: ServerMessage) => {

@@ -13,15 +13,16 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
+import { DeviceDots, lostText, PicturesLine, picturesText, TvBar, twentyText } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { CameraWindow } from "../components/CameraWindow";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
-import { LOST_IN_GAME_MS, lobbyEntries, useShownCameras, type Entry } from "../lobbyDevices";
+import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
+import { peopleFinish } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
@@ -45,7 +46,10 @@ export function Scoreboard({ code }: { code: string }) {
   const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
   const pictures = picturesText(room.members, room.testEvening) !== null;
-  const lost = lostText(room.members, shown, room.testEvening) !== null;
+  const doubts = useDoubtsTwenty(room.members, LOST_IN_GAME_MS);
+  const lost =
+    twentyText(room.members, doubts, room.testEvening) !== null ||
+    lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
@@ -87,7 +91,11 @@ export function Scoreboard({ code }: { code: string }) {
   const asks =
     room.dartsOut === game.turnIndex &&
     `Darts out? ${room.members.some((m) => m.role === "remote") ? "Press Next" : "Press it on the phone"}`;
-  const news = asks || (check && CHECK_DARTS) || null;
+  const finish =
+    !room.testEvening &&
+    peopleFinish(room.members, shown, game.turnIndex) &&
+    (room.members.some((m) => m.role === "remote") ? "Tap the rest, then press Next" : "Finish this turn on the phone");
+  const news = finish || asks || (check && CHECK_DARTS) || null;
   return (
     <div className="tv">
       <TvBar room={room}>
@@ -112,7 +120,7 @@ export function Scoreboard({ code }: { code: string }) {
         <span>
           Room <strong>{code}</strong>
         </span>
-        <DeviceDots room={room} shown={shown} />
+        <DeviceDots room={room} shown={shown} doubts={doubts} />
         {caller.availability !== "hidden" && (
           <CallerToggle
             settings={caller.settings}

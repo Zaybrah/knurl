@@ -11,14 +11,19 @@ const LOGO = tip(130, 135);
 let turn: string | false | null;
 let waits: (number | null)[];
 let emptied: number;
+/** The darts that the turn has in the score. */
+let scored: number;
+let lefts: (string | null)[];
 let first: EmptyFirst;
 let tracker: TurnTracker;
 beforeEach(() => {
-  [turn, waits, emptied] = ["g 0", [], 0];
+  [turn, waits, emptied, scored, lefts] = ["g 0", [], 0, 0, []];
   first = new EmptyFirst(
     () => turn,
     (w) => waits.push(w),
     () => emptied++,
+    () => scored,
+    (t) => lefts.push(t),
   );
   start();
 });
@@ -172,4 +177,94 @@ it("goes on waiting when a weak dart from before drops out of sight, until someb
   }
   expect(look(5).filter((e) => e !== "unsure")).toEqual(["takeout"]);
   expect(waits).toEqual([1, null]);
+});
+
+it("leaves the turn to people when it has darts in the score and the board is empty: they were taken out", () => {
+  scored = 2;
+  look(EMPTY_LOOKS - 1);
+  expect(lefts).toEqual([]);
+  look(1);
+  expect([lefts, waits, emptied]).toEqual([["g 0"], [1, null], 1]);
+  // Bob throws while it is still Ann's turn, and his darts come out.
+  expect(look(10, T20)).toEqual([]);
+  expect(look(10)).toEqual([]);
+  [turn, scored] = ["g 1", 0];
+  look(1);
+  expect(lefts).toEqual(["g 0", null]);
+  expect(look(5, S6)).toEqual(["S6"]);
+});
+
+it("counts all three darts of a turn that had none in the score when it saw the empty board", () => {
+  look(EMPTY_LOOKS);
+  const out: string[] = [];
+  for (const darts of [[T20], [T20, S6], [T20, S6, D3]]) {
+    out.push(...look(5, ...darts));
+    scored = out.length;
+  }
+  expect(out).toEqual(["T20", "S6", "D3"]);
+  expect(look(10)).toEqual(["takeout"]);
+  expect(lefts).toEqual([]);
+});
+
+it("also when somebody tapped them in after it started", () => {
+  look(EMPTY_LOOKS - 1);
+  scored = 1;
+  look(1);
+  expect(lefts).toEqual(["g 0"]);
+});
+
+it("counts as always when the turn ended while it was starting", () => {
+  scored = 3;
+  look(EMPTY_LOOKS - 1);
+  [turn, scored] = ["g 1", 0];
+  look(1);
+  expect(lefts).toEqual([]);
+  expect(look(5, T20)).toEqual(["T20"]);
+});
+
+it("lets darts that are still in the board end the turn, also with darts in the score", () => {
+  scored = 2;
+  expect(look(20, T20, S6)).toEqual([]);
+  expect(look(20)).toEqual(["takeout"]);
+  expect([lefts, waits]).toEqual([[], [1, null]]);
+});
+
+it("leaves the turn after the one in which it started, when that has darts in the score as the old ones come out", () => {
+  look(EMPTY_LOOKS - 2, T20);
+  [turn, scored] = ["g 1", 1];
+  expect(look(20)).toEqual([]);
+  expect(lefts).toEqual(["g 1"]);
+});
+
+it("looks at the board before it knows of a game, but decides after it", () => {
+  turn = null;
+  start();
+  look(20);
+  expect(waits).toEqual([1, 2]);
+  [turn, scored] = ["g 3", 2];
+  expect(look(1)).toEqual([]);
+  expect(lefts).toEqual(["g 3"]);
+});
+
+it("also when the darts came out before that", () => {
+  turn = null;
+  start();
+  look(10, T20);
+  expect(look(20)).toEqual([]);
+  [turn, scored] = ["g 3", 2];
+  look(EMPTY_LOOKS);
+  expect(lefts).toEqual(["g 3"]);
+});
+
+it("no longer waits when an undo brings back the turn that it left", () => {
+  scored = 1;
+  look(EMPTY_LOOKS);
+  // The next turn, in which it starts again.
+  [turn, scored] = ["g 1", 0];
+  start();
+  expect(waits).toEqual([1, null, 2]);
+  [turn, scored] = ["g 0", 1];
+  look(1);
+  expect(waits).toEqual([1, null, 2, null]);
+  expect(lefts).toEqual(["g 0", null, "g 0"]);
 });
