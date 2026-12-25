@@ -19,6 +19,7 @@ param(
   [string]$RenderUntil = '01:15', [string]$TrainUntil = '06:15', [string]$KillAt = '06:40',
   [double]$StartGB = 6, [double]$FloorGB = 0.7,  # memory that has to be free to start the training, and to go on
   [switch]$GradCheckpoint,
+  [double]$WeighDarts = 0,                       # how many times a false tip on a made-up flight or barrel counts; 0: as anywhere
   [string]$Blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -54,6 +55,7 @@ function Train([string[]]$extra, $kill) {
     '--made', $s, '--made_sets', ((@($Also -split ',') + $Name | ? { $_ }) -join ','), '--made_check', 'choose', '--fixed_share', '--lr', '1e-3', '--d2_repeat', '6',
     '--epoch_size', $EpochSize, '--batch', $Batch, '--workers', $Workers, '--threads', '1', '--thread_loader', '--save_every', $SaveEvery, '--seed', $TrainSeed, '--out', $Run) + $extra
   if ($GradCheckpoint) { $a += '--grad_checkpoint' }
+  if ($WeighDarts) { $a += '--weigh_darts', $WeighDarts.ToString([cultureinfo]::InvariantCulture) }
   Log ('train ({0:n1} GB free) {1}' -f $free, ($extra -join ' '))
   $p = Start-Process $Python -ArgumentList (Quoted $a) -WorkingDirectory (Split-Path $PSScriptRoot) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError ($so -replace 'txt$', 'err')
   $null = $p.Handle; $min = 999.0; $why = ''
@@ -97,6 +99,8 @@ try {
     if ($n -lt $MinPictures) { throw "only $n pictures" }
     Set-Content "$Run/pictures.ok" $n
   }
+
+  if ($WeighDarts) { Py 'places' (@("$PSScriptRoot/on_darts.py") + @(@($Also -split ',') + $Name | ? { $_ })) | Out-Null }
 
   if (-not (Test-Path "$Run/rounds")) { Set-Content "$Run/rounds" ([math]::Max(1, [math]::Min($MaxRounds, [math]::Floor(($trainEnd - (Get-Date)).TotalMinutes / $MinutesPerRound)))) }
   $rounds = [int](Get-Content "$Run/rounds"); $stuck = 0

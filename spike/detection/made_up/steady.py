@@ -12,12 +12,22 @@ import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from board import decode
+from board import apply_h, calibration_points_mm, decode, homography
 from dataset import DartsDataset
 from evaluate import CAL_THRESH, MATCH_PX, evaluate_outputs, run_onnx
 
 W = os.environ.get("KNURL_MADE_UP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../knurl-work/synth")).replace("\\", "/") + "/"
 SIZE, ROW = 640, 5
+CLOSE_MM, CLOSE_CONF = 10, .65  # matchRadiusMm and closeMinConfidence in packages/protocol/src/turn-tracker.ts
+
+
+def as_page(r):
+    """The strongest three tips after what the page leaves out: a weak one beside a surer one, often its flight or barrel."""
+    if not len(r["darts"]) or r["cal_conf"].min() < CAL_THRESH: return r
+    mm = apply_h(homography(r["cal"], calibration_points_mm()), r["darts"]); kept = []
+    for j in np.argsort(-r["conf"], kind="stable"):
+        if r["conf"][j] >= CLOSE_CONF or all(np.hypot(*(mm[i] - mm[j])) > CLOSE_MM for i in kept): kept.append(int(j))
+    return dict(r, darts=r["darts"][kept[:3]], conf=r["conf"][kept[:3]])
 
 
 def look(im, rng):
@@ -44,8 +54,10 @@ def main():
     df = pd.read_pickle(f"{W}{a.set}.pkl"); df["xy"] = df.xy.map(lambda v: np.array(v, float)); has = df.xy.map(len) > 4
     res = {}
     for name, part in (("all", df), ("with darts", df[has]), ("empty", df[~has])):
-        r = evaluate_outputs(run_onnx(a.onnx, DartsDataset(part.reset_index(drop=True), W + "images", SIZE), threads=a.threads)[0])
-        res[name] = {"pictures": r["images"], "darts": r["darts"], "right": int(r["per_dart_correct"]), "missed": r["missed_darts"], "false": r["extra_darts"], "boards_not_found": r["boards_not_found"], "false_per_100": 100 * r["extra_darts"] / max(1, r["images"])}
+        tips = run_onnx(a.onnx, DartsDataset(part.reset_index(drop=True), W + "images", SIZE), threads=a.threads, max_darts=12)[0]
+        for how, records in ((name, [dict(t, darts=t["darts"][:3], conf=t["conf"][:3]) for t in tips]), (name + ", as the page counts", [as_page(t) for t in tips])):
+            r = evaluate_outputs(records)
+            res[how] = {"pictures": r["images"], "darts": r["darts"], "right": int(r["per_dart_correct"]), "missed": r["missed_darts"], "false": r["extra_darts"], "boards_not_found": r["boards_not_found"], "false_per_100": 100 * r["extra_darts"] / max(1, r["images"])}
     so = ort.SessionOptions(); so.intra_op_num_threads = a.threads
     sess = ort.InferenceSession(a.onnx, so, providers=["CPUExecutionProvider"])
     s = {"pictures": 0, "looks": a.looks, "darts": 0, "drop_out": 0, "never_seen": 0, "always_seen": 0, "seen_share": 0., "strong_share": 0.}

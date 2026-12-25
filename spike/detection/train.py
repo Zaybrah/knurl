@@ -71,6 +71,8 @@ def main():
     ap.add_argument("--made_sets", default="train", help="comma-separated sets in that folder to train on")
     ap.add_argument("--made_check", default="check", help="the set to choose the epoch with")
     ap.add_argument("--fixed_share", action="store_true", help="exactly --made_share of every epoch is made up (needs --epoch_size)")
+    ap.add_argument("--weigh_darts", type=float, default=0,
+                    help="how many times a false tip on a flight corner or barrel of a made-up picture counts; 0: as anywhere (needs made_up/on_darts.py)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--epoch_size", type=int, default=0, help="samples per epoch (default: whole train set)")
     args = ap.parse_args()
@@ -78,6 +80,8 @@ def main():
         ap.error("--save_every needs --thread_loader")
     if args.fixed_share and not (args.made and args.epoch_size):
         ap.error("--fixed_share needs --made and --epoch_size")
+    if args.weigh_darts and not args.made:
+        ap.error("--weigh_darts needs --made")
     os.makedirs(args.out, exist_ok=True)
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
@@ -99,6 +103,14 @@ def main():
         parts += [DartsDataset(made, args.made + "/images", args.size, train=True, seed=100 + k) for k in range(times)]
         val["made"] = DartsDataset(pd.read_pickle(f"{args.made}/{args.made_check}.pkl"), args.made + "/images", args.size)
         print(f"made-up {len(made)} x {times} of {sum(map(len, parts))}, tiles {len(tiles)}", flush=True)
+    if args.weigh_darts:
+        places = {f"{s}/{name}": at for s in args.made_sets.split(",") for name, at in pd.read_pickle(f"{args.made}/{s}.places.pkl").items()}
+        lacking = sum(f"{r.img_folder}/{r.img_name}" not in places for r in made.itertuples())
+        if lacking:
+            ap.error(f"{lacking} made-up pictures without places: run made_up/on_darts.py again")
+        for p in parts:
+            p.places = places
+        print(f"a false tip at {sum(map(len, places.values()))} places on made-up darts counts {args.weigh_darts:g} times", flush=True)
     train_ds = ConcatDataset(parts)
     gen = torch.Generator() if args.save_every else None
     if args.fixed_share:
@@ -163,7 +175,7 @@ def main():
             tgt = {k: v.to(dev, non_blocking=True) for k, v in tgt.items()}
             with torch.autocast(args.device, dtype=torch.bfloat16, enabled=args.amp):
                 heat, off = net(img)
-            lh = focal_loss(heat.float(), tgt["heat"])
+            lh = focal_loss(heat.float(), tgt["heat"], tgt.get("on_darts"), args.weigh_darts)
             lo = offset_loss(off.float(), tgt["ind"], tgt["off"], tgt["mask"])
             loss = lh + lo
             opt.zero_grad(set_to_none=True)

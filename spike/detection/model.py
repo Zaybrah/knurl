@@ -89,12 +89,17 @@ class DartNetExport(nn.Module):
         return peaks, torch.sigmoid(off)
 
 
-def focal_loss(logits, gt):
+def focal_loss(logits, gt, on_darts=None, weight=1.0):
+    """on_darts: (B, H, W), 1 where a false tip counts `weight` times, also when that is close to a real one."""
     p = torch.sigmoid(logits).clamp(1e-4, 1 - 1e-4)
     pos = gt.eq(1).float()
     neg = 1 - pos
     pos_loss = torch.log(p) * (1 - p) ** 2 * pos
-    neg_loss = torch.log(1 - p) * p**2 * (1 - gt) ** 4 * neg
+    mild = (1 - gt) ** 4
+    if on_darts is not None:
+        tips = torch.where(on_darts > 0, torch.full_like(mild[:, 4], weight), mild[:, 4])
+        mild = torch.cat([mild[:, :4], tips[:, None]], 1)
+    neg_loss = torch.log(1 - p) * p**2 * mild * neg
     n = pos.sum()
     return -(pos_loss.sum() + neg_loss.sum()) / n.clamp(min=1)
 
