@@ -113,7 +113,12 @@ const CAL_RADIUS_IN_CROP = 0.377;
  * How much the middle of the picture is enlarged for an extra look when the centred square shows no board: a board
  * that is small in the picture, or narrow because the phone stands to the side, is too small for the model there.
  */
-const EXTRA_LOOKS = [1.5, 2];
+const CLOSER_LOOKS = [1.5, 2];
+/**
+ * So long after it lost a board that it knew, it looks for one outside the middle. Before that somebody may be in front
+ * of it, to take the darts out, and another board can hang beside it.
+ */
+const ELSEWHERE_MS = 10_000;
 /**
  * A board that hangs more slanted than this in the picture (degrees) can have the wrong number for the 20. Lower stops
  * more of the wrong ones on a phone on its side, and more phones that only lean a little.
@@ -142,6 +147,8 @@ export class Detector {
   readonly backend: string;
   private lastCrop: Crop | null = null;
   private nextLook = 0;
+  /** Where the board was last, in a picture of this size, and when. */
+  private known: { crop: Crop; width: number; height: number; at: number } | null = null;
   /** The last detect() that isn't done. */
   private last: Pass | null = null;
   /** The frame that is looked at, when it could change in the meantime. */
@@ -227,7 +234,7 @@ export class Detector {
 
   /** Forget the tracked crop (only used with trackBoard), e.g. after the phone was moved. */
   resetCrop(): void {
-    this.lastCrop = null;
+    this.lastCrop = this.known = null;
   }
 
   /**
@@ -235,8 +242,9 @@ export class Detector {
    *
    * With an explicit crop, the model sees exactly that square. Otherwise it first looks
    * at the centred square of the frame (or the tracked crop, with trackBoard). If the
-   * centred square shows no board, it looks again at an enlarged middle: at each of
-   * EXTRA_LOOKS, or with trackBoard at one of them per frame, in turn. If the board it
+   * centred square shows no board, it looks again: closer by, at the whole picture and
+   * at both ends of it, or with trackBoard at one of them per frame, in turn. With
+   * trackBoard also where the board was last. If the board it
    * finds is off-centre or not at the scale the model was trained on, it runs one more
    * pass on a square fitted to the board, and only that result counts.
    *
@@ -314,18 +322,34 @@ export class Detector {
     const { width, height } = frameSize(frame);
     const square = centreSquare(width, height);
     const tracked = this.trackBoard ? this.lastCrop : null;
-    const extra = this.trackBoard ? [EXTRA_LOOKS[this.nextLook]!] : EXTRA_LOOKS;
     let r = await this.look(frame, tracked ?? square, stopped);
     let inferenceMs = r.inferenceMs;
-    for (const zoom of tracked ? [] : extra) {
+    for (const crop of tracked ? [] : this.otherPlaces(width, height, t0)) {
       if (r.boardFound) break;
       await pause(stopped);
-      r = await this.look(frame, enlarged(square, zoom), stopped);
+      r = await this.look(frame, crop, stopped);
       inferenceMs += r.inferenceMs;
-      if (!r.boardFound) this.nextLook = (this.nextLook + 1) % EXTRA_LOOKS.length;
+      if (!r.boardFound) this.nextLook++;
     }
-    if (this.trackBoard) this.lastCrop = r.boardFound ? nextCrop(r.calibration, width, height) : null;
+    if (this.trackBoard) {
+      this.lastCrop = r.boardFound ? nextCrop(r.calibration, width, height) : null;
+      if (this.lastCrop) this.known = { crop: this.lastCrop, width, height, at: t0 };
+      // First where it was.
+      else if (tracked) this.nextLook = 0;
+    }
     return { ...r, inferenceMs, totalMs: performance.now() - t0 };
+  }
+
+  /** Where to look when the middle shows no board: one of these places, or without trackBoard all of them. */
+  private otherPlaces(width: number, height: number, now: number): Crop[] {
+    const square = centreSquare(width, height);
+    const closer = CLOSER_LOOKS.map((zoom) => enlarged(square, zoom));
+    if (!this.trackBoard) return [...closer, ...outsideMiddle(width, height)];
+    const known = this.known?.width === width && this.known.height === height ? this.known : null;
+    const places = known && now - known.at < ELSEWHERE_MS ? closer : [...closer, ...outsideMiddle(width, height)];
+    // Every other time where it was: mostly it is back there.
+    const inTurn = known ? places.flatMap((place) => [known.crop, place]) : places;
+    return [inTurn[this.nextLook % inTurn.length]!];
   }
 
   /** The frame itself, or a copy when its picture can change while the model runs. */
@@ -481,6 +505,20 @@ export function cropsClose(a: Crop, b: Crop): boolean {
 export function centreSquare(w: number, h: number): Crop {
   const size = Math.min(w, h);
   return { x: (w - size) / 2, y: (h - size) / 2, size };
+}
+
+/**
+ * The whole picture as one square, for a large board that sticks out of the middle, and the squares at both ends, for a
+ * smaller one. Nothing in a picture that is almost square itself.
+ */
+function outsideMiddle(w: number, h: number): Crop[] {
+  const [size, long] = [Math.min(w, h), Math.max(w, h)];
+  if (long < 1.1 * size) return [];
+  return [
+    { x: (w - long) / 2, y: (h - long) / 2, size: long },
+    { x: 0, y: 0, size },
+    { x: w - size, y: h - size, size },
+  ];
 }
 
 /** The middle of a square, `zoom` times enlarged. */

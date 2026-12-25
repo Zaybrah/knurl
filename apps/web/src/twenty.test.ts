@@ -65,6 +65,16 @@ describe("at the start", () => {
     expect(s.twenty.current()).toEqual({ doubts: false, sees: true });
   });
 
+  it("begins without a gap when the camera was off for a while", () => {
+    const s = setup(true);
+    s.look(board(), 3);
+    s.look(NONE, 60);
+    expect(s.look(board(), 2)).toBe("~cc");
+    s.look(NONE, 60);
+    s.twenty.cameraStarts();
+    expect(s.look(board(), 2)).toBe("Cc");
+  });
+
   it("lets one odd check stop nobody, and says nothing about it", () => {
     const s = setup(false, true, true);
     const heard = vi.fn();
@@ -427,6 +437,41 @@ describe("in a game", () => {
     await g.look(board(4, 9), 10, D3);
     await g.look(board(), 10, D3);
     expect(g.turns).toEqual([["T20"], []]);
+  });
+
+  it.each([
+    ["in the same place", board()],
+    ["somewhere else in the picture", board(1, 60)],
+  ])("doesn't give Bob's dart to Ann when nobody saw the board for a while: it is back %s", async (_, back) => {
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(board(), 5, T20, S6);
+    await g.look(NONE, 55);
+    // She took hers out, and he has thrown.
+    await g.look(back, 25, D3);
+    expect(g.turns).toEqual([["T20", "S6"], []]);
+    // He taps that one, and the next one counts.
+    await g.look(back, 5, D3, S11);
+    expect(g.turns).toEqual([["T20", "S6"], ["S11"]]);
+  });
+
+  it("counts Ann's third dart when somebody was in front of the board for a moment", async () => {
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(board(), 5, T20, S6);
+    await g.look(NONE, 40);
+    await g.look(board(), 5, T20, S6, D3);
+    expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+  });
+
+  it("goes on with the darts that it had after it saw no board for a while", async () => {
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(NONE, 100);
+    await g.look(board(), 8, T20);
+    await g.look(board(), 5, T20, S6);
+    await g.look(board(), 8);
+    expect(g.turns).toEqual([["T20", "S6"], []]);
   });
 
   /** The phone fell and stands somewhere else, with one dart of Ann in the score. */

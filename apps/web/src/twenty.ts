@@ -20,6 +20,11 @@ const LOST_MS = 1000;
 const HALF_NUMBER = 9;
 /** When nothing counted for this long, a dart that is new can be another player's: see OLD_GONE_MS of the TurnTracker. */
 const LONG_MS = 5000;
+/**
+ * The same when it saw no board for this long. Longer, because somebody in front of it hides darts of this turn too: in
+ * less time nobody takes the darts out, walks back and lets the next player throw.
+ */
+const UNSEEN_MS = 10_000;
 
 /** Where the board is in one look. */
 export interface BoardPlace {
@@ -84,6 +89,8 @@ export class Twenty {
   private before: string | null = null;
   /** Since when no look with a board has counted. */
   private waitingSince: number | null = null;
+  /** When a look with a board last counted. */
+  private countedAt: number | null = null;
   private goes: GoesOn = "on";
 
   /**
@@ -109,7 +116,7 @@ export class Twenty {
   /** The camera starts, and knows nothing yet but what a person said. */
   cameraStarts(): void {
     this.sure = this.said;
-    this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = null;
+    this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = this.countedAt = null;
     this.moved = 0;
     this.spun = false;
     this.rounds = [];
@@ -193,8 +200,11 @@ export class Twenty {
   }
 
   private counts(at: number): "counts" {
-    if (this.waitingSince !== null && at - this.waitingSince > LONG_MS && this.goes === "on") this.goes = "gap";
+    const waited = this.waitingSince !== null && at - this.waitingSince > LONG_MS;
+    const unseen = this.countedAt !== null && at - this.countedAt > UNSEEN_MS;
+    if ((waited || unseen) && this.goes === "on") this.goes = "gap";
     this.waitingSince = null;
+    this.countedAt = at;
     return "counts";
   }
 

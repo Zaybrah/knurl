@@ -112,14 +112,33 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("looking again when the centred square shows no board", () => {
-  it("looks once more per frame, at the middle enlarged 1.5 and 2 times in turn", async () => {
+  /** The middle of each square, as part of the picture, and how much it is enlarged. */
+  const places = (w = W, h = H) =>
+    looks.map((c) => [zoomOf(c), (c.x + c.size / 2) / w, (c.y + c.size / 2) / h].map((n) => Number(n.toFixed(2))));
+  const middle = [1, 0.5, 0.5];
+
+  it("looks once more per frame, in turn: closer by, at the whole picture, and at both ends of it", async () => {
     const d = await detector(() => () => null);
-    for (let i = 0; i < 4; i++) expect((await d.detect(frame)).boardFound).toBe(false);
-    expect(looks.map(zoomOf)).toEqual([1, 1.5, 1, 2, 1, 1.5, 1, 2]);
-    for (const c of looks) {
-      expect(c.x + c.size / 2).toBeCloseTo(W / 2);
-      expect(c.y + c.size / 2).toBeCloseTo(H / 2);
-    }
+    for (let i = 0; i < 6; i++) expect((await d.detect(frame)).boardFound).toBe(false);
+    const closer = [1.5, 0.5, 0.5];
+    const others = [closer, [2, 0.5, 0.5], [0.56, 0.5, 0.5], [1, 0.28, 0.5], [1, 0.72, 0.5], closer];
+    expect(places()).toEqual(others.flatMap((other) => [middle, other]));
+  });
+
+  it("looks above and below the middle in an upright picture, and only closer by in one that is almost square", async () => {
+    const d = await detector(() => () => null);
+    for (let i = 0; i < 5; i++) await d.detect({ width: H, height: W } as OffscreenCanvas);
+    expect(places(H, W).filter((_, i) => i % 2)).toEqual([
+      [1.5, 0.5, 0.5],
+      [2, 0.5, 0.5],
+      [0.56, 0.5, 0.5],
+      [1, 0.5, 0.28],
+      [1, 0.5, 0.72],
+    ]);
+    looks = [];
+    const other = await detector(() => () => null);
+    for (let i = 0; i < 3; i++) await other.detect({ width: H + 50, height: H } as OffscreenCanvas);
+    expect(looks.map(zoomOf)).toEqual([1, 1.5, 1, 2, 1, 1.5]);
   });
 
   it("finds a small board that way, and then follows it with one look per frame", async () => {
@@ -158,6 +177,106 @@ describe("looking again when the centred square shows no board", () => {
       expect((await d.detect(frame)).boardFound).toBe(true);
       expect(looks.slice(0, 3).map(zoomOf)).toEqual([1, 1.5, 2]);
     }
+  });
+});
+
+describe("a board that is partly outside the middle square", () => {
+  /** Large in the picture and 70 pixels to the side, so that the ring sticks out by about 20, or smaller and further. */
+  const aside = [
+    ["a little", seen(0, 0.95, { x: W / 2 + 70 })],
+    ["far to the right", seen(0, 0.6, { x: W - 400 })],
+    ["far to the left", seen(0, 0.6, { x: 400 })],
+  ] as const;
+
+  it.each(aside)("is found when the camera starts: %s", async (_, points) => {
+    const d = await detector(() => needsPixels(points, 200));
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    expect(found).toBe(true);
+  });
+
+  it.each(aside)("is found again after somebody was in front of it: %s", async (_, points) => {
+    let model: Model = needsPixels(seen(0, 0.6), 200);
+    const d = await detector(() => model);
+    expect((await d.detect(frame)).boardFound).toBe(true);
+    // The phone gets bumped in steps, and it follows the board.
+    const middle = (points[2]!.x + points[3]!.x) / 2;
+    const fill = (points[1]!.y - points[0]!.y) / H;
+    for (let i = 1; i <= 10; i++) {
+      model = needsPixels(seen(0, 0.6 + ((fill - 0.6) * i) / 10, { x: W / 2 + ((middle - W / 2) * i) / 10 }), 200);
+      expect((await d.detect(frame)).boardFound).toBe(true);
+    }
+    const last = model;
+    model = () => null;
+    for (let i = 0; i < 5; i++) expect((await d.detect(frame)).boardFound).toBe(false);
+    model = last;
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    expect(found).toBe(true);
+  });
+});
+
+describe("after it lost a board that it knew", () => {
+  let now = 0;
+  beforeEach(() => {
+    now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => void vi.restoreAllMocks());
+  const board = seen(0, 0.6, { x: W / 2 + 150 });
+  /** Follows that board, and loses it because somebody is in front of it. */
+  async function lost() {
+    let model: Model = needsPixels(board, 200);
+    const d = await detector(() => model);
+    await d.detect(frame);
+    model = () => null;
+    await d.detect(frame);
+    looks = [];
+    return { d, sees: (next: Model) => void (model = next) };
+  }
+  const where = nextCrop(board, W, H);
+  const isThere = (c: Crop) => Math.abs(c.x - where.x) < 1 && Math.abs(c.size - where.size) < 1;
+  const outside = (c: Crop) => c.size > square.size + 1 || (c.size === square.size && c.x !== square.x);
+
+  it("looks where it was in the first picture, and then every other time", async () => {
+    const { d } = await lost();
+    for (let i = 0; i < 6; i++) await d.detect(frame);
+    expect(looks).toHaveLength(12);
+    expect(looks.filter((_, i) => i % 2).map(isThere)).toEqual([true, false, true, false, true, false]);
+  });
+
+  /** Another board, far to the side, with somebody in front of the one it knew. */
+  const beside = needsPixels(seen(0, 0.6, { x: 400 }), 200);
+
+  it("doesn't take another board beside it before 10 seconds are over, however often it looks", async () => {
+    const { d, sees } = await lost();
+    sees(beside);
+    for (now = 100; now < 10_000; now += 100) expect((await d.detect(frame)).boardFound).toBe(false);
+    expect(looks.some(outside)).toBe(false);
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    expect(found).toBe(true);
+  });
+
+  it("looks everywhere again for a picture of another size, and after a reset", async () => {
+    for (const again of [
+      (d: Detector) => d.detect({ width: 1280, height: 720 } as OffscreenCanvas),
+      (d: Detector) => (d.resetCrop(), d.detect(frame)),
+    ]) {
+      const { d } = await lost();
+      for (let i = 0; i < 5; i++) await again(d);
+      expect(looks.some(isThere)).toBe(false);
+    }
+  });
+
+  it("goes back to one look per picture once it is found", async () => {
+    const { d, sees } = await lost();
+    for (let i = 0; i < 3; i++) await d.detect(frame);
+    sees(needsPixels(board, 200));
+    for (let i = 0; i < 2; i++) await d.detect(frame);
+    looks = [];
+    for (let i = 0; i < 4; i++) expect((await d.detect(frame)).boardFound).toBe(true);
+    expect(looks).toHaveLength(4);
   });
 });
 
