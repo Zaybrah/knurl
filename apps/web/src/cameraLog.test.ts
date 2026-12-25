@@ -26,9 +26,17 @@ function memory() {
 type Tip = [number, number, string, number];
 const tips = (list: Tip[]) =>
   list.map(([boardX, boardY, segment, confidence]) => ({ boardX, boardY, segment, confidence }));
+/** The top, the bottom, the left and the right of the board. */
+const BOARD = [
+  [900, 140],
+  [1020, 940],
+  [560, 600],
+  [1360, 480],
+].map(([x, y]) => ({ x: x!, y: y!, confidence: 0.9 }));
 const seen = (...list: Tip[]) =>
   ({
     boardFound: true,
+    calibration: BOARD,
     totalMs: 41.7,
     backend: "wasm",
     darts: tips(list),
@@ -97,6 +105,16 @@ it("records frames, what was sent, the answers and the game's state", async () =
   expect(await lines(log)).toEqual([
     { t: 5000, type: "start", format: 2, version: "abc" },
     { t: 5000, type: "camera", width: 1920, height: 1080, backend: "wasm" },
+    {
+      t: 5000,
+      type: "board",
+      points: [
+        [900, 140],
+        [1020, 940],
+        [560, 600],
+        [1360, 480],
+      ],
+    },
     { t: 5000, type: "frame", ms: 42, board: true, tips: [[1.2, -102.4, "T20", 0.912]] },
     { t: 5000, type: "frame", ms: 42, board: true, tips: [] },
     {
@@ -139,7 +157,39 @@ it("keeps the tips that don't count apart, and says once what runs the model", a
   log.frame({ ...look, backend: "webgpu" }, 1920, 1080);
   const all = await lines(log);
   expect(all.filter((l) => l.type === "camera").map((l) => l.backend)).toEqual(["wasm", "webgpu"]);
-  expect(all[2]).toMatchObject({ tips: [[0, -102, "T20", 0.9]], others: [[12.3, 50, "S3", 0.123]] });
+  expect(all[3]).toMatchObject({ tips: [[0, -102, "T20", 0.9]], others: [[12.3, 50, "S3", 0.123]] });
+});
+
+it("says where the board is in the picture, and again only when that changes", async () => {
+  const log = new CameraLog(memory().pieces, () => 0);
+  const look = (dx: number, more: object = {}, width = 1920, height = 1080) =>
+    log.frame({ ...seen(), calibration: BOARD.map((p) => ({ ...p, x: p.x + dx })), ...more }, width, height);
+  const places = async () =>
+    (await lines(log)).filter((l) => l.type === "board").map((l) => (l.points as number[][])[0]![0]);
+  log.start({});
+  // Without a board in view its points mean nothing.
+  look(300, { boardFound: false, calibration: BOARD });
+  expect(await places()).toEqual([]);
+  for (const dx of [0, 0.6, -0.7, 9, 0]) look(dx);
+  expect(await places()).toEqual([900]);
+  // Someone bumps the phone, and later it sinks slowly.
+  look(12);
+  look(12.4);
+  for (let dx = 12; dx <= 36; dx++) look(dx);
+  expect(await places()).toEqual([900, 912, 923, 934]);
+  // Only one of the four is enough.
+  look(36, { calibration: BOARD.map((p, i) => ({ ...p, x: p.x + 36, y: p.y + (i === 3 ? 20 : 0) })) });
+  expect(await places()).toHaveLength(5);
+  look(36);
+  expect(await places()).toHaveLength(6);
+  // The same points in another size of the picture, and in another recording.
+  look(36);
+  look(36, {}, 1280, 720);
+  expect((await places()).slice(6)).toEqual([936]);
+  await log.stop();
+  log.start({});
+  look(36, {}, 1280, 720);
+  expect((await places()).slice(7)).toEqual([936]);
 });
 
 it("numbers games and this phone's commands, and starts again with each recording", async () => {

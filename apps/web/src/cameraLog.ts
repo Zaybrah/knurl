@@ -28,6 +28,8 @@ export interface LogState {
 /** About 2 to 4 hours at 10 frames a second: a board with a lot of print takes more. */
 export const MAX_LOG_BYTES = 20_000_000;
 const PIECE_BYTES = 32_000;
+/** The board has moved in the picture: a part of its shorter side. The model's points tremble by less than this. */
+const MOVED = 0.01;
 /** A reload, a crash or an empty battery loses at most this much. */
 const STORE_EVERY_MS = 5000;
 
@@ -78,6 +80,8 @@ export class CameraLog {
   private stored: { id: number; size: number }[] = [];
   /** The size of its picture and what runs the model, as last written. */
   private camera = "";
+  /** Where the board is in the picture, as last written. */
+  private board: { x: number; y: number }[] = [];
   private about: Record<string, unknown> = {};
   /** Recording stopped only because the storage didn't answer. */
   private goOn = false;
@@ -130,8 +134,19 @@ export class CameraLog {
     if (!this.state.recording) return;
     const { backend } = r;
     const camera = `${width}x${height} ${backend}`;
-    if (camera !== this.camera) this.write({ type: "camera", width, height, backend });
+    if (camera !== this.camera) {
+      this.write({ type: "camera", width, height, backend });
+      this.board = [];
+    }
     this.camera = camera;
+    const moved = ({ x, y }: { x: number; y: number }, i: number) => {
+      const from = this.board[i];
+      return !from || Math.hypot(x - from.x, y - from.y) > MOVED * Math.min(width, height);
+    };
+    if (r.boardFound && r.calibration.some(moved)) {
+      this.board = r.calibration.map(({ x, y }) => ({ x, y }));
+      this.write({ type: "board", points: this.board.map((p) => [Math.round(p.x), Math.round(p.y)]) });
+    }
     const tips = (darts: DetectionResult["darts"]) =>
       darts.map((d) => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
     this.write({
