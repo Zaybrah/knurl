@@ -12,7 +12,7 @@ const NO_GAME = "Darts don't count yet. Start a game on the TV or a remote.";
 
 for (const [size, viewport] of Object.entries(SIZES)) {
   test(`asks once who counts the darts, and starts nothing before that: ${size}`, async ({ browser }) => {
-    const p = await phone(browser, { viewport });
+    const p = await phone(browser, { viewport, dart: false });
     await expect(p.question).toBeVisible();
     // Tapping is what works for sure, so that comes first.
     const answers = p.camera.locator(".who-counts").getByRole("button");
@@ -75,6 +75,9 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     expect([p.downloads(), await p.cameras()]).toEqual([0, 0]);
     await noProblems(p.camera, "tapping");
     await shot(p.camera, `tapping-${size}`);
+    // In a new turn: with a dart in the score and an empty board it would leave the rest to people.
+    await p.camera.getByRole("button", { name: "Darts out" }).click();
+    await expect(p.tv.getByText("Dart 1 of 3")).toBeVisible();
     await letCameraCount(p.camera);
     await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
     await p.ctx.close();
@@ -397,6 +400,8 @@ test("a reload in the middle of a turn, with the darts already out, never gives 
   await expect(state).toHaveText("Finish this turn on the phone");
   await p.camera.getByRole("button", { name: "Darts out" }).click();
   await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  // What is in the first picture after the press is old, and nobody throws that soon.
+  await p.camera.waitForTimeout(1000);
   await putDart(p.camera, true);
   await expect(p.tv.getByTestId("score-1")).toHaveText("451", { timeout: 10_000 });
   await expect(p.tv.getByTestId("score-0")).toHaveText("451");

@@ -70,7 +70,8 @@ test.describe("the switch for training pictures", () => {
     await p.remote({ type: "throw", dart: { segment: "T20" } });
     await p.camera.waitForTimeout(1500);
     expect(p.sent).toEqual([]);
-    // It stays as it is, also after a reload.
+    // It stays as it is, also after a reload. In a new turn: the camera would leave the rest of this one to people.
+    await p.remote({ type: "takeout" });
     await p.go(true);
     await settings(p);
     await expect(toggle(p)).not.toBeChecked();
@@ -181,8 +182,9 @@ test.describe("the switch for training pictures", () => {
     // It hasn't heard that this phone uses the camera model at all.
     await expect(camera(board)).toHaveText("Camera: not counting");
     expect(p.sent).toEqual([]);
-    // A dart that was seen meanwhile gives no pictures any more, so start afresh.
+    // A dart that was seen meanwhile gives no pictures any more, so start afresh, in a new turn.
     hold = false;
+    await p.remote({ type: "takeout" });
     await p.go(true);
     await putDart(p.camera, true);
     await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
@@ -206,6 +208,7 @@ test.describe("the switch for training pictures", () => {
     expect(p.sent).toEqual([]);
     await expect(camera(board)).toHaveText("Camera");
     await p.camera.unroute("**/assets/TrainingPanel-*.js");
+    await p.remote({ type: "takeout" });
     await p.go(true);
     await expect(sign(p)).toHaveText("Saving pictures");
     await p.ctx.close();
@@ -301,7 +304,9 @@ test.describe("the switch for training pictures", () => {
     await expect(camera(board)).toHaveText("Camera saves pictures");
     // The picture that waited, and often the next one right after it.
     await expect.poll(async () => (await p.stored()).length, { timeout: 15_000 }).toBeGreaterThan(0);
-    // After a stop no dart is trusted until the board was empty. So start afresh.
+    // After a stop no dart is trusted until the board was empty. So start afresh, in a new turn.
+    await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
+    await p.remote({ type: "takeout" });
     await p.go(true);
     await settings(p);
     // The owner removes the phone.
