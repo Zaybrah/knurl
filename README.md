@@ -4,7 +4,7 @@ An open-source, self-hostable darts website with your phone as the companion.
 
 ## Vision
 
-Knurl aims to make automatic dart scoring available to anyone with a steel-tip dartboard and a phone. The phone you already own watches the board and scores your throws, or acts as a remote and scoreboard, while the website runs the games, tracks your stats and lets you play others. The code, the detection model and the game protocol are open, so you can run it on your own hardware and the community can improve it together. Knurl is the grip pattern machined into a tungsten dart barrel, hence the name.
+Knurl aims to make automatic dart scoring available to anyone with a steel-tip dartboard and a phone. The goal is that the phone you already own watches the board and scores your throws, while the website runs the games, tracks your stats and lets you play others. The camera isn't good enough for that yet: for now you tap in each dart on your phone, and [camera scoring](#camera-scoring) is an experiment that you can try. The code, the detection model and the game protocol are open, so you can run it on your own hardware and the community can improve it together. Knurl is the grip pattern machined into a tungsten dart barrel, hence the name.
 
 ## Quick start
 
@@ -26,7 +26,7 @@ Work in progress towards the first playable version. Local play works: rooms joi
 
 Tapping the board always works. Scoring with the phone's camera is an experiment that you can try, and it isn't good enough yet to rely on:
 
-- **On photos of a real board that it wasn't trained on, it got about 4 in 5 darts right, but it made a mistake in about half of the turns.** That is 94 of 116 darts right, and a mistake in 18 of 40 turns. It is one board, on photos taken by hand, so your board can do better or worse. Nobody has tested this version yet in a game with a phone on a stand, so check every turn.
+- **On photos of a real board that it wasn't trained on, it got about 4 in 5 darts right, but it made a mistake in about half of the turns.** That is 94 of 116 darts right, and a mistake in 18 of 40 turns. It is one board, on photos taken by hand, so your board can do better or worse. We have no figures yet from a game with a phone on a stand, so check every turn.
 - **On its test photos it gets 95% right,** but those are of boards it was trained on. For other boards, darts and light it learned from pictures of made-up boards. Pictures of more real boards would help.
 
 It needs the [camera model](docs/self-hosting.md#camera-model-experimental) on the server and HTTPS. You choose it on the camera page, and you can correct every dart.
