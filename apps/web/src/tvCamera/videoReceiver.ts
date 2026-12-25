@@ -1,4 +1,5 @@
 import { homeOnly, MAX_SDP } from "@knurl/protocol";
+import { countPictures } from "./pictureCount";
 import { gathered } from "./videoLink";
 import type { Receiver } from "./watching";
 
@@ -6,16 +7,14 @@ import type { Receiver } from "./watching";
 export const canReceive = (): boolean =>
   typeof RTCPeerConnection === "function" && typeof RTCPeerConnection.prototype.createAnswer === "function";
 
-/** Pictures shown so far. A browser that can't count them has only the video's clock, which also runs while it is frozen. */
-function shownSoFar(video: HTMLVideoElement): number {
-  const old = video as HTMLVideoElement & { webkitDecodedFrameCount?: number };
-  if (typeof video.getVideoPlaybackQuality === "function") return video.getVideoPlaybackQuality().totalVideoFrames;
-  return old.webkitDecodedFrameCount ?? video.currentTime;
-}
-
 /** Plays what a phone sends straight to this screen, in this video element. No server helps to connect. */
 export function videoReceiver(video: HTMLVideoElement): Receiver {
   const pc = new RTCPeerConnection({ iceServers: [] });
+  const count = countPictures(video);
+  let connected = false;
+  pc.addEventListener("iceconnectionstatechange", () => {
+    if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") connected = true;
+  });
   pc.addEventListener("track", ({ track }) => {
     video.srcObject = new MediaStream([track]);
     // It has no sound, so a browser lets it start by itself. If it doesn't, no picture is counted, and that is handled.
@@ -30,8 +29,11 @@ export function videoReceiver(video: HTMLVideoElement): Receiver {
       if (sdp.length > MAX_SDP) throw new RangeError("The answer is too long");
       return sdp;
     },
-    pictures: () => (video.videoWidth > 0 ? shownSoFar(video) : 0),
+    connected: () => connected,
+    // A browser that can't count them never shows the window: it could be an old picture.
+    pictures: () => (video.videoWidth > 0 ? (count.now() ?? 0) : 0),
     close() {
+      count.stop();
       pc.close();
       // Not the last picture, however short.
       video.srcObject = null;

@@ -1,7 +1,7 @@
 import type { VideoSignal } from "@knurl/protocol";
 import type { StopReason } from "./tvCamera";
 
-/** After the phone's offer. Then the two can't reach each other. */
+/** After the phone's offer. Then the two can't reach each other, or this browser can't play it. */
 export const NO_PICTURE_MS = 15_000;
 /** A new picture comes 15 times a second. */
 export const FROZEN_MS = 2000;
@@ -12,7 +12,10 @@ export const REPEAT_MS = 10_000;
 /** So often it may be lost in one game. After that it stays away until the next one. */
 export const MAX_LOST = 3;
 /** How long each text stays in the place of the picture. */
-const TEXT_MS = { unreachable: 20_000, lost: 15_000, slow: 10_000, "no-board": 60_000, paused: 60_000 };
+const TEXT_MS = {
+  ...{ unreachable: 20_000, "no-picture": 20_000, lost: 15_000 },
+  ...{ slow: 10_000, "no-board": 60_000, paused: 60_000 },
+};
 
 /** What stands in the window: the picture, a text in its place, or nothing. Never a black or an old picture. */
 export type Window = { is: "nothing" } | { is: "picture" } | { is: "text"; why: keyof typeof TEXT_MS };
@@ -20,6 +23,8 @@ export type Window = { is: "nothing" } | { is: "picture" } | { is: "text"; why: 
 /** The connection to the phone. Only this part knows about WebRTC. */
 export interface Receiver {
   answer(offer: string): Promise<string>;
+  /** Whether the two have reached each other, also when that is over. */
+  connected(): boolean;
   /** How many pictures were shown: the video's own clock runs on while the picture is frozen. */
   pictures(): number;
   close(): void;
@@ -121,8 +126,9 @@ export class Watching {
         // The first one shows at once. After a break it first has to prove itself, also over a new connection.
         if ((!at.shown && this.window.is !== "text") || now - at.goodSince >= GOOD_MS) this.shows(at);
       } else if (!at.shown && now - at.since >= NO_PICTURE_MS) {
+        const why = at.receiver.connected() ? "no-picture" : "unreachable";
         this.end("no picture came");
-        this.show({ is: "text", why: "unreachable" }, "no picture came");
+        this.show({ is: "text", why }, "no picture came");
       } else if (at.shown && at.saidAt !== null && now - at.pictureAt >= FROZEN_MS) this.lose(at);
     });
   }

@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 /** A phone in a game with a screen in the room, whose camera sees the board. */
-function phone(backend: "webgpu" | "wasm") {
+function phone(backend: "webgpu" | "wasm", inFirefox = false) {
   const onTv = new OnTv("ROOM1");
   // A camera of 30 pictures a second.
   let frozen: number | null = null;
@@ -48,7 +48,23 @@ function phone(backend: "webgpu" | "wasm") {
   const video = {
     videoWidth: 1920,
     srcObject: { getVideoTracks: () => [camera] },
-    getVideoPlaybackQuality: () => ({ totalVideoFrames: frozen ?? Math.floor(performance.now() / 33) + 1 }),
+    getVideoPlaybackQuality: () => ({
+      totalVideoFrames: inFirefox ? 0 : (frozen ?? Math.floor(performance.now() / 33) + 1),
+    }),
+    get currentTime() {
+      return performance.now() / 1000;
+    },
+    ...(inFirefox && {
+      requestVideoFrameCallback: (cb: () => void) => {
+        const timer = setInterval(() => {
+          if (frozen !== null) return;
+          clearInterval(timer);
+          cb();
+        }, 33);
+        return Number(timer);
+      },
+      cancelVideoFrameCallback: (handle: number) => clearInterval(handle),
+    }),
   } as unknown as HTMLVideoElement;
   const received = (m: object) => onTv.received(m as ServerMessage);
   onTv.camera(true, "ready");
@@ -185,8 +201,10 @@ it("draws nothing while the pictures are held back, after someone turned it off,
   expect(drawImage).not.toHaveBeenCalled();
 });
 
-it("still sees that the camera stands still, and that it goes on", () => {
-  const { onTv, freeze } = phone("wasm");
+it.each([false, true])("still sees that the camera stands still, and that it goes on. In Firefox: %s", (inFirefox) => {
+  const { onTv, freeze } = phone("wasm", inFirefox);
+  vi.advanceTimersByTime(3000);
+  expect(onTv.current().tv.is).toBe("connecting");
   freeze(true);
   vi.advanceTimersByTime(1500);
   expect(onTv.current().tv).toEqual({ is: "stopped", why: "paused" });

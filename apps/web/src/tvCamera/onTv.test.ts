@@ -156,7 +156,7 @@ it("says on the picture what leaves the phone, and whether it can still start by
     ...(["no-board", "paused"] as const).map((why) => ({ is: "stopped", why })),
   ])
     expect(at(tv as OnTvState["tv"])[0]).toBe("On TV soon");
-  const over = (["unreachable", "unsupported", "no-room"] as const).map((why) => ({ is: "failed", why }));
+  const over = (["unreachable", "no-picture", "unsupported", "no-room"] as const).map((why) => ({ is: "failed", why }));
   for (const tv of [...over, { is: "given-up" }, { is: "stopped", why: "slow" }] as OnTvState["tv"][]) {
     expect(at(tv)[0]).toBe("Not on TV");
     // Never too late: the last pictures of a slow phone.

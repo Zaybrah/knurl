@@ -11,6 +11,8 @@ const STOPPED = {
 };
 const FAILED = {
   unreachable: "Can't reach the TV. Put this phone and the TV on the same Wi-Fi, not a guest network.",
+  "no-picture":
+    "Connected, but the TV shows no picture. Reload the page on the TV, or try another browser there, such as Chrome or Edge.",
   unsupported: "This TV can't show live video.",
   "no-room": "The TV has no room for it in this game.",
 };
@@ -45,6 +47,7 @@ export function onTvText({ on, sends, taken, tv }: OnTvState): string | null {
 export function OnTvSwitch({ onTv }: { onTv: OnTv }) {
   const state = useSyncExternalStore(onTv.subscribe, onTv.current);
   if (!state.available) return null;
+  const canTryAgain = state.tv.is === "failed" && (state.tv.why === "unreachable" || state.tv.why === "no-picture");
   return (
     <section className="on-tv stack" aria-label="The camera on the TV" data-testid="on-tv">
       <label className="switch">
@@ -59,7 +62,7 @@ export function OnTvSwitch({ onTv }: { onTv: OnTv }) {
       <p role="status" data-testid="on-tv-line">
         {onTvText(state)}
       </p>
-      {state.tv.is === "failed" && state.tv.why === "unreachable" && <Button onClick={onTv.tryAgain}>Try again</Button>}
+      {canTryAgain && <Button onClick={onTv.tryAgain}>Try again</Button>}
     </section>
   );
 }

@@ -1,6 +1,6 @@
 import type { VideoSignal } from "@knurl/protocol";
 
-/** Without a picture on a screen for this long after the offer, it can't be reached. */
+/** Without a picture on a screen for this long after the offer, it can't be reached or can't play it. */
 export const CONNECT_MS = 15_000;
 /** A screen says every 10 seconds that the picture is there. Without that it may be gone, and nobody told this phone. */
 export const BELIEVE_MS = 25_000;
@@ -49,7 +49,7 @@ export interface Situation {
 }
 
 export type StopReason = Extract<VideoSignal, { kind: "stops" }>["reason"];
-export type Problem = "unreachable" | "unsupported" | "no-room";
+export type Problem = "unreachable" | "no-picture" | "unsupported" | "no-room";
 export type TvState =
   | { is: "off" }
   /** On, but there is no game or no leg to show. */
@@ -137,9 +137,10 @@ export class TvCamera {
       // A new game is a new chance for everything. A page that only lost its connection for a moment has no game then.
       if (next.game !== null && next.game !== before.game) this.startOver();
       if (next.on && !before.on) this.startOver();
-      // The phone had no connection itself, so it doesn't know which screens it can reach.
+      // The phone had no connection itself, so it doesn't know which screens it can reach, or what they said.
       if (next.connected && !before.connected) {
-        for (const [screen, why] of this.skipped) if (why === "unreachable") this.skipped.delete(screen);
+        for (const [screen, why] of this.skipped)
+          if (why === "unreachable" || why === "no-picture") this.skipped.delete(screen);
         // It has another name in the room now, so the screen can't confirm this try any more.
         if (this.at && !this.at.shown) this.end();
       }
@@ -279,11 +280,17 @@ export class TvCamera {
     };
     this.at = at;
     this.sendingSince = performance.now();
-    this.later(at, CONNECT_MS, () => !at.shown && at.stopped === null && this.skip(at, "unreachable"));
+    this.expectPicture(at);
     at.link.offer().then(
       (sdp) => this.at === at && this.safely("the offer", () => this.o.send(screen, { kind: "offer", call, sdp })),
       (e: unknown) => this.broke(at, "the offer", e),
     );
+  }
+
+  private expectPicture(at: Try): void {
+    this.later(at, CONNECT_MS, () => {
+      if (!at.shown && at.stopped === null) this.skip(at, at.up ? "no-picture" : "unreachable");
+    });
   }
 
   private stopOrGoOn(at: Try, reason: StopReason | null): void {
@@ -297,7 +304,7 @@ export class TvCamera {
       this.pass(at, true);
       this.sendingSince = performance.now();
       if (at.shown) this.believe(at);
-      else this.later(at, CONNECT_MS, () => !at.shown && at.stopped === null && this.skip(at, "unreachable"));
+      else this.expectPicture(at);
       return;
     }
     this.o.send(screen, { kind: "stops", call, reason });
