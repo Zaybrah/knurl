@@ -25,7 +25,8 @@ export const QUESTION = "Who counts the darts?";
 
 /**
  * A camera phone and a TV in a new room. `model`: whether the server has one. The camera sees a drawn board: `see` says
- * whether it is in view, and the stand-in model finds a dart in it with `dart`, as sure as `confidence`.
+ * whether it is in view, and the stand-in model finds a dart in it with `dart`, as sure as `confidence`. `enoughLooks`:
+ * with fewer looks a second the phone stops its video on the TV. None by default: this computer can be busy.
  */
 export async function phone(
   browser: Browser,
@@ -37,6 +38,7 @@ export async function phone(
     allowed = true,
     chose = "",
     confidence = 0.9,
+    enoughLooks = 0,
   } = {},
 ) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
@@ -50,7 +52,8 @@ export async function phone(
   });
   await dartsInScene(ctx, dart);
   await ctx.addInitScript(
-    ([source, https, mayUse]) => {
+    ([source, https, mayUse, knurlEnoughLooks]) => {
+      Object.assign(window, { knurlEnoughLooks });
       if (source && !localStorage.getItem("knurl.cameraSource")) localStorage.setItem("knurl.cameraSource", source);
       if (!https) Object.defineProperty(window, "isSecureContext", { value: false });
       const canvas = document.createElement("canvas");
@@ -89,7 +92,7 @@ export async function phone(
         return Promise.resolve(canvas.captureStream(10));
       };
     },
-    [chose, secure, allowed] as const,
+    [chose, secure, allowed, enoughLooks] as const,
   );
   const tv = await ctx.newPage();
   await tv.setViewportSize({ width: 1280, height: 720 });

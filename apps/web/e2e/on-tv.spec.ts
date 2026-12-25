@@ -330,6 +330,34 @@ test("comes back by itself when the server is gone just before the screen has th
   await p.ctx.close();
 });
 
+test("stops for this game when the phone is too slow, and starts again in the next one", async ({ browser }) => {
+  test.setTimeout(120_000);
+  // No computer looks this often.
+  const p = await start(browser, { enoughLooks: 1000 });
+  const tv = await screen(p.tv, p.code, "tv");
+  await p.toggle.click();
+  await expect(p.sign).toHaveText("On TV", { timeout: 20_000 });
+  await expect(p.line2).toHaveText(
+    "Stopped for this game, so this phone can keep counting darts. It tries again in the next game.",
+    { timeout: 20_000 },
+  );
+  await expect(p.sign).toHaveText("Not on TV");
+  expect((await tv.heard()).at(-1)).toEqual({ kind: "stops", reason: "slow" });
+  const [pictures] = await tv.shown();
+  // Counting goes on, and the video doesn't start again by itself.
+  await putDart(p.camera, true);
+  await expect(p.camera.getByText("451").first()).toBeVisible();
+  await p.camera.waitForTimeout(3000);
+  expect((await tv.shown())[0] - pictures).toBeLessThanOrEqual(1);
+  p.remote.on("dialog", (d) => void d.accept());
+  await p.remote.getByText("Game options").click();
+  await p.remote.getByRole("button", { name: "End game" }).click();
+  await expect(p.sign).toHaveText("On TV during games");
+  await p.remote.getByRole("button", { name: "Start game" }).click();
+  await expect(p.sign).toHaveText("On TV", { timeout: 20_000 });
+  await p.ctx.close();
+});
+
 test("stays on after a moment without Wi-Fi, and only in the room where someone turned it on", async ({ browser }) => {
   test.setTimeout(120_000);
   const p = await start(browser);

@@ -122,6 +122,8 @@ export class OnTv {
       changed: (tv) => this.set({ tv }),
       note: (what) => this.measuring.note(what),
       failed: (step, e) => this.failed(step, e),
+      // Set in the page before it loads. No address or setting does that.
+      enoughLooks: (globalThis as { knurlEnoughLooks?: number }).knurlEnoughLooks,
     });
   }
 
