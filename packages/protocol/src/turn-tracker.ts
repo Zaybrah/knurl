@@ -97,7 +97,7 @@ export class TurnTracker {
   private sure = false;
   /** Somebody was in front of the board since one of the known darts was last seen. */
   private covered = false;
-  /** The board was hidden for a while, and none of the known darts was seen since. */
+  /** Nobody saw the board for a while, and none of the known darts was seen since. */
   private hidden = false;
   /** The last frame with the board in it. Null before the first. */
   private foundAt: number | null = null;
@@ -222,7 +222,8 @@ export class TurnTracker {
       this.covered = true;
       this.emptyFrames = 0;
     }
-    if (away >= HIDDEN_MS) this.hidden = true;
+    // Also when the picture stood still, such as with another app open on the phone: then nobody saw it go.
+    if (this.foundAt !== null && at - this.foundAt >= HIDDEN_MS) this.hidden = true;
     const nobodyLooked = away >= UNSEEN_MS && this.foundAt !== null && (this.over || this.known.length === 0);
     this.foundAt = at;
 
@@ -263,7 +264,7 @@ export class TurnTracker {
       const seen = track >= 0 ? this.candidates[track - fixed.length]!.seen + 1 : 1;
       next.push({ x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen });
     }
-    // Somebody was in front of the board, and none of the darts of this visit is seen since. Then a new one waits: it is of
+    // Nobody saw the board for a while, and none of the darts of this visit is seen since. Then a new one waits: it is of
     // this visit if one of those is still there, and otherwise it is the next player's.
     const waits = this.hidden && !this.over && this.known.length > 0;
     // Until the next dart, what is old can be the darts of the visit that a person ended: they still have to come out.

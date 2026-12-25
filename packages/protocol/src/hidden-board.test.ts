@@ -25,6 +25,8 @@ function camera() {
     tracker,
     sees: (times: number, ...darts: FrameDart[]) => look(true, times, darts),
     hidden: (seconds: number) => void look(false, seconds * 5, []),
+    /** No new pictures, such as with another app open on the phone. */
+    standsStill: (seconds: number) => void (at += seconds * 1000),
   };
 }
 
@@ -48,6 +50,26 @@ it("counts the new dart as soon as one of the visit is seen, also a weak one", (
   c.hidden(4);
   expect(c.sees(4, D3)).toEqual([]);
   expect(c.sees(1, D3, tip(121, 1, 0.35))).toEqual(["D3"]);
+});
+
+it("does the same after the picture stood still for a while, with the board in view before and after it", () => {
+  for (const seconds of [4, 12]) {
+    const c = camera();
+    c.sees(3, T20);
+    c.standsStill(seconds);
+    expect(c.sees(10, D3)).toEqual(["out"]);
+    expect(c.sees(3, D3, S6)).toEqual(["S6"]);
+
+    const stillThere = camera();
+    stillThere.sees(3, T20);
+    stillThere.standsStill(seconds);
+    expect(stillThere.sees(3, T20, D3)).toEqual(["D3"]);
+  }
+  // A slow phone isn't standing still.
+  const slow = camera();
+  slow.sees(3, T20);
+  slow.standsStill(2);
+  expect(slow.sees(3, D3)).toEqual(["D3"]);
 });
 
 it("doesn't take the darts of the next player for old after a Next, when it was hidden for less than 10 seconds", () => {
