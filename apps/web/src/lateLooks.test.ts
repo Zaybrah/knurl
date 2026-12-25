@@ -109,6 +109,43 @@ for (const [what, end] of Object.entries(ENDS))
       expect(s.darts().at(-1)).toMatchObject({ what: "S6", game: next.id, turn: next.turn });
     });
 
+for (const [what, end] of Object.entries(ENDS))
+  it(`never gives a dart to the next player that landed just before ${what}, and is only in the next picture`, async () => {
+    const s = await setup();
+    await s.look(sees(), () => end(s));
+    for (let i = 0; i < 8; i++) await s.look(sees(A));
+    expect(s.darts()).toEqual([]);
+    for (let i = 0; i < 3; i++) await s.look(sees(A, B));
+    expect(s.darts()).toEqual([expect.objectContaining({ what: "S6", game: s.now().id, turn: s.now().turn })]);
+  });
+
+it("counts the next player's dart from the second picture on", async () => {
+  const s = await setup();
+  await s.look(sees(), () => s.does("takeout", { turn: 5, darts: 0 }));
+  await s.look(sees());
+  for (let i = 0; i < 3; i++) await s.look(sees(A));
+  expect(s.darts()).toEqual([expect.objectContaining({ what: "T20", turn: 5 })]);
+});
+
+it("counts a dart in the turn that is back when the Next is undone before the next picture", async () => {
+  const s = await setup();
+  await s.look(sees(), () => {
+    s.does("takeout", { turn: 5, darts: 0 });
+    s.does("undo", { turn: 4 });
+  });
+  for (let i = 0; i < 3; i++) await s.look(sees(A));
+  expect(s.darts()).toEqual([expect.objectContaining({ what: "T20", turn: 4 })]);
+});
+
+it("changes nothing when the camera saw the darts come out, and nobody pressed anything", async () => {
+  const s = await setup();
+  for (let i = 0; i < 3; i++) await s.look(sees(A));
+  for (let i = 0; i < 5; i++) await s.look(sees());
+  s.does("takeout", { turn: 5, darts: 0 }, "camera");
+  for (let i = 0; i < 3; i++) await s.look(sees(B));
+  expect(s.sent.map((d) => d.what)).toEqual(["T20", "out", "S6"]);
+});
+
 it("says on the page that a dart of the turn before didn't count, when another camera ended that turn", async () => {
   const s = await setup();
   await s.look(sees(A));

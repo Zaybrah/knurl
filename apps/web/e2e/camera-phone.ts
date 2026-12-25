@@ -101,6 +101,8 @@ export async function phone(
   const start = async () => {
     await tv.getByRole("button", { name: "or set one up here" }).click();
     await tv.getByRole("button", { name: "Start game" }).click();
+    // What is in the first picture after this is from before the game, and nobody throws that soon.
+    await camera.waitForTimeout(1000);
   };
   return {
     ...{ ctx, tv, camera, code, start },

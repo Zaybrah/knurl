@@ -727,8 +727,11 @@ test("a model file that does not load shows a detector error, and tapping still 
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
+  // Not the round: after a while the TV says there that the camera can't see the board.
+  const state = scoreboard.locator(".tv-state");
+  await expect(state).toHaveText("Take the darts out");
   await camera.getByRole("button", { name: "Darts out" }).click();
-  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
+  await expect(state).toHaveText("Dart 1 of 3");
   await camera.context().close();
   await ctx.close();
 });
