@@ -1,6 +1,7 @@
 import { Button } from "@knurl/ui";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { reportError } from "../errors";
+import { SeenPlace } from "../seenPlace";
 import type { BoardPlace, Twenty } from "../twenty";
 import { PART_MM, twentyLines, twentyPart } from "../twentyPicture";
 
@@ -27,6 +28,7 @@ export function IsThisThe20({
   video,
   question,
   saysWhy,
+  away,
   onTwenty,
 }: {
   twenty: Twenty;
@@ -34,26 +36,33 @@ export function IsThisThe20({
   /** For the page, to bring the question into view. */
   question: RefObject<HTMLParagraphElement | null>;
   saysWhy: boolean;
+  /** The board isn't in view, because someone moves the phone: only the advice shows, and stays where it is. */
+  away: boolean;
   /** Someone read a 20: what they saw then. */
-  onTwenty: (place: BoardPlace | null) => void;
+  onTwenty: (place: BoardPlace) => void;
 }) {
-  const drawn = useRef<BoardPlace | null>(null);
+  const [seen] = useState(() => new SeenPlace());
   const canvas = useRef<HTMLCanvasElement>(null);
   const advice = useRef<HTMLParagraphElement>(null);
   const [readable, setReadable] = useState(true);
   useEffect(() => {
     const draw = () => {
+      const at = performance.now();
+      if (!twenty.current().sees) return seen.shows(null, at);
       const [to, from, place] = [canvas.current!, video.current, twenty.place()];
       const matrix = from?.videoWidth && place ? twentyPart(place.points, place.frame, WIDTH) : null;
       setReadable(matrix !== null);
       // In closed settings nobody sees it.
-      if (!matrix || to.offsetParent === null) return;
+      if (!matrix || to.offsetParent === null) return seen.shows(null, at);
       const context = to.getContext("2d")!;
       context.setTransform(1, 0, 0, 1, 0, 0);
       context.clearRect(0, 0, to.width, to.height);
       context.setTransform(...matrix);
       context.drawImage(from!, 0, 0, place!.frame.width, place!.frame.height);
-      drawn.current = place;
+      // The number is in the middle of it.
+      const { top, bottom } = to.getBoundingClientRect();
+      const middle = (top + bottom) / 2;
+      seen.shows(middle > 0 && middle < innerHeight ? place : null, at);
     };
     const safely = () => {
       try {
@@ -66,13 +75,17 @@ export function IsThisThe20({
     const timer = setInterval(safely, DRAW_EVERY_MS);
     safely();
     return () => clearInterval(timer);
-  }, [twenty, video]);
+  }, [twenty, video, seen]);
+  const pressed = () => {
+    const place = seen.read(performance.now());
+    if (place) onTwenty(place);
+  };
   const showAdvice = () => {
     advice.current!.focus({ preventScroll: true });
     advice.current!.scrollIntoView({ block: "nearest" });
   };
   return (
-    <div className="the-20" data-testid="is-this-the-20">
+    <div className={away ? "the-20 is-away" : "the-20"} data-testid="is-this-the-20">
       <p
         ref={question}
         id="the-20-question"
@@ -100,7 +113,7 @@ export function IsThisThe20({
           aria-labelledby="the-20-question"
           aria-describedby="the-20-reminder"
         >
-          <Button onClick={() => onTwenty(drawn.current)}>20</Button>
+          <Button onClick={pressed}>20</Button>
           <Button onClick={showAdvice}>Another number</Button>
         </div>
       </div>

@@ -8,7 +8,7 @@ const html = (saysWhy: boolean) =>
   renderToStaticMarkup(
     createElement(IsThisThe20, {
       ...{ twenty: new Twenty(), video: createRef<HTMLVideoElement>(), question: createRef<HTMLParagraphElement>() },
-      ...{ saysWhy, onTwenty: () => undefined },
+      ...{ saysWhy, away: false, onTwenty: () => undefined },
     }),
   );
 

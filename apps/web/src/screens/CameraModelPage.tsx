@@ -185,6 +185,8 @@ export function CameraModelPage({
   const settings = useRef<HTMLDetailsElement>(null);
   const now = useRef<HTMLDivElement>(null);
   const question = useRef<HTMLParagraphElement>(null);
+  /** The status opened the settings, for the question. They close when that is over. */
+  const [ledThere, setLedThere] = useState(false);
   // The button goes, and something else would be under the finger. The status says that it worked.
   const countAgain = (after: () => void) => {
     after();
@@ -192,16 +194,29 @@ export function CameraModelPage({
     settings.current!.querySelector("summary")!.focus({ preventScroll: true });
     now.current!.scrollIntoView({ block: "nearest" });
   };
+  useEffect(() => {
+    if (!ledThere || doubts) return;
+    const { activeElement: at, body } = document;
+    // Not when someone is tapping on the board already.
+    const losesFocus = at === body || settings.current!.contains(at);
+    settings.current!.open = false;
+    if (losesFocus) settings.current!.querySelector("summary")!.focus({ preventScroll: true });
+    now.current!.scrollIntoView({ block: "nearest" });
+  }, [ledThere, doubts]);
   const signs = <CameraSigns log={log} training={training} />;
-  const the20 = doubtsTwenty && (
+  // Whoever picks up the phone to follow the advice loses the board for a moment.
+  const asksTwenty = doubtsTwenty || (ledThere && doubts && playing && useModel && !unavailable);
+  const the20 = asksTwenty && (
     <IsThisThe20
       {...{ twenty, video, question }}
       saysWhy={!playing && !testEvening}
+      away={!doubtsTwenty}
       onTwenty={(place) => countAgain(() => twenty.answer(place))}
     />
   );
   // Only when someone presses for it: people may be tapping a dart.
   const toQuestion = () => {
+    if (!settings.current!.open) setLedThere(true);
     settings.current!.open = true;
     question.current!.focus({ preventScroll: true });
     question.current!.scrollIntoView({ block: "start" });
@@ -291,9 +306,13 @@ export function CameraModelPage({
         {children}
       </div>
       <div className="camera-settings">
-        <details ref={settings} data-testid="camera-settings">
-          <summary className={playing && doubtsTwenty ? "is-asking" : undefined}>
-            {playing && doubtsTwenty ? CHECK_THE_20 : "Camera settings"}
+        <details
+          ref={settings}
+          data-testid="camera-settings"
+          onToggle={(e) => !e.currentTarget.open && setLedThere(false)}
+        >
+          <summary className={playing && asksTwenty ? "is-asking" : undefined}>
+            {playing && asksTwenty ? CHECK_THE_20 : "Camera settings"}
           </summary>
           <div className="stack">
             {playing && the20}

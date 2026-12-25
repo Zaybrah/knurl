@@ -38,6 +38,11 @@ async function start(browser: Browser, { viewport = SIZES["320x568"], close = fa
   return {
     ...{ ...p, doubts, reload, shot },
     twenty: p.camera.getByRole("button", { name: "20", exact: true }),
+    /** Reads the number, and presses "20". */
+    readsTwenty: async () => {
+      await p.camera.waitForTimeout(800);
+      await p.camera.getByRole("button", { name: "20", exact: true }).click();
+    },
     another: p.camera.getByRole("button", { name: "Another number" }),
     question: p.camera.getByTestId("the-20-question"),
     /** The status, which is a button during a game. */
@@ -109,7 +114,7 @@ test("without a game it asks which number it is, and goes on by itself or after 
 
   // What someone says goes before what the check finds.
   await p.reload();
-  await p.twenty.click();
+  await p.readsTwenty();
   await expect(p.status).toHaveText("Board found");
   await expect(p.status).toBeInViewport();
   await p.camera.waitForTimeout(4000);
@@ -155,7 +160,8 @@ test("during a game no dart counts until someone says that it is the 20, and peo
   await expect(p.advice).toBeInViewport({ ratio: 1 });
   await noProblems(p.camera, "asks during a game");
   await p.shot("game-open-320");
-  await p.twenty.click();
+  await p.question.scrollIntoViewIfNeeded();
+  await p.readsTwenty();
   await expect(p.block).toHaveCount(0);
   await expect(p.summary).toHaveText("Camera settings");
   await expect(p.camera.getByTestId("camera-settings")).not.toHaveAttribute("open", /.*/);
@@ -188,6 +194,66 @@ test("during a game no dart counts until someone says that it is the 20, and peo
   await p.ctx.close();
 });
 
+test("during a game a press that nobody meant doesn't answer, and the status comes back when the phone is straight", async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const p = await start(browser);
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await p.reload();
+  const settings = p.camera.getByTestId("camera-settings");
+  const isOpen = () => settings.evaluate((d: HTMLDetailsElement) => d.open);
+  /** Two taps in a row, the first on the status. */
+  const twice = async () => {
+    await p.camera.evaluate(() => {
+      const press = (name: string) =>
+        [...document.querySelectorAll("button")].find((b) => b.textContent === name)!.click();
+      press("Check the 20");
+      press("20");
+      setTimeout(() => press("20"), 200);
+    });
+    await p.camera.waitForTimeout(600);
+    await expect(p.status).toHaveText("Check the 20");
+    await expect(p.question).toBeVisible();
+    expect(await isOpen()).toBe(true);
+  };
+  await twice();
+  // Also when the row was open already, further down.
+  await p.camera.evaluate(() => scrollTo(0, 0));
+  await p.camera.waitForTimeout(800);
+  await twice();
+
+  // Someone follows the advice. The board is out of view for a while, and the advice stays where it is.
+  await p.another.click();
+  await expect(p.advice).toBeFocused();
+  const { y } = (await p.advice.boundingBox())!;
+  await p.see(false);
+  await expect(p.status).toHaveText("Board not in view", { timeout: 10_000 });
+  await expect(p.advice).toBeInViewport({ ratio: 1 });
+  expect((await p.advice.boundingBox())!.y).toBeCloseTo(y, 0);
+  for (const part of [p.question, p.twenty, p.another]) await expect(part).toBeHidden();
+  await p.see(true);
+  await expect(p.question).toBeVisible({ timeout: 8000 });
+  await p.doubts(false);
+  // Now it counts, and that is what people see.
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  expect(await isOpen()).toBe(false);
+  await expect(p.summary).toBeFocused();
+  await expect(p.status).toBeInViewport({ ratio: 1 });
+  await expect(p.camera.getByRole("button", { name: "Miss" })).toBeInViewport({ ratio: 1 });
+
+  // Someone who opened the settings goes on with them.
+  await p.reload();
+  await p.summary.click();
+  await expect(p.question).toBeVisible();
+  await p.doubts(false);
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  await p.camera.waitForTimeout(500);
+  expect(await isOpen()).toBe(true);
+  await p.ctx.close();
+});
+
 test("in landscape the answers are in view too, and the status leads to them", async ({ browser }) => {
   test.setTimeout(90_000);
   const p = await start(browser, { viewport: { width: 844, height: 390 } });
@@ -212,7 +278,7 @@ test("in landscape the answers are in view too, and the status leads to them", a
   for (const part of [p.question, p.twenty, p.another]) await expect(part).toBeInViewport({ ratio: 1 });
   await noProblems(p.camera, "asks during a game in landscape");
   await screen("game-open-844");
-  await p.twenty.click();
+  await p.readsTwenty();
   await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
   await expect(p.status).toBeInViewport();
   await p.ctx.close();

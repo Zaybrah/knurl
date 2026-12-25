@@ -234,4 +234,5 @@ const shift = (now: BoardPlace, from: BoardPlace) =>
   now.frame.width === from.frame.width && now.frame.height === from.frame.height
     ? boardShift(now.points, from.points)
     : Infinity;
-const isIn = (now: BoardPlace, place: BoardPlace) => shift(now, place) <= MOVED_MM;
+/** The board is in the same place: then the same part of it is at the top. */
+export const isIn = (now: BoardPlace, place: BoardPlace) => shift(now, place) <= MOVED_MM;

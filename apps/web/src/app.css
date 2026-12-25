@@ -1917,6 +1917,10 @@ a {
 .the-20__ask[hidden] {
   display: none;
 }
+/* The advice stays in its place while someone follows it. */
+.the-20.is-away > :is(.does-it-count, .the-20__ask) {
+  visibility: hidden;
+}
 /* Where the page scrolls to. */
 .the-20 > p {
   scroll-margin: var(--k-space-2);
