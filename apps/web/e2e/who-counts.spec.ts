@@ -286,6 +286,8 @@ test("a dart after the win belongs to the turn again when the win is taken back"
   await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
   await send({ type: "throw", dart: { segment: "DB" } });
   await expect(p.camera.getByText("Darts don't count until the next game.")).toBeVisible();
+  // What is in the first picture after the win was there before it.
+  await p.camera.waitForTimeout(1000);
   await putDart(p.camera, true);
   await expect(p.camera.getByText("Dart seen, but there's no game.", { exact: false })).toBeVisible();
   await send({ type: "correct", turn: 0, index: 0, dart: { segment: "SB" } });
