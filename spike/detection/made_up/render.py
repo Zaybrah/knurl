@@ -1,9 +1,9 @@
-"""Blender: makes the pictures of scenes.json. usage: blender -b --factory-startup -P render.py -- <train|check> <engine> <from> <to> [stop at HH:MM]
+"""Blender: makes the pictures of scenes.json. usage: blender -b --factory-startup -P render.py -- <folder: train, check or another> <engine> <from> <to> [stop at HH:MM]
 
 One unit is 100 mm; the board lies in the plane z = 0 with the 20 up (+y) and the player at +z. Skips what is there
 already, so it can be started again. Labels: the four calibration points and the tips, as DeepDarts has them.
 """
-import datetime, json, math, os, shutil, sys, time
+import ctypes, datetime, json, math, os, shutil, sys, tempfile, time
 import bpy
 import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
@@ -26,6 +26,7 @@ if engine == "CYCLES":
     S.render.threads_mode = "FIXED"; S.render.threads = 10; S.render.use_persistent_data = False
 else:
     S.eevee.taa_render_samples = 24; S.eevee.use_shadows = True
+    if "shadow_pool_size" in S.eevee.bl_rna.properties: S.eevee.shadow_pool_size = os.environ.get("KNURL_SHADOW_POOL", "512")
 S.world = bpy.data.worlds.new("w"); S.world.use_nodes = True
 images = {}
 
@@ -149,8 +150,21 @@ def build(s):
     return [out(p) for p in cal] + [out(Vector((x["x"] * MM, x["y"] * MM, 0))) for x in s["darts"]]
 
 
+def render():
+    """Renders, and tells whether Blender left out shadows. It only says so in its own output, not to Python."""
+    sys.stdout.flush(); flush = ctypes.CDLL("ucrtbase" if os.name == "nt" else None).fflush; flush(None)
+    keep = [os.dup(1), os.dup(2)]
+    with tempfile.TemporaryFile() as f:
+        for fd in (1, 2): os.dup2(f.fileno(), fd)
+        try: bpy.ops.render.render(write_still=True)
+        finally:
+            sys.stdout.flush(); flush(None)
+            for fd, k in zip((1, 2), keep): os.dup2(k, fd); os.close(k)
+        f.seek(0); return b"Shadow buffer full" in f.read()
+
+
 scenes = json.load(open(W + kind + "/scenes.json"))[first:last]
-t0, made = time.time(), 0
+t0, made, dim = time.time(), 0, 0
 for s in scenes:
     png, lab = f"{W}{kind}/raw/{s['name']}.png", f"{W}{kind}/raw/{s['name']}.json"
     if os.path.exists(lab): continue
@@ -158,8 +172,8 @@ for s in scenes:
         h, m = map(int, until.split(":")); now = datetime.datetime.now()
         if (now.hour * 60 + now.minute - h * 60 - m) % 1440 < 720: print("STOP: it is", until); break
     if shutil.disk_usage(W).free < 30e9: print("STOP: less than 30 GB free"); break
-    xy = build(s); S.render.filepath = png; bpy.ops.render.render(write_still=True)
-    json.dump({"xy": xy, "scene": {k: s[k] for k in ("tilt", "side", "dist", "light", "seed")}}, open(lab + ".tmp", "w")); os.replace(lab + ".tmp", lab)
+    xy = build(s); S.render.filepath = png; lost = render(); dim += lost
+    json.dump({"xy": xy, "scene": {k: s[k] for k in ("tilt", "side", "dist", "light", "seed")}, "shadows_missing": lost}, open(lab + ".tmp", "w")); os.replace(lab + ".tmp", lab)
     made += 1
     if made % 25 == 0 or made < 4: print(f"MADE {made} {(time.time() - t0) / made:.2f} s each", flush=True)
-print("DONE", made, f"{(time.time() - t0) / max(1, made):.2f} s each", flush=True)
+print("DONE", made, f"{(time.time() - t0) / max(1, made):.2f} s each, {dim} with missing shadows", flush=True)

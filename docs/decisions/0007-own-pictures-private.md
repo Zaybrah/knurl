@@ -21,4 +21,4 @@
 - We don't call the model "open source AI". We say that its weights are released under Apache-2.0.
 - Collecting pictures needs explicit permission, cropping to the board on the device where the board is found, and a clear text about what is saved and what for. Publishing them later would need new permission and a new decision.
 - Every training dependency, dataset and pretrained checkpoint must be checked for a compatible license before use, as before.
-- Model 0.1.0 was trained on DeepDarts only, so nothing changes for it. Model 0.2.0 was also trained on pictures of made-up boards, with nobody's home in them. They aren't published either, but the scripts that make them are.
+- Model 0.1.0 was trained on DeepDarts only, so nothing changes for it. Models 0.2.0 and 0.3.0 were also trained on pictures of made-up boards, with nobody's home in them. They aren't published either, but the scripts that make them are.
