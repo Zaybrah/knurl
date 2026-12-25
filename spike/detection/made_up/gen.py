@@ -1,15 +1,21 @@
-"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed>
+"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed> [--name folder] [--worn]
 
 Writes board and wall textures and one scene per picture; render.py (Blender) makes the pictures. Names and logos are
 made up. The check set has its own names, fonts, flight shapes and colours, so it isn't what the model trained on.
+--worn: more worn, cracked and empty boards, more views from the side, and flights that hide their own tip.
 """
-import json, math, os, sys
+import argparse, json, math, os, sys
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 OUT = os.environ.get("KNURL_MADE_UP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../knurl-work/synth")).replace("\\", "/") + "/"
-kind, n_boards, n_pics, seed = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+ap = argparse.ArgumentParser()
+ap.add_argument("kind", choices=["train", "check"]); ap.add_argument("boards", type=int); ap.add_argument("pictures", type=int); ap.add_argument("seed", type=int)
+ap.add_argument("--name"); ap.add_argument("--worn", action="store_true")
+args = ap.parse_args()
+kind, n_boards, n_pics, seed, WORN = args.kind, args.boards, args.pictures, args.seed, args.worn
+NAME = args.name or kind
 rng = np.random.default_rng(seed)
 K, HALF = 4.0, 350  # pixels per mm, half the side in mm
 S = int(2 * HALF * K)
@@ -88,6 +94,33 @@ def logo(img, r_mm, deg, size):
     img.alpha_composite(t, (int(np.clip(x - t.width / 2, 0, S - t.width)), int(np.clip(y - t.height / 2, 0, S - t.height))))
 
 
+def cracks(im, light_only):
+    """Wide dark cracks, often with side branches, as in a board that has dried out."""
+    mark, width = np.zeros((S, S), np.uint8), U(1, 4) * K
+    for _ in range(int(rng.integers(3, 45))):
+        r, a = 160 * math.sqrt(rng.random()), U(0, 6.28); start = np.array([C + r * K * math.cos(a), C + r * K * math.sin(a)]); way = U(0, 6.28)
+        for b in range(int(pick([1, 2, 3], [.4, .25, .35]))):
+            p, t, n = start, way + b * 2.1 + rng.normal(0, .35), int(U(5, 30))
+            for k in range(n):
+                t += rng.normal(0, .22); q = p + 2 * K * np.array([math.cos(t), math.sin(t)])
+                cv2.line(mark, tuple(int(v) for v in p), tuple(int(v) for v in q), 255, max(2, int(width * (1 - .75 * k / n) * U(.75, 1.1))), cv2.LINE_AA); p = q
+    mark = cv2.GaussianBlur(mark, (0, 0), U(.6, 2.5)).astype(np.float32) / 255 * U(.7, 1)
+    mark[RAD > 168] = 0
+    if light_only: mark[(SEC % 2 == 0) | (RAD < 16)] = 0
+    return im * (1 - mark[..., None]) + U(6, 40) * mark[..., None]
+
+
+def dry(im):
+    """Faded and yellowed, with loose fibres."""
+    im = im * (1 - np.array((0, U(.02, .14), U(.08, .4)), np.float32)); grey = im.mean(-1, keepdims=True); k = U(.05, .4); im = im * (1 - k) + (grey * .6 + 45) * k
+    fibres = np.zeros((S, S), np.uint8)
+    for _ in range(int(rng.integers(150, 1400))):
+        r, a, t, n = 168 * math.sqrt(rng.random()), U(0, 6.28), U(0, 6.28), U(2, 9) * K; x, y = C + r * K * math.cos(a), C + r * K * math.sin(a)
+        cv2.line(fibres, (int(x), int(y)), (int(x + n * math.cos(t)), int(y + n * math.sin(t))), int(U(60, 255)), int(U(1, 3)), cv2.LINE_AA)
+    m = fibres.astype(np.float32)[..., None] / 255 * U(.2, .7)
+    return im * (1 - m) + np.array((176, 158, 126), np.float32) * m
+
+
 def board(i):
     stamp.font = None
     dark = colour(pick([(22, 21, 22), (34, 32, 31), (48, 45, 42), (26, 26, 34)]), 4)
@@ -105,6 +138,8 @@ def board(i):
     im[rim] = dark if rng.random() < .85 else colour(pick([(120, 20, 26), (24, 40, 90), (70, 70, 72), (20, 70, 45)]), 10)
     # Wear, fibres and holes.
     old = U(0, 1) ** 1.6
+    worn = WORN and rng.random() < .4
+    if worn: old = U(.55, 1)
     grain = noise(1.2, 5 + 9 * old) + noise(9, 3 + 8 * old) + noise(60, 3 + 9 * old)
     im += grain[..., None] * (.28 + .72 * (im.mean(-1, keepdims=True) / 160))
     if old > .35:
@@ -119,6 +154,8 @@ def board(i):
         p = np.array([C, C]) + 150 * K * math.sqrt(rng.random()) * np.array([math.cos(t := U(0, 6.28)), math.sin(t)]); a = U(0, 6.28); pts = [p]
         for _ in range(int(rng.integers(4, 16))): a += rng.normal(0, .5); pts.append(pts[-1] + 9 * np.array([math.cos(a), math.sin(a)]))
         cv2.polylines(im, [np.int32(pts)], False, tuple(float(v) for v in dark * .8 + 50), 1, cv2.LINE_AA)
+    if worn: im = dry(im)
+    if WORN and rng.random() < 1 / 3: im = cracks(im, rng.random() < .5)
     # Surround.
     surround = 0 if rng.random() < .38 else U(300, 345)
     if surround:
@@ -166,7 +203,7 @@ def board(i):
     s = np.roll(mark, (int(U(2, 6)), int(U(-6, 6))), (0, 1)).astype(np.float32)[..., None] / 255 * U(.2, .6)
     im = im * (1 - s) + 12 * s
     m = mark.astype(np.float32)[..., None] / 255; im = im * (1 - m) + (wc + noise(3, 12)[..., None]) * m
-    cv2.imwrite(f"{OUT}{kind}/board{i:04d}.jpg", np.clip(im, 0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
+    cv2.imwrite(f"{OUT}{NAME}/board{i:04d}.jpg", np.clip(im, 0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
     return {"surround": surround, "rim": [float(v) / 255 for v in dark], "gloss": U(.35, .95)}
 
 
@@ -186,7 +223,7 @@ def wall(i):
         im += g(3, 5)[..., None]
     elif what == "foam":
         im[(yy[:n, :n] // 40 + xx[:n, :n] // 40) % 2 == 0] *= .75
-    cv2.imwrite(f"{OUT}{kind}/wall{i:03d}.jpg", np.clip(im, 0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 88])
+    cv2.imwrite(f"{OUT}{NAME}/wall{i:03d}.jpg", np.clip(im, 0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 88])
 
 
 SHAPES = {"train": ["standard", "slim", "kite", "pear"], "check": ["fantail", "heart"]}[kind]
@@ -203,14 +240,15 @@ def look_of_darts():
 
 
 def tips():
-    n = int(pick([0, 1, 2, 3], [.12, .22, .26, .40])); out = []
+    n = int(pick([0, 1, 2, 3], [.30, .15, .20, .35] if WORN else [.12, .22, .26, .40])); out = []
+    near, edge = (.45, .20) if WORN else (.30, .11)
     while len(out) < n:
         u = rng.random()
-        if out and u < .3: p = np.array(out[-1]) + rng.normal(0, pick([5, 12, 25]), 2)
-        elif u < .45: a, r = math.radians(pick([0, 198, 162, 18, -18]) + rng.normal(0, 7)), 103 + rng.normal(0, 14); p = np.array([r * math.sin(a), r * math.cos(a)])
-        elif u < .56: a, r = U(0, 6.28), U(156, 174); p = np.array([r * math.sin(a), r * math.cos(a)])
-        elif u < .62: p = rng.normal(0, 12, 2)
-        elif u < .75: a, r = U(0, 6.28), pick([U(171, 200), U(200, 224), U(228, 300)], [.55, .3, .15]); p = np.array([r * math.sin(a), r * math.cos(a)])
+        if out and u < near: p = np.array(out[-1]) + rng.normal(0, pick([5, 12, 25]), 2)
+        elif u < near + .15: a, r = math.radians(pick([0, 198, 162, 18, -18]) + rng.normal(0, 7)), 103 + rng.normal(0, 14); p = np.array([r * math.sin(a), r * math.cos(a)])
+        elif u < near + .15 + edge: a, r = U(0, 6.28), U(156, 174); p = np.array([r * math.sin(a), r * math.cos(a)])
+        elif u < near + .21 + edge: p = rng.normal(0, 12, 2)
+        elif u < near + (.27 if WORN else .34) + edge: a, r = U(0, 6.28), pick([U(171, 200), U(200, 224), U(228, 300)], [.55, .3, .15]); p = np.array([r * math.sin(a), r * math.cos(a)])
         else: a, r = U(0, 6.28), 168 * math.sqrt(rng.random()); p = np.array([r * math.sin(a), r * math.cos(a)])
         if all(np.hypot(*(p - q)) > 3.2 for q in out): out.append([float(p[0]), float(p[1])])
     return out
@@ -223,6 +261,11 @@ def scene(i, boards, walls):
         d = dict(main if rng.random() < .88 else look_of_darts()); d.update(x=p[0], y=p[1], yaw=lean[0] + float(rng.normal(0, 9)), pitch=lean[1] + float(rng.normal(0, 8)), roll=U(0, 90), depth=U(3, 9))
         darts.append(d)
     tilt = pick([U(0, 15), U(15, 35), U(35, 50), U(50, 60)], [.44, .35, .14, .07]); side = pick([U(-35, 35), U(145, 215), U(55, 125), U(235, 305)], [.1, .34, .28, .28])  # where the phone stands: 180 is below
+    if WORN:
+        tilt = pick([U(0, 15), U(15, 35), U(35, 45), U(45, 65)], [.16, .27, .18, .39])
+        if darts and rng.random() < .33:  # along the darts, so that a flight hides its own tip
+            x, y = math.radians(lean[0] + float(rng.normal(0, 6))), math.radians(lean[1] + float(rng.normal(0, 6)))
+            tilt, side = math.degrees(math.acos(math.cos(x) * math.cos(y))), math.degrees(math.atan2(math.sin(x), math.sin(y)))
     dist = U(450, 1500) if rng.random() < .8 else U(1500, 2000)
     kind_l = pick(["hard", "soft", "ring", "two", "mixed", "flash"], [.34, .2, .14, .12, .14, .06]); lamps = []
     def lamp(size, power):
@@ -235,11 +278,11 @@ def scene(i, boards, walls):
     if kind_l == "flash": lamps.append({"flash": True, "size": 6, "power": (dist / 1000) ** 2, "kelvin": 5600})
     if kind_l == "ring":
         n, R, z, kv = 12, U(330, 420), U(60, 170), U(3500, 6500); lamps += [{"at": [R * math.sin(k * 2 * math.pi / n), R * math.cos(k * 2 * math.pi / n), z], "size": U(30, 60), "power": .10 * (R / 380) ** 2, "kelvin": kv} for k in range(n)]
-    return {"name": f"{kind}_{i:05d}", "board": b, **boards[b], "wall": int(rng.integers(walls)), "darts": darts, "tilt": tilt, "side": side, "roll": float(rng.normal(0, 4)), "dist": dist, "lamps": lamps,
+    return {"name": f"{NAME}_{i:05d}", "board": b, **boards[b], "wall": int(rng.integers(walls)), "darts": darts, "tilt": tilt, "side": side, "roll": float(rng.normal(0, 4)), "dist": dist, "lamps": lamps,
             "ambient": {"hard": U(.04, .3), "flash": U(.03, .2)}.get(kind_l, U(.1, .6)), "light": kind_l, "seed": int(rng.integers(1 << 31)), "off": [U(-.03, .03), U(-.03, .03)], "zoom": U(.88, 1.1)}
 
 
-os.makedirs(OUT + kind, exist_ok=True)
+os.makedirs(OUT + NAME, exist_ok=True)
 if n_boards == 0:  # only loose print, to paste around the board in the DeepDarts photos
     os.makedirs(OUT + "tiles", exist_ok=True)
     for i in range(n_pics):
@@ -252,5 +295,5 @@ if n_boards == 0:  # only loose print, to paste around the board in the DeepDart
 boards = [board(i) for i in range(n_boards)]
 walls = max(6, n_boards // 6)
 for i in range(walls): wall(i)
-json.dump([scene(i, boards, walls) for i in range(n_pics)], open(f"{OUT}{kind}/scenes.json", "w"))
-print(kind, n_boards, "boards", walls, "walls", n_pics, "scenes")
+json.dump([scene(i, boards, walls) for i in range(n_pics)], open(f"{OUT}{NAME}/scenes.json", "w"))
+print(NAME, n_boards, "boards", walls, "walls", n_pics, "scenes")
