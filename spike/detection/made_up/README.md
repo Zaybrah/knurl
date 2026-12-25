@@ -1,6 +1,6 @@
 # Pictures of made-up boards
 
-Model 0.2.0 is trained on DeepDarts and on 6,500 of these. Everything in them is made by these scripts: the boards, the darts, the walls and the light. There are no textures, 3D models or photos from others in them. The letters are drawn with the typefaces that come with Windows, so `gen.py` needs Windows, or other paths in `FONTS`.
+Model 0.2.0 is trained on DeepDarts and on 6,500 of these, and 0.3.0 on 50,000 more (see [below](#worn-cracked-and-empty-boards)). Everything in them is made by these scripts: the boards, the darts, the walls and the light. There are no textures, 3D models or photos from others in them. The letters are drawn with the typefaces that come with Windows, so `gen.py` needs Windows, or other paths in `FONTS`.
 
 The pictures themselves are not in git. They go to the folder in `KNURL_MADE_UP`, by default `knurl-work/synth` next to the repository.
 
@@ -42,6 +42,8 @@ Then the whole night, with the number of boards, pictures and rounds as options:
 ```powershell
 made_up/night.ps1 -Work <knurl-work> -Python <python> -Device cuda -Init <0.2.0 checkpoint> -Baseline <0.2.0 .onnx> -Run <run> -Boards 1500 -Pictures 20000 -Seed 6262 -MaxRounds 40 -MinutesPerRound 5
 ```
+
+**Model 0.3.0** was made with two of these sets, one after the other, from the checkpoint of 0.2.0: `-Name train2 -Boards 1500 -Pictures 20000 -Seed 6262` and `-Name train3 -Boards 2250 -Pictures 30000 -Seed 7272`. The training that became 0.3.0 used both, with `-Also 'train,train2' -TrainSeed 2 -MaxRounds 80`.
 
 - It can be stopped and started again. The end times are fixed at the first start.
 - `--fixed_share` in `train.py` keeps the share of made-up pictures at 45% of a round, however many there are.
