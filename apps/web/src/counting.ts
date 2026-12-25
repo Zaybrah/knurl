@@ -114,6 +114,8 @@ interface Hands {
 }
 
 export const COUNTS = "Counting darts";
+export const CHECK_THE_20 = "Check the 20";
+export const PUT_STRAIGHT = "Put the phone straight.";
 
 export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
   status: "Board empty?",
@@ -124,6 +126,8 @@ export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
 /** What the page says during a game: whether a dart counts now, and if not, why and what to do. See `text`. */
 export function countingText(now: Parameters<typeof text>[0] & Hands): CountingText {
   const said = text(now);
+  // That helps without a connection too.
+  if (now.doubtsTwenty && !now.connected) return { ...said, line: PUT_STRAIGHT };
   return now.connected ? said : { ...said, line: undefined };
 }
 
@@ -132,10 +136,11 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * `darts`: how many the turn has in the score. `over`: nothing can be added to it. `fourth`: the cameras saw one more. `counted`: what the camera counted for
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
- * whether the darts are out.
+ * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts.
  */
 function text({
   status,
+  doubtsTwenty,
   waiting,
   settling,
   darts,
@@ -151,6 +156,7 @@ function text({
   maybeOut,
 }: {
   status: ShownStatus;
+  doubtsTwenty: boolean;
   waiting: boolean;
   settling: boolean;
   darts: number;
@@ -165,6 +171,7 @@ function text({
   hint: SpotHint | null;
   maybeOut: boolean;
 }): CountingText {
+  if (doubtsTwenty) return { status: CHECK_THE_20, line: `${PUT_STRAIGHT}${over ? "" : " Tap until then."}` };
   if (status === "starting" || (status === "ready" && waiting && settling))
     return { status: "Starting", line: `Darts don't count yet.${over ? "" : " Tap them below."}`, unsure: true };
   if (status !== "ready") return over ? {} : { line: "Tap darts below." };

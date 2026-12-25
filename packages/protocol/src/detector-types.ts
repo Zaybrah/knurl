@@ -72,15 +72,18 @@ export interface FrameResult {
    * never count as a dart by themselves; they only help to recognise what was already in the board.
    */
   others?: FrameDart[];
+  /** What was seen before this says nothing about it any more: the detector begins again with this frame. */
+  startsAgain?: boolean;
 }
 
 /** A stateless model that finds the board and dart tips in one frame. */
 export interface BoardFrameDetector<Frame = unknown> {
   /**
    * `stopped` says whether the result is still wanted, for a detector that takes several steps or does something with
-   * the result itself. It may then reject.
+   * the result itself. It may then reject. Null: this frame says nothing yet, and it is as if it was never taken. What is
+   * in it is then seen a little later.
    */
-  detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult>;
+  detect(frame: Frame, stopped?: () => boolean): Promise<FrameResult | null>;
   /** Called at every stop: let go of the last picture. */
   release?(): void;
 }

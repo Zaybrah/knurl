@@ -64,6 +64,17 @@ export function applyHomography(h: Homography, p: Point): Point {
   return { x: (h0 * p.x + h1 * p.y + h2) / w, y: (h3 * p.x + h4 * p.y + h5) / w };
 }
 
+/**
+ * How far the 20 is from the top of the picture, in degrees clockwise around the bull, going by these four calibration
+ * points. Null when they aren't a board.
+ */
+export function slantOf(calibration: Point[]): number | null {
+  const h = homography(CALIBRATION_MM, calibration);
+  if (!h) return null;
+  const [bull, twenty] = [applyHomography(h, { x: 0, y: 0 }), applyHomography(h, { x: 0, y: -BOARD.trebleOuter })];
+  return (Math.atan2(twenty.x - bull.x, bull.y - twenty.y) * 180) / Math.PI;
+}
+
 /** How the camera sees the board. */
 export interface BoardView {
   /**

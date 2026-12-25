@@ -105,6 +105,9 @@
         },
         "video": {
           "type": "boolean"
+        },
+        "doubtsTwenty": {
+          "type": "boolean"
         }
       },
       "required": [

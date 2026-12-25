@@ -102,7 +102,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       stopCurrent?.();
       if (ctx.signal.aborted) return Promise.resolve();
 
-      const tracker = (current = new TurnTracker(o));
+      let tracker = (current = new TurnTracker(o));
       ended = 0;
       let last = -Infinity;
       let lastDone = now();
@@ -184,6 +184,13 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
           .then((frame) => {
             if (!running) return;
             lastDone = now();
+            if (frame?.startsAgain || (!frame && replaced)) {
+              tracker = current = new TurnTracker(o);
+              ended = 0;
+              replaced = null;
+              emit({ type: "status", status: "starting" });
+            }
+            if (!frame) return schedule();
             const events = tracker.update(frame, last);
             // What is in this picture was there before, also when nobody had seen it yet.
             if (ended > 0) tracker.wasThere();

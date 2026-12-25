@@ -30,6 +30,8 @@ const CAMERA_LINE: Record<CameraStatus, { line: Line; ink?: true }> = {
   starting: { line: ["Getting ready", "Getting ready"] },
   error: { line: ["Not working. Check the phone.", "Not working. Check the phones."], ink: true },
 };
+/** It isn't sure which number is the 20. */
+const CHECK_PHONE: Line = ["Not counting yet. Check the phone.", "Not counting yet. Check the phones."];
 /** On a test evening, in place of the first one: people enter the darts then. */
 const ONLY_WATCHES: Line = ["Only watches", "Only watch"];
 const IDLE: Line = ["Doesn't count darts by itself", "Don't count darts by themselves"];
@@ -44,13 +46,14 @@ const ROLE: Record<Member["role"], { names: Line; line: Line }> = {
 };
 const ORDER = [
   ONLY_WATCHES[0],
-  ...[...Object.values(CAMERA_LINE).map((c) => c.line), IDLE, SAVES].map(([one]) => one),
+  ...[...Object.values(CAMERA_LINE).map((c) => c.line), CHECK_PHONE, IDLE, SAVES].map(([one]) => one),
   ...Object.values(ROLE).map((r) => r.line[0]),
 ];
 
 /** `shown`: which status to show for a camera (see useShownCameras). */
 function about(m: Member, shown: CameraStatus | undefined, testEvening: boolean): { line: Line; ink: boolean } {
   if (savesPictures(m)) return { line: SAVES, ink: true };
+  if (m.camera?.doubtsTwenty) return { line: CHECK_PHONE, ink: true };
   if (m.role === "camera" && shown === "watching" && testEvening) return { line: ONLY_WATCHES, ink: false };
   if (m.role === "camera" && shown) return { line: CAMERA_LINE[shown].line, ink: CAMERA_LINE[shown].ink ?? false };
   return { line: isIdle(m) ? IDLE : ROLE[m.role].line, ink: false };
@@ -119,4 +122,24 @@ export function useShownCameras(members: readonly Member[], lostMs = LOST_MS): (
     return () => clearTimeout(timer);
   }, [lost, lostMs]);
   return (m) => next.get(m.clientId);
+}
+
+/** Which cameras haven't been sure for a while where the 20 is. A phone that someone is putting straight isn't news. */
+export function useDoubtsTwenty(members: readonly Member[], ms: number): (m: Member) => boolean {
+  const [long, setLong] = useState<ReadonlySet<string>>(new Set());
+  const doubting = members
+    .filter((m) => m.camera?.doubtsTwenty)
+    .map((m) => m.clientId)
+    .join(" ");
+  const since = useRef(new Map<string, number>());
+  useEffect(() => {
+    const now = performance.now();
+    const ids = doubting === "" ? [] : doubting.split(" ");
+    since.current = new Map(ids.map((id) => [id, since.current.get(id) ?? now]));
+    const timers = [...since.current].map(([id, at]) =>
+      setTimeout(() => setLong((s) => new Set([...s].filter((x) => since.current.has(x)).concat(id))), ms - (now - at)),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [doubting, ms]);
+  return (m) => m.camera?.doubtsTwenty === true && long.has(m.clientId);
 }

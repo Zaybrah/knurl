@@ -10,12 +10,14 @@ import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
+import { IsThisThe20 } from "../components/IsThisThe20";
 import { MeasurePanel, wantsToMeasure } from "../components/MeasurePanel";
 import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
   boardEmpty,
+  CHECK_THE_20,
   type Counted,
   countingText,
   type CountingText,
@@ -24,6 +26,7 @@ import {
   missedVisit,
   NOTHING_SEEN_MS,
   PULLING_MS,
+  PUT_STRAIGHT,
   SETTLE_MS,
   STILL_THERE_MS,
   unasked,
@@ -35,6 +38,7 @@ import { currentTurn } from "../format";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
+import type { Twenty } from "../twenty";
 import type { OnTv } from "../tvCamera/onTv";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useMedia } from "../useMedia";
@@ -95,6 +99,7 @@ export function CameraModelPage({
   log,
   training,
   onTv,
+  twenty,
   counted,
   onBoardEmpty,
   waiting,
@@ -116,6 +121,8 @@ export function CameraModelPage({
   training: Training | null;
   /** This phone's camera on the TV. */
   onTv: OnTv;
+  /** Whether the camera is sure where the 20 is. */
+  twenty: Twenty;
   /** What the camera counted for itself. */
   counted: Counted;
   /** Someone says that the board is empty. */
@@ -142,6 +149,9 @@ export function CameraModelPage({
   const withoutGame = unasked(counted.darts);
   const others = room.members.filter((m) => m.role === "camera" && m.clientId !== room.clientId);
   const othersCount = testEvening || unavailable ? null : othersCountText(others);
+  const { doubts, sees } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  // Without a picture, or without the board in it, that comes first.
+  const doubtsTwenty = doubts && sees && useModel && !unavailable && !NO_PICTURE.has(detector.status);
   const lost = useAfter(detector.status === "ready" ? null : "lost", LOST_MS);
   const { counting, unsure } = useCounting({
     // On a test evening it would tell what the camera counted, and people score on a remote.
@@ -153,6 +163,7 @@ export function CameraModelPage({
     alone: others.every(isIdle),
     othersSee: others.some(mayStillSee),
     status,
+    doubtsTwenty,
     seesBoard: status === "ready" && !lost,
     waiting,
     counted,
@@ -162,17 +173,23 @@ export function CameraModelPage({
     onAsksDartsOut(unsure);
     return () => onAsksDartsOut(false);
   }, [unsure, onAsksDartsOut]);
-  const tone = counting?.unsure ? "neutral" : TONE[status];
+  const tone = doubtsTwenty ? "bad" : counting?.unsure ? "neutral" : TONE[status];
   const settings = useRef<HTMLDetailsElement>(null);
   const now = useRef<HTMLDivElement>(null);
   // The button goes, and something else would be under the finger. The status says that it worked.
-  const countAgain = () => {
-    onBoardEmpty();
+  const countAgain = (after: () => void) => {
+    after();
     settings.current!.open = false;
     settings.current!.querySelector("summary")!.focus({ preventScroll: true });
     now.current!.scrollIntoView({ block: "nearest" });
   };
   const signs = <CameraSigns log={log} training={training} />;
+  const the20 = doubtsTwenty && (
+    <>
+      {!testEvening && <p>{STRAIGHT_TEXT}</p>}
+      <IsThisThe20 twenty={twenty} video={video} onYes={() => countAgain(() => twenty.answer())} />
+    </>
+  );
 
   return (
     <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
@@ -205,13 +222,19 @@ export function CameraModelPage({
               <p className="camera-status" role="status">
                 <span className={`dot dot--${tone}`} aria-hidden="true" />
                 <span data-testid="detector-status">
-                  {counting?.status ??
-                    (status !== "ready" ? STATUS_TEXT[status] : testEvening ? "Watching, not scoring" : "Board found")}
+                  {doubtsTwenty
+                    ? CHECK_THE_20
+                    : (counting?.status ??
+                      (status !== "ready"
+                        ? STATUS_TEXT[status]
+                        : testEvening
+                          ? "Watching, not scoring"
+                          : "Board found"))}
                 </span>
               </p>
               {playing && (
                 <p className="camera-line" role="status" data-testid="counting-line">
-                  {counting?.line}
+                  {doubtsTwenty && testEvening ? PUT_STRAIGHT : counting?.line}
                 </p>
               )}
             </div>
@@ -227,9 +250,16 @@ export function CameraModelPage({
               <>
                 {game && <GameResult game={game} as="h2" className="phone-title" />}
                 <p className="does-it-count" role="status" data-testid="does-it-count">
-                  {withoutGame > 0 && !testEvening ? seenWithoutGame(withoutGame) : noGameText(game, testEvening)}
+                  {doubtsTwenty
+                    ? testEvening
+                      ? PUT_STRAIGHT
+                      : NOT_SURE_TEXT
+                    : withoutGame > 0 && !testEvening
+                      ? seenWithoutGame(withoutGame)
+                      : noGameText(game, testEvening)}
                 </p>
-                {!game && (
+                {the20}
+                {!game && !doubtsTwenty && (
                   <>
                     <Aim status={status} hints={drawn.hints} />
                     {!testEvening && <p className="camera-reminder">Experimental: check every turn.</p>}
@@ -243,11 +273,14 @@ export function CameraModelPage({
       </div>
       <div className="camera-settings">
         <details ref={settings} data-testid="camera-settings">
-          <summary>Camera settings</summary>
+          <summary className={playing && doubtsTwenty ? "is-asking" : undefined}>
+            {playing && doubtsTwenty ? CHECK_THE_20 : "Camera settings"}
+          </summary>
           <div className="stack">
+            {playing && the20}
             {counting?.isEmpty && (
               <div className="board-empty">
-                <Button block onClick={countAgain} aria-describedby="board-empty-when">
+                <Button block onClick={() => countAgain(onBoardEmpty)} aria-describedby="board-empty-when">
                   The board is empty: count again
                 </Button>
                 <p id="board-empty-when" className="muted">
@@ -298,6 +331,11 @@ export function CameraModelPage({
   );
 }
 
+const NO_PICTURE: ReadonlySet<DetectorStatus> = new Set(["paused", "error"]);
+const NOT_SURE_TEXT = "The camera isn't counting yet: it isn't sure where the 20 is.";
+const STRAIGHT_TEXT =
+  "Put the phone straight, with the 20 at the top of the picture. Does it have to stay on its side? Then turn off the rotation lock.";
+
 /** One look without the board is only a miss. After this somebody is in front of it. */
 const LOST_MS = 500;
 
@@ -313,6 +351,7 @@ function useCounting({
   alone,
   othersSee,
   status,
+  doubtsTwenty,
   seesBoard,
   waiting,
   counted,
@@ -328,6 +367,7 @@ function useCounting({
   /** Another camera may still see the darts. */
   othersSee: boolean;
   status: ShownStatus;
+  doubtsTwenty: boolean;
   /** Now, while `status` waits a few seconds before it says that the board is gone. */
   seesBoard: boolean;
   waiting: number | null;
@@ -355,7 +395,7 @@ function useCounting({
   const said =
     game && place
       ? countingText({
-          ...{ status, waiting: waiting !== null, settling: !settled },
+          ...{ status, doubtsTwenty, waiting: waiting !== null, settling: !settled },
           ...{ darts, over: game.turnClosed, connected },
           // Another camera still sees them, or it will end the turn.
           maybeOut: unsure && !othersSee,

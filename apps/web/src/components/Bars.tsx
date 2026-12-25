@@ -101,6 +101,11 @@ export function lostText(members: Member[], shown: Shown, testEvening: boolean, 
   return `${lost} of ${cameras.length}${short ? "" : " cameras"} can't see the board`;
 }
 
+/** What people have to do, or null. Before what `lostText` says: then nothing counts, and nobody sees why. */
+export function twentyText(members: Member[], doubts: (m: Member) => boolean, testEvening: boolean): string | null {
+  return !testEvening && members.some(doubts) ? "Check the camera phone" : null;
+}
+
 /** Under Camera settings, for someone who wonders whether two phones count a dart twice. Null when it is the only one. */
 export function othersCountText(others: Member[]): string | null {
   const n = others.filter((m) => isActive(m) && m.camera?.status !== "error").length;
@@ -157,10 +162,19 @@ export function camerasText(members: Member[], testEvening: boolean): string {
  * Which roles are connected, in words ("Camera" / "No camera"), never by dot colour alone. A long name of a camera is cut
  * short; all of it is in the title.
  */
-export function DeviceDots({ room: { members, testEvening }, shown }: { room: RoomConnection; shown: Shown }) {
+export function DeviceDots({
+  room: { members, testEvening },
+  shown,
+  doubts,
+}: {
+  room: RoomConnection;
+  shown: Shown;
+  /** Which cameras aren't sure where the 20 is: see useDoubtsTwenty. */
+  doubts: (m: Member) => boolean;
+}) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
   const pictures = picturesText(members, testEvening);
-  const lost = lostText(members, shown, testEvening, pictures !== null);
+  const lost = twentyText(members, doubts, testEvening) ?? lostText(members, shown, testEvening, pictures !== null);
   const cameraName = (!pictures && lost) || camerasText(members, testEvening);
   return (
     <>

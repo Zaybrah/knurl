@@ -3,8 +3,10 @@ import type { BrowserContext, Page } from "@playwright/test";
 /**
  * For the stand-in model with `dart: "drawn"`, which sees a dart in the bull when the middle of the picture is light. A
  * camera that starts during a game first has to see an empty board, so `window.seesDart()` tells a drawn scene when to
- * have one: by itself `after` ms that the page says it sees the board, and not again after a reload; or as putDart says, also
- * after a reload.
+ * have one: by itself `after` ms that the page says it sees the board, and not again after a reload; or as putDart says,
+ * also after a reload.
+ *
+ * With `window.doubtsTwenty` the camera isn't sure where the 20 is.
  */
 export const dartsInScene = (target: BrowserContext | Page, auto = true, after = 0) =>
   target.addInitScript(
@@ -15,6 +17,8 @@ export const dartsInScene = (target: BrowserContext | Page, auto = true, after =
       let shown = false;
       let since = Infinity;
       const page = window as unknown as { dart?: boolean; seesDart: () => boolean };
+      // The stand-in model finds the same board in every picture, also in a turned one, so its check would never agree.
+      Object.assign(window, { knurlSameTwenty: () => !(window as unknown as { doubtsTwenty?: boolean }).doubtsTwenty });
       if (kept === "in" || kept === "out") page.dart = kept === "in";
       page.seesDart = () => {
         if (page.dart !== undefined) return page.dart;

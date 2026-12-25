@@ -202,7 +202,8 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
  * few seconds now it hasn't known whether the darts are out. When no other camera sees them either, people are asked to
  * press Darts out or Next. `seq`: with that, the last `state` it had when it began to ask, so that a question that comes
  * late isn't taken for one about a later turn. `video`: someone turned on "Show on the TV" on this phone. The phone that
- * began to say so last is the one that shows it.
+ * began to say so last is the one that shows it. `doubtsTwenty`: it isn't sure which number is the 20, so it doesn't
+ * count, and somebody has to look at the phone.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),
@@ -214,6 +215,7 @@ export const CameraStatusMessageSchema = z.object({
   asksDartsOut: z.boolean().optional(),
   seq: z.number().int().nonnegative().optional(),
   video: z.boolean().optional(),
+  doubtsTwenty: z.boolean().optional(),
 });
 
 /**
@@ -341,6 +343,8 @@ export const MemberSchema = z.object({
       asksDartsOut: z.boolean().optional(),
       /** Its picture is the one for the TV. One camera in a room at most. */
       video: z.boolean().optional(),
+      /** It isn't sure which number is the 20, so it doesn't count. */
+      doubtsTwenty: z.boolean().optional(),
     })
     .optional(),
 });

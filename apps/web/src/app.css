@@ -1886,9 +1886,37 @@ a {
 .camera-hint:empty {
   position: absolute;
 }
-.board-empty {
+.board-empty,
+.the-20,
+.the-20__ask {
   display: grid;
   gap: var(--k-space-2);
+}
+.the-20__ask[hidden] {
+  display: none;
+}
+.the-20 p {
+  font-size: var(--k-text-sm);
+}
+/* As wide as the page, for a number that people can read. */
+.the-20__part {
+  --twenty-line: 2.5px;
+  --twenty-edge: 4.5px;
+  --edge-colour: color-mix(in srgb, var(--k-board-wire) 60%, transparent);
+  position: relative;
+  aspect-ratio: 12 / 5;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--k-surface);
+}
+.the-20__part > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.camera-settings > details > summary.is-asking {
+  color: var(--k-ink);
 }
 .camera-reminder {
   font-size: var(--k-text-sm);

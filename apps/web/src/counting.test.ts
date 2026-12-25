@@ -26,7 +26,7 @@ const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
   countingText({
     ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
-    maybeOut: false,
+    ...{ maybeOut: false, doubtsTwenty: false },
     ...o,
   });
 const STARTING = { status: "Starting", line: "Darts don't count yet. Tap them below.", unsure: true };
@@ -54,6 +54,18 @@ it("leaves the status to the camera's own problem, if it has one, and says that 
     expect(says({ status, waiting: true })).toEqual({ line: "Tap darts below." });
     expect(says({ status, over: true })).toEqual({});
   }
+});
+
+it("asks to put the phone straight before anything else while it isn't sure where the 20 is", () => {
+  const says20 = (o: Parameters<typeof says>[0]) => says({ doubtsTwenty: true, ...o });
+  for (const status of ["starting", "ready"] as const)
+    for (const waiting of [true, false])
+      expect(says20({ status, waiting, fourth: true })).toEqual({
+        status: "Check the 20",
+        line: "Put the phone straight. Tap until then.",
+      });
+  for (const o of [{ over: true }, { connected: false }])
+    expect(says20(o)).toEqual({ status: "Check the 20", line: "Put the phone straight." });
 });
 
 it("doesn't ask to tap when nothing can be added to the turn", () => {

@@ -20,6 +20,7 @@ import { currentTurn, slotsFor, visitTotal } from "../format";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { OnTv } from "../tvCamera/onTv";
+import { Twenty } from "../twenty";
 import { useCameraStatus } from "../useCameraStatus";
 import { visitEnds } from "../visitEnds";
 import { cameraAllowed } from "../useCameraStream";
@@ -145,21 +146,23 @@ export function Camera({ code }: { code: string }) {
     [drawn],
   );
   const picture = useMemo(() => pictureGame(ahead), [ahead]);
+  const twenty = useMemo(() => new Twenty((note) => log.twenty(note)), [log]);
   const model = useMemo(
     () =>
       cameraModelDetector(
         modelViews.emptyBoard,
-        drawingLast<[DetectionResult, HTMLVideoElement, CanvasImageSource | null]>(
-          (result) => {
-            emptyFirst.look(result);
+        drawingLast<[DetectionResult, HTMLVideoElement, CanvasImageSource | null, boolean]>(
+          (result, _video, _frame, counts) => {
+            if (counts) emptyFirst.look(result);
             log.frame(result, result.frame.width, result.frame.height);
           },
           (result, video) => drawn.seen(result, result.frame, video.clientWidth / result.frame.width),
           drawingFailed,
-          (result, video, frame) => {
+          (result, video, frame, counts) => {
             onTv.look(result, video);
-            // A picture from before the last change would get the darts from after it.
-            training?.look(result, picture.isSame() ? frame : null, () => {
+            // A picture from before the last change would get the darts from after it. And without the right 20 it would
+            // get the wrong numbers.
+            training?.look(result, counts && picture.isSame() ? frame : null, () => {
               const now = ahead();
               if (!now || now.game.finished) return null;
               return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
@@ -167,8 +170,9 @@ export function Camera({ code }: { code: string }) {
           },
         ),
         picture.taken,
+        twenty,
       ),
-    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, picture, onTv],
+    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, picture, onTv, twenty],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
@@ -226,16 +230,23 @@ export function Camera({ code }: { code: string }) {
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
+  const { doubts } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  const doubtsTwenty = doubts && looking;
   useCameraStatus(
     room,
     source === "model" && installed === null ? null : useModel,
-    unavailable ? "error" : waiting !== null && modelState.status !== "error" ? "starting" : modelState.status,
+    unavailable
+      ? "error"
+      : (waiting !== null || doubtsTwenty) && modelState.status !== "error"
+        ? "starting"
+        : modelState.status,
     modelViews.id,
     model.lastFrameAt,
     saving && useModel,
     counted.unsure === true && waiting === null,
     asksDartsOut,
     useSyncExternalStore(onTv.subscribe, () => onTv.current().says),
+    doubtsTwenty,
   );
   const { send, status: connection } = room;
   useEffect(() => onTv.connected(connection === "open" ? (m) => send(m, true) : null), [onTv, connection, send]);
@@ -312,6 +323,7 @@ export function Camera({ code }: { code: string }) {
         log={log}
         training={training}
         onTv={onTv}
+        twenty={twenty}
         counted={counted}
         onBoardEmpty={ends.boardIsEmpty}
         waiting={waiting}

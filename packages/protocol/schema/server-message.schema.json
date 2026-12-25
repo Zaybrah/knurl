@@ -88,6 +88,9 @@
                   },
                   "video": {
                     "type": "boolean"
+                  },
+                  "doubtsTwenty": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1368,6 +1371,9 @@
                       "type": "boolean"
                     },
                     "video": {
+                      "type": "boolean"
+                    },
+                    "doubtsTwenty": {
                       "type": "boolean"
                     }
                   },

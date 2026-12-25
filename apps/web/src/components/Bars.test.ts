@@ -1,6 +1,6 @@
 import type { Member } from "@knurl/protocol";
 import { expect, it } from "vitest";
-import { camerasText, lostText, othersCountText, remoteTestText } from "./Bars";
+import { camerasText, lostText, othersCountText, remoteTestText, twentyText } from "./Bars";
 
 let n = 0;
 const device = (role: Member["role"], more: Partial<Member> = {}): Member => ({ clientId: `c${n++}`, role, ...more });
@@ -35,6 +35,14 @@ it("says how many cameras can't see the board, and in short beside the text abou
   expect(says(is("starting"), device("camera", { name: "Garage rig" }), tapping())).toEqual([null, null]);
   expect(says(is("no-board"), device("camera", { name: "Garage rig" }))[0]).toBe("1 of 2 cameras can't see the board");
   expect(lostText([is("no-board")], (m) => m.camera?.status, true)).toBeNull();
+});
+
+it("asks to check the phone when one isn't sure where the 20 is, but not on a test evening", () => {
+  const [sure, unsure] = [camera(), camera()];
+  const doubts = (m: Member) => m === unsure;
+  expect(twentyText([sure, unsure], doubts, false)).toBe("Check the camera phone");
+  expect(twentyText([sure, unsure], doubts, true)).toBeNull();
+  expect(twentyText([sure], doubts, false)).toBeNull();
 });
 
 it("says on a camera page that others count too", () => {

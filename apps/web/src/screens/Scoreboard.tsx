@@ -13,12 +13,12 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
+import { DeviceDots, lostText, PicturesLine, picturesText, TvBar, twentyText } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { CameraWindow } from "../components/CameraWindow";
 import { GameSetup } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
-import { LOST_IN_GAME_MS, lobbyEntries, useShownCameras, type Entry } from "../lobbyDevices";
+import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
@@ -45,7 +45,10 @@ export function Scoreboard({ code }: { code: string }) {
   const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
   const pictures = picturesText(room.members, room.testEvening) !== null;
-  const lost = lostText(room.members, shown, room.testEvening) !== null;
+  const doubts = useDoubtsTwenty(room.members, LOST_IN_GAME_MS);
+  const lost =
+    twentyText(room.members, doubts, room.testEvening) !== null ||
+    lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
@@ -112,7 +115,7 @@ export function Scoreboard({ code }: { code: string }) {
         <span>
           Room <strong>{code}</strong>
         </span>
-        <DeviceDots room={room} shown={shown} />
+        <DeviceDots room={room} shown={shown} doubts={doubts} />
         {caller.availability !== "hidden" && (
           <CallerToggle
             settings={caller.settings}

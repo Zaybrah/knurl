@@ -477,3 +477,15 @@ it("records why a turn ended by itself or stayed", async () => {
     { t: 0, type: "saw", what: "takeout", counts: false },
   ]);
 });
+
+it("records whether the camera was sure where the 20 is, and that a person said so", async () => {
+  const log = new CameraLog(memory().pieces, () => 5000);
+  log.twenty({ slant: 1, turned: [], agrees: true, counts: true });
+  log.start({});
+  log.twenty({ slant: 1.234, turned: [1.26, null], agrees: false, counts: false });
+  log.twenty({ slant: 1.234, said: true });
+  expect((await lines(log)).slice(1)).toEqual([
+    { t: 5000, type: "twenty", what: "check", slant: 1.2, turned: [1.3, null], agrees: false, counts: false },
+    { t: 5000, type: "twenty", what: "said", slant: 1.2 },
+  ]);
+});
