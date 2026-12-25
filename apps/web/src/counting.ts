@@ -108,7 +108,7 @@ export const mayStillSee = ({ camera }: Pick<Member, "camera">): boolean =>
   camera?.status === "watching" && !camera.asksDartsOut;
 
 /**
- * Whether people have to finish this turn, because the camera that counted in it moved. Not while another camera still
+ * Whether people have to finish this turn, because a camera leaves it to them (see EmptyFirst). Not while another camera still
  * counts: that one finishes it. An outside camera that says nothing about itself does.
  */
 export function peopleFinish(members: readonly Member[], turn: number): boolean {
@@ -147,7 +147,7 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
  * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts. `leftToPeople`: it
- * counts nothing in this turn, because it couldn't for a while (see EmptyFirst).
+ * counts nothing in this turn (see EmptyFirst).
  */
 function text({
   status,

@@ -130,7 +130,7 @@ export function CameraModelPage({
   onBoardEmpty: () => void;
   /** Which start of the camera waits for an empty board before it counts, if any. */
   waiting: number | null;
-  /** The camera counts nothing in this turn, because it couldn't for a while. */
+  /** The camera counts nothing in this turn (see EmptyFirst). */
   leftToPeople: boolean;
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */

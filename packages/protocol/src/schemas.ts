@@ -203,8 +203,8 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
  * press Darts out or Next. `seq`: with that, the last `state` it had when it began to ask, so that a question that comes
  * late isn't taken for one about a later turn. `video`: someone turned on "Show on the TV" on this phone. The phone that
  * began to say so last is the one that shows it. `doubtsTwenty`: it isn't sure which number is the 20, so it doesn't
- * count, and somebody has to look at the phone. `leavesTurn`: the turn in which it counts nothing more, because it couldn't
- * see the board well for a while: people finish that one.
+ * count, and somebody has to look at the phone. `leavesTurn`: the turn in which it counts nothing more, because it wasn't
+ * looking, or not well enough, while darts may have come out: people finish that one.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),

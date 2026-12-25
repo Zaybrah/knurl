@@ -18,9 +18,10 @@ export const looksEmpty = ({ boardFound, darts }: Look): boolean =>
  * is there, and then it would count twice; or it is from the player before. When those darts come out, that ends the turn
  * in which the camera started: otherwise the next player's darts would go to that turn.
  *
- * When it starts again after it couldn't count for a while (see Twenty), the darts can have come out meanwhile, and the
- * next player can have thrown. So a turn that has darts in the score by then is left to people: the camera counts nothing
- * in it and doesn't end it, whatever goes in or out of the board.
+ * With an empty board while the turn has darts in the score, they came out before it looked, and the next throw can be
+ * the next player's. So that turn is left to people: the camera counts nothing in it and doesn't end it, whatever goes in
+ * or out of the board. Also when it starts again after it couldn't count for a while (see Twenty), whatever is in the
+ * board: other darts can be in it by then.
  */
 export class EmptyFirst {
   private waiting = false;
@@ -60,9 +61,9 @@ export class EmptyFirst {
     if (this.isUpToPeople() || !this.waits()) return;
     if (look.boardFound) this.looks++;
     this.empty = looksEmpty(look) ? this.empty + 1 : 0;
-    if (this.darts > 0 || this.empty < EMPTY_LOOKS) return;
-    this.stop();
-    this.onEmpty();
+    // Before it hears of the game, it can't know whose darts came out.
+    if (this.darts > 0 || this.empty < EMPTY_LOOKS || this.from === null) return;
+    this.isEmpty();
   }
 
   /**
@@ -107,10 +108,14 @@ export class EmptyFirst {
       this.darts++;
       return false;
     }
-    // Someone may have ended that turn already. The next one has no darts in the board.
+    if (this.from === null) {
+      this.darts = this.empty = 0;
+      return false;
+    }
+    // Someone may have ended that turn already.
     const ends = this.turn() === this.from;
-    this.stop();
-    if (!ends) this.onEmpty();
+    if (ends) this.stop();
+    else this.isEmpty();
     return ends;
   }
 
@@ -119,7 +124,7 @@ export class EmptyFirst {
     const isLeft = this.left !== null && this.turn() === this.left && this.scored() > 0;
     if (isLeft !== this.isLeft) {
       this.isLeft = isLeft;
-      this.waiting = false;
+      if (this.waiting) this.stop();
       this.onLeft(isLeft ? this.left : null);
     }
     return isLeft;
@@ -129,7 +134,7 @@ export class EmptyFirst {
     this.darts = this.empty = this.looks = 0;
     this.ended = false;
     this.from = this.turn();
-    if (again && this.from && this.scored() > 0) this.left = this.from;
+    if (again) this.leave();
     this.waiting = !this.isUpToPeople() && this.from !== false;
     this.onWait(this.waiting ? ++this.starts : null);
   }
@@ -140,6 +145,20 @@ export class EmptyFirst {
       if (this.from === false) this.stop();
     }
     return this.waiting;
+  }
+
+  /** It waited for this. If the turn has darts in the score, somebody took them out. */
+  private isEmpty(): void {
+    this.stop();
+    this.onEmpty();
+    this.leave();
+  }
+
+  /** Leaves the rest of the turn to people, if it has darts in the score. */
+  private leave(): void {
+    if (this.scored() === 0) return;
+    this.left = this.turn() || null;
+    this.isUpToPeople();
   }
 
   private stop(): void {

@@ -342,7 +342,7 @@ test("a video that keeps being paused is started again at most once a second", a
 });
 
 test("the camera page tells the room whether it sees the board, and says so when it only taps", async ({ browser }) => {
-  const { ctx, code } = await room(browser);
+  const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   const sent: string[] = [];
   camera.on("websocket", (socket) =>
@@ -362,7 +362,9 @@ test("the camera page tells the room whether it sees the board, and says so when
   expect(sent.length - before).toBeGreaterThanOrEqual(2);
   expect(sent.length - before).toBeLessThanOrEqual(3);
 
-  // After a reload it never says that it only taps.
+  // After a reload it never says that it only taps. In a new turn: it would leave the rest of this one to people.
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
   sent.length = 0;
   await camera.reload();
   await expect.poll(() => sent.at(-1), { timeout: 30_000 }).toBe("watching");
@@ -385,7 +387,7 @@ test("the camera page tells the room whether it sees the board, and says so when
 test("a camera log records only when asked, goes on after a reload, and is saved and deleted by hand", async ({
   browser,
 }) => {
-  const { ctx, code } = await room(browser);
+  const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from(fakeModel({ dart: "drawn" })));
   await expect(camera.getByTestId("camera-log")).toHaveCount(0);
   await letCameraCount(camera);
@@ -400,6 +402,9 @@ test("a camera log records only when asked, goes on after a reload, and is saved
   await camera.getByRole("button", { name: "Miss", exact: true }).click();
   // Stored every few seconds.
   await expect(camera.getByRole("button", { name: /Save log/ })).toBeVisible({ timeout: 10_000 });
+  // It would leave the rest of this turn to people.
+  await camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(scoreboard.getByTestId("round")).toHaveText("Round 2");
   await camera.reload();
   await expect(camera.getByTestId("log-recording")).toBeVisible();
   await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
