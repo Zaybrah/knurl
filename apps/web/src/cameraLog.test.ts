@@ -323,6 +323,29 @@ it("drops the oldest part at the size limit", async () => {
   expect(await lines(log)).toEqual([]);
 });
 
+it("still says where the board is after the oldest part is gone, also when the phone never moved", async () => {
+  let now = 0;
+  const log = new CameraLog(memory().pieces, () => now, 200_000);
+  log.start({});
+  for (; now < 600_000; now += 100) log.frame(seen([1, 2, "S1", 0.5]), 640, 480);
+  const all = await lines(log);
+  expect(all[0]!.type).not.toBe("start");
+  const text = (l: object) => JSON.stringify(l).length + 1;
+  const before = (type: string) =>
+    all
+      .slice(
+        0,
+        all.findIndex((l) => l.type === type),
+      )
+      .reduce((sum, l) => sum + text(l), 0);
+  for (const type of ["camera", "board"]) {
+    expect(all.some((l) => l.type === type)).toBe(true);
+    expect(before(type)).toBeLessThan(33_000);
+    // Not more often than that: it is less than 1% of the log.
+    expect(all.filter((l) => l.type === type).length).toBeLessThanOrEqual(7);
+  }
+});
+
 it("stops and says so when the phone can't store it", async () => {
   const { pieces } = memory();
   const log = new CameraLog({ ...pieces, add: () => Promise.reject(new Error("full")) });

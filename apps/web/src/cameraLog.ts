@@ -30,6 +30,8 @@ export const MAX_LOG_BYTES = 20_000_000;
 const PIECE_BYTES = 32_000;
 /** The board has moved in the picture: a part of its shorter side. The model's points tremble by less than this. */
 const MOVED = 0.01;
+/** After this much log it says again what the camera's picture is and where the board is: the oldest parts can be gone. */
+const SAY_AGAIN_BYTES = 32_000;
 /** A reload, a crash or an empty battery loses at most this much. */
 const STORE_EVERY_MS = 5000;
 
@@ -82,6 +84,8 @@ export class CameraLog {
   private camera = "";
   /** Where the board is in the picture, as last written. */
   private board: { x: number; y: number }[] = [];
+  /** How much was written since then. */
+  private sinceCamera = 0;
   private about: Record<string, unknown> = {};
   /** Recording stopped only because the storage didn't answer. */
   private goOn = false;
@@ -134,9 +138,10 @@ export class CameraLog {
     if (!this.state.recording) return;
     const { backend } = r;
     const camera = `${width}x${height} ${backend}`;
-    if (camera !== this.camera) {
+    if (camera !== this.camera || this.sinceCamera >= SAY_AGAIN_BYTES) {
       this.write({ type: "camera", width, height, backend });
       this.board = [];
+      this.sinceCamera = 0;
     }
     this.camera = camera;
     const moved = ({ x, y }: { x: number; y: number }, i: number) => {
@@ -299,6 +304,7 @@ export class CameraLog {
     const line = JSON.stringify({ t, ...entry }) + "\n";
     this.lines.push(line);
     this.length += line.length;
+    this.sinceCamera += line.length;
     if (this.length >= PIECE_BYTES || t - this.storedAt >= STORE_EVERY_MS) void this.store();
   }
 

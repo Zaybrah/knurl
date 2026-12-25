@@ -58,10 +58,11 @@ export function Privacy() {
           The app's own files are cached, so it starts quickly and keeps working offline.
         </li>
         <li>
-          A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong.
-          It is off until you start it. It holds the darts found in each frame, what the phone sent and the score, but
-          no pictures, player names or room code. It stays in the browser's storage on that phone until you delete it,
-          and is never sent to the server: you save it as a file yourself.
+          A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong
+          and to improve the camera. It is off until you start it. It holds the darts found in each frame, where the
+          board is in the picture, what the phone sent and the score, but no pictures, player names or room code. It
+          stays in the browser's storage on that phone until you delete it, and is never sent to the server: you save it
+          as a file yourself.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>
