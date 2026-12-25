@@ -54,7 +54,7 @@ Run `pnpm check` before opening a pull request and paste its summary into the de
 ### End-to-end tests
 
 ```sh
-pnpm --filter @knurl/web exec playwright install chromium   # once
+pnpm --filter @knurl/web exec playwright install chromium firefox   # once
 pnpm e2e    # builds everything, then plays games with a scoreboard and a remote in two browsers
 ```
 

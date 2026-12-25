@@ -5,6 +5,7 @@ import type { Window } from "../tvCamera/watching";
 
 const TEXT: Record<Extract<Window, { is: "text" }>["why"], string> = {
   unreachable: "Can't show the camera. Put the phone and this TV on the same Wi-Fi.",
+  "no-picture": "No picture from the camera. Reload this page, or try another browser, such as Chrome or Edge.",
   lost: "Camera picture lost. Trying again…",
   slow: "The video stopped, so the camera can keep counting.",
   "no-board": "Board not in view",

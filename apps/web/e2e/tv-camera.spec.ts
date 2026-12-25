@@ -308,6 +308,35 @@ test("never shows an old picture, says why it is gone, and the score goes on", a
   await p.ctx.close();
 });
 
+test("says on both sides when they are connected and no picture comes, and trying again helps", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser);
+  // A browser that connects, and shows nothing.
+  await p.tv.evaluate(() => {
+    const real = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, "videoWidth")!;
+    Object.assign(window, { heal: () => Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", real) });
+    Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, get: () => 0 });
+  });
+  await p.game(x01(2));
+  await expect(p.sign).toHaveText("On TV", { timeout: 20_000 });
+  await expect(p.view).toHaveText(
+    "No picture from the camera. Reload this page, or try another browser, such as Chrome or Edge.",
+    { timeout: 20_000 },
+  );
+  await expect(p.line2).toHaveText(
+    "Connected, but the TV shows no picture. Reload the page on the TV, or try another browser there, such as Chrome or Edge.",
+  );
+  await expect(p.sign).toHaveText("Not on TV");
+  await shot(p.tv, "no-picture");
+  await p.camera.getByRole("button", { name: "Try again" }).scrollIntoViewIfNeeded();
+  await shot(p.camera, "no-picture-phone");
+  await p.tv.evaluate(() => (window as unknown as { heal: () => void }).heal());
+  await p.camera.getByRole("button", { name: "Try again" }).click();
+  await p.shows("picture");
+  await expect(p.line2).toHaveText("On the TV now.");
+  await p.ctx.close();
+});
+
 test("a second screen takes over when the first one closes, and one that can't show it changes nothing", async ({
   browser,
 }) => {

@@ -169,6 +169,32 @@ describe("one screen at a time", () => {
     expect(s.state()).toEqual({ is: "connecting" });
   });
 
+  it("says when they are connected and the screen shows no picture, and someone can try again", async () => {
+    const s = setup();
+    await s.wait(0);
+    s.say({ kind: "answer", sdp: "v=0 answer" });
+    s.links[0]!.up();
+    await s.wait(CONNECT_MS - 1);
+    expect(s.state()).toEqual({ is: "connecting" });
+    await s.wait(1);
+    expect([s.state(), s.out.at(-1)]).toEqual([{ is: "failed", why: "no-picture" }, false]);
+    s.tv.tryAgain();
+    await s.wait(CONNECT_MS);
+    expect(s.state()).toEqual({ is: "failed", why: "unreachable" });
+    // Also after a stop, and what the screen said can have been lost with the connection to the server.
+    s.tv.tryAgain();
+    s.links[2]!.up();
+    s.change({ paused: true });
+    await s.wait(CONNECT_MS);
+    s.change({ paused: false });
+    await s.wait(CONNECT_MS);
+    expect(s.state()).toEqual({ is: "failed", why: "no-picture" });
+    s.change({ connected: false });
+    s.change({ connected: true });
+    await s.shows();
+    expect(s.state()).toEqual({ is: "shown", otherScreens: false });
+  });
+
   it("ignores what belongs to an earlier try, or comes from another screen", async () => {
     const s = setup({ screens: ["tv1", "tv2"] });
     await s.wait(0);
@@ -446,7 +472,7 @@ describe("why the pictures stop", () => {
     s.change({ legOver: false });
     expect(s.out).toEqual([true, false, true]);
     await s.wait(CONNECT_MS);
-    expect([s.out.at(-1), s.state()]).toEqual([false, { is: "failed", why: "unreachable" }]);
+    expect([s.out.at(-1), s.state()]).toEqual([false, { is: "failed", why: "no-picture" }]);
     s.tv.tryAgain();
     await s.wait(0);
     // Not connected yet, so nothing can leave.

@@ -4,6 +4,7 @@ import type { DetectorStatus } from "@knurl/protocol/detector";
 import { reportError } from "../errors";
 import { boardSquare } from "../training/square";
 import { Measuring } from "./measure";
+import { countPictures, type PictureCount } from "./pictureCount";
 import { SteadySquare } from "./steadySquare";
 import { TvCamera, type Link, type Situation, type TvState } from "./tvCamera";
 import { videoLink } from "./videoLink";
@@ -97,6 +98,7 @@ export class OnTv {
   private heard = false;
   private open = false;
   private video: HTMLVideoElement | null = null;
+  private count: PictureCount | null = null;
   private frame = "";
   /** What runs the camera model. */
   private model: string | null = null;
@@ -195,7 +197,11 @@ export class OnTv {
       if (this.state.on && Date.now() - this.savedAt > SAVE_MS) this.save();
       this.measuring.looked(at);
       this.model = backend;
-      this.video = video;
+      if (video !== this.video) {
+        this.count?.stop();
+        this.count = countPictures(video);
+        this.video = video;
+      }
       const shape = `${frame.width} ${frame.height}`;
       if (shape !== this.frame) this.square.forget();
       this.frame = shape;
@@ -212,6 +218,7 @@ export class OnTv {
   close(): void {
     this.measuring.stop();
     this.tv.close();
+    this.count?.stop();
     clearInterval(this.drawing);
   }
 
@@ -296,7 +303,7 @@ export class OnTv {
     const { video } = this;
     if (!video?.videoWidth) return false;
     // The clock of some browsers runs on while the picture stands still.
-    const time = video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
+    const time = this.count?.now() ?? video.currentTime;
     if (time === this.time) return false;
     this.time = time;
     return !this.muted();

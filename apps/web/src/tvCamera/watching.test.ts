@@ -10,7 +10,7 @@ function setup({ unsupported = false, breaks = false } = {}) {
   const failed: string[] = [];
   const notes: string[] = [];
   const windows: Window[] = [];
-  const receivers: { pictures: number; closed: boolean }[] = [];
+  const receivers: { pictures: number; connected: boolean; closed: boolean }[] = [];
   const tv = new Watching({
     send: (to, data) =>
       void sent.push(
@@ -19,11 +19,12 @@ function setup({ unsupported = false, breaks = false } = {}) {
     receiver: unsupported
       ? null
       : () => {
-          const r = { pictures: 0, closed: false };
+          const r = { pictures: 0, connected: false, closed: false };
           receivers.push(r);
           return {
             answer: () => (breaks ? Promise.reject(new Error("no")) : Promise.resolve("v=0")),
             pictures: () => r.pictures,
+            connected: () => r.connected,
             close: () => void (r.closed = true),
           };
         },
@@ -72,16 +73,20 @@ describe("the window", () => {
     expect(s.sent.at(-1)).toBe("p1 a shows false");
   });
 
-  it("says after 15 seconds that they can't reach each other, for 20 seconds", async () => {
+  it.each([
+    ["they can't reach each other", false, "unreachable"],
+    ["no picture comes over the connection", true, "no-picture"],
+  ])("says after 15 seconds that %s, for 20 seconds", async (_, connected, why) => {
     const s = setup();
     await s.call();
+    s.receivers[0]!.connected = connected;
     s.wait(14_750, false);
     expect(s.now()).toEqual(NOTHING);
     s.wait(250, false);
-    expect(s.now()).toEqual(text("unreachable"));
+    expect(s.now()).toEqual(text(why));
     expect(s.receivers[0]!.closed).toBe(true);
     s.wait(19_750, false);
-    expect(s.now()).toEqual(text("unreachable"));
+    expect(s.now()).toEqual(text(why));
     s.wait(250, false);
     expect(s.now()).toEqual(NOTHING);
   });
