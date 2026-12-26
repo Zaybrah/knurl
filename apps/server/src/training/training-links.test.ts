@@ -39,16 +39,29 @@ it("gives the same phone the same answer for ten minutes, when the first one got
   const key = newKey();
   const first = (await yes(s, token, key)).json<object>();
   s.clock.now += 9 * 60_000;
-  // It said something else about training this time.
-  const again = await yes(s, token, key, true);
+  const again = await yes(s, token, key);
   expect([again.statusCode, again.json<object>()]).toEqual([201, first]);
-  expect(await me(s, key)).toMatchObject({ allows: true });
   expect((await yes(s, token, newKey())).statusCode).toBe(410);
   s.clock.now += 2 * 60_000;
   expect((await yes(s, token, key)).statusCode).toBe(410);
   // It is on all the same.
   expect((await s.send(key)).statusCode).toBe(201);
   expect((await s.overview()).phones).toHaveLength(1);
+});
+
+it("never undoes a no with a yes that comes in late", async () => {
+  const s = await start();
+  const { token } = await makeLink(s);
+  const key = newKey();
+  await yes(s, token, key, true);
+  expect(await me(s, key)).toMatchObject({ allows: true });
+  await s.ask("PATCH", "/phone", `Bearer ${key}`, { allows: false });
+  expect((await yes(s, token, key, true)).statusCode).toBe(201);
+  expect(await me(s, key)).toMatchObject({ allows: false });
+  // The other way round it is right.
+  await s.ask("PATCH", "/phone", `Bearer ${key}`, { allows: true });
+  await yes(s, token, key, false);
+  expect(await me(s, key)).toMatchObject({ allows: false });
 });
 
 it("only takes a link that is there: not an old, a cancelled or a replaced one, or one from an older code", async () => {
@@ -138,7 +151,11 @@ it("lets the phone's user decide about training, and the owner only be stricter"
   expect(await state(phone.id)).toEqual([false, true]);
   expect(await strict(phone.id, false)).toBe(409);
   expect(await state(phone.id)).toEqual([false, true]);
+  // In advance: it stays so when its user allows it later.
+  expect(await strict(phone.id, true)).toBe(204);
   expect(await allow(phone.key, true)).toBe(204);
+  expect(await state(phone.id)).toEqual([true, true]);
+  expect(await strict(phone.id, false)).toBe(204);
   expect(await state(phone.id)).toEqual([true, false]);
   expect(await strict(phone.id, true)).toBe(204);
   expect(await state(phone.id)).toEqual([true, true]);

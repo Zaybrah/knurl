@@ -127,8 +127,15 @@ const MIGRATIONS = [
   // For copies elsewhere: what was deleted on purpose, apart from what this server may have lost.
   // - `removed`: how many pictures and parts of logs of an evening.
   // - gone: evenings of which nothing is left. `copies`: whether their copies have to go too.
+  // - taken_back: how often all of a phone was deleted from an evening, or, with 0 as the phone, a single picture.
   `ALTER TABLE evenings ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
-  CREATE TABLE gone (evening TEXT PRIMARY KEY, at INTEGER NOT NULL, copies INTEGER NOT NULL) WITHOUT ROWID;`,
+  CREATE TABLE gone (evening TEXT PRIMARY KEY, at INTEGER NOT NULL, copies INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE taken_back (
+    evening TEXT NOT NULL,
+    phone INTEGER NOT NULL,
+    times INTEGER NOT NULL,
+    PRIMARY KEY (evening, phone)
+  ) WITHOUT ROWID;`,
   // Another phone, turned on with a link instead of the code.
   // - links: one at a time, as a print. `phone`: who used it, for when that phone asks again.
   // - `allows`: whether the phone's user lets it be trained on. Someone with the code turned the others on, and does.
@@ -186,6 +193,7 @@ export interface EveningInfo {
   /** How many pictures and parts of logs there are, and how many were deleted on purpose. */
   files: number;
   removed: number;
+  takenBack: TakenBack[];
   from: number;
   to: number;
   pictures: number;
@@ -212,6 +220,16 @@ export interface EveningInfo {
 export interface GoneEvening {
   id: string;
   copies: boolean;
+  takenBack: TakenBack[];
+}
+
+/**
+ * How often everything of a phone was deleted from an evening, or with 0 as the phone a single picture. A copy from before
+ * the last time still has it.
+ */
+export interface TakenBack {
+  phone: number;
+  times: number;
 }
 
 export interface PhoneInfo {
@@ -227,7 +245,9 @@ export interface PhoneInfo {
   link: boolean;
   /** Whether its user lets it be trained on. */
   allows: boolean;
-  /** Its pictures and logs are never trained on. Always so when its user doesn't allow it. */
+  /** The owner of the server wants it only for testing, whatever its user allows. */
+  strict: boolean;
+  /** Its pictures and logs are never trained on: for either of the two. */
   testOnly: boolean;
 }
 
@@ -360,6 +380,9 @@ export class TrainingStore {
     this.run("DELETE FROM deleted_evenings WHERE at < ?", this.now() - LINKED_MS);
     this.run("DELETE FROM deleted_prints WHERE at < ?", this.now() - PRINTS_KEPT_MS);
     this.run("DELETE FROM gone WHERE at < ?", this.now() - PRINTS_KEPT_MS);
+    this.run(
+      "DELETE FROM taken_back WHERE evening NOT IN (SELECT evening FROM gone) AND evening NOT IN (SELECT id FROM evenings)",
+    );
     this.run("DELETE FROM test_rooms WHERE last < ?", this.now() - LINKED_MS);
     // Longer than its pictures can take: one that is no longer known here would be trained on.
     this.run("DELETE FROM test_games WHERE at < ?", this.now() - 2 * LINKED_MS);
@@ -461,8 +484,8 @@ export class TrainingStore {
         hash,
         print,
       );
-      // It can have changed its mind in the meantime.
-      if (again) this.setAllows(again.id, allows);
+      // Only stricter: this can be an old request that comes in late, after its user said no.
+      if (again && !allows) this.setAllows(again.id, false);
       return again ?? null;
     });
   }
@@ -472,11 +495,11 @@ export class TrainingStore {
     return this.run("UPDATE phones SET allows = ? WHERE id = ? AND link = 1", Number(allows), phone) > 0;
   }
 
-  /** The owner of the server can be stricter than the phone's user, and never looser. */
+  /** The owner of the server can be stricter than the phone's user, also in advance, and never looser. */
   setPhoneTestOnly(phone: number, testOnly: boolean): "done" | "gone" | "fixed" {
     const [p] = this.all<{ allows: number }>("SELECT allows FROM phones WHERE id = ?", phone);
     if (!p) return "gone";
-    if (!p.allows) return "fixed";
+    if (!p.allows && !testOnly) return "fixed";
     this.run("UPDATE phones SET strict = ? WHERE id = ?", Number(testOnly), phone);
     return "done";
   }
@@ -938,6 +961,7 @@ export class TrainingStore {
           "SELECT phone, SUM(bytes) AS bytes FROM logs WHERE evening = ? GROUP BY phone ORDER BY phone",
           e.id,
         ),
+        takenBack: this.takenBack(e.id),
         testOnly: test_only === 1 || fixed,
         test: fixed,
         going: this.now() - e.to < EVENING_GAP_MS,
@@ -955,20 +979,25 @@ export class TrainingStore {
     return this.all<{ id: string; copies: number }>("SELECT evening AS id, copies FROM gone").map(({ id, copies }) => ({
       id,
       copies: copies === 1,
+      takenBack: this.takenBack(id),
     }));
   }
 
+  private takenBack(evening: string): TakenBack[] {
+    return this.all<TakenBack>("SELECT phone, times FROM taken_back WHERE evening = ? ORDER BY phone", evening);
+  }
+
   phones(): PhoneInfo[] {
-    type Row = Record<"on" | "link" | "allows" | "testOnly", number> & { lastPicture: number | null };
+    type Row = Record<"on" | "link" | "allows" | "strict" | "testOnly", number> & { lastPicture: number | null };
     return this.all<Pick<PhoneInfo, "id" | "addedAt" | "pictures" | "lastLog"> & Row>(
       `SELECT f.id, f.added_at AS addedAt, f.key_hash IS NOT NULL AS "on",
-         f.link, f.allows, ${ONLY_TESTS} AS testOnly,
+         f.link, f.allows, f.strict, ${ONLY_TESTS} AS testOnly,
          (SELECT COUNT(*) FROM pictures WHERE phone = f.id) AS pictures,
          (SELECT MAX(taken_at) FROM pictures WHERE phone = f.id) AS lastPicture,
          (SELECT MAX(taken_at) FROM logs WHERE phone = f.id) AS lastLog
        FROM phones f ORDER BY f.id`,
-    ).map(({ on, link, allows, testOnly, lastPicture, ...p }) => ({
-      ...{ ...p, on: on === 1, link: link === 1, allows: allows === 1, testOnly: testOnly === 1 },
+    ).map(({ on, link, allows, strict, testOnly, lastPicture, ...p }) => ({
+      ...{ ...p, on: on === 1, link: link === 1, allows: allows === 1, strict: strict === 1, testOnly: testOnly === 1 },
       last: lastPicture === null && p.lastLog === null ? null : Math.max(lastPicture ?? 0, p.lastLog ?? 0),
     }));
   }
@@ -1009,8 +1038,11 @@ export class TrainingStore {
     const values = parts.map(([, v]) => v as SQLInputValue);
     // Not a number: nothing fits it, and for SQLite it would be the same as not given.
     if (Number.isNaN(which.phone)) return 0;
+    // Whole evenings say nothing about a phone.
+    const whose = which.id !== undefined ? 0 : which.phone;
     const [pictures, logs] = this.transaction(() => {
       this.rememberDelete(which);
+      const from = new Set<string>();
       const files = SHELF.map((kind) => {
         const { table } = kind;
         this.run(
@@ -1020,9 +1052,19 @@ export class TrainingStore {
         );
         const found = this.all<{ id: string; evening: string }>(`SELECT id, evening FROM ${table} ${where}`, ...values);
         this.run(`DELETE FROM ${table} ${where}`, ...values);
-        for (const { evening } of found) this.run("UPDATE evenings SET removed = removed + 1 WHERE id = ?", evening);
+        for (const { evening } of found) {
+          this.run("UPDATE evenings SET removed = removed + 1 WHERE id = ?", evening);
+          from.add(evening);
+        }
         return found.map(({ id }) => this.path(kind, id));
       });
+      if (whose !== undefined)
+        for (const evening of from)
+          this.run(
+            "INSERT INTO taken_back VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1",
+            evening,
+            whose,
+          );
       this.run(
         "INSERT OR REPLACE INTO gone SELECT id, ?, ? FROM evenings WHERE id NOT IN (SELECT evening FROM kept)",
         this.now(),

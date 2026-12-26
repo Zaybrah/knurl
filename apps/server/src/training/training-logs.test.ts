@@ -361,7 +361,7 @@ it("goes on with the pictures of a server from before the logs", async () => {
   await s.stop();
   const db = new DatabaseSync(join(s.base, "training", "training.db"));
   db.exec(
-    "DROP TABLE links; ALTER TABLE phones DROP COLUMN link; ALTER TABLE phones DROP COLUMN allows; ALTER TABLE phones DROP COLUMN strict; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
+    "DROP TABLE links; ALTER TABLE phones DROP COLUMN link; ALTER TABLE phones DROP COLUMN allows; ALTER TABLE phones DROP COLUMN strict; DROP TABLE taken_back; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
   );
   db.close();
   const after = await start({ dir: s.base });

@@ -104,6 +104,12 @@ Dokploy's built-in rollback needs a rollback registry, which this server doesn't
 
 The SQLite volume is kept across all of this. An older build reads the same database, so roll back only to builds that understand its current schema.
 
+**With training pictures,** going back to a build from before phones could be turned on with a link needs some care. Nothing here is about the games.
+
+- **First download the evenings that have only a camera log.** A build from before the camera logs drops those evenings when it starts. The other evenings and all pictures stay.
+- **Don't download anything at `/training` while the older build runs.** It doesn't know which phones are only for testing, so it puts everything in the folder for training. The [script that fetches evenings](../docs/self-hosting.md#fetching-them-with-a-script) stops by itself then.
+- **After going forward again it is right:** what is only for testing stays marked in the database all the time.
+
 ## Data and backups
 
 All state lives in the SQLite file in the `knurl-demo-sqlite` volume. Redeploys keep it; deleting the volume wipes it, and so does a cleanup of unused volumes in Dokploy while the application is stopped. Training pictures, if you collect them, are in the same volume and are not in the copy below: [download them](../docs/self-hosting.md#training-pictures). To take a consistent copy, stop the application in Dokploy, copy the volume's files, then start it again. On the server:
