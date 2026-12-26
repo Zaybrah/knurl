@@ -608,7 +608,57 @@ describe("when something goes wrong", () => {
     const after = g.turns();
     vi.advanceTimersByTime(60_000);
     expect(g.turns()).toEqual(after);
-    expect(tv.state().game!.summary.currentPlayer).toBe(1);
+    // The screen that is still on the old one gets the right score as well.
+    expect(tv.state().game!.turns).toEqual(phone.state().game!.turns);
+  });
+
+  it("a server that was a dart behind goes on from the game as it is", () => {
+    const g = setup();
+    const next = { hub: g.newHub() };
+    g.next();
+    const tv = g.join("scoreboard", next);
+    // The old server is quicker, and plays the whole turn.
+    vi.advanceTimersByTime(ITS_TURN);
+    const turns = g.turns();
+    expect(turns).toHaveLength(3);
+    g.phone.leave();
+    const phone = g.join("remote", next);
+    expect(phone.state().game!.summary).toMatchObject({ turnIndex: 2, currentPlayer: 0 });
+    expect(tv.state().game!.summary).toMatchObject({ turnIndex: 2, currentPlayer: 0 });
+    expect(phone.queue({ type: "throw", dart: { segment: "T20" } })).toBe("changed");
+    expect(phone.queue({ type: "takeout" })).toBe("changed");
+    vi.advanceTimersByTime(ITS_TURN);
+    expect(g.turns()).toHaveLength(5);
+    expect(g.turns().slice(0, 2)).toEqual(turns.slice(0, 2));
+  });
+
+  it("never stands still, whenever the devices move to the new server", () => {
+    for (let update = 0; update < 60; update++) {
+      const r = generatorFor(`update ${update}`);
+      const g = setup(game(), {}, `update ${update} `);
+      const tv = g.join("scoreboard");
+      const next = { hub: g.newHub() };
+      const devices = [g.phone, tv];
+      const moves = devices.map(() => Math.floor(r() * 12_000));
+      if (r() < 0.8) g.next();
+      for (let ms = 0; ms < 12_000; ms += 250) {
+        devices.forEach((d, i) => {
+          if (moves[i]! < ms || moves[i]! >= ms + 250) return;
+          d.leave();
+          devices[i] = g.join(i === 0 ? "remote" : "scoreboard", next);
+        });
+        if (r() < 0.05) devices[0]!.queue({ type: "takeout" });
+        vi.advanceTimersByTime(250);
+      }
+      const [phone] = devices;
+      if (phone!.state().game!.summary.currentPlayer === 0) phone!.queue({ type: "takeout" });
+      vi.advanceTimersByTime(ITS_TURN + 1000);
+      expect(phone!.state().game!.summary.currentPlayer, `update ${update}`).toBe(0);
+      expect(devices[1]!.state().game!.summary).toEqual(phone!.state().game!.summary);
+      g.log().turns.forEach((t) => expect(dartsIn(t)).toBeLessThanOrEqual(3));
+      expectOwnDarts(g.phone.state().game!.id, g.log());
+      vi.clearAllTimers();
+    }
   });
 
   it("two servers with the same game throw no dart twice", () => {
@@ -625,7 +675,7 @@ describe("when something goes wrong", () => {
     const errors: unknown[] = [];
     const g = setup(game(), { onComputerError: (e) => errors.push(e) });
     g.next();
-    const save = vi.spyOn(g.store, "updateGameFrom").mockImplementation(() => {
+    const save = vi.spyOn(g.store, "updateGame").mockImplementation(() => {
       throw new Error("disk full");
     });
     vi.advanceTimersByTime(first);
@@ -649,7 +699,7 @@ describe("when something goes wrong", () => {
 /** People who go on while the phone that counts is offline, although the screens stand still. */
 describe("two people and the computer, with a phone that loses its connection", () => {
   it("never gives a dart of one person to the other", () => {
-    let [visitsAway, counted, pressed] = [0, 0, 0];
+    let [visitsAway, counted] = [0, 0];
     for (let evening = 0; evening < 30; evening++) {
       const r = generatorFor(`away ${evening}`);
       const seat = evening % 3;
@@ -685,7 +735,6 @@ describe("two people and the computer, with a phone that loses its connection", 
         } else if (!offline && inBoard === 0 && g.player() !== seat && g.player() !== people[who]) {
           // The screen says that it is the other one's turn. They press Next until it is right.
           g.next();
-          pressed++;
         } else {
           const n = by.size + 1;
           const [x, y] = [(n % 25) * 6 - 72, Math.floor(n / 25) * 12 - 60 + (n % 7) / 10];

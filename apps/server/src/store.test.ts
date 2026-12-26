@@ -22,28 +22,13 @@ describe("Store", () => {
     expect(s.roomExists("ZZZZ")).toBe(false);
   });
 
-  it("saves a turn of the computer only over the game that this server knows", () => {
-    const s = new Store(":memory:");
-    s.createRoom("ABCD");
-    const log = x01(["Ann", "Computer 40"]);
-    s.startGame("ABCD", "g1", log, null);
-    const one = [[{ segment: "T20" as const }]];
-    expect(s.updateGameFrom(log.turns, "g1", one, "active", null)).toBe(true);
-    // Another server saved a dart since.
-    expect(s.updateGameFrom(log.turns, "g1", [[{ segment: "S1" }]], "active", null)).toBe(false);
-    expect(s.getGame("g1")?.log.turns).toEqual(one);
-    s.dismissGame("ABCD", "g1", true);
-    expect(s.updateGameFrom(one, "g1", [[{ segment: "S1" }]], "active", null)).toBe(false);
-    expect(s.getGame("g1")).toMatchObject({ status: "abandoned", log: { turns: one } });
-  });
-
   it("tracks the room's current game through start, abandon and dismiss", () => {
     let t = 1000;
     const s = new Store(":memory:", () => t++);
     s.createRoom("ABCD");
     expect(s.currentGame("ABCD")).toBeUndefined();
     s.startGame("ABCD", "g1", x01(["Ann", "Bob"]), null);
-    s.updateGame("g1", [[{ segment: "D20" }]], "finished", 0);
+    s.updateGame("g1", [[]], [[{ segment: "D20" }]], "finished", 0);
     s.startGame("ABCD", "g2", x01(["Ann"]), null);
     expect(s.currentGame("ABCD")?.id).toBe("g2");
     s.startGame("ABCD", "g3", x01(["Ann"]), "g2");
