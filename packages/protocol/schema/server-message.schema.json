@@ -1433,6 +1433,27 @@
                 "role"
               ],
               "additionalProperties": false
+            },
+            "noDart": {
+              "type": "object",
+              "properties": {
+                "segment": {},
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "segment"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

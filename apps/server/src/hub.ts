@@ -29,6 +29,7 @@ import {
   takeout,
   throwDart,
   undo,
+  type Dart,
   type GameLog,
   type Turn,
 } from "@knurl/rules";
@@ -51,6 +52,9 @@ export interface Session {
   message(raw: string): void;
   close(): void;
 }
+
+/** What changed the game, for a `state`. */
+type Caused = NonNullable<Extract<ServerMessage, { type: "state" }>["cause"]>;
 
 interface Room {
   code: string;
@@ -421,6 +425,7 @@ export class Hub {
         if (op !== null && this.opGames.get(op)?.room === room.code) return conn.send({ type: "ack", op });
         if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
         let cause: Cause | null = msg.type === "remove" ? null : msg;
+        let noDart: Dart | undefined;
         try {
           if (member.role === "camera" && isReport(msg) && !isTap(msg) && room.game && this.isTestEvening(room)) {
             if (op !== null) {
@@ -460,7 +465,10 @@ export class Hub {
             } else if (before && room.game) {
               room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
             }
-            if (msg.type === "remove") cause = asKnown(msg, before!.turnIndex);
+            if (msg.type === "remove") {
+              cause = asKnown(msg, before!.turnIndex);
+              if (cause.type === "undo") noDart = asDart(before!.turns.at(-1)!.darts[msg.index]!);
+            }
             if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op);
           }
         } catch (e) {
@@ -470,7 +478,7 @@ export class Hub {
           }
           throw e;
         }
-        this.gameChanged(room, { command: cause!, by: member });
+        this.gameChanged(room, { command: cause!, by: member, ...(noDart && { noDart }) });
         this.endWaitingVisit(room);
       },
       close: () => {
@@ -842,7 +850,7 @@ export class Hub {
     this.gameChanged(room, by && { command: { type: "takeout" }, by });
   }
 
-  private gameChanged(room: Room, cause?: { command: Cause; by: Member }): void {
+  private gameChanged(room: Room, cause?: Caused): void {
     room.seq++;
     if (room.game) room.cameras.turnIs(gameState(room.game.log).turnIndex, this.now());
     const visit = room.game ? JSON.stringify(this.visitNow(room.game)) : "";
@@ -932,7 +940,7 @@ export class Hub {
     this.broadcast(room, this.stateMessage(room));
   }
 
-  private stateMessage(room: Room, cause?: { command: Cause; by: Member }): ServerMessage {
+  private stateMessage(room: Room, cause?: Caused): ServerMessage {
     return {
       type: "state",
       seq: room.seq,
@@ -1000,7 +1008,7 @@ function isReport(c: GameCommand): c is Report {
 const isTap = (c: Report) => c.source === "manual";
 const savesPictures = (room: Room) => [...room.members.values()].some((m) => m.member.camera?.pictures);
 
-const asDart = ({ segment, x, y, confidence }: Change["dart"]) => ({
+const asDart = ({ segment, x, y, confidence }: Dart & { confidence?: number }) => ({
   segment,
   ...(x !== undefined && y !== undefined && { x, y }),
   ...(confidence !== undefined && { confidence }),

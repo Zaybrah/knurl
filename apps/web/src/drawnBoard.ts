@@ -1,5 +1,5 @@
 import type { Point } from "@knurl/detector-onnx";
-import type { DetectorEvent } from "@knurl/protocol/detector";
+import type { DetectedDart, DetectorEvent } from "@knurl/protocol/detector";
 import { boardShift } from "./boardShift";
 import type { FrameSize } from "./cameraPicture";
 import { SpotHints } from "./spotHints";
@@ -14,6 +14,8 @@ const NEAR_MM = 10;
 const CALM_MS = 400;
 /** A point further away once is a mistake; this many times in a row it is a new place. */
 const JUMP_AFTER = 2;
+/** Two cameras can measure one dart so far apart. */
+const SAME_DART_MM = 15;
 /** Smaller moves aren't drawn, in pixels on the screen. */
 const SMALLEST_MOVE_PX = 0.5;
 
@@ -126,6 +128,15 @@ export class DrawnBoard {
   visitBack(): void {
     if (this.taken) this.update({ darts: this.taken });
     this.taken = null;
+  }
+
+  /** A person says that this was never a dart. */
+  noDart({ x, y }: DetectedDart): void {
+    if (x === undefined || y === undefined) return;
+    const { darts } = this.drawing;
+    const away = darts.map((d) => Math.hypot(d.x - x, d.y - y));
+    const nearest = Math.min(...away);
+    if (nearest <= SAME_DART_MM) this.update({ darts: darts.filter((_, i) => i !== away.indexOf(nearest)) });
   }
 
   /** The detector's own events: the darts it counted, and when it can't be trusted to see. */

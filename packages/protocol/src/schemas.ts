@@ -404,8 +404,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     /** Increases with every change in the room. */
     seq: z.number().int(),
     game: GameSnapshotSchema.nullable(),
-    /** The command that produced this state, and who sent it; absent on join. */
-    cause: z.object({ command: CauseSchema, by: MemberSchema }).optional(),
+    /**
+     * The command that produced this state, and who sent it; absent on join. `noDart`: somebody took this one out of the turn
+     * that is on, because it was never a dart. The command is an "undo" then.
+     */
+    cause: z.object({ command: CauseSchema, by: MemberSchema, noDart: DartSchema.optional() }).optional(),
     /**
      * The turn with three darts in which the cameras saw a fourth: one of the three is probably wrong. Absent once a
      * person has changed that turn, and from the first dart of the next turn on.

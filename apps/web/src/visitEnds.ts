@@ -1,14 +1,19 @@
 import type { ServerMessage } from "@knurl/protocol";
-import type { Detector, DetectorEvent } from "@knurl/protocol/detector";
+import type { DetectedDart, Detector, DetectorEvent } from "@knurl/protocol/detector";
 
-type Count = Required<Pick<Detector, "visitOver" | "visitBack">> & { newGame?(): void };
+type Count = Required<Pick<Detector, "visitOver" | "visitBack">> & {
+  newGame?(): void;
+  /** `left`: how many darts the visit still has in the score. */
+  noDart?(dart: DetectedDart, left: number): void;
+};
 
 /**
  * Tells the camera's own count when a person ended the visit, with Darts out here or Next on another device, and when
  * someone took that back. Otherwise a visit that got stuck, for example on something that the model takes for a dart,
  * stays stuck. A takeout that another camera saw doesn't count: this one will see it too, and the server sorts it out.
  * Unless this one doesn't know whether the darts are out: then the other one is the answer, also when that came first.
- * Otherwise the next player's darts would go to the visit that it still holds.
+ * Otherwise the next player's darts would go to the visit that it still holds. Also when somebody says that it counted
+ * something that was never a dart.
  */
 export function visitEnds() {
   let counts: readonly Count[] = [];
@@ -50,8 +55,11 @@ export function visitEnds() {
       if (heard && now && now.game !== before?.game) for (const c of counts) c.newGame?.();
       heard = true;
       if (!now || !before || now.game !== before.game || !m.cause) return;
-      const { command, by } = m.cause;
-      if (command.type === "undo") {
+      const { command, by, noDart } = m.cause;
+      if (noDart) {
+        const visit = m.game!.turns.at(-1);
+        for (const c of counts) c.noDart?.(noDart, Array.isArray(visit) ? visit.length : 0);
+      } else if (command.type === "undo") {
         if (past !== null && now.turn <= past) past = null;
         if (over === null || now.turn > over) return;
         over = null;

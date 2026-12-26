@@ -236,5 +236,6 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       current?.visitBack();
       ended = 0;
     },
+    noDart: (dart) => current?.noDart(dart),
   };
 }

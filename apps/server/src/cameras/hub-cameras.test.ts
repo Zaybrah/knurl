@@ -3274,6 +3274,9 @@ describe("a person fixes a dart on a camera's page or a remote", () => {
       g.phone.send({ type: "remove", turn: 0, index: 1, was: was(g) });
       expect(g.turn()).toBe("T20 D3");
       expect(g.phone.lastState().cause!.command).toEqual({ type: "undo" });
+      // A camera wants to know where it was.
+      const [x, y] = S11;
+      expect(g.phone.lastState().cause!.noDart).toMatchObject({ segment: "S11", x, y });
       expect(a.sees(0, 150)).toBe("changed");
       expect(g.turn()).toBe("T20 D3 S3");
       a.takeout();
@@ -3284,6 +3287,7 @@ describe("a person fixes a dart on a camera's page or a remote", () => {
       expect(g.phone.lastState().cause!.command).toEqual({
         ...{ type: "correct", turn: 0, index: 0, dart: { segment: "MISS" }, source: "manual" },
       });
+      expect(g.phone.lastState().cause!.noDart).toBeUndefined();
     });
 
     it.each([false, true])(

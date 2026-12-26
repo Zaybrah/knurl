@@ -12,7 +12,7 @@ import { CameraSigns } from "../components/CameraSigns";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
-import { countedAfter, NOTHING_COUNTED, placeOf } from "../counting";
+import { countedAfter, NOTHING_COUNTED, placeOf, withoutOne } from "../counting";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
@@ -120,8 +120,12 @@ export function Camera({ code }: { code: string }) {
     () => ({
       visitOver: () => setCounted((c) => countedAfter(c, "over")),
       visitBack: () => setCounted((c) => countedAfter(c, "back")),
+      noDart: (_: unknown, left: number) => {
+        const now = ahead();
+        if (now) setCounted((c) => withoutOne(c, now.expect, left));
+      },
     }),
-    [],
+    [ahead],
   );
   /** Which start of the camera waits for an empty board before it counts, if any. */
   const [waiting, setWaiting] = useState<number | null>(null);
