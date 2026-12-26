@@ -480,6 +480,11 @@ export class Hub {
             if (this.computerIsUp(room) && !isTap(msg)) {
               // Whatever it sees, the computer didn't throw it. That the board is empty is good to know.
               if (msg.type === "takeout" && msg.view) room.cameras.sawOutLater(msg.view, this.now());
+              const view = msg.view ?? { id: member.clientId, visit: 0 };
+              const seen = msg.view?.seq;
+              const queued = seen !== undefined && seen < room.members.get(member.clientId)!.joined;
+              if (msg.type === "throw") room.cameras.threwEarly(view, queued);
+              else if (hasPeople(room.game!.log)) room.cameras.earlyOut(view, queued);
               if (op !== null) {
                 this.rememberOp(room.code, room.game!.id, op, true);
                 conn.send({ type: "ack", op, result: "late" });
@@ -829,7 +834,7 @@ export class Hub {
     const joined = room.members.get(member)?.joined ?? 0;
     const seen = cmd.view?.seq;
     const queued = seen !== undefined && seen < joined;
-    if (cmd.type === "takeout" && queued && !othersWatching && expect?.game === game.id) {
+    if (cmd.type === "takeout" && queued && !othersWatching && expect?.game === game.id && hasPeople(game.log)) {
       room.cameras.wasAway(expect.turn, s.turnIndex, seen);
     }
     const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
@@ -859,6 +864,7 @@ export class Hub {
       }
       // Without darts there is nothing to take out: they were undone, or the visit was ended by hand.
       const nothing = s.finished || (!s.turnClosed && dartsIn(s.log.turns[s.turnIndex]!) === 0);
+      if ((nothing || !isCurrent) && hasPeople(game.log)) room.cameras.earlyOut(cmd.view!, queued);
       if (nothing && isCurrent) room.cameras.nothingToEnd(cmd.view!);
       if (!isCurrent || nothing) return { result: "late" };
       if (!due) {
@@ -870,6 +876,10 @@ export class Hub {
       room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
+    // From a turn of the computer that is over by now.
+    const thrower = expect?.game === game.id ? s.turns[expect.turn]?.player : undefined;
+    if (cmd.view && !isCurrent && thrower !== undefined && isComputer(game.log.config, thrower))
+      room.cameras.threwEarly(cmd.view, queued);
     const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
     // Made for the last game, so this camera knows that dart: what it sees beside it from now on is a new one.
     if (expect && expect.game !== game.id) room.cameras.isFromLastGame(visit.camera, visit.visit, sighting);
@@ -1088,6 +1098,9 @@ export class Hub {
     for (const { conn } of room.members.values()) conn.send(message);
   }
 }
+
+/** Whether more than one person plays. Otherwise there is no doubt who threw a dart. */
+const hasPeople = ({ config }: GameLog) => config.players.filter((_, player) => !isComputer(config, player)).length > 1;
 
 /** Commands a phone can queue while offline: they carry an op, and may carry the position they expect. */
 function isQueueable(c: GameCommand): c is Extract<GameCommand, { type: "throw" | "visit" | "takeout" }> {

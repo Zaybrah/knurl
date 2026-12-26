@@ -102,22 +102,49 @@ function setup(config: Config | null = game(), options: HubOptions = {}, name = 
       const view = () => ({ id, visit, seq: c.state().seq });
       const watching = (more: object = {}) => c.send({ type: "camera.status", status: "watching", view: id, ...more });
       watching();
+      /** What it saw while it was offline, and how far that brings the game as the phone knows it. */
+      let saved: (() => string)[] | null = null;
+      let ahead = { turns: 0, darts: 0 };
+      const expectNow = () => {
+        const now = c.expectNow();
+        const darts = Math.min(3, ahead.turns ? ahead.darts : now.darts + ahead.darts);
+        return { ...now, turn: now.turn + ahead.turns, darts };
+      };
+      const report = (m: Parameters<typeof c.queue>[0], expected: ReturnType<typeof expectNow>) => {
+        if (!saved) return c.queue(m, expected);
+        saved.push(() => c.queue(m, expected));
+        ahead = m.type === "takeout" ? { turns: ahead.turns + 1, darts: 0 } : { ...ahead, darts: ahead.darts + 1 };
+        return "saved";
+      };
       return {
         ...c,
-        watching,
-        sees: (x: number, y: number, expected = c.expectNow()) =>
-          c.queue(
+        watching: (more: object = {}) => void (saved ?? watching(more)),
+        sees: (x: number, y: number, expected = expectNow()) =>
+          report(
             {
               ...{ type: "throw", source: "knurl-onnx", dart: { segment: segmentAt(x, y), x, y, confidence: 0.9 } },
               view: { ...view(), dart: ++dart },
             },
             expected,
           ),
-        seesOut: (expected = c.expectNow()) => {
-          const answer = c.queue({ type: "takeout", view: view() }, expected);
+        seesOut: (expected = expectNow()) => {
+          const answer = report({ type: "takeout", view: view() }, expected);
           visit++;
           dart = 0;
           return answer;
+        },
+        goOffline: () => {
+          c.leave();
+          saved = [];
+        },
+        /** Returns the answers to what it had saved. */
+        comeBack: () => {
+          c.rejoin();
+          const waiting = saved ?? [];
+          saved = null;
+          ahead = { turns: 0, darts: 0 };
+          watching();
+          return waiting.map((send) => send());
         },
         /** Darts out, pressed on this phone. */
         pressOut: () => c.queue({ type: "takeout", source: "manual" }),
@@ -616,6 +643,73 @@ describe("when something goes wrong", () => {
     vi.advanceTimersByTime(60_000);
     expect(g.turns()).toHaveLength(2);
     expect(g.next()).toMatch("game-too-long");
+  });
+});
+
+/** People who go on while the phone that counts is offline, although the screens stand still. */
+describe("two people and the computer, with a phone that loses its connection", () => {
+  it("never gives a dart of one person to the other", () => {
+    let [visitsAway, counted, pressed] = [0, 0, 0];
+    for (let evening = 0; evening < 30; evening++) {
+      const r = generatorFor(`away ${evening}`);
+      const seat = evening % 3;
+      const players = ["Ann", "Bob"];
+      players.splice(seat, 0, "Computer");
+      const g = setup(
+        game({ players, startScore: 5001, computer: { player: seat, average: 40 } }),
+        {},
+        `away ${evening} `,
+      );
+      const c = g.camera("a");
+      const by = new Map<string, number>();
+      const people = [0, 1, 2].filter((p) => p !== seat);
+      let [who, inBoard, offline] = [0, 0, false];
+      const upNext = () => (g.player() + 1) % 3;
+      for (let step = 0; step < 150; step++) {
+        const what = r();
+        if (what < (offline ? 0.12 : 0.05)) {
+          if (offline) c.comeBack();
+          else c.goOffline();
+          offline = !offline;
+        } else if (inBoard === 3 || (inBoard > 0 && what > 0.95)) {
+          // Too early, and pulled out again: the same one throws again.
+          const isEmpty = dartsIn(g.log().turns.at(-1)!) === 0;
+          const again = !offline && inBoard < 3 && (g.player() === seat || isEmpty);
+          c.seesOut();
+          if (offline) visitsAway++;
+          if (!again) who = 1 - who;
+          inBoard = 0;
+          vi.advanceTimersByTime(1000 * Math.floor(r() * 4));
+        } else if (!offline && inBoard === 0 && g.player() === seat && (what < 0.85 || upNext() !== people[who])) {
+          vi.advanceTimersByTime(1500);
+        } else if (!offline && inBoard === 0 && g.player() !== seat && g.player() !== people[who]) {
+          // The screen says that it is the other one's turn. They press Next until it is right.
+          g.next();
+          pressed++;
+        } else {
+          const n = by.size + 1;
+          const [x, y] = [(n % 25) * 6 - 72, Math.floor(n / 25) * 12 - 60 + (n % 7) / 10];
+          by.set(`${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}`, people[who]!);
+          c.sees(x, y);
+          inBoard++;
+          vi.advanceTimersByTime(1500);
+        }
+        c.watching();
+        for (const t of gameState(g.log()).turns) {
+          if (t.player === seat) continue;
+          for (const d of t.darts) {
+            if (d.x === undefined) continue;
+            expect(by.get(`${d.x} ${d.y}`), `evening ${evening}, step ${step}, turn ${t.turn}`).toBe(t.player);
+          }
+        }
+      }
+      counted += gameState(g.log()).turns.flatMap((t) =>
+        t.player === seat ? [] : t.darts.filter((d) => d.x !== undefined),
+      ).length;
+      vi.clearAllTimers();
+    }
+    // Otherwise this says nothing.
+    expect({ visitsAway: visitsAway > 100, counted: counted > 500 }).toEqual({ visitsAway: true, counted: true });
   });
 });
 

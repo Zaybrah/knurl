@@ -1,5 +1,5 @@
 import type { CameraStatus, GameCommand } from "@knurl/protocol";
-import { dartsIn, isComputer, type Dart, type GameState } from "@knurl/rules";
+import { DARTS_PER_TURN, dartsIn, isComputer, type Dart, type GameState } from "@knurl/rules";
 import { RULES } from "./rules";
 import type { Sighting } from "./sighting";
 import { VisitMerge } from "./visit-merge";
@@ -91,6 +91,8 @@ export class CameraVisits {
   private reopened: { turn: number; from: number; seq: number } | null = null;
   /** Nobody knows whose darts the cameras see (see wasAway). Until somebody ends the turn, they count for no one. */
   private lost = false;
+  /** The darts that each camera last saw in a turn of the computer, and whether it saw one of those while it was offline. */
+  private readonly early = new Map<string, { visit: number; darts: number; queued: boolean }>();
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
 
@@ -239,6 +241,27 @@ export class CameraVisits {
   tookOut(view: { id: string; visit: number }, now: number, waits: boolean): void {
     const known = this.views.get(view.id);
     if (known?.visit === view.visit) Object.assign(known, { out: now, waits });
+  }
+
+  /** Somebody threw this dart in a turn of the computer. */
+  threwEarly({ id, visit }: { id: string; visit: number }, queued: boolean): void {
+    const known = this.early.get(id);
+    const before = known?.visit === visit ? known : { darts: 0, queued: false };
+    this.early.delete(id);
+    this.early.set(id, { visit, darts: before.darts + 1, queued: before.queued || queued });
+    if (this.early.size > MAX_VIEWS) this.early.delete(this.early.keys().next().value!);
+  }
+
+  /**
+   * With more people than one: darts came out without ending a turn, and somebody had thrown them in the computer's turn. A
+   * whole visit, or one of which the camera saw a part while it was offline: then people are further than the score, and the next dart can be
+   * anybody's. One or two that somebody pulls out again are only thrown too early.
+   */
+  earlyOut({ id, visit }: { id: string; visit: number }, queued: boolean): void {
+    const known = this.early.get(id);
+    if (known?.visit !== visit) return;
+    this.early.delete(id);
+    if (queued || known.queued || known.darts >= DARTS_PER_TURN) this.lost = true;
   }
 
   /** The same during a turn of the computer, in which nothing that a camera sees counts. */
@@ -435,7 +458,9 @@ export class CameraVisits {
     if (view) Object.assign(view, { sawOut: turn, waits: false });
   }
 
+  /** Not when the computer's turn ends: that says nothing about who throws. */
   turnEnded(turn: number): void {
+    this.lost = false;
     for (const v of this.views.values()) if (v.sawOut === turn && v.turn === turn) v.turn = turn + 1;
   }
 
@@ -444,7 +469,8 @@ export class CameraVisits {
     this.before = last ? { merge: last[1], at: now } : null;
     this.merges.clear();
     this.touches = [];
-    this.nobodys = false;
+    this.nobodys = this.lost = false;
+    this.early.clear();
     this.reopened = null;
     this.turn = { index: -1, since: 0 };
   }
@@ -452,7 +478,7 @@ export class CameraVisits {
   /** The game changed: notes when a turn begins. */
   turnIs(index: number, now: number): void {
     // Somebody ended the turn that goes on.
-    if (index > this.turn.index) this.nobodys = this.lost = false;
+    if (index > this.turn.index) this.nobodys = false;
     if (index !== this.turn.index) this.turn = { index, since: now };
   }
 
