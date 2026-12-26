@@ -2,6 +2,7 @@
 
 usage: choose_steady.py <run folder> <darts in the check pictures> [--set choose] [--turns=-30,-15,15,30] [--best 8] [--threads 6]
 --set can be more than one, comma-separated: then their figures are added up. log.txt has to be of the first one.
+--list only says which rounds would be measured, for choosing on another PC.
 
 1. Of the rounds that lose at most 1 point on the DeepDarts validation photos, the 8 best by right minus false.
 2. Of those, no round with more than 1% of the boards on the wrong wires or not found, turned 15 and 30 degrees to both
@@ -38,8 +39,10 @@ def choose(found):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("run"); ap.add_argument("darts", type=int); ap.add_argument("--set", default="choose"); ap.add_argument("--turns", default="-30,-15,15,30"); ap.add_argument("--best", type=int, default=8); ap.add_argument("--threads", type=int, default=6); a = ap.parse_args()
-    rows = rounds(open(a.run + "/log.txt"), a.darts); short = shortlist(rows, a.best); found = {}; os.makedirs(a.run + "/choose", exist_ok=True)
+    ap = argparse.ArgumentParser(); ap.add_argument("run"); ap.add_argument("darts", type=int); ap.add_argument("--set", default="choose"); ap.add_argument("--turns", default="-30,-15,15,30"); ap.add_argument("--best", type=int, default=8); ap.add_argument("--threads", type=int, default=6); ap.add_argument("--list", action="store_true"); a = ap.parse_args()
+    rows = rounds(open(a.run + "/log.txt"), a.darts); short = shortlist(rows, a.best)
+    if a.list: print("rounds to measure:", " ".join(f"ep{e:02d}.pt" for e in short)); return
+    found = {}; os.makedirs(a.run + "/choose", exist_ok=True)
     for e, (d, m) in rows.items(): print(f"round {e}: DeepDarts val {d:.4f}, right minus false {m:.0f}")
 
     def do(out, *cmd):

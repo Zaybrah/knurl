@@ -26,6 +26,7 @@ param(
   [double]$MadeShare = 0.45,
   [switch]$Steady,                               # choose the round with choose_steady.py: also by darts that drop out and by turned boards
   [string]$ChooseAlso = '', [string]$ChooseTurns = '-30,-15,15,30',  # with -Steady: other sets to choose with, and how far they are turned
+  [switch]$NoChoose,                             # stop after the training, to choose the round on another PC
   [string]$Blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -126,6 +127,7 @@ try {
 
   $env:OMP_NUM_THREADS = '6'
   $darts = (& $Tools -c "import pandas as pd; print(sum(len(v) - 4 for v in pd.read_pickle('$s/choose.pkl').xy))").Trim()
+  if ($NoChoose) { Py 'rounds' @("$PSScriptRoot/choose_steady.py", $Run, $darts, '--list') | Out-Null; Log 'trained; the round is chosen elsewhere'; return }
   if ($Steady) { Py 'choose' @("$PSScriptRoot/choose_steady.py", $Run, $darts, '--set', ((@('choose') + ($ChooseAlso -split ',') | ? { $_ }) -join ','), "--turns=$ChooseTurns") | Set-Content "$Run/chosen.txt" }
   else { Py 'choose' @("$PSScriptRoot/choose.py", $Run, $darts) | Set-Content "$Run/chosen.txt" }
   Py 'export' @("$(Split-Path $PSScriptRoot)/export_onnx.py", '--ckpt', "$Run/chosen.pt", '--out', "$Run/chosen.onnx") | Out-Null
