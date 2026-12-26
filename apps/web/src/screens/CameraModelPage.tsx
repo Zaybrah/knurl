@@ -153,15 +153,17 @@ export function CameraModelPage({
     onUnavailable(unavailable);
     return () => onUnavailable(false);
   }, [unavailable, onUnavailable]);
-  const status: ShownStatus = unavailable ? "unavailable" : detected;
+  const { doubts, sees, whose, answered } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  // Without a picture, or without the board in it, that comes first.
+  const unsureOfBoard = doubts && sees && useModel && !unavailable && !NO_PICTURE.has(detector.status);
+  const doubtsTwenty = unsureOfBoard && !answered;
+  // Somebody said that it is ours: until it has checked the 20 there, it is as when the camera starts.
+  const status: ShownStatus = unavailable ? "unavailable" : unsureOfBoard && answered ? "starting" : detected;
   const withoutGame = unasked(counted.darts);
   const others = room.members.filter((m) => m.role === "camera" && m.clientId !== room.clientId);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
   const othersCount = testEvening || unavailable ? null : othersCountText(others);
-  const { doubts, sees, whose } = useSyncExternalStore(twenty.subscribe, twenty.current);
   const asks = whose ? WHOSE_BOARD : CHECK_THE_20;
-  // Without a picture, or without the board in it, that comes first.
-  const doubtsTwenty = doubts && sees && useModel && !unavailable && !NO_PICTURE.has(detector.status);
   const lost = useAfter(detector.status === "ready" ? null : "lost", LOST_MS);
   const { counting, unsure } = useCounting({
     // On a test evening it would tell what the camera counted, and people score on a remote.
@@ -209,7 +211,7 @@ export function CameraModelPage({
   }, [ledThere, doubts]);
   const signs = <CameraSigns log={log} training={training} />;
   // Whoever picks up the phone to follow the advice loses the board for a moment.
-  const asksTwenty = doubtsTwenty || (ledThere && doubts && playing && useModel && !unavailable);
+  const asksTwenty = doubtsTwenty || (ledThere && doubts && !answered && playing && useModel && !unavailable);
   const the20 = asksTwenty && (
     <IsThisThe20
       {...{ twenty, video, question }}
@@ -247,8 +249,8 @@ export function CameraModelPage({
           <Picture
             video={video}
             // People need the picture and its lines to see which number it takes for the 20.
-            status={doubtsTwenty ? "ready" : status}
-            doubts={doubtsTwenty}
+            status={unsureOfBoard ? "ready" : status}
+            doubts={unsureOfBoard}
             tone={tone}
             drawn={drawn}
             playing={playing}

@@ -92,6 +92,14 @@ export async function phone(
           disc(383, "#e8dcc0");
           disc(20, page.seesDart() ? "#fff" : page.only ? "#10f" : "#111");
         }
+        if (page.only === "theirs") {
+          // Somebody in front of ours.
+          c.fillStyle = "#39424e";
+          c.fillRect(1660, 470, 420, 610);
+          c.beginPath();
+          c.arc(1870, 340, 120, 0, 7);
+          c.fill();
+        }
         c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
         c.fillRect(500 + 200 * Math.random(), 60, 40, 40);
       }, 100);

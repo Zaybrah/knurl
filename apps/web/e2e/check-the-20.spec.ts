@@ -302,7 +302,8 @@ test("asks whose board it is when ours is gone and there is one in another place
   await expect(p.question).toHaveText("The camera lost your board and found one in another place. Whose is this?");
   await expect(p.question).toBeFocused();
   for (const part of [p.question, ours, another]) await expect(part).toBeInViewport({ ratio: 1 });
-  await expect(p.camera.getByText("Every board looks like this, so check where the phone points.")).toBeVisible();
+  await expect(p.camera.getByText("Look closely: it decides every score.")).toBeVisible();
+  await expect(p.block.getByRole("img", { name: "The camera's picture" })).toBeInViewport({ ratio: 1 });
   await noProblems(p.camera, "whose board");
   if (process.env.SHOTS) await p.camera.screenshot({ path: `${process.env.SHOTS}/the-20-whose-pressed-320.png` });
   await another.click();
@@ -320,7 +321,15 @@ test("asks whose board it is when ours is gone and there is one in another place
   await press.click();
   await p.doubts(true);
   await p.camera.waitForTimeout(800);
+  const top = p.tv.getByTestId("device-camera");
+  await expect(top).toHaveText("Check the camera phone", { timeout: 15_000 });
   await ours.click();
+  // The answer worked, and now it checks the 20 there.
+  await expect(p.status).toHaveText("Starting", { timeout: 1000 });
+  await expect(p.line).toHaveText("Darts don't count yet. Tap them below.");
+  await expect(p.summary).toHaveText("Camera settings");
+  await p.shot("whose-answered-320");
+  await expect(top).not.toHaveText("Check the camera phone", { timeout: 1000 });
   await expect(p.status).toHaveText("Check the 20", { timeout: 8000 });
   await p.press.click();
   await p.readsTwenty();

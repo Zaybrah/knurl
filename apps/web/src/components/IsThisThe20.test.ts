@@ -41,14 +41,15 @@ it("asks whose board it is in the same way, and nothing about the 20", () => {
   const places = [
     "The camera lost your board and found one in another place. Whose is this?",
     'role="img"',
-    "Every board looks like this, so check where the phone points.",
+    "Look closely: it decides every score.",
     ">Ours</button>",
     ">Another board</button>",
     "Another board? Someone may be in front of yours.",
   ].map((part) => text.indexOf(part));
   expect(places).not.toContain(-1);
   expect(places).toEqual([...places].sort((a, b) => a - b));
-  expect(text).not.toMatch(/>20<|Another number|Which number/);
+  expect(text).not.toMatch(/>20<|Another number|Which number|the 20/);
+  expect(text).toContain('aria-label="The camera&#x27;s picture, with the board that it found in the middle"');
   expect(twentyQuestion({ readable: false, saysWhy: false, whose: true })).toBe(
     "The camera lost your board and found one in another place. Aim the phone at your own board.",
   );

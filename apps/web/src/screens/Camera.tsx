@@ -252,8 +252,7 @@ export function Camera({ code }: { code: string }) {
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
-  const { doubts } = useSyncExternalStore(twenty.subscribe, twenty.current);
-  const doubtsTwenty = doubts && looking;
+  const { doubts, answered } = useSyncExternalStore(twenty.subscribe, twenty.current);
   // The game can be further already than the camera's last look.
   const leavesTurn = looking && snapshot && game && left === `${snapshot.id} ${game.turnIndex}` ? game.turnIndex : null;
   useCameraStatus(
@@ -261,7 +260,7 @@ export function Camera({ code }: { code: string }) {
     source === "model" && installed === null ? null : useModel,
     unavailable
       ? "error"
-      : (waiting !== null || left !== null || doubtsTwenty) && modelState.status !== "error"
+      : (waiting !== null || left !== null || (doubts && looking)) && modelState.status !== "error"
         ? "starting"
         : modelState.status,
     modelViews.id,
@@ -270,7 +269,8 @@ export function Camera({ code }: { code: string }) {
     counted.unsure === true && waiting === null,
     asksDartsOut,
     useSyncExternalStore(onTv.subscribe, () => onTv.current().says),
-    doubtsTwenty,
+    // After an answer nobody has to look at the phone.
+    doubts && !answered && looking,
     leavesTurn,
   );
   const { send, status: connection } = room;
