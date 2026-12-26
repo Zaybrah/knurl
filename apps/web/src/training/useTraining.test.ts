@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { picturesText } from "../components/Bars";
-import { deleteQuestion, progressText } from "../components/TrainingPanel";
+import { whereLogGoes } from "../components/CameraLogPanel";
+import { deleteQuestion, logText, progressText } from "../components/TrainingPanel";
 import { Outbox, type OutboxState, type Shelf } from "./outbox";
 import { savedKey, saveKey } from "./phone";
 import type { TrainingSession } from "./trainingSession";
@@ -8,6 +9,10 @@ import { isSaving, Training } from "./useTraining";
 
 let answers: Record<string, () => Response | Promise<Response>>;
 let asked: string[];
+let bodies: unknown[];
+/** What the server says about this phone, unless something else is given. */
+const phone = (more: object = {}) =>
+  Response.json({ pictures: 212, deletes: 5, storage: "ok", lastLog: null, link: false, allows: true, ...more });
 beforeEach(() => {
   const kept = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -16,16 +21,19 @@ beforeEach(() => {
     removeItem: (k: string) => void kept.delete(k),
   });
   asked = [];
+  bodies = [];
   answers = {
-    "GET /phone": () => Response.json({ pictures: 212, deletes: 5, storage: "ok" }),
+    "GET /phone": () => phone(),
+    "PATCH /phone": () => new Response(null, { status: 204 }),
     "DELETE /phone/pictures": () => {
-      answers["GET /phone"] = () => Response.json({ pictures: 0, deletes: 6, storage: "ok" });
+      answers["GET /phone"] = () => phone({ pictures: 0, deletes: 6 });
       return Response.json({ deleted: 212, deletes: 6 });
     },
   };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const what = `${init.method} ${url.replace("/api/training", "")}`;
     asked.push(what);
+    bodies.push(typeof init.body === "string" ? JSON.parse(init.body) : undefined);
     return answers[what]!();
   });
   saveKey({ id: 1, key: "k1", saving: true, deletes: 5 });
@@ -35,7 +43,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const quiet: OutboxState = { sent: 0, waiting: 0, thrownAway: false, trouble: null, failingSince: null };
+const quiet: OutboxState = {
+  ...{ sent: 0, waiting: 0, logsWaiting: 0, logUntil: null, thrownAway: false, trouble: null, failingSince: null },
+};
 
 function start({
   load = () => Promise.resolve(),
@@ -44,10 +54,14 @@ function start({
   const said: string[] = [];
   const failures: unknown[] = [];
   const allowed: boolean[] = [];
+  /** Whether the log may be made. */
+  const logs: boolean[] = [];
+  let logging!: (on: boolean) => void;
   let made = 0;
   const outboxes: { state: OutboxState; set: (next: Partial<OutboxState>) => void }[] = [];
-  const session = () => {
+  const session = (_room: string, says: (on: boolean) => void) => {
     made++;
+    logging = says;
     const listeners = new Set<() => void>();
     const mine = {
       state: quiet,
@@ -66,6 +80,14 @@ function start({
         release: say("release"),
         discard: say("discard"),
         allow: (a: boolean) => void allowed.push(a),
+      },
+      log: {
+        frame: say("log frame"),
+        received: say("log received"),
+        end: say("log end"),
+        store: say("log store"),
+        discard: say("log discard"),
+        allow: (a: boolean) => void logs.push(a),
       },
       outbox: {
         ...{
@@ -95,7 +117,16 @@ function start({
   );
   training.inRoom({ told: true, paused: false });
   training.control("shown");
-  return { training, said, failures, allowed, made: () => made, outbox: () => outboxes.at(-1)! };
+  return {
+    training,
+    said,
+    failures,
+    allowed,
+    logs,
+    logging: () => logging,
+    made: () => made,
+    outbox: () => outboxes.at(-1)!,
+  };
 }
 
 describe("the switch", () => {
@@ -120,7 +151,7 @@ describe("the switch", () => {
     t.outbox().set({ sent: 3, waiting: 4 });
     expect(t.training.current()).toMatchObject({ sent: 215, waiting: 4 });
     await t.training.turn(false);
-    expect(t.said.slice(-3)).toEqual(["discard", "turnOff", "empty"]);
+    expect(t.said.slice(-4)).toEqual(["discard", "log discard", "turnOff", "empty"]);
     expect(t.training.current()).toMatchObject({ saving: false, sent: 215, waiting: 0 });
     expect(savedKey()!.saving).toBe(false);
     await t.training.turn(true);
@@ -158,7 +189,7 @@ describe("the switch", () => {
     expect(t.said).not.toContain("turnOff");
     saveKey({ ...savedKey()!, saving: false });
     await t.training.changed();
-    expect(t.said.slice(-3)).toEqual(["discard", "turnOff", "empty"]);
+    expect(t.said.slice(-4)).toEqual(["discard", "log discard", "turnOff", "empty"]);
     expect(about()).toMatchObject({ saving: false, known: true });
     t.training.event({ type: "takeout" });
     expect(t.said).not.toContain("event");
@@ -180,7 +211,7 @@ describe("the switch", () => {
     answers["GET /phone"] = () => Response.json({ error: "This phone may not send pictures" }, { status: 401 });
     await t.training.count().catch(() => undefined);
     expect(about().trouble).toBe("removed");
-    answers["GET /phone"] = () => Response.json({ pictures: 7, deletes: 5, storage: "ok" });
+    answers["GET /phone"] = () => phone({ pictures: 7, deletes: 5 });
     saveKey({ id: 4, key: "k4", saving: true, link: true });
     await t.training.changed();
     expect(about()).toMatchObject({ saving: true, sent: 7, trouble: null, link: true });
@@ -229,7 +260,7 @@ describe("what waited when it was turned off", () => {
     const kept = new Set([1, 2]);
     const at = { closed: false, broken: false, load: () => Promise.resolve(), remove: () => Promise.resolve() };
     const never = () => new Promise<never>(() => undefined);
-    const label = (id: number) => ({ id, size: 1, person: false, at: Date.now(), deletes: 5 });
+    const label = (id: number) => ({ id, size: 1, person: false, log: false, at: Date.now(), deletes: 5 });
     const info = {
       ...{ room: "ROOM22", game: "g1", turn: 1, why: "dart" as const, board: null, tips: [], moved: false, deletes: 5 },
       ...{ model: "m", app: "a" },
@@ -249,6 +280,7 @@ describe("what waited when it was turned off", () => {
             trainingSession: () =>
               ({
                 camera: { allow: () => undefined, discard: () => undefined, release: () => undefined },
+                log: { allow: () => undefined, discard: () => undefined, end: () => undefined },
                 outbox: new Outbox({ shelf, key: () => "k1", deletes: 5 }),
               }) as unknown as TrainingSession,
           })),
@@ -365,7 +397,7 @@ describe("what waited when it was turned off", () => {
 
 describe("how it goes", () => {
   it("knows at the start that the server has no room, or that the phone was removed", async () => {
-    answers["GET /phone"] = () => Response.json({ pictures: 9, deletes: 5, storage: "disk-full" });
+    answers["GET /phone"] = () => phone({ pictures: 9, deletes: 5, storage: "disk-full" });
     const full = start();
     await full.training.start();
     expect(full.training.current()).toMatchObject({ trouble: "no-room", sent: 9 });
@@ -373,7 +405,7 @@ describe("how it goes", () => {
     // Still full. Then there is room again.
     await full.training.tryAgain();
     expect(full.said).not.toContain("tryAgain");
-    answers["GET /phone"] = () => Response.json({ pictures: 9, deletes: 5, storage: "ok" });
+    answers["GET /phone"] = () => phone({ pictures: 9, deletes: 5 });
     await full.training.tryAgain();
     expect(full.said).toContain("tryAgain");
 
@@ -433,7 +465,7 @@ describe("how it goes", () => {
   });
 
   it("hears of a delete that someone did elsewhere", async () => {
-    answers["GET /phone"] = () => Response.json({ pictures: 0, deletes: 8, storage: "ok" });
+    answers["GET /phone"] = () => phone({ pictures: 0, deletes: 8 });
     const t = start();
     await t.training.start();
     expect(savedKey()!.deletes).toBe(8);
@@ -471,6 +503,11 @@ describe("the words", () => {
   const state = {
     known: true,
     link: false,
+    logs: null,
+    logging: false,
+    logsWaiting: 0,
+    logUntil: null,
+    allows: null,
     saving: true,
     sent: 1212,
     waiting: 38,
@@ -511,6 +548,37 @@ describe("the words", () => {
     expect(deleteQuestion(null)).toContain("also those already sent?");
   });
 
+  it("names the log with the pictures once it goes along", () => {
+    const both = { ...state, logs: true };
+    expect(progressText(both)).toEqual(["Pictures: 1,212 sent · 38 waiting", ""]);
+    expect(said({ ...both, sent: null })).toBe("Pictures: 38 waiting");
+    expect(said({ ...both, trouble: "no-room" })).toContain("no room for more pictures and logs.");
+    expect(said({ ...both, trouble: "removed" })).toBe(
+      "Stopped: this phone may no longer send pictures and logs. Turn it on again at /training.",
+    );
+    expect(deleteQuestion(212, true)).toBe(
+      "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
+    );
+    const now = new Date(2026, 11, 23, 22, 20).getTime();
+    expect(logText(both, now)).toBe("Log: nothing sent yet");
+    expect(logText({ ...both, logsWaiting: 2 }, now)).toBe("Log: waiting to be sent");
+    const until = new Date(2026, 11, 23, 22, 14).getTime();
+    expect(logText({ ...both, logsWaiting: 2, logUntil: until }, now)).toBe("Log: sent up to 22:14");
+    expect(logText({ ...both, logUntil: until }, now + 86_400_000)).toBe("Log: sent up to 23 December, 22:14");
+  });
+
+  it("says where the camera log goes, and only that it is sent when it is", () => {
+    expect(whereLogGoes(null)).toBe("here");
+    for (const [known, saving, logs, goes] of [
+      [true, true, true, "along"],
+      [true, false, true, "off"],
+      [true, true, false, "here"],
+      [true, true, null, "here"],
+      [false, true, true, "here"],
+    ] as const)
+      expect(whereLogGoes({ known, saving, logs }), goes).toBe(goes);
+  });
+
   it("tells the room which cameras save pictures", () => {
     const camera = (pictures?: boolean) => ({
       ...{ clientId: "c", role: "camera" as const, name: "Garage rig" },
@@ -533,5 +601,116 @@ describe("the words", () => {
     expect(picturesText([camera(true), idle], false)).toBe("Camera saves pictures");
     expect(picturesText([camera(true), idle], true)).toBe("Camera only saves pictures");
     expect(picturesText([idle], true)).toBeNull();
+  });
+});
+
+describe("the camera log", () => {
+  it("goes along only after a yes to it: a phone that was on before is asked, and the answer is kept", async () => {
+    const t = start();
+    await t.training.start();
+    expect(t.training.current().logs).toBeNull();
+    // Pictures go on meanwhile.
+    expect([t.allowed.at(-1), t.logs.at(-1)]).toEqual([true, false]);
+    t.training.answerLogs(false);
+    expect([t.training.current().logs, savedKey()!.logs, t.logs.at(-1)]).toEqual([false, false, false]);
+    t.training.answerLogs(true);
+    expect([t.training.current().logs, savedKey()!.logs, t.logs.at(-1)]).toEqual([true, true, true]);
+    // It is still that phone, with all the rest.
+    expect(savedKey()).toEqual({ id: 1, key: "k1", saving: true, deletes: 5, logs: true });
+    const next = start();
+    await next.training.start();
+    expect([next.training.current().logs, next.logs.at(-1)]).toEqual([true, true]);
+  });
+
+  it("isn't made while nobody can turn it off, but doesn't wait until the TV says that there are pictures", async () => {
+    saveKey({ ...savedKey()!, logs: true });
+    const t = start();
+    t.training.inRoom({ told: false, paused: false });
+    await t.training.start();
+    expect([t.allowed.at(-1), t.logs.at(-1)]).toEqual([false, true]);
+    for (const control of ["failed", "gone"] as const) {
+      t.training.control(control);
+      expect(t.logs.at(-1)).toBe(false);
+      t.training.control("shown");
+      expect(t.logs.at(-1)).toBe(true);
+    }
+  });
+
+  it("follows the answer that someone gives in another tab, and keeps the session", async () => {
+    const t = start();
+    await t.training.start();
+    saveKey({ ...savedKey()!, logs: true });
+    await t.training.changed();
+    expect([t.training.current().logs, t.logs.at(-1), t.made()]).toEqual([true, true, 1]);
+    // Another phone's key says nothing about this answer.
+    saveKey({ id: 2, key: "k2", saving: true });
+    await t.training.changed();
+    expect([t.training.current().logs, t.logs.at(-1)]).toEqual([null, false]);
+  });
+
+  it("gets what the camera sees, ends with the camera, and is stored when the page may close", async () => {
+    const t = start();
+    t.training.log.frame(...([] as unknown as Parameters<typeof t.training.log.frame>));
+    await t.training.start();
+    expect(t.said).not.toContain("log frame");
+    t.training.log.frame(...([] as unknown as Parameters<typeof t.training.log.frame>));
+    t.training.log.received({ type: "ack", op: "o" });
+    t.training.store();
+    t.training.release();
+    expect(t.said.filter((x) => x.startsWith("log"))).toEqual(["log frame", "log received", "log store", "log end"]);
+    t.logging()(true);
+    expect(t.training.current().logging).toBe(true);
+    // Before the outbox stops: the last part is still stored.
+    t.said.length = 0;
+    t.training.stop();
+    expect(t.said.indexOf("log end")).toBeLessThan(t.said.indexOf("stop"));
+  });
+
+  it("throws away what was still being collected when it is turned off, and when everything is deleted", async () => {
+    const t = start();
+    await t.training.start();
+    await t.training.deleteAll();
+    expect(t.said.filter((x) => x === "log discard")).toHaveLength(1);
+    // First that: what it stores in the meantime would come after.
+    await t.training.turn(false);
+    expect(t.said.slice(-4)).toEqual(["discard", "log discard", "turnOff", "empty"]);
+  });
+
+  it("says up to when the server has it, and nothing after a delete", async () => {
+    answers["GET /phone"] = () => phone({ lastLog: 5000 });
+    const t = start();
+    await t.training.start();
+    expect(t.training.current().logUntil).toBe(5000);
+    t.outbox().set({ logUntil: 9000, logsWaiting: 2 });
+    expect(t.training.current()).toMatchObject({ logUntil: 9000, logsWaiting: 2 });
+    t.outbox().set({ logUntil: null });
+    await t.training.deleteAll();
+    expect(t.training.current().logUntil).toBeNull();
+  });
+
+  it("doesn't take a phone with only a log on the server for one with nothing", async () => {
+    answers["GET /phone"] = () => phone({ pictures: 0, lastLog: 5000 });
+    answers["DELETE /phone/pictures"] = () => Promise.reject(new TypeError("offline"));
+    const t = start();
+    await t.training.start();
+    expect(await t.training.deleteAll()).toBe(false);
+  });
+});
+
+describe("whether it may be trained on", () => {
+  it("is only for the user of a phone with a link to say, and stays as it was without an answer", async () => {
+    const own = start();
+    await own.training.start();
+    expect(own.training.current().allows).toBeNull();
+    answers["GET /phone"] = () => phone({ link: true, allows: false });
+    const t = start();
+    await t.training.start();
+    expect(t.training.current().allows).toBe(false);
+    await t.training.mayTrain(true);
+    expect([asked.at(-1), bodies.at(-1)]).toEqual(["PATCH /phone", { allows: true }]);
+    expect(t.training.current().allows).toBe(true);
+    answers["PATCH /phone"] = () => Promise.reject(new TypeError("offline"));
+    await expect(t.training.mayTrain(false)).rejects.toThrow();
+    expect(t.training.current().allows).toBe(true);
   });
 });

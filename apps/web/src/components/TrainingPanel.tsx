@@ -1,31 +1,39 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "wouter";
+import { ONLY_TESTS } from "../training/onlyTests";
 import { isSaving, type Training, type TrainingState } from "../training/useTraining";
 import type { RoomConnection } from "../useRoom";
 import "./training-panel.css";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
+/** What this phone saves: only pictures, or its log too. */
+const kinds = (logs: boolean | null) => (logs ? "pictures and logs" : "pictures");
+
 /** "212 sent · 3 waiting", and what is wrong or stopped it. */
 export function progressText({
   sent,
   waiting,
+  logs,
   thrownAway,
   trouble,
   paused,
   link,
 }: TrainingState): [numbers: string, problem: string] {
-  const numbers = [...(sent === null ? [] : [`${count(sent)} sent`]), `${count(waiting)} waiting`].join(" · ");
+  const numbers = `${logs ? "Pictures: " : ""}${sent === null ? "" : `${count(sent)} sent · `}${count(waiting)} waiting`;
   switch (trouble) {
     case "no-room":
-      return ["", "Stopped: the server has no room for more pictures. Scoring goes on. Make room at /training first."];
+      return [
+        "",
+        `Stopped: the server has no room for more ${kinds(logs)}. Scoring goes on. Make room at /training first.`,
+      ];
     case "removed":
       return [
         "",
         link
           ? "Stopped: the owner of this server turned this phone off. You can still delete what was saved."
-          : "Stopped: this phone may no longer send pictures. Turn it on again at /training.",
+          : `Stopped: this phone may no longer send ${kinds(logs)}. Turn it on again at /training.`,
       ];
     case "enough":
       return ["", "Stopped for today: this phone has sent the most it can in one day."];
@@ -39,14 +47,28 @@ export function progressText({
   }
 }
 
+const clock = (ms: number) =>
+  new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+/** "Log: sent up to 22:14", with the day when that isn't today. */
+export function logText({ logUntil, logsWaiting }: TrainingState, now = Date.now()): string {
+  if (logUntil !== null) {
+    const isToday = new Date(logUntil).toDateString() === new Date(now).toDateString();
+    const day = isToday ? "" : `${new Date(logUntil).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}, `;
+    return `Log: sent up to ${day}${clock(logUntil)}`;
+  }
+  return logsWaiting > 0 ? "Log: waiting to be sent" : "Log: nothing sent yet";
+}
+
 /** Without a connection the number isn't known. */
-export const deleteQuestion = (sent: number | null) =>
-  `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.`;
+export const deleteQuestion = (sent: number | null, logs = false) =>
+  logs
+    ? "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once."
+    : `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.`;
 
 const START_TEST =
   "Start a test evening for everyone in this room? No camera scores then: people enter every dart on a remote.";
 
-/** The switch for training pictures under Camera settings, on a phone that was turned on at /training. */
+/** The switch for training pictures and the camera log under Camera settings, on a phone that was turned on at /training. */
 export default function TrainingPanel({
   training,
   room,
@@ -63,7 +85,7 @@ export default function TrainingPanel({
     training.control("shown");
     return () => training.control("gone");
   }, [training]);
-  const { known, saving, waiting, trouble } = state;
+  const { known, saving, logs, allows, waiting, logsWaiting, trouble } = state;
   const during = async (work: () => Promise<void>) => {
     setBusy(true);
     setSaid(null);
@@ -72,14 +94,20 @@ export default function TrainingPanel({
   const remove = () =>
     during(async () => {
       const sent = await training.count().catch(() => null);
-      if (!confirm(deleteQuestion(sent))) return;
+      // A log that was sent goes too, also when no more is sent now.
+      const { logUntil } = training.current();
+      const hasLogs = logs === true || logUntil !== null;
+      if (!confirm(deleteQuestion(sent, hasLogs))) return;
       const done = await training.deleteAll();
       const { saving: on } = training.current();
       setSaid(
         done
-          ? { text: on ? "Deleted. New pictures will still be saved." : "Deleted.", bad: false }
+          ? {
+              text: on ? `Deleted. New ${logs ? "ones" : "pictures"} will still be saved.` : "Deleted.",
+              bad: false,
+            }
           : {
-              text: "The waiting pictures are deleted. The ones on the server aren't: there's no connection. Try again.",
+              text: `The waiting ${kinds(hasLogs)} are deleted. The ones on the server aren't: there's no connection. Try again.`,
               bad: true,
             },
       );
@@ -88,7 +116,11 @@ export default function TrainingPanel({
   const playing = room.game !== null && !room.game.finished;
   if (!known) return null;
   return (
-    <section className="training-panel stack" aria-label="Training pictures" data-testid="training-panel">
+    <section
+      className="training-panel stack"
+      aria-label={logs ? "Training pictures and camera log" : "Training pictures"}
+      data-testid="training-panel"
+    >
       <label className="switch">
         <input
           type="checkbox"
@@ -100,14 +132,16 @@ export default function TrainingPanel({
             void during(() => training.turn(on));
           }}
         />
-        <b>Save training pictures</b>
+        <b>{logs ? "Save pictures and camera log" : "Save training pictures"}</b>
       </label>
       {saving ? (
         <>
           <p className="muted">
             {tapping
-              ? "While you score by tapping, this phone makes no new pictures."
-              : "Pictures of the board during games, for example after each dart, for training only. They go to this server. People can get in them, so tell everyone you play with."}
+              ? `While you score by tapping, this phone ${logs ? "saves nothing new" : "makes no new pictures"}.`
+              : logs
+                ? "Pictures of the board and a log of what the camera did, during games. They go to this server. People can get in the pictures, so tell everyone you play with."
+                : "Pictures of the board during games, for example after each dart, for training only. They go to this server. People can get in them, so tell everyone you play with."}
           </p>
           {/* A screen reader says a problem at once, but not the numbers, which change with every picture. */}
           <p data-testid="training-progress">
@@ -119,10 +153,53 @@ export default function TrainingPanel({
               <Link href="/training/phone">Go to the page of this phone</Link>
             </p>
           )}
-          {waiting > 0 && (
+          {logs && <p data-testid="training-log">{logText(state)}</p>}
+          {allows !== null && (
+            <label className="training-check">
+              <input
+                type="checkbox"
+                checked={allows}
+                disabled={busy}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  void during(() =>
+                    training.mayTrain(next).then(
+                      () => setSaid({ text: next ? "Saved." : ONLY_TESTS, bad: false }),
+                      () => setSaid({ text: "That didn't work. Check the connection, and try again.", bad: true }),
+                    ),
+                  );
+                }}
+              />
+              <span>Also use them to train the camera</span>
+            </label>
+          )}
+          {logs === false && (
+            <label className="training-check">
+              <input type="checkbox" checked={false} onChange={() => training.answerLogs(true)} />
+              <span>Also send the camera log</span>
+            </label>
+          )}
+          {logs === null && (
+            <div className="training-panel__ask stack">
+              <p>
+                <b>New: send the camera log too.</b> It says which darts the camera saw and when, where the board was,
+                and the score. No pictures or names. Then nobody has to save it by hand.
+              </p>
+              <div className="training-panel__answers">
+                <Button onClick={() => training.answerLogs(true)}>Send the log too</Button>
+                <Button onClick={() => training.answerLogs(false)}>Pictures only</Button>
+              </div>
+            </div>
+          )}
+          {(waiting > 0 || logsWaiting > 0) && (
             <p className="muted">
               Turning this off deletes{" "}
-              {waiting === 1 ? "the picture that is waiting" : `the ${count(waiting)} that are waiting`}.
+              {logs
+                ? "what is still waiting"
+                : waiting === 1
+                  ? "the picture that is waiting"
+                  : `the ${count(waiting)} that are waiting`}
+              .
             </p>
           )}
           {trouble === "no-room" && (
@@ -132,7 +209,7 @@ export default function TrainingPanel({
           )}
         </>
       ) : (
-        <p className="muted">Off. No pictures are saved.</p>
+        <p className="muted">{logs ? "Off. Nothing is saved." : "Off. No pictures are saved."}</p>
       )}
       {(room.testEvening || (isSaving(state) && !tapping)) && (
         <div className="training-panel__test">
@@ -169,7 +246,7 @@ export default function TrainingPanel({
       )}
       {trouble !== "removed" && (
         <Button variant="danger" disabled={busy} onClick={() => void remove()}>
-          Delete this phone's pictures
+          Delete this phone's pictures{(logs || state.logUntil !== null) && " and logs"}
         </Button>
       )}
       <p role="status" data-testid="training-said" className="training-panel__said">

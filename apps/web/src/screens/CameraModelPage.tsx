@@ -378,7 +378,7 @@ export function CameraModelPage({
               </ErrorBoundary>
             )}
             <TrainingSwitch training={training} room={room} />
-            <CameraLogPanel log={log} available={useModel} />
+            <CameraLogPanel log={log} training={training} available={useModel} />
           </div>
         </details>
         {!landscape && signs}

@@ -10,6 +10,8 @@ export interface TrainingKey {
   key: string;
   /** The switch under Camera settings. */
   saving: boolean;
+  /** Whether its camera log goes along. Absent on a phone that was turned on before that, until someone answers. */
+  logs?: boolean;
   /** Its number, which each picture carries: the server gives it another one after a delete of all its pictures. */
   deletes?: number;
   /** It was turned on with a link, by someone without the private code. */
@@ -71,8 +73,9 @@ export function savedKey(): TrainingKey | null {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<TrainingKey> | null;
     if (typeof saved?.key !== "string" || typeof saved.id !== "number") return null;
     const deletes = typeof saved.deletes === "number" ? { deletes: saved.deletes } : {};
+    const logs = typeof saved.logs === "boolean" && { logs: saved.logs };
     const link = saved.link === true && { link: true };
-    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...deletes, ...link };
+    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...logs, ...deletes, ...link };
   } catch {
     return null;
   }

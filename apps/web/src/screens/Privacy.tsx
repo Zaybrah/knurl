@@ -27,8 +27,8 @@ export function Privacy() {
           Player names are not accounts: there are no sign-ups, passwords or e-mail addresses. Stats are kept per room.
         </li>
         <li>
-          A room that nobody has used for 30 days is deleted, together with its games. Training pictures are kept apart
-          from rooms; see below.
+          A room that nobody has used for 30 days is deleted, together with its games. Training pictures and camera logs
+          are kept apart from rooms; see below.
         </li>
         <li>
           <b>For a day, and only in memory:</b> which network address was in which room. It keeps strangers from finding
@@ -42,8 +42,8 @@ export function Privacy() {
         <li>
           The camera image is processed on the phone, also by the camera model, which the phone downloads from the same
           Knurl server. <b>Video is never sent to the server,</b> only the darts it scores. It can go straight to the TV
-          if someone turns that on, and a phone that was turned on for training pictures also sends still pictures; see
-          below.
+          if someone turns that on, and a phone that was turned on for this also sends still pictures and its camera
+          log; see below.
         </li>
         <li>
           The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so
@@ -52,19 +52,21 @@ export function Privacy() {
         <li>
           Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller
           is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model;
-          on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for training
-          pictures also keeps its key, whether saving is on, the pictures it still has to send, and when it last saved
-          pictures of the whole view. It keeps the key after it was turned off, too, until everything it sent is
-          deleted: only to ask whether something is left, and to delete that. While its page is open, a camera phone
-          remembers whether "Show on the TV" is on, and can keep the result of a speed measurement that someone started
-          on it. The app's own files are cached, so it starts quickly and keeps working offline.
+          on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for this also keeps
+          its key, whether saving is on, the pictures and the log it still has to send, and when it last saved pictures
+          of the whole view. It keeps the key after it was turned off, too, until everything it sent is deleted: only to
+          ask whether something is left, and to delete that. While its page is open, a camera phone remembers whether
+          "Show on the TV" is on, and can keep the result of a speed measurement that someone started on it. The app's
+          own files are cached, so it starts quickly and keeps working offline.
         </li>
         <li>
           A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong
-          and to improve the camera. It is off until you start it. It holds the darts found in each frame, where the
-          board is in the picture, how large the camera's picture is and can be, what the phone sent and the score, but
-          no pictures, player names or room code. It stays in the browser's storage on that phone until you delete it,
-          and is never sent to the server: you save it as a file yourself.
+          and to improve the camera. It is off until you start it; a phone that was turned on for this records one by
+          itself during games. It holds the darts found in each frame, where the board is in the picture, how large the
+          camera's picture is and can be, how light the board is in it, what the phone sent and the score, all with the
+          exact time, but no pictures, player names or room code. It stays in the browser's storage on that phone until
+          you delete it, and you save it as a file yourself. Only a phone that was turned on for this sends its log to
+          the server; see below.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>
@@ -95,15 +97,16 @@ export function Privacy() {
           doesn't keep them.
         </li>
         <li>
-          <b>The video isn't saved,</b> not on the phone, not on the TV and not on the server. Training pictures are
-          separate; see below.
+          <b>The video isn't saved,</b> not on the phone, not on the TV and not on the server. Training pictures and
+          camera logs are separate; see below.
         </li>
       </ul>
 
-      <h2>Training pictures</h2>
+      <h2>Training pictures and camera logs</h2>
       <p>
-        The person who runs a Knurl server can let chosen phones save pictures to train the camera model. This is off
-        unless they set a private code, and then only works on phones that were turned on with that code.
+        The person who runs a Knurl server can let chosen phones save pictures and camera logs, to test and train the
+        camera model. This is off unless they set a private code. Then it only works on phones that were turned on with
+        that code, or with a link that they made for one phone.
       </p>
       <ul>
         <li>
@@ -118,28 +121,51 @@ export function Privacy() {
           the phone makes no new pictures.
         </li>
         <li>
-          <b>With the pictures,</b> the server keeps the score, what the camera saw, the date and time, and a number for
-          the phone. It keeps no player names, room code, network address or phone name with them. Until 2 days after
-          the last picture, it remembers which game they belong to, so that corrections and pictures sent later are
-          included.
+          <b>The camera log:</b> during a game, which darts the camera saw and when, where the board was in the picture,
+          how large that picture is, how light the board is in it, what the phone sent, and the score. Each line has the
+          exact time. No pictures, player names or room code.{" "}
+        </li>{" "}
+        <li>
+          {" "}
+          <b>With the pictures and logs,</b> the server keeps the score, what the camera saw, the date and time, and a
+          number for the phone. It keeps no player names, room code, network address or phone name with them. Until 2
+          days after the last picture or log, it remembers which game they belong to, so that corrections and what is
+          sent later are included.
         </li>
         <li>
           <b>Where they go:</b> to the Knurl server you play on. Whoever has the private code can look at them, download
-          them and delete them. On knurl.gerritbergsma.nl they are only used to train and test the camera model. The
-          pictures aren't published; the trained model is. On another server, its owner decides.
+          them and delete them. On knurl.gerritbergsma.nl they are only used to test and train the camera model. What
+          comes from a phone that was turned on with a link is only used for testing, unless its user said that training
+          is fine too. The pictures and logs aren't published; the trained model is. On another server, its owner
+          decides.
         </li>
         <li>
-          <b>How long:</b> until someone deletes them. They are not deleted together with the room. Deleting them
-          doesn't remove copies that were already downloaded, and doesn't undo training that was already done. Of each
-          deleted picture the server keeps a fingerprint for a year, so that the picture can't come back: a short code,
-          calculated from the file. Nobody can make the picture from it, or see what was in it. It also remembers for 2
-          days that an evening was deleted, so that pictures that are sent later don't bring it back. Was the evening
-          downloaded before? Then it remembers the numbers of the phones that were in it, until someone deletes
-          everything from that phone: so a later delete also reaches copies that are fetched automatically.
+          <b>How long:</b> until someone deletes them. They are not deleted together with the room.
         </li>
         <li>
-          <b>Stop or delete:</b> turn off "Save training pictures" under Camera settings on that phone. You can also
-          delete all its pictures there. Are you in a picture? Ask the person who runs the server to delete it.
+          <b>Copies:</b> the owner of the server can download the pictures and logs, or have them fetched to a computer
+          automatically. When a phone's user deletes everything, or no longer allows training, that holds on the server
+          at once. Copies that are fetched automatically follow the next time that happens. Others only change when the
+          owner does it. Deleting doesn't undo training that was already done: what the camera model has learned stays.
+        </li>
+        <li>
+          <b>What stays after deleting:</b> of each deleted picture and part of a log the server keeps a fingerprint for
+          a year, so that it can't come back: a short code, calculated from the file. Nobody can make the picture or the
+          log from it, or see what was in it. It also remembers for 2 days that an evening was deleted, so that what is
+          sent later doesn't bring it back. Was the evening downloaded before? Then it remembers the numbers of the
+          phones that were in it, until someone deletes everything from that phone: so a later delete also reaches
+          copies that are fetched automatically. For a year it also remembers which evenings and phones something was
+          deleted from, only by their numbers, for the same reason.
+        </li>
+        <li>
+          <b>Stop or delete:</b> turn off "Save pictures and camera log" under Camera settings on that phone, or open
+          /training/phone there. You can also delete everything from that phone there. Are you in a picture? Ask the
+          person who runs the server to delete it.{" "}
+        </li>{" "}
+        <li>
+          {" "}
+          <b>A link for one phone</b> works once and for 48 hours. Until then the server keeps a code calculated from
+          it, from which nobody can make the link.
         </li>
       </ul>
 

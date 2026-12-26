@@ -16,6 +16,7 @@ import {
   tokenIn,
   turnOnByLink,
 } from "../training/link";
+import { ONLY_TESTS } from "../training/onlyTests";
 import { offKey, savedKey, turnedOff, type OffKey } from "../training/phone";
 import { askTraining, TrainingError, trainingExists, type OwnPhone } from "../training/trainingApi";
 import { outcome } from "../training/words";
@@ -308,9 +309,6 @@ export function CopyLink({ url, primary = false }: { url: string; primary?: bool
   );
 }
 
-const ONLY_TESTS =
-  "Saved. Your pictures and logs are now only for testing, also the earlier ones. In copies on the owner's computer that changes when they are fetched again. What the camera has already learned stays.";
-
 function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State) => void }) {
   const [allows, setAllows] = useState(phone?.allows ?? false);
   const [busy, setBusy] = useState(false);
@@ -349,7 +347,7 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
       <p>
         {savedKey()?.saving === false
           ? "This phone saves nothing now. You can turn it on again under Camera settings, on the camera page."
-          : "It saves pictures and its camera log during games, when its camera counts. You don't have to do anything else."}
+          : `It saves pictures${savedKey()?.logs ? " and its camera log" : ""} during games, when its camera counts. You don't have to do anything else.`}
       </p>
       <ul>
         <li>
