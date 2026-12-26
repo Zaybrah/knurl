@@ -891,7 +891,7 @@ test("asks before a correction that takes away the darts after it", async ({ bro
   const hint = remote.getByTestId("remote-hint");
   await last.nth(2).click();
   await tap(remote, "S14");
-  await expect(hint).toHaveText("Then the leg isn't won, and later darts go. Press it again to do that.");
+  await expect(hint).toHaveText("Then it's no win any more, and the darts after it go. Tap S14 again to do that.");
   await expect(remote.getByTestId("remote-player")).toContainText("Bob");
   // It can be left as it was.
   await last.nth(2).click();
@@ -900,7 +900,7 @@ test("asks before a correction that takes away the darts after it", async ({ bro
 
   await last.nth(2).click();
   await tap(remote, "S14");
-  await expect(hint).toContainText("Press it again");
+  await expect(hint).toContainText("Tap S14 again");
   await remote.waitForTimeout(600);
   await tap(remote, "S14");
   await expect(remote.getByTestId("remote-player")).toContainText("Ann");

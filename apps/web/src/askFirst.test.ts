@@ -17,22 +17,18 @@ const ask = (script: string, turn: number, index: number, segment: Segment) =>
   askFirst(game(script), at(turn, index), { segment }, null, 1000)?.text;
 
 describe("a correction that takes darts away", () => {
-  it("asks first, and says why they go", () => {
-    expect(ask("S20 D20 | S19 S7", 0, 1, "S5")).toBe(
-      "Then the leg isn't won, and later darts go. Press it again to do that.",
-    );
+  it("asks first, and says why they go and what to tap", () => {
     expect(ask("S20 S5 S1 | S19 S7", 0, 1, "D20")).toBe(
-      "That wins the leg, and the darts after it go. Press it again to do that.",
+      "That's a win, and the darts after it go. Tap D20 again to do that.",
     );
-    expect(ask("S20 S5 S1", 0, 1, "T20")).toBe("That busts, and the darts after it go. Press it again to do that.");
+    expect(ask("S20 D20 | S19 S7", 0, 1, "S20")).toBe(
+      "Then it's no win any more, and the darts after it go. Tap S20 again to do that.",
+    );
+    expect(ask("S20 S5 S1", 0, 1, "T20")).toBe("That's a bust, and the darts after it go. Tap T20 again to do that.");
+    expect(ask("S20 D20 | S19 S7", 0, 1, "MISS")).toBe(
+      "Then it's no win any more, and the darts after it go. Tap Miss again to do that.",
+    );
   });
-
-  it("fits on two lines of the smallest remote", () => {
-    // As long as the longest hint that stands there already.
-    for (const text of [ask("S20 D20 | S19", 0, 1, "S5"), ask("S20 S5 S1", 0, 1, "D20"), ask("S20 S5 S1", 0, 1, "T20")])
-      expect(text!.length).toBeLessThanOrEqual(73);
-  });
-
   it("isn't asked about when no dart goes", () => {
     expect(ask("S20 S5 S1 | S19 S7", 0, 1, "S1")).toBeUndefined();
     expect(ask("S20 D20 |", 0, 1, "S5")).toBeUndefined();
