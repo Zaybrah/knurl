@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,19 +69,83 @@ it("fetches an evening once, says what is in it, and fetches it again when somet
   expect(readdirSync(s.to).filter((f) => f.includes("part"))).toEqual([]);
 });
 
-it("follows what was deleted on the server, but leaves an evening that is gone to a person", async () => {
+it("follows what was deleted of one phone, also when nothing of an evening is left", async () => {
   const s = await ready();
   const [line] = await s.fetchAll();
   await s.owner("DELETE", `/phones/${s.b.id}/pictures`);
   expect((await s.fetchAll())[0]).not.toContain("phone B");
   expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`)).filter((f) => f.includes("-B-"))).toEqual([]);
-  await s.owner("DELETE", `/evenings/${s.id}`);
-  const said = await s.fetchAll();
-  expect(said).toEqual([
-    expect.stringContaining(`Deleted on the server, but still in this folder: ${line!.slice(0, 22)}`),
+  // The phone's own user, while the evening could still get more: that doesn't wait.
+  s.clock.now -= 4 * HOUR;
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
+  expect(await s.fetchAll()).toEqual([
+    expect.stringMatching(/^Deleted on the server, and now here too: 2026-12-2.* phone A/),
     "Nothing new.",
   ]);
+  expect(line).toContain("phone B");
+  expect(s.folders()).toEqual([]);
+  expect(readFileSync(join(s.to, "summary.txt"), "utf8").trim()).toBe("");
+  expect(await s.fetchAll()).toEqual(["Nothing new."]);
+});
+
+it("deletes at once what someone deleted from an evening that is still going on", async () => {
+  const s = await ready();
+  s.clock.now -= 2 * HOUR;
+  await s.fetchAll({ going: true });
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${s.b.key}`);
+  expect((await s.fetchAll())[0]).toMatch(/phone A: 2 pictures, 1 log [^·]*$/);
+  await s.send(s.a.key);
+  expect((await s.fetchAll())[0]).toContain("can still get more");
+});
+
+it.each([
+  ["one evening", (s: Awaited<ReturnType<typeof ready>>) => `/evenings/${s.id}`],
+  ["everything", () => "/pictures"],
+])("keeps the copy when the owner deletes %s, which can be to make room, until he asks for that", async (_, path) => {
+  const s = await ready();
+  await s.fetchAll();
+  await s.owner("DELETE", path(s));
+  for (let i = 0; i < 2; i++)
+    expect(await s.fetchAll()).toEqual([expect.stringContaining("The owner deleted this evening"), "Nothing new."]);
   expect(s.folders()).toHaveLength(1);
+  expect((await s.fetchAll({ deleteCopies: true }))[0]).toContain("now here too");
+  expect(s.folders()).toEqual([]);
+});
+
+it("keeps its copy when the server lost a part of it, or all of it", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  const copy = () => readdirSync(join(s.to, "training", `2026-12-23-${s.id}`));
+  const before = copy();
+  const dir = join(s.base, "training");
+  const [first, second] = readdirSync(join(dir, "pictures"));
+  // Gone from the disk, while it is still in the list; and then after a start, when it isn't.
+  rmSync(join(dir, "pictures", first!));
+  await s.send(s.a.key, { age: 7 * HOUR });
+  expect(await s.fetchAll()).toEqual([expect.stringContaining("has lost something"), "Nothing new."]);
+  rmSync(join(dir, "pictures", second!));
+  await s.stop();
+  const again = async () => {
+    const other = await start({ dir: s.base, now: s.clock.now });
+    await other.app.listen({ port: 0, host: "127.0.0.1" });
+    const server = `http://127.0.0.1:${(other.app.server.address() as AddressInfo).port}`;
+    return { other, said: await s.fetchAll({ server }) };
+  };
+  const { other, said } = await again();
+  expect(said).toEqual([expect.stringContaining("has lost something"), "Nothing new."]);
+  await other.stop();
+  rmSync(dir, { recursive: true });
+  expect((await again()).said).toEqual([expect.stringContaining("nobody deleted it there"), "Nothing new."]);
+  expect(copy()).toEqual(before);
+});
+
+it("keeps its copy when the server lost a part of a log", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  const [part] = readdirSync(join(s.base, "training", "logs"));
+  await s.sendLog(s.a.key, [frame(START + 1)], { age: 7 * HOUR });
+  rmSync(join(s.base, "training", "logs", part!));
+  expect(await s.fetchAll()).toEqual([expect.stringContaining("has lost something"), "Nothing new."]);
 });
 
 it("waits until an evening can't get more, unless it is asked for", async () => {
@@ -97,7 +162,7 @@ it("only takes the code in a header, on a safe connection, and says what is wron
     expect((await s.ask("GET", `/evenings/${s.id}/file`, auth)).statusCode).toBe(401);
   expect((await s.ask("GET", `/evenings/${s.id}/file?code=${CODE}`)).statusCode).toBe(401);
   expect((await s.owner("GET", "/evenings/nope/file")).statusCode).toBe(404);
-  await expect(s.fetchAll({ code: "wrong" })).rejects.toThrow("isn't its code");
+  await expect(s.fetchAll({ code: "not-the-code-of-this-server" })).rejects.toThrow("isn't its code");
   const asked = vi.spyOn(globalThis, "fetch");
   cleanup.push(() => asked.mockRestore());
   await expect(s.fetchAll({ server: "http://knurl.example.com" })).rejects.toThrow("https://");
@@ -105,8 +170,92 @@ it("only takes the code in a header, on a safe connection, and says what is wron
   await s.fetchAll();
   for (const [url, o] of asked.mock.calls) {
     expect(urlOf(url)).not.toContain(CODE);
-    expect(o).toMatchObject({ redirect: "error" });
+    expect(o).toMatchObject({ redirect: "manual" });
   }
+});
+
+it("never says anything from the file with the code, whatever else is in it", async () => {
+  const s = await ready();
+  for (const code of [`${CODE}\nnote`, `# my code\n${CODE}`, `${CODE} `, "short", ""]) {
+    const error = await s.fetchAll({ code }).then(
+      () => "",
+      (e: unknown) => String(e),
+    );
+    expect(error).toContain("only the code");
+    for (const part of [CODE, "note", "my code", "short"]) expect(error).not.toContain(part);
+  }
+});
+
+/** A server that isn't Knurl's, or has been taken over. */
+async function other(answer: (url: string) => { status?: number; headers?: Record<string, string>; body?: object }) {
+  const asked: string[] = [];
+  const server = createServer((req, res) => {
+    asked.push(req.url!);
+    const { status = 200, headers = {}, body = {} } = answer(req.url!);
+    res.writeHead(status, headers).end(JSON.stringify(body));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  cleanup.push(() => void server.close());
+  return { asked, address: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
+it("lets no server choose what is deleted here", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  const to = join(s.to, "deep");
+  mkdirSync(join(s.to, "photos"));
+  const evening = {
+    version: 1,
+    from: START,
+    to: START,
+    files: 1,
+    removed: 0,
+    pictures: 1,
+    testOnly: false,
+    going: false,
+  };
+  for (const id of ["x/../../photos", "../photos", "", "123", "aaaaaaaaaaaa/..", 5, null])
+    for (const body of [
+      { evenings: [{ ...evening, id }], gone: [] },
+      { evenings: [], gone: [{ id, copies: true }] },
+    ]) {
+      const { address, asked } = await other(() => ({ body }));
+      await expect(s.fetchAll({ server: address, to }), String(id)).rejects.toThrow("list isn't right");
+      expect(asked).toHaveLength(1);
+    }
+  expect(existsSync(join(s.to, "photos"))).toBe(true);
+  expect(existsSync(to)).toBe(false);
+});
+
+it("follows no redirect, and says what is wrong with the address", async () => {
+  const s = await ready();
+  const { address } = await other(() => ({ status: 302, headers: { location: `${s.server}/api/training/` } }));
+  await expect(s.fetchAll({ server: address })).rejects.toThrow("sends this on to another address");
+  await expect(s.fetchAll({ server: "http://127.0.0.1:1" })).rejects.toThrow("127.0.0.1:1 doesn't answer");
+});
+
+it("throws away what a run that was stopped left behind, and nothing of someone else", async () => {
+  const s = await ready();
+  mkdirSync(join(s.to, ".part-0123456789ab", "training"), { recursive: true });
+  writeFileSync(join(s.to, ".part-0123456789ab", "training", "a.jpg"), "a picture");
+  for (const name of ["summary.txt.part", "film.part", ".part-of-something"]) writeFileSync(join(s.to, name), "");
+  await s.fetchAll();
+  expect(
+    readdirSync(s.to)
+      .filter((name) => name.includes("part"))
+      .sort(),
+  ).toEqual([".part-of-something", "film.part"]);
+});
+
+it("doesn't count a look at the headers as a download", async () => {
+  const s = await ready();
+  const res = await s.app.inject({
+    method: "HEAD",
+    url: `/api/training/evenings/${s.id}/file`,
+    headers: { authorization: `Code ${CODE}` },
+  });
+  expect(res.statusCode).toBe(404);
+  expect((await s.overview()).evenings[0]!.downloaded).toBe("no");
 });
 
 it("never saves in a git repository", async () => {

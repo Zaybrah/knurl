@@ -174,7 +174,9 @@ node apps/server/src/training/fetch-evenings.ts --server https://knurl.example.c
 - **It deletes nothing on the server,** and an evening that it fetched counts as downloaded at `/training`.
 - **An evening is fetched 6 hours after its last picture or log,** when nothing can be added to it any more. `--going` fetches it now.
 - **It prints one line per evening,** and keeps them in `summary.txt`: how many games, pictures and logs, and whether they may be used for training. There are no names in it.
-- **When something is deleted on the server,** the copy of that evening is fetched again without it. Of an evening that is gone altogether it only says so: you delete the copy yourself.
+- **When someone deletes their pictures and logs,** or you delete those of one phone, the copy goes too, also when nothing of an evening is left.
+- **When you delete whole evenings at `/training`,** for example to make room, the copies stay, and the script says so. Did someone ask you to delete it? Then run it once with `--delete-copies`.
+- **When the server loses something,** the copy stays as it is, and the script says so.
 
 It refuses a folder in a git repository, so that no picture is published by accident.
 

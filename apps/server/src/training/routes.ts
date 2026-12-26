@@ -198,6 +198,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       storage: await store.storage(),
       disk: await store.disk(),
       evenings: store.evenings(),
+      gone: store.goneEvenings(),
       phones: store.phones(),
     }));
     app.post("/phones", { onRequest: withCode }, (_req, reply) => reply.code(201).send(store.addPhone()));
@@ -287,14 +288,19 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
         .send(Readable.from(file()));
     };
     // For a script, which can send the code in a header itself: see fetch-evenings.ts.
-    app.get<{ Params: { id: string } }>("/evenings/:id/file", { onRequest: withCode }, (req, reply) => {
-      const { id } = req.params;
-      const { files, bytes } = store.sizeOf(id);
-      if (files === 0) return reply.code(404).send({ error: "Evening not found" });
-      if (bytes > ZIP_MAX_BYTES || files > ZIP_MAX_ENTRIES)
-        return reply.code(413).send({ error: "Too much for one file" });
-      return download(reply.header("knurl-version", String(store.versionOf(id))), [id], `-${id}`);
-    });
+    // Not for HEAD: that would count as a download.
+    app.get<{ Params: { id: string } }>(
+      "/evenings/:id/file",
+      { onRequest: withCode, exposeHeadRoute: false },
+      (req, reply) => {
+        const { id } = req.params;
+        const { files, bytes } = store.sizeOf(id);
+        if (files === 0) return reply.code(404).send({ error: "Evening not found" });
+        if (bytes > ZIP_MAX_BYTES || files > ZIP_MAX_ENTRIES)
+          return reply.code(413).send({ error: "Too much for one file" });
+        return download(reply.header("knurl-version", String(store.versionOf(id))), [id], `-${id}`);
+      },
+    );
 
     // A link works once. Not for HEAD, or a browser that only looks first would use it up.
     app.get<{ Params: { token: string } }>("/download/:token", { exposeHeadRoute: false }, (req, reply) => {

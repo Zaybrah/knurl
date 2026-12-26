@@ -350,7 +350,9 @@ it("goes on with the pictures of a server from before the logs", async () => {
   await s.send(key);
   await s.stop();
   const db = new DatabaseSync(join(s.base, "training", "training.db"));
-  db.exec("DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;");
+  db.exec(
+    "DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
+  );
   db.close();
   const after = await start({ dir: s.base });
   expect((await after.sendLog(key, [frame(START)])).statusCode).toBe(201);
