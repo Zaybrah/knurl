@@ -229,6 +229,24 @@ it("lets darts that are still in the board end the turn, also with darts in the 
   expect([lefts, waits]).toEqual([[], [1, null]]);
 });
 
+it("also when the page was opened again with those darts in the score", () => {
+  scored = 2;
+  start();
+  expect(look(20, T20, S6)).toEqual([]);
+  expect(look(20)).toEqual(["takeout"]);
+  expect([lefts, waits]).toEqual([[], [1, 2, null]]);
+});
+
+it("doesn't count what it saw at the moment that the turn it left ends", () => {
+  scored = 2;
+  look(EMPTY_LOOKS);
+  expect(lefts).toEqual(["g 0"]);
+  [turn, scored] = ["g 1", 0];
+  const dart = { type: "dart", dart: { segment: "T20", x: 0, y: -102, confidence: 0.9 } } as const;
+  expect([first.passes(dart), first.passes(dart)]).toEqual([false, true]);
+  expect(lefts).toEqual(["g 0", null]);
+});
+
 it("leaves the turn after the one in which it started, when that has darts in the score as the old ones come out", () => {
   look(EMPTY_LOOKS - 2, T20);
   [turn, scored] = ["g 1", 1];

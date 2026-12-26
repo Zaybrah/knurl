@@ -465,14 +465,23 @@ describe("a dart next to a wire, which cameras read differently", () => {
 
   it("doesn't listen to a camera that may mean the dart next to it, until that one has reported both", () => {
     const m = new VisitMerge(chosen);
-    // Two darts, 6 mm apart, on both sides of the wire.
-    m.report("a", wire(-2, 0), others);
-    m.report("a", wire(4, 1500), others);
+    // Two darts, 9 mm apart, on both sides of the wire.
+    m.report("a", wire(-1, 0), others);
+    m.report("a", wire(8, 1500), others);
     expect(segments(m)).toBe("T20 T1");
-    // Between the two: it can be either.
-    expect(m.report("b", wire(2, 1600), others).changes).toEqual([]);
+    // Between the two: it can be either. With the nearest one it would make two of T1.
+    expect(m.report("b", wire(3, 1600), others).changes).toEqual([]);
     expect(segments(m)).toBe("T20 T1");
-    m.report("b", wire(-5, 1700), others);
+    m.report("b", wire(-4, 1700), others);
+    expect(segments(m)).toBe("T20 T1");
+  });
+
+  it("stays as it was counted when only another camera is sure to mean it", () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", wire(-3, 0), others);
+    m.report("b", wire(1, 100), others);
+    // A second dart: from now on the first camera can have meant that one.
+    m.report("b", wire(9, 1500), others);
     expect(segments(m)).toBe("T20 T1");
   });
 

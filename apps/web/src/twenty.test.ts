@@ -231,6 +231,16 @@ describe("after a doubt during a game", () => {
     }
   });
 
+  it("also when only the first look after the doubt began showed that it turned", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.now(false);
+    expect(s.look(board(5, 9), 7)).toBe(".....XX");
+    s.look(board(17, 9));
+    expect(s.look(board(1), 12)).not.toMatch(/c/i);
+    expect(s.twenty.current().doubts).toBe(true);
+  });
+
   it("takes what is new for old when it only waited, but for long", () => {
     const s = setup(true);
     s.look(board(), 5);
