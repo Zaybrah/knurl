@@ -1,8 +1,10 @@
-"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed> [--name folder] [--worn]
+"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed> [--name folder] [--worn] [--rings mixed|blank]
 
 Writes board and wall textures and one scene per picture; render.py (Blender) makes the pictures. Names and logos are
 made up. The check set has its own names, fonts, flight shapes and colours, so it isn't what the model trained on.
 --worn: more worn, cracked and empty boards, more views from the side, and flights that hide their own tip.
+--rings mixed: other number rings: small numbers on tabs or at the edge with large letters beside them, printed, level or
+coloured numbers. --rings blank: numbers that can't be read, or none at all. Without it the boards are the same as before.
 """
 import argparse, json, math, os, sys
 import cv2
@@ -12,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 OUT = os.environ.get("KNURL_MADE_UP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../knurl-work/synth")).replace("\\", "/") + "/"
 ap = argparse.ArgumentParser()
 ap.add_argument("kind", choices=["train", "check"]); ap.add_argument("boards", type=int); ap.add_argument("pictures", type=int); ap.add_argument("seed", type=int)
-ap.add_argument("--name"); ap.add_argument("--worn", action="store_true")
+ap.add_argument("--name"); ap.add_argument("--worn", action="store_true"); ap.add_argument("--rings", choices=["mixed", "blank"])
 args = ap.parse_args()
 kind, n_boards, n_pics, seed, WORN = args.kind, args.boards, args.pictures, args.seed, args.worn
 NAME = args.name or kind
@@ -47,8 +49,8 @@ def colour(base, spread):
     return np.clip(np.array(base, np.float32) + rng.normal(0, spread, 3), 0, 255)
 
 
-def stamp(img, text, r_mm, deg, height_mm, col, arc=False, flip=False, spacing=1.0, bg=None):
-    """Text at a place on the board; along the circle when `arc`. `flip`: readable at the bottom."""
+def stamp(img, text, r_mm, deg, height_mm, col, arc=False, flip=False, spacing=1.0, bg=None, level=False):
+    """Text at a place on the board; along the circle when `arc`. `flip`: readable at the bottom. `level`: upright everywhere."""
     font = ImageFont.truetype(pick(FONTS) if stamp.font is None else stamp.font, max(8, int(height_mm * K)))
     parts = list(text) if arc else [text]
     widths = [font.getlength(p) / K * spacing for p in parts]
@@ -60,7 +62,7 @@ def stamp(img, text, r_mm, deg, height_mm, col, arc=False, flip=False, spacing=1
         W, H = int(box[2] - box[0] + 12), int(box[3] - box[1] + 12)
         tile = Image.new("RGBA", (W, H), (0, 0, 0, 0) if bg is None else (*map(int, bg), 255))
         ImageDraw.Draw(tile).text((6 - box[0], 6 - box[1]), p, font=font, fill=(*map(int, col), 255))
-        tile = tile.rotate(-(a + (180 if flip else 0)), expand=True, resample=Image.BICUBIC)
+        if not level: tile = tile.rotate(-(a + (180 if flip else 0)), expand=True, resample=Image.BICUBIC)
         x, y = C + r_mm * K * math.sin(math.radians(a)), C - r_mm * K * math.cos(math.radians(a))
         img.alpha_composite(tile, (int(np.clip(x - tile.width / 2, 0, S - tile.width)), int(np.clip(y - tile.height / 2, 0, S - tile.height))))
 stamp.font = None
@@ -92,6 +94,48 @@ def logo(img, r_mm, deg, size):
     t = t.rotate(-(deg + pick([0, 180, 90, -90, U(-60, 60)])), expand=True, resample=Image.BICUBIC)
     x, y = C + r_mm * K * math.sin(math.radians(deg)), C - r_mm * K * math.cos(math.radians(deg))
     img.alpha_composite(t, (int(np.clip(x - t.width / 2, 0, S - t.width)), int(np.clip(y - t.height / 2, 0, S - t.height))))
+
+
+def usual_ring(pil):
+    """Numbers of 13 to 20 mm: a wire ring or flat print."""
+    stamp.font = pick(FONTS + [F + "segoeuil.ttf", F + "calibril.ttf", F + "bahnschrift.ttf", F + "segoeuisl.ttf"] * 5)
+    nc, r0, h = colour(pick([(235, 235, 232), (200, 200, 204), (228, 200, 150)], [.7, .2, .1]), 5), U(200, 209), U(18, 27)
+    upright = rng.random() < .5
+    shade = Image.new("RGBA", pil.size, (0, 0, 0, 0)); face = Image.new("RGBA", pil.size, (0, 0, 0, 0))
+    for k, n in enumerate(NUM):
+        flip = upright and 90 < k * 18 < 270
+        stamp(face, str(n), r0, k * 18 + U(-.6, .6), h, nc, flip=flip)
+    sh = np.array(face)[..., 3]; o = int(U(3, 9)); sh = np.roll(sh, (o, int(U(-9, 9))), (0, 1)); black = np.zeros((*sh.shape, 4), np.uint8); black[..., 3] = (sh * .6).astype(np.uint8)
+    pil.alpha_composite(Image.fromarray(black)); pil.alpha_composite(face)
+
+
+def other_ring(pil, rim):
+    """Numbers as on boards whose ring isn't the usual one, with what stands beside them. Gives the kind and the numbers."""
+    what = pick(["tabs", "small", "printed", "usual"], [.42, .25, .2, .13]); face = Image.new("RGBA", pil.size, (0, 0, 0, 0)); under = ImageDraw.Draw(pil)
+    h, r = {"tabs": (U(8.5, 13), U(209, 216)), "small": (U(8.5, 16), U(196, 216)), "printed": (U(16, 28), U(184, 200)), "usual": (U(18, 27), U(200, 209))}[what]
+    level = rng.random() < {"tabs": .75, "small": .4, "printed": .5, "usual": .3}[what]; upright = rng.random() < .5
+    ink = colour(pick([(238, 238, 236), (190, 190, 194), (228, 206, 160), (206, 40, 44), (226, 180, 50), (70, 130, 205)], [.6, .14, .08, .08, .06, .04]), 5)
+    if what in ("tabs", "small") and rng.random() < .88:
+        # Large letters and coloured marks nearer to the board than the numbers, where they are easily taken for numbers.
+        n, turn, word, size, at = int(pick([3, 4, 5, 6, 8])), U(0, 60), pick(WORDS), U(11, 22), U(182, 195); marks = rng.random() < .6; paint = colour(pick([(206, 52, 32), (190, 28, 38), (40, 90, 170), (214, 172, 60), (120, 120, 124)]), 8); letters = colour(pick([(150, 150, 152), (232, 232, 230), (228, 206, 160)], [.5, .35, .15]), 8); wide = U(9, 15); round_ = rng.random() < .6
+        for i in range(n):
+            a = turn + 360 * i / n; flip = not round_ and 90 < a % 360 < 270; mark = marks and i % 2 == 1; stamp.font = pick(FONTS) if i == 0 else stamp.font
+            if mark:
+                edge = [(at + s, a + t) for s, ts in ((size * .62, np.linspace(-wide, wide, 12)), (-size * .62, np.linspace(wide, -wide, 12))) for t in ts]
+                under.polygon([(C + q * K * math.sin(math.radians(t)), C - q * K * math.cos(math.radians(t))) for q, t in edge], fill=(*map(int, paint), 255))
+            stamp(pil, pick(SMALL) if mark else word, at, a, size * (.75 if mark else 1), rim * .8 if mark else letters, arc=True, flip=flip, spacing=U(1, 1.25))
+    stamp.font = pick(FONTS + [F + "segoeuib.ttf", F + "bahnschrift.ttf", F + "calibrib.ttf"] * 3)
+    tab = np.clip(rim + U(8, 40), 0, 255) if rng.random() < .8 else colour((205, 205, 205), 10)
+    if what == "tabs":
+        if tab.mean() > 150: ink = colour((26, 26, 28), 5)
+        for k in range(20):
+            W, H = int(h * K * 1.75), int(h * K * 1.5); t = Image.new("RGBA", (W, H), (0, 0, 0, 0)); ImageDraw.Draw(t).rounded_rectangle((0, 0, W - 1, H - 1), H // 3, fill=(*map(int, tab), 255), outline=(*map(int, tab * .6), 255), width=2)
+            t = t.rotate(-18 * k, expand=True, resample=Image.BICUBIC); a = math.radians(18 * k); pil.alpha_composite(t, (int(C + r * K * math.sin(a) - t.width / 2), int(C - r * K * math.cos(a) - t.height / 2)))
+        under.ellipse((C - 222 * K, C - 222 * K, C + 222 * K, C + 222 * K), outline=(*map(int, tab), 255), width=int(U(2, 6) * K))
+    for k, n in enumerate(NUM): stamp(face, str(n), r, k * 18 + U(-.6, .6), h, ink, flip=not level and upright and 90 < k * 18 < 270, level=level)
+    if args.rings == "blank":
+        dim = np.array(face); dim[..., 3] = (dim[..., 3] * (0 if rng.random() < .5 else U(.03, .18))).astype(np.uint8); face = Image.fromarray(dim); what += ", blank"
+    return what, face
 
 
 def cracks(im, light_only):
@@ -180,16 +224,11 @@ def board(i):
         for _ in range(int(rng.integers(0, 4))):
             r, a, w = mid + U(-30, 30), U(0, 360), U(15, 60); c = tuple(int(v) for v in ink())
             for o in (0, U(4, 9)): d.arc((C - (r + o) * K, C - (r + o) * K, C + (r + o) * K, C + (r + o) * K), a, a + w, fill=c, width=int(U(5, 12)))
-    # Numbers: a wire ring or flat print.
-    stamp.font = pick(FONTS + [F + "segoeuil.ttf", F + "calibril.ttf", F + "bahnschrift.ttf", F + "segoeuisl.ttf"] * 5)
-    nc, r0, h = colour(pick([(235, 235, 232), (200, 200, 204), (228, 200, 150)], [.7, .2, .1]), 5), U(200, 209), U(18, 27)
-    upright = rng.random() < .5
-    shade = Image.new("RGBA", pil.size, (0, 0, 0, 0)); face = Image.new("RGBA", pil.size, (0, 0, 0, 0))
-    for k, n in enumerate(NUM):
-        flip = upright and 90 < k * 18 < 270
-        stamp(face, str(n), r0, k * 18 + U(-.6, .6), h, nc, flip=flip)
-    sh = np.array(face)[..., 3]; o = int(U(3, 9)); sh = np.roll(sh, (o, int(U(-9, 9))), (0, 1)); black = np.zeros((*sh.shape, 4), np.uint8); black[..., 3] = (sh * .6).astype(np.uint8)
-    pil.alpha_composite(Image.fromarray(black)); pil.alpha_composite(face)
+    ring_kind = None
+    if args.rings:
+        ring_kind, face = other_ring(pil, np.array(dark))
+        pil.alpha_composite(face)
+    else: usual_ring(pil)
     im = np.array(pil.convert("RGB")).astype(np.float32)
     # Wires, with their own thin shadow.
     w, wc, mark = pick([U(.35, .8), U(.8, 1.4)], [.7, .3]), float(U(80, 205)), np.zeros((S, S), np.uint8)
@@ -204,7 +243,8 @@ def board(i):
     im = im * (1 - s) + 12 * s
     m = mark.astype(np.float32)[..., None] / 255; im = im * (1 - m) + (wc + noise(3, 12)[..., None]) * m
     cv2.imwrite(f"{OUT}{NAME}/board{i:04d}.jpg", np.clip(im, 0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
-    return {"surround": surround, "rim": [float(v) / 255 for v in dark], "gloss": U(.35, .95)}
+    out = {"surround": surround, "rim": [float(v) / 255 for v in dark], "gloss": U(.35, .95)}
+    return {**out, "ring": ring_kind} if ring_kind else out
 
 
 def wall(i):

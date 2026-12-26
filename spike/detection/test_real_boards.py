@@ -142,6 +142,20 @@ def test_boards_are_put_upright():
                     assert g[int(y) - 2:int(y) + 3, int(x) - 2:int(x) + 3].mean() > np.median(g), "the label turns with the picture"
 
 
+def test_how_far_and_which_sets_turn():
+    rng = np.random.default_rng(2)
+    a = np.abs([random_turn(rng, 45) for _ in range(20000)])
+    assert a.max() <= 45 and abs((a > 10).mean() - 0.4 * 35 / 45) < 0.01
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(d + "/a"), os.makedirs(d + "/b")
+        cv2.imwrite(d + "/a/x.png", np.zeros((640, 640, 3), np.uint8)), cv2.imwrite(d + "/b/x.png", np.zeros((640, 640, 3), np.uint8))
+        ds = DartsDataset(pd.DataFrame([{"img_folder": f, "img_name": "x.png", "xy": (CAL / 640).tolist()} for f in "ab"]), d, 640, train=True, turned=True)
+        ds.most, ds.straight = 45, ("b",)
+        torch.manual_seed(1)
+        far = [max(abs(math.degrees(math.atan2(*((p := ds[i][1]["xy"][:4].numpy())[0] - p[1])[[0]], -(p[0] - p[1])[1]))) for _ in range(60)) for i in (0, 1)]
+        assert far[0] > 35 and far[1] < 30, far
+
+
 def test_dividing_by_board():
     names = [f"s_{i:05d}" for i in range(9)]
     labels = pd.DataFrame([{"img_folder": "s", "img_name": n + ".jpg", "xy": []} for n in names if n != "s_00004"])

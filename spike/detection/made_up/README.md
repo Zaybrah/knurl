@@ -62,3 +62,17 @@ python train.py ... --weigh_darts 4                      # or -WeighDarts 4 for 
 - `on_darts.py` needs the `scenes.json` of the pictures, and stops when it doesn't belong to them.
 - DeepDarts photos have no such places, because nobody marked them.
 - Without `--weigh_darts` the training is the same as before, to the last bit. Whether the weight helps hasn't been measured yet.
+
+## Other number rings
+
+A model that learns boards at any angle has to read the numbers. The boards above always have numbers of the same size in the same place, and then it loses real boards with small numbers and large letters beside them. `--rings` makes others:
+
+```powershell
+python made_up/gen.py train 100 2000 8281 --name rings1 --worn --rings mixed   # small on tabs, at the edge, printed, level, coloured
+python made_up/gen.py train 60 1200 8291 --name blank1 --worn --rings blank    # numbers that can't be read, or none
+python train.py ... --turned --turned_most 45 --straight_sets blank1           # or -Turned -TurnedMost 45 -StraightSets blank1 for night.ps1
+```
+
+- Boards without readable numbers never turn more than 10 degrees in the training: further than 18 degrees nobody can say where the 20 is, because the colours repeat every 36 degrees.
+- A set can be named more than once in `--made_sets`, to see its pictures more often.
+- Without `--rings` the boards are the same as before.
