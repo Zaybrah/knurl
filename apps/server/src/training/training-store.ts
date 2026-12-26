@@ -149,6 +149,8 @@ export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone";
 
 export interface EveningInfo {
   id: string;
+  /** Goes up with each picture, log or change of the score. Not when something is deleted. */
+  version: number;
   from: number;
   to: number;
   pictures: number;
@@ -738,13 +740,14 @@ export class TrainingStore {
   evenings(): EveningInfo[] {
     const rows = this.all<{
       id: string;
+      version: number;
       test_only: number;
       test: number;
       downloaded: EveningInfo["downloaded"];
       pictures: number;
       bytes: number;
     }>(
-      `SELECT e.id, e.test_only, e.test, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
+      `SELECT e.id, e.version, e.test_only, e.test, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
          (SELECT COUNT(*) FROM pictures WHERE evening = e.id) AS pictures,
          (SELECT COALESCE(SUM(size), 0) FROM pictures WHERE evening = e.id) AS bytes
        FROM evenings e`,
