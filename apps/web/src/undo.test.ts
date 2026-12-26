@@ -2,6 +2,7 @@ import { fromSnapshot, toSnapshot } from "@knurl/protocol";
 import {
   enterVisit,
   gameState,
+  generatorFor,
   newGame,
   takeout,
   throwDart,
@@ -24,8 +25,11 @@ const visit = (log: GameLog, ...segments: Segment[]) => takeout(darts(log, ...se
 /** What the phone says, and whether the server then does exactly that. */
 function says(log: GameLog, totals = false) {
   const snapshot = toSnapshot("g", log);
-  const back = takenBack(windowState(fromSnapshot(snapshot)), totals, snapshot.previous);
-  if (!back) return null;
+  const back = takenBack(windowState(fromSnapshot(snapshot)), totals, snapshot.legs);
+  if (!back) {
+    expect(() => undo(log)).toThrow("Nothing to undo");
+    return null;
+  }
   const now = gameState(undo(log));
   const { players } = log.config;
   if (back.what === "next") {
@@ -78,4 +82,42 @@ it("knows whose turn is back after a leg that the computer won, or that a person
   expect(says(visit(bobs, "S1"))).toBe("Back to Bob");
   // The computer wins it, after Ann.
   expect(says(visit(visit(three, "S1"), "D20"))).toBe("Back to Ann");
+});
+
+it("offers only what the server does when the computer won a leg in its first turn", () => {
+  // It begins and wins at once. Ann hasn't thrown at all.
+  const first = visit(start(["Computer", "Ann"], 0, 40), "D20");
+  expect(says(first)).toBeNull();
+  expect(says(darts(first, "S5"))).toBe("Removed S5");
+  expect(says(visit(first, "S5"))).toBe("Back to Ann");
+
+  // Bob wins the first leg, and then the computer wins the second one at once. Bob threw last, not Ann.
+  const three = start(["Ann", "Computer", "Bob"], 1, 40);
+  const bobs = visit(visit(visit(three, "S1"), "S1"), "D20");
+  const its = darts(bobs, "D20");
+  expect(gameState(its).legWinner).toBe(1);
+  expect(says(its)).toBe("Back to Bob");
+  expect(says(takeout(its))).toBe("Back to Bob");
+  // Or it wins that first leg after Ann, and the second at once.
+  const both = visit(visit(visit(three, "S1"), "D20"), "D20");
+  expect(gameState(both).legsWon).toEqual([0, 2, 0]);
+  expect(says(both)).toBe("Back to Ann");
+});
+
+it("says what the server does at every moment of many games", () => {
+  const seen = new Set<string | null>();
+  for (let game = 0; game < 300; game++) {
+    const r = generatorFor(`undo ${game}`);
+    const seats = 2 + Math.floor(r() * 3);
+    const computer = Math.floor(r() * seats);
+    const players = Array.from({ length: seats }, (_, i) => (i === computer ? "Computer" : `P${i}`));
+    let log = start(players, computer, 40);
+    for (let step = 0; step < 60 && !gameState(log).finished; step++) {
+      const s = gameState(log);
+      if (s.turnClosed || r() < 0.2) log = takeout(log);
+      else log = darts(log, (["D20", "S5", "S20", "S1"] as const)[Math.floor(r() * 4)]!);
+      if (!gameState(log).finished) seen.add(says(log)?.split(" ")[0] ?? null);
+    }
+  }
+  expect([...seen].sort()).toEqual(["Back", "Removed", null].sort());
 });

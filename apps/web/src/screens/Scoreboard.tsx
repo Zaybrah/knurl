@@ -27,6 +27,7 @@ import { dartMissing, peopleFinish } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
+import { turnState, x01State } from "../turnState";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
@@ -301,10 +302,6 @@ function Device({ role, title, line, ink, saves }: Pick<Entry, "role" | "title" 
   );
 }
 
-/** What to do now. `news`: what the cameras ask of people goes before that. */
-const turnState = (game: GameState, thrown: number, news: string | null) =>
-  news ?? (game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`);
-
 /** X01: the thrower on the left with the big score, everyone else in the rail. */
 /** `camera`: its window stands in the rail, and what stood there makes way. `computer`: what it does, when it is up. */
 function X01Stage({
@@ -324,16 +321,7 @@ function X01Stage({
   const current = currentTurn(game);
   const stats = playerStats(game);
   const thrown = current.darts.length;
-  const bust = current.bust && !news;
-  // Its darts aren't in the board: after them the next player is up by itself.
-  const isNext = computer === "throws" && game.turnClosed && !bust && !news;
-  const state = bust
-    ? "Bust"
-    : isNext
-      ? `Next: ${players[(p + 1) % players.length]}`
-      : computer === "waits"
-        ? "Take the darts out"
-        : turnState(game, thrown, news);
+  const state = x01State(game, news, computer);
   const remaining = game.remaining[p]!;
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   const lastScore = (i: number) => {
@@ -348,7 +336,7 @@ function X01Stage({
             {players[p]}
           </h1>
           <MatchLegs game={game} player={p} {...(inRows && { room: ROW_LEGS })} />
-          <span className={`tv-state${bust ? " is-bad" : isNext ? " is-next" : ""}`}>{state}</span>
+          <span className={`tv-state${state.is ? ` is-${state.is}` : ""}`}>{state.text}</span>
         </div>
         <span data-testid={`score-${p}`}>
           <Score size="tv-l" value={remaining} label={`${players[p]}, ${remaining} left`} />

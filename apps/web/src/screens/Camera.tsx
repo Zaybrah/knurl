@@ -354,7 +354,7 @@ export function Camera({ code }: { code: string }) {
         <Button
           variant={isNextLeg || computer === "waits" || (game.turnClosed && !computer) ? "primary" : "secondary"}
           onClick={() => (isNextLeg || afterNextLeg.isOver()) && manual.takeout()}
-          disabled={!connected || computer === "throws"}
+          disabled={!connected || (computer !== null && computer !== "waits" && !isNextLeg)}
         >
           {isNextLeg ? "Next leg" : "Darts out"}
         </Button>

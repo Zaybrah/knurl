@@ -1,6 +1,6 @@
 import { newGame, gameState, takeout, throwDart, type GameLog } from "@knurl/rules";
 import { expect, it } from "vitest";
-import { computersTurn, DOUBLE_TAP_MS, doubleTap } from "./computersTurn";
+import { COMPUTERS_TURN, computersTurn, DOUBLE_TAP_MS, doubleTap, REMOTE_HINT } from "./computersTurn";
 
 const start = (startScore = 501, legs = 1): GameLog =>
   newGame({
@@ -39,4 +39,41 @@ it("does nothing for 0.7 seconds after Next leg", () => {
   expect(tap.isOver()).toBe(false);
   at += 1;
   expect(tap.isOver()).toBe(true);
+});
+
+/** Ann first, or the computer, and nobody ever hits anything. `last`: the darts of the turn that is on. */
+const misses = (turns: number, last = 3, legs = 1): GameLog => ({
+  config: start(2, legs).config,
+  turns: Array.from({ length: turns }, (_, i) =>
+    Array.from({ length: i < turns - 1 ? 3 : last }, () => ({ segment: "MISS" as const })),
+  ),
+});
+
+it("says when a leg or a match has no room for another turn", () => {
+  expect(now(misses(298))).toBe("throws");
+  expect(now(misses(300, 2))).toBe("throws");
+  expect(now(misses(300))).toBe("leg-full");
+  // In Ann's own turn Next says so.
+  expect(now(misses(299))).toBeNull();
+  expect(COMPUTERS_TURN["leg-full"]).toEqual({
+    ...{ status: "Leg too long", line: "It has 300 turns. End the game on a remote." },
+  });
+  expect(REMOTE_HINT["match-full"]).toBe("This match has reached 1,500 turns. End the game under Game options.");
+});
+
+it("counts the turns of a leg from its own start, and all of them for the match", () => {
+  const inLeg = (leg: number, turn: number, more: object = {}) =>
+    computersTurn(
+      {
+        ...gameState(misses(2)),
+        ...{ legStartTurn: leg, turnIndex: turn, ...more },
+      },
+      null,
+    );
+  expect(inLeg(100, 399)).toBe("leg-full");
+  expect(inLeg(100, 398)).toBe("throws");
+  expect(inLeg(1400, 1499)).toBe("match-full");
+  // Also when it won: there is no next leg.
+  expect(inLeg(1400, 1499, { legWinner: 1 })).toBe("match-full");
+  expect(inLeg(100, 399, { legWinner: 1 })).toBe("won");
 });

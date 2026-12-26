@@ -18,7 +18,7 @@ import { LastVisit, lastVisitOf } from "../components/LastVisit";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
-import { computersTurn } from "../computersTurn";
+import { computersTurn, REMOTE_HINT } from "../computersTurn";
 import { dartMissing, peopleFinish } from "../counting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
@@ -326,7 +326,7 @@ export function Remote({ code }: { code: string }) {
       if (taken) setToast({ text: `Took back ${listQueued(visit ? [visit, taken] : [taken])} (not sent yet)` });
       return;
     }
-    const back = takenBack(game, totalMode, snapshot!.previous);
+    const back = takenBack(game, totalMode, snapshot!.legs);
     if (back?.what === "total") {
       const { turn } = back;
       setToast({ text: `Removed ${players[turn.player]}'s ${turn.bust ? "bust" : turn.entered!.total}` });
@@ -540,7 +540,7 @@ export function Remote({ code }: { code: string }) {
                 : offline
                   ? // The bar says "Offline" and how many are waiting, so one short line here.
                     computer
-                    ? "The computer throws once you're back online"
+                    ? "The computer's darts show once you're back online"
                     : "Kept, and sent once you're back online"
                   : !connected
                     ? "Tapping is paused until the connection is back"
@@ -554,25 +554,23 @@ export function Remote({ code }: { code: string }) {
                             ? "The camera may have missed a dart. Not in the score? Tap where it landed."
                             : hadFourth
                               ? `${lastHadFourth ? `${players[previous.player]}'s darts: the cameras saw a 4th.` : "The cameras saw a 4th dart."} Tap a wrong one to fix it.`
-                              : game.legWinner !== null
-                                ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
-                                : computer === "throws"
-                                  ? "The computer is throwing. Wait until it's your turn."
-                                  : computer === "waits"
-                                    ? "Take the darts out. Are they out? Press Next player."
-                                    : current.bust
-                                      ? "Bust. Darts out, then Next player"
-                                      : game.turnClosed
-                                        ? game.kind === "checkout" && current.darts.at(-1)?.marks
-                                          ? "Checked out. Darts out, then Next player"
-                                          : "Visit done. Darts out, then Next player"
-                                        : totalMode
-                                          ? lastDart
-                                            ? "This visit has darts: finish it on the board (Darts)"
-                                            : "Enter the visit's score"
-                                          : room.testEvening
-                                            ? remoteTestText(room.members).hint
-                                            : "Tap where the dart landed"}
+                              : computer && computer !== "won"
+                                ? REMOTE_HINT[computer]
+                                : game.legWinner !== null
+                                  ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
+                                  : current.bust
+                                    ? "Bust. Darts out, then Next player"
+                                    : game.turnClosed
+                                      ? game.kind === "checkout" && current.darts.at(-1)?.marks
+                                        ? "Checked out. Darts out, then Next player"
+                                        : "Visit done. Darts out, then Next player"
+                                      : totalMode
+                                        ? lastDart
+                                          ? "This visit has darts: finish it on the board (Darts)"
+                                          : "Enter the visit's score"
+                                        : room.testEvening
+                                          ? remoteTestText(room.members).hint
+                                          : "Tap where the dart landed"}
             </p>
           )}
         </div>
@@ -615,7 +613,11 @@ export function Remote({ code }: { code: string }) {
                 Miss
               </Button>
             )}
-            <Button variant="primary" onClick={next} disabled={!canScore || computer === "throws"}>
+            <Button
+              variant="primary"
+              onClick={next}
+              disabled={!canScore || (computer !== null && computer !== "waits" && computer !== "won")}
+            >
               {game.legWinner !== null ? "Next leg" : "Next player"}
             </Button>
           </div>

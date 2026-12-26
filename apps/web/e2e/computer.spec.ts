@@ -94,6 +94,28 @@ test("the form offers the computer, with a level, only in X01", async ({ browser
   await ctx.close();
 });
 
+test("the form with the extra button fits on a small TV, above the QR code", async ({ browser }) => {
+  const { ctx, tv } = await screens(browser, { remote: false });
+  await button(tv, "or set one up here").click();
+  const qr = tv.locator(".setup-join .k-qr");
+  const fits = async (state: string) => {
+    const code = (await qr.boundingBox())!;
+    const rows = await tv
+      .locator(".setup-players :is(.player-row, .k-btn)")
+      .evaluateAll((all) => all.map((e) => e.getBoundingClientRect().bottom));
+    expect(code.y, `${state}: the QR code is below everything`).toBeGreaterThanOrEqual(Math.max(...rows));
+    expect(code.y + code.height, `${state}: and on the screen`).toBeLessThanOrEqual(720);
+    await noProblems(tv, state);
+  };
+  await expect(button(tv, "Add the computer")).toBeVisible();
+  await shot(tv, "setup-tv-1280");
+  await fits("two people");
+  await button(tv, "Add the computer").click();
+  await shot(tv, "setup-tv-1280-computer");
+  await fits("one person and the computer");
+  await ctx.close();
+});
+
 test("a remote and a TV through a turn of the computer, with Undo in it and after it", async ({ browser }) => {
   const { ctx, remote, tv, state } = await screens(browser);
   const page = remote!;
@@ -247,6 +269,34 @@ for (const [size, viewport] of Object.entries(SIZES))
     await expect(p.tv.getByTestId("current-player")).toHaveText("Ann");
     await p.ctx.close();
   });
+
+test("the camera phone says to take the darts out while the computer waits for them", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"] });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await startShort(p.tv, p.code, 501);
+  const remote = await p.ctx.newPage();
+  await remote.goto(`/r/${p.code}/remote`);
+  await expectOpen(remote);
+  await p.camera.bringToFront();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await p.camera.waitForTimeout(1500);
+  await putDart(p.camera, true);
+  await expect(p.tv.locator(".tv-state")).toHaveText("Dart 2 of 3", { timeout: 15_000 });
+  // Somebody presses Next with the dart still in the board.
+  await button(remote, "Next player").click();
+  await expect(p.status).toHaveText("Take the darts out");
+  await expect(p.line).toHaveText("Then the computer throws.");
+  await expect(p.tv.locator(".tv-state")).toHaveText("Take the darts out");
+  await expect(button(p.camera, "Darts out")).toBeEnabled();
+  await expect(button(p.camera, "Miss")).toBeDisabled();
+  await p.nameAt();
+  await shot(p.camera, "phone-waits-320x568");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Take the darts out. Are they out? Press Next player.");
+  await putDart(p.camera, false);
+  await expect(p.status).toHaveText("Wait to throw", { timeout: 10_000 });
+  await p.ctx.close();
+});
 
 test("the camera phone has the button for the next leg", async ({ browser }) => {
   test.setTimeout(150_000);
