@@ -59,7 +59,7 @@ describe("a game with the computer", () => {
     expect(refusal(() => dartsLostBy(legWindow(log), 1, 0, { segment: "S5" }))).toMatch("no-such-dart");
     expect(shown(correctDart(log, 0, 1, { segment: "S5" }))).toEqual(["S1 S5 S1", "T5 S3"]);
     // Ann did win: what the computer threw after it was never thrown.
-    expect(dartsLostBy(legWindow(log), 0, 1, { segment: "D20" })).toBe(3);
+    expect(dartsLostBy(legWindow(log), 0, 1, { segment: "D20" })).toEqual({ darts: 3, leg: "won" });
     expect(shown(correctDart(log, 0, 1, { segment: "D20" }))).toEqual(["S1 D20"]);
     // Also when it won the last leg.
     const won = play(game({ startScore: 40, legs: 2 }), "S1 S1 S1 | D20 | S1");
