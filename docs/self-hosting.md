@@ -155,7 +155,7 @@ To train the camera model on your own board, phones that you choose can save pic
 4. **For someone else's phone,** make a link on the page under "Turn on another phone". It works for one phone and for 48 hours, and your code isn't needed there. That person reads what is saved, says yes, and can stop or delete everything of that phone at `/training/phone`. Without a clear yes to training you may only use it for testing: the download keeps it apart in "test-only".
 5. On the page you also see, download and delete the pictures and logs, and say per phone or evening that it is only for testing.
 
-**Tell everyone you play with:** people can get in a picture. While a phone saves them, its camera page says "Saving pictures" and the TV says "Camera saves pictures". **Reload the TV page once before the first game:** a page that was opened before the update to this version doesn't show that. [Privacy](privacy.md#training-pictures) has the details.
+**Tell everyone you play with:** people can get in a picture. While a phone saves them, its camera page says "Saving pictures" and the TV says "Camera saves pictures". **Reload the TV page once before the first game:** a page that was opened before the update to this version doesn't show that. [Privacy](privacy.md#training-pictures-and-camera-logs) has the details.
 
 - **Where they are:** in `/data/training`, beside the database. An update keeps them.
 - **There is no backup of them.** The backup above copies only `knurl.db`. **Deleting the volume deletes the pictures too,** also when a cleanup of "unused" volumes in Docker, Dokploy or Portainer does it while the container isn't running. So download each evening at `/training`; the list shows which evenings you haven't downloaded yet, or that changed since.
