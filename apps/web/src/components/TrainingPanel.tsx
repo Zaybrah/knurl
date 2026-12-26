@@ -183,7 +183,8 @@ export default function TrainingPanel({
             <div className="training-panel__ask stack">
               <p>
                 <b>New: send the camera log too.</b> It says which darts the camera saw and when, where the board was,
-                and the score. No pictures or names. Then nobody has to save it by hand.
+                the score and what people changed in it, and how fast the camera works on this phone. No pictures or
+                names. Then nobody has to save it by hand.
               </p>
               <div className="training-panel__answers">
                 <Button onClick={() => training.answerLogs(true)}>Send the log too</Button>

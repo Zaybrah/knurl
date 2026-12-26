@@ -63,10 +63,12 @@ export function Privacy() {
           A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong
           and to improve the camera. It is off until you start it; a phone that was turned on for this records one by
           itself during games. It holds the darts found in each frame, where the board is in the picture, how large the
-          camera's picture is and can be, how light the board is in it, what the phone sent and the score, all with the
-          exact time, but no pictures, player names or room code. It stays in the browser's storage on that phone until
-          you delete it, and you save it as a file yourself. Only a phone that was turned on for this sends its log to
-          the server; see below.
+          camera's picture is and can be, how light the board is in it, what the phone sent, and the score. It also
+          holds what people entered or changed in the score and on which kind of screen, but not who did it; whose turn
+          it was, only as a number; how far the board is turned in the picture; how fast the camera model works on that
+          phone; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player names or
+          room code. It stays in the browser's storage on that phone until you delete it, and you save it as a file
+          yourself. Only a phone that was turned on for this sends its log to the server; see below.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>
@@ -122,9 +124,12 @@ export function Privacy() {
         </li>
         <li>
           <b>The camera log:</b> during a game, which darts the camera saw and when, where the board was in the picture,
-          how large that picture is, how light the board is in it, what the phone sent, and the score. Each line has the
-          exact time. No pictures, player names or room code.{" "}
-        </li>{" "}
+          how large that picture is, how light the board is in it, what the phone sent, and the score. It also holds
+          what people entered or changed in the score and on which kind of screen, but not who did it; whose turn it
+          was, only as a number; how far the board is turned in the picture; how fast the camera model works on that
+          phone; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player names or
+          room code.
+        </li>
         <li>
           {" "}
           <b>With the pictures and logs,</b> the server keeps the score, what the camera saw, the date and time, and a

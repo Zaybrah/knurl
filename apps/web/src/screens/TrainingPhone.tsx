@@ -219,7 +219,8 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
             If the phone can't find the board, a picture can show more of the room, at most 5 times an hour.
           </li>
           <li>
-            <b>A log of what the camera did:</b> which darts it saw and when, where the board was, and the score.
+            <b>A log of what the camera did:</b> which darts it saw and when, where the board was, the score and what
+            people changed in it, and how fast the camera works on this phone.
           </li>
           <li>
             <b>Not saved:</b> video, sound, names and the room code.
