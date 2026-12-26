@@ -167,6 +167,19 @@ export class Store {
       .run(JSON.stringify(turns), status, winner, this.now(), id);
   }
 
+  /**
+   * The same, but only if the game in the database is still active and `from` is its last turn list. While an update is
+   * going on, the old server and the new one can both have it in memory. False when it wasn't saved.
+   */
+  updateGameFrom(from: Turn[], id: string, turns: Turn[], status: GameStatus, winner: number | null): boolean {
+    const r = this.db
+      .prepare(
+        "UPDATE games SET turns = ?, status = ?, winner = ?, updated_at = ? WHERE id = ? AND status = 'active' AND turns = ?",
+      )
+      .run(JSON.stringify(turns), status, winner, this.now(), id, JSON.stringify(from));
+    return r.changes === 1;
+  }
+
   getGame(id: string): GameRecord | undefined {
     const row = this.db.prepare("SELECT * FROM games WHERE id = ?").get(id) as GameRow | undefined;
     return row && toRecord(row);

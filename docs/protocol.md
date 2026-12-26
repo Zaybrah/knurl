@@ -115,6 +115,14 @@ Starts a new game in the room, replacing any unfinished one.
 
 **The computer** can be one of the players in X01, with at least one person: `"computer": { "player": 1, "average": 40 }` in the config. `player` is its index in `players`, and `average` is how good it is: what it scores with three darts on average, a whole number from 20 to 100. Its name is an ordinary name and says nothing. Its darts can't be corrected. The field is optional: a page that doesn't know it shows a usual player.
 
+The server throws for it, so it plays whichever screens are open, and stops while nobody is connected:
+
+- Its first dart comes 2 seconds after its turn begins, the others 1.5 seconds apart. The next player is up 2 seconds after its last dart, without a `takeout` from anyone. The `state` after each of these has no `cause`.
+- **Nothing else counts in its turn.** A `throw`, `visit` or `takeout` of a person is refused with `turn-closed`. What a camera reports gets an [`ack`](#ack) with `late`, or without an `op` also `turn-closed` for a dart. The server does remember that the board is empty.
+- When someone pressed Next while a camera still sees the darts of the turn before, it waits: at most 10 seconds, or until one camera saw them come out, no camera sees them any more, or a person sends another `takeout` (answered with an `ack`). Meanwhile the `state` has `waitsForDarts`.
+- After a leg that it won it waits for a person's `takeout`, as after every leg. A camera's takeout doesn't start the next leg then.
+- The same dart of the same game always lands in the same place, also after an `undo` or a restart of the server.
+
 Practice games:
 
 - **`clock`** (Around the Clock): each player hits 1 to 20, then the bull, one hit per target. `mode` says which hits count: `any` (default; any segment of the number), `doubles` or `trebles` (the bull: the double bull in both). The first to hit the bull wins the leg. `legs` works as in X01.
@@ -381,9 +389,10 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `earlier` holds each player's totals over the earlier legs (darts, points, first-nine, best turn, tons, 180s, checkout attempts and checkouts, Cricket marks), so match stats need no old darts.
 - `summary` gives simple consumers the essentials. `scores` holds, per player in the current leg: the remaining score for X01, points for Cricket, targets done for Around the Clock (21 at the end), the score for Bob's 27, and checkouts made for checkout practice. Anything else (Cricket marks, checkout suggestions, stats) can be derived with the rules engine: `windowState(fromSnapshot(game))` from `packages/rules` and `packages/protocol` gives the same state as replaying the whole match.
 - A match's result, and stats with a heatmap over every leg, come from `GET /api/rooms/:code/games/:id`. A game id alone shows nothing: every address needs the room code.
-- `cause` is the command that produced this state, and who sent it. It is absent on join, and when only `fourthDart` or `dartsOut` changed.
+- `cause` is the command that produced this state, and who sent it. It is absent on join, when the computer threw or its turn ended, and when only `fourthDart`, `dartsOut` or `waitsForDarts` changed.
 - `fourthDart` is the turn with three darts in which the cameras saw a fourth, so one of the three is probably wrong. It goes when a person changes a dart of that turn, when the cameras agree after all, and at the first dart of the next turn. It is absent most of the time: also with one camera, when a person tapped or corrected a dart in that turn before, after the match and on a test evening.
-- `dartsOut` is the current turn, when a camera asks whether its darts are out ([`camera.status`](#camerastatus)). The turn then won't end by itself, so screens can ask people to press Next. It goes at once when anything happens to the darts of that turn, when it ends, when no camera asks any more, or when another camera still sees the darts. Never without darts in the turn, after a leg or a match, or on a test evening.
+- `dartsOut` is the current turn, when a camera asks whether its darts are out ([`camera.status`](#camerastatus)). The turn then won't end by itself, so screens can ask people to press Next. It goes at once when anything happens to the darts of that turn, when it ends, when no camera asks any more, or when another camera still sees the darts. Never without darts in the turn, in a turn of the computer, after a leg or a match, or on a test evening.
+- `waitsForDarts` is the current turn, when that is the computer's and it hasn't begun because a camera still sees the darts of the turn before. Screens can ask people to take them out.
 
 ### `video.signal` from another device
 

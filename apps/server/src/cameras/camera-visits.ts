@@ -1,5 +1,5 @@
 import type { CameraStatus, GameCommand } from "@knurl/protocol";
-import { dartsIn, type Dart, type GameState } from "@knurl/rules";
+import { dartsIn, isComputer, type Dart, type GameState } from "@knurl/rules";
 import { RULES } from "./rules";
 import type { Sighting } from "./sighting";
 import { VisitMerge } from "./visit-merge";
@@ -79,7 +79,7 @@ export class CameraVisits {
   /** By connection. One that switched its camera off stays here: it isn't one that never says what it sees. */
   private readonly statuses = new Map<
     string,
-    { status: CameraStatus | "off"; at: number; asks?: Question | null; doubts?: boolean }
+    { status: CameraStatus | "off"; at: number; view?: string | undefined; asks?: Question | null; doubts?: boolean }
   >();
   private turn = { index: -1, since: 0 };
   /**
@@ -169,6 +169,7 @@ export class CameraVisits {
     this.statuses.set(member, {
       status,
       at: now,
+      view,
       doubts,
       ...(asks !== undefined && { asks: before === undefined ? asks : before }),
     });
@@ -238,6 +239,27 @@ export class CameraVisits {
   tookOut(view: { id: string; visit: number }, now: number, waits: boolean): void {
     const known = this.views.get(view.id);
     if (known?.visit === view.visit) Object.assign(known, { out: now, waits });
+  }
+
+  /** The same during a turn of the computer, in which nothing that a camera sees counts. */
+  sawOutLater({ id, visit }: { id: string; visit: number }, now: number): void {
+    const known = this.views.get(id);
+    if (!known || visit < known.visit) return;
+    known.out ??= now;
+    this.boardIsEmpty(known.turn);
+  }
+
+  /** Whether a camera still sees the darts of this turn, which is over, and none has seen them come out. */
+  dartsLeftIn(turn: number, game: string, now: number): boolean {
+    // -1 is a visit that is over, not the turn before the first one.
+    if (turn < 0) return false;
+    const views = [...this.views].filter(([, v]) => v.game === game && v.turn === turn);
+    if (views.some(([, v]) => v.out !== undefined)) return false;
+    return views.some(([id, { member }]) => {
+      const s = this.statuses.get(member);
+      // With another view it started again since, and what it sees now is another matter.
+      return this.isWatching(member, now) && !s!.doubts && (s!.view === undefined || s!.view === id);
+    });
   }
 
   /** Whether what is in the board now belongs to no turn. */
@@ -458,11 +480,11 @@ export class CameraVisits {
     // Someone wants to go on with this visit: a takeout from before that no longer ends it.
     if (cmd.type === "undo" || after.turnIndex < before.turnIndex)
       for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;
-    if (
-      cmd.type === "correct" &&
-      after.turnIndex < before.turnIndex &&
-      dartsIn(before.log.turns[before.turnIndex]!) > 0
-    ) {
+    // The computer's darts are only in the score.
+    const inBoard = isComputer(before.log.config, before.currentPlayer)
+      ? 0
+      : dartsIn(before.log.turns[before.turnIndex]!);
+    if (cmd.type === "correct" && after.turnIndex < before.turnIndex && inBoard > 0) {
       this.nobodys = true;
       for (const v of this.views.values()) Object.assign(v, { turn: -1, dropped: true });
     }
