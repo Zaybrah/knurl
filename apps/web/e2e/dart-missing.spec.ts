@@ -15,13 +15,18 @@ test("the phone and the TV say that a dart may be missing, until somebody taps i
   await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
   await p.camera.waitForTimeout(1500);
   const state = p.tv.locator(".tv-state");
+  const miss = p.camera.getByRole("button", { name: "Miss", exact: true });
   /** Somebody is in front of the board for so long that a dart in it can be anyone's. */
-  const throwsUnseen = async () => {
+  const throwsUnseen = async (taps = false) => {
     await p.see(false);
     await p.camera.waitForTimeout(11_000);
+    if (taps) {
+      await expect(p.line).toHaveText("Tap darts below.");
+      await miss.click();
+    }
     await putDart(p.camera, true);
     await p.see(true);
-    await expect(p.status).toHaveText("Dart missing?", { timeout: 10_000 });
+    if (!taps) await expect(p.status).toHaveText("Dart missing?", { timeout: 10_000 });
   };
   await throwsUnseen();
   await expect(p.line).toHaveText("Not in the score? Tap it below.");
@@ -30,16 +35,28 @@ test("the phone and the TV say that a dart may be missing, until somebody taps i
   await expect(p.tv.getByTestId("score-0")).toHaveText("501");
   await noProblems(p.camera, "dart missing");
   if (process.env.SHOTS) await p.camera.screenshot({ path: `${process.env.SHOTS}/missing-phone-320.png` });
-  await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await miss.click();
   await expect(p.status).toHaveText("Counting darts");
   await expect(state).toHaveText("Dart 2 of 3");
 
-  // Nobody taps this one, and it comes out.
+  // Nobody taps the next player's, and it comes out.
+  const out = p.camera.getByRole("button", { name: "Darts out" });
   await putDart(p.camera, false);
   await p.camera.waitForTimeout(6000);
+  await out.click();
   await throwsUnseen();
   await putDart(p.camera, false);
   await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  await expect(state).toHaveText("Dart 1 of 3");
+
+  // Now somebody taps it while nobody sees the board, as the page asks. Then it isn't missing.
+  await p.camera.waitForTimeout(6000);
+  await throwsUnseen(true);
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  for (let i = 0; i < 8; i++) {
+    await p.camera.waitForTimeout(500);
+    await expect(p.status).toHaveText("Counting darts");
+  }
   await expect(state).toHaveText("Dart 2 of 3");
   await p.ctx.close();
 });

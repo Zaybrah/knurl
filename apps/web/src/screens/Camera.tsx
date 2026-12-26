@@ -237,8 +237,9 @@ export function Camera({ code }: { code: string }) {
         const counts = emptyFirst.passes(e);
         log.saw(e, counts);
         board.event(e, counts);
-        // After a takeout it is of the turn after that, which `ahead` knows already.
-        aside.event(e, counts && !ahead()?.testEvening ? (ahead()?.expect ?? null) : null);
+        // A dart that was set aside after a takeout is of the turn after that, which `ahead` knows already.
+        const now = e.type === "dart" ? picture.place() : ahead();
+        aside.event(e, counts && now && !now.testEvening ? now.expect : null);
         if (counts) count(e);
       },
       // A dart that doesn't count is still one that the camera sees.
@@ -249,7 +250,7 @@ export function Camera({ code }: { code: string }) {
       drawingFailed,
       (e) => emptyFirst.passed && training?.event(e),
     );
-  }, [onEvent, model, modelViews, emptyFirst, log, board, aside, ahead, ends, drawn, drawingFailed, training]);
+  }, [onEvent, model, modelViews, emptyFirst, log, board, aside, ahead, picture, ends, drawn, drawingFailed, training]);
   useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
