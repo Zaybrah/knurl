@@ -2958,6 +2958,58 @@ describe("a correction that changes who won the leg, while a camera watches", ()
         isRight();
       });
 
+      describe("and it was away already when the win was taken back", () => {
+        /** The same, but the camera loses its connection just before the correction. */
+        const awayBefore = () => {
+          const g = setup({ ...x01(), startScore: 60, legs: 2 });
+          const c = g.camera("a");
+          c.status("watching");
+          c.sees(...at("S20"));
+          c.sees(...at("D20"));
+          c.takeout();
+          c.sees(...at("S19"));
+          c.sees(...at("S7"));
+          expect(g.turn()).toBe("S19 S7");
+          c.goOffline();
+          g.phone.send({ type: "correct", turn: 0, index: 1, dart: { segment: "S5" } });
+          c.takeout();
+          return { ...g, c };
+        };
+
+        it("goes on when only the darts came out that were in the board", () => {
+          const { c, turn, player } = awayBefore();
+          expect(c.comeBack()).toEqual(["late"]);
+          expect(c.sees(...at("S3"))).toBe("changed");
+          expect(turn()).toBe("S20 S5 S3");
+          expect(c.takeout()).toBe("changed");
+          expect(player()).toBe(1);
+          c.sees(...at("S9"));
+          expect(turn()).toBe("S9");
+        });
+
+        it("misses a dart that it saved up as well, but still knows who throws", () => {
+          const { c, turn, player } = awayBefore();
+          c.sees(...at("S3"));
+          expect(c.comeBack()).toEqual(["late", "late"]);
+          expect(turn()).toBe("S20 S5");
+          expect(c.takeout()).toBe("changed");
+          expect(player()).toBe(1);
+          c.sees(...at("S9"));
+          expect(turn()).toBe("S9");
+        });
+
+        it("counts nothing once a whole turn went by", () => {
+          const { c, turn, player } = awayBefore();
+          c.sees(...at("S3"));
+          c.takeout();
+          expect(new Set(c.comeBack())).toEqual(new Set(["late"]));
+          expect(c.sees(...at("S9"))).toBe("late");
+          expect(c.takeout()).toBe("late");
+          expect(player()).toBe(0);
+          expect(turn()).toBe("S20 S5");
+        });
+      });
+
       it("goes on once somebody has ended the turn", () => {
         const { c, tap, next, turn, player } = away(1, 1);
         tap("S3");

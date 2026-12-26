@@ -667,7 +667,7 @@ export class Hub {
     const seen = cmd.view?.seq;
     const queued = seen !== undefined && seen < joined;
     if (cmd.type === "takeout" && queued && !othersWatching && expect?.game === game.id) {
-      room.cameras.wasAway(expect.turn, s.turnIndex);
+      room.cameras.wasAway(expect.turn, s.turnIndex, seen);
     }
     const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     // Behind a report that was refused. For a camera that was offline that may be a takeout that didn't happen, and

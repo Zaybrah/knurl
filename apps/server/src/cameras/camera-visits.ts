@@ -87,8 +87,8 @@ export class CameraVisits {
    * empty, nothing that a camera sees there is for that turn.
    */
   private nobodys = false;
-  /** The turn that a correction went back to, while it is on. */
-  private reopened = -1;
+  /** The turn that a correction went back to, the one that was on before it, and the state that it led to. */
+  private reopened: { turn: number; from: number; seq: number } | null = null;
   /** Nobody knows whose darts the cameras see (see wasAway). Until somebody ends the turn, they count for no one. */
   private lost = false;
   /** The last darts of the game before this one, and when this one started. */
@@ -248,10 +248,14 @@ export class CameraVisits {
   /**
    * The only camera was away after a correction went back to this turn, and saw the darts of a later one come out. For the
    * game that later turn never began, because the camera couldn't say that the one before it was over. So people are
-   * further than the score, and the next dart can be anybody's.
+   * further than the score, and the next dart can be anybody's. `seen`: the last state that the camera had. When that is
+   * from before the correction, the turns that it took away did begin.
    */
-  wasAway(tookOut: number, current: number): void {
-    if (current === this.reopened && tookOut > current) this.lost = true;
+  wasAway(tookOut: number, current: number, seen: number): void {
+    const back = this.reopened;
+    if (back?.turn !== current) return;
+    const last = seen < back.seq ? back.from : current;
+    if (tookOut > last) this.lost = true;
   }
 
   /** The takeout just seen was for a turn without darts, so it must not end that turn once it has some. */
@@ -419,7 +423,7 @@ export class CameraVisits {
     this.merges.clear();
     this.touches = [];
     this.nobodys = false;
-    this.reopened = -1;
+    this.reopened = null;
     this.turn = { index: -1, since: 0 };
   }
 
@@ -462,7 +466,8 @@ export class CameraVisits {
       this.nobodys = true;
       for (const v of this.views.values()) Object.assign(v, { turn: -1, dropped: true });
     }
-    if (cmd.type === "correct" && after.turnIndex < before.turnIndex) this.reopened = after.turnIndex;
+    if (cmd.type === "correct" && after.turnIndex < before.turnIndex)
+      this.reopened = { turn: after.turnIndex, from: before.turnIndex, seq };
     // Nothing can be added to a complete turn. So then the darts that come out end it, whoever they were.
     if (this.nobodys && after.turnClosed) {
       this.nobodys = false;
