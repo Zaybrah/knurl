@@ -698,6 +698,67 @@ describe("when something goes wrong", () => {
 
 /** People who go on while the phone that counts is offline, although the screens stand still. */
 describe("two people and the computer, with a phone that loses its connection", () => {
+  /** Ann has thrown and her darts are out. The computer is up, and then Bob. */
+  const before = (more: object = {}) => {
+    const g = setup(game({ players: ["Ann", "Computer 40", "Bob"], ...more }));
+    const c = g.camera("a");
+    c.sees(...T20);
+    expect(c.seesOut()).toBe("changed");
+    expect(g.player()).toBe(1);
+    return { ...g, c };
+  };
+  /** Whether what the camera sees in the next person's turn counts. */
+  const counts = ({ c, turns, player }: ReturnType<typeof before>, up = 2) => {
+    vi.advanceTimersByTime(ITS_TURN);
+    c.watching();
+    expect(player()).toBe(up);
+    c.sees(...S5);
+    return turns().at(-1) === "S5";
+  };
+
+  it("nothing counts after a whole visit in the computer's turn, until somebody presses Next", () => {
+    const g = before();
+    for (const [x, y] of [S20, S5, T20]) g.c.sees(x, y);
+    g.c.seesOut();
+    expect(counts(g)).toBe(false);
+    expect(g.c.seesOut()).toBe("late");
+    expect(g.player()).toBe(2);
+    g.next();
+    expect(g.player()).toBe(0);
+    g.c.sees(...S20);
+    expect(g.turns().at(-1)).toBe("S20");
+  });
+
+  it("nor when a part of it came in after the phone was away, or when it was away as they came out", () => {
+    const dartsAway = before();
+    dartsAway.c.goOffline();
+    dartsAway.c.sees(...S20);
+    dartsAway.c.comeBack();
+    dartsAway.c.seesOut();
+    expect(counts(dartsAway)).toBe(false);
+    const outAway = before();
+    outAway.c.sees(...S20);
+    outAway.c.goOffline();
+    outAway.c.seesOut();
+    outAway.c.comeBack();
+    expect(counts(outAway)).toBe(false);
+  });
+
+  it("but it goes on after one or two that somebody pulled out again", () => {
+    const g = before();
+    g.c.sees(...S20);
+    g.c.sees(...T20);
+    g.c.seesOut();
+    expect(counts(g)).toBe(true);
+  });
+
+  it("and always against one person: then there is no doubt", () => {
+    const g = before({ players: ["Ann", "Computer 40"] });
+    for (const [x, y] of [S20, S5, T20]) g.c.sees(x, y);
+    g.c.seesOut();
+    expect(counts(g, 0)).toBe(true);
+  });
+
   it("never gives a dart of one person to the other", () => {
     let [visitsAway, counted] = [0, 0];
     for (let evening = 0; evening < 30; evening++) {
