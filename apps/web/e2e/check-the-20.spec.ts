@@ -14,8 +14,11 @@ const bottom = async (of: Locator) => {
 };
 
 /** A phone on which the check doesn't agree (see drawn-dart.ts). */
-async function start(browser: Browser, { viewport = SIZES["320x568"], close = false } = {}) {
-  const p = await phone(browser, { chose: "model", dart: false, viewport, close });
+async function start(
+  browser: Browser,
+  { viewport = SIZES["320x568"], close = false, only }: Parameters<typeof phone>[1] = {},
+) {
+  const p = await phone(browser, { chose: "model", dart: false, viewport, close, ...(only && { only }) });
   await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
   await p.ctx.addInitScript(() =>
     Object.assign(window, { doubtsTwenty: sessionStorage.getItem("e2e.doubts") === "yes" }),
@@ -258,11 +261,10 @@ test("asks whose board it is when ours is gone and there is one in another place
   browser,
 }) => {
   test.setTimeout(150_000);
-  const p = await start(browser);
+  const p = await start(browser, { only: "ours" });
   const ours = p.camera.getByRole("button", { name: "Ours", exact: true });
   const another = p.camera.getByRole("button", { name: "Another board" });
   const press = p.camera.getByRole("button", { name: "Whose board?" });
-  await p.boardAt(1380);
   await p.start();
   await expect(p.status).toHaveText("Counting darts", { timeout: 20_000 });
   await putDart(p.camera, true);
@@ -271,7 +273,7 @@ test("asks whose board it is when ours is gone and there is one in another place
   // Somebody is in front of ours, and the neighbours' board hangs in the middle. They throw.
   const lost = async () => {
     const from = Date.now();
-    await p.boardAt(960);
+    await p.shows("theirs");
     await expect(p.status).toHaveText("Whose board?", { timeout: 20_000 });
     expect(Date.now() - from).toBeGreaterThan(9000);
   };
@@ -293,7 +295,7 @@ test("asks whose board it is when ours is gone and there is one in another place
   await expect(p.camera.getByTestId("the-20-advice")).toContainText("Another board? Someone may be in front of yours.");
 
   // Ours is back: nobody has to press anything.
-  await p.boardAt(1380);
+  await p.shows("ours");
   await expect(p.status).toHaveText("Counting darts", { timeout: 5000 });
   await expect(p.camera.getByTestId("camera-settings")).not.toHaveAttribute("open", /.*/);
   await expect(p.tv.getByTestId("score-0")).toHaveText("451");
