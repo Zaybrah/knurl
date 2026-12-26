@@ -189,6 +189,7 @@ it("asks for darts from before: at once in a new game, and after a moment in a n
 it("says after a long time that it has seen no dart, and what may help, until it counts one", () => {
   const line = (o: Parameters<typeof says>[0]) => says({ longWithout: true, ...o }).line;
   expect(line({})).toBe("No darts seen yet. Tap them below.");
+  expect(line({ hint: "cut-off" })).toBe("Tap darts below, or aim the phone at the bull.");
   expect(line({ hint: "far" })).toBe("Tap darts below, or move the phone closer.");
   expect(line({ hint: "steep" })).toBe("Tap darts below, or move the phone to the front.");
   // Not about a phone that works, and not too soon.

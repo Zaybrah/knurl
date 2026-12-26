@@ -1,8 +1,12 @@
-import { boardView, type Point } from "@knurl/detector-onnx";
-import type { FrameSize } from "./cameraPicture";
+import { applyHomography, BOARD, boardView, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
+import { polar } from "@knurl/rules";
+import { inPicture, type FrameSize } from "./cameraPicture";
 
 /** What would make the camera see the board better. */
-export type SpotHint = "far" | "steep";
+export type SpotHint = "cut-off" | "far" | "steep";
+
+/** The room around the double ring in the picture on the page, as a part of its side. Below 0 the ring sticks out. */
+export const CUT_OFF = { below: -0.02, until: 0 };
 
 /** The double ring's longest side as a part of the picture. Smaller, and the model starts to lose it. */
 export const TOO_FAR = { below: 0.35, until: 0.38 };
@@ -31,8 +35,24 @@ class Limit {
   }
 }
 
-/** Which hint to show, if any. Too far away goes first: a small board is the main reason to lose it. */
+const RING = Array.from({ length: 72 }, (_, i) => polar(5 * i, BOARD.doubleOuter));
+/** The numbers don't count: a phone that is close sees the darts well. */
+function roomAround(points: Point[], frame: FrameSize): number {
+  const h = homography(CALIBRATION_MM, points)!;
+  return Math.min(
+    ...RING.flatMap((p) => {
+      const { x, y } = inPicture(applyHomography(h, p), frame);
+      return [x, y, 1 - x, 1 - y];
+    }),
+  );
+}
+
+/**
+ * Which hint to show, if any. Cut off goes first: moving closer would push the board further out of the picture. Then too
+ * far away: a small board is the main reason to lose it.
+ */
 export class SpotHints {
+  private cutOff = new Limit(CUT_OFF);
   private far = new Limit(TOO_FAR);
   private steep = new Limit(TOO_STEEP);
   private hint: SpotHint | null = null;
@@ -47,13 +67,15 @@ export class SpotHints {
   seen(points: Point[], frame: FrameSize, at: number): void {
     const view = boardView(points, frame.width, frame.height);
     if (!view) return;
+    this.cutOff.next(roomAround(points, frame), at);
     this.far.next(view.fill, at);
     this.steep.next(view.oval, at);
-    this.show(this.far.on ? "far" : this.steep.on ? "steep" : null);
+    this.show(this.cutOff.on ? "cut-off" : this.far.on ? "far" : this.steep.on ? "steep" : null);
   }
 
   /** No hint, and start counting again. */
   restart(): void {
+    this.cutOff = new Limit(CUT_OFF);
     this.far = new Limit(TOO_FAR);
     this.steep = new Limit(TOO_STEEP);
     this.show(null);

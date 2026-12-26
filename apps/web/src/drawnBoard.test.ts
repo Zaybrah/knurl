@@ -360,15 +360,16 @@ describe("the darts", () => {
 });
 
 describe("hints for a better spot", () => {
-  /** At `size` of the picture, seen from `angle` degrees. */
+  /** At `size` of the picture, seen from `angle` degrees, and so many pixels from the middle. */
   const hints = () => {
     const h = new SpotHints();
     let at = 0;
-    return (size: number, angle: number, ms: number) => {
+    return (size: number, angle: number, ms: number, [x, y] = [0, 0]) => {
       const metres = (1200 * 340) / 1080 / size / 1000;
+      const middle = { x: MIDDLE.x + x, y: MIDDLE.y + y };
       for (let i = 0; i < ms; i += 100) {
         at += 100;
-        h.seen(CALIBRATION_MM.map(camera(angle, { metres })), FRAME, at);
+        h.seen(CALIBRATION_MM.map(camera(angle, { metres, middle })), FRAME, at);
       }
       return h.current();
     };
@@ -400,6 +401,38 @@ describe("hints for a better spot", () => {
     expect(see(0.6, 46, 2100)).toBe("steep");
     expect(see(0.6, 43, 5000)).toBe("steep");
     expect(see(0.6, 41, 1100)).toBeNull();
+  });
+
+  it("says that the board is cut off once the ring sticks out of the picture on the page by 2%, until it is all in it", () => {
+    // Of a ring of 0.6 there are 216 pixels to the edge of the square, and 2% is 22 pixels.
+    for (const [x, y] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const see = hints();
+      const aside = (px: number): [number, number] => [px * x, px * y];
+      expect(see(0.6, 0, 5000, aside(234))).toBeNull();
+      expect(see(0.6, 0, 2000, aside(241))).toBeNull();
+      expect(see(0.6, 0, 100, aside(241))).toBe("cut-off");
+      expect(see(0.6, 0, 5000, aside(220))).toBe("cut-off");
+      expect(see(0.6, 0, 1000, aside(212))).toBe("cut-off");
+      expect(see(0.6, 0, 100, aside(212))).toBeNull();
+    }
+  });
+
+  it("doesn't mind the numbers outside the ring, but does mind a ring that is larger than the picture", () => {
+    const see = hints();
+    expect(see(0.98, 0, 5000)).toBeNull();
+    expect(see(1.06, 0, 2100)).toBe("cut-off");
+  });
+
+  it("says that it is cut off before anything else, because moving closer would make that worse", () => {
+    const see = hints();
+    expect(see(0.3, 50, 2100, [500, 0])).toBe("cut-off");
+    expect(see(0.3, 50, 1100)).toBe("far");
+    expect(see(0.6, 50, 1100)).toBe("steep");
   });
 
   it("says one thing at a time, the distance first", () => {
