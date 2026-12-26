@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyHomography, boardView, CALIBRATION_MM, homography, isBoard, type Point } from "./board";
-import { centreSquare, type Crop, Detector, nextCrop, decodeOutputs } from "./detector";
+import { type BoardChoice, centreSquare, type Crop, Detector, nextCrop, decodeOutputs } from "./detector";
 
 const [W, H] = [1920, 1080];
 const INPUT = 640;
@@ -112,14 +112,33 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("looking again when the centred square shows no board", () => {
-  it("looks once more per frame, at the middle enlarged 1.5 and 2 times in turn", async () => {
+  /** The middle of each square, as part of the picture, and how much it is enlarged. */
+  const places = (w = W, h = H) =>
+    looks.map((c) => [zoomOf(c), (c.x + c.size / 2) / w, (c.y + c.size / 2) / h].map((n) => Number(n.toFixed(2))));
+  const middle = [1, 0.5, 0.5];
+
+  it("looks once more per frame, in turn: closer by, at the whole picture, and at both ends of it", async () => {
     const d = await detector(() => () => null);
-    for (let i = 0; i < 4; i++) expect((await d.detect(frame)).boardFound).toBe(false);
-    expect(looks.map(zoomOf)).toEqual([1, 1.5, 1, 2, 1, 1.5, 1, 2]);
-    for (const c of looks) {
-      expect(c.x + c.size / 2).toBeCloseTo(W / 2);
-      expect(c.y + c.size / 2).toBeCloseTo(H / 2);
-    }
+    for (let i = 0; i < 6; i++) expect((await d.detect(frame)).boardFound).toBe(false);
+    const closer = [1.5, 0.5, 0.5];
+    const others = [closer, [2, 0.5, 0.5], [0.56, 0.5, 0.5], [1, 0.28, 0.5], [1, 0.72, 0.5], closer];
+    expect(places()).toEqual(others.flatMap((other) => [middle, other]));
+  });
+
+  it("looks above and below the middle in an upright picture, and only closer by in one that is almost square", async () => {
+    const d = await detector(() => () => null);
+    for (let i = 0; i < 5; i++) await d.detect({ width: H, height: W } as OffscreenCanvas);
+    expect(places(H, W).filter((_, i) => i % 2)).toEqual([
+      [1.5, 0.5, 0.5],
+      [2, 0.5, 0.5],
+      [0.56, 0.5, 0.5],
+      [1, 0.5, 0.28],
+      [1, 0.5, 0.72],
+    ]);
+    looks = [];
+    const other = await detector(() => () => null);
+    for (let i = 0; i < 3; i++) await other.detect({ width: H + 50, height: H } as OffscreenCanvas);
+    expect(looks.map(zoomOf)).toEqual([1, 1.5, 1, 2, 1, 1.5]);
   });
 
   it("finds a small board that way, and then follows it with one look per frame", async () => {
@@ -158,6 +177,454 @@ describe("looking again when the centred square shows no board", () => {
       expect((await d.detect(frame)).boardFound).toBe(true);
       expect(looks.slice(0, 3).map(zoomOf)).toEqual([1, 1.5, 2]);
     }
+  });
+});
+
+describe("a board that is partly outside the middle square", () => {
+  /** Large in the picture and 70 pixels to the side, so that the ring sticks out by about 20, or smaller and further. */
+  const aside = [
+    ["a little", seen(0, 0.95, { x: W / 2 + 70 })],
+    ["far to the right", seen(0, 0.6, { x: W - 400 })],
+    ["far to the left", seen(0, 0.6, { x: 400 })],
+  ] as const;
+
+  it.each(aside)("is found when the camera starts: %s", async (_, points) => {
+    const d = await detector(() => needsPixels(points, 200));
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    expect(found).toBe(true);
+  });
+
+  it.each(aside)("is found again after somebody was in front of it: %s", async (_, points) => {
+    let model: Model = needsPixels(seen(0, 0.6), 200);
+    const d = await detector(() => model);
+    expect((await d.detect(frame)).boardFound).toBe(true);
+    // The phone gets bumped in steps, and it follows the board.
+    const middle = (points[2]!.x + points[3]!.x) / 2;
+    const fill = (points[1]!.y - points[0]!.y) / H;
+    for (let i = 1; i <= 10; i++) {
+      model = needsPixels(seen(0, 0.6 + ((fill - 0.6) * i) / 10, { x: W / 2 + ((middle - W / 2) * i) / 10 }), 200);
+      expect((await d.detect(frame)).boardFound).toBe(true);
+    }
+    const last = model;
+    model = () => null;
+    for (let i = 0; i < 5; i++) expect((await d.detect(frame)).boardFound).toBe(false);
+    model = last;
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    expect(found).toBe(true);
+  });
+});
+
+describe("after it lost a board that it knew", () => {
+  const board = seen(0, 0.6, { x: W / 2 + 150 });
+  /** Follows that board, and loses it because somebody is in front of it. */
+  async function lost() {
+    let model: Model = needsPixels(board, 200);
+    const d = await detector(() => model);
+    await d.detect(frame);
+    model = () => null;
+    await d.detect(frame);
+    looks = [];
+    return { d, sees: (next: Model) => void (model = next) };
+  }
+  const where = nextCrop(board, W, H);
+  const isThere = (c: Crop) => Math.abs(c.x - where.x) < 1 && Math.abs(c.size - where.size) < 1;
+  const outside = (c: Crop) => c.size > square.size + 1 || (c.size === square.size && c.x !== square.x);
+
+  it("looks where it was in the first picture, and then every other time", async () => {
+    const { d } = await lost();
+    for (let i = 0; i < 6; i++) await d.detect(frame);
+    expect(looks).toHaveLength(12);
+    expect(looks.filter((_, i) => i % 2).map(isThere)).toEqual([true, false, true, false, true, false]);
+  });
+
+  it.each(["known", "ours"] as const)("never takes another board beside it when that one is %s", async (choice) => {
+    const { d, sees } = await lost();
+    // Somebody is in front of the one it knew.
+    sees(needsPixels(seen(0, 0.6, { x: 400 }), 200));
+    for (let i = 0; i < 60; i++) expect((await d.detect(frame, { board: choice })).boardFound).toBe(false);
+    expect(looks.some(outside)).toBe(false);
+    sees(needsPixels(board, 200));
+    let found = false;
+    for (let i = 0; i < 2 && !found; i++) found = (await d.detect(frame, { board: choice })).boardFound;
+    expect(found).toBe(true);
+  });
+
+  it("looks everywhere again when it may take any", async () => {
+    const { d, sees } = await lost();
+    sees(needsPixels(seen(0, 0.6, { x: 400 }), 200));
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    expect(found).toBe(true);
+  });
+
+  it("looks everywhere again for a picture of another size, and after a reset", async () => {
+    for (const again of [
+      (d: Detector) => d.detect({ width: 1280, height: 720 } as OffscreenCanvas),
+      (d: Detector) => (d.resetCrop(), d.detect(frame)),
+    ]) {
+      const { d } = await lost();
+      for (let i = 0; i < 5; i++) await again(d);
+      expect(looks.some(isThere)).toBe(false);
+    }
+  });
+
+  it("goes back to one look per picture once it is found", async () => {
+    const { d, sees } = await lost();
+    for (let i = 0; i < 3; i++) await d.detect(frame);
+    sees(needsPixels(board, 200));
+    for (let i = 0; i < 2; i++) await d.detect(frame);
+    looks = [];
+    for (let i = 0; i < 4; i++) expect((await d.detect(frame)).boardFound).toBe(true);
+    expect(looks).toHaveLength(4);
+  });
+});
+
+describe("another board in the middle, while it follows one outside it", () => {
+  let now = 0;
+  beforeEach(() => {
+    now = 10_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => void vi.restoreAllMocks());
+  const [beside, ours] = [seen(0, 0.55, { x: 330 }), seen(0, 0.55, { x: W / 2 })];
+  const [seesBeside, seesOurs] = [needsPixels(beside, 200), needsPixels(ours, 200)];
+  /** The model sees both, and takes the one that is in the picture it gets, ours first. */
+  const both: Model = (crop) => seesOurs(crop) ?? seesBeside(crop);
+  const isOurs = (r: { calibration: Point[] }) => Math.abs(r.calibration[0]!.x - ours[0]!.x) < 1;
+
+  /** Somebody was in front of ours when the camera started. */
+  async function follows() {
+    let model: Model = seesBeside;
+    const d = await detector(() => model);
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame, { board: "known" })).boardFound;
+    expect(found).toBe(true);
+    model = both;
+    looks = [];
+    return d;
+  }
+
+  it.each(["any", "known", "sure"] as const)("takes that one within 2 seconds, and says so: %s", async (choice) => {
+    const d = await follows();
+    const found = [];
+    for (let i = 0; i < 12; i++, now += 200) found.push(await d.detect(frame, { board: choice }));
+    expect(found.filter((r) => r.other)).toHaveLength(1);
+    expect(found.slice(0, 11).some((r) => r.other)).toBe(true);
+    expect(isOurs(found.at(-1)!)).toBe(true);
+    // Then it is an ordinary board, with one look per picture.
+    looks = [];
+    for (let i = 0; i < 20; i++, now += 200) expect((await d.detect(frame, { board: choice })).other).toBeUndefined();
+    expect(looks).toHaveLength(20);
+  });
+
+  it("stays with the one it follows once a dart has counted, with one look per picture", async () => {
+    const d = await follows();
+    for (let i = 0; i < 30; i++, now += 200) expect(isOurs(await d.detect(frame, { board: "ours" }))).toBe(false);
+    expect(looks).toHaveLength(30);
+  });
+
+  it("doesn't take the same board for another one, and looks for it every 2 seconds", async () => {
+    // Large, and a little to the side. At first only the whole picture shows it, and later on the middle does too.
+    const large = seen(0, 0.85, { x: W / 2 + 60 });
+    let model: Model = (crop) => (crop.size > square.size ? { points: large } : null);
+    const d = await detector(() => model);
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    model = () => ({ points: large });
+    looks = [];
+    for (let i = 0; i < 20; i++, now += 200) expect((await d.detect(frame)).other).toBeUndefined();
+    expect(looks.filter((c) => c.x === square.x && c.size === square.size)).toHaveLength(2);
+    expect(looks.length).toBeLessThanOrEqual(24);
+  });
+
+  it("goes on with the one it follows when the middle shows none", async () => {
+    let model: Model = seesBeside;
+    const d = await detector(() => model);
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    // It always gives points, but there it is far from sure of them.
+    model = (crop) => seesBeside(crop) ?? { points: ours, confidence: 0.05 };
+    for (let i = 0; i < 20; i++, now += 200) {
+      const r = await d.detect(frame);
+      expect(r).toMatchObject({ boardFound: true });
+      expect(isOurs(r)).toBe(false);
+    }
+  });
+});
+
+describe.each(["sure", "ours"] as const)(
+  "somebody in front of our board, with another one in the middle: %s",
+  (choice) => {
+    let now = 0;
+    beforeEach(() => {
+      now = 10_000;
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+    });
+    afterEach(() => void vi.restoreAllMocks());
+    const [ours, theirs] = [seen(0, 0.5, { x: W / 2 - 400 }), seen(0, 0.5, { x: W / 2 + 240 })];
+    const [seesOurs, seesTheirs] = [needsPixels(ours, 150), needsPixels(theirs, 150)];
+    const both: Model = (crop) => seesTheirs(crop) ?? seesOurs(crop);
+
+    /** It is sure of ours, or a dart in it has counted. */
+    async function follows(ourModel = seesOurs) {
+      let model: Model = ourModel;
+      const d = await detector(() => model);
+      /** Looks at pictures, 5 a second, and says which board it gives: "o", "t", or "." for none; in capitals with `elsewhere`. */
+      const look = async (seconds: number, sees: Model) => {
+        model = sees;
+        let out = "";
+        for (let i = 0; i < seconds * 5; i++, now += 200) {
+          const r = await d.detect(frame, { board: choice });
+          const near = (p: Point[]) => Math.hypot(r.calibration[0]!.x - p[0]!.x, r.calibration[0]!.y - p[0]!.y) < 30;
+          const which = !r.boardFound ? "." : near(ours) ? "o" : near(theirs) ? "t" : "?";
+          out += r.elsewhere ? which.toUpperCase() : which;
+        }
+        return out;
+      };
+      let found = false;
+      for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+      expect(await look(1, ourModel)).toBe("ooooo");
+      return { d, look };
+    }
+
+    it("gives no board at first, and is back at ours in the first or second picture after that person left", async () => {
+      for (const seconds of [0.4, 3, 9]) {
+        const { look } = await follows();
+        expect(await look(seconds, seesTheirs)).toMatch(/^\.+$/);
+        expect(await look(1, both)).toMatch(/^\.?o{4,}$/);
+      }
+    });
+
+    it("gives the other one after 10 seconds, says so, and goes back to ours within 2 seconds", async () => {
+      const { look } = await follows();
+      expect(await look(20, seesTheirs)).toMatch(/^\.{49,51}T+$/);
+      expect(await look(4, both)).toMatch(/^T{0,10}o+$/);
+      // One look per picture again. Until a dart has counted, also one in the middle every 2 seconds, and a closer one at
+      // the board that it sees there. That one isn't clearly nearer to the middle.
+      looks = [];
+      expect(await look(10, both)).toBe("o".repeat(50));
+      expect(looks).toHaveLength(choice === "ours" ? 50 : 60);
+    });
+
+    it("looks where ours was every 2 seconds only", async () => {
+      const { look } = await follows();
+      await look(12, seesTheirs);
+      looks = [];
+      await look(10, seesTheirs);
+      expect(looks).toHaveLength(50 + 5);
+    });
+
+    it("stays there when a person says that it is ours: somebody moved the phone", async () => {
+      const { d, look } = await follows();
+      await look(12, seesTheirs);
+      d.takeThisBoard();
+      expect(await look(4, both)).toBe("t".repeat(20));
+      // From now on this is the place that counts.
+      expect(await look(3, seesOurs)).toMatch(/^\.+$/);
+      expect(await look(1, both)).toMatch(/^\.?t{4,}$/);
+    });
+
+    it("follows a board that is bumped less than half a board, as always", async () => {
+      const { look } = await follows();
+      const bumped = needsPixels(seen(0, 0.5, { x: W / 2 - 400 + 180 }), 150);
+      expect(await look(2, bumped)).not.toMatch(/[A-Z]/);
+      expect(await look(1, bumped)).toBe("?????");
+    });
+
+    it("begins again with any board after a reset", async () => {
+      const { d, look } = await follows();
+      await look(12, seesTheirs);
+      d.resetCrop();
+      expect(await look(1, seesTheirs)).toBe("ttttt");
+    });
+  },
+);
+
+describe("another board while somebody was in front of ours, before a dart has counted", () => {
+  let now = 0;
+  beforeEach(() => {
+    now = 100_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => void vi.restoreAllMocks());
+  const at = (x: number) => seen(0, 0.3, { x: W / 2 + x });
+  const none: Model = () => null;
+
+  /** Boards at these places. Gives which one it follows, 5 pictures a second: its place in the list, or "." for none. */
+  async function setup(...places: number[]) {
+    const boards = places.map(at);
+    let model: Model = none;
+    const d = await detector(() => model);
+    const told = { other: 0, elsewhere: 0 };
+    const look = async (seconds: number, board: BoardChoice, ...inView: number[]) => {
+      model = (crop) => inView.map((i) => needsPixels(boards[i]!, 100)(crop)).find((found) => found) ?? null;
+      let out = "";
+      for (let i = 0; i < seconds * 5; i++, now += 200) {
+        const r = await d.detect(frame, { board });
+        const near = (p: Point[]) => Math.abs(r.calibration[0]!.x - p[0]!.x) < 30;
+        out += r.boardFound ? String(boards.findIndex(near)) : ".";
+        if (r.other) told.other++;
+        if (r.elsewhere) told.elsewhere++;
+      }
+      return out;
+    };
+    return { d, look, told };
+  }
+
+  it.each([
+    ["between two games", "any"],
+    ["until the game knows it", "known"],
+    ["until a dart has counted", "sure"],
+  ] as const)("goes back to ours within 2 seconds after that person left: %s", async (_, choice) => {
+    // Ours in the middle, or as far from it as the other one.
+    for (const [ours, theirs] of [
+      [0, 615],
+      [-500, 463],
+    ] as const) {
+      const { look, told } = await setup(ours, theirs);
+      expect(await look(12, "any", 0)).toMatch(/0{40}$/);
+      expect(await look(15, "any", 1)).toMatch(/^\.+1{40,}$/);
+      expect(await look(3, choice, 1)).toBe("1".repeat(15));
+      expect(told).toEqual({ other: 0, elsewhere: 0 });
+      expect(await look(4, choice, 1, 0)).toMatch(/^1{0,10}0+$/);
+      expect(told).toEqual({ other: 1, elsewhere: 0 });
+      // And stays there, with one look per picture.
+      await look(2, choice, 1, 0);
+      looks = [];
+      expect(await look(10, choice, 1, 0)).toBe("0".repeat(50));
+      expect(looks).toHaveLength(50);
+    }
+  });
+
+  it("also when both were out of view for a while, or when it saw half a board somewhere else for a moment", async () => {
+    const { look } = await setup(-500, 463, 0);
+    await look(12, "any", 0);
+    expect(await look(1, "any", 2)).toMatch(/2/);
+    await look(1, "any");
+    expect(await look(6, "any", 1)).toMatch(/1{10}$/);
+    await look(3, "known", 1);
+    await look(3, "known");
+    expect(await look(3, "known", 0)).toMatch(/^\.{0,8}0+$/);
+  });
+
+  it("asks during a game when it lost the one that it followed, and there is one where it was before that", async () => {
+    // Which of the two is ours, and who is in front of what, can be either way round.
+    const { look, told } = await setup(-500, 463);
+    await look(12, "any", 0);
+    await look(6, "any", 1);
+    await look(1, "sure", 1);
+    expect(await look(9, "sure", 0)).toBe(".".repeat(45));
+    expect(told).toEqual({ other: 0, elsewhere: 0 });
+    expect(await look(3, "sure", 0)).toMatch(/^\.{0,8}0+$/);
+    expect(told.elsewhere).toBeGreaterThan(0);
+    // The one that it lost is back.
+    expect(await look(3, "sure", 1)).toMatch(/^\.{0,3}1+$/);
+  });
+
+  it("has nothing left to look for after it went back, also when the board shifts then", async () => {
+    const { look } = await setup(-500, 463, -460, -420, -380, -340, -300);
+    await look(12, "any", 0);
+    await look(6, "any", 1);
+    expect(await look(4, "any", 0)).toMatch(/0{10}$/);
+    for (const place of [2, 3, 4, 5, 6]) expect(await look(1, "any", place)).not.toContain(".");
+    looks = [];
+    expect(await look(10, "any", 6)).not.toContain(".");
+    expect(looks).toHaveLength(50);
+  });
+
+  it("goes back to where it was last, when people aimed the phone before somebody was in front of it", async () => {
+    const { look } = await setup(-500, 560, 300);
+    await look(12, "any", 0);
+    // The phone was moved, and stood there for a while.
+    expect(await look(14, "any", 2)).toMatch(/2{50}$/);
+    expect(await look(6, "any", 1)).toMatch(/1{10}$/);
+    expect(await look(4, "sure", 1, 2)).toMatch(/^1{0,10}2+$/);
+  });
+
+  it("no longer goes back once a dart has counted", async () => {
+    const { look } = await setup(-500, 463);
+    await look(12, "any", 0);
+    await look(6, "any", 1);
+    await look(1, "ours", 1);
+    looks = [];
+    expect(await look(10, "ours", 0, 1)).toBe("1".repeat(50));
+    expect(looks).toHaveLength(50);
+    expect(await look(5, "sure", 0, 1)).toBe("1".repeat(25));
+  });
+
+  it("follows people who aim the phone, and never asks or begins again without a second board", async () => {
+    const { look, told } = await setup(-500, 463, -200, 0);
+    await look(12, "any", 0);
+    for (const place of [1, 2, 1, 0, 2, 1])
+      expect(await look(4, "any", place)).toMatch(new RegExp(`^\\.*${place}{8,}$`));
+    looks = [];
+    await look(10, "any", 1);
+    expect(looks.length).toBeLessThanOrEqual(55 + 5);
+    // In the middle there is nothing left to look for.
+    await look(4, "any", 3);
+    looks = [];
+    expect(await look(10, "any", 3)).toBe("3".repeat(50));
+    expect(looks).toHaveLength(50);
+    expect(told.elsewhere).toBe(0);
+  });
+
+  it("stays with the board in the middle when people aimed at that one and another one is still in view", async () => {
+    const { look, told } = await setup(615, 0);
+    await look(12, "any", 0);
+    await look(1, "any");
+    expect(await look(1, "any", 1)).toMatch(/1$/);
+    expect(await look(10, "any", 0, 1)).toBe("1".repeat(50));
+    expect(told).toEqual({ other: 0, elsewhere: 0 });
+  });
+
+  it("never goes to a board that people aimed away from, with somebody in front of ours", async () => {
+    const { look } = await setup(615, 0);
+    await look(12, "any", 0);
+    await look(1, "any");
+    expect(await look(4, "any", 0, 1)).toMatch(/1{15}$/);
+    await look(1, "sure", 0, 1);
+    expect(await look(30, "sure", 0)).toBe(".".repeat(150));
+    expect(await look(1, "sure", 0, 1)).toMatch(/1$/);
+  });
+
+  it("knows nothing of the one before after an answer, after a reset, or in a picture of another size", async () => {
+    /** It followed the first one, and now the second. */
+    async function changed() {
+      const s = await setup(-500, 560, 300);
+      await s.look(12, "any", 0);
+      expect(await s.look(6, "any", 1)).toMatch(/1{10}$/);
+      return s;
+    }
+    const answered = await changed();
+    expect(await answered.look(12, "sure", 2)).toMatch(/2$/);
+    expect(answered.told.elsewhere).toBeGreaterThan(0);
+    answered.d.takeThisBoard();
+    expect(await answered.look(6, "sure", 0, 2)).toBe("2".repeat(30));
+
+    const reset = await changed();
+    reset.d.resetCrop();
+    await reset.look(3, "any", 1);
+    expect(await reset.look(6, "sure", 0, 1)).toBe("1".repeat(30));
+
+    const turned = await changed();
+    looks = [];
+    for (let i = 0; i < 12; i++) await turned.d.detect({ width: 1280, height: 720 } as OffscreenCanvas);
+    const old = nextCrop(at(-500), W, H);
+    expect(looks.filter((c) => Math.abs(c.x - old.x) < 1 && Math.abs(c.size - old.size) < 1)).toEqual([]);
+  });
+
+  it("asks once at most when people start the game first and then put the phone in its place", async () => {
+    const { d, look, told } = await setup(-500, 200);
+    await look(12, "any", 0);
+    await look(1, "sure", 0);
+    expect(await look(12, "sure", 1)).toMatch(/^\.{45,51}1+$/);
+    expect(told.elsewhere).toBeGreaterThan(0);
+    d.takeThisBoard();
+    told.elsewhere = 0;
+    expect(await look(20, "sure", 1)).toBe("1".repeat(100));
+    expect(told).toEqual({ other: 0, elsewhere: 0 });
   });
 });
 

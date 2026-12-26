@@ -34,6 +34,8 @@ interface Look {
   boardFound: boolean;
   calibration: Point[];
   frame: FrameSize;
+  /** It can be another board than ours (see DetectionResult): the check of the 20 says nothing about that. */
+  elsewhere?: boolean;
 }
 
 export interface TwentyState {
@@ -41,6 +43,8 @@ export interface TwentyState {
   doubts: boolean;
   /** The board is in the picture. */
   sees: boolean;
+  /** It can be another board than ours, so people are asked that first. Only while it doubts. */
+  whose: boolean;
 }
 
 /** For the camera log: what a check found, or that a person said that this is the 20. */
@@ -60,7 +64,7 @@ export type GoesOn = "on" | "gap" | "again";
  * never overruled: what someone says is the 20 stays so, for as long as the page is open and the board stays there.
  */
 export class Twenty {
-  private state: TwentyState = { doubts: false, sees: false };
+  private state: TwentyState = { doubts: false, sees: false, whose: false };
   private readonly listeners = new Set<() => void>();
   /** Where the board was when the camera was last sure. Null until then. */
   private sure: BoardPlace | null = null;
@@ -68,6 +72,8 @@ export class Twenty {
   private spun = false;
   /** Where a person said that it is the 20. */
   private said: BoardPlace | null = null;
+  /** Where a person said that it is our board. It can still take the wrong number for the 20. */
+  private chosen: BoardPlace | null = null;
   /** The last look with a board. */
   private last: BoardPlace | null = null;
   private seenAt = -Infinity;
@@ -109,20 +115,27 @@ export class Twenty {
   /** The camera starts, and knows nothing yet but what a person said. */
   cameraStarts(): void {
     this.sure = this.said;
-    this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = null;
+    this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = this.chosen = null;
     this.moved = 0;
     this.spun = false;
     this.rounds = [];
     this.seenAt = -Infinity;
     this.goes = "on";
-    this.update({ doubts: false, sees: false });
+    this.update({ doubts: false, sees: false, whose: false });
+  }
+
+  /** The camera took another board, so all that it knew was about the wrong one. */
+  otherBoard(): void {
+    this.said = null;
+    this.cameraStarts();
+    this.goes = "again";
   }
 
   /**
    * What to do with a look: "counts", "waits", or "check" to look again at the same picture (see `checked`). A look
    * without a board counts: it says nothing about numbers.
    */
-  look({ boardFound, calibration, frame }: Look, at: number): "counts" | "waits" | "check" {
+  look({ boardFound, calibration, frame, elsewhere = false }: Look, at: number): "counts" | "waits" | "check" {
     const slant = boardFound ? slantOf(calibration) : null;
     if (slant !== null) this.seenAt = at;
     this.update({ sees: at - this.seenAt < LOST_MS });
@@ -135,6 +148,8 @@ export class Twenty {
       this.rest = { place: now, since: at };
     const rests = at - this.rest.since >= REST_MS;
 
+    // From now on its old place says nothing any more.
+    if (elsewhere && this.chosen && isIn(now, this.chosen)) this.sure = null;
     if (this.sure) {
       // Not when the board turned meanwhile: a phone on its side can see it in the same place, with other numbers.
       if (!this.spun && isIn(now, this.sure)) {
@@ -142,12 +157,20 @@ export class Twenty {
         this.moved = 0;
         return this.counts(at);
       }
-      if (++this.moved >= MOVED_LOOKS || this.state.doubts)
+      if (!elsewhere && (++this.moved >= MOVED_LOOKS || this.state.doubts))
         this.spun ||= Math.abs(turn(slant - this.sure.slant)) > HALF_NUMBER;
     }
+    if (elsewhere && !(this.chosen && isIn(now, this.chosen))) {
+      // Only a person can say so. Without an answer it goes on once ours is back in its place.
+      this.chosen = null;
+      this.doubt();
+      this.update({ whose: true });
+      return "waits";
+    }
+    if (!this.chosen) this.update({ whose: false });
     if (this.state.doubts) {
-      const elsewhere = !this.checkedPlace || !isIn(now, this.checkedPlace);
-      const soon = rests && (elsewhere || this.rounds.at(-1) === true);
+      const another = !this.checkedPlace || !isIn(now, this.checkedPlace);
+      const soon = rests && (another || this.rounds.at(-1) === true);
       return soon || at - this.checkedAt >= AGAIN_MS ? "check" : "waits";
     }
     // At the start: nobody waits for a phone that stands still already.
@@ -171,7 +194,11 @@ export class Twenty {
       ? rounds.length >= 2 && rounds.slice(-2).every(Boolean)
       : rounds[0] === true || rounds.filter(Boolean).length >= 2;
     if (right) this.becomeSure(this.last!);
-    else if (rounds.filter((agrees) => !agrees).length >= 2) this.doubt();
+    else if (rounds.filter((agrees) => !agrees).length >= 2) {
+      this.doubt();
+      this.chosen = null;
+      this.update({ whose: false });
+    }
     this.note({ ...check, counts: right });
     if (right) this.counts(at);
     return right;
@@ -184,6 +211,18 @@ export class Twenty {
     this.becomeSure(place);
     this.said = place;
   }
+
+  /** Someone says that this is our board. The phone can have been turned too, so then it checks the 20 there. */
+  isOurs(place: BoardPlace): void {
+    this.chosen = place;
+    this.said = this.checkedPlace = null;
+    this.checkedAt = -Infinity;
+    this.spun = false;
+    this.rounds = [];
+  }
+
+  /** Whether it is sure of the board that it saw last, in the place where it saw it. */
+  isSure = (): boolean => !this.state.doubts && this.sure !== null && this.last !== null && isIn(this.last, this.sure);
 
   /** How the counting goes on with a look that counts. Asked once for each. */
   goesOn(): GoesOn {
@@ -205,11 +244,12 @@ export class Twenty {
       this.goes = nothing && this.sure !== null && isIn(place, this.sure) ? "gap" : "again";
     }
     this.sure = place;
+    this.chosen = null;
     this.spun = false;
     this.moved = 0;
     this.movingSince = null;
     this.rounds = [];
-    this.update({ doubts: false });
+    this.update({ doubts: false, whose: false });
   }
 
   private doubt(): void {
@@ -223,7 +263,7 @@ export class Twenty {
 
   private update(next: Partial<TwentyState>): void {
     const state = { ...this.state, ...next };
-    if (state.doubts === this.state.doubts && state.sees === this.state.sees) return;
+    if ((["doubts", "sees", "whose"] as const).every((key) => state[key] === this.state[key])) return;
     this.state = state;
     for (const listener of this.listeners) listener();
   }

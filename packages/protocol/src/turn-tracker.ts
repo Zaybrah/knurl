@@ -15,6 +15,10 @@ const OLD_GONE_MS = 5000;
 const EMPTY_MS = 3000;
 /** A board that is out of view for less than this was only missed. Someone who takes darts out hides it for longer. */
 const COVERED_MS = 500;
+/** Out of view for this long, and somebody can have taken the darts out while the next player already throws. */
+const HIDDEN_MS = 3000;
+/** The same for a visit of which it saw no dart. Longer, because then nothing says whose the new ones are. */
+const UNSEEN_MS = 10_000;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
@@ -93,8 +97,10 @@ export class TurnTracker {
   private sure = false;
   /** Somebody was in front of the board since one of the known darts was last seen. */
   private covered = false;
-  /** The last frame with the board in it. */
-  private foundAt = 0;
+  /** Nobody saw the board for a while, and none of the known darts was seen since. */
+  private hidden = false;
+  /** The last frame with the board in it. Null before the first. */
+  private foundAt: number | null = null;
   /** The host was told that the darts may be out. */
   private unsure = false;
   /** Since when the board has looked empty, on the clock of `at`. */
@@ -132,7 +138,7 @@ export class TurnTracker {
     this.reported = 0;
     this.candidates = [];
     this.emptyFrames = 0;
-    this.sure = this.covered = this.unsure = false;
+    this.sure = this.covered = this.hidden = this.unsure = false;
     this.over = false;
     this.old = [];
   }
@@ -211,16 +217,21 @@ export class TurnTracker {
       return events;
     }
 
-    if (at - this.foundAt >= COVERED_MS && lost) {
+    const away = lost ? at - (this.foundAt ?? 0) : 0;
+    if (away >= COVERED_MS) {
       this.covered = true;
       this.emptyFrames = 0;
     }
+    // Also when the picture stood still, such as with another app open on the phone: then nobody saw it go.
+    if (this.foundAt !== null && at - this.foundAt >= HIDDEN_MS) this.hidden = true;
+    const nobodyLooked = away >= UNSEEN_MS && this.foundAt !== null && (this.over || this.known.length === 0);
     this.foundAt = at;
 
     const everything = [...frame.darts, ...(frame.others ?? [])];
     this.recent = [...this.recent, { at: this.at, tips: everything }].filter(
       (r, i, all) => this.at - r.at < OLD_GONE_MS || i >= all.length - this.o.emptyFramesForTakeout,
     );
+    if (nobodyLooked) this.newIsOld();
     this.followOld(everything.filter((tip) => !this.isLogo(tip)));
     const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
     if (this.settling > 0) this.learnFaint(everything);
@@ -240,12 +251,25 @@ export class TurnTracker {
       (match[i]! >= 0 && match[i]! < this.old.length) ||
       (match[i]! < 0 && tip.confidence < this.o.closeMinConfidence && near(tip, this.old));
     if (!this.over && match.some((m) => m >= this.old.length && m < fixed.length)) {
-      this.covered = false;
+      this.covered = this.hidden = false;
       this.isSure(events);
     }
+    const fresh = tips
+      .map((tip, i) => ({ tip, track: match[i]! }))
+      .filter(({ track }) => track < 0 || track >= fixed.length)
+      .sort((a, b) => b.tip.confidence - a.tip.confidence);
+    const next: Candidate[] = [];
+    for (const { tip, track } of fresh) {
+      if (near(tip, [...fixed, ...next]) && tip.confidence < this.o.closeMinConfidence) continue;
+      const seen = track >= 0 ? this.candidates[track - fixed.length]!.seen + 1 : 1;
+      next.push({ x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen });
+    }
+    // Nobody saw the board for a while, and none of the darts of this visit is seen since. Then a new one waits: it is of
+    // this visit if one of those is still there, and otherwise it is the next player's.
+    const waits = this.hidden && !this.over && this.known.length > 0;
     // Until the next dart, what is old can be the darts of the visit that a person ended: they still have to come out.
-    if (this.over ? tips.length === 0 : tips.every(isOld)) {
-      this.candidates = [];
+    if (this.over ? tips.length === 0 : waits || tips.every(isOld)) {
+      this.candidates = waits ? next : [];
       if (this.emptyFrames === 0) this.emptySince = this.at;
       if (this.known.length > 0 && ++this.emptyFrames >= this.o.emptyFramesForTakeout) {
         const { old, over, sure, covered } = this;
@@ -257,22 +281,12 @@ export class TurnTracker {
         this.isSure(events);
         this.reset();
         this.old = old;
+        if (waits) this.newIsOld();
         events.push({ type: "takeout", ...(!over && !sure && { covered: true as const }) });
       }
       return events;
     }
     this.emptyFrames = 0;
-
-    const fresh = tips
-      .map((tip, i) => ({ tip, track: match[i]! }))
-      .filter(({ track }) => track < 0 || track >= fixed.length)
-      .sort((a, b) => b.tip.confidence - a.tip.confidence);
-    const next: Candidate[] = [];
-    for (const { tip, track } of fresh) {
-      if (near(tip, [...fixed, ...next]) && tip.confidence < this.o.closeMinConfidence) continue;
-      const seen = track >= 0 ? this.candidates[track - fixed.length]!.seen + 1 : 1;
-      next.push({ x: tip.boardX, y: tip.boardY, segment: tip.segment, confidence: tip.confidence, seen });
-    }
     this.candidates = [];
     for (const c of next) {
       if (c.seen < this.o.stableFrames) {
@@ -290,7 +304,7 @@ export class TurnTracker {
       if (this.known.length >= this.o.maxDartsPerTurn) continue;
       this.known.push({ x: c.x, y: c.y });
       this.sure ||= c.confidence >= this.o.sureConfidence;
-      this.covered = false;
+      this.covered = this.hidden = false;
       this.isSure(events);
       if (this.reported >= this.o.maxDartsPerTurn) continue;
       this.reported++;

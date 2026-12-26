@@ -62,7 +62,7 @@ describe("at the start", () => {
     const s = setup(true);
     expect(s.look(NONE, 3)).toBe("ccc");
     expect(s.look(board(), 20)).toBe("C" + "c".repeat(19));
-    expect(s.twenty.current()).toEqual({ doubts: false, sees: true });
+    expect(s.twenty.current()).toEqual({ doubts: false, sees: true, whose: false });
   });
 
   it("lets one odd check stop nobody, and says nothing about it", () => {
@@ -109,11 +109,11 @@ describe("while it doubts", () => {
     const s = setup(false);
     s.look(board(), 3);
     s.look(NONE, 4);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false });
     s.look(NONE, 2);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: false, whose: false });
     s.look(board());
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false });
   });
 });
 
@@ -427,6 +427,245 @@ describe("in a game", () => {
     await g.look(board(4, 9), 10, D3);
     await g.look(board(), 10, D3);
     expect(g.turns).toEqual([["T20"], []]);
+  });
+
+  describe("after somebody was in front of the board", () => {
+    /** Ann has two darts in the score, and nobody sees the board for so many seconds. */
+    async function hidden(seconds: number) {
+      const g = await game();
+      await g.look(board(), 5, T20);
+      await g.look(board(), 5, T20, S6);
+      await g.look(NONE, seconds * 5);
+      return g;
+    }
+
+    it.each([4, 5, 7, 9, 11, 30])("doesn't give Bob's dart to Ann when hers are gone: %i seconds", async (seconds) => {
+      const g = await hidden(seconds);
+      await g.look(board(), 8, D3);
+      expect(g.turns).toEqual([["T20", "S6"], []]);
+      // He taps that one, and the next one counts.
+      await g.look(board(), 5, D3, S11);
+      expect(g.turns).toEqual([["T20", "S6"], ["S11"]]);
+    });
+
+    it("nor his second one, when there are only a few looks between them", async () => {
+      const g = await hidden(11);
+      await g.look(board(), 2, D3);
+      await g.look(board(), 8, D3, S11);
+      expect(g.turns).toEqual([["T20", "S6"], []]);
+    });
+
+    it("also when the board is somewhere else in the picture by then", async () => {
+      const g = await hidden(7);
+      await g.look(board(1, 60), 20, D3);
+      expect(g.turns).toEqual([["T20", "S6"], []]);
+    });
+
+    it.each([4, 5, 7, 9, 11, 30])("counts Ann's third when one of hers is still there: %i seconds", async (seconds) => {
+      const g = await hidden(seconds);
+      await g.look(board(), 4, S6, D3);
+      expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+    });
+
+    it("waits for a dart of hers that isn't seen at once, and then counts the new one", async () => {
+      const g = await hidden(5);
+      await g.look(board(), 4, D3);
+      expect(g.turns).toEqual([["T20", "S6"]]);
+      await g.look(board(), 1, D3, S6);
+      expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+    });
+
+    it("counts her third as before when it was only for a moment", async () => {
+      const g = await hidden(2);
+      await g.look(board(), 3, D3);
+      expect(g.turns).toEqual([["T20", "S6", "D3"]]);
+    });
+  });
+
+  it("never counts a dart in another board while somebody is in front of ours, and goes on with ours after it", async () => {
+    const theirs = { ...board(1, 500), elsewhere: true };
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(NONE, 50);
+    await g.look(theirs, 20, D3);
+    await g.look(theirs, 20, D3, S11);
+    expect(g.turns).toEqual([["T20"]]);
+    // Ann's dart is still there, and she throws on.
+    await g.look(board(), 5, T20);
+    await g.look(board(), 5, T20, S6);
+    expect(g.turns).toEqual([["T20", "S6"]]);
+    expect(g.says).toEqual([]);
+  });
+
+  it("leaves the turn to people when somebody says that the board is there now", async () => {
+    const moved = { ...board(1, 500), elsewhere: true };
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(NONE, 50);
+    await g.look(moved, 5, T20);
+    g.s.twenty.isOurs(g.s.twenty.place()!);
+    await g.look(moved, 10, T20, S6);
+    expect(g.turns).toEqual([["T20"]]);
+    expect(g.says).toEqual(["left g 0"]);
+    g.next();
+    await g.look(moved, 8);
+    await g.look(moved, 5, S11);
+    expect(g.turns).toEqual([["T20"], ["S11"]]);
+  });
+
+  describe("when it saw none of the darts of this turn", () => {
+    /** Ann tapped a dart that fell out, and nobody sees the board for so many seconds. */
+    async function hidden(seconds: number) {
+      const g = await game();
+      g.tap("MISS");
+      await g.look(board(), 5);
+      await g.look(NONE, seconds * 5);
+      return g;
+    }
+
+    it("counts the next one for the turn", async () => {
+      const g = await hidden(7);
+      await g.look(board(), 5, D3);
+      expect(g.turns).toEqual([["MISS", "D3"]]);
+    });
+
+    it("but not after more than 10 seconds, when it was there before anyone looked", async () => {
+      const g = await hidden(11);
+      await g.look(board(), 8, D3);
+      expect(g.turns).toEqual([["MISS"]]);
+      await g.look(board(), 5, D3, S11);
+      expect(g.turns).toEqual([["MISS", "S11"]]);
+    });
+  });
+
+  describe("with a board that can be another one than ours", () => {
+    const theirs = { ...board(1, 500), elsewhere: true };
+
+    it("asks whose it is, and counts nothing there, however well the check of the 20 would go", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      expect(s.look(theirs, 30)).toBe(".".repeat(30));
+      expect(s.checks()).toBe(1);
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+    });
+
+    /** The camera takes it from the next look on. */
+    const taken = board(1, 500);
+
+    it("checks the 20 there when a person says that it is ours, and then begins again", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      expect(s.look(theirs)).toBe("X");
+      // Nothing else shows until that is done.
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+      expect(s.look(taken, 3)).toBe("!Ccc");
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+    });
+
+    it("asks about the 20 when it doubts that after the answer, and counts nothing", () => {
+      const s = setup(true, false);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      s.look(theirs);
+      expect(s.look(taken, 20)).not.toMatch(/c/i);
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false });
+      s.twenty.answer();
+      expect(s.look(taken, 2)).toBe("!cc");
+    });
+
+    it("asks again when the camera sees one in yet another place by then", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      const pressed = s.twenty.place()!;
+      const third = { ...board(1, -400), elsewhere: true };
+      s.look(third);
+      s.twenty.isOurs(pressed);
+      expect(s.look(third, 10)).toBe(".".repeat(10));
+      expect(s.twenty.current().whose).toBe(true);
+      // And ours is still where it was.
+      expect(s.look(board(), 2)).toBe("~cc");
+    });
+
+    it("doesn't count in the old place either after the answer: the neighbours' board can be there now", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      s.look(theirs);
+      expect(s.look({ ...board(), elsewhere: true }, 10)).toBe(".".repeat(10));
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+    });
+
+    it("stops asking whose it is as soon as ours is back, also when it was bumped a little", () => {
+      const s = setup(false);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.look(board(0, 60));
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false });
+    });
+
+    it("doesn't ask it without a game any more: then it only checks the 20", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      expect(s.look(taken, 10)).toMatch(/C/);
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+    });
+
+    it("goes on without an answer when ours is back in its place", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      // Theirs hangs slanted: that says nothing about ours.
+      s.look({ ...board(14, 500), elsewhere: true }, 20);
+      expect(s.look(board(), 3)).toBe("~ccc");
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+      s.look(theirs, 5);
+      s.happens("6");
+      expect(s.look(board(), 3)).toBe("!ccc");
+    });
+  });
+
+  it("is sure of a board that it saw last where it checked it, also with somebody in front of it now", () => {
+    const s = setup(true);
+    const { isSure } = s.twenty;
+    expect(isSure()).toBe(false);
+    s.look(board());
+    expect(isSure()).toBe(true);
+    s.look(NONE, 50);
+    expect(isSure()).toBe(true);
+    // Another one, until it has checked that.
+    s.look(board(2, 300));
+    expect(isSure()).toBe(false);
+    s.look(board(2, 300), 8);
+    expect(isSure()).toBe(true);
+    s.now(false);
+    s.look(board(5), 9);
+    expect(isSure()).toBe(false);
+    s.twenty.answer();
+    expect(isSure()).toBe(true);
+    // In the same place, but the phone turned meanwhile.
+    const turned = setup(true);
+    turned.look(board(), 5);
+    turned.now(false);
+    turned.look(board(12, 9), 2);
+    for (const slant of [17, -14, -7]) turned.look(board(slant, 9));
+    turned.look(board(1), 12);
+    expect([turned.twenty.current().doubts, turned.twenty.isSure()]).toEqual([true, false]);
+    // After a start it has to see it first.
+    s.twenty.cameraStarts();
+    expect(isSure()).toBe(false);
+  });
+
+  it("begins again when the camera takes another board: what it knew was about the wrong one", () => {
+    const s = setup(true);
+    s.look(board(), 3);
+    s.twenty.answer();
+    s.twenty.otherBoard();
+    expect(s.look(board(2, 300), 3)).toBe("!Ccc");
   });
 
   /** The phone fell and stands somewhere else, with one dart of Ann in the score. */

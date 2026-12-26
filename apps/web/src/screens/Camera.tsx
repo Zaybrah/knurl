@@ -24,6 +24,7 @@ import { OnTv } from "../tvCamera/onTv";
 import { Twenty } from "../twenty";
 import { useCameraStatus } from "../useCameraStatus";
 import { visitEnds } from "../visitEnds";
+import { whichBoard } from "../whichBoard";
 import { cameraAllowed } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
@@ -165,6 +166,7 @@ export function Camera({ code }: { code: string }) {
   );
   const picture = useMemo(() => pictureGame(ahead), [ahead]);
   const twenty = useMemo(() => new Twenty((note) => log.twenty(note), happened.now), [log, happened]);
+  const board = useMemo(() => whichBoard(turn, twenty.isSure), [turn, twenty]);
   const model = useMemo(
     () =>
       cameraModelDetector(
@@ -189,8 +191,9 @@ export function Camera({ code }: { code: string }) {
         ),
         picture.taken,
         twenty,
+        board.now,
       ),
-    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, picture, onTv, twenty],
+    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, picture, onTv, twenty, board],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
@@ -230,6 +233,7 @@ export function Camera({ code }: { code: string }) {
       (e) => {
         const counts = emptyFirst.passes(e);
         log.saw(e, counts);
+        board.event(e, counts);
         if (counts) count(e);
       },
       // A dart that doesn't count is still one that the camera sees.
@@ -240,7 +244,7 @@ export function Camera({ code }: { code: string }) {
       drawingFailed,
       (e) => emptyFirst.passed && training?.event(e),
     );
-  }, [onEvent, model, modelViews, emptyFirst, log, ends, drawn, drawingFailed, training]);
+  }, [onEvent, model, modelViews, emptyFirst, log, board, ends, drawn, drawingFailed, training]);
   useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;

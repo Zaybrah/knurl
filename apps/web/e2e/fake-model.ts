@@ -9,7 +9,8 @@
  * camera shows.
  *
  * `confidence`: how sure it is of the tip. `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise, and `radius` as large as that part of what it looks at. With `blinded` it finds nothing in a picture that is mostly light,
- * such as a white wall.
+ * such as a white wall. With `blinded: "bull"` it only finds a board with a blue or white bull in the middle of what it
+ * looks at, so a board has a place in the picture.
  */
 
 const enc = new TextEncoder();
@@ -57,7 +58,7 @@ export function fakeModel({
   radius = 0.377,
 }: {
   dart?: boolean | "drawn";
-  blinded?: boolean;
+  blinded?: boolean | "bull";
   turned?: number;
   confidence?: number;
   radius?: number;
@@ -112,7 +113,15 @@ export function fakeModel({
     // How far the mean of the picture is below a half, times a lot, and between 0 and 1.
     ...(blinded
       ? [
-          bytes(1, node("Sub", ["half", "mean"], ["below"])),
+          ...(blinded === "bull"
+            ? [
+                bytes(1, node("Slice", ["image", "bull_from", "bull_to"], ["bull"])),
+                bytes(1, node("ReduceMean", ["bull"], ["bull_mean"])),
+                bytes(1, node("Sub", ["bull_mean", "half"], ["below"])),
+                bytes(5, tensor("bull_from", [4], INT64, int64s([0, 2, 316, 316]))),
+                bytes(5, tensor("bull_to", [4], INT64, int64s([1, 3, 324, 324]))),
+              ]
+            : [bytes(1, node("Sub", ["half", "mean"], ["below"]))]),
           bytes(1, node("Mul", ["below", "many"], ["much"])),
           bytes(1, node("Min", ["much", "one"], ["most"])),
           bytes(1, node("Max", ["most", "zero"], ["sees"])),

@@ -50,6 +50,16 @@ export interface DetectionResult {
   crop: Crop;
   /** The size of the frame, which all positions are in. */
   frame: { width: number; height: number };
+  /**
+   * It is another board than in the look before: it followed one outside the middle, and there is one in the middle, or it
+   * went back to the one that it followed before.
+   */
+  other?: boolean;
+  /**
+   * With BoardChoice "sure" or "ours": this isn't where our board was, and that one hasn't been seen for a while. It is
+   * another board, or somebody moved the phone. Only a person can say which: see takeThisBoard().
+   */
+  elsewhere?: boolean;
   /** Model run time and total time (crop + preprocess + model + decode), in ms. */
   inferenceMs: number;
   totalMs: number;
@@ -91,7 +101,24 @@ export interface DetectorOptions {
   warmup?: boolean;
 }
 
+/**
+ * Which board it may take, with trackBoard: another one can hang beside it. "any": whichever it finds. "known": once it
+ * knows one, only that one or one in the middle of the picture. "sure": the one it follows is ours, and one that is clearly
+ * somewhere else isn't, unless the wrong one was there first: see `previous` and `aside`. "ours": that can't be any more.
+ */
+export type BoardChoice = "any" | "known" | "sure" | "ours";
+
+/** Where a board was in a picture of this size, and when it was last seen there. */
+interface BoardPlace {
+  crop: Crop;
+  width: number;
+  height: number;
+  at: number;
+}
+
 export interface DetectOptions {
+  /** "any" without this. */
+  board?: BoardChoice;
   /** Look at exactly this square. */
   crop?: Crop;
   /** Asked between the steps. Once it says true, detect() rejects, so no result comes in after a stop. */
@@ -113,7 +140,19 @@ const CAL_RADIUS_IN_CROP = 0.377;
  * How much the middle of the picture is enlarged for an extra look when the centred square shows no board: a board
  * that is small in the picture, or narrow because the phone stands to the side, is too small for the model there.
  */
-const EXTRA_LOOKS = [1.5, 2];
+const CLOSER_LOOKS = [1.5, 2];
+/**
+ * While it follows a board outside the middle, it looks so often whether there is another one in the middle: somebody can
+ * have been in front of that one.
+ */
+const MIDDLE_AGAIN_MS = 2000;
+/**
+ * So long a board that is clearly somewhere else counts as no board at all: somebody is in front of ours for a moment, to
+ * take the darts out. After that people have to say which one it is.
+ */
+const ELSEWHERE_AFTER_MS = 10_000;
+/** Meanwhile it looks this often where ours was. Also where the one was that it followed before this one. */
+const HOME_AGAIN_MS = 2000;
 /**
  * A board that hangs more slanted than this in the picture (degrees) can have the wrong number for the 20. Lower stops
  * more of the wrong ones on a phone on its side, and more phones that only lean a little.
@@ -142,6 +181,22 @@ export class Detector {
   readonly backend: string;
   private lastCrop: Crop | null = null;
   private nextLook = 0;
+  /** Where the board was last, in a picture of this size, and when. */
+  private known: BoardPlace | null = null;
+  /**
+   * The board that it followed before it lost that one and found this one. Somebody can be in front of ours, so when there
+   * is a board in that place again it goes back. During a game only while it still sees this one: otherwise somebody can be
+   * in front of this one, and that is ours.
+   */
+  private previous: BoardPlace | null = null;
+  /** Since when it follows this board. */
+  private since = 0;
+  /** It follows a board that is clearly somewhere else than ours was. */
+  private away = false;
+  private homeAt = 0;
+  /** It found the board that it follows outside the middle. */
+  private aside = false;
+  private middleAt = 0;
   /** The last detect() that isn't done. */
   private last: Pass | null = null;
   /** The frame that is looked at, when it could change in the meantime. */
@@ -227,7 +282,15 @@ export class Detector {
 
   /** Forget the tracked crop (only used with trackBoard), e.g. after the phone was moved. */
   resetCrop(): void {
-    this.lastCrop = null;
+    this.lastCrop = this.known = this.previous = null;
+    this.aside = this.away = false;
+  }
+
+  /** A person says that the last result is about our board: somebody moved the phone. */
+  takeThisBoard(): void {
+    if (this.known && this.lastCrop) this.known = { ...this.known, crop: this.lastCrop, at: performance.now() };
+    this.previous = null;
+    this.aside = this.away = false;
   }
 
   /**
@@ -235,8 +298,9 @@ export class Detector {
    *
    * With an explicit crop, the model sees exactly that square. Otherwise it first looks
    * at the centred square of the frame (or the tracked crop, with trackBoard). If the
-   * centred square shows no board, it looks again at an enlarged middle: at each of
-   * EXTRA_LOOKS, or with trackBoard at one of them per frame, in turn. If the board it
+   * centred square shows no board, it looks again: closer by, at the whole picture and
+   * at both ends of it, or with trackBoard at one of them per frame, in turn. With
+   * trackBoard also where the board was last (see BoardChoice). If the board it
    * finds is off-centre or not at the scale the model was trained on, it runs one more
    * pass on a square fitted to the board, and only that result counts.
    *
@@ -305,7 +369,7 @@ export class Detector {
     this.input.fill(0);
   }
 
-  private async detectNow(frame: Frame, { crop, stopped }: DetectOptions): Promise<DetectionResult> {
+  private async detectNow(frame: Frame, { crop, stopped, board = "any" }: DetectOptions): Promise<DetectionResult> {
     const t0 = performance.now();
     if (crop) {
       const r = await this.runOnce(frame, crop, stopped);
@@ -314,18 +378,115 @@ export class Detector {
     const { width, height } = frameSize(frame);
     const square = centreSquare(width, height);
     const tracked = this.trackBoard ? this.lastCrop : null;
-    const extra = this.trackBoard ? [EXTRA_LOOKS[this.nextLook]!] : EXTRA_LOOKS;
-    let r = await this.look(frame, tracked ?? square, stopped);
+    const known = this.knownIn(width, height);
+    if (board === "ours" || !this.previous || !isIn(this.previous, width, height)) this.previous = null;
+    const { previous } = this;
+    const ours = board === "sure" || board === "ours" ? known : null;
+    if (!ours) this.away = false;
+    const isAt = (x: DetectionResult, place: BoardPlace) =>
+      x.boardFound && !isOther(nextCrop(x.calibration, width, height), place.crop);
+    const isElsewhere = (x: DetectionResult) => ours !== null && x.boardFound && !isAt(x, ours);
+    let elsewhere: DetectionResult | null = null;
+    /** Not another board, unless it follows that one already. */
+    const only = (x: DetectionResult): DetectionResult => {
+      if (this.away || !isElsewhere(x)) return x;
+      elsewhere ??= x;
+      return { ...x, boardFound: false, darts: [], others: [] };
+    };
+    let r = only(await this.look(frame, tracked ?? square, stopped));
     let inferenceMs = r.inferenceMs;
-    for (const zoom of tracked ? [] : extra) {
+    if (!tracked && r.boardFound) this.aside = false;
+    for (const { crop, aside } of tracked ? [] : this.otherPlaces(width, height, board)) {
       if (r.boardFound) break;
       await pause(stopped);
-      r = await this.look(frame, enlarged(square, zoom), stopped);
+      r = only(await this.look(frame, crop, stopped));
       inferenceMs += r.inferenceMs;
-      if (!r.boardFound) this.nextLook = (this.nextLook + 1) % EXTRA_LOOKS.length;
+      if (r.boardFound) this.aside = aside;
+      else this.nextLook++;
     }
-    if (this.trackBoard) this.lastCrop = r.boardFound ? nextCrop(r.calibration, width, height) : null;
-    return { ...r, inferenceMs, totalMs: performance.now() - t0 };
+    let other = false;
+    const aimedHere = previous !== null && tracked !== null && isNearer(tracked, previous.crop, width, height);
+    const old = this.away ? ours : aimedHere ? null : previous;
+    if (
+      tracked &&
+      r.boardFound &&
+      this.aside &&
+      !this.away &&
+      board !== "ours" &&
+      t0 - this.middleAt >= MIDDLE_AGAIN_MS
+    ) {
+      this.middleAt = t0;
+      await pause(stopped);
+      const middle = await this.look(frame, square, stopped);
+      inferenceMs += middle.inferenceMs;
+      if (middle.boardFound) {
+        const there = nextCrop(middle.calibration, width, height);
+        other = isOther(there, tracked) && (board !== "sure" || isNearer(there, tracked, width, height));
+      }
+      if (other) {
+        r = middle;
+        this.aside = false;
+        this.previous = null;
+      }
+    } else if (tracked && r.boardFound && old && !isAt(r, old) && t0 - this.homeAt >= HOME_AGAIN_MS) {
+      this.homeAt = t0;
+      await pause(stopped);
+      const home = await this.look(frame, old.crop, stopped);
+      inferenceMs += home.inferenceMs;
+      if (isAt(home, old)) r = home;
+    }
+    this.away &&= isElsewhere(r);
+    if (elsewhere && !r.boardFound && !tracked && ours && t0 - ours.at >= ELSEWHERE_AFTER_MS) {
+      r = elsewhere;
+      [this.away, this.homeAt] = [true, t0];
+    }
+    if (this.trackBoard) {
+      this.lastCrop = r.boardFound ? nextCrop(r.calibration, width, height) : null;
+      if (this.lastCrop && !this.away) {
+        const place = { crop: this.lastCrop, width, height, at: t0 };
+        if (known && !other && isOther(place.crop, known.crop)) other = this.changes(known, place);
+        // They aimed at this one. Not at once: it can be half a board behind somebody's arm.
+        const aimed = this.previous !== null && isNearer(place.crop, this.previous.crop, width, height);
+        if (aimed && t0 - this.since >= HOME_AGAIN_MS) this.previous = null;
+        this.known = place;
+      }
+      // First where it was.
+      else if (tracked) this.nextLook = 0;
+    }
+    const said = { ...(other && { other }), ...(this.away && { elsewhere: true }) };
+    return { ...r, ...said, inferenceMs, totalMs: performance.now() - t0 };
+  }
+
+  private knownIn(width: number, height: number) {
+    return this.known && isIn(this.known, width, height) ? this.known : null;
+  }
+
+  /** The board is suddenly somewhere else. Returns whether that is because it went back to the one before. */
+  private changes(from: BoardPlace, to: BoardPlace): boolean {
+    const back = this.previous !== null && !isOther(to.crop, this.previous.crop);
+    if (back) {
+      this.previous = null;
+      this.aside = false;
+    } else if (!this.previous || from.at - this.since >= ELSEWHERE_AFTER_MS) {
+      // Not when it followed that one only for a moment, such as half a board behind somebody's arm.
+      this.previous = from;
+    }
+    this.since = to.at;
+    return back;
+  }
+
+  /** Where to look when the middle shows no board: one of these places, or without trackBoard all of them. */
+  private otherPlaces(width: number, height: number, board: BoardChoice): { crop: Crop; aside: boolean }[] {
+    const square = centreSquare(width, height);
+    const closer = CLOSER_LOOKS.map((zoom) => ({ crop: enlarged(square, zoom), aside: false }));
+    const further = outsideMiddle(width, height).map((crop) => ({ crop, aside: true }));
+    if (!this.trackBoard) return [...closer, ...further];
+    const known = this.knownIn(width, height);
+    const before = this.previous ? [{ crop: this.previous.crop, aside: false }] : [];
+    const places = [...before, ...closer, ...(known && board !== "any" ? [] : further)];
+    // Every other time where it was: mostly it is back there.
+    const inTurn = known ? places.flatMap((place) => [{ crop: known.crop, aside: this.aside }, place]) : places;
+    return [inTurn[this.nextLook % inTurn.length]!];
   }
 
   /** The frame itself, or a copy when its picture can change while the model runs. */
@@ -478,9 +639,37 @@ export function cropsClose(a: Crop, b: Crop): boolean {
   return ratio > 0.9 && ratio < 1.1 && shift < 0.05;
 }
 
+/** Boards beside each other are at least as far apart as they are wide. The same one is measured almost in one place. */
+function isOther(a: Crop, b: Crop): boolean {
+  const apart = Math.hypot(a.x + a.size / 2 - (b.x + b.size / 2), a.y + a.size / 2 - (b.y + b.size / 2));
+  return apart > 0.4 * Math.max(a.size, b.size);
+}
+
+/** At least twice as near to the middle of the picture: people aim at their own board. */
+function isNearer(a: Crop, b: Crop, w: number, h: number): boolean {
+  const from = (c: Crop) => Math.hypot(c.x + (c.size - w) / 2, c.y + (c.size - h) / 2);
+  return from(a) < from(b) / 2;
+}
+
+const isIn = (place: BoardPlace, w: number, h: number) => place.width === w && place.height === h;
+
 export function centreSquare(w: number, h: number): Crop {
   const size = Math.min(w, h);
   return { x: (w - size) / 2, y: (h - size) / 2, size };
+}
+
+/**
+ * The whole picture as one square, for a large board that sticks out of the middle, and the squares at both ends, for a
+ * smaller one. Nothing in a picture that is almost square itself.
+ */
+function outsideMiddle(w: number, h: number): Crop[] {
+  const [size, long] = [Math.min(w, h), Math.max(w, h)];
+  if (long < 1.1 * size) return [];
+  return [
+    { x: (w - long) / 2, y: (h - long) / 2, size: long },
+    { x: 0, y: 0, size },
+    { x: w - size, y: h - size, size },
+  ];
 }
 
 /** The middle of a square, `zoom` times enlarged. */
