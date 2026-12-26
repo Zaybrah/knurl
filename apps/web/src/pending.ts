@@ -1,5 +1,6 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
 import type { CameraView } from "./cameraView";
+import { isComputersTurn } from "./computersTurn";
 import { dartsIn, turnDarts, windowState, type Dart, type EnteredVisit, type GameState } from "@knurl/rules";
 
 /** Where a queued command was meant to go: the game, and the turn and darts in it when it was made. */
@@ -26,14 +27,18 @@ export type QueuedCommand = QueueInput & { id: string; op: string; expect: Expec
 
 /**
  * The game as it will be once the queued commands are applied in order, as the server will apply them,
- * and which darts in it are still waiting. Commands for another game are left out.
+ * and which darts in it are still waiting. Commands for another game are left out, and so is what changes nothing because
+ * the computer is up: only a person starts the next leg after it won one.
  */
 export function withPending(snapshot: GameSnapshot, pending: readonly QueuedCommand[]) {
   const window = fromSnapshot(snapshot);
   const mine = pending.filter((c) => c.expect.game === snapshot.id);
   if (mine.length === 0) return { game: windowState(window), waiting: () => false };
   const turns = [...window.turns];
+  const hasComputer = snapshot.config.kind === "x01" && snapshot.config.computer !== undefined;
   for (const c of mine) {
+    const now = hasComputer && windowState({ ...window, turns });
+    if (now && isComputersTurn(now) && (c.type !== "takeout" || c.view || now.legWinner === null)) continue;
     const last = turns.length - 1;
     const current = turns[last]!;
     // A dart after an entered visit, or a visit after darts, is refused by the server: left out here too.

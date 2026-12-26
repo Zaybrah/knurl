@@ -4,6 +4,7 @@ import type { ServerMessage } from "@knurl/protocol";
 import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { COMPUTERS_TURN, computersTurn, doubleTap, isComputersTurn } from "../computersTurn";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
@@ -156,7 +157,11 @@ export function Camera({ code }: { code: string }) {
       () => (ahead()?.testEvening ? false : turn()),
       onWait,
       modelViews.emptyBoard,
-      () => ahead()?.expect.darts ?? 0,
+      // The computer's darts were never in the board, and its turn is never left to people.
+      () => {
+        const now = ahead();
+        return now && !isComputersTurn(now.game) ? now.expect.darts : 0;
+      },
       onLeft,
     );
   }, [turn, ahead, modelViews, ends]);
@@ -189,7 +194,7 @@ export function Camera({ code }: { code: string }) {
             // get the wrong numbers.
             training?.look(result, counts && picture.isSame() ? frame : null, () => {
               const now = ahead();
-              if (!now || now.game.finished) return null;
+              if (!now || now.game.finished || isComputersTurn(now.game)) return null;
               return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
             });
           },
@@ -241,7 +246,8 @@ export function Camera({ code }: { code: string }) {
         board.event(e, counts);
         // A dart that was set aside after a takeout is of the turn after that, which `ahead` knows already.
         const now = e.type === "dart" ? picture.place() : ahead();
-        aside.event(e, counts && now && !now.testEvening ? now.expect : null);
+        const asks = counts && now && !now.testEvening && !isComputersTurn(now.game);
+        aside.event(e, asks ? now.expect : null);
         if (counts) count(e);
       },
       // A dart that doesn't count is still one that the camera sees.
@@ -293,6 +299,11 @@ export function Camera({ code }: { code: string }) {
   useEffect(() => onTv.camera(looking, seen), [onTv, looking, seen]);
   useEffect(() => () => onTv.close(), [onTv]);
 
+  const computer = computersTurn(game, room.waitsForDarts);
+  const isNextLeg = computer === "won";
+  const afterNextLeg = useMemo(() => doubleTap(), []);
+  useEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
+
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
   const players = game?.log.config.players ?? [];
@@ -318,6 +329,7 @@ export function Camera({ code }: { code: string }) {
       </select>
     </label>
   );
+  const canTap = connected && computer === null;
   const scoring = game && !game.finished && (
     <>
       <div className="camera-slots">
@@ -328,23 +340,23 @@ export function Camera({ code }: { code: string }) {
           label="This visit"
         />
       </div>
-      <div className="remote-board" aria-disabled={!connected}>
+      <div className="remote-board" aria-disabled={!canTap}>
         <Board
-          onSelect={connected ? (s) => manual.tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
+          onSelect={canTap ? (s) => manual.tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
           hit={current?.darts.at(-1) ? [current.darts.at(-1)!.segment] : []}
           label="Dartboard. Tap where the dart landed."
         />
       </div>
       <div className="remote-actions" style={{ gridTemplateColumns: "1fr 1.6fr" }}>
-        <Button onClick={() => manual.tap({ segment: "MISS" })} disabled={!connected}>
+        <Button onClick={() => manual.tap({ segment: "MISS" })} disabled={!canTap}>
           Miss
         </Button>
         <Button
-          variant={game.turnClosed ? "primary" : "secondary"}
-          onClick={() => manual.takeout()}
-          disabled={!connected}
+          variant={isNextLeg || computer === "waits" || (game.turnClosed && !computer) ? "primary" : "secondary"}
+          onClick={() => (isNextLeg || afterNextLeg.isOver()) && manual.takeout()}
+          disabled={!connected || computer === "throws"}
         >
-          Darts out
+          {isNextLeg ? "Next leg" : "Darts out"}
         </Button>
       </div>
     </>
@@ -368,6 +380,7 @@ export function Camera({ code }: { code: string }) {
         waiting={waiting}
         leftToPeople={leavesTurn !== null}
         missesDart={missesDart !== null}
+        computer={computer}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
         source={sourceChoice}
@@ -415,8 +428,13 @@ export function Camera({ code }: { code: string }) {
       ) : (
         <>
           <h2 className="remote-name" data-testid="camera-player">
-            {players[game.currentPlayer]} to throw
+            {computer ? COMPUTERS_TURN[computer].status : `${players[game.currentPlayer]} to throw`}
           </h2>
+          {computer && COMPUTERS_TURN[computer].line && (
+            <p className="does-it-count" role="status">
+              {COMPUTERS_TURN[computer].line}
+            </p>
+          )}
           {scoring}
         </>
       )}

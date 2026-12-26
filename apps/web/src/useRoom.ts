@@ -42,6 +42,8 @@ export interface RoomConnection {
   fourthDart: number | null;
   /** The turn of which a camera asks whether its darts are out: it won't end by itself. */
   dartsOut: number | null;
+  /** The computer's turn, when it hasn't begun because a camera still sees the darts of the turn before. */
+  waitsForDarts: number | null;
   /** The game as the server last sent it (without queued commands). */
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
@@ -119,6 +121,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
   const [dartsOut, setDartsOut] = useState<number | null>(null);
+  const [waitsForDarts, setWaitsForDarts] = useState<number | null>(null);
   const testRef = useRef(false);
   const [clientId, setClientId] = useState<string | null>(null);
   const [snapshot, setSnapshotState] = useState<GameSnapshot | null>(null);
@@ -251,6 +254,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           setSnapshot(m.game);
           setFourthDart(m.fourthDart ?? null);
           setDartsOut(m.dartsOut ?? null);
+          setWaitsForDarts(m.waitsForDarts ?? null);
           if (!synced.current) {
             synced.current = true;
             flush();
@@ -395,6 +399,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     snapshot,
     fourthDart,
     dartsOut,
+    waitsForDarts,
     game,
     error: error?.message ?? null,
     pending,

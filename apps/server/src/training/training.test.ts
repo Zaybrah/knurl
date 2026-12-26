@@ -102,6 +102,10 @@ async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, di
       outMode: "double",
     };
     const log = { config: { ...config, legs: 1 }, turns: [[]] } as unknown as Parameters<Store["startGame"]>[2];
+    // The middle turn is the computer's.
+    const computer = { players: ["Annemarie", "Computer"], computer: { player: 1, average: 40 } };
+    const turns = [[{ segment: "S20" }], [{ segment: "S5" }], []];
+    store.startGame("ROOM22", "g_computer", { config: { ...log.config, ...computer }, turns } as typeof log, null);
     for (const [id, room] of [
       ["g_first", "ROOM22"],
       ["g_second", "ROOM22"],
@@ -410,6 +414,14 @@ describe("what is stored", () => {
     rmSync(join(s.base, "training", "pictures"), { recursive: true });
     const res = await s.send(key);
     expect([res.statusCode, res.json()]).toEqual([500, { error: "The server couldn't do that" }]);
+  });
+
+  it("takes none of a turn of the computer: its darts aren't in the board", async () => {
+    const s = await start();
+    const { key } = await s.addPhone();
+    const code = async (turn: number) => (await s.send(key, { game: "g_computer", turn })).statusCode;
+    expect([await code(0), await code(1), await code(2)]).toEqual([201, 410, 201]);
+    expect(s.files()).toHaveLength(2);
   });
 
   it("takes only a whole picture that belongs to a game of that room, and nothing extra", async () => {

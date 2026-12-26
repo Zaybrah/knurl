@@ -161,6 +161,20 @@ describe("fromFrameDetector", () => {
     expect(counted()).toBe(1);
   });
 
+  it("says that such a dart was set aside when nothing counted in that visit", async () => {
+    const [a, b] = [tip(0, -103), tip(60, 0)];
+    const asides = (events: DetectorEvent[]) => events.filter((e) => e.type === "aside").length;
+    const early = await slowly();
+    await early.look(frame());
+    await early.look(frame(a), () => early.d.visitOver!(true));
+    for (let i = 0; i < 6; i++) await early.look(frame(a));
+    expect([early.counted(), asides(early.events)]).toEqual([0, 1]);
+    // Not for the visit after it.
+    await early.look(frame(a, b), () => early.d.visitOver!());
+    for (let i = 0; i < 6; i++) await early.look(frame(a, b));
+    expect([early.counted(), asides(early.events)]).toEqual([0, 1]);
+  });
+
   it("does so for each of two that come right after each other", async () => {
     const { d, look, counted } = await slowly();
     const a = tip(0, -103);

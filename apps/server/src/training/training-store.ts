@@ -110,6 +110,8 @@ export interface TrainingOptions {
   now?: () => number;
   /** A game's turns as they are now, or null when it isn't a game of this room, or no longer. */
   turnsOf: (room: string, game: string) => readonly Turn[] | null;
+  /** Whether the computer played this turn: none of its darts is in the board. */
+  isComputers?: (game: string, turn: number) => boolean;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
 }
 
@@ -348,7 +350,7 @@ export class TrainingStore {
     from: number,
   ): Promise<Saved> {
     const turnsNow = () => this.o.turnsOf(info.room, info.game);
-    if (!turnsNow()) return "gone";
+    if (!turnsNow() || this.o.isComputers?.(info.game, info.turn)) return "gone";
     const bytes = onDisk(jpeg.data.length);
     if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
     const id = randomBytes(16).toString("hex");
