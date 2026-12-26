@@ -1,6 +1,7 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import type { DetectorStatus } from "@knurl/protocol/detector";
+import { askCamera, cameraGives, sizeAtMost, sizeNow } from "../cameraSize";
 import { reportError } from "../errors";
 import { boardSquare } from "../training/square";
 import { Measuring } from "./measure";
@@ -17,6 +18,8 @@ const PICTURES_PER_SECOND = 15;
 const KEY = "knurl.onTv";
 /** A browser can bring back a closed page with all it had. After this long it isn't the same visit any more. */
 const FORGET_MS = 2 * 60_000;
+/** The result of ?measure, while it tries something for which a phone can load the page again. */
+const MEASURED_KEY = "knurl.measured";
 const SAVE_MS = 10_000;
 /** `me`: the last name of this page in the room, which can still be in the list for a moment. */
 interface Saved {
@@ -42,6 +45,15 @@ export interface OnTvState {
 /** Only some browsers say. */
 const battery = async () =>
   (await (navigator as { getBattery?: () => Promise<{ charging: boolean; level: number }> }).getBattery?.()) ?? null;
+
+function inTab(key: string, value: string | null): void {
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
+  } catch {
+    // Private mode: it lasts until the page is closed or loaded again.
+  }
+}
 
 function saved(room: string): Saved | null {
   try {
@@ -77,6 +89,16 @@ export class OnTv {
       return pictures === null ? null : { of: now, pictures };
     },
     model: () => this.model,
+    camera: () => ({ now: sizeNow(this.video), most: sizeAtMost(this.video), gives: cameraGives(this.video) }),
+    ask: (large) => askCamera(this.video, large),
+    keep: (result) => inTab(MEASURED_KEY, result),
+    kept: () => {
+      try {
+        return sessionStorage.getItem(MEASURED_KEY);
+      } catch {
+        return null;
+      }
+    },
     browser: navigator.userAgent,
   });
   private send: (m: ClientMessageInput) => void = () => undefined;
@@ -190,12 +212,12 @@ export class OnTv {
   }
 
   /** The model looked at this picture of the camera. */
-  look({ boardFound, calibration, frame, backend }: DetectionResult, video: HTMLVideoElement): void {
+  look({ boardFound, calibration, frame, backend, totalMs }: DetectionResult, video: HTMLVideoElement): void {
     try {
       const at = performance.now();
       this.tv.looked(at);
       if (this.state.on && Date.now() - this.savedAt > SAVE_MS) this.save();
-      this.measuring.looked(at);
+      this.measuring.looked(at, totalMs);
       this.model = backend;
       if (video !== this.video) {
         this.count?.stop();
@@ -320,13 +342,8 @@ export class OnTv {
 
   private save(): void {
     this.savedAt = Date.now();
-    try {
-      const s: Saved = { room: this.room, me: this.me, at: this.savedAt };
-      if (this.state.on) sessionStorage.setItem(KEY, JSON.stringify(s));
-      else sessionStorage.removeItem(KEY);
-    } catch {
-      // Private mode: it lasts until the page is closed or loaded again.
-    }
+    const s: Saved = { room: this.room, me: this.me, at: this.savedAt };
+    inTab(KEY, this.state.on ? JSON.stringify(s) : null);
   }
 
   /** Only which step and what kind of error: a browser can put an address from this home in its message. */

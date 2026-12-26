@@ -3,6 +3,7 @@ import type { GameCommand, ServerMessage } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
+import type { PictureSize } from "./cameraSize";
 import type { QueuedCommand } from "./pending";
 import type { TwentyNote } from "./twenty";
 
@@ -135,12 +136,20 @@ export class CameraLog {
     return this.store();
   }
 
-  frame(r: DetectionResult, width: number, height: number): void {
+  /** `sizes`: what the camera says about its picture. Only asked when it is written down. */
+  frame(
+    r: DetectionResult,
+    width: number,
+    height: number,
+    sizes: () => { now: PictureSize | null; most: PictureSize | null } = () => ({ now: null, most: null }),
+  ): void {
     if (!this.state.recording) return;
     const { backend } = r;
     const camera = `${width}x${height} ${backend}`;
     if (camera !== this.camera || this.sinceCamera >= SAY_AGAIN_BYTES) {
-      this.write({ type: "camera", width, height, backend });
+      const { now, most } = sizes();
+      const largest = most && { maxWidth: most.width, maxHeight: most.height, maxFps: most.fps };
+      this.write({ type: "camera", width, height, fps: now?.fps, ...largest, backend });
       this.board = [];
       this.sinceCamera = 0;
     }

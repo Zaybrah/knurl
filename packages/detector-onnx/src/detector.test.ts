@@ -169,6 +169,22 @@ describe("looking again when the centred square shows no board", () => {
     expect(looks).toHaveLength(2);
   });
 
+  it.each([
+    ["larger", 2 * W, 2 * H],
+    ["higher", W, 2 * H],
+    ["wider", 2 * W, H],
+    ["upright", H, W],
+  ])(
+    "starts in the middle again when the picture gets %s, and not in the square of before",
+    async (_, width, height) => {
+      const d = await detector(() => needsPixels(seen(0, 0.6, { x: W / 2 + 60 }), 200));
+      for (let i = 0; i < 2; i++) expect((await d.detect(frame)).boardFound).toBe(true);
+      looks = [];
+      await d.detect({ width, height } as OffscreenCanvas);
+      expect(looks[0]).toEqual(centreSquare(width, height));
+    },
+  );
+
   it("without tracking, tries both in the same call, so the result depends only on the frame", async () => {
     const points = seen(0, 0.25);
     const d = await detector(() => needsPixels(points, 300), false);

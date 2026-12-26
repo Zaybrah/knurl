@@ -23,6 +23,7 @@ import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/u
 import { OnTv } from "../tvCamera/onTv";
 import { Twenty } from "../twenty";
 import { AsideDart } from "../asideDart";
+import { sizeAtMost, sizeNow } from "../cameraSize";
 import { useCameraStatus } from "../useCameraStatus";
 import { visitEnds } from "../visitEnds";
 import { whichBoard } from "../whichBoard";
@@ -175,9 +176,10 @@ export function Camera({ code }: { code: string }) {
       cameraModelDetector(
         modelViews.emptyBoard,
         drawingLast<[DetectionResult, HTMLVideoElement, CanvasImageSource | null, boolean]>(
-          (result, _video, _frame, counts) => {
+          (result, video, _frame, counts) => {
             if (counts) emptyFirst.look(result);
-            log.frame(result, result.frame.width, result.frame.height);
+            const { width, height } = result.frame;
+            log.frame(result, width, height, () => ({ now: sizeNow(video), most: sizeAtMost(video) }));
           },
           (result, video) => drawn.seen(result, result.frame, video.clientWidth / result.frame.width),
           drawingFailed,

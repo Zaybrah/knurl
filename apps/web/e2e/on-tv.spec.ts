@@ -478,7 +478,7 @@ test("measures the camera with one button, shows that it does, and gives a resul
   await noProblems(p.camera, "before measuring");
   await shot(p.camera, "measure-before");
   await p.camera.getByRole("button", { name: "Start measuring" }).click();
-  await expect(p.camera.getByText("Measuring, part 1 of 3: without video.")).toBeVisible();
+  await expect(p.camera.getByText("Measuring, part 1 of 4: without video.")).toBeVisible();
   await expect(p.camera.getByTestId("measure-left")).toHaveText(/^4:5\d left\.$/);
   await noProblems(p.camera, "measuring");
   await shot(p.camera, "measuring");
@@ -500,7 +500,7 @@ test("measures the camera with one button, shows that it does, and gives a resul
   await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
   await p.camera.getByRole("button", { name: "Start measuring" }).click();
   await p.camera.evaluate(() => void Object.assign(window, { later: 5 * 60_000 }));
-  await expect(p.camera.getByText("Measuring, part 2 of 3: with video.")).toBeVisible();
+  await expect(p.camera.getByText("Measuring, part 2 of 4: with video.")).toBeVisible();
   await expect(p.sign).toHaveText("On TV", { timeout: 20_000 });
   await p.camera.waitForTimeout(1000);
   const [[before], from] = [await tv.shown(), Date.now()];
@@ -511,5 +511,65 @@ test("measures the camera with one button, shows that it does, and gives a resul
   const sent = Number(/With video[^]*? {2}pictures sent: ([\d.]+) a second/.exec(text)?.[1]);
   expect(Math.abs(sent - seen), `${sent} sent, ${seen} seen\n${text}`).toBeLessThan(3);
   expect(sent).toBeGreaterThan(1);
+  await p.ctx.close();
+});
+
+test("ends the measurement with a larger picture of the camera, and then counts on with the usual one", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const p = await start(browser, { viewport: SIZES["320x568"] });
+  await p.camera.addInitScript(() => {
+    const now = performance.now.bind(performance);
+    const page = Object.assign(window, { later: 0 });
+    performance.now = () => now() + page.later;
+    // The stand-in camera gives what it is asked for.
+    MediaStreamTrack.prototype.applyConstraints = function (asked) {
+      const { canvas } = this as CanvasCaptureMediaStreamTrack;
+      const [width, height] = [asked!.width, asked!.height].map((side) => (side as { ideal: number }).ideal);
+      Object.assign(canvas, { width, height });
+      canvas.getContext("2d")!.setTransform(width! / 1920, 0, 0, width! / 1920, 0, 0);
+      return Promise.resolve();
+    };
+  });
+  await p.camera.goto(`/r/${p.code}/camera?measure`);
+  await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
+  await p.camera.getByRole("button", { name: "Start measuring" }).click();
+  for (const [part, minutes] of [
+    ["2 of 4: with video.", 5],
+    ["3 of 4: without video.", 15],
+    ["4 of 4: with a larger picture.", 20],
+  ] as const) {
+    await p.camera.waitForTimeout(1000);
+    await p.camera.evaluate((later) => void Object.assign(window, { later }), minutes * 60_000);
+    await expect(p.camera.getByText(`Measuring, part ${part}`)).toBeVisible();
+  }
+  await expect(p.camera.getByTestId("measure-left")).toHaveText(/^1:5\d left\.$/, { timeout: 15_000 });
+  // It sees the board where it is, and not where that was in the smaller picture.
+  const middle = async (selector: string) => {
+    const { x, y, width, height } = (await p.camera.locator(selector).first().boundingBox())!;
+    return [x + width / 2, y + height / 2];
+  };
+  const apart = async () => {
+    const [lines, picture] = [await middle(".camera-lines__line"), await middle(".camera-picture")];
+    return Math.hypot(lines[0]! - picture[0]!, lines[1]! - picture[1]!);
+  };
+  await expect.poll(apart).toBeLessThan(6);
+  await noProblems(p.camera, "with a larger picture");
+  await shot(p.camera, "measure-larger");
+  await p.camera.waitForTimeout(3000);
+  await p.camera.evaluate(() => void Object.assign(window, { later: 22 * 60_000 }));
+  const result = p.camera.getByLabel("The result");
+  await expect(result).toHaveValue(/\nIts picture afterwards: 1920 x 1080/, { timeout: 15_000 });
+  await expect(result).toHaveValue(
+    /\nWith a larger picture, 2:0\d: [\d.]+ looks a second[^]*\n {2}one look: \d+ ms, the middle one\n {2}asked for 3840 x 2160, got 3840 x 2160/,
+  );
+  await expect(result).toHaveValue(/\nThe camera's picture: 1920 x 1080/);
+  await noProblems(p.camera, "measured with a larger picture");
+  await shot(p.camera, "measured-larger");
+  if (process.env.SHOTS) console.log(await result.inputValue());
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await putDart(p.camera, true);
+  await expect(p.camera.getByText("451").first()).toBeVisible();
   await p.ctx.close();
 });
