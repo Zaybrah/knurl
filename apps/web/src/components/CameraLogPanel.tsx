@@ -80,8 +80,8 @@ export function CameraLogPanel({ log, available }: { log: CameraLog; available: 
       <div className="stack">
         <p className="muted">
           Helps find out why a dart was scored wrong, and improve the camera. It records the darts the camera saw and
-          when, where the board was in the picture, what this phone sent, and the score. No pictures or names. The log
-          stays on this phone; save it as a file to share it.
+          when, where the board was in the picture, how large that picture is and can be, what this phone sent, and the
+          score. No pictures or names. The log stays on this phone; save it as a file to share it.
         </p>
         <p className="muted">{recording ? "Recording. It continues if this page reloads." : "Recording is off."}</p>
         {full && (

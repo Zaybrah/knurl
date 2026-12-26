@@ -1,14 +1,29 @@
-/** What the video costs the camera model: how often it looks without video, with it, and without it again. */
+import type { PictureSize } from "../cameraSize";
+
+/**
+ * What the video costs the camera model: how often it looks without video, with it, and without it again. And at the end
+ * what a larger picture of the camera costs.
+ */
 
 const MINUTE = 60_000;
 export const PLAN = [
   { video: false, ms: 5 * MINUTE },
   { video: true, ms: 10 * MINUTE },
   { video: false, ms: 5 * MINUTE },
+  { video: false, ms: 2 * MINUTE, large: true },
 ] as const;
 /** The lowest speed is over so long: that is what decides whether a dart is missed. */
 const SPAN_MS = 5000;
 const TICK_MS = 250;
+/** A camera that says nothing for so long doesn't change any more. */
+const NO_ANSWER_MS = 15_000;
+
+interface PlannedPart {
+  video: boolean;
+  ms: number;
+  /** With a larger picture of the camera. The last part: whatever goes wrong there, the others are done. */
+  large?: boolean;
+}
 
 export interface Part {
   video: boolean;
@@ -24,6 +39,10 @@ export interface Part {
   /** Pictures that left the phone, and in how much time. */
   sent: number;
   sentMs: number;
+  /** How long each look took, in ms. */
+  took: number[];
+  /** Only with a larger picture: what came of it. `trouble`: why it stopped early, or never began. */
+  large?: { got: PictureSize | null; trouble: string | null };
 }
 
 const perSecond = (looks: number, ms: number) => (ms > 0 ? (looks * 1000) / ms : 0);
@@ -42,24 +61,47 @@ export function lowest({ looks, ms }: Pick<Part, "looks" | "ms">): number {
   return least === Infinity ? perSecond(looks.length, ms) : least;
 }
 
+const middle = (numbers: readonly number[]) => [...numbers].sort((a, b) => a - b)[numbers.length >> 1];
+const said = (size: PictureSize | null) =>
+  size
+    ? `${size.width} x ${size.height}${size.fps === undefined ? "" : `, ${size.fps} a second`}`
+    : "the browser doesn't say";
+
 /** More than this only says that it went wrong all the time. */
 const MAX_NOTES = 60;
 
 /** As text to copy. Nothing in it says where someone is: no address and no room. */
 export function measured(
   parts: readonly Part[],
-  about: { battery: string; browser: string; model: string | null; notes: readonly { at: number; what: string }[] },
+  about: {
+    battery: string;
+    browser: string;
+    model: string | null;
+    notes: readonly { at: number; what: string }[];
+    /** The camera's picture during the first parts, and the largest that it says it can give. */
+    picture: PictureSize | null;
+    most: PictureSize | null;
+    /** After the part with a larger picture. */
+    afterwards?: string;
+  },
 ): string {
-  const { battery, browser, model, notes } = about;
+  const { battery, browser, model, notes, picture, most, afterwards } = about;
   const one = (n: number) => n.toFixed(1);
   const lines = parts.flatMap((part) => {
+    const { large } = part;
+    const asked = large ? [`  asked for 3840 x 2160${large.got ? `, got ${said(large.got)}` : ""}`] : [];
+    const trouble = large?.trouble ? [`  ${large.trouble}`] : [];
+    if (large && part.looks.length === 0) return ["With a larger picture: not measured", ...asked, ...trouble];
     const minutes = Array.from({ length: Math.max(1, Math.ceil((part.ms - SPAN_MS) / MINUTE)) }, (_, i) => {
       const n = part.looks.filter((t) => t >= i * MINUTE && t < (i + 1) * MINUTE).length;
       return one(perSecond(n, Math.min(MINUTE, part.ms - i * MINUTE)));
     });
     return [
-      `${part.video ? "With" : "Without"} video, ${clock(part.ms)}: ${one(perSecond(part.looks.length, part.ms))} looks a second, lowest ${one(lowest(part))}`,
+      `${large ? "With a larger picture" : part.video ? "With video" : "Without video"}, ${clock(part.ms)}: ${one(perSecond(part.looks.length, part.ms))} looks a second, lowest ${one(lowest(part))}`,
       `  each minute: ${minutes.join(" ")}`,
+      ...(part.took.length > 0 ? [`  one look: ${Math.round(middle(part.took)!)} ms, the middle one`] : []),
+      ...asked,
+      ...trouble,
       `  pictures sent: ${part.sentMs > 0 ? `${one(perSecond(part.sent, part.sentMs))} a second` : part.shownMs > 0 ? "the browser doesn't say" : "none"}`,
       ...(part.video ? [`  on the TV for ${clock(part.shownMs)}, times stopped by itself: ${part.stops}`] : []),
       ...(part.hiddenMs >= 1000 ? [`  the page was out of view for ${clock(part.hiddenMs)}`] : []),
@@ -69,6 +111,9 @@ export function measured(
     "Knurl: the camera with and without video",
     ...lines,
     ...(notes.length > 0 ? ["The picture:", ...notes.map(({ at, what }) => `  ${clock(at)} ${what}`)] : []),
+    `The camera's picture: ${said(picture)}`,
+    `The largest that the camera says it can give: ${said(most)}`,
+    ...(afterwards === undefined ? [] : [`Its picture afterwards: ${afterwards}`]),
     `Model: ${model === null ? "it didn't look" : model === "webgpu" ? "WebGPU" : model.toUpperCase()}`,
     `Battery: ${battery}`,
     `Browser: ${browser}`,
@@ -92,12 +137,20 @@ export interface Measurable {
   sent(): Promise<{ of: unknown; pictures: number } | null>;
   /** What runs the camera model, null before it looked. */
   model(): string | null;
+  /** The camera's picture now, the largest it says it can give, and whether it still gives one. */
+  camera(): { now: PictureSize | null; most: PictureSize | null; lives: boolean };
+  /** Asks the camera for a larger picture, or for the usual one again. Rejects when it refuses. */
+  ask(large: boolean): Promise<void>;
+  /** Keeps this result when the page is loaded again, until `null`. */
+  keep(result: string | null): void;
+  /** What was kept before the page was loaded again. */
+  kept(): string | null;
   browser: string;
 }
 
 export interface Measurement {
   /** Null when nothing is being measured. */
-  now: { part: number; of: number; video: boolean; leftMs: number } | null;
+  now: { part: number; of: number; video: boolean; large?: boolean; leftMs: number } | null;
   /** To copy, once it is done or stopped. */
   result: string | null;
 }
@@ -120,11 +173,17 @@ export class Measuring {
   private battery: Promise<Battery | null> = Promise.resolve(null);
   private wasOn = false;
   private sent: { of: unknown; pictures: number; at: number } | null = null;
+  /** The camera's picture before it was asked for a larger one. */
+  private picture: PictureSize | null = null;
+  /** The camera was asked for a larger picture, and that hasn't come yet. */
+  private asking = false;
 
   constructor(
     private readonly page: Measurable,
-    private readonly plan: readonly { video: boolean; ms: number }[] = PLAN,
-  ) {}
+    private readonly plan: readonly PlannedPart[] = PLAN,
+  ) {
+    this.state = { now: null, result: page.kept() };
+  }
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -137,6 +196,8 @@ export class Measuring {
     this.wasOn = wasOn;
     this.parts = [];
     this.notes = [];
+    this.asking = false;
+    this.page.keep(null);
     this.startedAt = performance.now();
     this.battery = this.page.battery().catch(() => null);
     this.next();
@@ -144,8 +205,11 @@ export class Measuring {
   }
 
   /** The model looked at a picture. */
-  readonly looked = (at: number): void => {
-    if (this.state.now) this.parts.at(-1)!.looks.push(at - this.began);
+  readonly looked = (at: number, tookMs: number): void => {
+    if (!this.state.now || this.asking) return;
+    const part = this.parts.at(-1)!;
+    part.looks.push(at - this.began);
+    part.took.push(tookMs);
   };
 
   note(what: string): void {
@@ -159,18 +223,78 @@ export class Measuring {
     this.count();
     clearInterval(this.timer);
     this.page.turn(this.wasOn);
-    const { parts, notes } = this;
-    const about = { browser: this.page.browser, model: this.page.model(), notes };
+    const { parts } = this;
+    const wasLarge = parts.at(-1)!.large !== undefined;
+    const about = this.about();
     this.set({ now: null, result: measured(parts, { ...about, battery: "one moment" }) });
-    void Promise.all([this.battery, this.page.battery().catch(() => null)]).then(([before, after]) => {
+    // Going back can also go wrong.
+    if (wasLarge) this.page.keep(measured(parts, { ...about, battery: "not known" }));
+    const back = wasLarge ? this.answer(false).then((trouble) => this.afterwards(trouble)) : undefined;
+    void Promise.all([this.battery, this.page.battery().catch(() => null), back]).then(([before, after, then]) => {
       const text =
         before && after ? `${say(before)} at the start, ${say(after)} at the end` : "the browser doesn't say";
-      if (!this.state.now && this.parts === parts)
-        this.set({ now: null, result: measured(parts, { ...about, battery: text }) });
+      const all = { ...about, battery: text, ...(then !== undefined && { afterwards: then }) };
+      if (this.state.now || this.parts !== parts) return;
+      const result = measured(parts, all);
+      this.set({ now: null, result });
+      // Without a camera the page has to be loaded again, and then the result is still there.
+      if (wasLarge) this.page.keep(this.page.camera().lives ? null : result);
     });
   };
 
+  private about() {
+    const [{ most, now }, { browser, notes }] = [this.page.camera(), { browser: this.page.browser, notes: this.notes }];
+    return { browser, notes, model: this.page.model(), picture: this.picture ?? now, most };
+  }
+
+  private afterwards(trouble: string | null): string {
+    const { now, lives } = this.page.camera();
+    if (!lives) return "none, the camera stopped. Load the page again to go on";
+    return `${said(now)}${trouble ? ` (${trouble})` : ""}`;
+  }
+
+  /** What went wrong when it asked the camera for that, or null. */
+  private answer(large: boolean): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve("the camera didn't answer"), NO_ANSWER_MS);
+    });
+    // Only the kind of error: a browser can say more about the camera in its message.
+    const asked = this.page.ask(large).then(
+      () => null,
+      (e: unknown) => `the camera refused (${e instanceof Error ? e.name : typeof e})`,
+    );
+    return Promise.race([asked, late]).finally(() => clearTimeout(timer));
+  }
+
+  /** The last part. A phone can load the page again when this takes too much memory, so what there is so far is kept. */
+  private async larger(part: Part & { large: NonNullable<Part["large"]> }): Promise<void> {
+    this.asking = true;
+    this.picture = this.page.camera().now;
+    part.large.trouble = "the page was loaded again while it tried this";
+    this.page.keep(measured(this.parts, { ...this.about(), battery: "not known" }));
+    part.large.trouble = "stopped before the camera answered";
+    const trouble = await this.answer(true);
+    // Someone stopped it meanwhile, and measures again.
+    if (this.parts.at(-1) !== part) return;
+    const { now, lives } = this.page.camera();
+    const area = (size: PictureSize | null) => (size ? size.width * size.height : 0);
+    part.large.got = now;
+    part.large.trouble =
+      trouble ??
+      (!lives ? "the camera stopped" : area(now) > area(this.picture) ? null : "the picture didn't get larger");
+    if (part.large.trouble) return this.stop();
+    this.asking = false;
+    this.began = this.tickedAt = performance.now();
+  }
+
   private tick(): void {
+    if (this.asking) return;
+    const { large } = this.parts.at(-1)!;
+    if (large && !this.page.camera().lives) {
+      large.trouble = "the camera stopped during this";
+      return this.stop();
+    }
     this.count();
     void this.countSent(this.parts.at(-1)!);
     const part = this.plan[this.parts.length - 1]!;
@@ -179,13 +303,17 @@ export class Measuring {
   }
 
   private next(): void {
-    const { video } = this.plan[this.parts.length]!;
-    this.parts.push({ video, ms: 0, looks: [], shownMs: 0, stops: 0, hiddenMs: 0, sent: 0, sentMs: 0 });
+    const { video, large } = this.plan[this.parts.length]!;
+    const part = { ...{ video, ms: 0, looks: [], took: [], shownMs: 0, stops: 0, hiddenMs: 0, sent: 0, sentMs: 0 } };
+    const tries = { got: null, trouble: null };
+    this.parts.push(large ? { ...part, large: tries } : part);
     this.sent = null;
     this.began = this.tickedAt = performance.now();
     this.was = "other";
     this.page.turn(video);
     this.tell();
+    const now = this.parts.at(-1)!;
+    if (now.large) void this.larger(now as Part & { large: NonNullable<Part["large"]> });
   }
 
   private count(): void {
@@ -211,10 +339,11 @@ export class Measuring {
   }
 
   private tell(): void {
-    const { video, ms } = this.plan[this.parts.length - 1]!;
+    const { video, large, ms } = this.plan[this.parts.length - 1]!;
     const leftMs = Math.ceil((ms - this.parts.at(-1)!.ms) / 1000) * 1000;
     if (this.state.now?.part === this.parts.length && this.state.now.leftMs === leftMs) return;
-    this.set({ now: { part: this.parts.length, of: this.plan.length, video, leftMs }, result: null });
+    const now = { part: this.parts.length, of: this.plan.length, video, ...(large && { large }), leftMs };
+    this.set({ now, result: null });
   }
 
   private set(state: Measurement): void {

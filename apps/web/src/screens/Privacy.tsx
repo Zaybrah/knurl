@@ -54,15 +54,16 @@ export function Privacy() {
           is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model;
           on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for training
           pictures also keeps its key, whether saving is on, the pictures it still has to send, and when it last saved
-          pictures of the whole view. While its page is open, a camera phone remembers whether "Show on the TV" is on.
-          The app's own files are cached, so it starts quickly and keeps working offline.
+          pictures of the whole view. While its page is open, a camera phone remembers whether "Show on the TV" is on,
+          and can keep the result of a speed measurement that someone started on it. The app's own files are cached, so
+          it starts quickly and keeps working offline.
         </li>
         <li>
           A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong
           and to improve the camera. It is off until you start it. It holds the darts found in each frame, where the
-          board is in the picture, what the phone sent and the score, but no pictures, player names or room code. It
-          stays in the browser's storage on that phone until you delete it, and is never sent to the server: you save it
-          as a file yourself.
+          board is in the picture, how large the camera's picture is and can be, what the phone sent and the score, but
+          no pictures, player names or room code. It stays in the browser's storage on that phone until you delete it,
+          and is never sent to the server: you save it as a file yourself.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>

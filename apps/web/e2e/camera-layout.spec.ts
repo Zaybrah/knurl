@@ -6,7 +6,7 @@ import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { dartsInScene, putDart } from "./drawn-dart";
-import { fakeModel } from "./fake-model";
+import { fakeModel, SMALL } from "./fake-model";
 import { apiRoom, expectOpen, SEES_BOARD } from "./helpers";
 
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
@@ -37,12 +37,12 @@ async function open(
     // A test can change the app's own files on their way.
     serviceWorkers: "block",
   });
-  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, small: true }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
   await dartsInScene(ctx, dart);
-  await ctx.addInitScript(() => {
+  await ctx.addInitScript((small) => {
     localStorage.setItem("knurl.cameraSource", "model");
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [1920, 1080];
@@ -53,11 +53,16 @@ async function open(
     const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
     const draw = () => {
       // Pointed at the wall, with the board out of the picture: it is found beside the middle too. Or at the board.
-      // More of the wall around the same board: the camera's picture is larger. Not wider than this, or the board is
-      // outside the middle of it.
-      if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [3360, 2520];
-      c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
+      c.save();
+      c.fillStyle = page.away ? "#e9e4da" : page.small ? "#00f" : "#5b4a3a";
       c.fillRect(0, 0, canvas.width, canvas.height);
+      if (page.small && !page.away) {
+        // The phone is far away. The wall further from the board is blue, for the stand-in model.
+        c.fillStyle = "#5b4a3a";
+        c.fillRect(650, 230, 620, 620);
+        c.translate(960 * (1 - small), 540 * (1 - small));
+        c.scale(small, small);
+      }
       const middle = page.away ? 3000 : 960;
       const ring = (r: number, inner: number, odd: string, even: string) => {
         for (let i = 0; i < 20; i++) {
@@ -81,6 +86,7 @@ async function open(
       // A live camera is never perfectly still.
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
       c.fillRect(500, 60, 40, 40);
+      c.restore();
     };
     draw();
     setInterval(draw, 100);
@@ -100,7 +106,7 @@ async function open(
         real.apply(this, args);
       };
     }
-  });
+  }, SMALL);
   const board = await ctx.newPage();
   await board.setViewportSize({ width: 640, height: 800 });
   const code = await apiRoom(board);

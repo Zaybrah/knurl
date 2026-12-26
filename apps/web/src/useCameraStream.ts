@@ -1,14 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { CAMERA_SIZE } from "./cameraSize";
 
 /** When something keeps pausing the video, the page starts it again at most this often. */
 const PLAY_EVERY_MS = 1000;
-
-/**
- * Browsers often give 640x480 when no size is asked for. The model looks at a 640 px square with the board's
- * double ring about 483 px across; at 1080p the board has that detail once it fills about 45% of the short
- * side. A larger frame would only be scaled down. "ideal" lets a camera without this size give what it has.
- */
-const CAMERA_SIZE = { width: { ideal: 1920 }, height: { ideal: 1080 } };
 
 /** Browsers only give a page the camera over HTTPS (or on localhost). */
 export const cameraAllowed = () => window.isSecureContext && !!navigator.mediaDevices;

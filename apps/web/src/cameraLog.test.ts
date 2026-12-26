@@ -269,6 +269,24 @@ it("writes only what it knows of each command, whatever else is in it", async ()
   });
 });
 
+it("says how large the camera's picture is and can be, as far as the browser says so", async () => {
+  const log = new CameraLog(memory().pieces);
+  log.start({});
+  let asked = 0;
+  const sizes = () => {
+    asked++;
+    return { now: { width: 1920, height: 1080, fps: 30 }, most: { width: 4032, height: 3024 } };
+  };
+  log.frame(seen(), 1920, 1080, sizes);
+  log.frame(seen(), 1920, 1080, sizes);
+  expect(asked).toBe(1);
+  log.frame(seen(), 1280, 720);
+  const [first, second] = (await lines(log)).filter((l) => l.type === "camera");
+  expect(first).toMatchObject({ width: 1920, height: 1080, fps: 30, maxWidth: 4032, maxHeight: 3024 });
+  expect(first).not.toHaveProperty("maxFps");
+  expect(Object.keys(second!).sort()).toEqual(["backend", "height", "t", "type", "width"]);
+});
+
 it("keeps names and the camera's secret id out of the file", async () => {
   const log = new CameraLog(memory().pieces);
   log.start({});

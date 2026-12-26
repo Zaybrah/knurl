@@ -10,7 +10,8 @@
  *
  * `confidence`: how sure it is of the tip. `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise, and `radius` as large as that part of what it looks at. With `blinded` it finds nothing in a picture that is mostly light,
  * such as a white wall. With `blinded: "bull"` it only finds a board with a blue or white bull in the middle of what it
- * looks at, so a board has a place in the picture.
+ * looks at, so a board has a place in the picture. With `small` it finds one of `SMALL` times that size when the corner of
+ * what it looks at is blue, so the scene can have a board that is far away (only with a drawn dart).
  */
 
 const enc = new TextEncoder();
@@ -49,6 +50,9 @@ const valueInfo = (name: string, dims: number[]) => {
   return cat(str(1, name), bytes(2, bytes(1, cat(int(1, FLOAT), bytes(2, shape)))));
 };
 
+/** How large the double ring is then, as a part of the usual one. */
+export const SMALL = 0.425;
+
 export function fakeModel({
   dart = true,
   blinded = false,
@@ -56,24 +60,29 @@ export function fakeModel({
   confidence = 0.9,
   // The detector fits its next look around a board of this size, so it stays where it is.
   radius = 0.377,
+  small = false,
 }: {
   dart?: boolean | "drawn";
   blinded?: boolean | "bull";
   turned?: number;
   confidence?: number;
   radius?: number;
+  small?: boolean;
 } = {}): Uint8Array {
   const g = 160;
   const c = 80;
   // Calibration top, bottom, left and right, then the dart tip.
   const r = radius * g;
-  const points = [-9, 171, 261, 81].map((deg) => {
-    const a = ((deg + turned) * Math.PI) / 180;
-    return { x: c + r * Math.sin(a), y: c - r * Math.cos(a) };
-  });
+  const board = (r: number) =>
+    [-9, 171, 261, 81].map((deg) => {
+      const a = ((deg + turned) * Math.PI) / 180;
+      return { x: c + r * Math.sin(a), y: c - r * Math.cos(a) };
+    });
+  const points = board(r);
   if (dart) points.push({ x: c, y: c });
+  if (small) points.push(...board(SMALL * r));
   // [batch, channel, y, x], and where in that cell the point is.
-  const peaks = points.map((p, i) => [0, i, Math.floor(p.y), Math.floor(p.x)]);
+  const peaks = points.map((p, i) => [0, i % 5, Math.floor(p.y), Math.floor(p.x)]);
   const inCell = points.flatMap(({ x, y }) => {
     const [row, column] = [Math.floor(y), Math.floor(x)];
     return [
@@ -84,7 +93,10 @@ export function fakeModel({
   const zero = tensor("", [1], FLOAT, floats([0]));
   const graph = cat(
     bytes(1, node("ConstantOfShape", ["peaks_shape"], ["p0"], [tensorAttr("value", zero)])),
-    bytes(1, node("ScatterND", ["p0", "peak_at", dart === "drawn" ? "peak_seen" : "peak_value"], ["p1"])),
+    bytes(
+      1,
+      node("ScatterND", ["p0", "peak_at", small ? "peak_all" : dart === "drawn" ? "peak_seen" : "peak_value"], ["p1"]),
+    ),
     // How far the green in the middle is above a half, times a lot, and between 0 and 1. For the tip only, the last peak.
     ...(dart === "drawn"
       ? [
@@ -104,7 +116,27 @@ export function fakeModel({
           bytes(5, tensor("mid_one", [], FLOAT, floats([1]))),
           bytes(5, tensor("mid_flat", [1], INT64, int64s([1]))),
           bytes(5, tensor("peak_tip", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i === 4 ? confidence : 0))))),
-          bytes(5, tensor("peak_board", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i === 4 ? 0 : 0.9))))),
+          bytes(5, tensor("peak_board", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i < 4 ? 0.9 : 0))))),
+        ]
+      : []),
+    // The same for the blue in the corner: then the other four points take the place of the usual ones.
+    ...(small
+      ? [
+          bytes(1, node("Slice", ["image", "corner_from", "corner_to"], ["corner"])),
+          bytes(1, node("ReduceMean", ["corner"], ["corner_mean"])),
+          bytes(1, node("Sub", ["corner_mean", "mid_half"], ["corner_above"])),
+          bytes(1, node("Mul", ["corner_above", "mid_many"], ["corner_much"])),
+          bytes(1, node("Min", ["corner_much", "mid_one"], ["corner_most"])),
+          bytes(1, node("Max", ["corner_most", "zero"], ["is_blue"])),
+          bytes(1, node("Reshape", ["is_blue", "mid_flat"], ["is_blue_1"])),
+          bytes(1, node("Mul", ["is_blue_1", "peak_other"], ["other_seen"])),
+          bytes(1, node("Add", ["other_seen", "peak_seen"], ["peak_all"])),
+          bytes(5, tensor("corner_from", [4], INT64, int64s([0, 2, 0, 0]))),
+          bytes(5, tensor("corner_to", [4], INT64, int64s([1, 3, 8, 8]))),
+          bytes(
+            5,
+            tensor("peak_other", [peaks.length], FLOAT, floats(peaks.map((_, i) => (i < 4 ? -0.9 : i > 4 ? 0.9 : 0)))),
+          ),
         ]
       : []),
     // Uses the image (times zero), so the graph has no unused input.

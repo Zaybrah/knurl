@@ -180,6 +180,8 @@ interface Pass {
 export class Detector {
   readonly backend: string;
   private lastCrop: Crop | null = null;
+  /** The size of the last picture: `lastCrop` is in its pixels. */
+  private lastFrame = { width: 0, height: 0 };
   private nextLook = 0;
   /** Where the board was last, in a picture of this size, and when. */
   private known: BoardPlace | null = null;
@@ -381,6 +383,9 @@ export class Detector {
     }
     const { width, height } = frameSize(frame);
     const square = centreSquare(width, height);
+    // The phone was turned, or its camera gives another size.
+    if (width !== this.lastFrame.width || height !== this.lastFrame.height) this.lastCrop = null;
+    this.lastFrame = { width, height };
     const tracked = this.trackBoard ? this.lastCrop : null;
     if (board !== "any" && !this.playing && this.mine) {
       // The board of the last game is still ours. When it follows another one by now, people have to say whose that is.

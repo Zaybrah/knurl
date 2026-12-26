@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { expect, type Browser, type Page } from "@playwright/test";
 import { dartsInScene } from "./drawn-dart";
-import { fakeModel } from "./fake-model";
+import { fakeModel, SMALL } from "./fake-model";
 import { apiRoom, expectOpen } from "./helpers";
 
 export const shot = async (page: Page, name: string) => {
@@ -47,7 +47,13 @@ export async function phone(
 ) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
   const body = Buffer.from(
-    fakeModel({ dart: "drawn", blinded: only ? "bull" : true, confidence, ...(close && { radius: 0.45 }) }),
+    fakeModel({
+      dart: "drawn",
+      blinded: only ? "bull" : true,
+      confidence,
+      small: !only,
+      ...(close && { radius: 0.45 }),
+    }),
   );
   let downloads = 0;
   // Also without one: the server under test may have it.
@@ -58,7 +64,7 @@ export async function phone(
   });
   await dartsInScene(ctx, dart);
   await ctx.addInitScript(
-    ([source, https, mayUse, knurlEnoughLooks, only]) => {
+    ([source, https, mayUse, knurlEnoughLooks, only, small]) => {
       Object.assign(window, { knurlEnoughLooks });
       if (source && !localStorage.getItem("knurl.cameraSource")) localStorage.setItem("knurl.cameraSource", source);
       if (!https) Object.defineProperty(window, "isSecureContext", { value: false });
@@ -81,11 +87,16 @@ export async function phone(
       };
       setInterval(() => {
         if (page.frozen) return;
-        // More of the wall around the same board: the camera's picture is larger. Not wider than this, or the board is
-        // outside the middle of it.
-        if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [3360, 2520];
-        c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
+        c.save();
+        c.fillStyle = page.away ? "#e9e4da" : page.small ? "#00f" : "#5b4a3a";
         c.fillRect(0, 0, canvas.width, canvas.height);
+        if (page.small && !page.away) {
+          // The phone is far away. The wall further from the board is blue, for the stand-in model.
+          c.fillStyle = "#5b4a3a";
+          c.fillRect(650, 230, 620, 620);
+          c.translate(960 * (1 - small), 540 * (1 - small));
+          c.scale(small, small);
+        }
         if (!page.away) {
           disc(500, "#111");
           disc(407, "#2a8a52");
@@ -102,6 +113,7 @@ export async function phone(
         }
         c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
         c.fillRect(500 + 200 * Math.random(), 60, 40, 40);
+        c.restore();
       }, 100);
       navigator.mediaDevices.getUserMedia = () => {
         page.cameras++;
@@ -109,7 +121,7 @@ export async function phone(
         return Promise.resolve(canvas.captureStream(10));
       };
     },
-    [chose, secure, allowed, enoughLooks, only] as const,
+    [chose, secure, allowed, enoughLooks, only, SMALL] as const,
   );
   const tv = await ctx.newPage();
   await tv.setViewportSize({ width: 1280, height: 720 });
