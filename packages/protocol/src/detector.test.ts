@@ -233,6 +233,23 @@ describe("fromFrameDetector", () => {
     expect(counted()).toBe(2);
   });
 
+  it("knows nothing of a Next from before it began again, or from before a start", async () => {
+    const { d, look, counted, events } = await slowly();
+    const a = tip(0, -103);
+    // Whoever hears of this dart has to decide whose it is, and needs to hear when it is taken out.
+    await look(frame());
+    await look(null, () => d.visitOver!());
+    await look({ ...frame(a), after: "again" });
+    for (let i = 0; i < 2; i++) await look(frame(a));
+    expect(counted()).toBe(1);
+
+    await d.stop();
+    d.visitOver!();
+    await d.start({ video: {}, emit: (e) => events.push(e), signal: controller().signal });
+    for (let i = 0; i < 3; i++) await look(frame(a));
+    expect(counted()).toBe(2);
+  });
+
   it("takes a dart that is new after a gap for an old one, and still sees when the darts of the visit are out", async () => {
     const { look, counted, events } = await slowly();
     const [a, b] = [tip(0, -103), tip(60, 0)];
