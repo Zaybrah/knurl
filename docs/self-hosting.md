@@ -172,7 +172,7 @@ node apps/server/src/training/fetch-evenings.ts --server https://knurl.example.c
 
 - **The code is only in that file,** not in the command or an address. Make sure that nobody else can read the file.
 - **It deletes nothing on the server,** and an evening that it fetched counts as downloaded at `/training`.
-- **An evening is fetched 6 hours after its last picture,** when nothing can be added to it any more. `--going` fetches it now.
+- **An evening is fetched 6 hours after its last picture or log,** when nothing can be added to it any more. `--going` fetches it now.
 - **It prints one line per evening,** and keeps them in `summary.txt`: how many games, pictures and logs, and whether they may be used for training. There are no names in it.
 - **When something is deleted on the server,** the copy of that evening is fetched again without it. Of an evening that is gone altogether it only says so: you delete the copy yourself.
 
