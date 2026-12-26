@@ -150,6 +150,8 @@ export function cameraModelDetector(
           busy?.();
           if (r.other) twenty.otherBoard();
           const says = twenty.look(r, performance.now());
+          // Somebody said that this is our board: before that it only waits.
+          if (r.elsewhere && says !== "waits") loaded.takeThisBoard();
           let counts = says === "counts";
           if (says === "check") {
             const check = await loaded.checkTwenty(r, { stopped, busy }).catch(failed);

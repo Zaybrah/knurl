@@ -10,36 +10,62 @@ const WIDTH = 576;
 const HEIGHT = (WIDTH * PART_MM.height) / PART_MM.width;
 const DRAW_EVERY_MS = 100;
 
-/** `readable`: the numbers are in the picture. `saysWhy`: nothing else on the page says that the camera isn't counting. */
-export const twentyQuestion = ({ readable, saysWhy }: { readable: boolean; saysWhy: boolean }): string =>
-  `${saysWhy ? "The camera isn't counting yet. " : ""}${
+interface Asking {
+  /** The numbers are in the picture. */
+  readable: boolean;
+  /** Nothing else on the page says that the camera isn't counting. */
+  saysWhy: boolean;
+  /** It can be another board than ours, so that comes first. Only during a game. */
+  whose: boolean;
+}
+
+export const twentyQuestion = ({ readable, saysWhy, whose }: Asking): string => {
+  if (whose)
+    return `The camera lost your board and found one in another place. ${readable ? "Whose is this?" : "Aim the phone at your own board."}`;
+  return `${saysWhy ? "The camera isn't counting yet. " : ""}${
     readable
       ? "Which number is between the blue lines?"
       : "The numbers aren't in the picture: move the phone back a little."
   }`;
+};
+
+const TWENTY = {
+  reminder: "Look closely: it decides every score.",
+  right: "20",
+  other: "Another number",
+  advice:
+    "Another number, or none to read? Put the phone straight, with the real 20 at the top of the picture. Does it have to stay on its side? Then turn off the rotation lock.",
+};
+const WHOSE = {
+  reminder: "Every board looks like this, so check where the phone points.",
+  right: "Ours",
+  other: "Another board",
+  advice:
+    "Another board? Someone may be in front of yours. The camera goes on by itself when it sees your board in its old place. Was the phone moved? Aim it at your board and answer again.",
+};
 
 /**
  * Asks which number the camera takes for the 20, with that part of its picture large enough to read. An open question
  * with two equal answers: people press a "Yes" without looking. The advice comes after it, because the phone is often
- * straight already.
+ * straight already. In the same way it asks whose board this is, when it can be another one.
  */
 export function IsThisThe20({
   twenty,
   video,
   question,
   saysWhy,
+  whose,
   away,
-  onTwenty,
-}: {
+  onRight,
+}: Omit<Asking, "readable"> & {
   twenty: Twenty;
   video: RefObject<HTMLVideoElement | null>;
   /** For the page, to bring the question into view. */
   question: RefObject<HTMLParagraphElement | null>;
-  saysWhy: boolean;
   /** The board isn't in view, because someone moves the phone: only the advice shows, and stays where it is. */
   away: boolean;
-  /** Someone read a 20: what they saw then. */
-  onTwenty: (place: BoardPlace) => void;
+  /** Someone read a 20, or says that it is our board: what they saw then. */
+  onRight: (place: BoardPlace) => void;
 }) {
   const [seen] = useState(() => new SeenPlace());
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -76,14 +102,17 @@ export function IsThisThe20({
     safely();
     return () => clearInterval(timer);
   }, [twenty, video, seen]);
+  // A press that was meant for one question is no answer to the other.
+  useEffect(() => seen.shows(null, performance.now()), [seen, whose]);
   const pressed = () => {
     const place = seen.read(performance.now());
-    if (place) onTwenty(place);
+    if (place) onRight(place);
   };
   const showAdvice = () => {
     advice.current!.focus({ preventScroll: true });
     advice.current!.scrollIntoView({ block: "nearest" });
   };
+  const text = whose ? WHOSE : TWENTY;
   return (
     <div className={away ? "the-20 is-away" : "the-20"} data-testid="is-this-the-20">
       <p
@@ -94,7 +123,7 @@ export function IsThisThe20({
         tabIndex={-1}
         data-testid="the-20-question"
       >
-        {twentyQuestion({ readable, saysWhy })}
+        {twentyQuestion({ readable, saysWhy, whose })}
       </p>
       <div className="the-20__ask" hidden={!readable}>
         <div className="the-20__part" role="img" aria-label="The part of the board that the camera takes for the 20">
@@ -105,7 +134,7 @@ export function IsThisThe20({
           </svg>
         </div>
         <p id="the-20-reminder" className="camera-reminder">
-          Look closely: it decides every score.
+          {text.reminder}
         </p>
         <div
           className="the-20__answers"
@@ -113,13 +142,12 @@ export function IsThisThe20({
           aria-labelledby="the-20-question"
           aria-describedby="the-20-reminder"
         >
-          <Button onClick={pressed}>20</Button>
-          <Button onClick={showAdvice}>Another number</Button>
+          <Button onClick={pressed}>{text.right}</Button>
+          <Button onClick={showAdvice}>{text.other}</Button>
         </div>
       </div>
       <p ref={advice} tabIndex={-1} data-testid="the-20-advice">
-        Another number, or none to read? Put the phone straight, with the real 20 at the top of the picture. Does it
-        have to stay on its side? Then turn off the rotation lock.
+        {text.advice}
       </p>
     </div>
   );

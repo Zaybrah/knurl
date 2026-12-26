@@ -26,6 +26,9 @@ it("isn't sure any more when the camera starts again, or in the next game", () =
   let turn: string | false = "g 0";
   const board = whichBoard(() => turn);
   board.event(dart, true);
+  // After a doubt it begins again with the same board.
+  board.event({ ...starting, again: true }, true);
+  expect(board.now()).toBe("ours");
   board.event(starting, true);
   expect(board.now()).toBe("known");
   board.event(dart, true);

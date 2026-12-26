@@ -18,7 +18,8 @@ export function whichBoard(turn: () => string | false | null) {
     },
     /** `counts`: it is for the game, and not from before the camera started (see EmptyFirst). */
     event: (e: DetectorEvent, counts: boolean): void => {
-      if (e.type === "status" && e.status === "starting") counted = false;
+      // Not when it begins again after a doubt: then it is still the same board, or the one that a person chose.
+      if (e.type === "status" && e.status === "starting" && !e.again) counted = false;
       else if (e.type === "dart" && counts) counted = true;
     },
   };

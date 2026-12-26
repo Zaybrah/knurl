@@ -138,6 +138,7 @@ export const COUNTS = "Counting darts";
 /** Its darts are in the score already, or will be: tapping them would count them twice. */
 const ANOTHER_COUNTS = { status: "Not counting yet", line: "Another camera counts.", unsure: true } as const;
 export const CHECK_THE_20 = "Check the 20";
+export const WHOSE_BOARD = "Whose board?";
 /** The status above it is a button then, for this line too. */
 export const PRESS_HERE = "Press here.";
 
