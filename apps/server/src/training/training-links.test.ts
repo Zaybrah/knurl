@@ -210,16 +210,23 @@ it("keeps what is only for testing out of the training folder, and says when bot
   expect((await names()).every((f) => f.startsWith("training/") && !f.includes("split"))).toBe(true);
 });
 
-it("fixes an evening of phones that are all only for testing", async () => {
+it("keeps the owner's own choice for an evening apart from what its phones allow", async () => {
   const s = await start();
   const friend = await s.addPhoneByLink();
   await s.send(friend.key);
   const evening = async () => (await s.overview()).evenings[0]!;
   const { id } = await evening();
-  expect(await evening()).toMatchObject({ testOnly: true, test: true });
-  expect((await s.owner("PATCH", `/evenings/${id}`, { testOnly: false })).statusCode).toBe(409);
+  const folders = async () => [...(await s.unzipped()).keys()].slice(1).map((f) => f.split("/")[0]);
+  const choose = async (testOnly: boolean) => (await s.owner("PATCH", `/evenings/${id}`, { testOnly })).statusCode;
+  expect(await evening()).toMatchObject({ testOnly: false, test: false, testPhones: [friend.id] });
+  expect(new Set(await folders())).toEqual(new Set(["test-only"]));
+  // In advance: it stays so when the phone's user allows training later.
+  expect(await choose(true)).toBe(204);
   await s.ask("PATCH", "/phone", `Bearer ${friend.key}`, { allows: true });
-  expect(await evening()).toMatchObject({ testOnly: false, test: false });
+  expect(await evening()).toMatchObject({ testOnly: true, testPhones: [] });
+  expect(new Set(await folders())).toEqual(new Set(["test-only"]));
+  expect(await choose(false)).toBe(204);
+  expect(new Set(await folders())).toEqual(new Set(["training"]));
 });
 
 it("lets a phone stop and delete everything of itself, and says whether there are copies", async () => {

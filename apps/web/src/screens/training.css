@@ -40,6 +40,21 @@
   margin: 0;
   accent-color: var(--k-brass);
 }
+/* A text of several lines: the box stays beside the first one. */
+.training-check--long {
+  align-items: flex-start;
+  padding: var(--k-space-2) 0;
+}
+.training-copy p:empty {
+  display: none;
+}
+.training-link {
+  padding-top: var(--k-space-3);
+  border-top: 1px solid var(--k-line);
+}
+.training-link__qr {
+  width: 200px;
+}
 .training-block {
   display: grid;
   gap: var(--k-space-2) var(--k-space-5);

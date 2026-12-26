@@ -14,6 +14,41 @@ export interface TrainingKey {
   deletes?: number;
 }
 
+/**
+ * What stays of a phone that was turned off, until the server has deleted all of it. `copies`: the pictures and logs are
+ * deleted, and whether they were downloaded before.
+ */
+export interface LeavingKey {
+  key: string;
+  copies?: boolean;
+  /** It was asked before, and the answer got lost. */
+  asked?: boolean;
+}
+const LEAVING = "knurl.training.leaving";
+
+export function leavingKey(): LeavingKey | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LEAVING) ?? "null") as Partial<LeavingKey> | null;
+    if (typeof saved?.key !== "string") return null;
+    return {
+      key: saved.key,
+      ...(typeof saved.copies === "boolean" && { copies: saved.copies }),
+      ...(saved.asked === true && { asked: true }),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLeaving(leaving: LeavingKey | null): void {
+  try {
+    if (leaving) localStorage.setItem(LEAVING, JSON.stringify(leaving));
+    else localStorage.removeItem(LEAVING);
+  } catch {
+    // Then it can't be tried again after a reload. The page says that it isn't deleted yet.
+  }
+}
+
 export function savedKey(): TrainingKey | null {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<TrainingKey> | null;

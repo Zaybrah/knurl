@@ -205,8 +205,9 @@ export interface EveningInfo {
   phones: number[];
   /** Those of which nothing may be trained on, whatever `testOnly` says. */
   testPhones: number[];
+  /** What the owner of the server chose for the evening. */
   testOnly: boolean;
-  /** People scored by hand here, or all its phones are only for testing: so it stays test only. */
+  /** People scored by hand here, so it stays test only. */
   test: boolean;
   going: boolean;
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
@@ -952,7 +953,6 @@ export class TrainingStore {
     return rows.map(({ test_only, test, ...e }) => {
       const phones = this.phonesOf(e.id);
       const testPhones = phones.filter((id) => tests.has(id));
-      const fixed = test === 1 || testPhones.length === phones.length;
       return {
         ...e,
         phones,
@@ -962,8 +962,8 @@ export class TrainingStore {
           e.id,
         ),
         takenBack: this.takenBack(e.id),
-        testOnly: test_only === 1 || fixed,
-        test: fixed,
+        testOnly: test_only === 1,
+        test: test === 1,
         going: this.now() - e.to < EVENING_GAP_MS,
       };
     });
@@ -1006,12 +1006,9 @@ export class TrainingStore {
     return { used: this.used(), max: this.maxBytes };
   }
 
-  /**
-   * `fixed`: a real test evening, of which the pictures in the training would make the test worth nothing. Or one of
-   * phones that are only for testing.
-   */
+  /** `fixed`: a real test evening. Its pictures in the training would make the test worth nothing. */
   setTestOnly(evening: string, testOnly: boolean): "done" | "gone" | "fixed" {
-    const e = this.evenings().find(({ id }) => id === evening);
+    const [e] = this.all<{ test: number }>("SELECT test FROM evenings WHERE id = ?", evening);
     if (!e) return "gone";
     if (e.test && !testOnly) return "fixed";
     this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening);

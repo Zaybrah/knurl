@@ -1,0 +1,331 @@
+/**
+ * A phone that is turned on with a link: the part of /training where the owner makes one, and /training/phone, where
+ * someone reads it and says yes. SHOTS=<folder> saves screenshots.
+ */
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import {
+  addPhone,
+  asOwner,
+  drawnPicture,
+  playedRoom,
+  sendLog,
+  sendPicture,
+  TRAINING_CODE,
+  TRAINING_URL,
+  trainingServer,
+} from "./training-server";
+
+const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/link-${name}.png`, fullPage: true });
+};
+const noProblems = async (page: Page, state: string) => {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(
+    violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`),
+    state,
+  ).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state} fits`).toBe(true);
+};
+/** Answers the next question, and returns what it was. */
+const answer = (page: Page, yes = true) =>
+  new Promise<string>((resolve) =>
+    page.once("dialog", (d) => {
+      resolve(d.message());
+      void (yes ? d.accept() : d.dismiss());
+    }),
+  );
+const kept = (page: Page) => page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
+const makeLink = async () => ((await (await asOwner("POST", "/link")).json()) as { token: string }).token;
+interface Phone {
+  id: number;
+  on: boolean;
+  link: boolean;
+  allows: boolean;
+  strict: boolean;
+  pictures: number;
+}
+const phones = async () => ((await (await asOwner("GET")).json()) as { phones: Phone[] }).phones;
+
+let server: Awaited<ReturnType<typeof trainingServer>>;
+test.beforeEach(async () => {
+  server = await trainingServer(10);
+});
+test.afterEach(() => server.stop());
+
+const NARROW = { width: 320, height: 568 };
+const PHONE = { width: 390, height: 844 };
+const PC = { width: 1280, height: 900 };
+async function open(browser: Browser, path: string, viewport = PHONE, more: { userAgent?: string } = {}) {
+  const phone = viewport.width < 720;
+  const ctx = await browser.newContext({
+    ...{ viewport, deviceScaleFactor: 2, isMobile: phone, hasTouch: phone, serviceWorkers: "block", ...more },
+  });
+  const page = await ctx.newPage();
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url()));
+  await page.goto(`${TRAINING_URL}${path}`);
+  return { ctx, page, asked };
+}
+/** The owner's page, with the code in it. Links are only there once phones send their log. */
+async function owner(browser: Browser, viewport = PC, links = true) {
+  const o = await open(browser, "/privacy", viewport);
+  if (links) await o.ctx.addInitScript(() => void Object.assign(window, { knurlLinks: true }));
+  await o.ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const enter = async () => {
+    await o.page.goto(`${TRAINING_URL}/training`);
+    await o.page.getByLabel("Private code").fill(TRAINING_CODE);
+    await o.page.getByRole("button", { name: "Continue" }).click();
+    await expect(o.page.getByRole("heading", { name: "Evenings" })).toBeVisible();
+  };
+  await enter();
+  return { ...o, enter, link: o.page.getByTestId("training-link"), said: o.page.getByTestId("training-said") };
+}
+const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
+
+test("shows no way to make a link as long as phones don't send their log", async ({ browser }) => {
+  const { ctx, link } = await owner(browser, PC, false);
+  await expect(link).toHaveCount(0);
+  await ctx.close();
+});
+
+test("the owner makes a link that is seen once, replaces it and cancels it", async ({ browser }) => {
+  const o = await owner(browser);
+  const { page, link, said } = o;
+  await expect(link.getByText("Your private code isn't needed there")).toBeVisible();
+  await link.getByRole("button", { name: "Make a link" }).click();
+  await expect(link.getByRole("img", { name: "QR code of the link for one phone" })).toBeVisible();
+  await expect(link).toContainText(/It works for one phone, until \w{3} \d+ \w+, \d\d:\d\d\./);
+  await link.getByRole("button", { name: "Copy link" }).click();
+  await expect(link.getByText("Link copied.")).toBeVisible();
+  const first = await copied(page);
+  expect(first).toMatch(new RegExp(`^${TRAINING_URL}/training/phone#[\\w-]{43}$`));
+  await noProblems(page, "a link");
+  await shot(page, "owner-made-1280");
+  await page.setViewportSize(NARROW);
+  await noProblems(page, "a link on a narrow page");
+  await link.scrollIntoViewIfNeeded();
+  await shot(page, "owner-made-320");
+  await page.setViewportSize(PC);
+
+  // After a reload nobody can see it any more.
+  await o.enter();
+  await expect(link).toContainText(/A link is waiting to be used\. It works until \w{3} \d+ \w+, \d\d:\d\d\./);
+  await shot(page, "owner-waiting-1280");
+  await link.getByRole("button", { name: "Make a new link" }).click();
+  await expect(said).toHaveText("The link from before doesn't work any more.");
+  await link.getByRole("button", { name: "Copy link" }).click();
+  await expect.poll(() => copied(page)).not.toBe(first);
+  await link.getByRole("button", { name: "Cancel this link" }).click();
+  await expect(said).toHaveText("The link doesn't work any more.");
+  await expect(link.getByRole("button", { name: "Make a link" })).toBeVisible();
+  // Its secret is in no address that was asked for.
+  const secrets = [first.split("#")[1]!];
+  expect(o.asked.filter((url) => secrets.some((s) => url.includes(s)))).toEqual([]);
+  await o.ctx.close();
+});
+
+test("someone reads it, says yes, and the owner sees the phone", async ({ browser }) => {
+  const o = await owner(browser);
+  await o.link.getByRole("button", { name: "Make a link" }).click();
+  await o.link.getByRole("button", { name: "Copy link" }).click();
+  await expect(o.link.getByText("Link copied.")).toBeVisible();
+  const url = await copied(o.page);
+  const secret = url.split("#")[1]!;
+
+  const f = await open(browser, url.slice(TRAINING_URL.length), NARROW);
+  await expect(f.page.getByRole("heading", { name: "Help improve the camera" })).toBeVisible();
+  await expect(f.page.getByText(`It goes to ${new URL(TRAINING_URL).host}.`, { exact: false })).toBeVisible();
+  const allow = f.page.getByLabel("My pictures and logs may also be used to train the camera", { exact: false });
+  await expect(allow).not.toBeChecked();
+  await noProblems(f.page, "the question");
+  await shot(f.page, "asks-320");
+  // The check of the browser stands right above the buttons.
+  const top = async (l: ReturnType<Page["getByText"]>) => (await l.boundingBox())!.y;
+  const check = f.page.getByText("First check that this is the browser you play in", { exact: false });
+  const yes = f.page.getByRole("button", { name: "Yes, turn it on" });
+  expect(await top(check)).toBeGreaterThan(await top(allow));
+  expect(await top(yes)).toBeGreaterThan(await top(check));
+  await f.page.setViewportSize(PHONE);
+  await shot(f.page, "asks-390");
+  await yes.click();
+  await expect(f.page.getByRole("heading", { name: "This phone is on" })).toBeFocused();
+  await expect(allow).not.toBeChecked();
+  expect(new URL(f.page.url()).hash).toBe("");
+  expect(await kept(f.page)).not.toContain(secret);
+  await noProblems(f.page, "on");
+  await shot(f.page, "on-390");
+  expect(f.asked.filter((asked) => asked.includes(secret))).toEqual([]);
+  expect(await phones()).toMatchObject([{ on: true, link: true, allows: false }]);
+
+  await expect(o.said).toHaveText("The link was used: a phone was added.", { timeout: 15_000 });
+  await expect(o.link.getByRole("button", { name: "Make a link" })).toBeVisible();
+  const row = o.page.getByTestId("training-phone");
+  await expect(row.getByRole("heading")).toHaveText(/^Added .+ · with a link$/);
+  await expect(row).toContainText("Its user only allows testing, so nothing from it is used for training now.");
+  await allow.check();
+  await expect(f.page.getByText("Saved.")).toBeVisible();
+  await o.enter();
+  await expect(row).toContainText("Its user also allows training.");
+  await shot(o.page, "owner-phones-1280");
+
+  // It stays his own place, without a link and without a room.
+  await f.page.goto(`${TRAINING_URL}/training/phone`);
+  await expect(f.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
+  await expect(allow).toBeChecked();
+  const question = answer(f.page);
+  await f.page.getByRole("button", { name: "Stop", exact: true }).click();
+  expect(await question).toBe(
+    "Stop on this phone? What hasn't been sent is deleted. What was already sent stays on the server.",
+  );
+  await expect(f.page.getByText("To turn it on again, ask for a new link.")).toBeVisible();
+  expect(await kept(f.page)).not.toContain("knurl.training");
+  await shot(f.page, "stopped-390");
+  await f.page.reload();
+  await expect(
+    f.page.getByText("This phone is off. To turn it on, ask the owner of this server for a link."),
+  ).toBeVisible();
+  await f.ctx.close();
+  await o.ctx.close();
+});
+
+/** Someone's phone that is on, with pictures and a log that it sent. */
+async function turnedOn(browser: Browser) {
+  const f = await open(browser, `/training/phone#${await makeLink()}`);
+  await f.page.getByRole("button", { name: "Yes, turn it on" }).click();
+  await expect(f.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
+  const { key } = await f.page.evaluate(() => JSON.parse(localStorage.getItem("knurl.training")!) as { key: string });
+  const helper = await f.ctx.newPage();
+  const at = await playedRoom(helper);
+  for (const turn of [0, 1]) expect(await sendPicture(key, at, await drawnPicture(helper, "test"), { turn })).toBe(201);
+  expect(await sendLog(key, at)).toBe(201);
+  await helper.close();
+  return { ...f, key, at };
+}
+
+test("deletes everything of the phone, and tries again after a lost connection", async ({ browser }) => {
+  const f = await turnedOn(browser);
+  await f.page.route("**/api/training/phone**", (route) => route.abort());
+  const question = answer(f.page);
+  await f.page.getByRole("button", { name: "Stop and delete everything" }).click();
+  expect(await question).toBe(
+    "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone.",
+  );
+  await expect(f.page.getByRole("alert")).toContainText("But its pictures and logs aren't deleted");
+  await noProblems(f.page, "not deleted");
+  await shot(f.page, "not-deleted-390");
+  expect(await phones()).toMatchObject([{ pictures: 2 }]);
+  // It is off all the same, and a reload doesn't forget what is still to do.
+  await f.page.reload();
+  await expect(f.page.getByRole("heading", { name: "This phone is off" })).toBeVisible();
+  await f.page.unroute("**/api/training/phone**");
+  await f.page.getByRole("button", { name: "Try again" }).click();
+  await expect(f.page.getByText("Everything from it is deleted from the server.", { exact: false })).toBeVisible();
+  await shot(f.page, "deleted-390");
+  expect(await phones()).toEqual([]);
+  expect(((await (await asOwner("GET")).json()) as { evenings: unknown[] }).evenings).toEqual([]);
+  expect(await kept(f.page)).not.toContain("knurl.training");
+  await f.ctx.close();
+});
+
+const says = async (ctx: BrowserContext, page: Page, text: string, name: string) => {
+  await expect(page.getByText(text)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Yes, turn it on" })).toHaveCount(0);
+  await noProblems(page, name);
+  await shot(page, name);
+  await ctx.close();
+};
+
+test("says when a link doesn't work, when there is none, and on a PC", async ({ browser }) => {
+  const old = await makeLink();
+  const token = await makeLink();
+  const OLD = "This link doesn't work any more. Ask for a new one.";
+  let f = await open(browser, `/training/phone#${old}`);
+  await says(f.ctx, f.page, OLD, "old-link");
+  f = await open(browser, "/training/phone");
+  await says(f.ctx, f.page, "This phone is off. To turn it on, ask the owner of this server for a link.", "no-link");
+  f = await open(browser, `/training/phone#${token}`, PC);
+  await says(f.ctx, f.page, "Open this link on the phone that you use as the camera.", "on-a-pc");
+  // None of that used it up, and neither does a no.
+  f = await open(browser, `/training/phone#${token}`);
+  await f.page.getByRole("button", { name: "No, thanks" }).click();
+  await says(f.ctx, f.page, "Nothing was turned on. You can close this page.", "declined");
+  // Someone else is first, while this page is open.
+  f = await open(browser, `/training/phone#${token}`);
+  const other = await open(browser, `/training/phone#${token}`);
+  await other.page.getByRole("button", { name: "Yes, turn it on" }).click();
+  await expect(other.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
+  await f.page.getByRole("button", { name: "Yes, turn it on" }).click();
+  await says(f.ctx, f.page, OLD, "used-by-another");
+  // This phone is on already: another link stays unused.
+  const unused = await makeLink();
+  await other.page.goto(`${TRAINING_URL}/privacy`);
+  await other.page.goto(`${TRAINING_URL}/training/phone#${unused}`);
+  await expect(other.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
+  expect(((await (await asOwner("GET")).json()) as { link: unknown }).link).not.toBeNull();
+  await other.ctx.close();
+  expect(await phones()).toHaveLength(1);
+});
+
+test("loses no link when the answer gets lost, and says so inside another app", async ({ browser }) => {
+  const token = await makeLink();
+  const f = await open(browser, `/training/phone#${token}`, PHONE, {
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 19_2 like Mac OS X) AppleWebKit/605.1.15 WhatsApp/2.25.1",
+  });
+  await expect(f.page.getByRole("alert")).toHaveText(
+    "This page is open inside another app. Copy the link, and open it in your own browser.",
+  );
+  await noProblems(f.page, "inside another app");
+  await shot(f.page, "in-app-390");
+  const allow = f.page.getByLabel("My pictures and logs may also be used to train the camera", { exact: false });
+  await allow.check();
+  // The server does it, and the answer never comes.
+  await f.page.route("**/api/training/phones/link", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  const yes = f.page.getByRole("button", { name: "Yes, turn it on" });
+  await yes.click();
+  await expect(f.page.getByText("The server didn't answer. Try again.")).toBeVisible();
+  await expect(allow).toBeChecked();
+  expect(await phones()).toHaveLength(1);
+  await f.page.unroute("**/api/training/phones/link");
+  // Also after a reload, although the link was used by then.
+  await yes.click();
+  await expect(f.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
+  await expect(allow).toBeChecked();
+  expect(await phones()).toMatchObject([{ on: true, allows: true }]);
+  await f.ctx.close();
+});
+
+test("marks a phone as only for testing, and names the logs with the pictures", async ({ browser }) => {
+  const f = await turnedOn(browser);
+  const own = await addPhone();
+  expect(await sendPicture(own.key, f.at, await drawnPicture(f.page, "own"))).toBe(201);
+  const o = await owner(browser, NARROW);
+  const evening = o.page.getByTestId("training-evening");
+  await expect(evening).toContainText("3 pictures · 1 MB · log 1 MB · phones A and B · no log from phone B");
+  await expect(evening).toContainText("Phone A: only for testing");
+  await noProblems(o.page, "an evening with a log");
+  await shot(o.page, "owner-evening-320");
+  const row = (i: number) => o.page.getByTestId("training-phone").nth(i);
+  const only = (i: number) => row(i).getByLabel("Only for testing: never train on these", { exact: false });
+  // His own choice, also while the user of that phone only allows testing.
+  await expect(only(0)).not.toBeChecked();
+  await only(0).check();
+  await expect(o.said).toHaveText("Saved.");
+  await expect(only(0)).toBeChecked();
+  await only(1).check();
+  await expect(evening).toContainText("Phones A and B: only for testing");
+  await expect(evening.getByLabel("Test only: never train on these")).toBeEnabled();
+  await expect(evening.getByLabel("Test only: never train on these")).not.toBeChecked();
+  const question = answer(o.page, false);
+  await row(0)
+    .getByRole("button", { name: /^Delete its pictures and logs/ })
+    .click();
+  expect(await question).toMatch(/^Delete all 2 pictures and the logs from the phone added /);
+  await f.ctx.close();
+  await o.ctx.close();
+});

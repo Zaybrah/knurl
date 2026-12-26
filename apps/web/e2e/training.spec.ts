@@ -102,7 +102,7 @@ test.describe("on a server with a code", () => {
 
   test("lets nobody in without the code, and never puts it in an address", async ({ browser }) => {
     const { ctx, page, asked } = await open(browser, { width: 320, height: 568 });
-    await expect(page.getByRole("heading", { name: "Training pictures" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Training pictures and logs" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Turn on for this phone" })).toHaveCount(0);
     const field = page.getByLabel("Private code");
     await expect(field).toHaveAttribute("type", "password");
@@ -216,7 +216,7 @@ test.describe("on a server with a code", () => {
     await expect(evenings(page).nth(1)).toContainText("4 pictures · 1 MB · phone A");
     await expect(
       page.getByText(
-        /^The pictures use \d+ MB of the 10 MB allowed\. The server's disk has [\d,]+ GB free of [\d,]+ GB\.$/,
+        /^The pictures and logs use \d+ MB of the 10 MB allowed\. The server's disk has [\d,]+ GB free of [\d,]+ GB\.$/,
       ),
     ).toBeVisible();
     for (let i = 0; i < 3; i++) await expect(evenings(page).nth(i)).toContainText("Not downloaded yet");
@@ -248,7 +248,7 @@ test.describe("on a server with a code", () => {
     await expect(evenings(page).nth(1)).not.toContainText("Not downloaded yet");
     await expect(evenings(page).nth(0)).toContainText("Not downloaded yet");
     // Still the same page, and the code in no address.
-    await expect(page.getByRole("heading", { name: "Training pictures" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Training pictures and logs" })).toBeVisible();
     expect(asked.filter((url) => url.includes(TRAINING_CODE))).toEqual([]);
     await ctx.close();
   });

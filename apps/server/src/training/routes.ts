@@ -261,8 +261,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       if (typeof testOnly !== "boolean") return reply.code(400).send({ error: "testOnly must be true or false" });
       const done = store.setTestOnly(req.params.id, testOnly);
       if (done === "gone") return reply.code(404).send({ error: "Evening not found" });
-      if (done === "fixed")
-        return reply.code(409).send({ error: "This was a test evening, or its phones are only for testing" });
+      if (done === "fixed") return reply.code(409).send({ error: "This was a test evening" });
       return reply.code(204).send();
     });
     /** `?phone=2`: only that phone's. */
@@ -279,9 +278,11 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     app.get<{ Params: { id: string } }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
       const evening = store.evening(req.params.id);
       if (!evening) return reply.code(404).send({ error: "Evening not found" });
-      const { pictures, logs: _, ...rest } = evening;
+      const { pictures, logs, ...rest } = evening;
       return reply.send({
         ...rest,
+        /** The phones that have one. */
+        logs: [...new Set(logs.map((l) => l.phone))],
         pictures: pictures.map(({ id, phone, game, turn, dart, why, takenAt, board }) => {
           return { id, phone, game, turn, dart, why, takenAt, whole: board === null };
         }),
