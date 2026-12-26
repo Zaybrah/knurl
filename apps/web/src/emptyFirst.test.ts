@@ -274,6 +274,18 @@ it("also when the darts came out before that", () => {
   expect(lefts).toEqual(["g 3"]);
 });
 
+it("says nothing of a dart that was set aside while it waits, or in a turn that is left to people", () => {
+  const aside = { type: "aside", aside: true } as const;
+  expect(first.passes(aside)).toBe(false);
+  look(EMPTY_LOOKS);
+  expect(first.passes(aside)).toBe(true);
+  scored = 1;
+  start();
+  look(EMPTY_LOOKS);
+  expect(lefts).toEqual(["g 0"]);
+  expect(first.passes(aside)).toBe(false);
+});
+
 it("no longer waits when an undo brings back the turn that it left", () => {
   scored = 1;
   look(EMPTY_LOOKS);

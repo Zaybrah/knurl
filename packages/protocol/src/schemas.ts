@@ -204,7 +204,8 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
  * late isn't taken for one about a later turn. `video`: someone turned on "Show on the TV" on this phone. The phone that
  * began to say so last is the one that shows it. `doubtsTwenty`: it isn't sure which number is the 20, so it doesn't
  * count, and somebody has to look at the phone. `leavesTurn`: the turn in which it counts nothing more, because it wasn't
- * looking, or not well enough, while darts may have come out: people finish that one.
+ * looking, or not well enough, while darts may have come out: people finish that one. `missesDart`: the turn in which it
+ * left out a new dart, because it doesn't know whose that is: people compare the board with the score.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),
@@ -218,6 +219,7 @@ export const CameraStatusMessageSchema = z.object({
   video: z.boolean().optional(),
   doubtsTwenty: z.boolean().optional(),
   leavesTurn: z.number().int().nonnegative().optional(),
+  missesDart: z.number().int().nonnegative().optional(),
 });
 
 /**
@@ -349,6 +351,8 @@ export const MemberSchema = z.object({
       doubtsTwenty: z.boolean().optional(),
       /** The turn that it leaves to people: it counts nothing in it, and doesn't end it. */
       leavesTurn: z.number().int().optional(),
+      /** The turn in which it saw a new dart that it doesn't count: people compare the board with the score. */
+      missesDart: z.number().int().optional(),
     })
     .optional(),
 });

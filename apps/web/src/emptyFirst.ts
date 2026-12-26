@@ -100,6 +100,7 @@ export class EmptyFirst {
     if (this.isUpToPeople() || was) return false;
     // It says nothing about the board: while it waits, it goes on waiting.
     if (e.type === "unsure") return true;
+    if (e.type === "aside") return !this.waits();
     if (!this.waits()) {
       this.ended = false;
       return true;

@@ -984,6 +984,11 @@ describe("a camera that asks whether the darts are out", () => {
     // And in which turn it counts nothing more.
     say({ leavesTurn: 0 });
     expect(camera()).toEqual({ status: "starting", leavesTurn: 0 });
+    // Or that it left out a dart.
+    say({ status: "watching", missesDart: 0 });
+    expect(camera()).toEqual({ status: "watching", missesDart: 0 });
+    say({ status: "watching", missesDart: 1 });
+    expect(camera()).toEqual({ status: "watching", missesDart: 1 });
     say({});
     expect(camera()).toEqual({ status: "starting" });
   });

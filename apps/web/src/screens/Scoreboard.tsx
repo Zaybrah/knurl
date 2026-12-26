@@ -22,7 +22,7 @@ import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type E
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
-import { peopleFinish } from "../counting";
+import { dartMissing, peopleFinish } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
@@ -95,7 +95,12 @@ export function Scoreboard({ code }: { code: string }) {
     !room.testEvening &&
     peopleFinish(room.members, shown, game.turnIndex) &&
     (room.members.some((m) => m.role === "remote") ? "Tap the rest, then press Next" : "Finish this turn on the phone");
-  const news = finish || asks || (check && CHECK_DARTS) || null;
+  const missing =
+    !room.testEvening &&
+    !game.turnClosed &&
+    dartMissing(room.members, shown, game.turnIndex) &&
+    "Dart missing? Tap it in";
+  const news = finish || asks || (check && CHECK_DARTS) || missing || null;
   return (
     <div className="tv">
       <TvBar room={room}>

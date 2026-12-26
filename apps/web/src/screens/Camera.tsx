@@ -22,6 +22,7 @@ import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { OnTv } from "../tvCamera/onTv";
 import { Twenty } from "../twenty";
+import { AsideDart } from "../asideDart";
 import { useCameraStatus } from "../useCameraStatus";
 import { visitEnds } from "../visitEnds";
 import { whichBoard } from "../whichBoard";
@@ -57,6 +58,7 @@ export function Camera({ code }: { code: string }) {
   const training = useTraining(code);
   const happened = useMemo(() => whatHappened(), []);
   const ends = useMemo(() => visitEnds(), []);
+  const aside = useMemo(() => new AsideDart(), []);
   const onTv = useMemo(() => new OnTv(code), [code]);
   const observer = useMemo(
     () => ({
@@ -65,11 +67,12 @@ export function Camera({ code }: { code: string }) {
         log.received(m);
         happened.received(m);
         ends.received(m);
+        aside.received(m);
         training?.received(m);
         onTv.received(m);
       },
     }),
-    [log, ends, training, onTv, happened],
+    [log, ends, aside, training, onTv, happened],
   );
   const room = useRoom(code, "camera", observer);
   const { snapshot, pending, ahead, turn, queue } = room;
@@ -234,6 +237,8 @@ export function Camera({ code }: { code: string }) {
         const counts = emptyFirst.passes(e);
         log.saw(e, counts);
         board.event(e, counts);
+        // After a takeout it is of the turn after that, which `ahead` knows already.
+        aside.event(e, counts && !ahead()?.testEvening ? (ahead()?.expect ?? null) : null);
         if (counts) count(e);
       },
       // A dart that doesn't count is still one that the camera sees.
@@ -244,7 +249,7 @@ export function Camera({ code }: { code: string }) {
       drawingFailed,
       (e) => emptyFirst.passed && training?.event(e),
     );
-  }, [onEvent, model, modelViews, emptyFirst, log, board, ends, drawn, drawingFailed, training]);
+  }, [onEvent, model, modelViews, emptyFirst, log, board, aside, ahead, ends, drawn, drawingFailed, training]);
   useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
@@ -255,6 +260,11 @@ export function Camera({ code }: { code: string }) {
   const { doubts, answered } = useSyncExternalStore(twenty.subscribe, twenty.current);
   // The game can be further already than the camera's last look.
   const leavesTurn = looking && snapshot && game && left === `${snapshot.id} ${game.turnIndex}` ? game.turnIndex : null;
+  const missing = useSyncExternalStore(aside.subscribe, aside.current);
+  const missesDart =
+    looking && missing && game && missing.game === snapshot?.id && missing.turn === game.turnIndex && !game.turnClosed
+      ? missing.turn
+      : null;
   useCameraStatus(
     room,
     source === "model" && installed === null ? null : useModel,
@@ -272,6 +282,7 @@ export function Camera({ code }: { code: string }) {
     // After an answer nobody has to look at the phone.
     doubts && !answered && looking,
     leavesTurn,
+    missesDart,
   );
   const { send, status: connection } = room;
   useEffect(() => onTv.connected(connection === "open" ? (m) => send(m, true) : null), [onTv, connection, send]);
@@ -353,6 +364,7 @@ export function Camera({ code }: { code: string }) {
         onBoardEmpty={ends.boardIsEmpty}
         waiting={waiting}
         leftToPeople={leavesTurn !== null}
+        missesDart={missesDart !== null}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
         source={sourceChoice}

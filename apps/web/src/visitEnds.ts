@@ -68,6 +68,7 @@ export function visitEnds() {
         if (unsure && past !== null) end(past);
         return;
       }
+      if (e.type === "aside") return;
       if (e.type !== "status" || e.status === "starting") {
         over = past = null;
         unsure = false;

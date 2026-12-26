@@ -99,6 +99,10 @@ export class TurnTracker {
   private covered = false;
   /** Nobody saw the board for a while, and none of the known darts was seen since. */
   private hidden = false;
+  /** New darts that it doesn't count (see newIsOld), and in how many frames in a row it saw each. */
+  private news: (Point & { seen: number })[] = [];
+  /** The host was told of one of them. */
+  private toldAside = false;
   /** The last frame with the board in it. Null before the first. */
   private foundAt: number | null = null;
   /** The host was told that the darts may be out. */
@@ -138,9 +142,9 @@ export class TurnTracker {
     this.reported = 0;
     this.candidates = [];
     this.emptyFrames = 0;
-    this.sure = this.covered = this.hidden = this.unsure = false;
+    this.sure = this.covered = this.hidden = this.unsure = this.toldAside = false;
     this.over = false;
-    this.old = [];
+    this.old = this.news = [];
   }
 
   /**
@@ -153,7 +157,8 @@ export class TurnTracker {
     this.over = true;
     // The empty looks from before it may have been a dart out of sight.
     if (this.unsure) this.emptyFrames = 0;
-    this.unsure = false;
+    this.unsure = this.toldAside = false;
+    this.news = [];
     this.makeOld([this.known, ...this.recent.map((r) => this.steady(r.tips))]);
   }
 
@@ -169,11 +174,31 @@ export class TurnTracker {
 
   /**
    * Nobody looked for a while: what is new in the last picture can be the next player's. It doesn't count, and doesn't keep
-   * the visit from being over once its own darts are out.
+   * the visit from being over once its own darts are out. `seen`: what it saw in the frames before, in a row.
    */
-  newIsOld(): void {
-    const isKnown = (p: Point) => !this.over && this.known.some((k) => apart(k, p) <= this.o.matchRadiusMm);
-    this.makeOld(this.recent.slice(-1).map((r) => this.steady(r.tips).filter((p) => !isKnown(p))));
+  newIsOld(seen: readonly Candidate[] = []): void {
+    const near = (p: Point, points: readonly Point[]) => points.some((q) => apart(p, q) <= this.o.matchRadiusMm);
+    const known = this.over ? [] : this.known;
+    const tips = this.recent.at(-1)?.tips ?? [];
+    // Not one that it knew: people have to look whether that one is in the score.
+    this.news = tips
+      .filter((t) => !this.isPrinted(t))
+      .map((t) => ({ x: t.boardX, y: t.boardY, isWeak: t.confidence < this.o.minConfidence }))
+      .filter((p) => !near(p, [...known, ...this.old]))
+      .map(({ x, y, isWeak }) => ({ x, y, seen: isWeak ? 0 : (seen.find((c) => near(c, [{ x, y }]))?.seen ?? 1) }));
+    this.makeOld([this.steady(tips).filter((p) => !near(p, known))]);
+  }
+
+  /** Tells of a new dart that doesn't count once it was seen as often as one that does, and when the board is empty. */
+  private tellAside(events: DetectorEvent[]): void {
+    if (this.news.some((n) => n.seen >= this.o.stableFrames)) {
+      this.news = [];
+      this.toldAside = true;
+      events.push({ type: "aside", aside: true });
+    }
+    if (!this.toldAside || (this.empty?.frames ?? 0) < this.o.emptyFramesForTakeout) return;
+    this.toldAside = false;
+    events.push({ type: "aside", aside: false });
   }
 
   private steady(tips: FrameDart[]): Point[] {
@@ -231,9 +256,13 @@ export class TurnTracker {
     this.recent = [...this.recent, { at: this.at, tips: everything }].filter(
       (r, i, all) => this.at - r.at < OLD_GONE_MS || i >= all.length - this.o.emptyFramesForTakeout,
     );
+    const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
+    this.news = this.news.map((n) => ({
+      ...n,
+      seen: seen.some((t) => dist(n, t) <= this.o.matchRadiusMm) ? n.seen + 1 : 0,
+    }));
     if (nobodyLooked) this.newIsOld();
     this.followOld(everything.filter((tip) => !this.isLogo(tip)));
-    const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
     if (this.settling > 0) this.learnFaint(everything);
     this.learnPrinted(seen);
     const tips = seen
@@ -241,6 +270,7 @@ export class TurnTracker {
       .sort((a, b) => b.confidence - a.confidence)
       .slice(0, this.o.maxDartsPerTurn + this.old.length);
     this.forgetWhenEmpty(tips);
+    this.tellAside(events);
 
     // Counted darts keep the position they were counted at: following their tip would let a new dart
     // that hides an old one take its place.
@@ -281,8 +311,9 @@ export class TurnTracker {
         this.isSure(events);
         this.reset();
         this.old = old;
-        if (waits) this.newIsOld();
+        if (waits) this.newIsOld(next);
         events.push({ type: "takeout", ...(!over && !sure && { covered: true as const }) });
+        this.tellAside(events);
       }
       return events;
     }
