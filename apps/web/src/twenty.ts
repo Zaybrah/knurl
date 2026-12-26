@@ -221,6 +221,9 @@ export class Twenty {
     this.rounds = [];
   }
 
+  /** Whether it is sure of the board that it saw last, in the place where it saw it. */
+  isSure = (): boolean => !this.state.doubts && this.sure !== null && this.last !== null && isIn(this.last, this.sure);
+
   /** How the counting goes on with a look that counts. Asked once for each. */
   goesOn(): GoesOn {
     const { goes } = this;

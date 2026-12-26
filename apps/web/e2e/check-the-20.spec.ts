@@ -260,16 +260,11 @@ test("during a game a press that nobody meant doesn't answer, and the status com
 test("asks whose board it is when ours is gone and there is one in another place, and counts nothing there before", async ({
   browser,
 }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(180_000);
   const p = await start(browser, { only: "ours" });
   const ours = p.camera.getByRole("button", { name: "Ours", exact: true });
   const another = p.camera.getByRole("button", { name: "Another board" });
   const press = p.camera.getByRole("button", { name: "Whose board?" });
-  await p.start();
-  await expect(p.status).toHaveText("Counting darts", { timeout: 20_000 });
-  await putDart(p.camera, true);
-  await expect(p.tv.getByTestId("score-0")).toHaveText("451", { timeout: 10_000 });
-
   // Somebody is in front of ours, and the neighbours' board hangs in the middle. They throw.
   const lost = async () => {
     const from = Date.now();
@@ -277,6 +272,26 @@ test("asks whose board it is when ours is gone and there is one in another place
     await expect(p.status).toHaveText("Whose board?", { timeout: 20_000 });
     expect(Date.now() - from).toBeGreaterThan(9000);
   };
+
+  // Without a game people are aiming the phone, so it asks nothing.
+  await p.shows("theirs");
+  for (let i = 0; i < 12; i++) {
+    await p.camera.waitForTimeout(1000);
+    await expect(p.status).not.toHaveText("Whose board?");
+  }
+  await expect(p.status).toHaveText("Board found");
+  await p.shows("ours");
+  await p.camera.waitForTimeout(4000);
+
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 20_000 });
+  // Also before a dart has counted: it was sure of ours when the game began.
+  await lost();
+  await p.shows("ours");
+  await expect(p.status).toHaveText("Counting darts", { timeout: 5000 });
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451", { timeout: 10_000 });
+
   await lost();
   await expect(p.line).toHaveText("Press here. Until then, tap your darts.");
   await expect(p.summary).toHaveText("Whose board?");
