@@ -5,6 +5,8 @@ import { NotFound } from "../components/NotFound";
 import {
   deleteAndStop,
   isInsideApp,
+  type Left,
+  leftOf,
   LinkError,
   linkProblem,
   linkUrl,
@@ -14,13 +16,18 @@ import {
   tokenIn,
   turnOnByLink,
 } from "../training/link";
-import { leavingKey, savedKey, saveKey } from "../training/phone";
+import { offKey, savedKey, turnedOff, type OffKey } from "../training/phone";
 import { askTraining, TrainingError, trainingExists, type OwnPhone } from "../training/trainingApi";
 import { outcome } from "../training/words";
 import "./training.css";
 
+const CHANGE =
+  "You can change this at any time. But copies on the owner's computer follow later, and what the camera has already learned stays.";
+
 type State =
-  | { is: "opening" | "no-training" | "old-link" | "no-link" | "on-a-pc" | "declined" | "stopped" }
+  | { is: "opening" | "no-training" | "old-link" | "no-link" | "on-a-pc" | "declined" }
+  /** It was on before: its user stopped it, or the owner of the server `removed` it. */
+  | { is: "off"; removed: boolean; left: Exclude<Left, "unknown"> }
   | { is: "deleted"; copies: boolean }
   | { is: "not-deleted" | "not-known" }
   /** `token`: of the link, which nothing has used up yet. */
@@ -39,20 +46,30 @@ async function look(): Promise<State> {
     } catch (e) {
       if (!(e instanceof TrainingError) || e.problem !== "code") return { is: "on", phone: null };
       // The owner of the server removed it.
-      saveKey(null);
+      turnedOff(mine, { removed: true });
     }
   }
-  if (leavingKey()) return { is: "not-deleted" };
+  const off = offKey();
+  if (off?.deleting) return { is: "not-deleted" };
   if (!(await trainingExists().catch(() => true))) return { is: "no-training" };
   const token = tokenIn(location.hash);
-  if (!token) return { is: "no-link" };
-  if (matchMedia("(hover: hover) and (pointer: fine)").matches) return { is: "on-a-pc" };
-  const works = await askTraining({ link: token }, "GET", "/phones/link").then(
-    () => true,
-    // Without an answer nobody knows. The page can still be read, and says it after a yes.
-    (e: unknown) => !(e instanceof TrainingError && e.problem === "gone"),
-  );
-  return works ? { is: "asks", token } : { is: "old-link" };
+  const onAPc = matchMedia("(hover: hover) and (pointer: fine)").matches;
+  if (token && !onAPc) {
+    const works = await askTraining({ link: token }, "GET", "/phones/link").then(
+      () => true,
+      // Without an answer nobody knows. The page can still be read, and says it after a yes.
+      (e: unknown) => !(e instanceof TrainingError && e.problem === "gone"),
+    );
+    if (works) return { is: "asks", token };
+  }
+  // Also with the link that it was turned on with, long ago: that is how people find this page again.
+  if (off) return whenOff(off);
+  return { is: !token ? "no-link" : onAPc ? "on-a-pc" : "old-link" };
+}
+
+async function whenOff(off: OffKey): Promise<State> {
+  const left = await leftOf(off);
+  return left === "unknown" ? { is: "not-known" } : { is: "off", removed: off.removed === true, left };
 }
 
 /**
@@ -129,14 +146,19 @@ export default function TrainingPhone() {
       return page(TITLE, <p key="text">Open this link on the phone that you use as the camera.</p>);
     case "declined":
       return page(TITLE, <p key="text">Nothing was turned on. You can close this page.</p>);
-    case "stopped":
-      return page("This phone is off", <p key="text">To turn it on again, ask for a new link.</p>, home);
+    case "off":
+      return page("This phone is off", <IsOff key="off" {...state} home={home} onDone={go} />);
     case "deleted":
       return page(
         "This phone is off",
-        <p key="text">
-          Everything from it is deleted from the server.{state.copies && " Copies that were already downloaded aren't."}
-        </p>,
+        <p key="text">Everything from it is deleted from the server.</p>,
+        state.copies && (
+          <p key="copies">
+            The owner can still have copies on a computer. Copies that are fetched automatically go the next time that
+            happens. Ask the owner to delete any others. If you allowed training, what the camera has already learned
+            stays.
+          </p>
+        ),
         home,
       );
     case "not-known":
@@ -152,6 +174,15 @@ export default function TrainingPhone() {
       return page("This phone is off", <TryDelete key="try" onDone={go} />);
   }
 }
+
+/** `what` goes from the server at once. */
+const Deleting = ({ what }: { what: string }) => (
+  <p>
+    <b>Deleting</b> removes {what} from the server at once. The owner can also have copies on a computer. Copies that
+    are fetched automatically go the next time that happens, others only when the owner deletes them. If you allowed
+    training, what the camera has already learned stays.
+  </p>
+);
 
 function Asks({ token, onDone }: { token: string; onDone: (next: State) => void }) {
   const [allows, setAllows] = useState(false);
@@ -202,7 +233,10 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
       </section>
       <section className="stack">
         <h2>How long</h2>
-        <p>Until you or the owner deletes it. You can stop and delete everything from this phone at any time.</p>
+        <p>
+          Until you or the owner deletes it. You can stop and delete everything from this phone at any time. The owner
+          can also have copies on a computer. Those aren't deleted at once.
+        </p>
       </section>
       <p>
         <b>Tell the people you play with.</b> They can be in a picture too. The TV and this phone show it while pictures
@@ -211,10 +245,11 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
       <label className="training-check training-check--long">
         <input type="checkbox" checked={allows} disabled={busy} onChange={(e) => setAllows(e.target.checked)} />
         <span>
-          <b>My pictures and logs may also be used to train the camera.</b> Without this, they are only used to test it.
-          What the camera has learned from a picture can't be taken back.
+          <b>My pictures and logs may also be used to train the camera.</b> Without this, they are only used to test it.{" "}
+          {CHANGE}
         </span>
       </label>
+      {offKey() && <p>This phone was on before. What you choose here also counts for what it sent then.</p>}
       {inApp ? (
         <Banner tone="bad">
           This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.
@@ -273,6 +308,9 @@ export function CopyLink({ url, primary = false }: { url: string; primary?: bool
   );
 }
 
+const ONLY_TESTS =
+  "Saved. Your pictures and logs are now only for testing, also the earlier ones. In copies on the owner's computer that changes when they are fetched again. What the camera has already learned stays.";
+
 function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State) => void }) {
   const [allows, setAllows] = useState(phone?.allows ?? false);
   const [busy, setBusy] = useState(false);
@@ -283,7 +321,7 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
     setAllows(next);
     try {
       await sayAllows(savedKey()!.key, next);
-      setSaid({ text: "Saved.", bad: false });
+      setSaid({ text: next ? "Saved." : ONLY_TESTS, bad: false });
     } catch (e) {
       const unknown = e instanceof TrainingError && e.problem === "offline";
       setAllows(!next);
@@ -296,12 +334,12 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
     const question = "Stop on this phone? What hasn't been sent is deleted. What was already sent stays on the server.";
     if (!confirm(question)) return;
     setBusy(true);
-    await stopPhone(savedKey()?.key ?? "");
-    onDone({ is: "stopped" });
+    const off = await stopPhone();
+    onDone(off ? await whenOff(off) : { is: "no-link" });
   };
   const remove = async () => {
     const question =
-      "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone.";
+      "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.";
     if (!confirm(question)) return;
     setBusy(true);
     onDone(await afterDelete());
@@ -324,7 +362,9 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
       {phone?.link && (
         <label className="training-check training-check--long">
           <input type="checkbox" checked={allows} disabled={busy} onChange={(e) => void allow(e.target.checked)} />
-          <span>My pictures and logs may also be used to train the camera</span>
+          <span>
+            <b>My pictures and logs may also be used to train the camera.</b> {CHANGE}
+          </span>
         </label>
       )}
       <p role="status">{said && !said.bad && said.text}</p>
@@ -336,9 +376,75 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
         <Button disabled={busy} onClick={() => void stop()}>
           Stop
         </Button>
+      </div>
+      <Deleting what="everything of this phone" />
+      <div className="stack">
         <Button variant="danger" disabled={busy} onClick={() => void remove()}>
           Stop and delete everything
         </Button>
+      </div>
+    </>
+  );
+}
+
+function IsOff({
+  removed,
+  left,
+  home,
+  onDone,
+}: Omit<Extract<State, { is: "off" }>, "is"> & { home: ReactNode; onDone: (next: State) => void }) {
+  const [busy, setBusy] = useState(false);
+  const during = (work: () => Promise<State>) => {
+    setBusy(true);
+    void work().then((next) => {
+      setBusy(false);
+      onDone(next);
+    });
+  };
+  const remove = () => {
+    const question =
+      "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once.";
+    if (confirm(question)) during(afterDelete);
+  };
+  return (
+    <>
+      <p>
+        {removed ? "The owner of this server turned it off, so nothing new is saved." : "Nothing new is saved."} To turn
+        it on again, ask for a new link.
+      </p>
+      {left === "server" && (
+        <>
+          <p>
+            <b>Your earlier pictures and logs are still on the server,</b> until you or the owner deletes them.
+          </p>
+          <Deleting what="them" />
+        </>
+      )}
+      {left === "copies" && (
+        <p>
+          Nothing from this phone is on the server any more, but the owner can still have copies on a computer.{" "}
+          <b>Deleting</b> removes the ones that are fetched automatically, the next time that happens. Others only go
+          when the owner deletes them. If you allowed training, what the camera has already learned stays.
+        </p>
+      )}
+      {left === "nothing" && <p>Nothing from this phone is on the server any more.</p>}
+      {left === "no-answer" && (
+        <Banner tone="bad">
+          The server didn't answer, so this page can't tell whether anything from this phone is still there. Try again.
+        </Banner>
+      )}
+      <div className="stack">
+        {left === "no-answer" && (
+          <Button disabled={busy} onClick={() => during(look)}>
+            Try again
+          </Button>
+        )}
+        {home}
+        {(left === "server" || left === "copies") && (
+          <Button variant="danger" disabled={busy} onClick={remove}>
+            Delete everything from this phone
+          </Button>
+        )}
       </div>
     </>
   );

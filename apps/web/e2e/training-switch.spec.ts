@@ -122,7 +122,9 @@ test.describe("the switch for training pictures", () => {
     await p.camera.route("**/api/training/phone**", (route) => route.abort());
     let question = answer();
     await button.click();
-    expect(await question).toBe("Delete all pictures from this phone, also those already sent? This can't be undone.");
+    expect(await question).toBe(
+      "Delete all pictures from this phone, also those already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
+    );
     await expect(p.camera.getByRole("alert")).toHaveText(
       "The waiting pictures are deleted. The ones on the server aren't: there's no connection. Try again.",
     );

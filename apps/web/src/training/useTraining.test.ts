@@ -181,9 +181,9 @@ describe("the switch", () => {
     await t.training.count().catch(() => undefined);
     expect(about().trouble).toBe("removed");
     answers["GET /phone"] = () => Response.json({ pictures: 7, deletes: 5, storage: "ok" });
-    saveKey({ id: 4, key: "k4", saving: true });
+    saveKey({ id: 4, key: "k4", saving: true, link: true });
     await t.training.changed();
-    expect(about()).toMatchObject({ saving: true, sent: 7, trouble: null });
+    expect(about()).toMatchObject({ saving: true, sent: 7, trouble: null, link: true });
     saveKey(null);
     await t.training.changed();
     expect(t.said.filter((x) => x === "turnOff")).toHaveLength(5);
@@ -470,6 +470,7 @@ describe("deleting", () => {
 describe("the words", () => {
   const state = {
     known: true,
+    link: false,
     saving: true,
     sent: 1212,
     waiting: 38,
@@ -501,8 +502,11 @@ describe("the words", () => {
       ["not-loaded", "Scoring goes on. Reload the page to try again."],
     ] as const)
       expect(progressText({ ...state, trouble })).toEqual(["", expect.stringContaining(text)]);
+    expect(said({ ...state, trouble: "removed", link: true })).toBe(
+      "Stopped: the owner of this server turned this phone off. You can still delete what was saved.",
+    );
     expect(deleteQuestion(212)).toBe(
-      "Delete all pictures from this phone, also the 212 already sent? This can't be undone.",
+      "Delete all pictures from this phone, also the 212 already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
     );
     expect(deleteQuestion(null)).toContain("also those already sent?");
   });

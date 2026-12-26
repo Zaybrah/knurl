@@ -70,7 +70,7 @@ function counter(windowMs: number, now: () => number) {
  *
  * - `Authorization: Code …`, the private code: everything.
  * - `Authorization: Bearer …`, a phone's own key: send pictures and logs, delete that phone's, and start or end a test
- *   evening.
+ *   evening. After it was stopped or removed: only ask what is left of it, and delete that.
  * - `Authorization: Link …`, what is behind the # of a link: turn on one phone, once.
  */
 export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) {
@@ -109,6 +109,13 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     const key = credential(req, "Bearer");
     const phone = key === null ? null : store.phoneOf(key);
     if (phone === null) return reply.code(401).send({ error: "This phone may not send pictures" });
+    phones.set(req, phone);
+  };
+  /** Also a phone that was stopped or removed. Only for asking what is left of it, and deleting that. */
+  const withAnyKey = async (req: FastifyRequest, reply: FastifyReply) => {
+    const key = credential(req, "Bearer");
+    const phone = key === null ? null : store.phoneOf(key, "off");
+    if (phone === null) return withKey(req, reply);
     phones.set(req, phone);
   };
 
@@ -189,7 +196,8 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       store.removePhone(phoneOf(req));
       return reply.code(204).send();
     });
-    app.delete("/phone/pictures", { onRequest: withKey }, async (req) => {
+    app.get("/phone/left", { onRequest: withAnyKey }, (req, reply) => reply.send(store.left(phoneOf(req))));
+    app.delete("/phone/pictures", { onRequest: withAnyKey }, async (req) => {
       const downloaded = store.wasDownloaded(phoneOf(req));
       const deleted = await store.delete({ phone: phoneOf(req) });
       return { deleted, downloaded, deletes: store.deletesOf(phoneOf(req)) };
@@ -239,7 +247,12 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     app.delete("/link", { onRequest: withCode }, (_req, reply) =>
       store.cancelLink() ? reply.code(204).send() : reply.code(404).send({ error: "There is no link" }),
     );
-    app.post("/phones", { onRequest: withCode }, (_req, reply) => reply.code(201).send(store.addPhone()));
+    app.post<{ Body: unknown }>("/phones", { onRequest: withCode }, (req, reply) => {
+      const { key } = (req.body ?? {}) as { key?: unknown };
+      if (key !== undefined && (typeof key !== "string" || !KEY.test(key)))
+        return reply.code(400).send({ error: "It takes the key that this phone had before, or nothing" });
+      return reply.code(201).send(store.addPhone(key));
+    });
     app.delete<{ Params: { id: string } }>("/phones/:id", { onRequest: withCode }, (req, reply) =>
       store.removePhone(Number(req.params.id))
         ? reply.code(204).send()
@@ -309,13 +322,15 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     app.post("/download", { onRequest: withCode }, link());
     /** What the page and a script download. An evening is only downloaded when all of the file has gone out. */
     const download = (reply: FastifyReply, ids: readonly string[], about = "") => {
-      const versions = new Map<string, number>();
+      const versions = new Map<string, { version: number; phones: readonly number[] }>();
       function* evenings() {
         for (const id of ids) {
           store.compareScores(id);
-          versions.set(id, store.versionOf(id));
+          const version = store.versionOf(id);
           const e = store.evening(id);
-          if (e) yield e;
+          if (!e) continue;
+          versions.set(id, { version, phones: e.phones });
+          yield e;
         }
       }
       async function* file() {
@@ -326,7 +341,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
             (id) => store.logPart(id),
           ),
         );
-        for (const [id, version] of versions) store.setDownloaded(id, version);
+        for (const [id, { version, phones }] of versions) store.setDownloaded(id, version, phones);
       }
       const name = `knurl-training-${new Date(now()).toISOString().slice(0, 10)}${about}.zip`;
       return reply

@@ -1,5 +1,6 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Link } from "wouter";
 import { isSaving, type Training, type TrainingState } from "../training/useTraining";
 import type { RoomConnection } from "../useRoom";
 import "./training-panel.css";
@@ -13,13 +14,19 @@ export function progressText({
   thrownAway,
   trouble,
   paused,
+  link,
 }: TrainingState): [numbers: string, problem: string] {
   const numbers = [...(sent === null ? [] : [`${count(sent)} sent`]), `${count(waiting)} waiting`].join(" · ");
   switch (trouble) {
     case "no-room":
       return ["", "Stopped: the server has no room for more pictures. Scoring goes on. Make room at /training first."];
     case "removed":
-      return ["", "Stopped: this phone may no longer send pictures. Turn it on again at /training."];
+      return [
+        "",
+        link
+          ? "Stopped: the owner of this server turned this phone off. You can still delete what was saved."
+          : "Stopped: this phone may no longer send pictures. Turn it on again at /training.",
+      ];
     case "enough":
       return ["", "Stopped for today: this phone has sent the most it can in one day."];
     case "not-loaded":
@@ -34,7 +41,7 @@ export function progressText({
 
 /** Without a connection the number isn't known. */
 export const deleteQuestion = (sent: number | null) =>
-  `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone.`;
+  `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.`;
 
 const START_TEST =
   "Start a test evening for everyone in this room? No camera scores then: people enter every dart on a remote.";
@@ -107,6 +114,11 @@ export default function TrainingPanel({
             {numbers}
             <span role="status">{problem}</span>
           </p>
+          {trouble === "removed" && state.link && (
+            <p>
+              <Link href="/training/phone">Go to the page of this phone</Link>
+            </p>
+          )}
           {waiting > 0 && (
             <p className="muted">
               Turning this off deletes{" "}

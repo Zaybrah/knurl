@@ -6,47 +6,64 @@ export const KEY = "knurl.training";
 export interface TrainingKey {
   /** The phone's number on the server. */
   id: number;
-  /** Lets it send pictures and delete its own; nothing else. */
+  /** Lets it send pictures and delete its own; nothing else. Once the phone is off, only delete them: see OffKey. */
   key: string;
   /** The switch under Camera settings. */
   saving: boolean;
   /** Its number, which each picture carries: the server gives it another one after a delete of all its pictures. */
   deletes?: number;
+  /** It was turned on with a link, by someone without the private code. */
+  link?: boolean;
 }
 
 /**
- * What stays of a phone that was turned off, until the server has deleted all of it. `copies`: the pictures and logs are
- * deleted, and whether they were downloaded before.
+ * What stays of a phone that is off: its key, until all that it sent is deleted. The server only lets it ask what is
+ * left, and delete that. When the phone is turned on again it uses this key, so that it stays the same phone there.
  */
-export interface LeavingKey {
+export interface OffKey {
   key: string;
-  copies?: boolean;
-  /** It was asked before, and the answer got lost. */
+  link?: boolean;
+  /** The server didn't know it any more as one that is on: its owner removed it. */
+  removed?: boolean;
+  /** Its user wants all of it deleted, and the server hasn't said yet that it is. */
+  deleting?: boolean;
+  /** It was asked to, and the answer got lost. */
   asked?: boolean;
+  /** It was deleted. Whether it was downloaded before. */
+  copies?: boolean;
 }
-const LEAVING = "knurl.training.leaving";
+const OFF = "knurl.training.off";
 
-export function leavingKey(): LeavingKey | null {
+export function offKey(): OffKey | null {
   try {
-    const saved = JSON.parse(localStorage.getItem(LEAVING) ?? "null") as Partial<LeavingKey> | null;
+    const saved = JSON.parse(localStorage.getItem(OFF) ?? "null") as Partial<OffKey> | null;
     if (typeof saved?.key !== "string") return null;
+    const is = (name: "link" | "removed" | "deleting" | "asked") => saved[name] === true && { [name]: true };
     return {
       key: saved.key,
+      ...{ ...is("link"), ...is("removed"), ...is("deleting"), ...is("asked") },
       ...(typeof saved.copies === "boolean" && { copies: saved.copies }),
-      ...(saved.asked === true && { asked: true }),
     };
   } catch {
     return null;
   }
 }
 
-export function saveLeaving(leaving: LeavingKey | null): void {
+export function saveOff(off: OffKey | null): void {
   try {
-    if (leaving) localStorage.setItem(LEAVING, JSON.stringify(leaving));
-    else localStorage.removeItem(LEAVING);
+    if (off) localStorage.setItem(OFF, JSON.stringify(off));
+    else localStorage.removeItem(OFF);
   } catch {
     // Then it can't be tried again after a reload. The page says that it isn't deleted yet.
   }
+}
+
+/** This phone is off from now on. */
+export function turnedOff(mine: TrainingKey, why: Pick<OffKey, "removed" | "deleting"> = {}): OffKey {
+  const off = { key: mine.key, ...(mine.link && { link: true }), ...why };
+  saveOff(off);
+  saveKey(null);
+  return off;
 }
 
 export function savedKey(): TrainingKey | null {
@@ -54,7 +71,8 @@ export function savedKey(): TrainingKey | null {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<TrainingKey> | null;
     if (typeof saved?.key !== "string" || typeof saved.id !== "number") return null;
     const deletes = typeof saved.deletes === "number" ? { deletes: saved.deletes } : {};
-    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...deletes };
+    const link = saved.link === true && { link: true };
+    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...deletes, ...link };
   } catch {
     return null;
   }

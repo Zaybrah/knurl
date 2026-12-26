@@ -127,13 +127,18 @@ it("asks for a link and for a real yes, and not too often", async () => {
   expect((await s.owner("GET", "/")).statusCode).toBe(200);
 });
 
-it("doesn't use the link up for a phone that is on already", async () => {
+it("takes a phone that is on already for the same one: it may never have heard that it was turned on", async () => {
   const s = await start();
-  const { key } = await s.addPhone();
+  const key = newKey();
+  const first = (await yes(s, (await makeLink(s)).token, key, true)).json<{ id: number }>();
+  // By then its first link is too old to ask again with.
+  s.clock.now += HOUR;
   const { token } = await makeLink(s);
-  expect((await yes(s, token, key)).statusCode).toBe(410);
-  expect(await look(s, token)).toBe(204);
-  expect(await me(s, key)).toMatchObject({ link: false, allows: true });
+  const res = await yes(s, token, key);
+  expect([res.statusCode, res.json<{ id: number }>().id]).toEqual([201, first.id]);
+  expect(await me(s, key)).toMatchObject({ link: true, allows: false });
+  expect(await look(s, token)).toBe(410);
+  expect((await s.overview()).phones).toHaveLength(1);
 });
 
 it("lets the phone's user decide about training, and the owner only be stricter", async () => {

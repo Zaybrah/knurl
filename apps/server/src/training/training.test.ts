@@ -1032,7 +1032,7 @@ describe("a test evening", () => {
       db.prepare("SELECT * FROM test_games").all(),
     ]);
     db.close();
-    expect(kept).not.toMatch(/ROOM22|g_/);
+    for (const known of ["ROOM22", test, next]) expect(kept).not.toContain(known);
   });
 
   it("takes a total as a score, but says that it can't be tested with", async () => {

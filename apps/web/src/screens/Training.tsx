@@ -10,8 +10,8 @@ import {
   type TrainingOverview,
   type TrainingPhone,
 } from "../training/trainingApi";
-import { savedKey, saveKey, type TrainingKey } from "../training/phone";
-import { showsLinks } from "../training/link";
+import { savedKey, turnedOff, type TrainingKey } from "../training/phone";
+import { LinkError, linkProblem, showsLinks, stopPhone, turnOnByCode } from "../training/link";
 import { TrainingLink } from "./TrainingLink";
 import { TrainingPictures } from "./TrainingPictures";
 import {
@@ -53,7 +53,7 @@ export default function Training() {
     if (mine)
       askTraining({ key: mine.key }, "GET", "/phone").catch((e: unknown) => {
         if (asTrainingError(e).problem !== "code") return;
-        saveKey(null);
+        turnedOff(mine, { removed: true });
         if (live) setPhone(null);
       });
     return () => {
@@ -89,7 +89,7 @@ export default function Training() {
     setOverview(next);
     // Removed in the list below, or from somewhere else.
     if (phone && !next.phones.some((p) => p.id === phone.id && p.on)) {
-      saveKey(null);
+      turnedOff(phone, { removed: true });
       setPhone(null);
     }
   };
@@ -238,20 +238,12 @@ function ThisPhone({
       const overview = code === null ? null : await askTraining<TrainingOverview>({ code }, "GET").catch(() => null);
       onChange(next, overview);
     } catch (e) {
-      setProblem(e instanceof TrainingError ? "That didn't work. Nothing was changed. Try again." : String(e));
+      setProblem(e instanceof LinkError ? linkProblem(e, true) : "That didn't work. Nothing was changed. Try again.");
     } finally {
       setBusy(false);
     }
   };
-  const turnOn = () =>
-    change(async () => {
-      const { id, key, deletes } = await askTraining<Omit<TrainingKey, "saving">>({ code: code! }, "POST", "/phones");
-      const next = { id, key, saving: true, ...(deletes !== undefined && { deletes }) };
-      if (saveKey(next)) return next;
-      await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
-      throw "This browser doesn't save anything, so this phone can't stay on. Turn off private browsing and try again.";
-    });
+  const turnOn = () => change(() => turnOnByCode(code!));
   const turnOff = () => {
     if (
       !confirm(
@@ -260,9 +252,7 @@ function ThisPhone({
     )
       return;
     void change(async () => {
-      // Off on this phone in any case; without a connection its key just stays unused.
-      await askTraining({ key: phone!.key }, "DELETE", "/phone").catch(() => undefined);
-      saveKey(null);
+      await stopPhone();
       return null;
     });
   };
@@ -321,6 +311,9 @@ function ThisPhone({
     </section>
   );
 }
+
+/** Not one that is off, of which only a copy may be left: there is nothing to do with it here. */
+const listed = ({ phones }: TrainingOverview) => phones.filter((p) => p.on || has(p));
 
 /** Where the focus goes after something was deleted. */
 type FocusOn = { list: "evenings" | "phones" | "everything"; index: number };
@@ -456,8 +449,8 @@ function Overview({
   const removeOfPhone = (id: number, what: "phone" | "pictures") =>
     remove(
       (o) => {
-        const index = o.phones.findIndex((p) => p.id === id);
-        const p = o.phones[index];
+        const index = listed(o).findIndex((p) => p.id === id);
+        const p = listed(o)[index];
         if (!p || (what === "phone" ? !p.on : !has(p))) return null;
         const about = { now: Date.now(), own: id === phone?.id, evenings: o.evenings, phones: o.phones };
         const text = what === "phone" ? question.removePhone(p, about) : question.phone(p, about);
@@ -578,12 +571,13 @@ function Overview({
         )}
         {overview.evenings.map(evening)}
       </List>
-      {(overview.phones.length > 0 || showsLinks()) && (
+      {(listed(overview).length > 0 || showsLinks()) && (
         <List name="phones" title="Phones">
           {showsLinks() && (
             <TrainingLink
               code={code}
               waits={overview.link}
+              added={Math.max(0, ...overview.phones.filter((p) => p.link).map((p) => p.addedAt))}
               now={now}
               busy={busy}
               act={(work, done) => act(work, done, "changed")}
@@ -591,7 +585,7 @@ function Overview({
               say={say}
             />
           )}
-          {overview.phones.map((p) => {
+          {listed(overview).map((p) => {
             const about = { now, own: p.id === phone?.id, evenings: overview.evenings, phones: overview.phones };
             const text = phoneText(p, about);
             return (

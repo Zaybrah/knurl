@@ -11,11 +11,13 @@ const LOOK_EVERY_MS = 5000;
 
 /**
  * For the owner: a link that turns on one other phone, without the private code there. `waits`: the link that waits to be
- * used, as the server says. The link itself is only in the answer when it is made, so it can be seen once.
+ * used, as the server says. The link itself is only in the answer when it is made, so it can be seen once. `added`: when
+ * a phone was last turned on with one.
  */
 export function TrainingLink({
   code,
   waits,
+  added,
   now,
   busy,
   act,
@@ -24,6 +26,7 @@ export function TrainingLink({
 }: {
   code: string;
   waits: { until: number } | null;
+  added: number;
   now: number;
   busy: boolean;
   /** Does something, fetches the list again, and says `done`. */
@@ -32,18 +35,19 @@ export function TrainingLink({
   say: (text: string) => void;
 }) {
   const [made, setMade] = useState<{ token: string; until: number } | null>(null);
-  /** The link that waited at the last look, and wasn't cancelled here since. */
+  /** `added` from when a link was last seen waiting, which wasn't cancelled here since. */
   const waited = useRef<number | null>(null);
   const until = waits?.until ?? null;
   useEffect(() => {
     if (until !== null) {
-      waited.current = until;
+      waited.current = added;
       return;
     }
-    if (waited.current !== null && Date.now() < waited.current) say("The link was used: a phone was added.");
+    // Otherwise it was cancelled somewhere else, or it is too old by now.
+    if (waited.current !== null && added > waited.current) say("The link was used: a phone was added.");
     waited.current = null;
     setMade(null);
-  }, [until, say]);
+  }, [until, added, say]);
   const shown = made !== null && made.until === until;
   useEffect(() => {
     if (!shown) return;

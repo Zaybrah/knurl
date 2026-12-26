@@ -166,9 +166,17 @@ test("someone reads it, says yes, and the owner sees the phone", async ({ browse
   await expect(row.getByRole("heading")).toHaveText(/^Added .+ · with a link$/);
   await expect(row).toContainText("Its user only allows testing, so nothing from it is used for training now.");
   await allow.check();
-  await expect(f.page.getByText("Saved.")).toBeVisible();
+  await expect(f.page.getByText("Saved.", { exact: true })).toBeVisible();
   await o.enter();
   await expect(row).toContainText("Its user also allows training.");
+  await allow.uncheck();
+  await expect(
+    f.page.getByText("Saved. Your pictures and logs are now only for testing", { exact: false }),
+  ).toBeVisible();
+  await noProblems(f.page, "a no");
+  await shot(f.page, "no-390");
+  await allow.check();
+  await expect(f.page.getByText("Saved.", { exact: true })).toBeVisible();
   await shot(o.page, "owner-phones-1280");
 
   // It stays his own place, without a link and without a room.
@@ -192,7 +200,10 @@ test("someone reads it, says yes, and the owner sees the phone", async ({ browse
   expect(await question).toBe(
     "Stop on this phone? What hasn't been sent is deleted. What was already sent stays on the server.",
   );
-  await expect(f.page.getByText("To turn it on again, ask for a new link.")).toBeVisible();
+  await expect(f.page.getByText("Nothing new is saved. To turn it on again, ask for a new link.")).toBeVisible();
+  // It never sent anything, so there is nothing to delete, and no key to keep for that.
+  await expect(f.page.getByText("Nothing from this phone is on the server any more.")).toBeVisible();
+  await expect(f.page.getByRole("button", { name: "Delete everything from this phone" })).toHaveCount(0);
   expect(await kept(f.page)).not.toContain("knurl.training");
   await shot(f.page, "stopped-390");
   await f.page.reload();
@@ -205,7 +216,8 @@ test("someone reads it, says yes, and the owner sees the phone", async ({ browse
 
 /** Someone's phone that is on, with pictures and a log that it sent. */
 async function turnedOn(browser: Browser) {
-  const f = await open(browser, `/training/phone#${await makeLink()}`);
+  const token = await makeLink();
+  const f = await open(browser, `/training/phone#${token}`);
   await f.page.getByRole("button", { name: "Yes, turn it on" }).click();
   await expect(f.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
   const { key } = await f.page.evaluate(() => JSON.parse(localStorage.getItem("knurl.training")!) as { key: string });
@@ -214,8 +226,133 @@ async function turnedOn(browser: Browser) {
   for (const turn of [0, 1]) expect(await sendPicture(key, at, await drawnPicture(helper, "test"), { turn })).toBe(201);
   expect(await sendLog(key, at)).toBe(201);
   await helper.close();
-  return { ...f, key, at };
+  return { ...f, key, at, token };
 }
+
+const COPIES = "The owner can still have copies on a computer.";
+const LEFT = "Your earlier pictures and logs are still on the server, until you or the owner deletes them.";
+const DELETE =
+  "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once.";
+/** Presses the button of a phone that is off, and says yes. */
+async function deleteAll(page: Page) {
+  const question = answer(page);
+  await page.getByRole("button", { name: "Delete everything from this phone" }).click();
+  expect(await question).toBe(DELETE);
+  await expect(page.getByText("Everything from it is deleted from the server.")).toBeVisible();
+}
+const evenings = async () =>
+  ((await (await asOwner("GET")).json()) as { evenings: { id: string; pictures: number }[] }).evenings;
+const fetchEvenings = async () => {
+  for (const { id } of await evenings()) await (await asOwner("GET", `/evenings/${id}/file`)).arrayBuffer();
+};
+
+test("a phone that was stopped still says what is left, and deletes it", async ({ browser }) => {
+  const f = await turnedOn(browser);
+  const question = answer(f.page);
+  await f.page.getByRole("button", { name: "Stop", exact: true }).click();
+  await question;
+  await expect(f.page.getByRole("heading", { name: "This phone is off" })).toBeFocused();
+  // Also with the link that it was turned on with, which is used by now.
+  await f.page.goto(`${TRAINING_URL}/privacy`);
+  await f.page.goto(`${TRAINING_URL}/training/phone#${f.token}`);
+  await expect(f.page.getByText(LEFT)).toBeVisible();
+  await expect(f.page.getByText("Nothing new is saved. To turn it on again, ask for a new link.")).toBeVisible();
+  await noProblems(f.page, "stopped");
+  await shot(f.page, "off-390");
+  await f.page.setViewportSize(NARROW);
+  await noProblems(f.page, "stopped on a narrow page");
+  await shot(f.page, "off-320");
+  // Nobody downloaded anything.
+  await deleteAll(f.page);
+  await expect(f.page.getByText(COPIES, { exact: false })).toHaveCount(0);
+  await shot(f.page, "deleted-no-copies-320");
+  expect([await phones(), await evenings()]).toEqual([[], []]);
+  expect(await kept(f.page)).not.toContain("knurl.training");
+  await f.ctx.close();
+});
+
+test("a phone that the owner removed says so, on its page and on the camera page, and deletes what it sent", async ({
+  browser,
+}) => {
+  const f = await turnedOn(browser);
+  await fetchEvenings();
+  await asOwner("DELETE", `/phones/${(await phones())[0]!.id}`);
+  await f.page.goto(`${TRAINING_URL}/r/${f.at.room}/camera`);
+  await f.page.getByText("Camera settings", { exact: true }).click();
+  const panel = f.page.getByTestId("training-panel");
+  await expect(panel).toContainText(
+    "Stopped: the owner of this server turned this phone off. You can still delete what was saved.",
+  );
+  await noProblems(f.page, "removed, on the camera page");
+  await shot(f.page, "removed-camera-390");
+  await panel.getByRole("link", { name: "Go to the page of this phone" }).click();
+  await expect(f.page.getByRole("heading", { name: "This phone is off" })).toBeVisible();
+  await expect(
+    f.page.getByText("The owner of this server turned it off, so nothing new is saved.", { exact: false }),
+  ).toBeVisible();
+  await expect(f.page.getByText(LEFT)).toBeVisible();
+  await shot(f.page, "removed-390");
+  await deleteAll(f.page);
+  await expect(f.page.getByText(COPIES, { exact: false })).toBeVisible();
+  expect([await phones(), await evenings()]).toEqual([[], []]);
+  await f.ctx.close();
+});
+
+test("a phone can still have its copies deleted after the owner made room on the server", async ({ browser }) => {
+  const f = await turnedOn(browser);
+  await fetchEvenings();
+  await asOwner("DELETE", "/pictures");
+  const question = answer(f.page);
+  await f.page.getByRole("button", { name: "Stop", exact: true }).click();
+  await question;
+  await expect(
+    f.page.getByText("Nothing from this phone is on the server any more, but the owner can still have copies", {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await noProblems(f.page, "only copies");
+  await shot(f.page, "only-copies-390");
+  // The owner has nothing to do with it here.
+  const o = await owner(browser);
+  await expect(o.page.getByTestId("training-phone")).toHaveCount(0);
+  await o.ctx.close();
+  await deleteAll(f.page);
+  const { gone } = (await (await asOwner("GET")).json()) as { gone: { takenBack: unknown[] }[] };
+  expect(gone).toMatchObject([{ takenBack: [{ times: 1 }] }]);
+  await f.ctx.close();
+});
+
+test("a phone with a new link is the same phone, so it deletes everything from before too", async ({ browser }) => {
+  const f = await turnedOn(browser);
+  const question = answer(f.page);
+  await f.page.getByRole("button", { name: "Stop", exact: true }).click();
+  await question;
+  await expect(f.page.getByText(LEFT)).toBeVisible();
+  await f.page.goto(`${TRAINING_URL}/privacy`);
+  await f.page.goto(`${TRAINING_URL}/training/phone#${await makeLink()}`);
+  await expect(f.page.getByText("This phone was on before.", { exact: false })).toBeVisible();
+  await noProblems(f.page, "asks a phone that was on before");
+  await shot(f.page, "asks-again-390");
+  await f.page.getByRole("button", { name: "Yes, turn it on" }).click();
+  await expect(f.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
+  expect(await phones()).toMatchObject([{ on: true, pictures: 2 }]);
+  const all = answer(f.page);
+  await f.page.getByRole("button", { name: "Stop and delete everything" }).click();
+  await all;
+  await expect(f.page.getByText("Everything from it is deleted from the server.")).toBeVisible();
+  expect([await phones(), await evenings()]).toEqual([[], []]);
+  await f.ctx.close();
+});
+
+test("says nothing of a phone when a link was cancelled on another device", async ({ browser }) => {
+  const o = await owner(browser);
+  await o.link.getByRole("button", { name: "Make a link" }).click();
+  await expect(o.link.getByRole("button", { name: "Cancel this link" })).toBeVisible();
+  await asOwner("DELETE", "/link");
+  await expect(o.link.getByRole("button", { name: "Make a link" })).toBeVisible({ timeout: 15_000 });
+  await expect(o.said).toHaveText("");
+  await o.ctx.close();
+});
 
 test("deletes everything of the phone, and tries again after a lost connection", async ({ browser }) => {
   const f = await turnedOn(browser);
@@ -223,7 +360,7 @@ test("deletes everything of the phone, and tries again after a lost connection",
   const question = answer(f.page);
   await f.page.getByRole("button", { name: "Stop and delete everything" }).click();
   expect(await question).toBe(
-    "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone.",
+    "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
   );
   await expect(f.page.getByRole("alert")).toHaveText(
     "Its pictures and logs aren't deleted yet: the server didn't answer. Try again.",
@@ -236,7 +373,10 @@ test("deletes everything of the phone, and tries again after a lost connection",
   await expect(f.page.getByRole("heading", { name: "This phone is off" })).toBeVisible();
   await f.page.unroute("**/api/training/phone**");
   await f.page.getByRole("button", { name: "Try again" }).click();
-  await expect(f.page.getByText("Everything from it is deleted from the server.", { exact: false })).toBeVisible();
+  await expect(f.page.getByText("Everything from it is deleted from the server.")).toBeVisible();
+  // The answer got lost at first, so the page doesn't know whether there are copies.
+  await expect(f.page.getByText(COPIES, { exact: false })).toBeVisible();
+  await noProblems(f.page, "deleted");
   await shot(f.page, "deleted-390");
   expect(await phones()).toEqual([]);
   expect(((await (await asOwner("GET")).json()) as { evenings: unknown[] }).evenings).toEqual([]);

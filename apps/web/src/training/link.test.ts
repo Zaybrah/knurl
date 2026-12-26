@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { deleteAndStop, isInsideApp, linkProblem, LinkError, linkUrl, stopPhone, tokenIn, turnOnByLink } from "./link";
-import { leavingKey, savedKey, saveKey, saveLeaving } from "./phone";
+import {
+  deleteAndStop,
+  isInsideApp,
+  leftOf,
+  linkProblem,
+  LinkError,
+  linkUrl,
+  stopPhone,
+  tokenIn,
+  turnOnByCode,
+  turnOnByLink,
+} from "./link";
+import { offKey, savedKey, saveKey, saveOff } from "./phone";
 
 const TOKEN = "k3yb3h1ndTh3H4sh-0123456789_abcdefghijklmnop";
 /** What this browser keeps. */
@@ -66,7 +77,7 @@ it("knows the browser inside some other apps, and not the browsers that people p
 it("turns the phone on with a key that it made itself, and keeps nothing of the link", async () => {
   answers = () => [201, { id: 7, deletes: 3 }];
   const mine = await turnOnByLink(TOKEN, false);
-  expect(mine).toEqual({ id: 7, key: keyOf(0), saving: true, deletes: 3 });
+  expect(mine).toEqual({ id: 7, key: keyOf(0), saving: true, deletes: 3, link: true });
   expect(keyOf(0)).toMatch(/^[\w-]{43}$/);
   expect(asked).toEqual([{ what: "POST /phones/link", auth: `Link ${TOKEN}`, body: { key: keyOf(0), allows: false } }]);
   expect(savedKey()).toEqual(mine);
@@ -130,7 +141,7 @@ it("stops on this phone, also without a connection", async () => {
   for (const answer of [[204], "lost"] as Answer[]) {
     saveKey(ON);
     answers = () => answer;
-    await stopPhone(ON.key);
+    await stopPhone();
     expect(savedKey()).toBeNull();
   }
   expect(asked.map((a) => a.what)).toEqual(["DELETE /phone", "DELETE /phone"]);
@@ -141,7 +152,7 @@ it("is off at once when everything is deleted, and keeps the key only until that
   answers = () => "lost";
   expect(await deleteAndStop()).toBe("not-yet");
   expect(savedKey()).toBeNull();
-  expect(leavingKey()).toMatchObject({ key: "my-key" });
+  expect(offKey()).toMatchObject({ key: "my-key" });
   // The pictures are gone, and then the connection is.
   answers = (what) => (what === "DELETE /phone/pictures" ? [200, { deleted: 0, downloaded: false }] : "lost");
   expect(await deleteAndStop()).toBe("not-yet");
@@ -155,7 +166,7 @@ it("is off at once when everything is deleted, and keeps the key only until that
     "DELETE /phone",
   ]);
   expect(asked.every((a) => a.auth === "Bearer my-key")).toBe(true);
-  expect(leavingKey()).toBeNull();
+  expect(offKey()).toBeNull();
   expect(kept.size).toBe(0);
 });
 
@@ -177,6 +188,92 @@ it("doesn't say that all is deleted when the server didn't know the phone any mo
   expect(await deleteAndStop()).toBe("unknown");
   expect(kept.size).toBe(0);
   // It had deleted the pictures already, and only the answer to the last question got lost.
-  saveLeaving({ key: "my-key", copies: false });
+  saveOff({ key: "my-key", deleting: true, copies: false });
   expect(await deleteAndStop()).toBe("deleted");
+});
+
+const LINKED = { ...ON, link: true };
+const what = () => asked.map((a) => `${a.what} ${a.auth}`);
+
+it("keeps the key of a phone that was stopped, and is the same phone again with a new link or the code", async () => {
+  for (const on of [() => turnOnByLink(TOKEN, false), () => turnOnByCode("the-code")]) {
+    saveKey(LINKED);
+    answers = () => [204];
+    await stopPhone();
+    expect([savedKey(), offKey()]).toEqual([null, { key: "my-key", link: true }]);
+    asked = [];
+    answers = () => [201, { id: 7, key: "my-key", deletes: 4, link: true }];
+    expect(await on()).toEqual({ ...LINKED, deletes: 4 });
+    expect(keyOf(0)).toBe("my-key");
+    expect([savedKey(), offKey()]).toEqual([{ ...LINKED, deletes: 4 }, null]);
+  }
+  // Without an answer it still has it.
+  await stopPhone();
+  answers = () => "lost";
+  await problemOf(turnOnByLink(TOKEN, false));
+  await turnOnByCode("the-code").catch(() => undefined);
+  expect(offKey()?.key).toBe("my-key");
+});
+
+it("asks for a new key with the code when this phone was never on, and takes what a server from before gives", async () => {
+  answers = () => [201, { id: 8, key: "from-the-server", deletes: 4 }];
+  expect(await turnOnByCode("the-code")).toEqual({ id: 8, key: "from-the-server", saving: true, deletes: 4 });
+  expect(asked).toEqual([{ what: "POST /phones", auth: "Code the-code", body: undefined }]);
+});
+
+it("turns nothing on before a delete that waits is done, with a link or with the code", async () => {
+  for (const on of [() => turnOnByLink(TOKEN, false), () => turnOnByCode("the-code")]) {
+    saveKey(ON);
+    answers = () => "lost";
+    expect(await deleteAndStop()).toBe("not-yet");
+    asked = [];
+    await expect(on()).rejects.toThrow();
+    expect(what()).toEqual(["DELETE /phone/pictures Bearer my-key"]);
+    expect([savedKey(), offKey()?.deleting]).toEqual([null, true]);
+    asked = [];
+    answers = (w) => (w.startsWith("POST") ? [201, { id: 9, key: "new", deletes: 1 }] : [200, { downloaded: false }]);
+    await on();
+    expect(asked.map((a) => a.what).slice(0, 2)).toEqual(["DELETE /phone/pictures", "DELETE /phone"]);
+    expect((asked[2]!.body as { key?: string } | undefined)?.key).not.toBe("my-key");
+    expect(offKey()).toBeNull();
+    saveKey(null);
+  }
+});
+
+it("says what is left of a phone that is off, and forgets the key once that is nothing", async () => {
+  const off = { key: "my-key", link: true };
+  const is = async (answer: Answer, key: { key: string; link?: boolean } = off) => {
+    saveOff(key);
+    answers = () => answer;
+    return [await leftOf(key), offKey() !== null];
+  };
+  const left = (server: boolean, copies: boolean, on = false): Answer => [200, { on, server, copies }];
+  expect(await is(left(true, true))).toEqual(["server", true]);
+  expect(await is(left(false, true))).toEqual(["copies", true]);
+  expect(await is(left(false, false))).toEqual(["nothing", false]);
+  expect(await is("lost")).toEqual(["no-answer", true]);
+  expect(await is([500, { error: "No" }])).toEqual(["no-answer", true]);
+  // Nothing was left when the server forgot it; but one of an older server may have been removed with all still there.
+  expect(await is([401, { error: "No" }])).toEqual(["nothing", false]);
+  expect(await is([401, { error: "No" }], { key: "my-key" })).toEqual(["unknown", false]);
+  expect(asked.every((a) => a.what === "GET /phone/left")).toBe(true);
+  // It was stopped without a connection.
+  asked = [];
+  await is(left(true, false, true));
+  expect(what()).toEqual(["GET /phone/left Bearer my-key", "DELETE /phone Bearer my-key"]);
+});
+
+it("deletes what a phone sent that was stopped or removed before", async () => {
+  saveOff({ key: "my-key", link: true, removed: true });
+  answers = (w) => (w === "DELETE /phone" ? [401, { error: "No" }] : [200, { deleted: 4, downloaded: false }]);
+  expect(await deleteAndStop()).toBe("deleted");
+  expect(offKey()).toBeNull();
+  // The first answer got lost. By now the server has forgotten the phone, because nothing is left of it.
+  saveOff({ key: "my-key", link: true });
+  answers = () => "lost";
+  expect(await deleteAndStop()).toBe("not-yet");
+  // That is what the page shows after a reload.
+  expect(offKey()).toEqual({ key: "my-key", link: true, deleting: true, asked: true });
+  answers = () => [401, { error: "No" }];
+  expect(await deleteAndStop()).toBe("deleted-with-copies");
 });
