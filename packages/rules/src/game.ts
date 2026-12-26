@@ -302,31 +302,40 @@ const thrownIn = (turns: readonly TurnSummary[]) =>
   turns.reduce((n, t) => n + (t.entered?.darts ?? t.darts.filter((d) => !d.auto).length), 0);
 
 /**
- * How many darts thrown after this one a correction takes away (see correctDart). For a page, so from the current leg:
+ * How many darts thrown after this one a correction takes away (see correctDart), and what that does to the leg: it is
+ * won with it, or not won any more ("back"). Null when they go because of a bust. For a page, so from the current leg:
  * `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
  * X01. In another game any other segment there counts as the most that it can take away.
  */
-export function dartsLostBy(window: LegWindow, turn: number, index: number, dart: Dart): number {
+export function dartsLostBy(
+  window: LegWindow,
+  turn: number,
+  index: number,
+  dart: Dart,
+): { darts: number; leg: "won" | "back" | null } {
   const s = windowState(window);
   const { previous, config } = window;
   if (turn !== previous?.turn) {
     const after = corrected(s, turn, index, dart, (turns) => windowState({ ...window, turns }));
     const wasFilledIn = s.turns[turn - s.firstTurn]!.darts[index]!.auto ? 1 : 0;
-    return thrownIn(s.turns) + wasFilledIn - thrownIn(after.turns);
+    const darts = thrownIn(s.turns) + wasFilledIn - thrownIn(after.turns);
+    return { darts, leg: after.legWinner !== null ? "won" : s.legWinner !== null ? "back" : null };
   }
   const was = previous.darts[index];
   if (!was) throw noSuchDart(turn, index);
   refuseComputers(previous, s);
   const later = previous.darts.length - 1 - index;
-  if (config.kind !== "x01") return dart.segment === was.segment ? 0 : later + thrownIn(s.turns);
+  if (config.kind !== "x01") {
+    return dart.segment === was.segment ? { darts: 0, leg: "won" } : { darts: later + thrownIn(s.turns), leg: "back" };
+  }
   const startScore = previous.darts[0]!.remainingBefore!;
   // Whoever has scored is in, also with double in.
   const inMode = startScore < config.startScore ? "straight" : config.inMode;
   const darts = previous.darts.map((d, i) => (i === index ? dart : d));
   const [visit] = replay([darts], 1, 1, () => x01Scorer({ ...config, players: ["one"], startScore, inMode })).turns;
-  return darts.length - visit!.darts.length + (visit!.win ? 0 : thrownIn(s.turns));
+  const inVisit = darts.length - visit!.darts.length;
+  return visit!.win ? { darts: inVisit, leg: "won" } : { darts: inVisit + thrownIn(s.turns), leg: "back" };
 }
-
 /** A turn closed without darts or an entered visit: one a player sat out. */
 const satOut = (t: TurnSummary) => t.closed && t.darts.length === 0 && !t.entered;
 

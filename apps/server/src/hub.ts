@@ -649,6 +649,10 @@ export class Hub {
     const connected = (id: string) => room.members.has(id);
     if (cmd.type === "takeout" && !cmd.view) {
       if (room.cameras.alreadyEnded(member, s, game.id, connected)) return { result: "late" };
+      if (room.cameras.areNobodys && !isTap(cmd)) {
+        room.cameras.boardIsEmpty(s.turnIndex);
+        return { result: "late" };
+      }
       // Also "Darts out" tapped on a camera page: it doesn't make that phone a camera that is watching, and as a
       // person's choice it never waits for one that is.
       room.cameras.boardIsEmpty(s.turnIndex);
@@ -707,6 +711,7 @@ export class Hub {
 
     const moved = () => new HubError("game-moved", "The game moved on before this was sent");
     if (!cmd.view && expect && (afterMissing || expect.game !== game.id || expect.turn !== s.turnIndex)) throw moved();
+    if (!cmd.view && room.cameras.areNobodys) throw moved();
     // Made without knowing the darts that are there now: it can be one of them, but not a new one.
     const crossed = !cmd.view && expect !== undefined && expect.darts !== dartsIn(s.log.turns[s.turnIndex]!);
     if (cmd.view && visit.isNew && room.cameras.isFromLastTurn(cmd.view.id, sighting, s, game.id)) {

@@ -2808,24 +2808,191 @@ describe("a correction that changes who won the leg, while a camera watches", ()
     expect(turn()).toBe("S9");
   });
 
-  it("goes back to the player who seemed to win, and what the camera sees then is theirs", () => {
-    const { phone, camera, turn, player } = setup(match);
-    const c = camera("a");
-    c.status("watching");
-    for (const s of ["S1", "S5", "S12"] as const) c.sees(...at(s));
-    c.takeout();
-    c.sees(...at("D20"));
-    c.takeout();
-    // Bob starts the next leg.
-    c.sees(...at("S7"));
-    expect(phone.lastState().game!.summary).toMatchObject({ leg: 1, currentPlayer: 1 });
-    phone.send({ type: "correct", turn: 1, index: 0, dart: { segment: "S20" } });
-    expect(phone.lastState().game!.summary).toMatchObject({ turnIndex: 1, leg: 0, currentPlayer: 1, scores: [22, 20] });
-    expect(turn()).toBe("S20");
-    c.takeout();
-    expect(player()).toBe(0);
-    c.sees(...at("S6"));
-    expect(turn()).toBe("S6");
-    expect(turn(-2)).toBe("S20 MISS MISS");
+  describe("when a win is taken back while the next player's darts are in the board", () => {
+    /** Ann seemed to win with S20 D20. Bob threw S19 S7, and then somebody makes that D20 an S5. */
+    const takenBack = (cameras = ["a"]) => {
+      const g = setup({ ...x01(), startScore: 60, legs: 2 });
+      const all = cameras.map((id) => g.camera(id));
+      // Without a camera, people tap.
+      const see = (s: Segment) => {
+        if (all.length === 0) g.tap(s);
+        for (const c of all) c.sees(...at(s));
+        g.clock.now += 1500;
+        for (const c of all) c.status("watching");
+      };
+      for (const c of all) c.status("watching");
+      see("S20");
+      see("D20");
+      for (const c of all) c.takeout();
+      if (all.length === 0) g.next();
+      g.clock.now += 6000;
+      for (const c of all) c.status("watching");
+      expect(g.player()).toBe(1);
+      see("S19");
+      see("S7");
+      expect(g.turn()).toBe("S19 S7");
+      g.phone.send({ type: "correct", turn: 0, index: 1, dart: { segment: "S5" } });
+      expect(g.phone.lastState().game!.summary).toMatchObject({ turnIndex: 0, leg: 0, currentPlayer: 0 });
+      expect(g.turn()).toBe("S20 S5");
+      return { ...g, c: all[0]!, other: all[1] };
+    };
+
+    it("a third one isn't hers, and taking them out doesn't end her turn", () => {
+      const { c, turn, player } = takenBack();
+      expect(c.sees(...at("S3"))).toBe("late");
+      expect(c.takeout()).toBe("late");
+      expect(player()).toBe(0);
+      expect(turn()).toBe("S20 S5");
+      // The board is empty: the next one is hers.
+      expect(c.sees(...at("S12"))).toBe("changed");
+      expect(turn()).toBe("S20 S5 S12");
+      expect(c.takeout()).toBe("changed");
+      expect(player()).toBe(1);
+    });
+
+    it("nor for a second camera that saw them later, or that sees them come out later", () => {
+      const { c, other, turn, player, clock } = takenBack(["a", "b"]);
+      clock.now += 400;
+      expect(other!.sees(...at("S7"))).toBe("late");
+      expect(c.takeout()).toBe("late");
+      clock.now += 700;
+      expect(other!.takeout()).toBe("late");
+      expect(player()).toBe(0);
+      expect(turn()).toBe("S20 S5");
+      c.sees(...at("S12"));
+      other!.sees(...at("S12"));
+      expect(turn()).toBe("S20 S5 S12");
+    });
+
+    it("nor when a second camera, that knew them already, sees them come out later", () => {
+      const { c, other, turn, player } = takenBack(["a", "b"]);
+      expect(c.takeout()).toBe("late");
+      expect(other!.takeout()).toBe("late");
+      expect(player()).toBe(0);
+      const alone = takenBack(["a", "b"]);
+      alone.c.takeout();
+      alone.c.leave();
+      expect(alone.other!.takeout()).toBe("late");
+      expect(alone.player()).toBe(0);
+      expect(turn()).toBe("S20 S5");
+    });
+
+    it("nor for a camera that starts then, or that reloads", () => {
+      const { c, camera, turn, player } = takenBack();
+      c.restart();
+      expect(c.sees(...at("S19"))).toBe("late");
+      const started = camera("z");
+      started.status("watching");
+      expect(started.sees(...at("S7"))).toBe("late");
+      expect(started.takeout()).toBe("late");
+      expect(c.takeout()).toBe("late");
+      expect(player()).toBe(0);
+      expect(turn()).toBe("S20 S5");
+      expect(started.sees(...at("S12"))).toBe("changed");
+      expect(turn()).toBe("S20 S5 S12");
+    });
+
+    it("nor for a detector without a view", () => {
+      const { phone, camera, turn, player } = takenBack([]);
+      expect(phone.errors()).toEqual([]);
+      const rig = camera("rig");
+      const dart = { type: "throw" as const, source: "rig", dart: { segment: "S3" as const } };
+      rig.send({ ...dart, expect: rig.at() });
+      expect(rig.errors().at(-1)).toMatchObject({ code: "game-moved" });
+      rig.send({ type: "takeout", expect: rig.at() });
+      expect(player()).toBe(0);
+      expect(turn()).toBe("S20 S5");
+      rig.send({ ...dart, expect: rig.at() });
+      expect(turn()).toBe("S20 S5 S3");
+    });
+
+    it("people can go on at once, and end the turn", () => {
+      const { c, tap, next, turn, player } = takenBack();
+      tap("S15");
+      expect(turn()).toBe("S20 S5 S15");
+      // Her turn is complete: now the darts that come out end it.
+      expect(c.takeout()).toBe("changed");
+      expect(player()).toBe(1);
+      const early = takenBack();
+      early.next();
+      expect(early.player()).toBe(1);
+      early.c.visitOver();
+      expect(early.c.sees(...at("S9"))).toBe("changed");
+      expect(early.turn()).toBe("S9");
+      next();
+    });
+
+    it("nothing changes for the camera when the next player hasn't thrown", () => {
+      const g = setup({ ...x01(), startScore: 60, legs: 2 });
+      const c = g.camera("a");
+      c.status("watching");
+      c.sees(...at("S20"));
+      c.sees(...at("D20"));
+      c.takeout();
+      g.phone.send({ type: "correct", turn: 0, index: 1, dart: { segment: "S5" } });
+      expect(c.sees(...at("S12"))).toBe("changed");
+      expect(g.turn()).toBe("S20 S5 S12");
+    });
+  });
+
+  it("never gives a dart to who didn't throw it, in random evenings", () => {
+    let [dropped, addedAfter] = [0, 0];
+    for (let evening = 0; evening < 150; evening++) {
+      let state = evening + 1;
+      const r = () => (state = (state * 48271) % 2147483647) / 2147483647;
+      const pick = (items: readonly Segment[]) => items[Math.floor(r() * items.length)]!;
+      const g = setup({ ...x01(), startScore: 60, legs: 5 });
+      const cameras = [g.camera("a"), ...(r() < 0.5 ? [g.camera("b")] : [])];
+      const watch = () => cameras.forEach((c) => c.status("watching"));
+      /** Who threw it, by where it landed: no two are in the same place. */
+      const by = new Map<string, number>();
+      /** Who stands at the board, and how many darts are in it. */
+      let [thrower, inBoard, n] = [0, 0, 0];
+      let waits = false;
+      watch();
+      for (let step = 0; step < 60 && !g.phone.lastState().game!.summary.finished; step++) {
+        const { summary, turns } = g.phone.lastState().game!;
+        const what = r();
+        if (inBoard === 3 || (inBoard > 0 && (summary.turnClosed || waits))) {
+          for (const c of cameras) c.takeout();
+          [inBoard, waits] = [0, false];
+          thrower = g.player();
+        } else if (what < 0.7 || summary.turnIndex === 0) {
+          const { scores, currentPlayer } = summary;
+          const s = scores[currentPlayer] === 40 ? "D20" : pick(["S20", "S19", "S5", "S1"]);
+          const { x, y } = segmentCenter(s);
+          const place = [x + ++n / 10, y] as const;
+          by.set(`${Math.round(place[0] * 10) / 10} ${Math.round(place[1] * 10) / 10}`, thrower);
+          inBoard++;
+          const had = JSON.stringify(turns);
+          for (const c of cameras) c.sees(...place);
+          if (dropped > 0 && JSON.stringify(g.phone.lastState().game!.turns) !== had) addedAfter++;
+          g.clock.now += 2500;
+          watch();
+        } else {
+          // Mostly a winning dart that wasn't one, or the other way around.
+          const before = g.phone.lastState().game!;
+          const turn = summary.turnIndex - (what < 0.95 ? 1 : 0);
+          const darts = turn < before.firstTurn ? before.previous!.darts : before.turns[turn - before.firstTurn]!;
+          const index = Array.isArray(darts) ? Math.max(0, darts.length - 1) : 0;
+          const was = Array.isArray(darts) ? darts[index]?.segment : undefined;
+          g.phone.send({ type: "correct", turn, index, dart: { segment: was === "D20" ? "S3" : "D20" } });
+          if (g.phone.lastState().game!.summary.turnIndex < summary.turnIndex) {
+            dropped++;
+            // Whoever threw those stops, and takes them out.
+            waits = inBoard > 0;
+          }
+          if (inBoard === 0) thrower = g.player();
+        }
+        const game = g.phone.lastState().game!;
+        const { leg } = game.summary;
+        game.turns.forEach((t, i) => {
+          const player = (leg + i) % 2;
+          for (const d of Array.isArray(t) ? t : [])
+            if (d.x !== undefined) expect(by.get(`${d.x} ${d.y}`), `evening ${evening}, step ${step}`).toBe(player);
+        });
+      }
+    }
+    expect({ dropped: dropped > 50, addedAfter: addedAfter > 200 }).toEqual({ dropped: true, addedAfter: true });
   });
 });

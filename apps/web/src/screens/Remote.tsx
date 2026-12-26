@@ -23,6 +23,7 @@ import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTot
 import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
+import { askFirst, slotKey, type Question } from "../askFirst";
 import { useMedia } from "../useMedia";
 import { useRoom } from "../useRoom";
 import { GameResult } from "../components/GameResult";
@@ -131,6 +132,8 @@ export function Remote({ code }: { code: string }) {
   const shownCameras = useShownCameras(room.members, LOST_IN_GAME_MS);
   // Two-tap correction: tap a dart slot, then tap where the dart really landed.
   const [selection, setSelection] = useState<SlotRef | null>(null);
+  // A correction that takes later darts away needs a second press.
+  const [asked, setAsked] = useState<Question | null>(null);
   // Put back only applies to the turn it came from: same game, same turn, same number of darts.
   const [toast, setToast] = useState<{
     text: string;
@@ -291,12 +294,19 @@ export function Remote({ code }: { code: string }) {
   const inSlots = (lastVisitHidden && !totalMode && (picked ?? (lastHadFourth ? previous : null))) || current;
 
   const at = () => expectFrom(snapshot!.id, game);
-  const enter = (dart: Dart) => {
+  /** False when it asks something first. */
+  const enter = (dart: Dart): boolean => {
     setToast(null);
+    const question = selected && askFirst(snapshot!, selected, dart, asked, performance.now());
+    setAsked(question);
+    if (question) return false;
     if (selected) send({ type: "correct", turn: selected.turn, index: selected.index, dart });
     else room.queue({ type: "throw", dart }, at());
     setSelection(null);
+    return true;
   };
+  const question =
+    selected && asked?.slot === slotKey(selected.game, selected.turn, selected.index) ? asked.text : null;
   const onBoard = (s: BoardSelection) => enter({ segment: s.segment, x: s.x, y: s.y });
   // An entered visit is followed at once by its Next: in Total mode, one Undo takes back both.
   const enteredBefore =
@@ -356,15 +366,16 @@ export function Remote({ code }: { code: string }) {
     const segment = parseTypedDart(typed);
     if (!segment) return setTypedError(true);
     setTypedError(false);
-    setTyped("");
-    enter({ segment });
+    if (enter({ segment })) setTyped("");
   };
-  const select = (turn: number) => (index: number) =>
+  const select = (turn: number) => (index: number) => {
+    setAsked(null);
     setSelection(
       selected?.turn === turn && selected.index === index
         ? null
         : { turn, index, game: snapshot!.id, fourth: hadFourth },
     );
+  };
 
   // The board takes taps while a dart can go in: during a visit (also offline), or to correct a dart.
   const boardActive = canScore && (!game.turnClosed || (selected !== null && connected));
@@ -537,7 +548,7 @@ export function Remote({ code }: { code: string }) {
                   : !connected
                     ? "Tapping is paused until the connection is back"
                     : selected
-                      ? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`
+                      ? (question ?? `Tap where dart ${selected.index + 1} really landed, or tap it again to cancel`)
                       : finish
                         ? "The camera isn't counting this turn. Tap the rest, then press Next player."
                         : asksOut && !game.turnClosed

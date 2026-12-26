@@ -865,6 +865,49 @@ test("a dart that reached the server before the connection died is not added twi
   expect(state.game.turns[0]).toHaveLength(1);
   await ctx.close();
 });
+test("asks before a correction that takes away the darts after it", async ({ browser }) => {
+  const ctx = await newContext(browser, { viewport: { width: 412, height: 900 } });
+  const remote = await ctx.newPage();
+  const code = await apiRoom(remote);
+  await remote.goto(`/r/${code}/remote`);
+  await expectOpen(remote);
+  await remote.getByRole("radio", { name: "301" }).click();
+  await remote.getByRole("button", { name: "More legs" }).click();
+  await remote.getByLabel("Player 1 name").fill("Ann");
+  await remote.getByLabel("Player 2 name").fill("Bob");
+  await remote.getByRole("button", { name: "Start game" }).click();
+  for (const s of ["T20", "T20", "T20"]) await tap(remote, s);
+  await pressNext(remote);
+  await pressNext(remote);
+  for (const s of ["T20", "T11", "D14"]) await tap(remote, s);
+  await remote.getByRole("button", { name: "Next leg" }).click();
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await tap(remote, "S20");
+  await tap(remote, "S5");
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5 /);
+
+  // Ann's D14 was an S14, so she didn't win. Bob's two darts would go.
+  const last = remote.getByRole("group", { name: "Last visit, Ann" }).getByRole("button");
+  const hint = remote.getByTestId("remote-hint");
+  await last.nth(2).click();
+  await tap(remote, "S14");
+  await expect(hint).toHaveText("Then the leg isn't won, and later darts go. Press it again to do that.");
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  // It can be left as it was.
+  await last.nth(2).click();
+  await expect(hint).toHaveText("Tap where the dart landed");
+  await expect(slot(remote, 1)).toHaveAccessibleName(/^S5 /);
+
+  await last.nth(2).click();
+  await tap(remote, "S14");
+  await expect(hint).toContainText("Press it again");
+  await remote.waitForTimeout(600);
+  await tap(remote, "S14");
+  await expect(remote.getByTestId("remote-player")).toContainText("Ann");
+  await expect(slot(remote, 2)).toHaveAccessibleName(/^S14 /);
+  await ctx.close();
+});
+
 test("plays a first-to-2 match: leg won screen, next leg, match over", async ({ browser }) => {
   const scoreboardContext = await newContext(browser, { viewport: { width: 1280, height: 720 } });
   const remoteContext = await newContext(browser, { viewport: { width: 412, height: 900 } });

@@ -1,0 +1,50 @@
+import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
+import { GameError, dartsLostBy, type Dart } from "@knurl/rules";
+
+/** A press this soon after the question is the second half of a double tap: nobody has read it by then. */
+export const READ_MS = 500;
+
+/** At most as long as fits on two lines of the remote at 320 px. */
+const WHAT = {
+  won: "That wins the leg, and the darts after it go.",
+  back: "Then the leg isn't won, and later darts go.",
+  bust: "That busts, and the darts after it go.",
+};
+
+export interface Question {
+  /** The dart in the score that it is about. */
+  slot: string;
+  text: string;
+  /** The answer that was pressed, with what it does: anything else is another question. */
+  about: string;
+  at: number;
+}
+
+export const slotKey = (game: string, turn: number, index: number) => `${game} ${turn} ${index}`;
+
+/**
+ * What to ask before a correction that takes away darts thrown after it: nothing brings those back. Null when it can be
+ * done, because it takes none away or because the same answer was pressed again. `asked`: the last question.
+ */
+export function askFirst(
+  snapshot: GameSnapshot,
+  { turn, index }: { turn: number; index: number },
+  dart: Dart,
+  asked: Question | null,
+  now: number,
+): Question | null {
+  let lost: ReturnType<typeof dartsLostBy>;
+  try {
+    lost = dartsLostBy(fromSnapshot(snapshot), turn, index, dart);
+  } catch (e) {
+    // The server doesn't have this dart, or not any more. It says so itself.
+    if (e instanceof GameError) return null;
+    throw e;
+  }
+  if (lost.darts === 0) return null;
+  const what = lost.leg ?? "bust";
+  const slot = slotKey(snapshot.id, turn, index);
+  const about = `${slot} ${dart.segment} ${what}`;
+  if (asked?.about === about) return now - asked.at < READ_MS ? asked : null;
+  return { slot, text: `${WHAT[what]} Press it again to do that.`, about, at: now };
+}

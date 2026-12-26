@@ -98,12 +98,20 @@ describe("how many darts a correction takes away", () => {
       const dart = { segment: r() < 0.5 && s.kind === "x01" ? (s.checkout?.[0] ?? "D20") : pick(ALL_SEGMENTS, r) };
       const isFill = turn.darts[index]!.auto ? 1 : 0;
       const real = thrown(s) + isFill - thrown(gameState(correctDart(log, turn.turn, index, dart)));
-      const said = dartsLostBy(window, turn.turn, index, dart);
+      const { darts: said, leg } = dartsLostBy(window, turn.turn, index, dart);
       if (turn.turn === window.previous?.turn) previous++;
       // Only in X01 a page can know whether another dart still wins the last leg.
       if (config.kind === "x01" || turn.turn !== window.previous?.turn) expect(said).toBe(real);
       else expect(said).toBeGreaterThanOrEqual(real);
-      if (said > 0) lost++;
+      if (said === 0) continue;
+      lost++;
+      const now = gameState(correctDart(log, turn.turn, index, dart));
+      const wins = (of: GameState) => of.turns.filter((t) => t.win).length;
+      if (config.kind !== "x01") continue;
+      // The last leg can also be won by an earlier dart of that visit: then the next one just goes on.
+      if (leg === "won") expect(now.legWinner !== null || now.turns[turn.turn]!.win).toBe(true);
+      else if (leg === "back") expect(wins(now)).toBeLessThan(wins(s));
+      else expect(wins(now)).toBe(wins(s));
     }
     expect(lost).toBeGreaterThan(10);
     expect(previous).toBeGreaterThan(10);
@@ -111,14 +119,14 @@ describe("how many darts a correction takes away", () => {
 
   it("counts the darts of the next leg when the last one isn't won any more", () => {
     const window = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "D20 | S1 S5"));
-    expect(dartsLostBy(window, 0, 0, { segment: "S20" })).toBe(2);
-    expect(dartsLostBy(window, 0, 0, { segment: "D20" })).toBe(0);
-    expect(dartsLostBy(window, 1, 0, { segment: "S2" })).toBe(0);
+    expect(dartsLostBy(window, 0, 0, { segment: "S20" }).darts).toBe(2);
+    expect(dartsLostBy(window, 0, 0, { segment: "D20" }).darts).toBe(0);
+    expect(dartsLostBy(window, 1, 0, { segment: "S2" }).darts).toBe(0);
   });
 
   it("doesn't count misses that a Next filled in", () => {
     const window = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "S1 | S1 | S3"));
-    expect(dartsLostBy(window, 0, 0, { segment: "D20" })).toBe(2);
+    expect(dartsLostBy(window, 0, 0, { segment: "D20" }).darts).toBe(2);
   });
 
   it("never says too few in Cricket, where another dart of the last turn may win the leg", () => {
@@ -127,8 +135,8 @@ describe("how many darts a correction takes away", () => {
     const window = legWindow(log);
     // DB wins with the second dart, so the third goes.
     expect(gameState(correctDart(log, 4, 1, { segment: "DB" })).turns[4]!.darts).toHaveLength(2);
-    expect(dartsLostBy(window, 4, 1, { segment: "DB" })).toBe(1);
-    expect(dartsLostBy(window, 4, 1, { segment: "SB" })).toBe(0);
+    expect(dartsLostBy(window, 4, 1, { segment: "DB" }).darts).toBe(1);
+    expect(dartsLostBy(window, 4, 1, { segment: "SB" }).darts).toBe(0);
   });
 
   it("refuses a dart that isn't there", () => {
