@@ -192,7 +192,7 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
     }[];
     phones: { id: number; pictures: number; on: boolean; lastLog: number | null }[];
   }
-  const files = () => readdirSync(join(base, "training", "pictures")).sort();
+  const files = () => ["pictures", "logs"].flatMap((f) => readdirSync(join(base, "training", f)).sort());
   return {
     ...{ app, base, clock, ask, owner, addPhone, send, sendLog, stop, files },
     /** What is in a download: of one evening, or of everything. */

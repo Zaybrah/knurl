@@ -26,8 +26,19 @@ const place = z
   .min(-TRAINING_PICTURE_SIDE)
   .max(2 * TRAINING_PICTURE_SIDE);
 const confidence = z.number().min(0).max(1);
-/** Only what a version or a file name needs: nobody can put a name or a sentence in it. */
-const version = z.string().regex(/^[\w.-]{1,40}$/);
+/**
+ * The app's version: a commit, a number such as 2026.12.1, or "dev" for a build without one. Whoever builds it can choose
+ * another text, which can say who that is. So anything else is only "other".
+ */
+export const AppVersionSchema = z
+  .string()
+  .regex(/^([0-9a-f]{7,40}|v?\d{1,4}(\.\d{1,3}){1,2}|dev)$/)
+  .catch("other");
+/** The model's file. */
+export const ModelFileSchema = z
+  .string()
+  .regex(/^knurl-darts-\d{1,3}(\.\d{1,3}){2}\.onnx$/)
+  .catch("other");
 
 /** Strict, so that nothing is ever stored that isn't listed here. Points are in the picture's own pixels. */
 export const TrainingPictureSchema = z.strictObject({
@@ -58,9 +69,8 @@ export const TrainingPictureSchema = z.strictObject({
   deletes: z.number().int().min(0),
   /** The camera stands somewhere else than at the picture before. */
   moved: z.boolean(),
-  /** The model's file, and the version of the app. */
-  model: version,
-  app: version,
+  model: ModelFileSchema,
+  app: AppVersionSchema,
 });
 export type TrainingPicture = z.output<typeof TrainingPictureSchema>;
 

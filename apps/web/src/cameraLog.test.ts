@@ -95,7 +95,7 @@ it("records when the cameras saw a fourth dart, and what people corrected after 
 
 it("records frames, what was sent, the answers and the game's state", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
-  log.start({ version: "abc" });
+  log.start({ version: "1a2b3c4" });
   log.frame(seen([1.234, -102.44, "T20", 0.91234]), 1920, 1080);
   log.frame(seen(), 1920, 1080);
   log.sent({
@@ -110,7 +110,7 @@ it("records frames, what was sent, the answers and the game's state", async () =
   log.received({ type: "ack", op: "o1", result: "merged" });
   log.received(state({ type: "correct", turn: 3, index: 0, dart: { segment: "S20" } }));
   expect(await lines(log)).toEqual([
-    { t: 5000, type: "start", format: 2, version: "abc" },
+    { t: 5000, type: "start", format: 2, version: "1a2b3c4" },
     { t: 5000, type: "camera", width: 1920, height: 1080, backend: "wasm" },
     {
       t: 5000,
@@ -392,7 +392,7 @@ it("says so when the storage doesn't answer, keeps no more in memory, and goes o
   vi.useFakeTimers();
   const { kept, answer, pieces } = stuck();
   const log = new CameraLog(pieces);
-  log.start({ version: "abc" });
+  log.start({ version: "1a2b3c4" });
   const frames = async (ms: number) => {
     for (let i = 0; i < ms; i += 100) {
       log.frame(seen(), 640, 480);
@@ -414,7 +414,7 @@ it("says so when the storage doesn't answer, keeps no more in memory, and goes o
   // The 15 seconds before it stopped, nothing of the 10 minutes after, and a new start.
   expect(all.filter((l) => l.type === "frame").length).toBeGreaterThanOrEqual(160);
   expect(all.filter((l) => l.type === "frame").length).toBeLessThanOrEqual(165);
-  expect(all.filter((l) => l.type === "start")).toMatchObject([{ version: "abc" }, { version: "abc" }]);
+  expect(all.filter((l) => l.type === "start")).toMatchObject([{ version: "1a2b3c4" }, { version: "1a2b3c4" }]);
 });
 
 it("doesn't start again by itself when someone had stopped it", async () => {

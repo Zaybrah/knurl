@@ -1,6 +1,7 @@
 import type { TrainingPicture } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
-import type { ZipEntry } from "./zip";
+import { crc32 } from "node:zlib";
+import type { Streamed, ZipEntry } from "./zip";
 
 export interface StoredPicture extends Pick<TrainingPicture, "board" | "tips" | "moved" | "model" | "app" | "why"> {
   id: string;
@@ -121,6 +122,24 @@ function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
 
 type Read = (id: string) => Promise<Uint8Array | null>;
 
+/** The parts of a log after each other, or null when they are all gone. A log of a whole game is too much at once. */
+async function together(ids: readonly string[], read: Read): Promise<Streamed | null> {
+  let [size, crc] = [0, 0];
+  const there: string[] = [];
+  for (const id of ids) {
+    const part = await read(id);
+    if (!part) continue;
+    there.push(id);
+    size += part.length;
+    crc = crc32(part, crc);
+  }
+  if (size === 0) return null;
+  const again = async function* () {
+    for (const id of there) yield (await read(id)) ?? new Uint8Array();
+  };
+  return { size, crc, read: again };
+}
+
 /**
  * Everything in the download. `read` gives a picture's file, and `readLog` the lines of a part of a log, or null when it
  * was deleted in the meantime.
@@ -148,8 +167,8 @@ export async function* exportEntries(
     }
     const logs: string[] = [];
     for (const { phone, game, parts, lines, leftOut, start } of e.logs) {
-      const data = Buffer.concat((await Promise.all(parts.map(readLog))).filter((part) => part !== null));
-      if (data.length === 0) continue;
+      const data = await together(parts, readLog);
+      if (!data) continue;
       const file = `log-game${game}-${letterOf(phone)}.jsonl`;
       yield { name: `${folder}/${file}`, data };
       logs.push(JSON.stringify({ file, phone: letterOf(phone), game, lines, start, leftOut }));

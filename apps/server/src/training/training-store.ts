@@ -24,6 +24,8 @@ const DELETE_MARGIN_MS = 10_000;
 const PRINTS_KEPT_MS = 365 * 24 * HOUR;
 /** Without a picture for this long, a test evening ends once no game is going on. */
 const TEST_ENDS_MS = 2 * HOUR;
+/** The most log of one phone in one game: more than ten hours of a real one. */
+export const LOG_PER_GAME_BYTES = 50_000_000;
 /** What a file takes on the disk, more or less: whole blocks. */
 const BLOCK = 4096;
 /** The rest of the server needs room too. */
@@ -116,14 +118,19 @@ const MIGRATIONS = [
   CREATE INDEX logs_phone ON logs(phone);
   CREATE INDEX logs_print ON logs(print);
   CREATE VIEW kept AS
-    SELECT id || '.jpg' AS file, evening, phone, taken_at, size, print FROM pictures
-    UNION ALL SELECT id || '.log.gz', evening, phone, taken_at, size, print FROM logs;`,
+    SELECT evening, phone, taken_at, size, print FROM pictures
+    UNION ALL SELECT evening, phone, taken_at, size, print FROM logs;`,
 ];
-/** Both that can be on the shelf: the table, and how its files are called. */
-const TABLES = [
-  ["pictures", ".jpg"],
-  ["logs", ".log.gz"],
+/**
+ * Both that can be on the shelf: the table with its folder, and how its files end. Each has a folder of its own: a server
+ * from before the logs deletes everything between the pictures that it doesn't know.
+ */
+const SHELF = [
+  { table: "pictures", end: ".jpg" },
+  { table: "logs", end: ".log.gz" },
 ] as const;
+type Kind = (typeof SHELF)[number];
+const [PICTURES, LOGS] = SHELF;
 
 export interface DiskSpace {
   free: number;
@@ -145,7 +152,8 @@ export interface TrainingOptions {
 }
 
 export type Storage = "ok" | "full" | "disk-full";
-export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone";
+/** `enough`: the most log of a game. */
+export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone" | "enough";
 
 export interface EveningInfo {
   id: string;
@@ -198,7 +206,6 @@ const defaultDiskSpace = async (dir: string): Promise<DiskSpace> => {
  */
 export class TrainingStore {
   private readonly db: DatabaseSync;
-  private readonly files: string;
   private readonly maxBytes: number;
   private readonly now: () => number;
   private readonly diskSpace: (dir: string) => Promise<DiskSpace>;
@@ -213,8 +220,7 @@ export class TrainingStore {
     this.now = o.now ?? Date.now;
     this.diskSpace = o.diskSpace ?? defaultDiskSpace;
     this.codeHash = o.code === undefined ? undefined : sha256(o.code);
-    this.files = join(o.dir, "pictures");
-    mkdirSync(this.files, { recursive: true });
+    for (const { table } of SHELF) mkdirSync(join(o.dir, table), { recursive: true });
     this.db = new DatabaseSync(database(o.dir));
     this.db.exec(
       "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;",
@@ -268,17 +274,27 @@ export class TrainingStore {
 
   /** After a crash: half-written files go, and so does whatever has no file or no row. */
   private repair(): void {
-    const sizes = new Map(
-      this.all<{ file: string; size: number }>("SELECT file, size FROM kept").map((k) => [k.file, k.size]),
-    );
-    for (const name of readdirSync(this.files)) {
-      const path = join(this.files, name);
-      if (sizes.get(name) === statSync(path).size) sizes.delete(name);
-      else rmSync(path, { force: true, recursive: true });
+    for (const { table, end } of SHELF) {
+      const sizes = new Map(
+        this.all<{ id: string; size: number }>(`SELECT id, size FROM ${table}`).map((k) => [k.id, k.size]),
+      );
+      const folder = join(this.o.dir, table);
+      for (const name of readdirSync(folder)) {
+        const id = name.endsWith(end) ? name.slice(0, -end.length) : "";
+        const path = join(folder, name);
+        if (sizes.get(id) === statSync(path).size) sizes.delete(id);
+        else rmSync(path, { force: true, recursive: true });
+      }
+      if (sizes.size === 0) continue;
+      this.transaction(() => {
+        for (const id of sizes.keys()) this.run(`DELETE FROM ${table} WHERE id = ?`, id);
+      });
     }
-    for (const name of sizes.keys())
-      for (const [table, end] of TABLES) this.run(`DELETE FROM ${table} WHERE id || '${end}' = ?`, name);
     this.dropEmptyEvenings();
+  }
+
+  private path({ table, end }: Kind, id: string): string {
+    return join(this.o.dir, table, `${id}${end}`);
   }
 
   /** Forgets which room and games the pictures of a while ago are from. For at the start, and every hour. */
@@ -388,33 +404,50 @@ export class TrainingStore {
   ): Promise<Saved> {
     const { room: _, game: __, turn, dart, why, age: ___, deletes: ____, ...seen } = info;
     const print = createHash("sha256").update(jpeg.data).digest("base64url");
-    return this.keep(phone, info, { data: jpeg.data, end: ".jpg", print }, from, ({ id, evening, game, taken }) =>
-      this.run(
-        "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ...[id, evening, phone, game, turn, dart ?? null, why, taken],
-        ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen), print],
-      ),
+    const taken = from - info.age;
+    return this.keep(
+      phone,
+      info,
+      { data: jpeg.data, kind: PICTURES, print, first: taken, taken },
+      ({ id, evening, game, taken }) =>
+        this.run(
+          "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          ...[id, evening, phone, game, turn, dart ?? null, why, taken],
+          ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen), print],
+        ),
     );
   }
 
   async saveLog(phone: number, info: TrainingLog, log: CleanLog, from: number): Promise<Saved> {
+    const { bytes } = this.all<{ bytes: number }>(
+      `SELECT COALESCE(SUM(l.bytes), 0) AS bytes FROM evening_games g
+         JOIN logs l ON l.evening = g.evening AND l.game = g.number WHERE g.game = ? AND l.phone = ?`,
+      info.game,
+      phone,
+    )[0]!;
+    if (bytes >= LOG_PER_GAME_BYTES) return "enough";
     const data = await zipped(log.text);
     const print = sha256(log.text).toString("base64url");
-    return this.keep(phone, info, { data, end: ".log.gz", print }, from, ({ id, evening, game, taken }) =>
+    const taken = from - info.age;
+    // By the phone's own clock: how long before the part was made its first line is from.
+    const first = taken - Math.max(0, info.at - log.from);
+    return this.keep(phone, info, { data, kind: LOGS, print, first, taken }, ({ id, evening, game, taken }) =>
       this.run(
         "INSERT INTO logs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ...[id, evening, phone, game, taken, data.length, Buffer.byteLength(log.text), log.lines, log.leftOut],
-        ...[log.from, from - info.age - info.at, print],
+        ...[log.from, taken - info.at, print],
       ),
     );
   }
 
-  /** Writes the file, and then what is about it with `insert`. */
+  /**
+   * Writes the file, and then what is about it with `insert`. `taken`: when it was made, and `first`: when it began. A
+   * picture is one moment.
+   */
   private async keep(
     phone: number,
-    info: Pick<TrainingPicture, "room" | "game" | "age" | "deletes">,
-    { data, end, print }: { data: Buffer; end: (typeof TABLES)[number][1]; print: string },
-    from: number,
+    info: Pick<TrainingPicture, "room" | "game" | "deletes">,
+    { data, kind, print, ...span }: { data: Buffer; kind: Kind; print: string; first: number; taken: number },
     insert: (row: { id: string; evening: string; game: number; taken: number }) => void,
   ): Promise<Saved> {
     const turnsNow = () => this.o.turnsOf(info.room, info.game);
@@ -422,18 +455,17 @@ export class TrainingStore {
     const bytes = onDisk(data.length);
     if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
     const id = randomBytes(16).toString("hex");
-    const path = join(this.files, `${id}${end}`);
-    const part = join(this.files, `${id}.part`);
+    const path = this.path(kind, id);
+    const part = `${path}.part`;
     this.reserved += bytes;
     try {
       if (await this.diskIsFull()) return "disk-full";
       await writeFile(part, data, { flag: "wx" });
       await rename(part, path);
-      const taken = from - info.age;
       // Two pictures of a camera, or two parts of a log, are never the same to the last byte: this one is sent again,
       // because the phone never heard that it arrived. Stored twice, it could be deleted once.
       const known = this.all("SELECT 1 FROM kept WHERE print = ?", print).length > 0;
-      if (known || this.isDeleted(phone, info, taken, print) || !this.isOn(phone)) {
+      if (known || this.isDeleted(phone, info, span, print) || !this.isOn(phone)) {
         await rm(path, { force: true });
         return known ? "saved" : "deleted";
       }
@@ -443,7 +475,7 @@ export class TrainingStore {
         await rm(path, { force: true });
         return "gone";
       }
-      this.transaction(() => this.insert(info, taken, turns, (row) => insert({ id, ...row })));
+      this.transaction(() => this.insert(info, span.taken, turns, (row) => insert({ id, ...row })));
       return "saved";
     } catch (e) {
       await Promise.all([part, path].map((p) => rm(p, { force: true }).catch(() => undefined)));
@@ -481,7 +513,7 @@ export class TrainingStore {
   private isDeleted(
     phone: number,
     info: Pick<TrainingPicture, "room" | "game" | "deletes">,
-    taken: number,
+    { first, taken }: { first: number; taken: number },
     print: string,
   ): boolean {
     const { room, game, deletes } = info;
@@ -491,8 +523,8 @@ export class TrainingStore {
       this.all(
         `SELECT 1 FROM deleted_evenings
          WHERE room = ? AND test = ? AND (phone IS NULL OR phone = ?)
-           AND ? BETWEEN since AND until + ${DELETE_MARGIN_MS}`,
-        ...[this.hidden(room), Number(this.isTest(game)), phone, taken],
+           AND ? >= since AND ? <= until + ${DELETE_MARGIN_MS}`,
+        ...[this.hidden(room), Number(this.isTest(game)), phone, taken, first],
       ).length > 0
     );
   }
@@ -699,12 +731,14 @@ export class TrainingStore {
        ORDER BY game, phone, clock, rowid`,
       id,
     );
+    // The way here only makes a phone's clock seem further behind, so the least is nearest to what it was.
+    const behind = new Map<number, number>();
+    for (const p of parts) behind.set(p.phone, Math.min(p.behind, behind.get(p.phone) ?? Infinity));
     const logs = new Map<string, StoredLog>();
     for (const { id, phone, game, lines, leftOut } of parts) {
       const key = `${game} ${phone}`;
-      // The way here only makes a phone's clock seem further behind, so the least is nearest to what it was.
-      const behind = Math.min(...parts.filter((p) => p.phone === phone).map((p) => p.behind));
-      const log = logs.get(key) ?? { phone, game, parts: [], lines: 0, leftOut: 0, start: from - behind };
+      const start = from - behind.get(phone)!;
+      const log = logs.get(key) ?? { phone, game, parts: [], lines: 0, leftOut: 0, start };
       log.parts.push(id);
       log.lines += lines;
       log.leftOut += leftOut;
@@ -726,7 +760,7 @@ export class TrainingStore {
   /** The lines of a part of a log, or null when it was deleted in the meantime. */
   async logPart(id: string): Promise<Buffer | null> {
     if (this.all("SELECT 1 FROM logs WHERE id = ?", id).length === 0) return null;
-    return readFile(join(this.files, `${id}.log.gz`))
+    return readFile(this.path(LOGS, id))
       .then((data) => unzipped(data))
       .catch(() => null);
   }
@@ -734,7 +768,7 @@ export class TrainingStore {
   /** A picture's file, or null when there is no such picture. */
   async file(id: string): Promise<Buffer | null> {
     if (this.all("SELECT 1 FROM pictures WHERE id = ?", id).length === 0) return null;
-    return readFile(join(this.files, `${id}.jpg`)).catch(() => null);
+    return readFile(this.path(PICTURES, id)).catch(() => null);
   }
 
   evenings(): EveningInfo[] {
@@ -806,7 +840,8 @@ export class TrainingStore {
     if (Number.isNaN(which.phone)) return 0;
     const [pictures, logs] = this.transaction(() => {
       this.rememberDelete(which);
-      const files = TABLES.map(([table, end]) => {
+      const files = SHELF.map((kind) => {
+        const { table } = kind;
         this.run(
           `INSERT INTO deleted_prints SELECT DISTINCT print, ? FROM ${table} ${where ? `${where} AND` : "WHERE"} print IS NOT NULL
            ON CONFLICT DO UPDATE SET at = excluded.at`,
@@ -814,7 +849,7 @@ export class TrainingStore {
         );
         const found = this.all<{ id: string }>(`SELECT id FROM ${table} ${where}`, ...values);
         this.run(`DELETE FROM ${table} ${where}`, ...values);
-        return found.map(({ id }) => `${id}${end}`);
+        return found.map(({ id }) => this.path(kind, id));
       });
       this.dropEmptyEvenings();
       return files as [string[], string[]];
@@ -822,7 +857,7 @@ export class TrainingStore {
     this.dropGonePhones();
     const files = [...pictures, ...logs];
     // One that can't be removed now goes at the next start, because it has no row any more.
-    await Promise.all(files.map((file) => rm(join(this.files, file), { force: true }).catch(() => undefined)));
+    await Promise.all(files.map((file) => rm(file, { force: true }).catch(() => undefined)));
     if (files.length > 0) this.emptyLog();
     return pictures.length;
   }
