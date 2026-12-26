@@ -5,6 +5,7 @@ import {
   correctDart,
   dartsLostBy,
   removeDart,
+  visitAfter,
   gameState,
   legWindow,
   newGame,
@@ -221,5 +222,47 @@ describe("taking out something that was never a dart", () => {
     expect(dartsLostBy(window, 0, 0, null)).toEqual({ darts: 2, leg: "back" });
     const on = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "S10 D15"));
     expect(dartsLostBy(on, 0, 0, null)).toEqual({ darts: 0, leg: "back" });
+  });
+});
+
+describe("what a visit will be after a correction", () => {
+  it.each(configs)("is what the correction makes of it: %s", (_name, config) => {
+    const r = rng(31);
+    let [bust, win, previous] = [0, 0, 0];
+    for (let n = 0; n < gamesOf(config); n++) {
+      const log = randomGame(config, r);
+      const s = gameState(log);
+      const window = legWindow(log);
+      const isPrevious = window.previous !== null && r() < 0.4;
+      const turn = isPrevious ? s.turns[window.previous!.turn]! : pick(s.turns.slice(window.firstTurn), r);
+      if (turn.darts.length === 0) continue;
+      const index = Math.floor(r() * turn.darts.length);
+      const none = r() < 0.3;
+      const dart = { segment: r() < 0.5 && s.kind === "x01" ? (s.checkout?.[0] ?? "D20") : pick(ALL_SEGMENTS, r) };
+      const real = gameState(none ? removeDart(log, turn.turn, index) : correctDart(log, turn.turn, index, dart)).turns[
+        turn.turn
+      ]!;
+      const said = visitAfter(window, turn.turn, index, none ? null : dart);
+      const names = (darts: readonly { segment: Segment }[]) => darts.map((d) => d.segment);
+      // What a page can know is how the visit begins: it can be filled in with misses, or be cut short.
+      const all = names(real.darts);
+      expect(all.slice(0, said.darts.length)).toEqual(names(said.darts).slice(0, all.length));
+      if (said.win === null) {
+        expect([config.kind === "x01", isPrevious]).toEqual([false, true]);
+        continue;
+      }
+      expect([said.bust, said.win]).toEqual([real.bust, real.win]);
+      if (said.bust) bust++;
+      if (said.win) win++;
+      if (isPrevious) previous++;
+    }
+    // Otherwise this says nothing. In the other games a random dart rarely wins.
+    if (config.kind === "x01") expect([bust > 10, win > 3, previous > 10]).toEqual([true, true, true]);
+  });
+
+  it("refuses a dart that isn't there", () => {
+    const window = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "D20 | S1 S5"));
+    expect(() => visitAfter(window, 0, 1, null)).toThrow("No dart 2 in turn 1");
+    expect(() => visitAfter(window, 1, 2, { segment: "S1" })).toThrow("No dart 3 in turn 2");
   });
 });

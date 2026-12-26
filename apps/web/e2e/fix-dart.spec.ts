@@ -1,0 +1,286 @@
+/** Fixing a wrong dart on the remote: tap it, and then what it was, in the row below the board. SHOTS=<folder> */
+import AxeBuilder from "@axe-core/playwright";
+import { PROTOCOL_VERSION } from "@knurl/protocol";
+import { segmentAt, segmentCenter, type Segment } from "@knurl/rules";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { apiRoom, expectOpen, handled } from "./helpers";
+
+const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fix-${name}.png` });
+};
+const noProblems = async (page: Page, state: string) => {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(
+    violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`),
+    state,
+  ).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state} fits`).toBe(true);
+};
+const HINT = (n: number) => `What was dart ${n}? Press it below, or tap the board. Tap the dart again to cancel.`;
+const x01 = (startScore = 501, legs = 1) => ({ kind: "x01", players: ["Ann", "Bob"], startScore, legs });
+
+/** A remote on a page, and another device in the room that throws and says what the game is. */
+async function room(browser: Browser, viewport = { width: 390, height: 844 }, config: object = x01()) {
+  const ctx = await browser.newContext({ viewport, hasTouch: true });
+  const other = await ctx.newPage();
+  const code = await apiRoom(other);
+  await other.goto("/privacy");
+  await other.evaluate(
+    async ({ room, protocol }) => {
+      const page = window as unknown as { sockets: Record<string, WebSocket>; game?: unknown };
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      page.sockets = { other: ws };
+      ws.addEventListener("message", (e) => {
+        const m = JSON.parse(String(e.data)) as { type: string; game: unknown };
+        if (m.type === "state") page.game = m.game;
+      });
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "hello", protocol, room, role: "remote" }));
+    },
+    { room: code, protocol: PROTOCOL_VERSION },
+  );
+  const say = (m: object) => handled(other, "other", m);
+  await say({ type: "game.start", config });
+  const join = async (page: Page) => {
+    await page.goto(`/r/${code}/remote`);
+    await expectOpen(page);
+    await expect(page.getByTestId("remote-player")).toBeVisible();
+  };
+  const remote = await ctx.newPage();
+  await join(remote);
+  const throws = async (...darts: (Segment | { x: number; y: number })[]) => {
+    for (const d of darts) {
+      const at = typeof d === "string" ? { segment: d, ...segmentCenter(d) } : { segment: segmentAt(d.x, d.y), ...d };
+      await say({ type: "throw", dart: at });
+    }
+  };
+  /** The darts of each turn of this leg, as the server has them. */
+  const turns = () =>
+    other.evaluate(() =>
+      (window as unknown as { game: { turns: { segment: string }[][] } }).game.turns.map((t) =>
+        t.map((d) => d.segment).join(" "),
+      ),
+    );
+  return { ctx, code, remote, say, throws, turns, join };
+}
+const slot = (page: Page, n: number) =>
+  page
+    .getByRole("group", { name: /^This visit$/ })
+    .getByRole("button")
+    .nth(n - 1);
+const last = (page: Page, n: number) =>
+  page
+    .getByRole("group", { name: /^Last visit/ })
+    .getByRole("button")
+    .nth(n - 1);
+const row = (page: Page) => page.getByRole("group", { name: "What it was" });
+const answer = (page: Page, name: string) => row(page).getByRole("button", { name, exact: false });
+const status = (page: Page) => page.locator(".remote-status");
+const hint = (page: Page) => page.getByTestId("remote-hint");
+/** 2 mm from the wire between 20 and 5, in the 20. */
+const NEAR_5 = { x: -15.9, y: -112.9 };
+
+for (const [name, viewport] of [
+  ["390x844", { width: 390, height: 844 }],
+  ["320x568", { width: 320, height: 568 }],
+] as const)
+  test(`two taps put a dart on the right side of the wire, and nothing moves: ${name}`, async ({ browser }) => {
+    const g = await room(browser, viewport);
+    const { remote } = g;
+    await g.throws("T20", NEAR_5);
+    await expect(slot(remote, 2)).toContainText("S20");
+    const boxes = () =>
+      Promise.all([remote.locator(".remote-board"), remote.locator(".remote-actions")].map((l) => l.boundingBox()));
+    const before = await boxes();
+    await slot(remote, 2).click();
+    await expect(hint(remote)).toHaveText(HINT(2));
+    // Two lines at most, and all of it.
+    expect(await hint(remote).evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+    const buttons = row(remote).getByRole("button");
+    await expect(buttons).toHaveText(["S5", "T20", "S1", "Miss", "No dart"]);
+    await expect(buttons.first()).toHaveAccessibleName("S5, single 5");
+    expect(await boxes()).toEqual(before);
+    for (const b of await buttons.all()) {
+      const box = (await b.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(48);
+      expect(await b.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)).toBe(true);
+    }
+    await noProblems(remote, "the answers");
+    await shot(remote, `answers-${name}`);
+    await answer(remote, "S5").click();
+    await expect.poll(g.turns).toEqual(["T20 S5"]);
+    await expect(status(remote)).toContainText("Dart 2 is S5 now.");
+    expect(await boxes()).toEqual(before);
+    await expect(remote.getByRole("button", { name: "Next player" })).toBeVisible();
+    await shot(remote, `fixed-${name}`);
+    await noProblems(remote, "fixed");
+    await remote.getByRole("button", { name: "Put back" }).click();
+    await expect.poll(g.turns).toEqual(["T20 S20"]);
+    // Tapped again: cancelled.
+    await slot(remote, 1).click();
+    await expect(hint(remote)).toHaveText(HINT(1));
+    await slot(remote, 1).click();
+    await expect(row(remote)).toHaveCount(0);
+    await expect(hint(remote)).toHaveText("Tap where the dart landed");
+    // The board is there for anything else.
+    await slot(remote, 1).click();
+    await remote.locator('[data-segment="S3"]').first().click();
+    await expect.poll(g.turns).toEqual([expect.stringMatching(/^S\d+ S20$/)]);
+    await g.ctx.close();
+  });
+
+test("a double tap on an answer changes one dart, and never ends the turn", async ({ browser }) => {
+  const g = await room(browser);
+  const { remote } = g;
+  // On each place of the row, because each has another button under it afterwards.
+  for (const n of [0, 2, 3, 4]) {
+    await g.say({ type: "game.start", config: x01() });
+    await g.throws("T20", "S20", NEAR_5);
+    await expect(slot(remote, 1)).toContainText("T20");
+    await expect(slot(remote, 3)).toContainText("S20");
+    await slot(remote, 1).click();
+    const box = (await row(remote).getByRole("button").nth(n).boundingBox())!;
+    await remote.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await remote.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(row(remote)).toHaveCount(0);
+    await remote.waitForTimeout(900);
+    const turns = await g.turns();
+    expect(turns, String(n)).toHaveLength(1);
+    expect(turns[0]!.endsWith("S20 S20"), `${n}: ${turns[0]}`).toBe(true);
+  }
+  await g.ctx.close();
+});
+
+test("something that was never a dart goes, and the others move up", async ({ browser }) => {
+  const g = await room(browser);
+  const { remote } = g;
+  await g.throws("T20", "S11", "S1");
+  await slot(remote, 2).click();
+  await answer(remote, "No dart").click();
+  await expect.poll(g.turns).toEqual(["T20 S1"]);
+  await expect(status(remote)).toContainText("Dart 2 is gone.");
+  await expect(slot(remote, 3)).toHaveAccessibleName("Dart 3, next to throw");
+  await shot(remote, "gone-390x844");
+  await remote.getByRole("button", { name: "Put back" }).click();
+  await expect.poll(g.turns).toEqual(["T20 S1 S11"]);
+  // In the last visit it is a miss: that turn is over.
+  await g.say({ type: "takeout" });
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await last(remote, 1).click();
+  await expect(hint(remote)).toHaveText(HINT(1));
+  await answer(remote, "No dart").click();
+  await expect(status(remote)).toContainText("Dart 1 is a miss now.");
+  await expect.poll(g.turns).toEqual(["MISS S1 S11", ""]);
+  await g.ctx.close();
+});
+
+test("says what busts and wins, asks before darts are lost, and looks for a dart that came too late", async ({
+  browser,
+}) => {
+  const g = await room(browser, { width: 320, height: 568 }, x01(100, 2));
+  const { remote } = g;
+  await g.throws("T20", { x: 0, y: -158 });
+  await slot(remote, 2).click();
+  await expect(answer(remote, "D20")).toHaveAccessibleName("D20, double 20. Wins");
+  await expect(answer(remote, "D20")).toHaveText("D20Wins");
+  await shot(remote, "wins-320x568");
+  await noProblems(remote, "wins");
+  await answer(remote, "D20").click();
+  await expect(remote.getByRole("button", { name: "Next leg" })).toBeVisible();
+  await expect(status(remote)).toContainText("Dart 2 is D20 now.");
+  // It wasn't a win after all, and the turn goes on.
+  await slot(remote, 2).click();
+  await answer(remote, "S20").click();
+  await expect(status(remote)).toHaveText("Dart 2 is S20 now. Is there another dart in the board? Tap it.");
+  await expect(remote.getByRole("button", { name: "Put back" })).toHaveCount(0);
+  await shot(remote, "another-320x568");
+  await noProblems(remote, "another dart");
+
+  // With darts after it: the first tap only asks.
+  await g.throws("S1");
+  await slot(remote, 2).click();
+  await answer(remote, "D20").click();
+  await expect(hint(remote)).toHaveText("That's a win, and the darts after it go. Tap D20 again to do that.");
+  expect(await g.turns()).toEqual(["T20 S20 S1"]);
+  await shot(remote, "asks-320x568");
+  await remote.waitForTimeout(600);
+  await answer(remote, "D20").click();
+  await expect.poll(g.turns).toEqual(["T20 D20"]);
+  await expect(status(remote)).toContainText("Dart 2 is D20 now.");
+  await expect(remote.getByRole("button", { name: "Put back" })).toHaveCount(0);
+  await g.ctx.close();
+});
+
+test("in Total mode the row takes the place of the pad", async ({ browser }) => {
+  const g = await room(browser, { width: 320, height: 720 });
+  const { remote } = g;
+  await g.throws("T20", NEAR_5);
+  await g.say({ type: "takeout" });
+  await remote.getByRole("radio", { name: "Total" }).click();
+  await expect(hint(remote)).toHaveText("Enter the visit's score");
+  await last(remote, 2).click();
+  await expect(hint(remote)).toHaveText("What was dart 2? Press it below. Tap the dart again to cancel.");
+  await noProblems(remote, "Total mode");
+  await shot(remote, "total-320x720");
+  await answer(remote, "S5").click();
+  await expect.poll(g.turns).toEqual(["T20 S5 MISS", ""]);
+  await expect(remote.getByRole("button", { name: "Enter" })).toBeVisible();
+  await g.ctx.close();
+});
+
+/** Another remote, that can be kept from hearing what happens. */
+async function deafRemote(browser: Browser, g: Awaited<ReturnType<typeof room>>) {
+  const ctx: BrowserContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const held: (() => void)[] = [];
+  let deaf = false;
+  await ctx.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => (deaf ? held.push(() => ws.send(m)) : ws.send(m)));
+  });
+  const page = await ctx.newPage();
+  await g.join(page);
+  return {
+    ctx,
+    page,
+    listen: (on: boolean) => {
+      deaf = !on;
+      if (on) held.splice(0).forEach((send) => send());
+    },
+  };
+}
+
+test("two people at the same dart change it once", async ({ browser }) => {
+  const g = await room(browser);
+  const { remote } = g;
+  await g.throws("T20", NEAR_5, "S1");
+  const other = await deafRemote(browser, g);
+  await slot(other.page, 2).click();
+  await expect(row(other.page)).toBeVisible();
+  // The first one takes it out. The other one doesn't know yet, and the dart after it has taken its place.
+  other.listen(false);
+  await slot(remote, 2).click();
+  await answer(remote, "No dart").click();
+  await expect.poll(g.turns).toEqual(["T20 S1"]);
+  await answer(other.page, "S5").click();
+  await other.page.waitForTimeout(300);
+  other.listen(true);
+  await expect(status(other.page)).toHaveText("That dart changed just now. Tap it again.");
+  await expect(other.page.getByRole("alert")).toHaveCount(0);
+  await shot(other.page, "changed-390x844");
+  expect(await g.turns()).toEqual(["T20 S1"]);
+
+  // When it does hear of it in time, the choice goes.
+  await g.throws("S5");
+  await slot(other.page, 2).click();
+  await expect(row(other.page)).toBeVisible();
+  await slot(remote, 1).click();
+  await answer(remote, "No dart").click();
+  await expect.poll(g.turns).toEqual(["S1 S5"]);
+  await expect(row(other.page)).toHaveCount(0);
+  await expect(status(other.page)).toHaveText("That dart changed just now. Tap it again.");
+  await other.ctx.close();
+  await g.ctx.close();
+});

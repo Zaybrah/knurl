@@ -1,0 +1,166 @@
+import { fromSnapshot, toSnapshot } from "@knurl/protocol";
+import {
+  correctDart,
+  gameState,
+  newGame,
+  removeDart,
+  segmentCenter,
+  takeout,
+  throwDart,
+  windowState,
+  type Dart,
+  type GameConfig,
+  type Segment,
+} from "@knurl/rules";
+import { describe, expect, it } from "vitest";
+import { answersFor, canPutBack, dartsOf, outcome, stillChosen, type PutBack } from "./fixDart";
+
+const x01 = (startScore = 60): GameConfig => ({
+  ...{ kind: "x01", players: ["Ann", "Bob"], startScore, inMode: "straight", outMode: "double", legs: 2 },
+});
+const high = x01(501);
+/** "S20 D20 | S19" with "|" for a Next. */
+function play(script: string, config = x01()) {
+  let log = newGame(config);
+  for (const s of script.split(" ").filter(Boolean))
+    log = s === "|" ? takeout(log) : throwDart(log, { segment: s as Segment, ...segmentCenter(s as Segment) });
+  const snapshot = toSnapshot("g1", log);
+  return { log, snapshot, game: windowState(fromSnapshot(snapshot)) };
+}
+type Played = ReturnType<typeof play>;
+const at = (turn: number, index: number) => ({ game: "g1", turn, index });
+const names = (g: Played, turn: number, index: number) =>
+  answersFor(g.snapshot, g.game, at(turn, index)).map(
+    ({ to, result }) => `${to ?? "none"}${result ? ` ${result}` : ""}`,
+  );
+
+describe("the answers", () => {
+  it("are the likely ones, a miss and no dart, with what they do to the visit", () => {
+    const [first, ...rest] = names(play("S20", high), 0, 0);
+    expect(rest).toHaveLength(4);
+    expect([first, ...rest].slice(3)).toEqual(["MISS", "none"]);
+    // 60 left: T20 would win if it were a double.
+    expect(names(play("S20"), 0, 0)).toContain("T20 Bust");
+    // 50 left at the second dart.
+    expect(names(play("S10 SB"), 0, 1)).toContain("DB Wins");
+  });
+
+  it("say what the whole visit becomes, not only this dart", () => {
+    // 61 left: with the 1 taken out, the treble after it is a bust all the same.
+    expect(names(play("S1 T20", x01(61)), 0, 0)).toContain("none Bust");
+    // 42 left and won: without the 2 it isn't.
+    expect(names(play("S2 D20", x01(42)), 0, 0)).toContain("none");
+  });
+
+  it("leave out what makes no difference", () => {
+    // It is a miss already. In the turn that is on, taking it out makes room for a dart.
+    expect(names(play("MISS"), 0, 0)).toEqual(["D20", "none"]);
+    const over = play("MISS S1 | S5");
+    expect(names(over, 0, 0)).toEqual(["D20"]);
+    // Nobody threw the third one: a Next filled it in.
+    expect(over.game.turns[0]!.darts[2]).toMatchObject({ segment: "MISS", auto: true });
+    expect(names(over, 0, 2)).toEqual([]);
+    expect(names(over, 0, 1).slice(-2)).toEqual(["MISS", "none"]);
+  });
+
+  it("know the last visit of the leg before, as far as a page can", () => {
+    const won = play("S20 D20 | S19");
+    expect(names(won, 0, 1).slice(-2)).toEqual(["MISS", "none"]);
+    expect(names(won, 0, 0)).toContain("T20 Bust");
+  });
+});
+
+describe("whether it is still the dart that somebody chose", () => {
+  const chosen = { ref: at(0, 1), was: ["T20", "S5", "S5"] as Segment[] };
+  const is = (script: string, id = "g1") => stillChosen(chosen, play(script, high).game, id);
+  it("is when nothing changed, or only darts came after it", () => {
+    expect(is("T20 S5 S5")).toBe("there");
+    expect(stillChosen({ ref: at(0, 0), was: ["T20"] }, play("T20 S1", high).game, "g1")).toBe("there");
+  });
+  it("isn't when another dart can stand in its place", () => {
+    // Somebody took one of the two S5 out.
+    expect(is("T20 S5")).toBe("changed");
+    expect(is("T20 S1 S5")).toBe("changed");
+  });
+  it("is gone with its place, its turn or its game", () => {
+    expect(is("T20")).toBe("gone");
+    expect(is("T20 S5 S5", "g2")).toBe("gone");
+    expect(stillChosen(chosen, null, undefined)).toBe("gone");
+    expect(stillChosen({ ref: at(4, 0), was: ["T20"] }, play("T20", high).game, "g1")).toBe("gone");
+  });
+});
+
+describe("what became of it", () => {
+  const after = (script: string, turn: number, index: number, to: Segment | null, config = x01()) => {
+    const g = play(script, config);
+    const dart: Dart | null = to && { segment: to };
+    const result = outcome(g.snapshot, g.game, at(turn, index), dart)!;
+    // What it waits for is what the server makes of it.
+    const real = dart ? correctDart(g.log, turn, index, dart) : removeDart(g.log, turn, index);
+    const names = gameState(real).turns[turn]!.darts.map((d) => d.segment);
+    expect(names.slice(0, result.now.length)).toEqual(result.now);
+    return { ...result.fixed, game: windowState(fromSnapshot(toSnapshot("g1", real))) };
+  };
+
+  it("names the dart, and offers to put it back", () => {
+    const fixed = after("S20 S5", 0, 0, "T20", high);
+    expect(fixed.text).toBe("Dart 1 is T20 now.");
+    const dart = { segment: "S20", ...segmentCenter("S20") };
+    expect(fixed.putBack).toEqual({ ...at(0, 0), dart, now: ["T20", "S5"], again: false });
+    expect(after("S20 S5", 0, 1, "MISS", high).text).toBe("Dart 2 is a miss now.");
+    expect(after("S20 S5", 0, 0, null, high)).toMatchObject({
+      ...{ text: "Dart 1 is gone.", putBack: { again: true, now: ["S5"] } },
+    });
+    // That turn is over, so it can't be thrown again there.
+    expect(after("S20 S5 | S1", 0, 0, null, high)).toMatchObject({
+      ...{ text: "Dart 1 is a miss now.", putBack: { again: false, dart: { segment: "S20" } } },
+    });
+  });
+
+  it("asks for a dart that landed while the turn was over", () => {
+    const ASK = " Is there another dart in the board? Tap it.";
+    for (const [script, index, to] of [
+      ["T20", 0, "S20"],
+      ["S20 D20", 1, "S20"],
+    ] as const) {
+      const { text, long, putBack } = after(script, 0, index, to);
+      expect([text, long, putBack]).toEqual([`Dart ${index + 1} is S20 now.${ASK}`, true, undefined]);
+    }
+    expect(after("S20 D20", 0, 1, null).text).toBe(`Dart 2 is gone.${ASK}`);
+    // With three darts there is no room for another, and it can stay over.
+    expect(after("S1 S1 T20", 0, 2, "S20").text).toBe("Dart 3 is S20 now.");
+    expect(after("T20", 0, 0, "T19", x01(40)).text).toBe("Dart 1 is T19 now.");
+    // The last leg goes on with that visit, and what is in the board now is of another turn.
+    expect(after("S20 D20 | S19", 0, 1, "S20").text).toBe("Dart 2 is S20 now.");
+    // It was only complete.
+    expect(after("S1 S1 S1", 0, 1, null).text).toBe("Dart 2 is gone.");
+  });
+
+  it("doesn't offer to put back what took other darts with it", () => {
+    expect(after("S20 S5 S1", 0, 1, "D20")).not.toHaveProperty("putBack");
+    expect(after("S20 D20 | S19", 0, 1, "S20")).not.toHaveProperty("putBack");
+  });
+
+  it("can only be put back while the visit is as it was left", () => {
+    const { putBack, game } = after("S20 S5", 0, 0, "T20", high) as { putBack: PutBack; game: Played["game"] };
+    const can = (script: string, back = putBack, id = "g1") => canPutBack(back, play(script, high).game, id);
+    expect(canPutBack(putBack, game, "g1")).toBe(true);
+    // Later darts, and the next turn, don't matter for a correction.
+    expect([can("T20 S5 S1"), can("T20 S5 S1 | S20")]).toEqual([true, true]);
+    expect([can("T20"), can("S20 S5"), can("T20 S5", putBack, "g2")]).toEqual([false, false, false]);
+    // One that has to be thrown again needs its turn, with room in it and nothing else thrown.
+    const gone = after("S20 S5", 0, 0, null, high).putBack!;
+    expect(can("S5", gone)).toBe(true);
+    for (const script of ["S5 S1", "S5 |", "S5 S1 S1"]) expect(can(script, gone), script).toBe(false);
+    const full = { ...gone, now: ["S5", "S1", "S1"] as Segment[] };
+    expect(can("S5 S1 S1", full)).toBe(false);
+  });
+
+  it("says nothing about a dart that the server doesn't have yet", () => {
+    const g = play("S20");
+    const shown = play("S20 S5");
+    expect(outcome(g.snapshot, shown.game, at(0, 1), { segment: "S1" })).toBeNull();
+    expect(answersFor(g.snapshot, shown.game, at(0, 1)).every((a) => a.result === null)).toBe(true);
+    expect(dartsOf(null, 0)).toEqual([]);
+  });
+});

@@ -97,6 +97,8 @@ test("plays a full 501 leg with a scoreboard and a remote", async ({ browser }) 
   await shot(scoreboard, "scoreboard-mid-game");
   await tap(remote, "S5");
   await expect(slot(remote, 1)).toHaveAccessibleName(/^S5 /);
+  // Just after a correction a tap can be the second half of a double tap, and does nothing.
+  await remote.waitForTimeout(800);
   await tap(remote, "S5");
   await expect(scoreboard.getByTestId("score-1")).toHaveText("471");
   await next();
@@ -188,13 +190,17 @@ test("a correction selection does not outlive its dart", async ({ browser }) => 
   await tap(remote, "S20");
   await tap(remote, "S5");
   await expect(slot(remote, 1)).toHaveAccessibleName(/^S5 /);
-  // Select dart 2 for correction, then undo it: the selection must go with it.
+  // Select dart 2 for correction, and somebody else undoes it: the selection must go with it.
   await slot(remote, 1).click();
-  await expect(remote.getByTestId("remote-hint")).toContainText("dart 2 really landed");
-  await remote.getByRole("button", { name: "Undo" }).click();
+  await expect(remote.getByTestId("remote-hint")).toContainText("What was dart 2?");
+  const other = await ctx.newPage();
+  await other.goto(`/r/${code}/remote`);
+  await expectOpen(other);
+  await other.getByRole("button", { name: "Undo" }).click();
   await expect(slot(remote, 1)).toHaveAccessibleName("Dart 2, next to throw");
   // The undo toast takes the hint's place, so nothing covers the board.
-  await expect(remote.getByRole("status").filter({ hasText: "Removed S5" })).toBeVisible();
+  await expect(other.getByRole("status").filter({ hasText: "Removed S5" })).toBeVisible();
+  await expect(remote.getByRole("button", { name: "Undo" })).toBeVisible();
   // The next tap is a new throw, not a failed correction.
   await tap(remote, "T20");
   await expect(slot(remote, 1)).toHaveAccessibleName(/^T20 /);

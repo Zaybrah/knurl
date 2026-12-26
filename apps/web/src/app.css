@@ -297,6 +297,26 @@ a {
 .remote-actions .k-btn {
   min-height: var(--k-tap-lg);
 }
+/* What a dart was, in the place of the other buttons. Fewer answers are as wide as five would be. */
+.fix-row {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.fix-row .k-btn {
+  flex-direction: column;
+  gap: 1px;
+  padding: 0;
+}
+.fix-row small {
+  font-size: 13px;
+  color: var(--k-ink-muted);
+}
+.fix-row .fix-row__none {
+  font-size: 14px;
+}
+/* It gets the focus after an answer, because the row goes. */
+.remote-status:focus:not(:focus-visible) {
+  outline: none;
+}
 /* Total mode: the visit's score as one number instead of the board. */
 .phone--total {
   gap: var(--k-space-3);
