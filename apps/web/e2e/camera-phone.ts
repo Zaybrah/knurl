@@ -27,7 +27,8 @@ export const QUESTION = "Who counts the darts?";
  * A camera phone and a TV in a new room. `model`: whether the server has one. The camera sees a drawn board: `see` says
  * whether it is in view, and the stand-in model finds a dart in it with `dart`, as sure as `confidence`. `enoughLooks`:
  * with fewer looks a second the phone stops its video on the TV. None by default: this computer can be busy. `close`: the
- * model finds a board that is larger than the picture, so its numbers aren't in it.
+ * model finds a board that is larger than the picture, so its numbers aren't in it. `only`: the one board in view, ours at
+ * the right end of the picture or the neighbours' one in the middle; `shows` changes it.
  */
 export async function phone(
   browser: Browser,
@@ -41,10 +42,13 @@ export async function phone(
     confidence = 0.9,
     enoughLooks = 0,
     close = false,
+    only = null as "ours" | "theirs" | null,
   } = {},
 ) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
-  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, confidence, ...(close && { radius: 0.45 }) }));
+  const body = Buffer.from(
+    fakeModel({ dart: "drawn", blinded: only ? "bull" : true, confidence, ...(close && { radius: 0.45 }) }),
+  );
   let downloads = 0;
   // Also without one: the server under test may have it.
   await ctx.route(`**/models/${manifest.file}`, (route) => {
@@ -54,23 +58,24 @@ export async function phone(
   });
   await dartsInScene(ctx, dart);
   await ctx.addInitScript(
-    ([source, https, mayUse, knurlEnoughLooks]) => {
+    ([source, https, mayUse, knurlEnoughLooks, only]) => {
       Object.assign(window, { knurlEnoughLooks });
       if (source && !localStorage.getItem("knurl.cameraSource")) localStorage.setItem("knurl.cameraSource", source);
       if (!https) Object.defineProperty(window, "isSecureContext", { value: false });
       const canvas = document.createElement("canvas");
-      [canvas.width, canvas.height] = [1920, 1080];
+      // Wide enough for two boards that are clearly in another place: less than about half a board is a bump.
+      [canvas.width, canvas.height] = [only ? 2160 : 1920, 1080];
       const c = canvas.getContext("2d")!;
       const page = Object.assign(window as unknown as { seesDart: () => boolean }, {
         away: false,
         small: false,
         frozen: false,
         cameras: 0,
-        boardAt: null as number | null,
+        only,
       });
-      const disc = (r: number, colour: string, x = 960) => {
+      const disc = (r: number, colour: string) => {
         c.beginPath();
-        c.arc(x, 540, r, 0, 7);
+        c.arc(page.only === "ours" ? 1620 : page.only ? 1080 : 960, 540, r, 0, 7);
         c.fillStyle = colour;
         c.fill();
       };
@@ -79,23 +84,13 @@ export async function phone(
         // More of the wall around the same board: the camera's picture is larger. Not wider than this, or the board is
         // outside the middle of it.
         if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [3360, 2520];
-        if (page.boardAt !== null) {
-          // A light wall, in which the model finds nothing, and one dark board. Never the same picture twice.
-          c.fillStyle = "#e9e4da";
-          c.fillRect(0, 0, canvas.width, canvas.height);
-          disc(530, "#111", page.boardAt);
-          disc(20, page.seesDart() ? "#fff" : "#111", page.boardAt);
-          c.fillStyle = `rgb(230 ${220 + Math.floor(Math.random() * 20)} 215)`;
-          c.fillRect(20 + 200 * Math.random(), 10, 30, 30);
-          return;
-        }
         c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
         c.fillRect(0, 0, canvas.width, canvas.height);
         if (!page.away) {
           disc(500, "#111");
           disc(407, "#2a8a52");
           disc(383, "#e8dcc0");
-          disc(20, page.seesDart() ? "#fff" : "#111");
+          disc(20, page.seesDart() ? "#fff" : page.only ? "#10f" : "#111");
         }
         c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
         c.fillRect(500 + 200 * Math.random(), 60, 40, 40);
@@ -106,7 +101,7 @@ export async function phone(
         return Promise.resolve(canvas.captureStream(10));
       };
     },
-    [chose, secure, allowed, enoughLooks] as const,
+    [chose, secure, allowed, enoughLooks, only] as const,
   );
   const tv = await ctx.newPage();
   await tv.setViewportSize({ width: 1280, height: 720 });
@@ -152,7 +147,6 @@ export async function phone(
       return side.name;
     },
     see: (board: boolean) => camera.evaluate((b) => void Object.assign(window, { away: !b }), board),
-    /** The middle of the only board in a picture of 1920 wide, on a wall in which the model finds nothing. */
-    boardAt: (x: number) => camera.evaluate((at) => void Object.assign(window, { boardAt: at }), x),
+    shows: (only: "ours" | "theirs") => camera.evaluate((o) => void Object.assign(window, { only: o }), only),
   };
 }
