@@ -4,16 +4,16 @@ import { expect, it } from "vitest";
 import { Twenty } from "../twenty";
 import { IsThisThe20, twentyQuestion } from "./IsThisThe20";
 
-const html = (saysWhy: boolean) =>
+const html = (saysWhy: boolean, whose = false) =>
   renderToStaticMarkup(
     createElement(IsThisThe20, {
       ...{ twenty: new Twenty(), video: createRef<HTMLVideoElement>(), question: createRef<HTMLParagraphElement>() },
-      ...{ saysWhy, away: false, onTwenty: () => undefined },
+      ...{ saysWhy, whose, away: false, onRight: () => undefined },
     }),
   );
 
 it("asks which number it is, or says that nobody can read it", () => {
-  const says = (readable: boolean, saysWhy: boolean) => twentyQuestion({ readable, saysWhy });
+  const says = (readable: boolean, saysWhy: boolean) => twentyQuestion({ readable, saysWhy, whose: false });
   expect(says(true, true)).toBe("The camera isn't counting yet. Which number is between the blue lines?");
   expect(says(true, false)).toBe("Which number is between the blue lines?");
   expect(says(false, true)).toBe(
@@ -36,7 +36,25 @@ it("asks first, and gives advice after the answers", () => {
   expect(places).toEqual([...places].sort((a, b) => a - b));
 });
 
-it("makes neither answer stand out, so that people read the number", () => {
-  const classes = [...html(false).matchAll(/<button[^>]*class="([^"]*)"/g)].map(([, c]) => c);
+it("asks whose board it is in the same way, and nothing about the 20", () => {
+  const text = html(false, true);
+  const places = [
+    "The camera lost your board and found one in another place. Whose is this?",
+    'role="img"',
+    "Every board looks like this, so check where the phone points.",
+    ">Ours</button>",
+    ">Another board</button>",
+    "Another board? Someone may be in front of yours.",
+  ].map((part) => text.indexOf(part));
+  expect(places).not.toContain(-1);
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+  expect(text).not.toMatch(/>20<|Another number|Which number/);
+  expect(twentyQuestion({ readable: false, saysWhy: false, whose: true })).toBe(
+    "The camera lost your board and found one in another place. Aim the phone at your own board.",
+  );
+});
+
+it.each([false, true])("makes neither answer stand out, so that people look first: whose board %s", (whose) => {
+  const classes = [...html(false, whose).matchAll(/<button[^>]*class="([^"]*)"/g)].map(([, c]) => c);
   expect(classes).toEqual(["k-btn", "k-btn"]);
 });

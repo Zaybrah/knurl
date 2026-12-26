@@ -342,9 +342,99 @@ describe("another board in the middle, while it follows one outside it", () => {
   it("goes on with the one it follows when the middle shows none", async () => {
     let model: Model = seesBeside;
     const d = await detector(() => model);
-    for (let i = 0; i < 12; i++) await d.detect(frame);
-    model = seesBeside;
-    for (let i = 0; i < 20; i++, now += 200) expect(await d.detect(frame)).toMatchObject({ boardFound: true });
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    // It always gives points, but there it is far from sure of them.
+    model = (crop) => seesBeside(crop) ?? { points: ours, confidence: 0.05 };
+    for (let i = 0; i < 20; i++, now += 200) {
+      const r = await d.detect(frame);
+      expect(r).toMatchObject({ boardFound: true });
+      expect(isOurs(r)).toBe(false);
+    }
+  });
+});
+
+describe("somebody in front of our board, with another one in the middle", () => {
+  let now = 0;
+  beforeEach(() => {
+    now = 10_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => void vi.restoreAllMocks());
+  const [ours, theirs] = [seen(0, 0.5, { x: W / 2 - 400 }), seen(0, 0.5, { x: W / 2 + 200 })];
+  const [seesOurs, seesTheirs] = [needsPixels(ours, 150), needsPixels(theirs, 150)];
+  const both: Model = (crop) => seesTheirs(crop) ?? seesOurs(crop);
+
+  /** A dart in ours has counted. */
+  async function follows(ourModel = seesOurs) {
+    let model: Model = ourModel;
+    const d = await detector(() => model);
+    /** Looks at pictures, 5 a second, and says which board it gives: "o", "t", or "." for none; in capitals with `elsewhere`. */
+    const look = async (seconds: number, sees: Model) => {
+      model = sees;
+      let out = "";
+      for (let i = 0; i < seconds * 5; i++, now += 200) {
+        const r = await d.detect(frame, { board: "ours" });
+        const near = (p: Point[]) => Math.hypot(r.calibration[0]!.x - p[0]!.x, r.calibration[0]!.y - p[0]!.y) < 30;
+        const which = !r.boardFound ? "." : near(ours) ? "o" : near(theirs) ? "t" : "?";
+        out += r.elsewhere ? which.toUpperCase() : which;
+      }
+      return out;
+    };
+    let found = false;
+    for (let i = 0; i < 12 && !found; i++) found = (await d.detect(frame)).boardFound;
+    expect(await look(1, ourModel)).toBe("ooooo");
+    return { d, look };
+  }
+
+  it("gives no board at first, and is back at ours in the first or second picture after that person left", async () => {
+    for (const seconds of [0.4, 3, 9]) {
+      const { look } = await follows();
+      expect(await look(seconds, seesTheirs)).toMatch(/^\.+$/);
+      expect(await look(1, both)).toMatch(/^\.?o{4,}$/);
+    }
+  });
+
+  it("gives the other one after 10 seconds, says so, and goes back to ours within 2 seconds", async () => {
+    const { look } = await follows();
+    expect(await look(20, seesTheirs)).toMatch(/^\.{49,51}T+$/);
+    expect(await look(4, both)).toMatch(/^T{0,10}o+$/);
+    // One look per picture again.
+    looks = [];
+    await look(2, both);
+    expect(looks).toHaveLength(10);
+  });
+
+  it("looks where ours was every 2 seconds only", async () => {
+    const { look } = await follows();
+    await look(12, seesTheirs);
+    looks = [];
+    await look(10, seesTheirs);
+    expect(looks).toHaveLength(50 + 5);
+  });
+
+  it("stays there when a person says that it is ours: somebody moved the phone", async () => {
+    const { d, look } = await follows();
+    await look(12, seesTheirs);
+    d.takeThisBoard();
+    expect(await look(4, both)).toBe("t".repeat(20));
+    // From now on this is the place that counts.
+    expect(await look(3, seesOurs)).toMatch(/^\.+$/);
+    expect(await look(1, both)).toMatch(/^\.?t{4,}$/);
+  });
+
+  it("follows a board that is bumped less than half a board, as always", async () => {
+    const { look } = await follows();
+    const bumped = needsPixels(seen(0, 0.5, { x: W / 2 - 400 + 180 }), 150);
+    expect(await look(2, bumped)).not.toMatch(/[A-Z]/);
+    expect(await look(1, bumped)).toBe("?????");
+  });
+
+  it("begins again with any board after a reset", async () => {
+    const { d, look } = await follows();
+    await look(12, seesTheirs);
+    d.resetCrop();
+    expect(await look(1, seesTheirs)).toBe("ttttt");
   });
 });
 

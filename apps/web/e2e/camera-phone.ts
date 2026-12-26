@@ -66,10 +66,11 @@ export async function phone(
         small: false,
         frozen: false,
         cameras: 0,
+        boardAt: null as number | null,
       });
-      const disc = (r: number, colour: string) => {
+      const disc = (r: number, colour: string, x = 960) => {
         c.beginPath();
-        c.arc(960, 540, r, 0, 7);
+        c.arc(x, 540, r, 0, 7);
         c.fillStyle = colour;
         c.fill();
       };
@@ -78,6 +79,16 @@ export async function phone(
         // More of the wall around the same board: the camera's picture is larger. Not wider than this, or the board is
         // outside the middle of it.
         if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [3360, 2520];
+        if (page.boardAt !== null) {
+          // A light wall, in which the model finds nothing, and one dark board. Never the same picture twice.
+          c.fillStyle = "#e9e4da";
+          c.fillRect(0, 0, canvas.width, canvas.height);
+          disc(530, "#111", page.boardAt);
+          disc(20, page.seesDart() ? "#fff" : "#111", page.boardAt);
+          c.fillStyle = `rgb(230 ${220 + Math.floor(Math.random() * 20)} 215)`;
+          c.fillRect(20 + 200 * Math.random(), 10, 30, 30);
+          return;
+        }
         c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
         c.fillRect(0, 0, canvas.width, canvas.height);
         if (!page.away) {
@@ -141,5 +152,7 @@ export async function phone(
       return side.name;
     },
     see: (board: boolean) => camera.evaluate((b) => void Object.assign(window, { away: !b }), board),
+    /** The middle of the only board in a picture of 1920 wide, on a wall in which the model finds nothing. */
+    boardAt: (x: number) => camera.evaluate((at) => void Object.assign(window, { boardAt: at }), x),
   };
 }

@@ -254,6 +254,72 @@ test("during a game a press that nobody meant doesn't answer, and the status com
   await p.ctx.close();
 });
 
+test("asks whose board it is when ours is gone and there is one in another place, and counts nothing there before", async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const p = await start(browser);
+  const ours = p.camera.getByRole("button", { name: "Ours", exact: true });
+  const another = p.camera.getByRole("button", { name: "Another board" });
+  const press = p.camera.getByRole("button", { name: "Whose board?" });
+  await p.boardAt(1380);
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 20_000 });
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451", { timeout: 10_000 });
+
+  // Somebody is in front of ours, and the neighbours' board hangs in the middle. They throw.
+  const lost = async () => {
+    const from = Date.now();
+    await p.boardAt(960);
+    await expect(p.status).toHaveText("Whose board?", { timeout: 20_000 });
+    expect(Date.now() - from).toBeGreaterThan(9000);
+  };
+  await lost();
+  await expect(p.line).toHaveText("Press here. Until then, tap your darts.");
+  await expect(p.summary).toHaveText("Whose board?");
+  await p.camera.waitForTimeout(2500);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  await p.shot("whose-320");
+  await press.click();
+  await expect(p.question).toHaveText("The camera lost your board and found one in another place. Whose is this?");
+  await expect(p.question).toBeFocused();
+  for (const part of [p.question, ours, another]) await expect(part).toBeInViewport({ ratio: 1 });
+  await expect(p.camera.getByText("Every board looks like this, so check where the phone points.")).toBeVisible();
+  await noProblems(p.camera, "whose board");
+  if (process.env.SHOTS) await p.camera.screenshot({ path: `${process.env.SHOTS}/the-20-whose-pressed-320.png` });
+  await another.click();
+  await expect(p.camera.getByTestId("the-20-advice")).toBeFocused();
+  await expect(p.camera.getByTestId("the-20-advice")).toContainText("Another board? Someone may be in front of yours.");
+
+  // Ours is back: nobody has to press anything.
+  await p.boardAt(1380);
+  await expect(p.status).toHaveText("Counting darts", { timeout: 5000 });
+  await expect(p.camera.getByTestId("camera-settings")).not.toHaveAttribute("open", /.*/);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+
+  // Now somebody really moved the phone, and turned it a little. "Ours" doesn't say which number is the 20.
+  await lost();
+  await press.click();
+  await p.doubts(true);
+  await p.camera.waitForTimeout(800);
+  await ours.click();
+  await expect(p.status).toHaveText("Check the 20", { timeout: 8000 });
+  await p.press.click();
+  await p.readsTwenty();
+  await expect(p.status).toHaveText("Finish this turn", { timeout: 8000 });
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  // From the next turn on the camera counts there.
+  await putDart(p.camera, false);
+  await p.camera.waitForTimeout(3500);
+  await p.camera.getByRole("button", { name: "Darts out" }).click();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  await p.camera.waitForTimeout(1000);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-1")).toHaveText("451", { timeout: 10_000 });
+  await p.ctx.close();
+});
+
 test("in landscape the answers are in view too, and the status leads to them", async ({ browser }) => {
   test.setTimeout(90_000);
   const p = await start(browser, { viewport: { width: 844, height: 390 } });

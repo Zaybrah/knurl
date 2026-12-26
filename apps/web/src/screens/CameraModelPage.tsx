@@ -32,6 +32,7 @@ import {
   STILL_THERE_MS,
   unasked,
   useAfter,
+  WHOSE_BOARD,
   COUNTS,
 } from "../counting";
 import type { DrawnBoard } from "../drawnBoard";
@@ -157,7 +158,8 @@ export function CameraModelPage({
   const others = room.members.filter((m) => m.role === "camera" && m.clientId !== room.clientId);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
   const othersCount = testEvening || unavailable ? null : othersCountText(others);
-  const { doubts, sees } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  const { doubts, sees, whose } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  const asks = whose ? WHOSE_BOARD : CHECK_THE_20;
   // Without a picture, or without the board in it, that comes first.
   const doubtsTwenty = doubts && sees && useModel && !unavailable && !NO_PICTURE.has(detector.status);
   const lost = useAfter(detector.status === "ready" ? null : "lost", LOST_MS);
@@ -213,7 +215,8 @@ export function CameraModelPage({
       {...{ twenty, video, question }}
       saysWhy={!playing && !testEvening}
       away={!doubtsTwenty}
-      onTwenty={(place) => countAgain(() => twenty.answer(place))}
+      whose={whose}
+      onRight={(place) => countAgain(() => (whose ? twenty.isOurs(place) : twenty.answer(place)))}
     />
   );
   // Only when someone presses for it: people may be tapping a dart.
@@ -258,12 +261,12 @@ export function CameraModelPage({
                 <span className={`dot dot--${tone}`} aria-hidden="true" />
                 {playing && doubtsTwenty ? (
                   <button type="button" className="camera-status__ask" onClick={toQuestion}>
-                    <span data-testid="detector-status">{CHECK_THE_20}</span>
+                    <span data-testid="detector-status">{asks}</span>
                   </button>
                 ) : (
                   <span data-testid="detector-status">
                     {doubtsTwenty
-                      ? CHECK_THE_20
+                      ? asks
                       : (counting?.status ??
                         (status !== "ready"
                           ? STATUS_TEXT[status]
@@ -314,7 +317,7 @@ export function CameraModelPage({
           onToggle={(e) => !e.currentTarget.open && setLedThere(false)}
         >
           <summary className={playing && asksTwenty ? "is-asking" : undefined}>
-            {playing && asksTwenty ? CHECK_THE_20 : "Camera settings"}
+            {playing && asksTwenty ? asks : "Camera settings"}
           </summary>
           <div className="stack">
             {playing && the20}

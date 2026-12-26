@@ -62,7 +62,7 @@ describe("at the start", () => {
     const s = setup(true);
     expect(s.look(NONE, 3)).toBe("ccc");
     expect(s.look(board(), 20)).toBe("C" + "c".repeat(19));
-    expect(s.twenty.current()).toEqual({ doubts: false, sees: true });
+    expect(s.twenty.current()).toEqual({ doubts: false, sees: true, whose: false });
   });
 
   it("lets one odd check stop nobody, and says nothing about it", () => {
@@ -109,11 +109,11 @@ describe("while it doubts", () => {
     const s = setup(false);
     s.look(board(), 3);
     s.look(NONE, 4);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false });
     s.look(NONE, 2);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: false, whose: false });
     s.look(board());
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false });
   });
 });
 
@@ -482,6 +482,37 @@ describe("in a game", () => {
     });
   });
 
+  it("never counts a dart in another board while somebody is in front of ours, and goes on with ours after it", async () => {
+    const theirs = { ...board(1, 500), elsewhere: true };
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(NONE, 50);
+    await g.look(theirs, 20, D3);
+    await g.look(theirs, 20, D3, S11);
+    expect(g.turns).toEqual([["T20"]]);
+    // Ann's dart is still there, and she throws on.
+    await g.look(board(), 5, T20);
+    await g.look(board(), 5, T20, S6);
+    expect(g.turns).toEqual([["T20", "S6"]]);
+    expect(g.says).toEqual([]);
+  });
+
+  it("leaves the turn to people when somebody says that the board is there now", async () => {
+    const moved = { ...board(1, 500), elsewhere: true };
+    const g = await game();
+    await g.look(board(), 5, T20);
+    await g.look(NONE, 50);
+    await g.look(moved, 5, T20);
+    g.s.twenty.isOurs(g.s.twenty.place()!);
+    await g.look(moved, 10, T20, S6);
+    expect(g.turns).toEqual([["T20"]]);
+    expect(g.says).toEqual(["left g 0"]);
+    g.next();
+    await g.look(moved, 8);
+    await g.look(moved, 5, S11);
+    expect(g.turns).toEqual([["T20"], ["S11"]]);
+  });
+
   describe("when it saw none of the darts of this turn", () => {
     /** Ann tapped a dart that fell out, and nobody sees the board for so many seconds. */
     async function hidden(seconds: number) {
@@ -504,6 +535,97 @@ describe("in a game", () => {
       expect(g.turns).toEqual([["MISS"]]);
       await g.look(board(), 5, D3, S11);
       expect(g.turns).toEqual([["MISS", "S11"]]);
+    });
+  });
+
+  describe("with a board that can be another one than ours", () => {
+    const theirs = { ...board(1, 500), elsewhere: true };
+
+    it("asks whose it is, and counts nothing there, however well the check of the 20 would go", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      expect(s.look(theirs, 30)).toBe(".".repeat(30));
+      expect(s.checks()).toBe(1);
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+    });
+
+    /** The camera takes it from the next look on. */
+    const taken = board(1, 500);
+
+    it("checks the 20 there when a person says that it is ours, and then begins again", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      expect(s.look(theirs)).toBe("X");
+      // Nothing else shows until that is done.
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+      expect(s.look(taken, 3)).toBe("!Ccc");
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+    });
+
+    it("asks about the 20 when it doubts that after the answer, and counts nothing", () => {
+      const s = setup(true, false);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      s.look(theirs);
+      expect(s.look(taken, 20)).not.toMatch(/c/i);
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false });
+      s.twenty.answer();
+      expect(s.look(taken, 2)).toBe("!cc");
+    });
+
+    it("asks again when the camera sees one in yet another place by then", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      const pressed = s.twenty.place()!;
+      const third = { ...board(1, -400), elsewhere: true };
+      s.look(third);
+      s.twenty.isOurs(pressed);
+      expect(s.look(third, 10)).toBe(".".repeat(10));
+      expect(s.twenty.current().whose).toBe(true);
+      // And ours is still where it was.
+      expect(s.look(board(), 2)).toBe("~cc");
+    });
+
+    it("doesn't count in the old place either after the answer: the neighbours' board can be there now", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      s.look(theirs);
+      expect(s.look({ ...board(), elsewhere: true }, 10)).toBe(".".repeat(10));
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+    });
+
+    it("stops asking whose it is as soon as ours is back, also when it was bumped a little", () => {
+      const s = setup(false);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      s.look(board(0, 60));
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false });
+    });
+
+    it("doesn't ask it without a game any more: then it only checks the 20", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      s.look(theirs, 10);
+      expect(s.look(taken, 10)).toMatch(/C/);
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+    });
+
+    it("goes on without an answer when ours is back in its place", () => {
+      const s = setup(true);
+      s.look(board(), 3);
+      // Theirs hangs slanted: that says nothing about ours.
+      s.look({ ...board(14, 500), elsewhere: true }, 20);
+      expect(s.look(board(), 3)).toBe("~ccc");
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+      s.look(theirs, 5);
+      s.happens("6");
+      expect(s.look(board(), 3)).toBe("!ccc");
     });
   });
 
