@@ -371,7 +371,7 @@ function Overview({
   // It lies over the page, so it goes again. What went wrong stays.
   useEffect(() => {
     if (!said || said.bad) return;
-    const gone = setTimeout(() => setSaid(null), 5000);
+    const gone = setTimeout(() => setSaid(null), said.text.length > 60 ? 10_000 : 5000);
     return () => clearTimeout(gone);
   }, [said]);
   // A download goes on by itself; when someone comes back to the page, it is up to date.
@@ -479,7 +479,10 @@ function Overview({
     const strict = !p.strict;
     setMarking(p.id);
     const had = overview.evenings.some((e) => e.phones.includes(p.id) && e.downloaded !== "no");
-    const late = strict && p.allows && had ? " What you downloaded before still has it for training." : "";
+    const late =
+      strict && p.allows && had
+        ? " This phone is still for training in your earlier downloads. Download those evenings again."
+        : "";
     const save = () => askTraining({ code }, "PATCH", `/phones/${p.id}`, { testOnly: strict });
     void act(save, `Saved.${late}`, "changed");
   };

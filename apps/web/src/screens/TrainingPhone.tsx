@@ -113,7 +113,7 @@ export default function TrainingPhone() {
     case "on":
       return (
         <main className="phone training training-text">
-          {heading("This phone is on")}
+          {heading(savedKey()?.saving === false ? "Saving is off" : "This phone is on")}
           <IsOn phone={state.phone} onDone={go} />
         </main>
       );
@@ -143,8 +143,8 @@ export default function TrainingPhone() {
       return page(
         "This phone is off",
         <p key="text">
-          The server doesn't know this phone any more, so nothing could be deleted from here. Ask the owner of this
-          server whether anything is left.
+          The server doesn't know this phone any more, so this page can't tell whether anything is left there. Ask the
+          owner of this server.
         </p>,
         home,
       );
@@ -157,6 +157,7 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
   const [allows, setAllows] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const inApp = isInsideApp(navigator.userAgent);
   const yes = async () => {
     setBusy(true);
     setProblem(null);
@@ -214,19 +215,20 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
           What the camera has learned from a picture can't be taken back.
         </span>
       </label>
-      {isInsideApp(navigator.userAgent) && (
+      {inApp ? (
         <Banner tone="bad">
-          This page is open inside another app. Copy the link, and open it in your own browser.
+          This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.
         </Banner>
+      ) : (
+        <p>
+          <b>First check that this is the browser you play in,</b> such as Safari or Chrome. Did you open this from
+          WhatsApp or another app? Then copy the link and open it in that browser. It only works where you turn it on.
+        </p>
       )}
-      <p>
-        <b>First check that this is the browser you play in,</b> such as Safari or Chrome. Did you open this from
-        WhatsApp or another app? Then copy the link and open it in that browser. It only works where you turn it on.
-      </p>
-      <CopyLink url={linkUrl(token)} />
+      <CopyLink url={linkUrl(token)} primary={inApp} />
       <div className="stack">
         {problem && <Banner tone="bad">{problem}</Banner>}
-        <Button variant="primary" disabled={busy} onClick={() => void yes()}>
+        <Button variant={inApp ? "secondary" : "primary"} disabled={busy} onClick={() => void yes()}>
           Yes, turn it on
         </Button>
         <Button disabled={busy} onClick={() => onDone({ is: "declined" })}>
@@ -241,7 +243,7 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
 }
 
 /** Copying uses nothing up. Where a page may not copy, the link itself is there to select. */
-export function CopyLink({ url }: { url: string }) {
+export function CopyLink({ url, primary = false }: { url: string; primary?: boolean }) {
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const field = useRef<HTMLInputElement>(null);
   const copy = async () => {
@@ -257,7 +259,9 @@ export function CopyLink({ url }: { url: string }) {
   }, [copied]);
   return (
     <div className="stack training-copy">
-      <Button onClick={() => void copy()}>Copy link</Button>
+      <Button variant={primary ? "primary" : "secondary"} onClick={() => void copy()}>
+        Copy link
+      </Button>
       <p role="status">{copied === "yes" && "Link copied."}</p>
       {copied === "failed" && (
         <label className="stack">
@@ -305,7 +309,9 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
   return (
     <>
       <p>
-        It saves pictures and its camera log during games, when its camera counts. You don't have to do anything else.
+        {savedKey()?.saving === false
+          ? "This phone saves nothing now. You can turn it on again under Camera settings, on the camera page."
+          : "It saves pictures and its camera log during games, when its camera counts. You don't have to do anything else."}
       </p>
       <ul>
         <li>
@@ -349,7 +355,7 @@ function TryDelete({ onDone }: { onDone: (next: State) => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <Banner tone="bad">But its pictures and logs aren't deleted: there's no connection. Try again.</Banner>
+      <Banner tone="bad">Its pictures and logs aren't deleted yet: the server didn't answer. Try again.</Banner>
       <Button
         variant="danger"
         disabled={busy}

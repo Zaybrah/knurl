@@ -115,6 +115,8 @@ it("moves a phone's pictures when it is only for testing from now on, and says t
   );
   expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`, `test-only/2026-12-23-${s.id}`]);
   expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`)).filter((f) => f.includes("-B-"))).toEqual([]);
+  // Once is enough.
+  expect(await s.fetchAll()).toEqual(["Nothing new."]);
   await s.owner("PATCH", `/phones/${s.a.id}`, { testOnly: true });
   expect((await s.fetchAll())[0]).not.toContain("training");
   expect(s.folders()).toEqual([`test-only/2026-12-23-${s.id}`]);

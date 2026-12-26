@@ -248,10 +248,9 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     app.patch<{ Params: { id: string }; Body: unknown }>("/phones/:id", { onRequest: withCode }, (req, reply) => {
       const testOnly = (req.body as { testOnly?: unknown } | null | undefined)?.testOnly;
       if (typeof testOnly !== "boolean") return reply.code(400).send({ error: "testOnly must be true or false" });
-      const done = store.setPhoneTestOnly(Number(req.params.id), testOnly);
-      if (done === "gone") return reply.code(404).send({ error: "Phone not found" });
-      if (done === "fixed") return reply.code(409).send({ error: "Chosen on the phone itself" });
-      return reply.code(204).send();
+      return store.setPhoneTestOnly(Number(req.params.id), testOnly)
+        ? reply.code(204).send()
+        : reply.code(404).send({ error: "Phone not found" });
     });
     app.delete<{ Params: { id: string } }>("/phones/:id/pictures", { onRequest: withCode }, async (req) => ({
       deleted: await store.delete({ phone: Number(req.params.id) }),

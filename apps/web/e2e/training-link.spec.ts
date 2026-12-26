@@ -173,6 +173,18 @@ test("someone reads it, says yes, and the owner sees the phone", async ({ browse
 
   // It stays his own place, without a link and without a room.
   await f.page.goto(`${TRAINING_URL}/training/phone`);
+  const turn = (saving: boolean) =>
+    f.page.evaluate((on) => {
+      const mine = JSON.parse(localStorage.getItem("knurl.training")!) as object;
+      localStorage.setItem("knurl.training", JSON.stringify({ ...mine, saving: on }));
+    }, saving);
+  await turn(false);
+  await f.page.reload();
+  await expect(f.page.getByRole("heading", { name: "Saving is off" })).toBeVisible();
+  await expect(f.page.getByText("This phone saves nothing now.", { exact: false })).toBeVisible();
+  await shot(f.page, "saving-off-390");
+  await turn(true);
+  await f.page.reload();
   await expect(f.page.getByRole("heading", { name: "This phone is on" })).toBeVisible();
   await expect(allow).toBeChecked();
   const question = answer(f.page);
@@ -213,7 +225,9 @@ test("deletes everything of the phone, and tries again after a lost connection",
   expect(await question).toBe(
     "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone.",
   );
-  await expect(f.page.getByRole("alert")).toContainText("But its pictures and logs aren't deleted");
+  await expect(f.page.getByRole("alert")).toHaveText(
+    "Its pictures and logs aren't deleted yet: the server didn't answer. Try again.",
+  );
   await noProblems(f.page, "not deleted");
   await shot(f.page, "not-deleted-390");
   expect(await phones()).toMatchObject([{ pictures: 2 }]);
@@ -275,8 +289,12 @@ test("loses no link when the answer gets lost, and says so inside another app", 
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 19_2 like Mac OS X) AppleWebKit/605.1.15 WhatsApp/2.25.1",
   });
   await expect(f.page.getByRole("alert")).toHaveText(
-    "This page is open inside another app. Copy the link, and open it in your own browser.",
+    "This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.",
   );
+  // Then copying is what to do.
+  await expect(f.page.getByText("First check that this is the browser", { exact: false })).toHaveCount(0);
+  await expect(f.page.getByRole("button", { name: "Copy link" })).toHaveClass(/k-btn--primary/);
+  await expect(f.page.getByRole("button", { name: "Yes, turn it on" })).not.toHaveClass(/k-btn--primary/);
   await noProblems(f.page, "inside another app");
   await shot(f.page, "in-app-390");
   const allow = f.page.getByLabel("My pictures and logs may also be used to train the camera", { exact: false });
@@ -317,6 +335,9 @@ test("marks a phone as only for testing, and names the logs with the pictures", 
   await only(0).check();
   await expect(o.said).toHaveText("Saved.");
   await expect(only(0)).toBeChecked();
+  await only(0).uncheck();
+  await expect(only(0)).not.toBeChecked();
+  await expect(evening).toContainText("Phone A: only for testing");
   await only(1).check();
   await expect(evening).toContainText("Phones A and B: only for testing");
   await expect(evening.getByLabel("Test only: never train on these")).toBeEnabled();

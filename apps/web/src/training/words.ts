@@ -39,7 +39,7 @@ export function eveningMeta(e: TrainingEvening): { line: string; download: strin
   const letters = e.phones.map((_, i) => letter(i));
   const without = letters.filter((_, i) => !e.logs.some((l) => l.phone === e.phones[i]));
   const parts = [
-    ...(e.pictures > 0 ? [pictures(e.pictures), megabytes(e.bytes)] : ["no pictures"]),
+    ...(e.pictures > 0 ? [pictures(e.pictures), megabytes(e.bytes)] : ["No pictures"]),
     ...(log > 0 ? [`log ${megabytes(log)}`] : []),
     named(letters),
     // Not when nobody sent one: then it is from before the logs.
@@ -92,7 +92,12 @@ export function phoneText(
   const newest = newestLetter(p, { evenings });
   return {
     title: `Added ${added(p, now)}${p.link ? " · with a link" : ""}${own ? " · this phone" : p.on ? "" : " · removed"}`,
-    pictures: (p.lastLog === null ? pictures(p.pictures) : `${pictures(p.pictures)} and its log`) + last,
+    pictures:
+      (p.lastLog === null
+        ? pictures(p.pictures)
+        : p.pictures === 0
+          ? "No pictures, only its log"
+          : `${pictures(p.pictures)} and its log`) + last,
     letter: newest ? `Phone ${newest.letter} on ${eveningTitle(newest.evening, now)}` : null,
   };
 }

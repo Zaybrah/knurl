@@ -188,7 +188,10 @@ export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone" | "enoug
 
 export interface EveningInfo {
   id: string;
-  /** Goes up with each picture, log or change of the score. Not when something is deleted. */
+  /**
+   * Goes up with each picture, log or change of the score, and when something of it is only for testing from now on, or no
+   * longer. Not when something is deleted.
+   */
   version: number;
   /** How many pictures and parts of logs there are, and how many were deleted on purpose. */
   files: number;
@@ -486,23 +489,37 @@ export class TrainingStore {
         print,
       );
       // Only stricter: this can be an old request that comes in late, after its user said no.
-      if (again && !allows) this.setAllows(again.id, false);
+      if (again && !allows) this.run("UPDATE phones SET allows = 0 WHERE id = ?", again.id);
       return again ?? null;
     });
   }
 
   /** The phone's own user says whether it may be trained on. Not for a phone that was turned on with the code. */
   setAllows(phone: number, allows: boolean): boolean {
-    return this.run("UPDATE phones SET allows = ? WHERE id = ? AND link = 1", Number(allows), phone) > 0;
+    return this.mark(phone, "UPDATE phones SET allows = ? WHERE id = ? AND link = 1", allows);
   }
 
-  /** The owner of the server can be stricter than the phone's user, also in advance, and never looser. */
-  setPhoneTestOnly(phone: number, testOnly: boolean): "done" | "gone" | "fixed" {
-    const [p] = this.all<{ allows: number }>("SELECT allows FROM phones WHERE id = ?", phone);
-    if (!p) return "gone";
-    if (!p.allows && !testOnly) return "fixed";
-    this.run("UPDATE phones SET strict = ? WHERE id = ?", Number(testOnly), phone);
-    return "done";
+  /**
+   * The owner's own choice, apart from what the phone's user allows: only when both are fine with it is it trained on. So
+   * the owner can be stricter, and never looser. False when there is no such phone.
+   */
+  setPhoneTestOnly(phone: number, testOnly: boolean): boolean {
+    return this.mark(phone, "UPDATE phones SET strict = ? WHERE id = ?", testOnly);
+  }
+
+  /** Its evenings are changed when that makes a difference: a download from before has it in the other folder. */
+  private mark(phone: number, sql: string, on: boolean): boolean {
+    const isTest = () => this.all(`SELECT 1 FROM phones WHERE id = ? AND ${ONLY_TESTS}`, phone).length > 0;
+    return this.transaction(() => {
+      const before = isTest();
+      const found = this.run(sql, Number(on), phone) > 0;
+      if (isTest() !== before)
+        this.run(
+          "UPDATE evenings SET version = version + 1 WHERE test_only = 0 AND id IN (SELECT evening FROM kept WHERE phone = ?)",
+          phone,
+        );
+      return found;
+    });
   }
 
   /** One counter for all phones, that only goes up: no number comes back. */
@@ -1008,10 +1025,11 @@ export class TrainingStore {
 
   /** `fixed`: a real test evening. Its pictures in the training would make the test worth nothing. */
   setTestOnly(evening: string, testOnly: boolean): "done" | "gone" | "fixed" {
-    const [e] = this.all<{ test: number }>("SELECT test FROM evenings WHERE id = ?", evening);
+    const e = this.evenings().find(({ id }) => id === evening);
     if (!e) return "gone";
     if (e.test && !testOnly) return "fixed";
     this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening);
+    if (e.testOnly !== testOnly && e.testPhones.length < e.phones.length) this.changed(evening);
     return "done";
   }
 

@@ -58,7 +58,7 @@ describe("the words on the page", () => {
       "184 pictures · 37 MB · log 1 MB · phones A, B and C · no log from phones A and C · still going",
     );
     expect(line({ pictures: 0, bytes: 0, phones: [2], logs: [log(2, 3_000_000)] })).toBe(
-      "no pictures · log 3 MB · phone A",
+      "No pictures · log 3 MB · phone A",
     );
   });
 
@@ -84,6 +84,7 @@ describe("the words on the page", () => {
       title: "Added 23 December, 19:42 · with a link",
       pictures: "412 pictures and its log · last one today, 08:10",
     });
+    expect(phoneText(only, about).pictures).toBe("No pictures, only its log · last one today, 08:10");
     const start = (text: string) => text.split(/ (?:from|of) /)[0];
     expect(start(question.phone(both, about))).toBe("Delete all 412 pictures and the logs");
     expect(start(question.phone({ ...both, pictures: 1 }, about))).toBe("Delete 1 picture and the logs");
