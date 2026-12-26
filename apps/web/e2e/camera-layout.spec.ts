@@ -53,8 +53,9 @@ async function open(
     const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
     const draw = () => {
       // Pointed at the wall, with the board out of the picture: it is found beside the middle too. Or at the board.
-      // More of the wall around the same board: the camera's picture is larger.
-      if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [4480, 2520];
+      // More of the wall around the same board: the camera's picture is larger. Not wider than this, or the board is
+      // outside the middle of it.
+      if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [3360, 2520];
       c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
       c.fillRect(0, 0, canvas.width, canvas.height);
       const middle = page.away ? 3000 : 960;

@@ -172,6 +172,26 @@ test("says after a minute that it saw no dart, and to move the phone when it is 
   await p.ctx.close();
 });
 
+test("asks to aim at the bull when the board is cut off in the picture, only while waiting for a game", async ({
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const p = await phone(browser, { viewport: SIZES["320x568"], chose: "model", dart: false, close: true });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  const hint = p.camera.getByText(
+    "Aim the phone at the bull, until the whole board is in this picture. Still cut off? Move it back a little.",
+  );
+  await expect(hint).toBeVisible({ timeout: 6000 });
+  await expect(p.camera.getByText("The real 20 must be between the long lines", { exact: false })).toHaveCount(0);
+  await noProblems(p.camera, "cut off");
+  await shot(p.camera, "cut-off-320x568");
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await expect(hint).toHaveCount(0);
+  await expect(p.line).toBeEmpty();
+  await p.ctx.close();
+});
+
 test("says that people can tap when the camera has a problem, but not without a connection or in a full turn", async ({
   browser,
 }) => {
@@ -203,6 +223,7 @@ test("says that people can tap when the camera has a problem, but not without a 
     ["Starting", "Darts don't count yet. Tap them below."],
     ["Take all darts out", "Not counted? Tap below."],
     ["Board empty?", "Tap below, or see Camera settings."],
+    ["Counting darts", "Tap darts below, or aim the phone at the bull."],
     ["Counting darts", "Tap darts below, or move the phone closer."],
     ["Counting darts", "Tap darts below, or move the phone to the front."],
     ["Camera unavailable", "Tap darts below."],

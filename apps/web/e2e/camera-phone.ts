@@ -81,8 +81,9 @@ export async function phone(
       };
       setInterval(() => {
         if (page.frozen) return;
-        // More of the wall around the same board: the camera's picture is larger.
-        if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [4480, 2520];
+        // More of the wall around the same board: the camera's picture is larger. Not wider than this, or the board is
+        // outside the middle of it.
+        if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [3360, 2520];
         c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
         c.fillRect(0, 0, canvas.width, canvas.height);
         if (!page.away) {

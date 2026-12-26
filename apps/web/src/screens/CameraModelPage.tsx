@@ -80,6 +80,8 @@ const OVER_PICTURE: Partial<Record<ShownStatus, string>> = {
 };
 
 const HINT_TEXT: Record<SpotHint, string> = {
+  "cut-off":
+    "Aim the phone at the bull, until the whole board is in this picture. Still cut off? Move it back a little.",
   far: "The board is small in the picture, so the phone may lose it. Move the phone closer.",
   steep: "The phone sees the board at a steep angle, so scores may be less accurate. Move it more to the front.",
 };
