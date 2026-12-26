@@ -25,10 +25,9 @@ it("keeps to the board it knows during a game, and once a dart has counted it su
   expect(board.now()).toBe("ours");
 });
 
-it("isn't sure any more when the camera starts again, or in the next game", () => {
-  let turn: string | false = "g 0";
+it("isn't sure any more when the camera starts again", () => {
   const board = whichBoard(
-    () => turn,
+    () => "g 0",
     () => false,
   );
   board.event(dart, true);
@@ -36,12 +35,6 @@ it("isn't sure any more when the camera starts again, or in the next game", () =
   board.event({ ...starting, again: true }, true);
   expect(board.now()).toBe("ours");
   board.event(starting, true);
-  expect(board.now()).toBe("known");
-  board.event(dart, true);
-  // Between the games somebody may have moved the phone.
-  turn = false;
-  board.now();
-  turn = "h 0";
   expect(board.now()).toBe("known");
 });
 
@@ -66,10 +59,26 @@ it("takes the board that it was sure of when the game began, or became sure of s
   // The camera starts again, in the middle of the game.
   board.event(starting, true);
   expect(board.now()).toBe("known");
-  sure = true;
-  expect(board.now()).toBe("sure");
-  sure = turn = false;
+});
+
+it("is sure of it in the next game too, but nothing has counted there yet", () => {
+  let turn: string | false = "g 0";
+  let sure = true;
+  const board = whichBoard(
+    () => turn,
+    () => sure,
+  );
   board.now();
+  board.event(dart, true);
+  expect(board.now()).toBe("ours");
+  // Between the games people may move the phone, and the page can follow another board that it isn't sure of yet.
+  sure = turn = false;
+  expect(board.now()).toBe("any");
   turn = "h 0";
+  expect(board.now()).toBe("sure");
+  turn = false;
+  board.now();
+  board.event(starting, true);
+  turn = "i 0";
   expect(board.now()).toBe("known");
 });

@@ -589,6 +589,68 @@ describe("another board while somebody was in front of ours, before a dart has c
     expect(await look(1, "sure", 0, 1)).toMatch(/1$/);
   });
 
+  describe("in the next game", () => {
+    /** They played on the first one. */
+    async function played(...places: number[]) {
+      const s = await setup(...places);
+      await s.look(12, "any", 0);
+      await s.look(1, "sure", 0);
+      await s.look(2, "ours", 0);
+      return s;
+    }
+
+    it("asks when it follows another board, 10 seconds after it last saw ours, and goes back to that one", async () => {
+      const { look, told } = await played(-500, 463);
+      await look(6, "any", 1);
+      expect(told.elsewhere).toBe(0);
+      expect(await look(8, "sure", 1)).toMatch(/^\.{15,21}1+$/);
+      expect(told).toMatchObject({ other: 0 });
+      expect(told.elsewhere).toBeGreaterThan(15);
+      expect(await look(3, "sure", 0, 1)).toMatch(/^1{0,10}0+$/);
+      told.elsewhere = 0;
+      expect(await look(6, "sure", 0, 1)).toBe("0".repeat(30));
+      expect(told.elsewhere).toBe(0);
+    });
+
+    it("asks at once when it hasn't seen ours for longer, until a person says that this is ours", async () => {
+      const { d, look, told } = await played(-500, 463);
+      await look(14, "any", 1);
+      expect(await look(2, "sure", 1)).toBe("1".repeat(10));
+      expect(told.elsewhere).toBe(10);
+      d.takeThisBoard();
+      told.elsewhere = 0;
+      await look(2, "ours", 1);
+      await look(3, "any", 1);
+      expect(await look(3, "sure", 1)).toBe("1".repeat(15));
+      expect(told.elsewhere).toBe(0);
+    });
+
+    it("goes back to ours without a question when it is in view as the game begins", async () => {
+      const { look, told } = await played(-500, 100);
+      // Every 2 seconds it looks in the middle, when it found ours outside it.
+      expect(await look(14, "any", 0, 1)).toMatch(/1$/);
+      expect(await look(10, "sure", 0, 1)).toBe("0".repeat(50));
+      expect(told.elsewhere).toBe(0);
+    });
+
+    it("asks nothing when the phone moved and the board stayed in view, or was gone for a moment", async () => {
+      const { look, told } = await played(-500, -460, -420, -380, -340, -300, -260);
+      for (const place of [1, 2, 3, 4, 5]) await look(1, "any", place);
+      await look(2, "any");
+      await look(3, "any", 6);
+      expect(await look(3, "sure", 6)).not.toContain(".");
+      expect(told).toEqual({ other: 0, elsewhere: 0 });
+    });
+
+    it("asks nothing after the camera started again", async () => {
+      const { d, look, told } = await played(-500, 463);
+      d.resetCrop();
+      await look(4, "any", 1);
+      expect(await look(12, "sure", 1)).toBe("1".repeat(60));
+      expect(told).toEqual({ other: 0, elsewhere: 0 });
+    });
+  });
+
   it("knows nothing of the one before after an answer, after a reset, or in a picture of another size", async () => {
     /** It followed the first one, and now the second. */
     async function changed() {
