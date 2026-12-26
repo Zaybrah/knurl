@@ -52,12 +52,12 @@ async function open(
     });
     const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
     const draw = () => {
-      // Pointed at the wall next to the board, or at the board.
+      // Pointed at the wall, with the board out of the picture: it is found beside the middle too. Or at the board.
       // More of the wall around the same board: the camera's picture is larger.
       if (page.small && canvas.width === 1920) [canvas.width, canvas.height] = [4480, 2520];
       c.fillStyle = page.away ? "#e9e4da" : "#5b4a3a";
       c.fillRect(0, 0, canvas.width, canvas.height);
-      const middle = page.away ? 1640 : 960;
+      const middle = page.away ? 3000 : 960;
       const ring = (r: number, inner: number, odd: string, even: string) => {
         for (let i = 0; i < 20; i++) {
           const from = ((i - 0.5) * Math.PI) / 10;
