@@ -1827,6 +1827,28 @@ a {
 .camera-status .dot {
   flex: none;
 }
+.camera-now {
+  position: relative;
+}
+.camera-status__ask {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* The line below it is part of what people press. */
+.camera-status__ask::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  min-height: 48px;
+}
 /* Whether a dart counts now, and what to do if not. The name and the score below it never move. */
 .camera-line {
   font-size: 13px;
@@ -1895,10 +1917,26 @@ a {
 .the-20__ask[hidden] {
   display: none;
 }
-.the-20 p {
-  font-size: var(--k-text-sm);
+/* The advice stays in its place while someone follows it. */
+.the-20.is-away > :is(.does-it-count, .the-20__ask) {
+  visibility: hidden;
 }
-/* As wide as the page, for a number that people can read. */
+/* Where the page scrolls to. */
+.the-20 > p {
+  scroll-margin: var(--k-space-2);
+}
+/* As wide as the page, for a number that people can read. In landscape no wider than it gets in portrait: the answers
+   have to be in view with it. */
+.the-20__part,
+.the-20__answers {
+  width: 100%;
+  max-width: var(--part, 448px);
+}
+.the-20__answers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: var(--k-space-2);
+}
 .the-20__part {
   --twenty-line: 2.5px;
   --twenty-edge: 4.5px;
@@ -1999,6 +2037,11 @@ a {
 .camera-model[data-state="aiming"] {
   --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 276px));
 }
+/* Smaller while it asks for the number between the blue lines, so that the answers are in view. In landscape there is
+   room beside it, and what is there goes first. */
+.camera-model[data-state="aiming"]:where(:has(.camera-top .the-20)) {
+  --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 400px));
+}
 .camera-model[data-state="aiming"] .camera-top {
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
@@ -2071,6 +2114,10 @@ a {
   }
   .camera-model[data-state="aiming"] {
     --pic: var(--rest);
+  }
+  /* The rest of what stands beside the picture is about 230 px high, down to the answers. */
+  .camera-model[data-state="aiming"] .the-20 {
+    --part: clamp(240px, (100dvh - 240px) * 2.4, 448px);
   }
   .camera-model[data-state="aiming"] .camera-bar {
     grid-area: auto;

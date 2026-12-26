@@ -8,7 +8,7 @@
  * front. Opposite ones lie on lines through the bull, so the tip in the middle maps to the bull (DB) whatever the
  * camera shows.
  *
- * `confidence`: how sure it is of the tip. `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise. With `blinded` it finds nothing in a picture that is mostly light,
+ * `confidence`: how sure it is of the tip. `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise, and `radius` as large as that part of what it looks at. With `blinded` it finds nothing in a picture that is mostly light,
  * such as a white wall.
  */
 
@@ -53,12 +53,19 @@ export function fakeModel({
   blinded = false,
   turned = 0,
   confidence = 0.9,
-}: { dart?: boolean | "drawn"; blinded?: boolean; turned?: number; confidence?: number } = {}): Uint8Array {
+  // The detector fits its next look around a board of this size, so it stays where it is.
+  radius = 0.377,
+}: {
+  dart?: boolean | "drawn";
+  blinded?: boolean;
+  turned?: number;
+  confidence?: number;
+  radius?: number;
+} = {}): Uint8Array {
   const g = 160;
   const c = 80;
-  // Calibration top, bottom, left and right, then the dart tip. The detector fits its next look around a board of
-  // this size, so it stays where it is.
-  const r = 0.377 * g;
+  // Calibration top, bottom, left and right, then the dart tip.
+  const r = radius * g;
   const points = [-9, 171, 261, 81].map((deg) => {
     const a = ((deg + turned) * Math.PI) / 180;
     return { x: c + r * Math.sin(a), y: c - r * Math.cos(a) };

@@ -59,16 +59,16 @@ it("leaves the status to the camera's own problem, if it has one, and says that 
   }
 });
 
-it("asks to put the phone straight before anything else while it isn't sure where the 20 is", () => {
+it("asks to press the status before anything else while it isn't sure where the 20 is", () => {
   const says20 = (o: Parameters<typeof says>[0]) => says({ doubtsTwenty: true, ...o });
   for (const status of ["starting", "ready"] as const)
     for (const waiting of [true, false])
       expect(says20({ status, waiting, fourth: true })).toEqual({
         status: "Check the 20",
-        line: "Put the phone straight. Tap until then.",
+        line: "Press here. Until then, tap your darts.",
       });
   for (const o of [{ over: true }, { connected: false }])
-    expect(says20(o)).toEqual({ status: "Check the 20", line: "Put the phone straight." });
+    expect(says20(o)).toEqual({ status: "Check the 20", line: "Press here." });
 });
 
 it("says that people finish a turn, before it asks or says anything else about the darts", () => {
