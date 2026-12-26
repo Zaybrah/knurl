@@ -28,6 +28,9 @@ const PICTURES_PER_DAY = 1500;
 /** Two a minute while it plays, and more after it was offline. */
 const LOGS_PER_MINUTE = 30;
 const LOGS_PER_DAY = 3000;
+const LINKS_PER_MINUTE = 20;
+/** What a phone chooses as its key: 32 random bytes. */
+const KEY = /^[\w-]{43}$/;
 /** A phone that was offline can send what it has for this long. */
 const MAX_AGE_MS = 2 * DAY;
 /** A download is asked for with the code, and then fetched by the browser itself, which can't send it along. */
@@ -68,9 +71,11 @@ function counter(windowMs: number, now: () => number) {
  * - `Authorization: Code …`, the private code: everything.
  * - `Authorization: Bearer …`, a phone's own key: send pictures and logs, delete that phone's, and start or end a test
  *   evening.
+ * - `Authorization: Link …`, what is behind the # of a link: turn on one phone, once.
  */
 export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
+  const linkAsks = counter(MINUTE, now);
   const limits = {
     pictures: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [PICTURES_PER_MINUTE, PICTURES_PER_DAY] },
     logs: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [LOGS_PER_MINUTE, LOGS_PER_DAY] },
@@ -169,17 +174,45 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     );
 
     app.get("/phone", { onRequest: withKey }, async (req) => {
-      const me = store.phones().find((p) => p.id === phoneOf(req))!;
-      const deletes = store.deletesOf(me.id);
-      return { id: me.id, pictures: me.pictures, lastLog: me.lastLog, deletes, storage: await store.storage() };
+      const { id, pictures, lastLog, link, allows } = store.phones().find((p) => p.id === phoneOf(req))!;
+      const deletes = store.deletesOf(id);
+      return { id, pictures, lastLog, link, allows, deletes, storage: await store.storage() };
+    });
+    app.patch<{ Body: unknown }>("/phone", { onRequest: withKey }, (req, reply) => {
+      const allows = (req.body as { allows?: unknown } | null | undefined)?.allows;
+      if (typeof allows !== "boolean") return reply.code(400).send({ error: "allows must be true or false" });
+      return store.setAllows(phoneOf(req), allows)
+        ? reply.code(204).send()
+        : reply.code(409).send({ error: "This phone was turned on with the code" });
     });
     app.delete("/phone", { onRequest: withKey }, (req, reply) => {
       store.removePhone(phoneOf(req));
       return reply.code(204).send();
     });
     app.delete("/phone/pictures", { onRequest: withKey }, async (req) => {
+      const downloaded = store.wasDownloaded(phoneOf(req));
       const deleted = await store.delete({ phone: phoneOf(req) });
-      return { deleted, deletes: store.deletesOf(phoneOf(req)) };
+      return { deleted, downloaded, deletes: store.deletesOf(phoneOf(req)) };
+    });
+
+    const mayAskLink = async (req: FastifyRequest, reply: FastifyReply) => {
+      const address = addressKey(req.ip);
+      if (linkAsks.count(address) >= LINKS_PER_MINUTE)
+        return tooMany(reply, linkAsks.left(address), "Too many at once; try again later");
+      linkAsks.add(address);
+      if (credential(req, "Link") === null) return reply.code(401).send({ error: "It takes a link" });
+    };
+    const NO_LINK = { error: "This link doesn't work any more" };
+    // Looking at the link doesn't use it up: some apps open one by themselves.
+    app.get("/phones/link", { onRequest: mayAskLink }, (req, reply) =>
+      store.linkWorks(credential(req, "Link")!) ? reply.code(204).send() : reply.code(410).send(NO_LINK),
+    );
+    app.post<{ Body: unknown }>("/phones/link", { onRequest: mayAskLink }, (req, reply) => {
+      const { key, allows } = (req.body ?? {}) as { key?: unknown; allows?: unknown };
+      if (typeof key !== "string" || !KEY.test(key) || typeof allows !== "boolean")
+        return reply.code(400).send({ error: "It takes a key that the phone chose, and allows: true or false" });
+      const phone = store.addPhoneByLink(credential(req, "Link")!, key, allows);
+      return phone ? reply.code(201).send(phone) : reply.code(410).send(NO_LINK);
     });
 
     app.post<{ Body: unknown }>("/test-evening", { onRequest: withKey }, (req, reply) => {
@@ -200,13 +233,26 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       evenings: store.evenings(),
       gone: store.goneEvenings(),
       phones: store.phones(),
+      link: store.link(),
     }));
+    app.post("/link", { onRequest: withCode }, (_req, reply) => reply.code(201).send(store.makeLink()));
+    app.delete("/link", { onRequest: withCode }, (_req, reply) =>
+      store.cancelLink() ? reply.code(204).send() : reply.code(404).send({ error: "There is no link" }),
+    );
     app.post("/phones", { onRequest: withCode }, (_req, reply) => reply.code(201).send(store.addPhone()));
     app.delete<{ Params: { id: string } }>("/phones/:id", { onRequest: withCode }, (req, reply) =>
       store.removePhone(Number(req.params.id))
         ? reply.code(204).send()
         : reply.code(404).send({ error: "Phone not found" }),
     );
+    app.patch<{ Params: { id: string }; Body: unknown }>("/phones/:id", { onRequest: withCode }, (req, reply) => {
+      const testOnly = (req.body as { testOnly?: unknown } | null | undefined)?.testOnly;
+      if (typeof testOnly !== "boolean") return reply.code(400).send({ error: "testOnly must be true or false" });
+      const done = store.setPhoneTestOnly(Number(req.params.id), testOnly);
+      if (done === "gone") return reply.code(404).send({ error: "Phone not found" });
+      if (done === "fixed") return reply.code(409).send({ error: "Chosen on the phone itself" });
+      return reply.code(204).send();
+    });
     app.delete<{ Params: { id: string } }>("/phones/:id/pictures", { onRequest: withCode }, async (req) => ({
       deleted: await store.delete({ phone: Number(req.params.id) }),
     }));
@@ -215,7 +261,8 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       if (typeof testOnly !== "boolean") return reply.code(400).send({ error: "testOnly must be true or false" });
       const done = store.setTestOnly(req.params.id, testOnly);
       if (done === "gone") return reply.code(404).send({ error: "Evening not found" });
-      if (done === "fixed") return reply.code(409).send({ error: "This was a test evening" });
+      if (done === "fixed")
+        return reply.code(409).send({ error: "This was a test evening, or its phones are only for testing" });
       return reply.code(204).send();
     });
     /** `?phone=2`: only that phone's. */

@@ -44,6 +44,8 @@ export interface StoredEvening {
   id: string;
   from: number;
   testOnly: boolean;
+  /** Of these nothing may be trained on, also when `testOnly` is false. */
+  testPhones: number[];
   /** In the order in which they are called A, B and so on. */
   phones: number[];
   pictures: StoredPicture[];
@@ -53,7 +55,9 @@ export interface StoredEvening {
 
 const README = `Training pictures and camera logs from a Knurl server.
 
-One folder per evening, in "training" or, for evenings that must never be trained on, in "test-only".
+One folder per evening, in "training" or, for what must never be trained on, in "test-only". An evening with phones of
+both kinds is in both, each with its own pictures and logs. It then has a file split.jsonl, because both show the same
+board and darts: a model that was trained on the one part knows the other, so that isn't a fair test for it.
 
 pictures.jsonl: one line per picture.
   file, phone (A, B, ...), game (1 for the first of the evening) and turn (from 0, over all players)
@@ -95,6 +99,10 @@ logs.jsonl: one line per log, when there are any.
 
 const isDarts = (turn: Turn): turn is Extract<Turn, readonly unknown[]> => Array.isArray(turn);
 const two = (n: number) => String(n).padStart(2, "0");
+
+/** One line for each phone, and in which of the two folders it is. */
+const split = (e: StoredEvening, isTest: (phone: number) => boolean, letterOf: (phone: number) => string) =>
+  e.phones.map((phone) => JSON.stringify({ phone: letterOf(phone), folder: isTest(phone) ? "test-only" : "training" }));
 
 /** Whether these darts may not be the ones in the pictures: then someone has to look first. */
 function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
@@ -151,37 +159,44 @@ export async function* exportEntries(
 ): AsyncGenerator<ZipEntry> {
   yield { name: "README.txt", data: Buffer.from(README) };
   for (const e of evenings) {
-    const folder = `${e.testOnly ? "test-only" : "training"}/${new Date(e.from).toISOString().slice(0, 10)}-${e.id}`;
+    const isTest = (phone: number) => e.testOnly || e.testPhones.includes(phone);
+    const kinds = [...new Set(e.phones.map(isTest))].sort();
     const letterOf = (phone: number) => String.fromCharCode(65 + e.phones.indexOf(phone));
-    const lines: string[] = [];
-    for (const [i, p] of e.pictures.entries()) {
-      const data = await read(p.id);
-      if (!data) continue;
-      const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height } = p;
-      const letter = letterOf(phone);
-      const file = `${String(i + 1).padStart(4, "0")}-game${game}-turn${two(turn)}-${letter}-${why}.jpg`;
-      yield { name: `${folder}/${file}`, data };
-      const seconds = Math.round((takenAt - e.from) / 1000);
-      const info = { file, phone: letter, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
-      lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty" }));
+    for (const test of kinds) {
+      const folder = `${test ? "test-only" : "training"}/${new Date(e.from).toISOString().slice(0, 10)}-${e.id}`;
+      const lines: string[] = [];
+      for (const [i, p] of e.pictures.entries()) {
+        if (isTest(p.phone) !== test) continue;
+        const data = await read(p.id);
+        if (!data) continue;
+        const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height } = p;
+        const letter = letterOf(phone);
+        const file = `${String(i + 1).padStart(4, "0")}-game${game}-turn${two(turn)}-${letter}-${why}.jpg`;
+        yield { name: `${folder}/${file}`, data };
+        const seconds = Math.round((takenAt - e.from) / 1000);
+        const info = { file, phone: letter, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
+        lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty" }));
+      }
+      const logs: string[] = [];
+      for (const { phone, game, parts, lines, leftOut, start } of e.logs) {
+        if (isTest(phone) !== test) continue;
+        const data = await together(parts, readLog);
+        if (!data) continue;
+        const file = `log-game${game}-${letterOf(phone)}.jsonl`;
+        yield { name: `${folder}/${file}`, data };
+        logs.push(JSON.stringify({ file, phone: letterOf(phone), game, lines, start, leftOut }));
+      }
+      const visits = e.visits.map((v) => {
+        const mine = e.pictures.filter((p) => p.game === v.game && p.turn === v.turn);
+        return JSON.stringify({ ...v, check: needsCheck(v, mine) });
+      });
+      for (const [name, list] of [
+        ["pictures", lines],
+        ["visits", visits],
+        ...(logs.length > 0 ? [["logs", logs] as const] : []),
+        ...(kinds.length > 1 ? [["split", split(e, isTest, letterOf)] as const] : []),
+      ] as const)
+        yield { name: `${folder}/${name}.jsonl`, data: Buffer.from(list.map((l) => `${l}\n`).join("")) };
     }
-    const logs: string[] = [];
-    for (const { phone, game, parts, lines, leftOut, start } of e.logs) {
-      const data = await together(parts, readLog);
-      if (!data) continue;
-      const file = `log-game${game}-${letterOf(phone)}.jsonl`;
-      yield { name: `${folder}/${file}`, data };
-      logs.push(JSON.stringify({ file, phone: letterOf(phone), game, lines, start, leftOut }));
-    }
-    const visits = e.visits.map((v) => {
-      const mine = e.pictures.filter((p) => p.game === v.game && p.turn === v.turn);
-      return JSON.stringify({ ...v, check: needsCheck(v, mine) });
-    });
-    for (const [name, list] of [
-      ["pictures", lines],
-      ["visits", visits],
-      ...(logs.length > 0 ? [["logs", logs] as const] : []),
-    ] as const)
-      yield { name: `${folder}/${name}.jsonl`, data: Buffer.from(list.map((l) => `${l}\n`).join("")) };
   }
 }

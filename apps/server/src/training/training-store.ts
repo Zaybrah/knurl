@@ -22,6 +22,10 @@ export const LINKED_MS = 48 * HOUR;
 const DELETE_MARGIN_MS = 10_000;
 /** A phone can come back after a long time, with a clock that is wrong. */
 const PRINTS_KEPT_MS = 365 * 24 * HOUR;
+/** How long a link for another phone works. */
+export const LINK_WORKS_MS = 48 * HOUR;
+/** How long the phone that used it can ask again, when the answer got lost. */
+const LINK_AGAIN_MS = 10 * 60_000;
 /** Without a picture for this long, a test evening ends once no game is going on. */
 const TEST_ENDS_MS = 2 * HOUR;
 /** The most log of one phone in one game: more than ten hours of a real one. */
@@ -125,7 +129,22 @@ const MIGRATIONS = [
   // - gone: evenings of which nothing is left. `copies`: whether their copies have to go too.
   `ALTER TABLE evenings ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE gone (evening TEXT PRIMARY KEY, at INTEGER NOT NULL, copies INTEGER NOT NULL) WITHOUT ROWID;`,
+  // Another phone, turned on with a link instead of the code.
+  // - links: one at a time, as a print. `phone`: who used it, for when that phone asks again.
+  // - `allows`: whether the phone's user lets it be trained on. Someone with the code turned the others on, and does.
+  // - `strict`: the owner of the server wants it only for testing.
+  `CREATE TABLE links (
+    hash TEXT PRIMARY KEY,
+    until INTEGER NOT NULL,
+    phone INTEGER REFERENCES phones(id) ON DELETE CASCADE,
+    used_at INTEGER
+  ) WITHOUT ROWID;
+  ALTER TABLE phones ADD COLUMN link INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE phones ADD COLUMN allows INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE phones ADD COLUMN strict INTEGER NOT NULL DEFAULT 0;`,
 ];
+/** What of a phone is never trained on. */
+const ONLY_TESTS = "(strict = 1 OR allows = 0)";
 /**
  * Both that can be on the shelf: the table with its folder, and how its files end. Each has a folder of its own: a server
  * from before the logs deletes everything between the pictures that it doesn't know.
@@ -176,8 +195,10 @@ export interface EveningInfo {
   logs: { phone: number; bytes: number }[];
   /** In the order they were added; the screens call them A, B and so on. */
   phones: number[];
+  /** Those of which nothing may be trained on, whatever `testOnly` says. */
+  testPhones: number[];
   testOnly: boolean;
-  /** People scored by hand here, so it stays test only. */
+  /** People scored by hand here, or all its phones are only for testing: so it stays test only. */
   test: boolean;
   going: boolean;
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
@@ -202,6 +223,12 @@ export interface PhoneInfo {
   last: number | null;
   /** When the last part of its camera log was made. */
   lastLog: number | null;
+  /** It was turned on with a link, by someone without the code. */
+  link: boolean;
+  /** Whether its user lets it be trained on. */
+  allows: boolean;
+  /** Its pictures and logs are never trained on. Always so when its user doesn't allow it. */
+  testOnly: boolean;
 }
 
 const database = (dir: string) => join(dir, "training.db");
@@ -280,6 +307,7 @@ export class TrainingStore {
     if (this.setting("code") === check) return;
     this.transaction(() => {
       this.run("UPDATE phones SET key_hash = NULL");
+      this.run("DELETE FROM links");
       for (const [name, value] of Object.entries({ salt, code: check }))
         this.run(
           "INSERT INTO settings VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
@@ -327,6 +355,7 @@ export class TrainingStore {
   private forgetOldLinks(): void {
     const changes = () => this.all<{ n: number }>("SELECT total_changes() AS n")[0]!.n;
     const start = changes();
+    this.dropOldLinks();
     // Nothing older is taken.
     this.run("DELETE FROM deleted_evenings WHERE at < ?", this.now() - LINKED_MS);
     this.run("DELETE FROM deleted_prints WHERE at < ?", this.now() - PRINTS_KEPT_MS);
@@ -362,6 +391,94 @@ export class TrainingStore {
       .prepare("INSERT INTO phones (key_hash, added_at, deletes) VALUES (?, ?, ?)")
       .run(sha256(key).toString("hex"), this.now(), deletes);
     return { id: Number(lastInsertRowid), key, deletes };
+  }
+
+  /** For one other phone, in the place of a link that waits. Only its print is kept, so it can be seen once. */
+  makeLink(): { token: string; until: number; replaced: boolean } {
+    const token = randomBytes(32).toString("base64url");
+    const until = this.now() + LINK_WORKS_MS;
+    return this.transaction(() => {
+      const replaced = this.cancelLink();
+      this.run("INSERT INTO links (hash, until) VALUES (?, ?)", sha256(token).toString("hex"), until);
+      return { token, until, replaced };
+    });
+  }
+
+  /** The link that waits to be used. */
+  link(): { until: number } | null {
+    return (
+      this.all<{ until: number }>("SELECT until FROM links WHERE phone IS NULL AND until > ?", this.now())[0] ?? null
+    );
+  }
+
+  cancelLink(): boolean {
+    const waits = this.link() !== null;
+    this.run("DELETE FROM links WHERE phone IS NULL");
+    return waits;
+  }
+
+  private dropOldLinks(): void {
+    this.run(
+      "DELETE FROM links WHERE (phone IS NULL AND until <= ?) OR used_at <= ?",
+      this.now(),
+      this.now() - LINK_AGAIN_MS,
+    );
+  }
+
+  /** Whether a phone could be turned on with it. Asking doesn't use it up. */
+  linkWorks(token: string): boolean {
+    return (
+      this.all(
+        "SELECT 1 FROM links WHERE hash = ? AND phone IS NULL AND until > ?",
+        sha256(token).toString("hex"),
+        this.now(),
+      ).length > 0
+    );
+  }
+
+  /**
+   * Lets a phone in with a link, which is used up then. The phone chose `key` itself. So when it didn't get the answer it
+   * asks again with the same one, and nobody else can. Null when the link doesn't work, or no longer.
+   */
+  addPhoneByLink(token: string, key: string, allows: boolean): { id: number; deletes: number } | null {
+    const [hash, print] = [sha256(token).toString("hex"), sha256(key).toString("hex")];
+    return this.transaction(() => {
+      this.dropOldLinks();
+      if (this.linkWorks(token)) {
+        const deletes = this.nextNumber();
+        // The key is of a phone that is on already. That one needs no link.
+        const added = this.run(
+          "INSERT OR IGNORE INTO phones (key_hash, added_at, deletes, link, allows) VALUES (?, ?, ?, 1, ?)",
+          ...[print, this.now(), deletes, Number(allows)],
+        );
+        if (added === 0) return null;
+        const id = this.phoneOf(key)!;
+        this.run("UPDATE links SET phone = ?, used_at = ? WHERE hash = ?", id, this.now(), hash);
+        return { id, deletes };
+      }
+      const [again] = this.all<{ id: number; deletes: number }>(
+        "SELECT p.id, p.deletes FROM links l JOIN phones p ON p.id = l.phone WHERE l.hash = ? AND p.key_hash = ?",
+        hash,
+        print,
+      );
+      // It can have changed its mind in the meantime.
+      if (again) this.setAllows(again.id, allows);
+      return again ?? null;
+    });
+  }
+
+  /** The phone's own user says whether it may be trained on. Not for a phone that was turned on with the code. */
+  setAllows(phone: number, allows: boolean): boolean {
+    return this.run("UPDATE phones SET allows = ? WHERE id = ? AND link = 1", Number(allows), phone) > 0;
+  }
+
+  /** The owner of the server can be stricter than the phone's user, and never looser. */
+  setPhoneTestOnly(phone: number, testOnly: boolean): "done" | "gone" | "fixed" {
+    const [p] = this.all<{ allows: number }>("SELECT allows FROM phones WHERE id = ?", phone);
+    if (!p) return "gone";
+    if (!p.allows) return "fixed";
+    this.run("UPDATE phones SET strict = ? WHERE id = ?", Number(testOnly), phone);
+    return "done";
   }
 
   /** One counter for all phones, that only goes up: no number comes back. */
@@ -728,6 +845,7 @@ export class TrainingStore {
       id,
       from: info.from,
       testOnly: info.testOnly,
+      testPhones: info.testPhones,
       phones: info.phones,
       pictures,
       logs: this.logsOf(info),
@@ -807,19 +925,30 @@ export class TrainingStore {
        FROM evenings e`,
     ).map((e) => ({ ...e, ...this.spanOf(e.id) }));
     rows.sort((a, b) => b.from - a.from);
-    return rows.map(({ test_only, test, ...e }) => ({
-      ...e,
-      phones: this.all<{ phone: number }>("SELECT DISTINCT phone FROM kept WHERE evening = ? ORDER BY phone", e.id).map(
-        (p) => p.phone,
-      ),
-      logs: this.all<EveningInfo["logs"][number]>(
-        "SELECT phone, SUM(bytes) AS bytes FROM logs WHERE evening = ? GROUP BY phone ORDER BY phone",
-        e.id,
-      ),
-      testOnly: test_only === 1,
-      test: test === 1,
-      going: this.now() - e.to < EVENING_GAP_MS,
-    }));
+    const tests = new Set(this.all<{ id: number }>(`SELECT id FROM phones WHERE ${ONLY_TESTS}`).map((p) => p.id));
+    return rows.map(({ test_only, test, ...e }) => {
+      const phones = this.phonesOf(e.id);
+      const testPhones = phones.filter((id) => tests.has(id));
+      const fixed = test === 1 || testPhones.length === phones.length;
+      return {
+        ...e,
+        phones,
+        testPhones,
+        logs: this.all<EveningInfo["logs"][number]>(
+          "SELECT phone, SUM(bytes) AS bytes FROM logs WHERE evening = ? GROUP BY phone ORDER BY phone",
+          e.id,
+        ),
+        testOnly: test_only === 1 || fixed,
+        test: fixed,
+        going: this.now() - e.to < EVENING_GAP_MS,
+      };
+    });
+  }
+
+  private phonesOf(evening: string): number[] {
+    return this.all<{ phone: number }>("SELECT DISTINCT phone FROM kept WHERE evening = ? ORDER BY phone", evening).map(
+      (p) => p.phone,
+    );
   }
 
   goneEvenings(): GoneEvening[] {
@@ -830,14 +959,16 @@ export class TrainingStore {
   }
 
   phones(): PhoneInfo[] {
-    return this.all<Omit<PhoneInfo, "on" | "last"> & { on: number; lastPicture: number | null }>(
+    type Row = Record<"on" | "link" | "allows" | "testOnly", number> & { lastPicture: number | null };
+    return this.all<Pick<PhoneInfo, "id" | "addedAt" | "pictures" | "lastLog"> & Row>(
       `SELECT f.id, f.added_at AS addedAt, f.key_hash IS NOT NULL AS "on",
+         f.link, f.allows, ${ONLY_TESTS} AS testOnly,
          (SELECT COUNT(*) FROM pictures WHERE phone = f.id) AS pictures,
          (SELECT MAX(taken_at) FROM pictures WHERE phone = f.id) AS lastPicture,
          (SELECT MAX(taken_at) FROM logs WHERE phone = f.id) AS lastLog
        FROM phones f ORDER BY f.id`,
-    ).map(({ on, lastPicture, ...p }) => ({
-      ...{ ...p, on: on === 1 },
+    ).map(({ on, link, allows, testOnly, lastPicture, ...p }) => ({
+      ...{ ...p, on: on === 1, link: link === 1, allows: allows === 1, testOnly: testOnly === 1 },
       last: lastPicture === null && p.lastLog === null ? null : Math.max(lastPicture ?? 0, p.lastLog ?? 0),
     }));
   }
@@ -846,13 +977,26 @@ export class TrainingStore {
     return { used: this.used(), max: this.maxBytes };
   }
 
-  /** `fixed`: a real test evening. Its pictures in the training would make the test worth nothing. */
+  /**
+   * `fixed`: a real test evening, of which the pictures in the training would make the test worth nothing. Or one of
+   * phones that are only for testing.
+   */
   setTestOnly(evening: string, testOnly: boolean): "done" | "gone" | "fixed" {
-    const [e] = this.all<{ test: number }>("SELECT test FROM evenings WHERE id = ?", evening);
+    const e = this.evenings().find(({ id }) => id === evening);
     if (!e) return "gone";
     if (e.test && !testOnly) return "fixed";
     this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening);
     return "done";
+  }
+
+  /** Whether something of this phone was in a whole download: those copies stay when it is deleted here. */
+  wasDownloaded(phone: number): boolean {
+    return (
+      this.all(
+        "SELECT 1 FROM evenings WHERE downloaded >= 0 AND id IN (SELECT evening FROM kept WHERE phone = ?)",
+        phone,
+      ).length > 0
+    );
   }
 
   /**

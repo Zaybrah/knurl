@@ -24,10 +24,12 @@ interface Listed {
   removed: number;
   pictures: number;
   testOnly: boolean;
+  /** Of these phones nothing is for training, whatever `testOnly` says. */
+  testPhones: number[];
   going: boolean;
 }
 /** What an evening was like when it was fetched. `line`: for summary.txt. */
-interface Fetched extends Pick<Listed, "version" | "testOnly" | "files" | "removed"> {
+interface Fetched extends Pick<Listed, (typeof KEYS)[number]> {
   line: string;
 }
 
@@ -97,7 +99,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
   let fetched = 0;
   for (const e of [...evenings].reverse()) {
     const had = state[e.id];
-    if (had && KEYS.every((key) => had[key] === e[key])) continue;
+    if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) continue;
     // Fewer than there should be: the server lost something, and what is here is worth more.
     const lost = `The server has lost something of this evening, so the copy here stays as it was: ${had?.line}`;
     if (had && e.files < had.files - (e.removed - had.removed)) {
@@ -120,8 +122,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
     }
     await put(folder, e.id, files);
     const line = lineOf(e, files);
-    const { testOnly, files: count, removed } = e;
-    state[e.id] = { version, testOnly, files: count, removed, line };
+    const { testOnly, testPhones, files: count, removed } = e;
+    state[e.id] = { version, testOnly, testPhones, files: count, removed, line };
     // After each one: the next can fail.
     await save();
     say(line);
@@ -149,7 +151,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
 }
 
 /** When one of these is another, there is something new. A delete doesn't give an evening another version. */
-const KEYS = ["version", "testOnly", "files", "removed"] as const;
+const KEYS = ["version", "testOnly", "testPhones", "files", "removed"] as const;
 
 /** Whether all that is in the lists is in the download: a file can be gone from the server's disk. */
 function hasAll(e: Listed, files: Map<string, Buffer>): boolean {
@@ -225,6 +227,8 @@ function when({ from, to }: Listed): string {
 }
 const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
+/** With phones of both kinds: see split.jsonl in the README of a download. */
+const SPLIT = "training and testing with the same board, so no fair test";
 /** For example: 2026-12-23 20:02-23:10 · 4 games · phone A: 184 pictures, 4 logs (3.1 MB), for training */
 function lineOf(e: Listed, files: Map<string, Buffer>): string {
   const games = new Set<number>();
@@ -247,7 +251,8 @@ function lineOf(e: Listed, files: Map<string, Buffer>): string {
       const logs = p.logs > 0 ? `${many(p.logs, "log")} (${(p.bytes / 1e6).toFixed(1)} MB)` : "no log";
       return `phone ${letter}: ${many(p.pictures, "picture")}, ${logs}, ${[...p.kinds].join(" and ")}`;
     });
-  return [when(e), many(games.size, "game"), ...each].join(" · ");
+  const isSplit = [...files.keys()].some((name) => name.endsWith("/split.jsonl"));
+  return [when(e), many(games.size, "game"), ...each, ...(isSplit ? [SPLIT] : [])].join(" · ");
 }
 
 /** Reads a ZIP of this server, in which nothing is compressed. Fails when it isn't whole. */
