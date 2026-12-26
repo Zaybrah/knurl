@@ -4,6 +4,12 @@ import {
   TRAINING_REQUEST_BYTES,
   unpackPicture,
 } from "@knurl/protocol/training";
+import {
+  cleanLog,
+  TRAINING_LOG_CONTENT_TYPE,
+  TRAINING_LOG_REQUEST_BYTES,
+  unpackLog,
+} from "@knurl/protocol/training-log";
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
@@ -11,7 +17,7 @@ import { addressKey } from "../address";
 import type { Hub } from "../hub";
 import { exportEntries } from "./export";
 import { cleanJpeg } from "./jpeg";
-import type { TrainingStore } from "./training-store";
+import type { Saved, TrainingStore } from "./training-store";
 import { zip, ZIP_MAX_BYTES, ZIP_MAX_ENTRIES } from "./zip";
 
 const MINUTE = 60_000;
@@ -19,7 +25,10 @@ const DAY = 24 * 60 * MINUTE;
 const WRONG_CODES_PER_MINUTE = 5;
 const PICTURES_PER_MINUTE = 30;
 const PICTURES_PER_DAY = 1500;
-/** A phone that was offline can send its pictures for this long. */
+/** Two a minute while it plays, and more after it was offline. */
+const LOGS_PER_MINUTE = 30;
+const LOGS_PER_DAY = 3000;
+/** A phone that was offline can send what it has for this long. */
 const MAX_AGE_MS = 2 * DAY;
 /** A download is asked for with the code, and then fetched by the browser itself, which can't send it along. */
 const LINK_MS = MINUTE;
@@ -53,16 +62,19 @@ function counter(windowMs: number, now: () => number) {
 }
 
 /**
- * /api/training: pictures from the phones that the owner of this server let in. Two ways in, both in a header and never
+ * /api/training: pictures and camera logs from the phones that the owner of this server let in. Two ways in, both in a header and never
  * in an address, because addresses end up in logs and in the browser's history:
  *
  * - `Authorization: Code …`, the private code: everything.
- * - `Authorization: Bearer …`, a phone's own key: send pictures, delete that phone's, and start or end a test evening.
+ * - `Authorization: Bearer …`, a phone's own key: send pictures and logs, delete that phone's, and start or end a test
+ *   evening.
  */
 export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
-  const perMinute = counter(MINUTE, now);
-  const perDay = counter(DAY, now);
+  const limits = {
+    pictures: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [PICTURES_PER_MINUTE, PICTURES_PER_DAY] },
+    logs: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [LOGS_PER_MINUTE, LOGS_PER_DAY] },
+  } as const;
   /** Downloads that were asked for and not fetched yet: of one evening, or of everything. */
   const links = new Map<string, { evening: string | undefined; until: number }>();
 
@@ -103,23 +115,35 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       req.log.error({ err }, "training pictures: a request failed");
       return reply.code(500).send({ error: "The server couldn't do that" });
     });
-    app.addContentTypeParser(TRAINING_CONTENT_TYPE, { parseAs: "buffer" }, (_req, body, parsed) => parsed(null, body));
+    app.addContentTypeParser(
+      [TRAINING_CONTENT_TYPE, TRAINING_LOG_CONTENT_TYPE],
+      { parseAs: "buffer" },
+      (_req, body, parsed) => parsed(null, body),
+    );
 
-    // Before the picture itself is read, so that nobody else can make the server take one in.
-    const mayUpload = async (req: FastifyRequest, reply: FastifyReply) => {
+    // Before the file itself is read, so that nobody else can make the server take one in.
+    const mayUpload = (what: keyof typeof limits) => async (req: FastifyRequest, reply: FastifyReply) => {
       await withKey(req, reply);
       if (reply.sent) return;
       const phone = phoneOf(req);
-      if (perDay.count(phone) >= PICTURES_PER_DAY)
-        return tooMany(reply, perDay.left(phone), "Enough pictures for today");
-      if (perMinute.count(phone) >= PICTURES_PER_MINUTE)
-        return tooMany(reply, perMinute.left(phone), "Too many pictures at once");
-      perMinute.add(phone);
+      const { minute, day, of } = limits[what];
+      if (day.count(phone) >= of[1]) return tooMany(reply, day.left(phone), `Enough ${what} for today`);
+      if (minute.count(phone) >= of[0]) return tooMany(reply, minute.left(phone), `Too many ${what} at once`);
+      minute.add(phone);
       from.set(req, now());
+    };
+    const answer = (req: FastifyRequest, reply: FastifyReply, what: keyof typeof limits, saved: Saved) => {
+      // In every answer: from then on what the phone makes is from after its last delete.
+      const deletes = store.deletesOf(phoneOf(req));
+      if (saved === "gone") return reply.code(410).send({ error: "That game is gone", deletes });
+      if (saved === "deleted") return reply.code(410).send({ error: "Deleted", deletes });
+      if (saved !== "saved") return reply.code(507).send({ error: "No room for more", storage: saved });
+      limits[what].day.add(phoneOf(req));
+      return reply.code(201).send({ deletes });
     };
     app.post<{ Body: unknown }>(
       "/pictures",
-      { onRequest: mayUpload, bodyLimit: TRAINING_REQUEST_BYTES },
+      { onRequest: mayUpload("pictures"), bodyLimit: TRAINING_REQUEST_BYTES },
       async (req, reply) => {
         const picture = Buffer.isBuffer(req.body) ? unpackPicture(req.body) : null;
         const jpeg = picture && cleanJpeg(picture.jpeg);
@@ -127,20 +151,26 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
           return reply.code(400).send({ error: "Not a training picture" });
         const { info } = picture;
         const saved = info.age > MAX_AGE_MS ? "gone" : await store.save(phoneOf(req), info, jpeg, from.get(req)!);
-        // In every answer: from then on the phone's pictures are from after its last delete.
-        const deletes = store.deletesOf(phoneOf(req));
-        if (saved === "gone") return reply.code(410).send({ error: "That game is gone", deletes });
-        if (saved === "deleted") return reply.code(410).send({ error: "Deleted", deletes });
-        if (saved !== "saved") return reply.code(507).send({ error: "No room for more pictures", storage: saved });
-        perDay.add(phoneOf(req));
-        return reply.code(201).send({ deletes });
+        return answer(req, reply, "pictures", saved);
+      },
+    );
+    app.post<{ Body: unknown }>(
+      "/logs",
+      { onRequest: mayUpload("logs"), bodyLimit: TRAINING_LOG_REQUEST_BYTES },
+      async (req, reply) => {
+        const part = Buffer.isBuffer(req.body) ? unpackLog(req.body) : null;
+        const log = part && cleanLog(Buffer.from(part.lines).toString());
+        if (!log) return reply.code(400).send({ error: "Not a camera log" });
+        const { info } = part;
+        const saved = info.age > MAX_AGE_MS ? "gone" : await store.saveLog(phoneOf(req), info, log, from.get(req)!);
+        return answer(req, reply, "logs", saved);
       },
     );
 
     app.get("/phone", { onRequest: withKey }, async (req) => {
       const me = store.phones().find((p) => p.id === phoneOf(req))!;
       const deletes = store.deletesOf(me.id);
-      return { id: me.id, pictures: me.pictures, deletes, storage: await store.storage() };
+      return { id: me.id, pictures: me.pictures, lastLog: me.lastLog, deletes, storage: await store.storage() };
     });
     app.delete("/phone", { onRequest: withKey }, (req, reply) => {
       store.removePhone(phoneOf(req));
@@ -200,7 +230,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     app.get<{ Params: { id: string } }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
       const evening = store.evening(req.params.id);
       if (!evening) return reply.code(404).send({ error: "Evening not found" });
-      const { pictures, ...rest } = evening;
+      const { pictures, logs: _, ...rest } = evening;
       return reply.send({
         ...rest,
         pictures: pictures.map(({ id, phone, game, turn, dart, why, takenAt, board }) => {
@@ -215,9 +245,9 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
     });
 
     const link = (evening?: string) => (_req: FastifyRequest, reply: FastifyReply) => {
-      const { pictures, bytes } = store.sizeOf(evening);
-      if (pictures === 0) return reply.code(404).send({ error: "No pictures" });
-      if (bytes > ZIP_MAX_BYTES || pictures > ZIP_MAX_ENTRIES)
+      const { files, bytes } = store.sizeOf(evening);
+      if (files === 0) return reply.code(404).send({ error: "Nothing to download" });
+      if (bytes > ZIP_MAX_BYTES || files > ZIP_MAX_ENTRIES)
         return reply.code(413).send({ error: "Too much for one file; download the evenings one by one" });
       for (const [token, l] of links) if (now() > l.until) links.delete(token);
       const token = randomBytes(32).toString("base64url");
@@ -245,7 +275,13 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       }
       /** An evening is only downloaded when all of the file has gone out. */
       async function* file() {
-        yield* zip(exportEntries(evenings(), (id) => store.file(id)));
+        yield* zip(
+          exportEntries(
+            evenings(),
+            (id) => store.file(id),
+            (id) => store.logPart(id),
+          ),
+        );
         for (const [id, version] of versions) store.setDownloaded(id, version);
       }
       const name = `knurl-training-${new Date(now()).toISOString().slice(0, 10)}${l.evening ? `-${l.evening}` : ""}.zip`;

@@ -1,6 +1,7 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { ServerMessage } from "@knurl/protocol";
 import { afterEach, expect, it, vi } from "vitest";
+import { cleanLog } from "@knurl/protocol/training-log";
 import { CameraLog, STORE_LIMIT_MS, type Pieces } from "./cameraLog";
 
 afterEach(() => void vi.useRealTimers());
@@ -43,11 +44,17 @@ const seen = (...list: Tip[]) =>
     others: [],
   }) as unknown as DetectionResult;
 
-const lines = async (log: CameraLog) =>
-  (await (await log.file()).text())
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as Record<string, unknown>);
+/** Every line in it. The server keeps only what it knows of a log, so each field that is written has to be in its list. */
+const lines = async (log: CameraLog) => {
+  const parsed = (text: string) =>
+    text
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  const text = await (await log.file()).text();
+  if (text) expect(parsed(cleanLog(text)!.text)).toEqual(parsed(text));
+  return parsed(text);
+};
 
 const member = { clientId: "c1", role: "remote" as const };
 const state = (cause: object) =>

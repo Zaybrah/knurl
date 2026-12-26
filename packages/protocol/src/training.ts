@@ -64,17 +64,21 @@ export const TrainingPictureSchema = z.strictObject({
 });
 export type TrainingPicture = z.output<typeof TrainingPictureSchema>;
 
-/** One request: the length of the JSON in 4 bytes, the JSON, and the JPEG. Everything in the JSON is plain ASCII. */
-export function packPicture(info: z.input<typeof TrainingPictureSchema>, jpeg: Uint8Array): Uint8Array<ArrayBuffer> {
+/** The length of the JSON in 4 bytes, the JSON, and what goes with it. Everything in the JSON is plain ASCII. */
+export function pack(info: object, rest: Uint8Array): Uint8Array<ArrayBuffer> {
   const json = Uint8Array.from(JSON.stringify(info), (c) => c.charCodeAt(0));
-  const out = new Uint8Array(4 + json.length + jpeg.length);
+  const out = new Uint8Array(4 + json.length + rest.length);
   new DataView(out.buffer).setUint32(0, json.length);
   out.set(json, 4);
-  out.set(jpeg, 4 + json.length);
+  out.set(rest, 4 + json.length);
   return out;
 }
 
-export function unpackPicture(body: Uint8Array): { info: TrainingPicture; jpeg: Uint8Array } | null {
+/** Null when it is cut off, or the JSON isn't what the schema says. */
+export function unpack<T extends z.ZodType>(
+  schema: T,
+  body: Uint8Array,
+): { info: z.output<T>; rest: Uint8Array } | null {
   if (body.length < 4) return null;
   const length = new DataView(body.buffer, body.byteOffset, 4).getUint32(0);
   if (length > INFO_BYTES || length > body.length - 4) return null;
@@ -84,6 +88,14 @@ export function unpackPicture(body: Uint8Array): { info: TrainingPicture; jpeg: 
   } catch {
     return null;
   }
-  const info = TrainingPictureSchema.safeParse(json);
-  return info.success ? { info: info.data, jpeg: body.subarray(4 + length) } : null;
+  const info = schema.safeParse(json);
+  return info.success ? { info: info.data, rest: body.subarray(4 + length) } : null;
+}
+
+export const packPicture = (info: z.input<typeof TrainingPictureSchema>, jpeg: Uint8Array): Uint8Array<ArrayBuffer> =>
+  pack(info, jpeg);
+
+export function unpackPicture(body: Uint8Array): { info: TrainingPicture; jpeg: Uint8Array } | null {
+  const parts = unpack(TrainingPictureSchema, body);
+  return parts && { info: parts.info, jpeg: parts.rest };
 }

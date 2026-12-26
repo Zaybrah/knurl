@@ -27,6 +27,18 @@ export interface StoredVisit {
   complete: boolean;
 }
 
+/** The camera log of one phone in one game. */
+export interface StoredLog {
+  phone: number;
+  game: number;
+  /** In the order in which they were written. */
+  parts: string[];
+  lines: number;
+  leftOut: number;
+  /** What the phone's clock said when the evening began. */
+  start: number;
+}
+
 export interface StoredEvening {
   id: string;
   from: number;
@@ -34,10 +46,11 @@ export interface StoredEvening {
   /** In the order in which they are called A, B and so on. */
   phones: number[];
   pictures: StoredPicture[];
+  logs: StoredLog[];
   visits: StoredVisit[];
 }
 
-const README = `Training pictures from a Knurl server.
+const README = `Training pictures and camera logs from a Knurl server.
 
 One folder per evening, in "training" or, for evenings that must never be trained on, in "test-only".
 
@@ -45,7 +58,7 @@ pictures.jsonl: one line per picture.
   file, phone (A, B, ...), game (1 for the first of the evening) and turn (from 0, over all players)
   why: dart (the camera counted a dart, "dart" says which one of the visit), out (the darts are coming out),
        empty (an empty board), person (someone changed the score), no-board (the board wasn't found)
-  seconds: since the first picture of the evening
+  seconds: since the evening began: its first picture or part of a log
   board: the four points the model found, on the outer edge of the double ring at the wires 5/20 (top), 17/3 (bottom),
          8/11 (left) and 13/6 (right), in pixels of the picture; null when it found none, and then the picture is
          the whole middle of the camera's view, whatever the reason
@@ -69,6 +82,14 @@ visits.jsonl: one line per visit in the score.
          can't be used at all: nobody knows where those darts landed
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
+
+log-game1-A.jsonl, and so on: the camera log of a phone in a game. docs/camera-log.md in Knurl's source says what the
+  lines mean. In them, "game" is the phone's own number: the name of the file has the one of this evening.
+logs.jsonl: one line per log, when there are any.
+  file, phone, game and lines
+  start: what the clock of that phone said when the evening began. (t - start) / 1000 of a line is the same as "seconds"
+         of a picture. It can be a little less than 0, and a second or so off
+  leftOut: how many lines the server didn't know, and didn't keep
 `;
 
 const isDarts = (turn: Turn): turn is Extract<Turn, readonly unknown[]> => Array.isArray(turn);
@@ -98,25 +119,40 @@ function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
   return [...last.values()].some((n) => n !== 0);
 }
 
-/** Everything in the download. `read` gives a picture's file, or null when it was deleted in the meantime. */
+type Read = (id: string) => Promise<Uint8Array | null>;
+
+/**
+ * Everything in the download. `read` gives a picture's file, and `readLog` the lines of a part of a log, or null when it
+ * was deleted in the meantime.
+ */
 export async function* exportEntries(
   evenings: Iterable<StoredEvening>,
-  read: (id: string) => Promise<Uint8Array | null>,
+  read: Read,
+  readLog: Read,
 ): AsyncGenerator<ZipEntry> {
   yield { name: "README.txt", data: Buffer.from(README) };
   for (const e of evenings) {
     const folder = `${e.testOnly ? "test-only" : "training"}/${new Date(e.from).toISOString().slice(0, 10)}-${e.id}`;
+    const letterOf = (phone: number) => String.fromCharCode(65 + e.phones.indexOf(phone));
     const lines: string[] = [];
     for (const [i, p] of e.pictures.entries()) {
       const data = await read(p.id);
       if (!data) continue;
       const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height } = p;
-      const letter = String.fromCharCode(65 + e.phones.indexOf(phone));
+      const letter = letterOf(phone);
       const file = `${String(i + 1).padStart(4, "0")}-game${game}-turn${two(turn)}-${letter}-${why}.jpg`;
       yield { name: `${folder}/${file}`, data };
       const seconds = Math.round((takenAt - e.from) / 1000);
       const info = { file, phone: letter, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
       lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty" }));
+    }
+    const logs: string[] = [];
+    for (const { phone, game, parts, lines, leftOut, start } of e.logs) {
+      const data = Buffer.concat((await Promise.all(parts.map(readLog))).filter((part) => part !== null));
+      if (data.length === 0) continue;
+      const file = `log-game${game}-${letterOf(phone)}.jsonl`;
+      yield { name: `${folder}/${file}`, data };
+      logs.push(JSON.stringify({ file, phone: letterOf(phone), game, lines, start, leftOut }));
     }
     const visits = e.visits.map((v) => {
       const mine = e.pictures.filter((p) => p.game === v.game && p.turn === v.turn);
@@ -125,6 +161,7 @@ export async function* exportEntries(
     for (const [name, list] of [
       ["pictures", lines],
       ["visits", visits],
+      ...(logs.length > 0 ? [["logs", logs] as const] : []),
     ] as const)
       yield { name: `${folder}/${name}.jsonl`, data: Buffer.from(list.map((l) => `${l}\n`).join("")) };
   }

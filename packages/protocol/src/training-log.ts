@@ -1,0 +1,132 @@
+import { z } from "zod";
+import { EnteredVisitSchema, ErrorCodeSchema, RoleSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
+import { pack, unpack } from "./training";
+
+/**
+ * The camera log of a phone that its owner turned on at /training, in parts. What the lines mean is in
+ * docs/camera-log.md. Knurl's own camera page is the only sender.
+ */
+
+export const TRAINING_LOG_CONTENT_TYPE = "application/x-knurl-log";
+/** The most bytes of the lines in one part. */
+export const TRAINING_LOG_BYTES = 200_000;
+/** The most bytes of one request: the lines and what belongs to them. */
+export const TRAINING_LOG_REQUEST_BYTES = TRAINING_LOG_BYTES + 5_000;
+
+/** Strict, and stored nowhere as it is: it only says where the lines belong. */
+export const TrainingLogSchema = z.strictObject({
+  room: RoomCodeSchema,
+  /** All lines of a part are from this game. */
+  game: z.string().regex(/^[\w-]{1,64}$/),
+  /** How long ago the part was made, in ms: a phone that was offline sends it later. */
+  age: z.number().int().min(0),
+  /** What the phone's clock said then, as in the lines: every phone's clock is a little off. */
+  at: z.number().int().min(0),
+  /** See TrainingPictureSchema. */
+  deletes: z.number().int().min(0),
+});
+export type TrainingLog = z.output<typeof TrainingLogSchema>;
+
+const n = z.number();
+const count = z.number().int().min(0);
+const flag = z.boolean();
+/** Only what a version or a file name needs: nobody can put a name or a sentence in it. */
+const word = z.string().regex(/^[\w.-]{1,40}$/);
+const point = z.tuple([n, n]);
+const tip = z.tuple([n, n, SegmentSchema, n]);
+const dart = z.object({ segment: SegmentSchema, x: n.optional(), y: n.optional(), confidence: n.optional() });
+const op = count.optional();
+const source = z.enum(["manual", "knurl-onnx", "other"]).optional();
+const queued = { op, expect: z.object({ turn: count, darts: count }).optional() };
+
+const cause = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("throw"), dart, source, ...queued }),
+  z.object({ type: z.literal("visit"), visit: EnteredVisitSchema, ...queued }),
+  z.object({ type: z.literal("takeout"), ...queued }),
+  z.object({ type: z.literal("correct"), turn: count, index: count, dart }),
+  z.object({ type: z.enum(["game.start", "game.abandon", "undo"]) }),
+]);
+
+const line = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
+  z.object({ t: count, type: z.literal(type), ...shape });
+
+/**
+ * Each field that a line may have. What isn't here is left out before it is stored, so that a mistake in the page can't
+ * put a name or a room code on the server. A new field in the log has to be added here too: a test of the page says so.
+ */
+export const LogLineSchema = z.discriminatedUnion("type", [
+  line("start", { format: count, version: word.optional(), model: word.optional() }),
+  line("stop", {}),
+  line("camera", {
+    ...{ width: count, height: count, fps: n.optional() },
+    ...{ maxWidth: count.optional(), maxHeight: count.optional(), maxFps: n.optional(), backend: word },
+  }),
+  line("board", { points: z.array(point).length(4) }),
+  line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
+  line("twenty", {
+    ...{ what: z.enum(["check", "said"]), slant: n, turned: z.array(n.nullable()).max(4).optional() },
+    ...{ agrees: flag.optional(), counts: flag.optional() },
+  }),
+  line("saw", {
+    what: z.enum(["dart", "takeout", "unsure", "aside"]),
+    ...{ segment: SegmentSchema.optional(), confidence: n.optional(), newVisit: flag.optional() },
+    ...{ covered: flag.optional(), unsure: flag.optional(), goneFor: n.optional(), aside: flag.optional() },
+    counts: flag,
+  }),
+  line("sent", {
+    ...{ what: z.enum(["throw", "takeout"]), op, dart: dart.optional(), source },
+    ...{ visit: count.optional(), nth: count.optional(), seq: count.optional() },
+    ...{ turn: count.optional(), darts: count.optional() },
+  }),
+  line("answer", { op, result: z.enum(["merged", "held", "late"]).optional() }),
+  line("refused", { op, code: ErrorCodeSchema }),
+  line("state", {
+    ...{ seq: count, game: count.optional(), turn: count.optional(), player: count.optional() },
+    darts: z.union([z.array(SegmentSchema).max(3), EnteredVisitSchema]).optional(),
+    ...{ fourthDart: count.optional(), dartsOut: count.optional(), cause: cause.optional(), by: RoleSchema.optional() },
+  }),
+]);
+export type LogLine = z.output<typeof LogLineSchema>;
+
+export interface CleanLog {
+  /** One JSON object per line, with only the fields that are listed here. */
+  text: string;
+  lines: number;
+  /** Lines that aren't one of the log, or are cut off. */
+  leftOut: number;
+  /** The phone's clock at the first line. */
+  from: number;
+}
+
+/** Null when nothing in it is a line of the log. */
+export function cleanLog(text: string): CleanLog | null {
+  const kept: LogLine[] = [];
+  let leftOut = 0;
+  for (const raw of text.split("\n")) {
+    if (raw === "") continue;
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      json = null;
+    }
+    const known = LogLineSchema.safeParse(json);
+    if (known.success) kept.push(known.data);
+    else leftOut++;
+  }
+  if (kept.length === 0) return null;
+  return {
+    text: kept.map((l) => `${JSON.stringify(l)}\n`).join(""),
+    ...{ lines: kept.length, leftOut, from: kept[0]!.t },
+  };
+}
+
+/** One request: the length of the JSON in 4 bytes, the JSON, and the lines in UTF-8. */
+export const packLog = (info: z.input<typeof TrainingLogSchema>, lines: Uint8Array): Uint8Array<ArrayBuffer> =>
+  pack(info, lines);
+
+/** The lines as they came: they still have to go through cleanLog. */
+export function unpackLog(body: Uint8Array): { info: TrainingLog; lines: Uint8Array } | null {
+  const parts = unpack(TrainingLogSchema, body);
+  return parts && parts.rest.length <= TRAINING_LOG_BYTES ? { info: parts.info, lines: parts.rest } : null;
+}
