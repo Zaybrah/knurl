@@ -331,6 +331,9 @@ export class Hub {
             error("no-room", `Room ${msg.room} does not exist`, msg.id);
             return conn.close(CLOSE.noRoom, "no such room");
           }
+          const known = this.rooms.get(msg.room);
+          // The device can come from another server, where the game went on.
+          if (known) this.refresh(known);
           const room = this.room(msg.room);
           if (room.members.size >= MAX_MEMBERS_PER_ROOM) {
             error("forbidden", "This room is full", msg.id);
@@ -562,8 +565,28 @@ export class Hub {
     return room;
   }
 
+  /**
+   * Takes the game from the database when that is another one than in memory, and tells everyone. While an update is going
+   * on two servers run, and some devices can still play on the other one. Returns whether it was another one.
+   */
+  private refresh(room: Room): boolean {
+    const saved = this.store.currentGame(room.code);
+    const same =
+      saved?.id === room.game?.id &&
+      (!saved || !room.game || JSON.stringify(saved.log.turns) === JSON.stringify(room.game.log.turns));
+    if (same) return false;
+    room.game = saved ? { id: saved.id, log: saved.log } : null;
+    // As after a restart: what the cameras saw was about the game as this server knew it.
+    room.cameras = new CameraVisits();
+    this.gameChanged(room);
+    return true;
+  }
+
   /** Validates and saves a command, and only then changes the room, so memory never runs ahead of the database. */
   private apply(room: Room, cmd: GameCommand): void {
+    const moved = () => new HubError("game-moved", "The game moved on before this was sent");
+    // Both leave the game that is on: only when that is the one on the screen of who asks.
+    if ((cmd.type === "game.start" || cmd.type === "game.abandon") && this.refresh(room)) throw moved();
     if (cmd.type === "game.start") {
       const log = newGame(cmd.config);
       const abandon = room.game && !gameState(room.game.log).finished ? room.game.id : null;
@@ -591,7 +614,7 @@ export class Hub {
         cmd.expect.turn !== s.turnIndex ||
         cmd.expect.darts !== darts
       ) {
-        throw new HubError("game-moved", "The game moved on before this was sent");
+        throw moved();
       }
     }
     let log: GameLog;
@@ -623,12 +646,16 @@ export class Hub {
         log = undo(game.log);
         break;
     }
-    this.save(game, log);
+    this.save(room, game, log);
   }
 
-  private save(game: { id: string; log: GameLog }, log: GameLog): void {
+  /** Refused, with the game as it is now for everyone, when another server saved it since. */
+  private save(room: Room, game: { id: string; log: GameLog }, log: GameLog): void {
     const s = gameState(log);
-    this.store.updateGame(game.id, log.turns, s.finished ? "finished" : "active", s.winner);
+    if (!this.store.updateGame(game.id, game.log.turns, log.turns, s.finished ? "finished" : "active", s.winner)) {
+      this.refresh(room);
+      throw new HubError("game-moved", "The game moved on before this was sent");
+    }
     game.log = log;
   }
 
@@ -752,7 +779,7 @@ export class Hub {
     const merge = room.cameras.current(s);
     try {
       const { log, applied } = applyChanges(game.log, s.turnIndex, changes, (i) => merge.isByPerson(i));
-      if (applied.length > 0) this.save(game, log);
+      if (applied.length > 0) this.save(room, game, log);
       return applied;
     } finally {
       const turn = gameState(game.log).log.turns[s.turnIndex];
