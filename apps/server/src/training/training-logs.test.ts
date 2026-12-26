@@ -1,9 +1,11 @@
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { exportEntries } from "./export";
 import { fakeJpeg } from "./fake-jpeg";
-import { allFiles, CODE, HOUR, START, start } from "./test-server";
+import { allFiles, CODE, HOUR, START, start, unzip } from "./test-server";
+import { zip } from "./zip";
 
 const frame = (t: number, more: object = {}) => ({ t, type: "frame", ms: 90, board: true, tips: [], ...more });
 const text = (lines: object[]) => lines.map((l) => JSON.stringify(l) + "\n").join("");
@@ -122,6 +124,12 @@ it("takes only a log, from a phone with a key, of a game in that room", async ()
   expect(await code({ player: "Ann" })).toBe(400);
   expect(await code({}, [{ t: 1, type: "note" }])).toBe(400);
   expect(await code({}, [])).toBe(400);
+  expect(
+    await code(
+      {},
+      Array.from({ length: 5001 }, () => 1 as unknown as object),
+    ),
+  ).toBe(400);
   expect(await code({ game: "g_other" })).toBe(410);
   expect(await code({ room: "NOROOM" })).toBe(410);
   expect(await code({ age: 49 * HOUR })).toBe(410);
@@ -154,7 +162,7 @@ it("deletes the logs with the pictures, and takes nothing back from before that"
   const fill = async (nth: number) => {
     for (const { key } of [a, b]) {
       await s.send(key);
-      expect((await s.sendLog(key, [frame(START + nth, { ms: key === a.key ? 1 : 2 })])).statusCode).toBe(201);
+      expect((await s.sendLog(key, [frame(s.clock.now + nth, { ms: key === a.key ? 1 : 2 })])).statusCode).toBe(201);
     }
   };
   const left = async () => {
@@ -198,6 +206,81 @@ it("also remembers that an evening with only logs was deleted", async () => {
   expect((await s.sendLog(key, [frame(START + 120_000)])).statusCode).toBe(201);
 });
 
+it("takes no line from before an evening was deleted, also in a part that was made after that", async () => {
+  const s = await start();
+  const { key } = await s.addPhone();
+  await s.sendLog(key, [frame(START)]);
+  s.clock.now += 60_000;
+  await s.owner("DELETE", `/evenings/${(await s.overview()).evenings[0]!.id}`);
+  const deleted = s.clock.now;
+  s.clock.now += 40_000;
+  const part = async (from: number, wrong = 0) =>
+    (await s.sendLog(key, [frame(s.clock.now + wrong), frame(from + wrong)], { at: s.clock.now + wrong })).statusCode;
+  expect(await part(deleted - 1000)).toBe(410);
+  // Also when that phone's clock is an hour behind.
+  expect(await part(deleted - 1000, -HOUR)).toBe(410);
+  expect((await s.overview()).evenings).toEqual([]);
+  expect(await part(deleted + 15_000, -HOUR)).toBe(201);
+});
+
+it("takes at most 50 MB of one phone in one game", async () => {
+  const s = await start();
+  const [a, b] = [await s.addPhone(), await s.addPhone()];
+  // The same lines again and again: large in the download, and small on the disk.
+  const many = Array.from({ length: 2300 }, (_, i) => frame(START + 10_000 + i));
+  let nth = 0;
+  const send = async (key: string, game = "g_first") => {
+    if (nth % 30 === 0) s.clock.now += 60_000;
+    return (await s.sendLog(key, [frame(START + nth++), ...many], { game })).statusCode;
+  };
+  const each = text([frame(START), ...many]).length;
+  const most = Math.ceil(50_000_000 / each);
+  for (let i = 0; i < most; i++) expect(await send(a.key)).toBe(201);
+  expect(await send(a.key)).toBe(413);
+  expect(await send(b.key)).toBe(201);
+  for (let i = 0; i < 2; i++) expect(await send(a.key, "g_second")).toBe(201);
+}, 60_000);
+
+describe("a log in a download", () => {
+  const parts: Record<string, string> = { "1": "first\n", "2": "second\n" };
+  const log = { phone: 1, game: 1, parts: ["1", "2", "gone"], lines: 2, leftOut: 0, start: 0 };
+  const evening = { id: "e", from: START, testOnly: false, phones: [1], pictures: [], visits: [], logs: [log] };
+  const read = (id: string) => Promise.resolve(parts[id] === undefined ? null : Buffer.from(parts[id]));
+  const file = (readLog: typeof read) => zip(exportEntries([evening], read, readLog));
+
+  it("is never in memory as a whole", async () => {
+    const order: string[] = [];
+    const out: Buffer[] = [];
+    for await (const chunk of file((id) => (order.push(`read ${id}`), read(id)))) {
+      if (Object.values(parts).includes(chunk.toString())) order.push("sent");
+      out.push(chunk);
+    }
+    const first = ["read 1", "read 2", "read gone"];
+    expect(order).toEqual([...first, "read 1", "sent", "read 2", "sent"]);
+    const files = unzip(Buffer.concat(out));
+    expect([...files].find(([name]) => name.endsWith("log-game1-A.jsonl"))![1].toString()).toBe("first\nsecond\n");
+  });
+
+  it("breaks the download off when a part is deleted during it, instead of giving a wrong file", async () => {
+    let reads = 0;
+    const all = async () => {
+      for await (const _ of file((id) => (++reads > 3 ? Promise.resolve(null) : read(id))));
+    };
+    await expect(all()).rejects.toThrow("changed during the download");
+  });
+});
+
+it("keeps the logs when a server from before them has run in between", async () => {
+  const s = await start();
+  const { key } = await s.addPhone();
+  await s.send(key);
+  await s.sendLog(key, [frame(START)]);
+  await s.stop();
+  // What that one looks through, and deletes when it doesn't know it.
+  const names = readdirSync(join(s.base, "training", "pictures"));
+  expect(names).toEqual([expect.stringMatching(/^[0-9a-f]+\.jpg$/)]);
+});
+
 it("stores a part once when the phone sends it again", async () => {
   const s = await start();
   const { key } = await s.addPhone();
@@ -235,7 +318,7 @@ it("cleans up after a crash", async () => {
   const { key } = await s.addPhone();
   for (let i = 0; i < 3; i++) await s.sendLog(key, [frame(START + i)]);
   await s.stop();
-  const dir = join(s.base, "training", "pictures");
+  const dir = join(s.base, "training", "logs");
   const [gone, cut, fine] = readdirSync(dir).sort();
   rmSync(join(dir, gone!));
   writeFileSync(join(dir, cut!), "half");

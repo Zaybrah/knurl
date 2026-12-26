@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { EnteredVisitSchema, ErrorCodeSchema, RoleSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
-import { pack, unpack } from "./training";
+import { AppVersionSchema, ModelFileSchema, pack, unpack } from "./training";
 
 /**
  * The camera log of a phone that its owner turned on at /training, in parts. What the lines mean is in
@@ -10,6 +10,8 @@ import { pack, unpack } from "./training";
 export const TRAINING_LOG_CONTENT_TYPE = "application/x-knurl-log";
 /** The most bytes of the lines in one part. */
 export const TRAINING_LOG_BYTES = 200_000;
+/** The most lines in one part. A full one of a real log has about 1,500, and reading many more holds up the server. */
+export const TRAINING_LOG_LINES = 5000;
 /** The most bytes of one request: the lines and what belongs to them. */
 export const TRAINING_LOG_REQUEST_BYTES = TRAINING_LOG_BYTES + 5_000;
 
@@ -30,8 +32,6 @@ export type TrainingLog = z.output<typeof TrainingLogSchema>;
 const n = z.number();
 const count = z.number().int().min(0);
 const flag = z.boolean();
-/** Only what a version or a file name needs: nobody can put a name or a sentence in it. */
-const word = z.string().regex(/^[\w.-]{1,40}$/);
 const point = z.tuple([n, n]);
 const tip = z.tuple([n, n, SegmentSchema, n]);
 const dart = z.object({ segment: SegmentSchema, x: n.optional(), y: n.optional(), confidence: n.optional() });
@@ -55,11 +55,16 @@ const line = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
  * put a name or a room code on the server. A new field in the log has to be added here too: a test of the page says so.
  */
 export const LogLineSchema = z.discriminatedUnion("type", [
-  line("start", { format: count, version: word.optional(), model: word.optional() }),
+  line("start", { format: count, version: AppVersionSchema.optional(), model: ModelFileSchema.optional() }),
   line("stop", {}),
   line("camera", {
     ...{ width: count, height: count, fps: n.optional() },
-    ...{ maxWidth: count.optional(), maxHeight: count.optional(), maxFps: n.optional(), backend: word },
+    ...{
+      maxWidth: count.optional(),
+      maxHeight: count.optional(),
+      maxFps: n.optional(),
+      backend: z.enum(["webgpu", "wasm"]),
+    },
   }),
   line("board", { points: z.array(point).length(4) }),
   line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
@@ -94,15 +99,18 @@ export interface CleanLog {
   lines: number;
   /** Lines that aren't one of the log, or are cut off. */
   leftOut: number;
-  /** The phone's clock at the first line. */
+  /** What the phone's clock said at the earliest line. */
   from: number;
 }
 
-/** Null when nothing in it is a line of the log. */
+/** Null when nothing in it is a line of the log, or when it has too many. */
 export function cleanLog(text: string): CleanLog | null {
   const kept: LogLine[] = [];
   let leftOut = 0;
-  for (const raw of text.split("\n")) {
+  // One more for what comes after the last line.
+  const all = text.split("\n", TRAINING_LOG_LINES + 2);
+  if (all.length > TRAINING_LOG_LINES + 1) return null;
+  for (const raw of all) {
     if (raw === "") continue;
     let json: unknown;
     try {
@@ -117,7 +125,7 @@ export function cleanLog(text: string): CleanLog | null {
   if (kept.length === 0) return null;
   return {
     text: kept.map((l) => `${JSON.stringify(l)}\n`).join(""),
-    ...{ lines: kept.length, leftOut, from: kept[0]!.t },
+    ...{ lines: kept.length, leftOut, from: kept.reduce((least, l) => Math.min(least, l.t), Infinity) },
   };
 }
 

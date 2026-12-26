@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { cleanLog, packLog, TRAINING_LOG_BYTES, TrainingLogSchema, unpackLog } from "./training-log";
+import {
+  cleanLog,
+  packLog,
+  TRAINING_LOG_BYTES,
+  TRAINING_LOG_LINES,
+  TrainingLogSchema,
+  unpackLog,
+} from "./training-log";
 
 const info = { room: "K7QP2M", game: "g_0123456789ab", age: 120, at: 1_766_000_000_000, deletes: 3 };
 const LINES = [
@@ -65,8 +72,7 @@ it("leaves out every field that isn't listed, however deep, and every value that
   expect(cleanLog(textOf(dirty))).toMatchObject({ text: textOf(LINES), leftOut: 0 });
   for (const wrong of [
     { t: 1, type: "note", text: "Ann" },
-    { ...LINES[0], version: "Ann's phone" },
-    { ...LINES[1], backend: "Ann & Bob" },
+    { ...LINES[1], backend: "Ann" },
     { ...LINES[3], tips: [[1, 2, "Ann", 0.5]] },
     { ...LINES[6], source: "Ann" },
     { ...LINES[8], code: "Ann" },
@@ -84,6 +90,41 @@ it("keeps the lines before one that is cut off, and takes nothing that has none"
   const text = textOf(LINES);
   expect(cleanLog(text.slice(0, -5))).toMatchObject({ lines: LINES.length - 1, leftOut: 1 });
   for (const nothing of ["", "\n", "Ann", "<html>"]) expect(cleanLog(nothing)).toBeNull();
+});
+
+it("keeps no version or file name that isn't one", () => {
+  const start = (more: object) => cleanLog(textOf([{ t: 1, type: "start", format: 2, ...more }]))!.text;
+  for (const known of ["d374dbc", "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "2026.12.1", "v1.2", "dev"])
+    expect(start({ version: known })).toBe(textOf([{ t: 1, type: "start", format: 2, version: known }]));
+  for (const private_ of [
+    "Gerrit",
+    "Jan-Willem_de.Vries",
+    "ROOM22",
+    "192.168.1.10",
+    "home.example.nl",
+    "Ann's phone",
+    7,
+  ])
+    expect(start({ version: private_, model: private_ })).toBe(
+      textOf([{ t: 1, type: "start", format: 2, version: "other", model: "other" }]),
+    );
+  expect(start({})).toBe(textOf([{ t: 1, type: "start", format: 2 }]));
+});
+
+it("says when the earliest line was, and reads no part with too many lines", () => {
+  expect(
+    cleanLog(
+      textOf([
+        { t: 7, type: "stop" },
+        { t: 5, type: "stop" },
+        { t: 6, type: "stop" },
+      ]),
+    )!.from,
+  ).toBe(5);
+  const stops = (n: number) => textOf(Array.from({ length: n }, () => ({ t: 1, type: "stop" })));
+  expect(cleanLog(stops(TRAINING_LOG_LINES))!.lines).toBe(TRAINING_LOG_LINES);
+  expect(cleanLog(stops(TRAINING_LOG_LINES + 1))).toBeNull();
+  expect(cleanLog(textOf([{ t: 1, type: "stop" }]) + "\n".repeat(TRAINING_LOG_LINES))).toBeNull();
 });
 
 it("refuses a request that is cut off, or with more lines than fit in one part", () => {

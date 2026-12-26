@@ -137,6 +137,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       const deletes = store.deletesOf(phoneOf(req));
       if (saved === "gone") return reply.code(410).send({ error: "That game is gone", deletes });
       if (saved === "deleted") return reply.code(410).send({ error: "Deleted", deletes });
+      if (saved === "enough") return reply.code(413).send({ error: "Enough log of this game", deletes });
       if (saved !== "saved") return reply.code(507).send({ error: "No room for more", storage: saved });
       limits[what].day.add(phoneOf(req));
       return reply.code(201).send({ deletes });
