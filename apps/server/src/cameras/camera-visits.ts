@@ -87,6 +87,10 @@ export class CameraVisits {
    * empty, nothing that a camera sees there is for that turn.
    */
   private nobodys = false;
+  /** The turn that a correction went back to, while it is on. */
+  private reopened = -1;
+  /** Nobody knows whose darts the cameras see (see wasAway). Until somebody ends the turn, they count for no one. */
+  private lost = false;
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
 
@@ -105,7 +109,7 @@ export class CameraVisits {
       return { camera: member, visit: 0, turn: current, isNew: false };
     }
     const { id: camera, visit } = cmd.view;
-    if (this.nobodys) {
+    if (this.nobodys || this.lost) {
       // Also for a camera that starts now, or that sees one of those darts later than another one did.
       this.remember(camera, { member, game, visit, turn: -1, dropped: true });
       return { camera, visit, turn: -1, isNew: false };
@@ -238,7 +242,16 @@ export class CameraVisits {
 
   /** Whether what is in the board now belongs to no turn. */
   get areNobodys(): boolean {
-    return this.nobodys;
+    return this.nobodys || this.lost;
+  }
+
+  /**
+   * The only camera was away after a correction went back to this turn, and saw the darts of a later one come out. For the
+   * game that later turn never began, because the camera couldn't say that the one before it was over. So people are
+   * further than the score, and the next dart can be anybody's.
+   */
+  wasAway(tookOut: number, current: number): void {
+    if (current === this.reopened && tookOut > current) this.lost = true;
   }
 
   /** The takeout just seen was for a turn without darts, so it must not end that turn once it has some. */
@@ -406,13 +419,14 @@ export class CameraVisits {
     this.merges.clear();
     this.touches = [];
     this.nobodys = false;
+    this.reopened = -1;
     this.turn = { index: -1, since: 0 };
   }
 
   /** The game changed: notes when a turn begins. */
   turnIs(index: number, now: number): void {
     // Somebody ended the turn that goes on.
-    if (index > this.turn.index) this.nobodys = false;
+    if (index > this.turn.index) this.nobodys = this.lost = false;
     if (index !== this.turn.index) this.turn = { index, since: now };
   }
 
@@ -448,6 +462,7 @@ export class CameraVisits {
       this.nobodys = true;
       for (const v of this.views.values()) Object.assign(v, { turn: -1, dropped: true });
     }
+    if (cmd.type === "correct" && after.turnIndex < before.turnIndex) this.reopened = after.turnIndex;
     // Nothing can be added to a complete turn. So then the darts that come out end it, whoever they were.
     if (this.nobodys && after.turnClosed) {
       this.nobodys = false;

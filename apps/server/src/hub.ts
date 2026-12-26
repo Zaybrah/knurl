@@ -662,11 +662,14 @@ export class Hub {
     }
     const now = this.now();
     const othersWatching = room.cameras.othersWatching(member, game.id, now, connected);
-    const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     const { expect } = cmd;
     const joined = room.members.get(member)?.joined ?? 0;
     const seen = cmd.view?.seq;
     const queued = seen !== undefined && seen < joined;
+    if (cmd.type === "takeout" && queued && !othersWatching && expect?.game === game.id) {
+      room.cameras.wasAway(expect.turn, s.turnIndex);
+    }
+    const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     // Behind a report that was refused. For a camera that was offline that may be a takeout that didn't happen, and
     // then this is about an earlier player's darts. Another camera knows better; without one, this is all there is.
     const others = [...room.members.values()].some(
