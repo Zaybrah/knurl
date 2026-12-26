@@ -1,6 +1,7 @@
 import { bobs27Scorer } from "./bobs27";
 import { CHECKOUT_RANGES, MAX_CHECKOUT_ROUNDS, checkoutScorer } from "./checkout-practice";
 import { clockScorer } from "./clock";
+import { MAX_COMPUTER_AVERAGE, MIN_COMPUTER_AVERAGE } from "./computer";
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
 import { visitProblem } from "./visit";
@@ -14,6 +15,7 @@ import {
   MIN_START_SCORE,
   MIN_PLAYERS,
   dartsIn,
+  isComputer,
   isEntered,
   type Dart,
   type EnteredVisit,
@@ -58,6 +60,17 @@ export function validateConfig(config: GameConfig): void {
       `Start score must be a whole number from ${MIN_START_SCORE} to ${MAX_START_SCORE}`,
     );
   }
+  if (config.kind === "x01" && config.computer) {
+    const { player, average } = config.computer;
+    if (players.length < 2) throw new GameError("invalid-config", "The computer needs somebody to play against");
+    if (!Number.isInteger(player) || player < 0 || player >= players.length)
+      throw new GameError("invalid-config", "The computer has to be one of the players");
+    if (!Number.isInteger(average) || average < MIN_COMPUTER_AVERAGE || average > MAX_COMPUTER_AVERAGE)
+      throw new GameError(
+        "invalid-config",
+        `The computer's average is a whole number from ${MIN_COMPUTER_AVERAGE} to ${MAX_COMPUTER_AVERAGE}`,
+      );
+  }
 }
 
 /**
@@ -69,6 +82,10 @@ export function rematchConfig(config: GameConfig): GameConfig {
   const players = first === undefined ? [] : [...rest, first];
   if (config.kind === "checkout")
     return { ...config, players, seed: (Math.imul(config.seed, 1103515245) + 12345) >>> 0 };
+  if (config.kind === "x01" && config.computer) {
+    const player = (config.computer.player + players.length - 1) % players.length;
+    return { ...config, players, computer: { ...config.computer, player } };
+  }
   return { ...config, players };
 }
 
@@ -245,7 +262,7 @@ export function takeout(log: GameLog): GameLog {
 /**
  * Replaces one dart anywhere in the game. Later darts that no longer count (after a new bust or win) are dropped. So are
  * the turns after a leg that is won now, or isn't any more: they were thrown in a leg that never was, and could become
- * another player's. dartsLostBy says beforehand how many go.
+ * another player's. dartsLostBy says beforehand how many go. The computer's darts can't be changed.
  */
 export function correctDart(log: GameLog, turn: number, index: number, dart: Dart): GameLog {
   return corrected(gameState(log), turn, index, dart, (turns) => gameState({ config: log.config, turns })).log;
@@ -262,6 +279,7 @@ function corrected(
   const at = turn - s.firstTurn;
   const t = s.log.turns[at];
   if (!t || !Array.isArray(t) || index < 0 || index >= t.length) throw noSuchDart(turn, index);
+  refuseComputers(s.turns[at]!, s);
   const turns = [...s.log.turns];
   const fixed = [...t];
   fixed[index] = cleanDart(dart);
@@ -271,6 +289,10 @@ function corrected(
   const moved = after.turns.findIndex((a, i) => i < s.turns.length && a.leg !== s.turns[i]!.leg);
   return moved < 0 ? after : play(turns.slice(0, moved));
 }
+
+const refuseComputers = ({ player }: TurnSummary, { log }: GameState) => {
+  if (isComputer(log.config, player)) throw new GameError("no-such-dart", "The computer's darts can't be changed");
+};
 
 const noSuchDart = (turn: number, index: number) =>
   new GameError("no-such-dart", `No dart ${index + 1} in turn ${turn + 1}`);
@@ -294,6 +316,7 @@ export function dartsLostBy(window: LegWindow, turn: number, index: number, dart
   }
   const was = previous.darts[index];
   if (!was) throw noSuchDart(turn, index);
+  refuseComputers(previous, s);
   const later = previous.darts.length - 1 - index;
   if (config.kind !== "x01") return dart.segment === was.segment ? 0 : later + thrownIn(s.turns);
   const startScore = previous.darts[0]!.remainingBefore!;
@@ -319,27 +342,26 @@ export function gameTie(s: GameState): { players: number[]; score: number } | nu
   return players.length > 1 ? { players, score } : null;
 }
 
-/** Removes the last dart or entered visit, or undoes the last takeout (including the misses it filled in). */
+/**
+ * Removes the last dart or entered visit, or undoes the last takeout (including the misses it filled in). The turns of
+ * the computer aren't anybody's to take back dart by dart: this goes back past them, to the last turn of a person.
+ */
 export function undo(log: GameLog): GameLog {
   const s = gameState(log);
-  const turns = [...s.log.turns];
-  const last = turns[turns.length - 1]!;
-  if (isEntered(last)) {
-    turns[turns.length - 1] = [];
-  } else if (last.length > 0) {
-    turns[turns.length - 1] = last.slice(0, -1);
-  } else if (turns.length > 1) {
-    turns.pop();
-    // A turn sat out (Bob's 27) would start the next one again by itself: go back to the last turn played.
-    while (turns.length > 1 && satOut(s.turns[turns.length - 1]!)) turns.pop();
-    const prev = turns[turns.length - 1]!;
-    if (!isEntered(prev)) {
-      let end = prev.length;
-      while (end > 0 && prev[end - 1]!.auto) end--;
-      turns[turns.length - 1] = prev.slice(0, end);
-    }
-  } else {
-    throw new GameError("nothing-to-undo", "Nothing to undo");
+  const last = s.log.turns.length - 1;
+  const current = s.log.turns[last]!;
+  const played = (i: number) => !satOut(s.turns[i]!) && !isComputer(s.log.config, s.turns[i]!.player);
+  const back = (turns: Turn[]) => gameState({ config: log.config, turns }).log;
+  if (dartsIn(current) > 0 && played(last)) {
+    return back([...s.log.turns.slice(0, last), isEntered(current) ? [] : current.slice(0, -1)]);
   }
-  return gameState({ config: log.config, turns }).log;
+  // A turn sat out (Bob's 27) would start the next one again by itself, and the computer would throw again.
+  let i = last - 1;
+  while (i >= 0 && !played(i)) i--;
+  const previous = s.log.turns[i];
+  if (!previous) throw new GameError("nothing-to-undo", "Nothing to undo");
+  if (isEntered(previous)) return back(s.log.turns.slice(0, i + 1));
+  let end = previous.length;
+  while (end > 0 && previous[end - 1]!.auto) end--;
+  return back([...s.log.turns.slice(0, i), previous.slice(0, end)]);
 }

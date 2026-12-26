@@ -114,6 +114,40 @@ describe("client messages", () => {
   });
 });
 
+describe("a game with the computer", () => {
+  const start = (config: object) => parseClientMessage(JSON.stringify({ type: "game.start", config }));
+  const x01 = { kind: "x01", players: ["Ann", "Computer 40"], startScore: 501 };
+  const computer = { player: 1, average: 40 };
+
+  it("says which player it is, and how good", () => {
+    const r = start({ ...x01, computer });
+    expect(r.ok && r.value.type === "game.start" && r.value.config).toMatchObject({ computer });
+    if (!r.ok || r.value.type !== "game.start") throw new Error("not a game");
+    const state = { type: "state", seq: 1, game: toSnapshot("g_1", newGame(r.value.config)) };
+    const back = parseServerMessage(JSON.stringify(state));
+    expect(back.ok && back.value.type === "state" && back.value.game?.config).toMatchObject({ computer });
+  });
+
+  it("doesn't mention a computer when there is none", () => {
+    const r = start(x01);
+    expect(r.ok && r.value.type === "game.start" && Object.keys(r.value.config)).not.toContain("computer");
+  });
+
+  it.each([
+    ["too low", { player: 1, average: 19 }],
+    ["too high", { player: 1, average: 101 }],
+    ["without a level", { player: 1 }],
+    ["a seventh player", { player: 6, average: 40 }],
+  ])("is refused when it is %s", (_what, wrong) => {
+    expect(start({ ...x01, computer: wrong }).ok).toBe(false);
+  });
+
+  it("is only there in X01", () => {
+    const r = start({ kind: "cricket", players: ["Ann", "Computer 40"], computer });
+    expect(r.ok && r.value.type === "game.start" && Object.keys(r.value.config)).not.toContain("computer");
+  });
+});
+
 describe("snapshots", () => {
   it("round-trips a game through the wire form with a summary", () => {
     let log = newGame({ kind: "x01", players: ["A", "B"], startScore: 501, inMode: "straight", outMode: "double" });
