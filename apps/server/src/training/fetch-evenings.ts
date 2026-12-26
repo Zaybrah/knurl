@@ -22,12 +22,25 @@ interface Listed {
   /** Pictures and parts of logs: how many there are, and how many were deleted on purpose. */
   files: number;
   removed: number;
+  takenBack: TakenBack[];
   pictures: number;
+  /** In the order in which the download calls them A, B and so on. */
+  phones: number[];
   testOnly: boolean;
   going: boolean;
 }
+/** How often all of a phone was deleted from an evening, or with 0 as the phone a single picture. */
+interface TakenBack {
+  phone: number;
+  times: number;
+}
+interface Gone {
+  id: string;
+  copies: boolean;
+  takenBack: TakenBack[];
+}
 /** What an evening was like when it was fetched. `line`: for summary.txt. */
-interface Fetched extends Pick<Listed, "version" | "testOnly" | "files" | "removed"> {
+interface Fetched extends Pick<Listed, "version" | "testOnly" | "files" | "removed" | "takenBack" | "phones"> {
   line: string;
 }
 
@@ -44,6 +57,9 @@ export interface Options {
 }
 
 const KINDS = ["training", "test-only"] as const;
+/** With a line for each file, and the phone that it is from. */
+const LISTS = ["pictures.jsonl", "logs.jsonl"] as const;
+const letter = (i: number) => String.fromCharCode(65 + i);
 // The server isn't trusted to choose what is written or deleted here: it can be another one than someone thinks.
 /** An evening, as the server names it. It becomes part of a path. */
 const ID = /^[0-9a-f]{12}$/;
@@ -82,7 +98,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
 
   const { evenings, gone } = (await (await ask("")).json()) as {
     evenings: Listed[];
-    gone: { id: string; copies: boolean }[];
+    gone: Gone[];
   };
   if (![...evenings, ...gone].every(({ id }) => typeof id === "string" && ID.test(id)))
     throw new Error("The server's list isn't right");
@@ -99,9 +115,16 @@ export async function fetchEvenings(o: Options): Promise<void> {
     const had = state[e.id];
     if (had && KEYS.every((key) => had[key] === e[key])) continue;
     // Fewer than there should be: the server lost something, and what is here is worth more.
-    const lost = `The server has lost something of this evening, so the copy here stays as it was: ${had?.line}`;
+    const keep = async (had: Fetched) => {
+      const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
+      const left = await takeBack(folder, e.id, had, e.takenBack, say);
+      if (left) state[e.id] = { ...left, files, removed };
+      else delete state[e.id];
+      await save();
+      if (left) say(`The server has lost something of this evening, so the copy here stays: ${left.line}`);
+    };
     if (had && e.files < had.files - (e.removed - had.removed)) {
-      say(lost);
+      await keep(had);
       continue;
     }
     // What someone deleted goes at once.
@@ -115,20 +138,21 @@ export async function fetchEvenings(o: Options): Promise<void> {
     const files = unzip(Buffer.from(await res.arrayBuffer()));
     checkNames(files, e.id);
     if (had && !hasAll(e, files)) {
-      say(lost);
+      await keep(had);
       continue;
     }
     await put(folder, e.id, files);
-    const line = lineOf(e, files);
-    const { testOnly, files: count, removed } = e;
-    state[e.id] = { version, testOnly, files: count, removed, line };
+    const line = lineOf(when(e), files);
+    const { testOnly, files: count, removed, takenBack, phones } = e;
+    state[e.id] = { version, testOnly, files: count, removed, takenBack, phones, line };
     // After each one: the next can fail.
     await save();
     say(line);
     fetched++;
   }
   for (const id of Object.keys(state).filter((id) => !evenings.some((e) => e.id === id))) {
-    const { line } = state[id]!;
+    const had = state[id]!;
+    const { line } = had;
     const deleted = gone.find((g) => g.id === id);
     if (!deleted) say(`Not on the server any more, but nobody deleted it there, so the copy stays: ${line}`);
     else if (deleted.copies || deleteCopies) {
@@ -136,7 +160,14 @@ export async function fetchEvenings(o: Options): Promise<void> {
       delete state[id];
       await save();
       say(`Deleted on the server, and now here too: ${line}`);
-    } else say(`The owner deleted this evening on the server. The copy is still here (--delete-copies): ${line}`);
+    } else {
+      const left = await takeBack(folder, id, had, deleted.takenBack, say);
+      if (left) state[id] = left;
+      else delete state[id];
+      await save();
+      if (left)
+        say(`The owner deleted this evening on the server. The copy is still here (--delete-copies): ${left.line}`);
+    }
   }
   await writeWhole(
     join(folder, "summary.txt"),
@@ -161,7 +192,7 @@ function hasAll(e: Listed, files: Map<string, Buffer>): boolean {
 }
 
 /** The lines of a list in the download, with the folder that it is in. */
-function listed(files: Map<string, Buffer>, list: "pictures.jsonl" | "logs.jsonl") {
+function listed(files: Map<string, Buffer>, list: (typeof LISTS)[number]) {
   return [...files]
     .filter(([name]) => name.endsWith(`/${list}`))
     .flatMap(([name, data]) =>
@@ -209,12 +240,61 @@ async function put(folder: string, id: string, files: Map<string, Buffer>): Prom
   await rm(part, { recursive: true, force: true });
 }
 
-async function removeCopy(folder: string, id: string): Promise<void> {
+/**
+ * Removes from the copy what people took back since it was made, when no new copy can take its place. Returns how it is
+ * then, or null when nothing is left.
+ */
+async function takeBack(
+  folder: string,
+  id: string,
+  had: Fetched,
+  now: TakenBack[],
+  say: (line: string) => void,
+): Promise<Fetched | null> {
+  const since = now.filter(({ phone, times }) => times > (had.takenBack.find((t) => t.phone === phone)?.times ?? 0));
+  if (since.length === 0) return had;
+  const gone = since
+    .map(({ phone }) => had.phones.indexOf(phone))
+    .filter((i) => i >= 0)
+    .map(letter);
+  // Files don't have the server's number of a picture, so this one can't be found here.
+  if (since.some(({ phone }) => phone === 0))
+    say(`One or more single pictures of this evening were deleted on the server, and are still here: ${had.line}`);
+  const isGone = (name: string) =>
+    gone.some((l) => new RegExp(`^(\\d+-game\\d+-turn\\d+-${l}-|log-game\\d+-${l}\\.)`).test(name));
+  const left = new Map<string, Buffer>();
+  for (const path of await copyOf(folder, id)) {
+    for (const name of await readdir(join(folder, path))) {
+      const file = join(folder, path, name);
+      if (isGone(name)) await rm(file);
+      else if (LISTS.some((list) => list === name)) {
+        const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean);
+        const others = lines.filter((l) => !gone.includes((JSON.parse(l) as { phone: string }).phone));
+        await writeWhole(file, others.map((l) => `${l}\n`).join(""));
+        left.set(`${path}/${name}`, await readFile(file));
+      } else left.set(`${path}/${name}`, await readFile(file));
+    }
+  }
+  if (gone.length > 0) say(`Phone ${gone.join(" and ")} was deleted on the server, and now here too: ${had.line}`);
+  if (![...left.keys()].some((name) => /\.jpg$|\/log-/.test(name))) {
+    await removeCopy(folder, id);
+    return null;
+  }
+  return { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
+}
+
+/** The folders of an evening here. */
+async function copyOf(folder: string, id: string): Promise<string[]> {
+  const all: string[] = [];
   for (const kind of KINDS) {
     await mkdir(join(folder, kind), { recursive: true });
-    for (const old of await readdir(join(folder, kind)))
-      if (old.endsWith(`-${id}`)) await rm(join(folder, kind, old), { recursive: true });
+    for (const name of await readdir(join(folder, kind))) if (name.endsWith(`-${id}`)) all.push(`${kind}/${name}`);
   }
+  return all;
+}
+
+async function removeCopy(folder: string, id: string): Promise<void> {
+  for (const path of await copyOf(folder, id)) await rm(join(folder, path), { recursive: true });
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -226,10 +306,10 @@ function when({ from, to }: Listed): string {
 const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** For example: 2026-12-23 20:02-23:10 · 4 games · phone A: 184 pictures, 4 logs (3.1 MB), for training */
-function lineOf(e: Listed, files: Map<string, Buffer>): string {
+function lineOf(when: string, files: Map<string, Buffer>): string {
   const games = new Set<number>();
   const phones = new Map<string, { pictures: number; logs: number; bytes: number; kinds: Set<string> }>();
-  for (const list of ["pictures.jsonl", "logs.jsonl"] as const)
+  for (const list of LISTS)
     for (const { phone, game, file, folder } of listed(files, list)) {
       const p = phones.get(phone) ?? { pictures: 0, logs: 0, bytes: 0, kinds: new Set<string>() };
       phones.set(phone, p);
@@ -243,11 +323,11 @@ function lineOf(e: Listed, files: Map<string, Buffer>): string {
     }
   const each = [...phones]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([letter, p]) => {
+    .map(([name, p]) => {
       const logs = p.logs > 0 ? `${many(p.logs, "log")} (${(p.bytes / 1e6).toFixed(1)} MB)` : "no log";
-      return `phone ${letter}: ${many(p.pictures, "picture")}, ${logs}, ${[...p.kinds].join(" and ")}`;
+      return `phone ${name}: ${many(p.pictures, "picture")}, ${logs}, ${[...p.kinds].join(" and ")}`;
     });
-  return [when(e), many(games.size, "game"), ...each].join(" · ");
+  return [when, many(games.size, "game"), ...each].join(" · ");
 }
 
 /** Reads a ZIP of this server, in which nothing is compressed. Fails when it isn't whole. */
