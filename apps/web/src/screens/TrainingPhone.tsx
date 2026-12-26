@@ -249,7 +249,7 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
           {CHANGE}
         </span>
       </label>
-      {offKey() && <p>This phone was on before. What you choose here also counts for what it sent then.</p>}
+      {offKey() && <p>This phone was on before. Your choice about training also counts for what it sent then.</p>}
       {inApp ? (
         <Banner tone="bad">
           This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.
@@ -403,7 +403,9 @@ function IsOff({
   };
   const remove = () => {
     const question =
-      "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once.";
+      left === "copies"
+        ? "Delete the copies that were fetched automatically? They go the next time that happens. This can't be undone."
+        : "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once.";
     if (confirm(question)) during(afterDelete);
   };
   return (
@@ -442,7 +444,7 @@ function IsOff({
         {home}
         {(left === "server" || left === "copies") && (
           <Button variant="danger" disabled={busy} onClick={remove}>
-            Delete everything from this phone
+            {left === "copies" ? "Delete the fetched copies" : "Delete everything from this phone"}
           </Button>
         )}
       </div>
