@@ -28,6 +28,16 @@ interface View {
   sawOut?: number;
 }
 
+/** The darts of one visit that a camera saw in a turn of the computer. */
+interface Early {
+  visit: number;
+  darts: Sighting[];
+  /** It saw one of them while it was offline. */
+  queued: boolean;
+  /** They are all of the turn before: that was over before this camera saw them. */
+  areOld: boolean;
+}
+
 /** A person tapped, corrected or undid a dart of a turn, or entered it as a total. */
 interface Touch {
   turn: number;
@@ -91,8 +101,8 @@ export class CameraVisits {
   private reopened: { turn: number; from: number; seq: number } | null = null;
   /** Nobody knows whose darts the cameras see (see wasAway). Until somebody ends the turn, they count for no one. */
   private lost = false;
-  /** The darts that each camera last saw in a turn of the computer, and whether it saw one of those while it was offline. */
-  private readonly early = new Map<string, { visit: number; darts: number; queued: boolean }>();
+  /** What each camera last saw in a turn of the computer. */
+  private readonly early = new Map<string, Early>();
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
 
@@ -243,25 +253,42 @@ export class CameraVisits {
     if (known?.visit === view.visit) Object.assign(known, { out: now, waits });
   }
 
-  /** Somebody threw this dart in a turn of the computer. */
-  threwEarly({ id, visit }: { id: string; visit: number }, queued: boolean): void {
+  /** A camera saw this dart in this turn of the computer. */
+  threwEarly({ id, visit }: { id: string; visit: number }, sighting: Sighting, turn: number): void {
     const known = this.early.get(id);
-    const before = known?.visit === visit ? known : { darts: 0, queued: false };
+    const before = known?.visit === visit ? known : { darts: [], queued: false };
+    // One more than a visit has says enough.
+    const darts = [...before.darts, sighting].slice(0, DARTS_PER_TURN + 1);
+    const areOld = this.areFromBefore({ id, visit }, darts, turn, sighting.at);
     this.early.delete(id);
-    this.early.set(id, { visit, darts: before.darts + 1, queued: before.queued || queued });
+    this.early.set(id, { visit, darts, queued: before.queued || sighting.queued === true, areOld });
     if (this.early.size > MAX_VIEWS) this.early.delete(this.early.keys().next().value!);
+  }
+
+  /**
+   * Whether these are the darts of the turn before this one, which people tapped or another camera saw, and this one
+   * sees only now. All of them: with one that differs it can be a new visit. And not once another camera saw them come
+   * out, apart from a report on its way.
+   */
+  private areFromBefore(view: { id: string; visit: number }, darts: Sighting[], turn: number, now: number): boolean {
+    const isOut = [...this.views].some(
+      ([id, v]) => id !== view.id && v.turn === turn - 1 && v.out !== undefined && now - v.out > CROSSED_MS,
+    );
+    return !isOut && (this.merges.get(turn - 1)?.hasAll(view.id, view.visit, darts) ?? false);
   }
 
   /**
    * With more people than one: darts came out without ending a turn, and somebody had thrown them in the computer's turn. A
    * whole visit, or one of which the camera saw a part while it was offline: then people are further than the score, and the next dart can be
-   * anybody's. One or two that somebody pulls out again are only thrown too early.
+   * anybody's. One or two that somebody pulls out again are only thrown too early, and those of the turn before say
+   * nothing.
    */
   earlyOut({ id, visit }: { id: string; visit: number }, queued: boolean): void {
     const known = this.early.get(id);
     if (known?.visit !== visit) return;
     this.early.delete(id);
-    if (queued || known.queued || known.darts >= DARTS_PER_TURN) this.lost = true;
+    if (known.areOld) return;
+    if (queued || known.queued || known.darts.length >= DARTS_PER_TURN) this.lost = true;
   }
 
   /** The same during a turn of the computer, in which nothing that a camera sees counts. */

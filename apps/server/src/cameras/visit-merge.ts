@@ -142,6 +142,20 @@ export class VisitMerge {
     return [...this.reported.keys()].some((k) => cameraOf(k) === camera && visitIn(k) < visit);
   }
 
+  /**
+   * Whether all of these are darts of this visit, one to one, that this camera sees only now: a person tapped them, or
+   * another camera saw them. Not after it saw an empty board: then they are new ones in the same places.
+   */
+  hasAll(camera: string, visit: number, sightings: readonly Sighting[]): boolean {
+    if (this.hasEarlierVisit(camera, visit)) return false;
+    const darts = [...this.counted, ...this.held.filter((h) => !h.sameAs)];
+    const unseen = darts.filter((t) => !t.by.has(keyOf(camera, visit)));
+    return !pairSightings(
+      sightings,
+      unseen.map((track) => ({ track, required: false })),
+    ).includes(-1);
+  }
+
   /** The other cameras that saw a dart here, and in which of their visits. */
   othersThatSaw(camera: string, sighting: Sighting): { camera: string; visit: number }[] {
     return this.counted

@@ -486,8 +486,10 @@ export class Hub {
               const view = msg.view ?? { id: member.clientId, visit: 0 };
               const seen = msg.view?.seq;
               const queued = seen !== undefined && seen < room.members.get(member.clientId)!.joined;
-              if (msg.type === "throw") room.cameras.threwEarly(view, queued);
-              else if (hasPeople(room.game!.log)) room.cameras.earlyOut(view, queued);
+              if (msg.type === "throw") {
+                const sighting = { ...msg.dart, at: this.now(), ...(queued && { queued }) };
+                room.cameras.threwEarly(view, sighting, gameState(room.game!.log).turnIndex);
+              } else if (hasPeople(room.game!.log)) room.cameras.earlyOut(view, queued);
               if (op !== null) {
                 this.rememberOp(room.code, room.game!.id, op, true);
                 conn.send({ type: "ack", op, result: "late" });
@@ -898,11 +900,11 @@ export class Hub {
       room.cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
+    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
     // From a turn of the computer that is over by now.
     const thrower = expect?.game === game.id ? s.turns[expect.turn]?.player : undefined;
     if (cmd.view && !isCurrent && thrower !== undefined && isComputer(game.log.config, thrower))
-      room.cameras.threwEarly(cmd.view, queued);
-    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
+      room.cameras.threwEarly(cmd.view, sighting, expect!.turn);
     // Made for the last game, so this camera knows that dart: what it sees beside it from now on is a new one.
     if (expect && expect.game !== game.id) room.cameras.isFromLastGame(visit.camera, visit.visit, sighting);
     if (cmd.view && !isCurrent) return { result: "late" };
