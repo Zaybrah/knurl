@@ -696,6 +696,34 @@ describe("when something goes wrong", () => {
   });
 });
 
+/** Two cameras that both see four darts of Ann, before she pulls them. */
+it("goes on asking to check her darts while the computer throws, until she throws again", () => {
+  const g = setup();
+  const cameras = [g.camera("a"), g.camera("b")];
+  const pass = (ms: number) => {
+    for (let left = ms; left > 0; left -= 1000) {
+      vi.advanceTimersByTime(Math.min(left, 1000));
+      for (const c of cameras) c.watching();
+    }
+  };
+  for (const [x, y] of [T20, S20, S5, [120, 0] as const]) {
+    for (const c of cameras) c.sees(x, y);
+    pass(3000);
+  }
+  const asks = () => g.phone.state().fourthDart;
+  expect(asks()).toBe(0);
+  for (const c of cameras) c.seesOut();
+  expect(g.player()).toBe(1);
+  expect(asks()).toBe(0);
+  pass(first + between);
+  expect(dartsIn(g.log().turns[1]!)).toBe(2);
+  expect(asks()).toBe(0);
+  pass(ITS_TURN);
+  expect([g.player(), asks()]).toEqual([0, 0]);
+  g.tap("S1");
+  expect(asks()).toBeUndefined();
+});
+
 /** People who go on while the phone that counts is offline, although the screens stand still. */
 describe("two people and the computer, with a phone that loses its connection", () => {
   /** Ann has thrown and her darts are out. The computer is up, and then Bob. */

@@ -2,8 +2,18 @@ import { turnDarts, type GameState } from "@knurl/rules";
 import { Button, Legs } from "@knurl/ui";
 import { CHECK_DARTS, currentTurn, oneDecimal } from "../format";
 
-/** Between legs: who won, how, the standings, and who throws first next. */
-export function LegWon({ game, check, onNext }: { game: GameState; check: boolean; onNext: () => void }) {
+/** Between legs: who won, how, the standings, and who throws first next. `onPhone`: the camera phone has a button for it. */
+export function LegWon({
+  game,
+  check,
+  onPhone,
+  onNext,
+}: {
+  game: GameState;
+  check: boolean;
+  onPhone: boolean;
+  onNext: () => void;
+}) {
   const players = game.log.config.players;
   const winner = game.legWinner!;
   const legTurns = game.turns.filter((t) => t.leg === game.leg);
@@ -62,6 +72,7 @@ export function LegWon({ game, check, onNext }: { game: GameState; check: boolea
           <Button variant="primary" className="tv-btn" onClick={onNext}>
             Start next leg
           </Button>
+          {onPhone && <p className="tv-text">Or press Next leg on the phone.</p>}
         </div>
       </section>
     </div>
