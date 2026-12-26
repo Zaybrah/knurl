@@ -1,5 +1,5 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
-import type { GameCommand, ServerMessage } from "@knurl/protocol";
+import type { Cause, GameCommand, ServerMessage } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
@@ -233,7 +233,7 @@ export class CameraLog {
     }
   }
 
-  private cause(c: GameCommand): Record<string, unknown> {
+  private cause(c: Cause): Record<string, unknown> {
     // Another phone's command has no number here.
     const queued = (q: Extract<GameCommand, { type: "throw" | "visit" | "takeout" }>) => ({
       op: this.ops.get(q.op ?? ""),

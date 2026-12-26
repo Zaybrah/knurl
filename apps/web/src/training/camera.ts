@@ -31,7 +31,7 @@ export function changedByPerson(m: ServerMessage): Place | null {
     c.type === "visit" ||
     c.type === "undo" ||
     (c.type === "throw" && c.source === "manual") ||
-    (c.type === "correct" && by.role !== "camera" && c.turn === turn);
+    (c.type === "correct" && (by.role !== "camera" || c.source === "manual") && c.turn === turn);
   return changed ? { game: m.game.id, turn } : null;
 }
 

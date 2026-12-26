@@ -1296,6 +1296,31 @@
                       "minimum": 0,
                       "maximum": 2
                     },
+                    "was": {
+                      "type": "object",
+                      "properties": {
+                        "game": {
+                          "type": "string",
+                          "maxLength": 64
+                        },
+                        "darts": {
+                          "minItems": 1,
+                          "maxItems": 3,
+                          "type": "array",
+                          "items": {}
+                        }
+                      },
+                      "required": [
+                        "game",
+                        "darts"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
                     "dart": {
                       "type": "object",
                       "properties": {

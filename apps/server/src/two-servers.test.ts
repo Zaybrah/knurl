@@ -98,6 +98,7 @@ describe("while two servers run", () => {
   it.each([
     ["an undo", { type: "undo" }],
     ["a correction", { type: "correct", turn: 0, index: 0, dart: { segment: "S1" } }],
+    ["something that wasn't a dart", { type: "remove", turn: 0, index: 0 }],
     ["a Next without a place", { type: "takeout" }],
     ["the end of the game", { type: "game.abandon" }],
   ] as const)("nor is %s", (_what, command) => {
