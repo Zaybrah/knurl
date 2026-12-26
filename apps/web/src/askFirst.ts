@@ -4,11 +4,11 @@ import { GameError, dartsLostBy, type Dart } from "@knurl/rules";
 /** A press this soon after the question is the second half of a double tap: nobody has read it by then. */
 export const READ_MS = 500;
 
-/** At most as long as fits on two lines of the remote at 320 px. */
+/** With the rest of the question this just fits on the two lines of the remote at 320 px. */
 const WHAT = {
-  won: "That wins the leg, and the darts after it go.",
-  back: "Then the leg isn't won, and later darts go.",
-  bust: "That busts, and the darts after it go.",
+  won: "That's a win",
+  back: "Then it's no win any more",
+  bust: "That's a bust",
 };
 
 export interface Question {
@@ -46,5 +46,8 @@ export function askFirst(
   const slot = slotKey(snapshot.id, turn, index);
   const about = `${slot} ${dart.segment} ${what}`;
   if (asked?.about === about) return now - asked.at < READ_MS ? asked : null;
-  return { slot, text: `${WHAT[what]} Press it again to do that.`, about, at: now };
+  // As it stands in the score, or on the button.
+  const answer = dart.segment === "MISS" ? "Miss" : dart.segment;
+  const text = `${WHAT[what]}, and the darts after it go. Tap ${answer} again to do that.`;
+  return { slot, text, about, at: now };
 }
