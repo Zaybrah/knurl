@@ -3333,6 +3333,20 @@ describe("a person fixes a dart on a camera's page or a remote", () => {
       }
     });
 
+    it("stays gone for the only camera when its page is loaded again", () => {
+      const g = setup();
+      const a = g.camera("a");
+      for (const at of [T20, S11] as Spot[]) {
+        a.sees(...at);
+        g.clock.now += 3000;
+      }
+      g.phone.send({ type: "remove", turn: 0, index: 1 });
+      a.restart();
+      expect([a.sees(...T20), a.sees(...S11)]).toEqual(["merged", "merged"]);
+      expect(a.sees(...D3)).toBe("changed");
+      expect(g.turn()).toBe("T20 D3");
+    });
+
     it("leaves the darts that moved up with the cameras: together they still know best", () => {
       const g = setup();
       const [a, b] = [g.camera("a"), g.camera("b")];
