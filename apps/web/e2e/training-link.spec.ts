@@ -227,10 +227,10 @@ const LEFT = "Your earlier pictures and logs are still on the server, until you 
 const DELETE =
   "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once.";
 /** Presses the button of a phone that is off, and says yes. */
-async function deleteAll(page: Page) {
+async function deleteAll(page: Page, name = "Delete everything from this phone", text = DELETE) {
   const question = answer(page);
-  await page.getByRole("button", { name: "Delete everything from this phone" }).click();
-  expect(await question).toBe(DELETE);
+  await page.getByRole("button", { name }).click();
+  expect(await question).toBe(text);
   await expect(page.getByText("Everything from it is deleted from the server.")).toBeVisible();
 }
 const evenings = async () =>
@@ -270,6 +270,7 @@ test("a phone that the owner removed says so, on its page and on the camera page
   const f = await turnedOn(browser);
   await fetchEvenings();
   await asOwner("DELETE", `/phones/${(await phones())[0]!.id}`);
+  // Someone who taps sees the switch without opening the settings.
   await f.page.evaluate(() => localStorage.setItem("knurl.cameraSource", "manual"));
   await f.page.goto(`${TRAINING_URL}/r/${f.at.room}/camera`);
   const panel = f.page.getByTestId("training-panel");
@@ -309,7 +310,12 @@ test("a phone can still have its copies deleted after the owner made room on the
   const o = await owner(browser);
   await expect(o.page.getByTestId("training-phone")).toHaveCount(0);
   await o.ctx.close();
-  await deleteAll(f.page);
+  await deleteAll(
+    f.page,
+    "Delete the fetched copies",
+    "Delete the copies that were fetched automatically? They go the next time that happens. This can't be undone.",
+  );
+  await expect(f.page.getByText(COPIES, { exact: false })).toBeVisible();
   const { gone } = (await (await asOwner("GET")).json()) as { gone: { takenBack: unknown[] }[] };
   expect(gone).toMatchObject([{ takenBack: [{ times: 1 }] }]);
   await f.ctx.close();
@@ -323,7 +329,9 @@ test("a phone with a new link is the same phone, so it deletes everything from b
   await expect(f.page.getByText(LEFT)).toBeVisible();
   await f.page.goto(`${TRAINING_URL}/privacy`);
   await f.page.goto(`${TRAINING_URL}/training/phone#${await makeLink()}`);
-  await expect(f.page.getByText("This phone was on before.", { exact: false })).toBeVisible();
+  await expect(
+    f.page.getByText("This phone was on before. Your choice about training also counts for what it sent then."),
+  ).toBeVisible();
   await noProblems(f.page, "asks a phone that was on before");
   await shot(f.page, "asks-again-390");
   await f.page.getByRole("button", { name: "Yes, turn it on" }).click();
