@@ -10,6 +10,7 @@ export { CHECKOUT_RANGES, CHECKOUT_ROUNDS, MAX_CHECKOUT_ROUNDS, checkoutTargets 
 export { addDoubles, doubleAttempts, type DoubleRecord, type DoubleRecords } from "./doubles";
 export {
   correctDart,
+  dartsLostBy,
   enterVisit,
   gameState,
   gameTie,

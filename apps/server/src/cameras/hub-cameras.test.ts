@@ -2778,3 +2778,54 @@ describe("a dart in a picture from before the game went on", () => {
     expect(turn()).toBe(`S20 ${segmentAt(...S6)}`);
   });
 });
+
+describe("a correction that changes who won the leg, while a camera watches", () => {
+  const match = { ...x01(), startScore: 40, legs: 2 };
+  const at = (segment: Segment) => {
+    const { x, y } = segmentCenter(segment);
+    return [x, y] as const;
+  };
+
+  it("drops the next player's darts when it wins, and the darts in the board only start the next leg", () => {
+    const { phone, camera, turn, tap, player } = setup(match);
+    const c = camera("a");
+    c.status("watching");
+    for (const s of ["S1", "S5", "S12"] as const) c.sees(...at(s));
+    c.takeout();
+    // Bob's last dart is a D20, but somebody taps a miss.
+    for (let i = 0; i < 3; i++) tap("MISS");
+    c.takeout();
+    for (const s of ["S1", "S5"] as const) c.sees(...at(s));
+    expect(player()).toBe(0);
+    expect(turn()).toBe("S1 S5");
+    phone.send({ type: "correct", turn: 1, index: 2, dart: { segment: "D20" } });
+    expect(phone.lastState().game!.summary).toMatchObject({ turnIndex: 1, legWinner: 1, legsWon: [0, 1] });
+    c.takeout();
+    expect(phone.lastState().game!.summary).toMatchObject({ turnIndex: 2, leg: 1, currentPlayer: 1 });
+    expect(turn()).toBe("");
+    expect(c.sees(...at("S9"))).toBe("changed");
+    expect(player()).toBe(1);
+    expect(turn()).toBe("S9");
+  });
+
+  it("goes back to the player who seemed to win, and what the camera sees then is theirs", () => {
+    const { phone, camera, turn, player } = setup(match);
+    const c = camera("a");
+    c.status("watching");
+    for (const s of ["S1", "S5", "S12"] as const) c.sees(...at(s));
+    c.takeout();
+    c.sees(...at("D20"));
+    c.takeout();
+    // Bob starts the next leg.
+    c.sees(...at("S7"));
+    expect(phone.lastState().game!.summary).toMatchObject({ leg: 1, currentPlayer: 1 });
+    phone.send({ type: "correct", turn: 1, index: 0, dart: { segment: "S20" } });
+    expect(phone.lastState().game!.summary).toMatchObject({ turnIndex: 1, leg: 0, currentPlayer: 1, scores: [22, 20] });
+    expect(turn()).toBe("S20");
+    c.takeout();
+    expect(player()).toBe(0);
+    c.sees(...at("S6"));
+    expect(turn()).toBe("S6");
+    expect(turn(-2)).toBe("S20 MISS MISS");
+  });
+});

@@ -242,17 +242,66 @@ export function takeout(log: GameLog): GameLog {
   return gameState({ config: log.config, turns: [...turns, []] }).log;
 }
 
-/** Replaces one dart anywhere in the game. Later darts that no longer count (after a new bust or win) are dropped. */
+/**
+ * Replaces one dart anywhere in the game. Later darts that no longer count (after a new bust or win) are dropped. So are
+ * the turns after a leg that is won now, or isn't any more: they were thrown in a leg that never was, and could become
+ * another player's. dartsLostBy says beforehand how many go.
+ */
 export function correctDart(log: GameLog, turn: number, index: number, dart: Dart): GameLog {
-  const s = gameState(log);
-  const t = s.log.turns[turn];
-  if (!t || !Array.isArray(t) || index < 0 || index >= t.length)
-    throw new GameError("no-such-dart", `No dart ${index + 1} in turn ${turn + 1}`);
+  return corrected(gameState(log), turn, index, dart, (turns) => gameState({ config: log.config, turns })).log;
+}
+
+/** `s` can also be the state of a window; `turn` is global. `play` derives such a state from other turns. */
+function corrected(
+  s: GameState,
+  turn: number,
+  index: number,
+  dart: Dart,
+  play: (turns: Turn[]) => GameState,
+): GameState {
+  const at = turn - s.firstTurn;
+  const t = s.log.turns[at];
+  if (!t || !Array.isArray(t) || index < 0 || index >= t.length) throw noSuchDart(turn, index);
   const turns = [...s.log.turns];
   const fixed = [...t];
   fixed[index] = cleanDart(dart);
-  turns[turn] = fixed;
-  return gameState({ config: log.config, turns }).log;
+  turns[at] = fixed;
+  const after = play(turns);
+  // There can be more turns than before: ones that are sat out in Bob's 27.
+  const moved = after.turns.findIndex((a, i) => i < s.turns.length && a.leg !== s.turns[i]!.leg);
+  return moved < 0 ? after : play(turns.slice(0, moved));
+}
+
+const noSuchDart = (turn: number, index: number) =>
+  new GameError("no-such-dart", `No dart ${index + 1} in turn ${turn + 1}`);
+
+/** Darts that somebody threw, so without the misses that a takeout filled in. */
+const thrownIn = (turns: readonly TurnSummary[]) =>
+  turns.reduce((n, t) => n + (t.entered?.darts ?? t.darts.filter((d) => !d.auto).length), 0);
+
+/**
+ * How many darts thrown after this one a correction takes away (see correctDart). For a page, so from the current leg:
+ * `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
+ * X01. In another game any other segment there counts as the most that it can take away.
+ */
+export function dartsLostBy(window: LegWindow, turn: number, index: number, dart: Dart): number {
+  const s = windowState(window);
+  const { previous, config } = window;
+  if (turn !== previous?.turn) {
+    const after = corrected(s, turn, index, dart, (turns) => windowState({ ...window, turns }));
+    const wasFilledIn = s.turns[turn - s.firstTurn]!.darts[index]!.auto ? 1 : 0;
+    return thrownIn(s.turns) + wasFilledIn - thrownIn(after.turns);
+  }
+  const was = previous.darts[index];
+  if (!was) throw noSuchDart(turn, index);
+  const later = previous.darts.length - 1 - index;
+  if (config.kind !== "x01") return dart.segment === was.segment ? 0 : later + thrownIn(s.turns);
+  const startScore = previous.darts[0]!.remainingBefore!;
+  // Whoever has scored is in, also with double in.
+  const inMode = startScore < config.startScore ? "straight" : config.inMode;
+  const darts = previous.darts.map((d, i) => (i === index ? dart : d));
+  const [visit] = replay([darts], 1, 1, () => x01Scorer({ ...config, players: ["one"], startScore, inMode })).turns;
+  return darts.length - visit!.darts.length + (visit!.win ? 0 : thrownIn(s.turns));
 }
 
 /** A turn closed without darts or an entered visit: one a player sat out. */

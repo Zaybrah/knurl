@@ -168,7 +168,7 @@ Replaces any dart in the game: `turn` is the 0-based turn number in the game, `i
 { "type": "correct", "turn": 4, "index": 1, "dart": { "segment": "S20" } }
 ```
 
-The game is recomputed from the corrected darts. If a corrected dart now busts or wins, later darts in that turn are dropped, and a win also drops the later turns. If a past turn is no longer closed, it is filled with misses.
+The game is recomputed from the corrected darts. If a corrected dart now busts or wins, later darts in that turn are dropped, and a win also drops the later turns. So does a leg that isn't won any more: the turns after it go, and that leg goes on with the player who seemed to win it. Otherwise their darts could go to another player. If a past turn is no longer closed, it is filled with misses. `dartsLostBy` in `packages/rules` says beforehand how many later darts a correction takes away.
 
 ### `undo`
 
