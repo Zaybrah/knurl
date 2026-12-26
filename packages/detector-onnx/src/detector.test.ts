@@ -642,6 +642,16 @@ describe("another board while somebody was in front of ours, before a dart has c
       expect(told).toEqual({ other: 0, elsewhere: 0 });
     });
 
+    it("forgets the boards that it followed between the games", async () => {
+      const { look, told } = await played(-500, 463, 250);
+      await look(14, "any", 1);
+      await look(14, "any", 2);
+      expect(await look(4, "sure", 2, 0)).toMatch(/0$/);
+      told.elsewhere = 0;
+      expect(await look(6, "sure", 0, 1)).toBe("0".repeat(30));
+      expect(told).toEqual({ other: 0, elsewhere: 0 });
+    });
+
     it("asks nothing after the camera started again", async () => {
       const { d, look, told } = await played(-500, 463);
       d.resetCrop();
@@ -671,6 +681,7 @@ describe("another board while somebody was in front of ours, before a dart has c
     expect(await reset.look(6, "sure", 0, 1)).toBe("1".repeat(30));
 
     const turned = await changed();
+    await turned.look(1, "any");
     looks = [];
     for (let i = 0; i < 12; i++) await turned.d.detect({ width: 1280, height: 720 } as OffscreenCanvas);
     const old = nextCrop(at(-500), W, H);

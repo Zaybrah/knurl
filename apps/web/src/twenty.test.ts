@@ -620,6 +620,14 @@ describe("in a game", () => {
       expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
     });
 
+    it("checks the 20 there after the answer, however sure it was before the game, and begins again", () => {
+      const s = setup(true);
+      s.look(taken, 10);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      expect(s.look(theirs) + s.look(taken, 3)).toBe("X!Ccc");
+    });
+
     it("doesn't ask it without a game any more: then it only checks the 20", () => {
       const s = setup(true);
       s.look(board(), 3);
