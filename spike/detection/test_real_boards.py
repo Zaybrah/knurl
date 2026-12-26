@@ -14,7 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "made_up"), os.path.join(HERE, "real_boards")]
 from board import apply_h, calibration_points_mm, homography
 from choose_steady import BASE, choose, rounds, shortlist
-from dataset import DartsDataset, random_homography, random_turn
+from dataset import DartsDataset, random_homography, random_turn, upright
+from divide import divide
 from train import MixSampler
 from turned import measure, off_mm, turn_of
 
@@ -107,9 +108,50 @@ def test_choosing_the_round():
     rows = rounds([line.format(0, 0.95, 0.95, 0.80, 40), line.format(1, 0.95, 0.95, 0.82, 40), line.format(2, 0.80, 0.80, 0.99, 0), line.format(3, 0.95, 0.95, 0.70, 0)], 100)
     assert round(rows[1][1]) == 42 and rows[2][0] < BASE - 0.01
     assert shortlist(rows, 8) == [3, 1, 0] and shortlist(rows, 2) == [3, 1], "round 2 is too bad on the photos"
-    assert choose({1: (380, 40, 60, 1000, 0), 2: (390, 40, 90, 1000, 0)}) == 1, "steadier wins"
-    assert choose({1: (380, 40, 60, 1000, 11), 2: (300, 40, 90, 1000, 10)}) == 2, "more than 1% on the wrong wires doesn't take part"
-    assert choose({1: (380, 40, 60, 1000, 90), 2: (300, 40, 90, 1000, 40)}) == 2, "when all have more, the fewest"
+    assert choose({1: (380, 40, 60, 1000, 0, 1000), 2: (390, 40, 90, 1000, 0, 1000)}) == 1, "steadier wins"
+    assert choose({1: (380, 40, 60, 1000, 11, 1000), 2: (300, 40, 90, 1000, 10, 1000)}) == 2, "more than 1% on the wrong wires doesn't take part"
+    assert choose({1: (380, 40, 60, 1000, 90, 1000), 2: (300, 40, 90, 1000, 40, 1000)}) == 2, "when all have more, the fewest"
+    assert choose({1: (380, 40, 60, 900, 0, 1000), 2: (300, 40, 90, 995, 0, 1000)}) == 2, "a board that isn't found counts as well"
+
+
+def test_boards_are_put_upright():
+    for deg in (0, 7, -35, 100, 180, -170):
+        m = turn_of(CAL, deg)
+        there = CAL @ m[:, :2].T + m[:, 2]
+        back = apply_h(upright(there), there)
+        assert np.abs(back - CAL).max() < 1e-6, deg
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(d + "/a")
+        m = turn_of(CAL, 100)
+        cal = CAL @ m[:, :2].T + m[:, 2]
+        im = np.zeros((640, 640, 3), np.uint8)
+        cv2.circle(im, tuple(np.round(cal[0]).astype(int).tolist()), 9, (255, 255, 255), -1)
+        cv2.imwrite(d + "/a/x.png", im)
+        ds = DartsDataset(pd.DataFrame([{"img_folder": "a", "img_name": "x.png", "xy": (cal / 640).tolist()}]), d, 640, train=True)
+        for ds.upright in (False, True):
+            torch.manual_seed(3)
+            for _ in range(20):
+                img, tgt = ds[0]
+                p = tgt["xy"][:4].numpy()
+                up = p[0] - p[1]
+                turn = abs(math.degrees(math.atan2(up[0], -up[1])))
+                assert (turn < 45) if ds.upright else (turn > 55), turn
+                x, y = p[0]
+                if 12 < x < 628 and 12 < y < 628:
+                    g = img.numpy().mean(0)
+                    assert g[int(y) - 2:int(y) + 3, int(x) - 2:int(x) + 3].mean() > np.median(g), "the label turns with the picture"
+
+
+def test_dividing_by_board():
+    names = [f"s_{i:05d}" for i in range(9)]
+    labels = pd.DataFrame([{"img_folder": "s", "img_name": n + ".jpg", "xy": []} for n in names if n != "s_00004"])
+    scenes = [{"name": n, "board": "abc"[i % 3]} for i, n in enumerate(names)]
+    train, check, n = divide(labels, scenes, ["b"], ["c"])
+    assert list(train.img_name) == ["s_00000.jpg", "s_00003.jpg", "s_00006.jpg"] and list(check.img_name) == ["s_00001.jpg", "s_00007.jpg"] and n["c"] == 3
+    for wrong in ((["x"], []), (["b"], ["b"])):
+        try: divide(labels, scenes, *wrong)
+        except ValueError: continue
+        raise AssertionError(wrong)
 
 
 def test_scenes_of_real_boards():

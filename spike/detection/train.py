@@ -78,6 +78,7 @@ def main():
     ap.add_argument("--turned", action="store_true", help="turn 4 in 10 pictures further than 10 degrees: up to 45, and some to any angle")
     ap.add_argument("--board_sets", default="", help="comma-separated sets of real_boards/make.py to train on as well")
     ap.add_argument("--board_share", type=float, default=0.15, help="their share of every epoch (needs --fixed_share)")
+    ap.add_argument("--upright_boards", action="store_true", help="put the boards of --board_sets upright first: some hang turned in their photo")
     ap.add_argument("--weigh_darts", type=float, default=0,
                     help="how many times a false tip on a flight corner or barrel of a made-up picture counts; 0: as anywhere (needs made_up/on_darts.py)")
     ap.add_argument("--seed", type=int, default=0)
@@ -89,6 +90,8 @@ def main():
         ap.error("--fixed_share needs --made and --epoch_size")
     if args.board_sets and not args.fixed_share:
         ap.error("--board_sets needs --fixed_share")
+    if args.upright_boards and not args.board_sets:
+        ap.error("--upright_boards needs --board_sets")
     if args.board_sets and args.weigh_darts:
         ap.error("--weigh_darts doesn't know the places on the darts of --board_sets")
     if args.weigh_darts and not args.made:
@@ -129,8 +132,9 @@ def main():
         if lacking:
             ap.error(f"{len(lacking)} pictures of --board_sets aren't there, such as {lacking[0]}")
         parts.append(DartsDataset(boards, args.made + "/images", args.size, train=True, seed=500))
+        parts[-1].upright = args.upright_boards
         n_boards = len(boards)
-        print(f"real boards {n_boards}, {args.board_share:.0%} of every epoch", flush=True)
+        print(f"real boards {n_boards}, {args.board_share:.0%} of every epoch{', put upright first' if args.upright_boards else ''}", flush=True)
     for p in parts:
         p.turned = args.turned
     print("turned:", "6 in 10 up to 10 degrees, 3 up to 45, 1 any angle" if args.turned else "up to 10 degrees", flush=True)

@@ -44,6 +44,14 @@ def random_turn(rng):
     return rng.uniform(-10, 10) if kind < 0.6 else rng.uniform(-45, 45) if kind < 0.9 else rng.uniform(-180, 180)
 
 
+def upright(xy):
+    """Turns a picture around the bull so that the 20 is at the top. `xy`: its points in pixels, the four on the board first."""
+    from board import apply_h, calibration_points_mm, homography
+    (x, y), (a, b) = apply_h(homography(calibration_points_mm(), xy[:4]), [[0, 0], [0, -107]])
+    c, s = np.array([y - b, a - x]) / math.hypot(a - x, b - y)
+    return np.array([[c, s, x - c * x - s * y], [-s, c, y + s * x - c * y], [0, 0, 1]])
+
+
 def random_homography(size, rng, turned=False):
     c = size / 2.0
     ang = math.radians(random_turn(rng) if turned else rng.uniform(-10, 10))
@@ -201,6 +209,7 @@ class DartsDataset(Dataset):
     def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0, tiles=None, turned=False):
         self.tiles = tiles
         self.turned = turned
+        self.upright = False  # put every board upright first, also when it hangs turned in the photo
         self.places = None  # {picture: places on its darts (0 to 1)}; {} for photos of which nobody knows them
         self.df = df
         self.img_root = img_root
@@ -233,6 +242,8 @@ class DartsDataset(Dataset):
         m = np.diag([self.size / w, self.size / h, 1.0])
         if self.train and self.tiles and rng.uniform() < 0.5:
             img = paste_print(img, xy, self.tiles, rng)
+        if self.upright:
+            m = m @ upright(xy)
         if self.train:
             m = random_homography(self.size, rng, self.turned) @ m
         border = tuple(int(v) for v in rng.integers(0, 256, 3)) if self.train else (0, 0, 0)

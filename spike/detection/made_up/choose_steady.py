@@ -1,10 +1,11 @@
 """Picks the training round like choose.py, but also by darts that drop out of sight and by boards that are turned.
 
-usage: choose_steady.py <run folder> <darts in the check pictures> [--set choose] [--best 8] [--threads 6]
+usage: choose_steady.py <run folder> <darts in the check pictures> [--set choose] [--turns=-30,-15,15,30] [--best 8] [--threads 6]
+--set can be more than one, comma-separated: then their figures are added up. log.txt has to be of the first one.
 
 1. Of the rounds that lose at most 1 point on the DeepDarts validation photos, the 8 best by right minus false.
-2. Of those, no round with more than 1% of the boards on the wrong wires, turned 15 and 30 degrees to both sides. When all
-   have more, only the one with the fewest.
+2. Of those, no round with more than 1% of the boards on the wrong wires or not found, turned 15 and 30 degrees to both
+   sides, or as --turns says. When all have more, only the one with the fewest.
 3. The most darts right, minus false, minus dropped out. Can be stopped and started again: what was measured stays.
 """
 import argparse, json, os, re, shutil, subprocess, sys
@@ -31,13 +32,13 @@ def shortlist(rows, best):
 
 
 def choose(found):
-    """found: {round: (right, false, dropped out, boards found when turned, of those on the wrong wires)}"""
-    share = {e: v[4] / max(1, v[3]) for e, v in found.items()}; ok = [e for e in found if share[e] <= .01] or [min(found, key=lambda e: (share[e], e))]
+    """found: {round: (right, false, dropped out, boards found when turned, of those on the wrong wires, boards looked at)}"""
+    share = {e: (v[4] + v[5] - v[3]) / max(1, v[5]) for e, v in found.items()}; ok = [e for e in found if share[e] <= .01] or [min(found, key=lambda e: (share[e], e))]
     return max(ok, key=lambda e: (found[e][0] - found[e][1] - found[e][2], -e))
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("run"); ap.add_argument("darts", type=int); ap.add_argument("--set", default="choose"); ap.add_argument("--best", type=int, default=8); ap.add_argument("--threads", type=int, default=6); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("run"); ap.add_argument("darts", type=int); ap.add_argument("--set", default="choose"); ap.add_argument("--turns", default="-30,-15,15,30"); ap.add_argument("--best", type=int, default=8); ap.add_argument("--threads", type=int, default=6); a = ap.parse_args()
     rows = rounds(open(a.run + "/log.txt"), a.darts); short = shortlist(rows, a.best); found = {}; os.makedirs(a.run + "/choose", exist_ok=True)
     for e, (d, m) in rows.items(): print(f"round {e}: DeepDarts val {d:.4f}, right minus false {m:.0f}")
 
@@ -48,9 +49,14 @@ def main():
 
     for e in short:
         f = f"{a.run}/choose/ep{e:02d}"; do(f + ".onnx", HERE + "/../export_onnx.py", "--ckpt", f"{a.run}/ep{e:02d}.pt", "--out", f + ".onnx")
-        do(f + ".steady.json", HERE + "/steady.py", a.set, f + ".onnx", "--pictures", "1000", "--threads", str(a.threads), "--out", f + ".steady.json"); do(f + ".turned.json", HERE + "/turned.py", a.set, f + ".onnx", "--threads", str(a.threads), "--out", f + ".turned.json")
-        s, t = json.load(open(f + ".steady.json")), json.load(open(f + ".turned.json")); found[e] = (s["all"]["right"], s["all"]["false"], s["steady"]["drop_out"], t["found"], t["wrong"]); r, x, o, n, w = found[e]
-        print(f"round {e}: right {r}, false {x}, dropped out {o}, together {r - x - o}; turned: {n} found, {w} on the wrong wires", flush=True)
+        each = []
+        for k in a.set.split(","):
+            # The first set keeps the names it always had, so what was measured before stays.
+            g = f if k == a.set.split(",")[0] else f"{f}.{k}"
+            do(g + ".steady.json", HERE + "/steady.py", k, f + ".onnx", "--pictures", "1000", "--threads", str(a.threads), "--out", g + ".steady.json"); do(g + ".turned.json", HERE + "/turned.py", k, f + ".onnx", "--turns=" + a.turns, "--threads", str(a.threads), "--out", g + ".turned.json")
+            s, t = json.load(open(g + ".steady.json")), json.load(open(g + ".turned.json")); each.append((s["all"]["right"], s["all"]["false"], s["steady"]["drop_out"], t["found"], t["wrong"], t["boards"]))
+        found[e] = tuple(map(sum, zip(*each))); r, x, o, n, w, b = found[e]
+        print(f"round {e}: right {r}, false {x}, dropped out {o}, together {r - x - o}; turned: {n} of {b} found, {w} on the wrong wires" + (f"; per set {each}" if len(each) > 1 else ""), flush=True)
     best = choose(found); shutil.copy(f"{a.run}/ep{best:02d}.pt", a.run + "/chosen.pt"); print(f"{len(short)} rounds measured; chosen: round {best}")
 
 

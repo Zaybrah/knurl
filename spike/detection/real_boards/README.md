@@ -36,3 +36,16 @@ The direction of the light can be measured beside the wires: each wire borders o
 ## Turned boards
 
 `--turned` in `train.py` turns 4 in 10 pictures further than 10 degrees: 3 by up to 45, and 1 by any angle. Model 0.3.0 never saw a board turned by more than about 20 degrees, and puts a board that is turned further on the wrong wires. `made_up/turned.py` measures that, and `made_up/choose_steady.py` uses it to choose the round, together with the darts that drop out of sight.
+
+## Only upright boards, and choosing the round on real boards
+
+A model that learns boards at any angle has to read their numbers, and then it can lose a board with numbers it doesn't know. Without `-Turned` it doesn't need them, but some boards hang turned in their photo. `-UprightBoards` puts those upright while training. The pictures themselves stay as they are.
+
+`divide.py` keeps some boards out of the training: a few to choose the round with, and others that stay out, for a test. It only writes label files, so nothing has to be made again.
+
+```powershell
+python real_boards/divide.py real1 real1-train real1-choose --choose board,board --out board,board
+made_up/night.ps1 ... -BoardSets real1-train -BoardShare 0.15 -MadeShare 0.30 -UprightBoards -Steady -ChooseAlso real1-choose -ChooseTurns "-10,-5,5,10"
+```
+
+`-ChooseTurns` says how far the boards are turned when the round is chosen. A round that doesn't find a board there does as badly as one that takes the wrong wires.
