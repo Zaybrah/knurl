@@ -191,6 +191,10 @@ export class Detector {
   private previous: BoardPlace | null = null;
   /** Since when it follows this board. */
   private since = 0;
+  /** Where our board of this game is, or that of the last one. It moves along while that board stays in view. */
+  private mine: BoardPlace | null = null;
+  /** The last picture was for a game: BoardChoice wasn't "any". */
+  private playing = false;
   /** It follows a board that is clearly somewhere else than ours was. */
   private away = false;
   private homeAt = 0;
@@ -282,7 +286,7 @@ export class Detector {
 
   /** Forget the tracked crop (only used with trackBoard), e.g. after the phone was moved. */
   resetCrop(): void {
-    this.lastCrop = this.known = this.previous = null;
+    this.lastCrop = this.known = this.previous = this.mine = null;
     this.aside = this.away = false;
   }
 
@@ -378,6 +382,13 @@ export class Detector {
     const { width, height } = frameSize(frame);
     const square = centreSquare(width, height);
     const tracked = this.trackBoard ? this.lastCrop : null;
+    if (board !== "any" && !this.playing && this.mine) {
+      // The board of the last game is still ours. When it follows another one by now, people have to say whose that is.
+      this.known = this.mine;
+      this.previous = null;
+      this.away = true;
+    }
+    this.playing = board !== "any";
     const known = this.knownIn(width, height);
     if (board === "ours" || !this.previous || !isIn(this.previous, width, height)) this.previous = null;
     const { previous } = this;
@@ -449,10 +460,13 @@ export class Detector {
         const aimed = this.previous !== null && isNearer(place.crop, this.previous.crop, width, height);
         if (aimed && t0 - this.since >= HOME_AGAIN_MS) this.previous = null;
         this.known = place;
+        if (ours || (this.mine && !isOther(place.crop, this.mine.crop))) this.mine = place;
       }
       // First where it was.
       else if (tracked) this.nextLook = 0;
     }
+    if (this.away && ours && t0 - ours.at < ELSEWHERE_AFTER_MS)
+      return { ...r, boardFound: false, darts: [], others: [], inferenceMs, totalMs: performance.now() - t0 };
     const said = { ...(other && { other }), ...(this.away && { elsewhere: true }) };
     return { ...r, ...said, inferenceMs, totalMs: performance.now() - t0 };
   }

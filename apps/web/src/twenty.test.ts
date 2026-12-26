@@ -514,12 +514,14 @@ describe("in a game", () => {
     await g.look(NONE, 50);
     await g.look(moved, 5, T20);
     g.s.twenty.isOurs(g.s.twenty.place()!);
-    await g.look(moved, 10, T20, S6);
+    await g.look(moved, 1, T20, S6);
+    // The camera takes it from here on.
+    await g.look(board(1, 500), 9, T20, S6);
     expect(g.turns).toEqual([["T20"]]);
     expect(g.says).toEqual(["left g 0"]);
     g.next();
-    await g.look(moved, 8);
-    await g.look(moved, 5, S11);
+    await g.look(board(1, 500), 8);
+    await g.look(board(1, 500), 5, S11);
     expect(g.turns).toEqual([["T20"], ["S11"]]);
   });
 
@@ -616,6 +618,24 @@ describe("in a game", () => {
       s.look(theirs, 10);
       s.look(board(0, 60));
       expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false });
+    });
+
+    it("asks it also about a board that it was sure of before the game began", () => {
+      const s = setup(true);
+      s.look(taken, 10);
+      expect(s.look(theirs, 10)).toBe(".".repeat(10));
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+      // Ours is back: it wasn't sure of that one any more, so it checks it.
+      expect(s.look(board(), 12)).toMatch(/^X\.+!Cc+$/);
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+    });
+
+    it("checks the 20 there after the answer, however sure it was before the game, and begins again", () => {
+      const s = setup(true);
+      s.look(taken, 10);
+      s.look(theirs, 10);
+      s.twenty.isOurs(s.twenty.place()!);
+      expect(s.look(theirs) + s.look(taken, 3)).toBe("X!Ccc");
     });
 
     it("doesn't ask it without a game any more: then it only checks the 20", () => {

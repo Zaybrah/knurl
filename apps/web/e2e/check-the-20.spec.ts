@@ -337,6 +337,49 @@ test("asks whose board it is when ours is gone and there is one in another place
   await p.ctx.close();
 });
 
+test("asks whose board it is when it follows another one as the next game begins", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await start(browser, { only: "ours" });
+  await p.tv.evaluate(async (code) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ type: "hello", protocol: 4, room: code, role: "remote" }));
+    Object.assign(window, { ws });
+  }, p.code);
+  const game = (startScore: number) =>
+    p.tv.evaluate(
+      (config) => (window as unknown as { ws: WebSocket }).ws.send(JSON.stringify({ type: "game.start", config })),
+      { kind: "x01", players: ["Ann"], startScore },
+    );
+  await game(50);
+  await expect(p.status).toHaveText("Counting darts", { timeout: 20_000 });
+  await p.camera.waitForTimeout(1000);
+  await putDart(p.camera, true);
+  await expect(p.camera.getByText("Darts don't count until the next game.")).toBeVisible({ timeout: 10_000 });
+
+  // Ann takes her dart out, and the camera finds the neighbours' board. Somebody else starts the next game already.
+  await putDart(p.camera, false);
+  await p.shows("theirs");
+  for (let i = 0; i < 4; i++) {
+    await p.camera.waitForTimeout(1000);
+    await expect(p.status).not.toHaveText("Whose board?");
+  }
+  await game(501);
+  await p.camera.waitForTimeout(1000);
+  await putDart(p.camera, true);
+  await expect(p.status).toHaveText("Whose board?", { timeout: 15_000 });
+  await expect(p.tv.getByTestId("score-0")).toHaveText("501");
+
+  // She steps aside. Nobody has to press anything, and her own darts count.
+  await putDart(p.camera, false);
+  await p.shows("ours");
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  await p.camera.waitForTimeout(1500);
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451", { timeout: 10_000 });
+  await p.ctx.close();
+});
+
 test("in landscape the answers are in view too, and the status leads to them", async ({ browser }) => {
   test.setTimeout(90_000);
   const p = await start(browser, { viewport: { width: 844, height: 390 } });

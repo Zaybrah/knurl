@@ -148,8 +148,18 @@ export class Twenty {
       this.rest = { place: now, since: at };
     const rests = at - this.rest.since >= REST_MS;
 
-    // From now on its old place says nothing any more.
-    if (elsewhere && this.chosen && isIn(now, this.chosen)) this.sure = null;
+    if (elsewhere) {
+      if (!this.chosen || !isIn(now, this.chosen)) {
+        // Only a person can say so, however sure it was of this board before the game. Without an answer it goes on
+        // once ours is back in its place.
+        this.chosen = null;
+        this.doubt();
+        this.update({ whose: true });
+        return "waits";
+      }
+      // From now on its old place says nothing any more.
+      this.sure = null;
+    }
     if (this.sure) {
       // Not when the board turned meanwhile: a phone on its side can see it in the same place, with other numbers.
       if (!this.spun && isIn(now, this.sure)) {
@@ -157,15 +167,8 @@ export class Twenty {
         this.moved = 0;
         return this.counts(at);
       }
-      if (!elsewhere && (++this.moved >= MOVED_LOOKS || this.state.doubts))
+      if (++this.moved >= MOVED_LOOKS || this.state.doubts)
         this.spun ||= Math.abs(turn(slant - this.sure.slant)) > HALF_NUMBER;
-    }
-    if (elsewhere && !(this.chosen && isIn(now, this.chosen))) {
-      // Only a person can say so. Without an answer it goes on once ours is back in its place.
-      this.chosen = null;
-      this.doubt();
-      this.update({ whose: true });
-      return "waits";
     }
     if (!this.chosen) this.update({ whose: false });
     if (this.state.doubts) {
