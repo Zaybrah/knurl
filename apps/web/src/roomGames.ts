@@ -1,4 +1,4 @@
-import type { GameConfig, PlayerStats } from "@knurl/rules";
+import { isComputer, type GameConfig, type PlayerStats } from "@knurl/rules";
 import { useEffect, useState } from "react";
 import { joinNames } from "./format";
 
@@ -72,13 +72,17 @@ const DEFAULT_NAME = /^player \d+$/i;
 
 /**
  * The room's recent players, most recent first, each once (names match case-insensitively; the most
- * recent spelling wins), without the setup form's default "Player 2" names.
+ * recent spelling wins), without the setup form's default "Player 2" names and without the computer.
  */
-export function recentPlayers(games: readonly Pick<GameItem, "players">[], limit = 8): string[] {
+export function recentPlayers(
+  games: readonly (Pick<GameItem, "players"> & Partial<Pick<GameItem, "config">>)[],
+  limit = 8,
+): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const g of games) {
-    for (const name of g.players) {
+    for (const [seat, name] of g.players.entries()) {
+      if (g.config && isComputer(g.config, seat)) continue;
       const k = key(name);
       if (k === "" || DEFAULT_NAME.test(k) || seen.has(k)) continue;
       seen.add(k);

@@ -1,12 +1,21 @@
-import { addDoubles, type DoubleRecords, type GameConfig, type HeatPoint, type Segment } from "@knurl/rules";
+import {
+  addDoubles,
+  isComputer,
+  type DoubleRecords,
+  type GameConfig,
+  type HeatPoint,
+  type Segment,
+} from "@knurl/rules";
 import type { GameRecord } from "./store";
 import { gameFacts, type GameFacts } from "./summaries";
 
 export interface PlayerSummary {
   name: string;
+  /** Without games against the computer: those only count for the darts. */
   games: number;
   wins: number;
   x01: {
+    /** With games against the computer. */
     games: number;
     darts: number;
     points: number;
@@ -75,12 +84,16 @@ export function summarisePlayer(
   const key = name.toLowerCase();
   for (const g of games) {
     const { stats, winner, tie, doubles } = factsOf(g);
+    const againstComputer = g.log.config.players.some((_, seat) => isComputer(g.log.config, seat));
     g.log.config.players.forEach((player, seat) => {
-      if (player.toLowerCase() !== key) return;
+      // A person can have the same name.
+      if (player.toLowerCase() !== key || isComputer(g.log.config, seat)) return;
       const s = stats[seat]!;
       if (s.darts === 0) return;
-      out.games++;
-      if (winner === seat && !tie) out.wins++;
+      if (!againstComputer) {
+        out.games++;
+        if (winner === seat && !tie) out.wins++;
+      }
       if (g.log.config.kind === "x01") {
         const x = out.x01;
         x.games++;
