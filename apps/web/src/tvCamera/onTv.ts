@@ -1,7 +1,7 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import type { DetectorStatus } from "@knurl/protocol/detector";
-import { askCamera, cameraLives, sizeAtMost, sizeNow } from "../cameraSize";
+import { askCamera, cameraGives, sizeAtMost, sizeNow } from "../cameraSize";
 import { reportError } from "../errors";
 import { boardSquare } from "../training/square";
 import { Measuring } from "./measure";
@@ -89,7 +89,7 @@ export class OnTv {
       return pictures === null ? null : { of: now, pictures };
     },
     model: () => this.model,
-    camera: () => ({ now: sizeNow(this.video), most: sizeAtMost(this.video), lives: cameraLives(this.video) }),
+    camera: () => ({ now: sizeNow(this.video), most: sizeAtMost(this.video), gives: cameraGives(this.video) }),
     ask: (large) => askCamera(this.video, large),
     keep: (result) => inTab(MEASURED_KEY, result),
     kept: () => {

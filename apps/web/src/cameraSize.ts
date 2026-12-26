@@ -34,16 +34,24 @@ export function sizeNow(video: HTMLVideoElement | null): PictureSize | null {
 /** The largest that the camera says it can give. Null when the browser doesn't say. */
 export function sizeAtMost(video: HTMLVideoElement | null): PictureSize | null {
   const track = trackOf(video);
-  // Not in every browser.
-  const can = (track as { getCapabilities?: () => MediaTrackCapabilities } | null)?.getCapabilities?.();
-  const [width, height] = [can?.width?.max, can?.height?.max];
-  return width && height ? withFps(width, height, can?.frameRate?.max) : null;
+  try {
+    // Not in every browser.
+    const can = (track as { getCapabilities?: () => MediaTrackCapabilities } | null)?.getCapabilities?.();
+    const [width, height] = [can?.width?.max, can?.height?.max];
+    return width && height ? withFps(width, height, can?.frameRate?.max) : null;
+  } catch {
+    // The camera log asks this in between two looks: an error here would cost a dart.
+    return null;
+  }
 }
 
-/** Whether the camera still gives a picture. */
-export function cameraLives(video: HTMLVideoElement | null): boolean {
+/** "muted": no picture now. A browser can do that for a moment by itself, for example while a setting changes. */
+export type CameraGives = "picture" | "muted" | "ended";
+
+export function cameraGives(video: HTMLVideoElement | null): CameraGives {
   const track = trackOf(video);
-  return track !== null && track.readyState === "live" && !track.muted;
+  if (track?.readyState !== "live") return "ended";
+  return track.muted ? "muted" : "picture";
 }
 
 /** Asks the running camera for a larger picture, or for the usual one again. Rejects when it refuses. */

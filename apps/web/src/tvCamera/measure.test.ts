@@ -83,7 +83,7 @@ function setup(
     ...{ video: "other" as ReturnType<Measurable["video"]>, hidden: false },
     /** Pictures over this connection so far. */
     sent: null as Awaited<ReturnType<Measurable["sent"]>>,
-    camera: { now: FULL_HD, most: LARGE, lives: true } as ReturnType<Measurable["camera"]>,
+    camera: { now: FULL_HD, most: LARGE, gives: "picture" } as ReturnType<Measurable["camera"]>,
     /** What the camera does when it is asked. By itself it gives what it was asked for. */
     ask: (large: boolean) => {
       page.camera = { ...page.camera, now: large ? LARGE : FULL_HD };
@@ -274,7 +274,7 @@ const failures: Record<
   ],
   stops: [
     (page) => {
-      page.camera = { ...page.camera, now: null, lives: false };
+      page.camera = { ...page.camera, now: null, gives: "ended" };
       return Promise.resolve();
     },
     ...(["", "the camera stopped"] as const),
@@ -304,7 +304,7 @@ it("keeps the result over a reload when the camera stops during the larger pictu
   await look(5, 5000);
   await look(2, 4000);
   page.ask = () => Promise.reject(new DOMException("", "InvalidStateError"));
-  page.camera = { ...page.camera, now: null, lives: false };
+  page.camera = { ...page.camera, now: null, gives: "ended" };
   await look(2, 500);
   expect(m.current().now).toBeNull();
   await settle();
@@ -393,4 +393,84 @@ it("measures again from the start, whatever the camera still answers to the last
   m.stop();
   await settle();
   expect(lines()[1]).toMatch(/^Without video, 0:03: [45]\.\d looks a second/);
+});
+
+/** The camera gives no picture for so long, and then goes on. */
+async function mute(page: ReturnType<typeof setup>["page"], ms: number) {
+  page.camera = { ...page.camera, gives: "muted" };
+  await vi.advanceTimersByTimeAsync(ms);
+  page.camera = { ...page.camera, gives: "picture" };
+}
+
+it("goes on when the browser holds the camera back for a moment: at the answer, halfway, and after going back", async () => {
+  const { m, page, look, lines } = setup(undefined, WITH_LARGE);
+  page.ask = (large) => {
+    // While its settings change.
+    page.camera = { ...page.camera, gives: "muted", now: large ? LARGE : FULL_HD };
+    return Promise.resolve();
+  };
+  m.start(false);
+  await look(5, 5000);
+  await mute(page, 4500);
+  await vi.advanceTimersByTimeAsync(250);
+  // The time without a picture isn't time with a larger one.
+  expect(m.current().now).toMatchObject({ part: 2, leftMs: 10_000 });
+  // Twice, together longer than what is too long in a row.
+  for (let i = 0; i < 2; i++) {
+    await mute(page, 3000);
+    await look(2, 1000);
+  }
+  await look(2, 2500);
+  expect(m.current().now).toBeNull();
+  await mute(page, 400);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(lines().join("\n")).not.toContain("stopped");
+  expect(lines()).toContainEqual(expect.stringMatching(/^With a larger picture, 0:10: /));
+  expect(lines()).toContain("  asked for 3840 x 2160, got 3840 x 2160, 30 a second");
+  expect(lines()).toContain("Its picture afterwards: 1920 x 1080, 30 a second");
+  expect(page.kept).toBeNull();
+});
+
+it("says that the camera stopped when it gives no picture for five seconds in a row", async () => {
+  const { m, page, look, lines } = setup(undefined, WITH_LARGE);
+  m.start(false);
+  await look(5, 5000);
+  await look(2, 2000);
+  page.camera = { ...page.camera, gives: "muted" };
+  await vi.advanceTimersByTimeAsync(4500);
+  expect(m.current().now).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(m.current().now).toBeNull();
+  expect(lines()).toContain("  the camera stopped during this");
+  // It can still come back, and until that is known the result is kept.
+  expect(page.kept).toContain("the camera stopped during this");
+  await vi.advanceTimersByTimeAsync(5500);
+  expect(lines()).toContain("Its picture afterwards: none, the camera stopped. Load the page again to go on");
+  expect(page.kept).toBe(m.current().result);
+});
+
+it("doesn't wait for ever for a camera that gives no picture at the larger size", async () => {
+  const { m, page, look, lines } = setup(undefined, WITH_LARGE);
+  page.ask = () => Promise.resolve(void (page.camera = { ...page.camera, gives: "muted" }));
+  m.start(false);
+  await look(5, 5000);
+  await vi.advanceTimersByTimeAsync(5500);
+  expect(m.current().now).toBeNull();
+  expect(lines()).toContain("With a larger picture: not measured");
+  expect(lines()).toContain("  the camera stopped");
+});
+
+it("keeps the result when the camera gives no picture any more after going back", async () => {
+  const { m, page, look, lines } = setup(undefined, WITH_LARGE);
+  m.start(false);
+  await look(5, 5000);
+  await look(2, 3000);
+  page.ask = () => Promise.resolve(void (page.camera = { ...page.camera, now: FULL_HD, gives: "muted" }));
+  m.stop();
+  await vi.advanceTimersByTimeAsync(4500);
+  expect(lines().join()).not.toContain("afterwards");
+  expect(page.kept).toContain("With a larger picture, 0:0");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(lines()).toContain("Its picture afterwards: none, the camera stopped. Load the page again to go on");
+  expect(page.kept).toBe(m.current().result);
 });

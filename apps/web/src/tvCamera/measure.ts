@@ -1,4 +1,4 @@
-import type { PictureSize } from "../cameraSize";
+import type { CameraGives, PictureSize } from "../cameraSize";
 
 /**
  * What the video costs the camera model: how often it looks without video, with it, and without it again. And at the end
@@ -17,6 +17,8 @@ const SPAN_MS = 5000;
 const TICK_MS = 250;
 /** A camera that says nothing for so long doesn't change any more. */
 const NO_ANSWER_MS = 15_000;
+/** Muted for so long in a row, the camera has stopped. A browser can mute it for a moment while its settings change. */
+const MUTED_MS = 5000;
 
 interface PlannedPart {
   video: boolean;
@@ -137,8 +139,8 @@ export interface Measurable {
   sent(): Promise<{ of: unknown; pictures: number } | null>;
   /** What runs the camera model, null before it looked. */
   model(): string | null;
-  /** The camera's picture now, the largest it says it can give, and whether it still gives one. */
-  camera(): { now: PictureSize | null; most: PictureSize | null; lives: boolean };
+  /** The camera's picture now, the largest it says it can give, and whether it gives one now. */
+  camera(): { now: PictureSize | null; most: PictureSize | null; gives: CameraGives };
   /** Asks the camera for a larger picture, or for the usual one again. Rejects when it refuses. */
   ask(large: boolean): Promise<void>;
   /** Keeps this result when the page is loaded again, until `null`. */
@@ -177,6 +179,7 @@ export class Measuring {
   private picture: PictureSize | null = null;
   /** The camera was asked for a larger picture, and that hasn't come yet. */
   private asking = false;
+  private mutedSince: number | null = null;
 
   constructor(
     private readonly page: Measurable,
@@ -233,12 +236,12 @@ export class Measuring {
     void Promise.all([this.battery, this.page.battery().catch(() => null), back]).then(([before, after, then]) => {
       const text =
         before && after ? `${say(before)} at the start, ${say(after)} at the end` : "the browser doesn't say";
-      const all = { ...about, battery: text, ...(then !== undefined && { afterwards: then }) };
+      const all = { ...about, battery: text, ...(then && { afterwards: then.is }) };
       if (this.state.now || this.parts !== parts) return;
       const result = measured(parts, all);
       this.set({ now: null, result });
       // Without a camera the page has to be loaded again, and then the result is still there.
-      if (wasLarge) this.page.keep(this.page.camera().lives ? null : result);
+      if (then) this.page.keep(then.stopped ? result : null);
     });
   };
 
@@ -247,10 +250,27 @@ export class Measuring {
     return { browser, notes, model: this.page.model(), picture: this.picture ?? now, most };
   }
 
-  private afterwards(trouble: string | null): string {
-    const { now, lives } = this.page.camera();
-    if (!lives) return "none, the camera stopped. Load the page again to go on";
-    return `${said(now)}${trouble ? ` (${trouble})` : ""}`;
+  private async afterwards(trouble: string | null): Promise<{ is: string; stopped: boolean }> {
+    if (await this.waitsInVain())
+      return { is: "none, the camera stopped. Load the page again to go on", stopped: true };
+    return { is: `${said(this.page.camera().now)}${trouble ? ` (${trouble})` : ""}`, stopped: false };
+  }
+
+  private hasStopped(): boolean {
+    const { gives } = this.page.camera();
+    const now = performance.now();
+    this.mutedSince = gives === "muted" ? (this.mutedSince ?? now) : null;
+    return gives === "ended" || (this.mutedSince !== null && now - this.mutedSince >= MUTED_MS);
+  }
+
+  /** Waits until the camera gives a picture. Returns true when it has stopped. */
+  private async waitsInVain(): Promise<boolean> {
+    this.mutedSince = null;
+    while (!this.hasStopped()) {
+      if (this.mutedSince === null) return false;
+      await new Promise((resolve) => setTimeout(resolve, TICK_MS));
+    }
+    return true;
   }
 
   /** What went wrong when it asked the camera for that, or null. */
@@ -274,15 +294,13 @@ export class Measuring {
     part.large.trouble = "the page was loaded again while it tried this";
     this.page.keep(measured(this.parts, { ...this.about(), battery: "not known" }));
     part.large.trouble = "stopped before the camera answered";
-    const trouble = await this.answer(true);
+    const trouble = (await this.answer(true)) ?? ((await this.waitsInVain()) ? "the camera stopped" : null);
     // Someone stopped it meanwhile, and measures again.
     if (this.parts.at(-1) !== part) return;
-    const { now, lives } = this.page.camera();
+    const { now } = this.page.camera();
     const area = (size: PictureSize | null) => (size ? size.width * size.height : 0);
     part.large.got = now;
-    part.large.trouble =
-      trouble ??
-      (!lives ? "the camera stopped" : area(now) > area(this.picture) ? null : "the picture didn't get larger");
+    part.large.trouble = trouble ?? (area(now) > area(this.picture) ? null : "the picture didn't get larger");
     if (part.large.trouble) return this.stop();
     this.asking = false;
     this.began = this.tickedAt = performance.now();
@@ -291,7 +309,7 @@ export class Measuring {
   private tick(): void {
     if (this.asking) return;
     const { large } = this.parts.at(-1)!;
-    if (large && !this.page.camera().lives) {
+    if (large && this.hasStopped()) {
       large.trouble = "the camera stopped during this";
       return this.stop();
     }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { askCamera, cameraLives, CAMERA_SIZE, sizeAtMost, sizeNow } from "./cameraSize";
+import { askCamera, cameraGives, CAMERA_SIZE, sizeAtMost, sizeNow } from "./cameraSize";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -32,12 +32,20 @@ it("says how large the picture is, and how large it can be, as far as the browse
   for (const size of [sizeNow, sizeAtMost]) expect(size(null)).toBeNull();
 });
 
-it("knows when the camera gives no picture any more", () => {
-  expect(cameraLives(camera().video)).toBe(true);
-  expect(cameraLives(camera({ readyState: "ended" }).video)).toBe(false);
-  expect(cameraLives(camera({ muted: true }).video)).toBe(false);
-  expect(cameraLives(camera(null).video)).toBe(false);
-  expect(cameraLives(null)).toBe(false);
+it("goes on without the largest size when the browser fails at it", () => {
+  const fails = () => {
+    throw new DOMException("", "InvalidStateError");
+  };
+  expect(sizeAtMost(camera({ getCapabilities: fails }).video)).toBeNull();
+});
+
+it("knows when the camera gives no picture, now or any more", () => {
+  expect(cameraGives(camera().video)).toBe("picture");
+  expect(cameraGives(camera({ muted: true }).video)).toBe("muted");
+  expect(cameraGives(camera({ readyState: "ended" }).video)).toBe("ended");
+  expect(cameraGives(camera({ readyState: "ended", muted: true }).video)).toBe("ended");
+  expect(cameraGives(camera(null).video)).toBe("ended");
+  expect(cameraGives(null)).toBe("ended");
 });
 
 it("asks for a larger picture and for the usual one, and waits until it is there", async () => {
