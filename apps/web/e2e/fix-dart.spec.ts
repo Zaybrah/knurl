@@ -79,6 +79,15 @@ const row = (page: Page) => page.getByRole("group", { name: "What it was" });
 const answer = (page: Page, name: string) => row(page).getByRole("button", { name, exact: false });
 const status = (page: Page) => page.locator(".remote-status");
 const hint = (page: Page) => page.getByTestId("remote-hint");
+/** On the board, in the middle of that segment. */
+const tap = async (page: Page, segment: Segment) => {
+  const at = segmentCenter(segment);
+  const point = await page.locator("svg.k-board").evaluate((svg, { x, y }) => {
+    const p = new DOMPoint(x, y).matrixTransform((svg as unknown as SVGGraphicsElement).getScreenCTM()!);
+    return { x: p.x, y: p.y };
+  }, at);
+  await page.mouse.click(point.x, point.y);
+};
 /** 2 mm from the wire between 20 and 5, in the 20. */
 const NEAR_5 = { x: -15.9, y: -112.9 };
 
@@ -126,8 +135,8 @@ for (const [name, viewport] of [
     await expect(hint(remote)).toHaveText("Tap where the dart landed");
     // The board is there for anything else.
     await slot(remote, 1).click();
-    await remote.locator('[data-segment="S3"]').first().click();
-    await expect.poll(g.turns).toEqual([expect.stringMatching(/^S\d+ S20$/)]);
+    await tap(remote, "S3");
+    await expect.poll(g.turns).toEqual(["S3 S20"]);
     await g.ctx.close();
   });
 
@@ -210,6 +219,19 @@ test("says what busts and wins, asks before darts are lost, and looks for a dart
   await expect.poll(g.turns).toEqual(["T20 D20"]);
   await expect(status(remote)).toContainText("Dart 2 is D20 now.");
   await expect(remote.getByRole("button", { name: "Put back" })).toHaveCount(0);
+
+  // The longest text there is: no wrong dart scores more than a T20.
+  await g.say({ type: "game.start", config: x01(120) });
+  await g.throws("T20", "T20");
+  await expect(slot(remote, 2)).toContainText("T20");
+  await expect(slot(remote, 3)).not.toContainText("S1");
+  const board = await remote.locator(".remote-board").boundingBox();
+  await slot(remote, 2).click();
+  await tap(remote, "T19");
+  await expect(status(remote)).toHaveText("Dart 2 is T19 now. Is there another dart in the board? Tap it.");
+  expect(await status(remote).evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+  expect(await remote.locator(".remote-board").boundingBox()).toEqual(board);
+  await shot(remote, "longest-320x568");
   await g.ctx.close();
 });
 
@@ -267,9 +289,12 @@ test("two people at the same dart change it once", async ({ browser }) => {
   await answer(other.page, "S5").click();
   await other.page.waitForTimeout(300);
   other.listen(true);
-  await expect(status(other.page)).toHaveText("That dart changed just now. Tap it again.");
+  await expect(status(other.page)).toHaveText("The darts changed just now. Tap the wrong one again.");
   await expect(other.page.getByRole("alert")).toHaveCount(0);
   await shot(other.page, "changed-390x844");
+  await other.page.setViewportSize({ width: 320, height: 568 });
+  await shot(other.page, "changed-320x568");
+  await other.page.setViewportSize({ width: 390, height: 844 });
   expect(await g.turns()).toEqual(["T20 S1"]);
 
   // When it does hear of it in time, the choice goes.
@@ -280,7 +305,7 @@ test("two people at the same dart change it once", async ({ browser }) => {
   await answer(remote, "No dart").click();
   await expect.poll(g.turns).toEqual(["S1 S5"]);
   await expect(row(other.page)).toHaveCount(0);
-  await expect(status(other.page)).toHaveText("That dart changed just now. Tap it again.");
+  await expect(status(other.page)).toHaveText("The darts changed just now. Tap the wrong one again.");
   await other.ctx.close();
   await g.ctx.close();
 });

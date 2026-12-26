@@ -38,7 +38,7 @@ export interface PutBack extends DartRef {
   again: boolean;
 }
 
-export const changed = (): Fixed => ({ text: "That dart changed just now. Tap it again.", long: true });
+export const changed = (): Fixed => ({ text: "The darts changed just now. Tap the wrong one again.", long: true });
 
 /** The darts of a turn, as far as the page has it. */
 export const dartsOf = (game: GameState | null, turn: number): Segment[] =>
