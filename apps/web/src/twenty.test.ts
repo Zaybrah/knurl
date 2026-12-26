@@ -629,6 +629,37 @@ describe("in a game", () => {
     });
   });
 
+  it("is sure of a board that it saw last where it checked it, also with somebody in front of it now", () => {
+    const s = setup(true);
+    const { isSure } = s.twenty;
+    expect(isSure()).toBe(false);
+    s.look(board());
+    expect(isSure()).toBe(true);
+    s.look(NONE, 50);
+    expect(isSure()).toBe(true);
+    // Another one, until it has checked that.
+    s.look(board(2, 300));
+    expect(isSure()).toBe(false);
+    s.look(board(2, 300), 8);
+    expect(isSure()).toBe(true);
+    s.now(false);
+    s.look(board(5), 9);
+    expect(isSure()).toBe(false);
+    s.twenty.answer();
+    expect(isSure()).toBe(true);
+    // In the same place, but the phone turned meanwhile.
+    const turned = setup(true);
+    turned.look(board(), 5);
+    turned.now(false);
+    turned.look(board(12, 9), 2);
+    for (const slant of [17, -14, -7]) turned.look(board(slant, 9));
+    turned.look(board(1), 12);
+    expect([turned.twenty.current().doubts, turned.twenty.isSure()]).toEqual([true, false]);
+    // After a start it has to see it first.
+    s.twenty.cameraStarts();
+    expect(isSure()).toBe(false);
+  });
+
   it("begins again when the camera takes another board: what it knew was about the wrong one", () => {
     const s = setup(true);
     s.look(board(), 3);

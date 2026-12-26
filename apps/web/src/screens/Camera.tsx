@@ -166,7 +166,7 @@ export function Camera({ code }: { code: string }) {
   );
   const picture = useMemo(() => pictureGame(ahead), [ahead]);
   const twenty = useMemo(() => new Twenty((note) => log.twenty(note), happened.now), [log, happened]);
-  const board = useMemo(() => whichBoard(turn), [turn]);
+  const board = useMemo(() => whichBoard(turn, twenty.isSure), [turn, twenty]);
   const model = useMemo(
     () =>
       cameraModelDetector(
