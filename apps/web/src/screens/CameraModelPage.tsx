@@ -109,6 +109,7 @@ export function CameraModelPage({
   onBoardEmpty,
   waiting,
   leftToPeople,
+  missesDart,
   onUnavailable,
   onAsksDartsOut,
   source,
@@ -137,6 +138,8 @@ export function CameraModelPage({
   waiting: number | null;
   /** The camera counts nothing in this turn (see EmptyFirst). */
   leftToPeople: boolean;
+  /** It left out a dart in this turn (see AsideDart). */
+  missesDart: boolean;
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */
   onAsksDartsOut: (asks: boolean) => void;
@@ -175,6 +178,14 @@ export function CameraModelPage({
     alone: others.every(isIdle),
     othersSee: others.some(mayStillSee),
     anotherCounts: game !== null && countsTurn(others, shown, game.turnIndex),
+    missing:
+      missesDart &&
+      game !== null &&
+      !countsTurn(
+        others.filter((m) => m.camera?.missesDart !== game.turnIndex),
+        shown,
+        game.turnIndex,
+      ),
     status,
     doubtsTwenty,
     seesBoard: status === "ready" && !lost,
@@ -393,6 +404,7 @@ function useCounting({
   alone,
   othersSee,
   anotherCounts,
+  missing,
   status,
   doubtsTwenty,
   seesBoard,
@@ -412,6 +424,8 @@ function useCounting({
   othersSee: boolean;
   /** Another camera counts the darts of this turn. */
   anotherCounts: boolean;
+  /** This one left out a dart in it, and no other camera can have counted that. */
+  missing: boolean;
   status: ShownStatus;
   doubtsTwenty: boolean;
   /** Now, while `status` waits a few seconds before it says that the board is gone. */
@@ -442,7 +456,15 @@ function useCounting({
   const said =
     game && place
       ? countingText({
-          ...{ status, doubtsTwenty, leftToPeople, anotherCounts, waiting: waiting !== null, settling: !settled },
+          ...{
+            status,
+            doubtsTwenty,
+            leftToPeople,
+            anotherCounts,
+            missing,
+            waiting: waiting !== null,
+            settling: !settled,
+          },
           ...{ darts, over: game.turnClosed, connected },
           // Another camera still sees them, or it will end the turn.
           maybeOut: unsure && !othersSee,

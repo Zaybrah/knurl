@@ -469,12 +469,14 @@ it("records why a turn ended by itself or stayed", async () => {
   log.saw({ type: "unsure", unsure: false }, true);
   log.saw({ type: "takeout", covered: true }, true);
   log.saw({ type: "takeout" }, false);
+  log.saw({ type: "aside", aside: true }, true);
   expect((await lines(log)).slice(1)).toEqual([
     { t: 0, type: "saw", what: "dart", segment: "S20", confidence: 0.36, counts: true },
     { t: 0, type: "saw", what: "unsure", unsure: true, goneFor: 2300, counts: true },
     { t: 0, type: "saw", what: "unsure", unsure: false, counts: true },
     { t: 0, type: "saw", what: "takeout", covered: true, counts: true },
     { t: 0, type: "saw", what: "takeout", counts: false },
+    { t: 0, type: "saw", what: "aside", aside: true, counts: true },
   ]);
 });
 

@@ -7,6 +7,7 @@ import {
   countedAfter,
   countingText,
   countsTurn,
+  dartMissing,
   mayStillSee,
   missedVisit,
   NOTHING_COUNTED,
@@ -29,7 +30,7 @@ const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
   countingText({
     ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
-    ...{ maybeOut: false, doubtsTwenty: false, leftToPeople: false, anotherCounts: false },
+    ...{ maybeOut: false, doubtsTwenty: false, leftToPeople: false, anotherCounts: false, missing: false },
     ...o,
   });
 const STARTING = { status: "Starting", line: "Darts don't count yet. Tap them below.", unsure: true };
@@ -317,4 +318,38 @@ it("knows for how long the darts were out of sight when the doubt began, and for
   expect(asks).toMatchObject({ unsure: true, goneFor: 2300 });
   expect(countedAfter(asks, { type: "unsure", unsure: false }).goneFor).toBeUndefined();
   expect(countedAfter(asks, "over").goneFor).toBeUndefined();
+});
+
+it("asks to look for a dart that it left out, after what comes first", () => {
+  const MISSING = { status: "Dart missing?", line: "Not in the score? Tap it below." };
+  const missing = (o: Parameters<typeof says>[0] = {}) => says({ missing: true, ...o });
+  expect(missing()).toEqual(MISSING);
+  // Before that it has seen nothing for a while, and also when it counted the next dart.
+  expect(missing({ missed: true, longWithout: true, darts: 2 })).toEqual(MISSING);
+  expect(missing({ maybeOut: true }).status).toBe("Darts out?");
+  expect(missing({ darts: 3, fourth: true }).status).toBe("Check the darts first");
+  expect(missing({ darts: 3 }).status).toBe("Counting darts");
+  expect(missing({ darts: 3, over: true }).status).toBe("Take the darts out");
+  expect(missing({ leftToPeople: true }).status).toBe("Finish this turn");
+  // Then the board can't be tapped.
+  expect(missing({ connected: false })).toEqual({ status: "Counting darts", line: undefined });
+});
+
+it("knows whether people have to look for a dart, unless another camera can have counted it", () => {
+  const camera = (clientId: string, more: object) => ({
+    clientId,
+    role: "camera" as const,
+    camera: { status: "watching" as const, ...more },
+  });
+  const misses = camera("a", { missesDart: 3 });
+  const says = (turn: number, ...others: Parameters<typeof dartMissing>[0]) =>
+    dartMissing([misses, ...others], (m) => m.camera?.status, turn);
+  expect(says(3)).toBe(true);
+  expect(says(4)).toBe(false);
+  expect(says(3, camera("b", {}))).toBe(false);
+  // The other one left out a dart as well, doesn't see the board, or only taps.
+  expect(says(3, camera("b", { missesDart: 3 }))).toBe(true);
+  expect(says(3, camera("b", { status: "no-board" }))).toBe(true);
+  expect(says(3, { clientId: "b", role: "camera" })).toBe(true);
+  expect(dartMissing([camera("b", {})], (m) => m.camera?.status, 3)).toBe(false);
 });

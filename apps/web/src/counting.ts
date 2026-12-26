@@ -53,6 +53,7 @@ export function countedAfter(
   if (e === "over") return { darts: [], game, upTo, taken: taken ?? darts };
   if (e === "back") return { darts: taken ?? darts, game, upTo };
   if (e.type === "unsure") return { ...before, unsure: e.unsure, goneFor: e.goneFor };
+  if (e.type === "aside") return before;
   if (e.type === "dart") return { darts: [...darts, place], game: place?.game ?? game, upTo: place };
   // When it starts, it looks from scratch: what is still in the board is new to it.
   return e.type === "takeout" || e.status === "starting" ? { darts: [], game, upTo } : before;
@@ -129,6 +130,15 @@ export const countsTurn = (members: readonly Member[], shown: Shown, turn: numbe
 export const peopleFinish = (members: readonly Member[], shown: Shown, turn: number): boolean =>
   members.some((m) => m.camera?.leavesTurn === turn) && !countsTurn(members, shown, turn);
 
+/**
+ * Whether people have to look for a dart that a camera left out in this turn (see AsideDart). Not while another one counts:
+ * that one may have counted it.
+ */
+export const dartMissing = (members: readonly Member[], shown: Shown, turn: number): boolean => {
+  const others = members.filter((m) => m.camera?.missesDart !== turn);
+  return others.length < members.length && !countsTurn(others, shown, turn);
+};
+
 /** What people can do now: `over`: nothing can be added to the visit. Without a connection the board can't be tapped. */
 interface Hands {
   over: boolean;
@@ -163,7 +173,8 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * itself. `place`: the visit that is being played. `pulling`: it only just began. `longWithout`: the board has been in view
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
  * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts. `leftToPeople`: it
- * counts nothing in this turn (see EmptyFirst). `anotherCounts`: another camera does (see countsTurn).
+ * counts nothing in this turn (see EmptyFirst). `anotherCounts`: another camera does (see countsTurn). `missing`: it left out
+ * a dart (see dartMissing).
  */
 function text({
   status,
@@ -183,6 +194,7 @@ function text({
   missed,
   hint,
   maybeOut,
+  missing,
 }: {
   status: ShownStatus;
   doubtsTwenty: boolean;
@@ -201,6 +213,7 @@ function text({
   missed: boolean;
   hint: SpotHint | null;
   maybeOut: boolean;
+  missing: boolean;
 }): CountingText {
   if (doubtsTwenty) return { status: CHECK_THE_20, line: `${PRESS_HERE}${over ? "" : " Until then, tap your darts."}` };
   if (status === "starting" || (status === "ready" && waiting && settling))
@@ -229,6 +242,8 @@ function text({
   // The camera counts three darts until it has seen an empty board, so one that stays in takes the place of a new one.
   const fromBefore = counted.darts.some((d) => d?.game !== place.game || (d.turn !== place.turn && !pulling));
   if (fromBefore) return { status: "Take all darts out", line: "Not counted? Tap below.", unsure: true, asks: true };
+  // Without a connection the board can't be tapped.
+  if (missing && connected && darts < 3) return { status: "Dart missing?", line: "Not in the score? Tap it below." };
   // Only until it counts one: a phone that works shouldn't be moved.
   const nothingYet = counted.game !== place.game && longWithout;
   if (!nothingYet && !missed) return { status: COUNTS };

@@ -70,6 +70,11 @@ it("gives the darts back when that is undone, and only then", () => {
   ends.received(state(1, "takeout"));
   ends.received(state(0, "undo"));
   expect(calls()).toBe("over,back");
+  // Also when it set a dart aside meanwhile, which counts for nobody.
+  ends.received(state(1, "takeout"));
+  ends.event({ type: "aside", aside: true });
+  ends.received(state(0, "undo"));
+  expect(calls()).toBe("over,back");
   // An undo of a dart, with nothing to give back.
   ends.received(state(0, "undo"));
   expect(calls()).toBe("");
