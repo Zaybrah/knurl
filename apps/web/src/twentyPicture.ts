@@ -1,5 +1,6 @@
 import { applyHomography, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
 import { polar } from "@knurl/rules";
+import { boardLines } from "./boardLines";
 import type { FrameSize } from "./cameraPicture";
 
 /** The part of the board's edge that people see, in mm: its width, and how far its middle is from the bull. */
@@ -36,6 +37,28 @@ export function twentyPart(points: Point[], frame: FrameSize, width: number): Ma
   const [a, b, c, d] = [by * s, -ay * s, -bx * s, ax * s];
   const [toX, toY] = [width / 2, (width * PART_MM.height) / PART_MM.width / 2];
   return [a, b, c, d, toX - a * middle.x - c * middle.y, toY - b * middle.x - d * middle.y];
+}
+
+/**
+ * The camera's picture as it is, over its whole width and in the same shape as that part, with the middle of the board
+ * halfway down. So people see what hangs beside this board, or who stands there. `view` and `lines`: the two long lines on
+ * it, as an SVG in the pixels of the camera's picture.
+ */
+export function wholeWidth(
+  points: Point[],
+  frame: FrameSize,
+  width: number,
+): { matrix: Matrix; view: string; lines: string } | null {
+  const h = homography(CALIBRATION_MM, points);
+  if (!h) return null;
+  const height = (frame.width * PART_MM.height) / PART_MM.width;
+  const top = applyHomography(h, { x: 0, y: 0 }).y - height / 2;
+  const s = width / frame.width;
+  return {
+    matrix: [s, 0, 0, s, 0, -top * s],
+    view: `0 ${top.toFixed(1)} ${frame.width} ${height.toFixed(1)}`,
+    lines: boardLines(h, true).twenty,
+  };
 }
 
 /** The two long lines, in mm from the top left of the part. */

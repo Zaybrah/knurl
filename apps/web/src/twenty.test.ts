@@ -62,7 +62,7 @@ describe("at the start", () => {
     const s = setup(true);
     expect(s.look(NONE, 3)).toBe("ccc");
     expect(s.look(board(), 20)).toBe("C" + "c".repeat(19));
-    expect(s.twenty.current()).toEqual({ doubts: false, sees: true, whose: false });
+    expect(s.twenty.current()).toEqual({ doubts: false, sees: true, whose: false, answered: false });
   });
 
   it("lets one odd check stop nobody, and says nothing about it", () => {
@@ -109,11 +109,11 @@ describe("while it doubts", () => {
     const s = setup(false);
     s.look(board(), 3);
     s.look(NONE, 4);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false, answered: false });
     s.look(NONE, 2);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: false, whose: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: false, whose: false, answered: false });
     s.look(board());
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false, answered: false });
   });
 });
 
@@ -569,11 +569,12 @@ describe("in a game", () => {
       s.look(board(), 3);
       s.look(theirs, 10);
       s.twenty.isOurs(s.twenty.place()!);
+      // From the press on, until the check is done.
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true, answered: true });
       expect(s.look(theirs)).toBe("X");
-      // Nothing else shows until that is done.
-      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true });
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true, answered: true });
       expect(s.look(taken, 3)).toBe("!Ccc");
-      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false });
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false, answered: false });
     });
 
     it("asks about the 20 when it doubts that after the answer, and counts nothing", () => {
@@ -583,7 +584,7 @@ describe("in a game", () => {
       s.twenty.isOurs(s.twenty.place()!);
       s.look(theirs);
       expect(s.look(taken, 20)).not.toMatch(/c/i);
-      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false });
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false, answered: false });
       s.twenty.answer();
       expect(s.look(taken, 2)).toBe("!cc");
     });
@@ -597,7 +598,7 @@ describe("in a game", () => {
       s.look(third);
       s.twenty.isOurs(pressed);
       expect(s.look(third, 10)).toBe(".".repeat(10));
-      expect(s.twenty.current().whose).toBe(true);
+      expect(s.twenty.current()).toMatchObject({ whose: true, answered: false });
       // And ours is still where it was.
       expect(s.look(board(), 2)).toBe("~cc");
     });

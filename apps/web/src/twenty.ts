@@ -45,6 +45,8 @@ export interface TwentyState {
   sees: boolean;
   /** It can be another board than ours, so people are asked that first. Only while it doubts. */
   whose: boolean;
+  /** A person said that it is ours. It still checks the 20 there, so nobody has to do anything now. */
+  answered: boolean;
 }
 
 /** For the camera log: what a check found, or that a person said that this is the 20. */
@@ -64,7 +66,7 @@ export type GoesOn = "on" | "gap" | "again";
  * never overruled: what someone says is the 20 stays so, for as long as the page is open and the board stays there.
  */
 export class Twenty {
-  private state: TwentyState = { doubts: false, sees: false, whose: false };
+  private state: TwentyState = { doubts: false, sees: false, whose: false, answered: false };
   private readonly listeners = new Set<() => void>();
   /** Where the board was when the camera was last sure. Null until then. */
   private sure: BoardPlace | null = null;
@@ -222,6 +224,7 @@ export class Twenty {
     this.checkedAt = -Infinity;
     this.spun = false;
     this.rounds = [];
+    this.update({});
   }
 
   /** Whether it is sure of the board that it saw last, in the place where it saw it. */
@@ -264,9 +267,9 @@ export class Twenty {
     this.update({ doubts: true });
   }
 
-  private update(next: Partial<TwentyState>): void {
-    const state = { ...this.state, ...next };
-    if ((["doubts", "sees", "whose"] as const).every((key) => state[key] === this.state[key])) return;
+  private update(next: Partial<Omit<TwentyState, "answered">>): void {
+    const state = { ...this.state, ...next, answered: this.chosen !== null };
+    if ((["doubts", "sees", "whose", "answered"] as const).every((key) => state[key] === this.state[key])) return;
     this.state = state;
     for (const listener of this.listeners) listener();
   }

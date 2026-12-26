@@ -1,6 +1,6 @@
 import { applyHomography, CALIBRATION_MM, homography, type Point } from "@knurl/detector-onnx";
-import { expect, it } from "vitest";
-import { PART_MM, twentyPart, type Matrix } from "./twentyPicture";
+import { describe, expect, it } from "vitest";
+import { PART_MM, twentyPart, wholeWidth, type Matrix } from "./twentyPicture";
 
 const FRAME = { width: 1920, height: 1080 };
 const WIDTH = 576;
@@ -54,4 +54,43 @@ it("has nothing to show when the number isn't in the picture, or without a board
   // The same homography as the lines over the picture.
   expect(homography(CALIBRATION_MM, seen(10).points)).not.toBeNull();
   expect(applyHomography(homography(CALIBRATION_MM, seen(0).points)!, { x: 0, y: 0 }).x).toBeCloseTo(960);
+});
+
+describe("the picture for whose board it is", () => {
+  it("shows the whole width as it is, with the middle of the board halfway down", () => {
+    for (const [slant, y] of [
+      [0, 300],
+      [25, 700],
+    ] as const) {
+      const { points, at } = seen(slant, { y, size: 1 });
+      const { matrix } = wholeWidth(points, FRAME, WIDTH)!;
+      expect(draw(matrix, at({ x: 0, y: 0 })).y).toBeCloseTo(HEIGHT / 2);
+      // Upright, also when the board isn't, and from edge to edge.
+      expect(draw(matrix, { x: 0, y }).x).toBeCloseTo(0);
+      expect(draw(matrix, { x: FRAME.width, y }).x).toBeCloseTo(WIDTH);
+      expect(draw(matrix, { x: FRAME.width, y }).y).toBeCloseTo(HEIGHT / 2);
+    }
+  });
+
+  it("has the two long lines where the model takes them, from the bull on", () => {
+    const { points, at } = seen(25, { y: 700, size: 1 });
+    const { view, lines } = wholeWidth(points, FRAME, WIDTH)!;
+    expect(view).toBe("0 300.0 1920 800.0");
+    const ends = [...lines.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map(([, x, y]) => ({ x: Number(x), y: Number(y) }));
+    const wire = (deg: number, r: number) =>
+      at({ x: r * Math.sin((deg * Math.PI) / 180), y: -r * Math.cos((deg * Math.PI) / 180) });
+    [wire(-9, 15.9), wire(-9, 225), wire(9, 15.9), wire(9, 225)].forEach((p, i) => {
+      expect(Math.hypot(ends[i]!.x - p.x, ends[i]!.y - p.y)).toBeLessThan(1);
+    });
+  });
+
+  it("has nothing to show without a board", () => {
+    expect(
+      wholeWidth(
+        [0, 1, 2, 3].map(() => ({ x: 5, y: 5 })),
+        FRAME,
+        WIDTH,
+      ),
+    ).toBeNull();
+  });
 });
