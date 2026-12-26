@@ -752,6 +752,104 @@ describe("two people and the computer, with a phone that loses its connection", 
     expect(counts(g)).toBe(true);
   });
 
+  describe("a camera that sees the darts of the turn before only in the computer's turn", () => {
+    const VISIT = [S20, S5, T20];
+    /** Nobody sees Ann's darts. They are tapped, somebody presses Next, and the computer is up. */
+    const tapped = (...segments: Segment[]) => {
+      const g = setup(game({ players: ["Ann", "Computer 40", "Bob"] }));
+      const c = g.camera("a");
+      g.tap(...segments);
+      g.next();
+      expect(g.player()).toBe(1);
+      return { ...g, c };
+    };
+
+    it("goes on counting when they come out, because it is clear who throws", () => {
+      const g = tapped("S20", "S5", "T20");
+      // In any order.
+      for (const [x, y] of [T20, S20, S5]) g.c.sees(x, y);
+      g.c.seesOut();
+      expect(counts(g)).toBe(true);
+    });
+
+    it("also when they come out in the next turn, or were on their way as the computer's turn ended", () => {
+      const later = tapped("S20", "S5", "T20");
+      for (const [x, y] of VISIT) later.c.sees(x, y);
+      vi.advanceTimersByTime(ITS_TURN);
+      later.c.watching();
+      expect(later.player()).toBe(2);
+      expect(later.c.seesOut()).toBe("late");
+      later.c.sees(...S5);
+      expect(later.turns().at(-1)).toBe("S5");
+
+      const crossed = tapped("S20", "S5", "T20");
+      const then = crossed.c.expectNow();
+      vi.advanceTimersByTime(ITS_TURN);
+      for (const [x, y] of VISIT) expect(crossed.c.sees(x, y, then)).toBe("late");
+      crossed.c.seesOut(then);
+      crossed.c.sees(...S5);
+      expect(crossed.turns().at(-1)).toBe("S5");
+    });
+
+    it("also after it was offline, or when another camera saw them in time", () => {
+      const away = tapped("S20", "S5", "T20");
+      away.c.goOffline();
+      for (const [x, y] of VISIT) away.c.sees(x, y);
+      away.c.seesOut();
+      away.c.comeBack();
+      expect(counts(away)).toBe(true);
+
+      const g = setup(game({ players: ["Ann", "Computer 40", "Bob"] }));
+      const [a, b] = [g.camera("a"), g.camera("b")];
+      for (const [x, y] of VISIT) a.sees(x, y);
+      g.next();
+      // Not in exactly the same places.
+      for (const [x, y] of VISIT) b.sees(x + 4, y - 3);
+      b.seesOut();
+      a.seesOut();
+      vi.advanceTimersByTime(ITS_TURN);
+      for (const c of [a, b]) c.watching();
+      a.sees(...S5);
+      b.sees(...S5);
+      expect(g.turns().at(-1)).toBe("S5");
+    });
+
+    it("but not with one that differs, or two in the place of one: that can be a new visit", () => {
+      for (const segments of [
+        ["S20", "S5", "S1"],
+        ["S20", "T20", "T20"],
+        ["S20", "S5"],
+      ] as Segment[][]) {
+        const g = tapped(...segments);
+        for (const [x, y] of VISIT) g.c.sees(x, y);
+        g.c.seesOut();
+        expect(counts(g), segments.join()).toBe(false);
+      }
+    });
+
+    it("nor when a camera saw those come out before, so that these are new ones in the same places", () => {
+      // One camera counted Ann's visit and saw it come out. Then the other one sees the same three.
+      const g = setup(game({ players: ["Ann", "Computer 40", "Bob"] }));
+      const [a, b] = [g.camera("a"), g.camera("b")];
+      for (const [x, y] of VISIT) a.sees(x, y);
+      expect(a.seesOut()).toBe("changed");
+      expect(g.player()).toBe(1);
+      vi.advanceTimersByTime(3000);
+      for (const [x, y] of VISIT) b.sees(x, y);
+      b.seesOut();
+      vi.advanceTimersByTime(ITS_TURN);
+      expect(b.sees(...S5)).toBe("late");
+
+      const one = setup(game({ players: ["Ann", "Computer 40", "Bob"] }));
+      const c = one.camera("a");
+      for (const [x, y] of VISIT) c.sees(x, y);
+      c.seesOut();
+      for (const [x, y] of VISIT) c.sees(x, y);
+      c.seesOut();
+      expect(counts({ ...one, c })).toBe(false);
+    });
+  });
+
   it("and always against one person: then there is no doubt", () => {
     const g = before({ players: ["Ann", "Computer 40"] });
     for (const [x, y] of [S20, S5, T20]) g.c.sees(x, y);
