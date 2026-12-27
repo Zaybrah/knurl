@@ -190,9 +190,13 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
   await p.tv.setViewportSize({ width: 1280, height: 720 });
   await shot(p.tv, "check-tv-long-name");
   await expect(p.status).toHaveText("Check the darts first");
-  await expect(p.line).toHaveText("Tap a wrong one to fix it.");
+  await expect(p.line).toHaveText("Wrong one? Tap it.");
   expect(await p.nameAt()).toBe(name);
   await shot(p.camera, "check-camera-320");
+  await p.camera.setViewportSize(SIZES["390x844"]);
+  await p.nameAt();
+  await shot(p.camera, "check-camera-390");
+  await p.camera.setViewportSize(SIZES["320x568"]);
   await expect(hint).toHaveText("The cameras saw a 4th dart. Tap a wrong one to fix it.");
   /** All of the text is there, and the board didn't move. */
   const fits = async () => {
