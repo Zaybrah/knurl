@@ -99,15 +99,28 @@ describe("what the computer aims at", () => {
     expect(aim(182, 2)).toBe("T20");
   });
 
-  it("starts on a double when it has to", () => {
+  it("starts on a double when it has to, also with a score that is lower than two of those", () => {
     expect(aim(501, 3, { opened: false })).toBe("D20");
+    expect(aim(42, 3, { opened: false })).toBe("D20");
+    expect(aim(41, 3, { opened: false })).toBe("D16");
+    expect(aim(41, 3, { opened: false, outMode: "straight" })).toBe("D20");
+    expect(aim(30, 3, { opened: false })).toBe("D15");
+    expect(aim(7, 3, { opened: false })).toBe("D2");
   });
 
   it("never aims at something that busts when it hits", () => {
-    for (const outMode of OUT_MODES) {
+    for (const [outMode, opened] of OUT_MODES.flatMap(
+      (o) =>
+        [
+          [o, true],
+          [o, false],
+        ] as const,
+    )) {
       for (let remaining = outMode === "straight" ? 1 : 2; remaining <= 501; remaining++) {
         for (const dartsLeft of [1, 2, 3]) {
-          const target = aim(remaining, dartsLeft, { outMode });
+          const target = aim(remaining, dartsLeft, { outMode, opened });
+          // From 1 or 3 no double fits: nobody can start there.
+          if (!opened && (remaining === 1 || (remaining === 3 && outMode !== "straight"))) continue;
           const left = remaining - segmentValue(target);
           const isFine = left === 0 ? isValidFinish(target, outMode) : left >= (outMode === "straight" ? 1 : 2);
           expect(isFine, `${outMode}: ${target} at ${remaining} with ${dartsLeft}`).toBe(true);

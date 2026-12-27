@@ -51,11 +51,19 @@ function routeFor(remaining: number, darts: number, outMode: X01Config["outMode"
 
 /** What the computer aims at. It never aims at something that busts when it hits. */
 export function computerTarget({ remaining, opened, dartsLeft, outMode }: ComputerSituation): Segment {
-  if (!opened) return "D20";
+  if (!opened) return openingDouble(remaining, outMode);
   const route = routeFor(remaining, dartsLeft, outMode);
   // With a dart to spare, 50 is easier as S10 and D20 than as the bull.
   if (route) return remaining === 50 && dartsLeft > 1 && outMode !== "straight" ? "S10" : route[0]!;
   return dartsLeft > 1 ? "T20" : lastDart(remaining, outMode);
+}
+
+/** With double in: D20, or with a very low start score one that finishes, or else one that doesn't bust. */
+function openingDouble(remaining: number, outMode: X01Config["outMode"]): Segment {
+  if (remaining <= 40 && remaining % 2 === 0) return `D${remaining / 2}` as Segment;
+  const least = outMode === "straight" ? 1 : 2;
+  const double = GOOD_LEAVES.find((v) => v <= 40 && remaining - v >= least) ?? 2;
+  return `D${double / 2}` as Segment;
 }
 
 /** The last dart of a visit without a finish: what it leaves is for the next visit. */
