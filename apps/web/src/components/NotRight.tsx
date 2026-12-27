@@ -1,6 +1,6 @@
 import type { Dart, GameState } from "@knurl/rules";
 import { Button, DartSlots } from "@knurl/ui";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { currentTurn, slotsFor } from "../format";
 import type { useFixDart } from "../useFixDart";
 import { FixRow } from "./FixRow";
@@ -19,11 +19,17 @@ export function NotRight({
   says: string | null;
   connected: boolean;
   onChoose: (index: number) => void;
-  /** Takes back the last dart, or the last visit when that was entered as a total. */
+  /** Takes back the last dart, or the last visit when that was entered as a total. Not on a camera phone. */
   onUndo?: () => void;
 }) {
   const text = useRef<HTMLParagraphElement>(null);
+  const block = useRef<HTMLElement>(null);
   const { selected } = fix;
+  // On a camera phone there is a large picture above it, and nothing where the answers come.
+  const makesRoom = selected !== null && !onUndo;
+  useEffect(() => {
+    if (makesRoom) block.current?.scrollIntoView({ block: "nearest" });
+  }, [makesRoom]);
   const last = currentTurn(game);
   const hasDarts = last.darts.length > 0;
   if (!hasDarts && !onUndo) return null;
@@ -32,7 +38,7 @@ export function NotRight({
     if (fix.answer(dart)) text.current?.focus({ preventScroll: true });
   };
   return (
-    <section className="not-right">
+    <section className="not-right" ref={block}>
       <p role="status" ref={text} tabIndex={-1} data-testid="not-right">
         {fix.question ??
           (selected

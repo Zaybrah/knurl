@@ -321,6 +321,10 @@ a {
   display: grid;
   gap: var(--k-space-2);
 }
+/* Always two lines, or the darts move under the finger that taps one. */
+.not-right > p {
+  min-height: calc(2em * var(--k-leading-body));
+}
 /* Total mode: the visit's score as one number instead of the board. */
 .phone--total {
   gap: var(--k-space-3);

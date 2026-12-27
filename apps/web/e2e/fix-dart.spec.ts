@@ -435,14 +435,15 @@ for (const [name, viewport] of [
     const says = remote.getByTestId("not-right");
     await expect(says).toHaveText("Not right? Tap the wrong dart.");
     const rematch = remote.getByRole("button", { name: "Rematch" });
-    const before = await rematch.boundingBox();
+    await last(remote, 2).scrollIntoViewIfNeeded();
+    const boxes = () => Promise.all([rematch, last(remote, 2)].map((l) => l.boundingBox()));
+    const before = await boxes();
     await shot(remote, `won-${name}`);
     await noProblems(remote, "won");
     await last(remote, 2).click();
     await expect(says).toHaveText("What was dart 2? Press it below. Tap the dart again to cancel.");
     // Nothing that people press moves away under their finger.
-    expect(await rematch.boundingBox()).toEqual(before);
-    await answer(remote, "S20").scrollIntoViewIfNeeded();
+    expect(await boxes()).toEqual(before);
     await shot(remote, `won-answers-${name}`);
     await noProblems(remote, "won, with the answers");
     await answer(remote, "S20").dblclick();
@@ -481,11 +482,13 @@ for (const [name, viewport] of [
     await g.throws("T20", "D20");
     const says = p.camera.getByTestId("not-right");
     await expect(says).toHaveText("Not right? Tap the wrong dart.");
-    await says.scrollIntoViewIfNeeded();
+    await last(p.camera, 2).scrollIntoViewIfNeeded();
     await noProblems(p.camera, "won");
     await shot(p.camera, `camera-won-${name}`);
     await last(p.camera, 2).click();
-    await answer(p.camera, "S20").scrollIntoViewIfNeeded();
+    // It scrolls by itself, so that all of the answers can be seen.
+    await expect(answer(p.camera, "No dart")).toBeInViewport({ ratio: 1 });
+    await expect(says).toBeInViewport({ ratio: 1 });
     await shot(p.camera, `camera-won-answers-${name}`);
     await noProblems(p.camera, "won, with the answers");
     await answer(p.camera, "S20").click();
