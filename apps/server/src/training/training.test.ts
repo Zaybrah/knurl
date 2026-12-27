@@ -1,215 +1,15 @@
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl/protocol/training";
+import type { TrainingPicture } from "@knurl/protocol/training";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
-import { crc32 } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app";
 import { Store } from "../store";
 import { fakeJpeg, segment } from "./fake-jpeg";
-import { TrainingStore, type DiskSpace } from "./training-store";
-
-const CODE = "a-Long-Random-Code-4711";
-const HOUR = 3_600_000;
-const START = Date.UTC(2026, 11, 23, 19, 0, 0);
-
-const cleanup: (() => Promise<void> | void)[] = [];
-afterEach(async () => {
-  for (const f of cleanup.splice(0).reverse()) await f();
-});
-
-/** Reads a ZIP that isn't compressed, by its directory at the end, as a program that opens one does. */
-function unzip(file: Buffer): Map<string, Buffer> {
-  const end = file.length - 22;
-  expect(file.toString("latin1", end, end + 4)).toBe("PK\x05\x06");
-  const out = new Map<string, Buffer>();
-  let at = file.readUInt32LE(end + 16);
-  for (let i = file.readUInt16LE(end + 10); i > 0; i--) {
-    expect(file.toString("latin1", at, at + 4)).toBe("PK\x01\x02");
-    const [crc, size, nameLength] = [
-      file.readUInt32LE(at + 16),
-      file.readUInt32LE(at + 24),
-      file.readUInt16LE(at + 28),
-    ];
-    const name = file.toString("utf8", at + 46, at + 46 + nameLength);
-    const local = file.readUInt32LE(at + 42);
-    expect(file.toString("latin1", local, local + 4)).toBe("PK\x03\x04");
-    const from = local + 30 + file.readUInt16LE(local + 26) + file.readUInt16LE(local + 28);
-    const data = file.subarray(from, from + size);
-    expect(crc32(data), name).toBe(crc);
-    out.set(name, data);
-    at += 46 + nameLength;
-  }
-  expect(at).toBe(end);
-  return out;
-}
-
-type Darts = { segment: string; auto?: true }[];
-const darts = (all: Darts) => all.map((d) => d.segment + (d.auto ? "*" : "")).join(" ");
-
-interface Options {
-  code?: string;
-  maxBytes?: number;
-  diskSpace?: () => Promise<DiskSpace>;
-  minFreeBytes?: number;
-  dir?: string;
-  now?: number;
-}
-
-let nth = 0;
-/** Every picture is another one, unless it is given. */
-const another = () => fakeJpeg(1080, 1080, { scans: [[1, 2, 3, ++nth % 251, Math.floor(nth / 251)]] });
-
-/** A server that takes training pictures, with a room in which two games were played. */
-async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, dir, now = START }: Options = {}) {
-  const base = dir ?? mkdtempSync(join(tmpdir(), "knurl-training-"));
-  if (!dir) cleanup.push(() => rmSync(base, { recursive: true, force: true }));
-  const clock = { now };
-  const started = performance.now();
-  const store = new Store(join(base, "knurl.db"), () => clock.now);
-  const app = await buildApp({
-    store,
-    now: () => clock.now,
-    // That clock, but running: otherwise the room's budget for messages would never fill up again.
-    hub: { now: () => clock.now + performance.now() - started },
-    training: {
-      dir: join(base, "training"),
-      code: code || undefined,
-      maxBytes,
-      ...(minFreeBytes && { minFreeBytes }),
-      diskSpace: diskSpace ?? (() => Promise.resolve({ free: 100e9, total: 200e9 })),
-    },
-  });
-  await app.ready();
-  let open = true;
-  const stop = async () => {
-    if (!open) return;
-    open = false;
-    await app.close();
-    store.close();
-  };
-  cleanup.push(stop);
-  if (!store.roomExists("ROOM22")) {
-    for (const room of ["ROOM22", "OTHER2"]) store.createRoom(room);
-    const config = {
-      kind: "x01",
-      players: ["Annemarie", "Bob"],
-      startScore: 501,
-      inMode: "straight",
-      outMode: "double",
-    };
-    const log = { config: { ...config, legs: 1 }, turns: [[]] } as unknown as Parameters<Store["startGame"]>[2];
-    // The middle turn is the computer's.
-    const computer = { players: ["Annemarie", "Computer"], computer: { player: 1, average: 40 } };
-    const turns = [[{ segment: "S20" }], [{ segment: "S5" }], []];
-    store.startGame("ROOM22", "g_computer", { config: { ...log.config, ...computer }, turns } as typeof log, null);
-    for (const [id, room] of [
-      ["g_first", "ROOM22"],
-      ["g_second", "ROOM22"],
-      ["g_other", "OTHER2"],
-    ] as const)
-      store.startGame(room, id, log, null);
-  }
-  const ask = (
-    method: "GET" | "POST" | "PATCH" | "DELETE",
-    path: string,
-    auth?: string,
-    body?: object,
-    address?: string,
-  ) =>
-    app.inject({
-      method,
-      url: `/api/training${path}`,
-      headers: { ...(auth && { authorization: auth }), ...(address && { "x-forwarded-for": address }) },
-      ...(body && { payload: body }),
-    });
-  const owner = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object) =>
-    ask(method, path, `Code ${code}`, body);
-  const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string; deletes: number }>();
-  const point = { x: 540, y: 200, confidence: 0.9 };
-  /** With `half`, the second half of it is only sent after that. */
-  const send = async (
-    key: string,
-    info: Partial<TrainingPicture> = {},
-    jpeg: Uint8Array = another(),
-    half?: () => Promise<unknown>,
-  ) => {
-    // A phone that has heard of every delete, unless something else is given.
-    const deletes = info.deletes ?? (await ask("GET", "/phone", `Bearer ${key}`)).json<{ deletes?: number }>().deletes;
-    const all: TrainingPicture = {
-      deletes: deletes ?? 0,
-      ...{
-        room: "ROOM22",
-        game: "g_first",
-        turn: 0,
-        why: "dart" as const,
-        age: 0,
-        board: [point, point, point, point],
-      },
-      ...{ tips: [], moved: false, model: "knurl-darts-0.1.0.onnx", app: "abc1234", ...info },
-    };
-    const body = Buffer.from(packPicture(all, jpeg));
-    async function* parts() {
-      yield body.subarray(0, body.length / 2);
-      await half!();
-      yield body.subarray(body.length / 2);
-    }
-    return app.inject({
-      method: "POST",
-      url: "/api/training/pictures",
-      headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_CONTENT_TYPE },
-      payload: half ? Readable.from(parts()) : body,
-    });
-  };
-  interface Overview {
-    used: number;
-    max: number;
-    storage: string;
-    disk: { free: number; total: number; neededFree: number };
-    evenings: {
-      id: string;
-      pictures: number;
-      phones: number[];
-      testOnly: boolean;
-      test: boolean;
-      going: boolean;
-      from: number;
-      downloaded: "yes" | "changed" | "no";
-    }[];
-    phones: { id: number; pictures: number; on: boolean }[];
-  }
-  const files = () => readdirSync(join(base, "training", "pictures")).sort();
-  return {
-    ...{ app, base, clock, ask, owner, addPhone, send, stop, files },
-    overview: async () => (await owner("GET", "/")).json<Overview>(),
-    /** The visits in a download of everything: the darts, `complete` and `check`. */
-    download: async () => {
-      const { url } = (await owner("POST", "/download")).json<{ url: string }>();
-      const files = [...unzip((await app.inject({ url })).rawPayload)];
-      const visits = files.filter(([name]) => name.endsWith("visits.jsonl")).map(([, data]) => data.toString());
-      return visits
-        .flatMap((text) => text.trim().split("\n"))
-        .map((line) => JSON.parse(line) as { darts: Darts; complete: boolean; check: boolean })
-        .map((v) => [darts(v.darts), v.complete, v.check]);
-    },
-    rows: () => {
-      const db = new DatabaseSync(join(base, "training", "training.db"));
-      const rows = db.prepare("SELECT * FROM pictures ORDER BY rowid").all() as Record<string, unknown>[];
-      db.close();
-      return rows;
-    },
-  };
-}
-
-/** All that is on the disk about training pictures. */
-const allFiles = (base: string) =>
-  readdirSync(join(base, "training"), { recursive: true, withFileTypes: true })
-    .filter((f) => f.isFile())
-    .map((f) => readFileSync(join(f.parentPath, f.name), "latin1"))
-    .join("\n");
+import { allFiles, cleanup, CODE, type Darts, darts, HOUR, START, start, unzip } from "./test-server";
+import { TrainingStore } from "./training-store";
 
 it("doesn't exist on a server without a code", async () => {
   const s = await start({ code: "" });
@@ -250,7 +50,7 @@ describe("who may do what", () => {
     expect((await s.send(a.key)).statusCode).toBe(201);
     expect((await s.send(b.key)).statusCode).toBe(201);
     expect((await s.ask("GET", "/phone", `Bearer ${a.key}`)).json()).toEqual({
-      ...{ id: a.id, pictures: 1, deletes: a.deletes, storage: "ok" },
+      ...{ id: a.id, pictures: 1, lastLog: null, link: false, allows: true, deletes: a.deletes, storage: "ok" },
     });
     for (const auth of [undefined, `Bearer ${a.key}`, `Code ${a.key}`, `Bearer ${CODE}`, "Code", CODE]) {
       for (const [method, path] of [
@@ -264,7 +64,7 @@ describe("who may do what", () => {
     for (const auth of [undefined, `Code ${CODE}`, `Bearer ${CODE}`, "Bearer x"])
       expect((await s.ask("DELETE", "/phone/pictures", auth)).statusCode).toBe(401);
     expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`)).json()).toEqual({
-      ...{ deleted: 1, deletes: expect.any(Number) as number },
+      ...{ deleted: 1, downloaded: false, deletes: expect.any(Number) as number },
     });
     expect((await s.overview()).phones.map((p) => p.pictures)).toEqual([0, 1]);
   });
@@ -416,12 +216,14 @@ describe("what is stored", () => {
     expect([res.statusCode, res.json()]).toEqual([500, { error: "The server couldn't do that" }]);
   });
 
-  it("takes none of a turn of the computer: its darts aren't in the board", async () => {
+  it("takes none of a turn of the computer, because its darts aren't in the board, but does take a log of that game", async () => {
     const s = await start();
     const { key } = await s.addPhone();
     const code = async (turn: number) => (await s.send(key, { game: "g_computer", turn })).statusCode;
     expect([await code(0), await code(1), await code(2)]).toEqual([201, 410, 201]);
     expect(s.files()).toHaveLength(2);
+    const line = { t: START, type: "frame", ms: 90, board: true, tips: [] };
+    expect((await s.sendLog(key, [line], { game: "g_computer" })).statusCode).toBe(201);
   });
 
   it("takes only a whole picture that belongs to a game of that room, and nothing extra", async () => {
