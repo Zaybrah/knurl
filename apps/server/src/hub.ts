@@ -157,6 +157,7 @@ export const FULL_TURN_MS = 2000;
  */
 interface HeldCommand {
   by: string;
+  op: string;
   board: number;
   game: string;
   turn: number;
@@ -563,6 +564,8 @@ export class Hub {
         if (!again && !this.roomAllows(room, member.board))
           return error("rate-limited", "This room is busy; slow down", msg.id);
         if (again && isQueueable(msg)) msg.expect = { ...msg.expect, ...again.expect };
+        // Sent again on the same connection, as a page does after "slow down": it is still waiting.
+        if (!again && room.held.some((c) => c.by === member.clientId && c.op === op)) return;
         const turnAhead = again || op === null ? null : this.turnAhead(room, member, msg);
         if (turnAhead !== null && isQueueable(msg)) {
           const { id: game, log } = room.game!;
@@ -571,7 +574,15 @@ export class Hub {
           // A dart from a moment too early says itself that it is for the turn before.
           const expect = msg.expect!.turn === turnAhead ? msg.expect! : { game, turn: turnAhead, darts: 0 };
           room.held.push({
-            ...{ by: member.clientId, board: member.board!, game, turn: turnAhead, leg: gameState(log).leg, isSeen },
+            ...{
+              by: member.clientId,
+              op: op!,
+              board: member.board!,
+              game,
+              turn: turnAhead,
+              leg: gameState(log).leg,
+              isSeen,
+            },
             type: msg.type,
             run: () => session.message(raw, { at, expect }),
             drop: (isOut = false) => {
@@ -747,7 +758,9 @@ export class Hub {
     // A camera saw a dart when the turn of the other home was as good as over, or after they took it back.
     const wasOver = room.reached?.game === game.id && room.reached.turn > s.turnIndex;
     if (msg.type !== "throw" || !msg.view || isTap(msg) || ahead < 0 || isHere(0) || !isHere(1)) return null;
-    if (!this.goesOver(room, s) && !wasOver) return null;
+    // Or it was, and they took a dart back in time: then the ones after the first are for the same turn as that one.
+    const isFirst = !room.held.some((c) => c.board === board && c.turn === s.turnIndex + 1);
+    if (!this.goesOver(room, s) && !wasOver && isFirst) return null;
     return this.partOf(room, board).cameras.mayBeFromBefore(msg.dart, s) ? null : s.turnIndex + 1;
   }
 

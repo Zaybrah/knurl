@@ -142,6 +142,26 @@ describe("a dart thrown a moment too early", () => {
     expect([g.up(), g.turns()]).toEqual(["Bob", ["S1 S1 S20", "T20 T3"]]);
   });
 
+  it("also the next ones, when Ann takes her last dart back before her turn was over", () => {
+    const g = almostOver();
+    const b = g.camera(2, "b");
+    expect(b.sees(0, -103)).toBe(WAITS);
+    g.ann.send({ type: "undo" });
+    expect(g.turns()).toEqual(["S1 S1"]);
+    const others: [number, number][] = [
+      [0, 100],
+      [60, 60],
+    ];
+    for (const at of others) {
+      g.clock.now += 1500;
+      expect(b.sees(...at)).toBe(WAITS);
+    }
+    tap(g.ann, "S20");
+    g.clock.now += FULL_TURN_MS;
+    expect([g.up(), g.turns()[1]!.split(" ")]).toEqual(["Bob", expect.arrayContaining(["T20", "T3"])]);
+    expect(g.turns()[1]!.split(" ")).toHaveLength(3);
+  });
+
   it("not when the leg was won after all", () => {
     const g = almostOver([1, 2], 42);
     const b = g.camera(2, "b");
@@ -334,6 +354,22 @@ describe("a home that was offline while the other one took its turn back", () =>
     expect(other.turns()).toEqual(["", "S1", "S20"]);
   });
 
+  it("what a phone sends again on the same connection is still waiting, and is said once", () => {
+    const g = away();
+    const queue = (["S20", "S5", "T1"] as const).map((segment, i) => ({
+      ...{ type: "throw", id: `q${i}`, op: `q${i}`, dart: { segment } },
+      expect: { ...g.at(i), ...(i > 0 && { after: `q${i - 1}` }) },
+    }));
+    const next = { type: "takeout", id: "q3", op: "q3", expect: { ...g.at(3), after: "q2" } };
+    // As the page after "slow down": the whole queue, three times.
+    for (let i = 0; i < 3; i++) for (const m of [...queue, next]) g.ann.send(m);
+    expect(g.ann.errors()).toEqual([]);
+    expect(g.ann.state().held).toEqual({ turn: 2, darts: 3, complete: true });
+    g.bob.next();
+    expect([g.up(), g.turns()]).toEqual(["Bob", ["", "S1", "S20 S5 T1", ""]]);
+    expect(g.ann.errors()).toEqual([]);
+  });
+
   it("not for a turn in a leg that never was", () => {
     const g = twoHomes({ ...x01([1, 2], 40), legs: 2 });
     tap(g.ann, "D20");
@@ -465,6 +501,10 @@ function evening(seed: number, boards: number[]) {
       home.isOnline = false;
       offline++;
     } else if (!home.isOnline && what < 0.35) connect(home);
+    // As the page after "slow down": everything that has no answer yet, on the same connection.
+    else if (home.isOnline && home.queue.length > 0 && what < 0.3)
+      for (let again = 1 + Math.floor(random() * 3); again > 0; again--)
+        for (const e of [...home.queue]) sends(home, e);
     else if (isUp && darts < 3 && what < 0.8) {
       const dart = { segment: "S1", x: (spot % 200) - 100, y: Math.floor(spot / 200) };
       spot++;
