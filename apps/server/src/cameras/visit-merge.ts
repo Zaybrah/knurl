@@ -1,11 +1,18 @@
 import { DARTS_PER_TURN, type Dart } from "@knurl/rules";
 import { BURST_MS, ONE_EACH_MM, type MergeRules } from "./rules";
-import { areNeighbours, combined, gapMm, stronger, type Sighting } from "./sighting";
+import { areNeighbours, combined, gapMm, outsideMm, stronger, type Sighting } from "./sighting";
 
 /** Two cameras' readings of one dart are at most this far apart, unless one of them has the wrong spot. */
 export const MATCH_MM = 15;
 /** A finger is less exact: a tapped dart in the same segment may be this far from where a camera sees it. */
 export const TAP_MATCH_MM = 25;
+/**
+ * A person sees in which segment a dart is, and a camera can read one next to a wire on the other side of it. So this far
+ * outside the segment that was tapped, and from the tap, it can still be that dart. Of a dart that was typed only the
+ * segment is known, so there it has to be closer: otherwise more new darts are taken for it. Chosen with random visits,
+ * for cameras that are 1.5 and 3 mm off.
+ */
+const ACROSS_MM = { tapped: { outside: 5, tap: 15 }, typed: { outside: 3, tap: Infinity } };
 /** A camera may change a dart this long after it was first counted; from then on only people can. */
 export const SETTLE_MS = 2000;
 /** More than a camera can see in a visit, and more cameras than a room holds: these keep the pairing cheap. */
@@ -250,8 +257,8 @@ export class VisitMerge {
 
   private takeHeld(dart: Dart): Held | undefined {
     const fits = this.held
-      .filter((h) => h.seen.segment === dart.segment && (gapMm(h.seen, dart) ?? 0) <= TAP_MATCH_MM)
-      .sort((a, b) => (gapMm(a.seen, dart) ?? 0) - (gapMm(b.seen, dart) ?? 0));
+      .filter((h) => tapMm(h.seen, dart) !== null)
+      .sort((a, b) => tapMm(a.seen, dart)! - tapMm(b.seen, dart)!);
     this.held = this.held.filter((h) => h !== fits[0]);
     return fits[0];
   }
@@ -458,12 +465,17 @@ export class VisitMerge {
     if (!fit) {
       const better = known.find((t) => {
         const earlier = t.by.get(key);
+        // A tapped dart is the one that fits the tap best, however much later that comes.
+        if (earlier && this.isOwnTap(t, key)) {
+          return (fitMm(sighting, asTapped(t)) ?? Infinity) < (fitMm(earlier, asTapped(t)) ?? Infinity);
+        }
         // Only one it was matched with, not one it added itself.
         if (!earlier || sighting.at - earlier.at > BURST_MS || (t.by.size === 1 && t.seen === earlier)) return false;
         return (fitMm(sighting, t) ?? Infinity) < (fitMm(earlier, t) ?? Infinity);
       });
       if (!better) return sighting;
       const earlier = better.by.get(key);
+      if (this.isOwnTap(better, key)) better.seen = sighting;
       better.by.set(key, sighting);
       return earlier;
     }
@@ -472,17 +484,24 @@ export class VisitMerge {
     return undefined;
   }
 
+  /** A tapped dart in the score that only this camera has seen: that says nothing about which one was meant. */
+  private isOwnTap(track: Track, key: string): boolean {
+    return track.by.size === 1 && track.by.has(key) && this.counted.some((c) => c === track && c.tapped);
+  }
+
   /** Pairs a camera's sightings with the darts they can be. Returns the one left over, if any. */
   private pair(key: string, known: readonly Track[]): Sighting | undefined {
     const mine = this.sightings.get(key)!;
+    const own = known.map((t) => this.isOwnTap(t, key));
     const trackOf = pairSightings(
       mine,
-      known.map((t) => ({ track: t, required: t.by.size === 1 && t.by.has(key) })),
+      known.map((t, i) => ({ track: own[i] ? asTapped(t) : t, required: t.by.size === 1 && t.by.has(key) })),
     );
     for (const t of known) t.by.delete(key);
     trackOf.forEach((t, i) => {
       if (t < 0) return;
       known[t]!.by.set(key, mine[i]!);
+      if (own[t]) known[t]!.seen = mine[i]!;
       known[t]!.seen ??= mine[i]!;
     });
     return mine[trackOf.indexOf(-1)];
@@ -560,14 +579,29 @@ function cameWith(counted: Track, held: Track): boolean {
 
 const canChange = (t: Counted, now: number) => !t.byHand && now - t.since <= SETTLE_MS;
 
+/** With only what the person said, for when the sighting that it was taken for can be of another dart. */
+const asTapped = (t: Track): Track => ({ ...t, seen: null });
+
+/**
+ * How far a sighting is from a dart that a person entered, or null when it can't be that dart. In another segment it is
+ * always further than in the same one.
+ */
+function tapMm(s: Sighting, dart: Track["dart"]): number | null {
+  const tap = gapMm(s, dart);
+  if (s.segment === dart.segment) return tap === null ? TAP_MATCH_MM : tap <= TAP_MATCH_MM ? tap : null;
+  // A detector that gives no place can mean any dart in the segment beside it.
+  if (s.x === undefined || s.y === undefined) return null;
+  const most = ACROSS_MM[dart.x === undefined ? "typed" : "tapped"];
+  const outside = outsideMm(s.x, s.y, dart.segment);
+  return outside <= most.outside && (tap ?? 0) <= most.tap ? TAP_MATCH_MM + outside : null;
+}
+
 /** How far a sighting is from a dart, in mm, or null when it can't be that dart. */
 function fitMm(s: Sighting, t: Track & { byHand?: boolean }): number | null {
   const mm = t.seen && gapMm(s, t.seen);
   if (typeof mm === "number" && mm <= MATCH_MM) return mm;
-  if (t.byHand && s.segment === t.dart.segment) {
-    const tap = gapMm(s, t.dart) ?? TAP_MATCH_MM;
-    if (tap <= TAP_MATCH_MM) return tap;
-  }
+  const tap = t.byHand && (!t.seen || s.segment === t.dart.segment) ? tapMm(s, t.dart) : null;
+  if (tap !== null) return tap;
   // Without a position there is only the segment to go by, or a neighbour when the dart is next to a wire.
   if (!t.seen || mm !== null) return null;
   if (s.segment === t.seen.segment) return MATCH_MM;

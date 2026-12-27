@@ -1,4 +1,4 @@
-import { BOARD_NUMBERS, segmentAt, type BoardNumber, type Segment } from "@knurl/rules";
+import { BOARD, BOARD_NUMBERS, sectorAngle, segmentAt, type BoardNumber, type Segment } from "@knurl/rules";
 import { AVERAGE_MM } from "./rules";
 
 /** One dart as one camera reported it. */
@@ -40,6 +40,37 @@ export function combined(readings: readonly [Sighting, ...Sighting[]]): Sighting
   const mean = (of: (r: Sighting) => number) => near.reduce((sum, r) => sum + of(r), 0) / near.length;
   const [x, y] = [mean((r) => r.x!), mean((r) => r.y!)];
   return { ...best, x, y, segment: segmentAt(x, y) };
+}
+
+/** How far a place lies outside a segment, in mm: 0 in it. */
+export function outsideMm(x: number, y: number, segment: Segment): number {
+  const r = Math.hypot(x, y);
+  const { innerBull, outerBull, trebleOuter, doubleOuter, ringWidth } = BOARD;
+  const ring = (inner: number, outer: number) => Math.max(inner - r, r - outer, 0);
+  if (segment === "DB") return ring(0, innerBull);
+  if (segment === "SB") return ring(innerBull, outerBull);
+  if (segment === "MISS") return ring(doubleOuter, Infinity);
+  const from = sectorAngle(Number(segment.slice(1)) as BoardNumber);
+  // From the middle of the sector, on either side.
+  const angle = Math.abs((((Math.atan2(x, -y) * 180) / Math.PI - from + 540) % 360) - 180);
+  const beside = Math.max(0, angle - 9) * (Math.PI / 180);
+  const [treble, double] = [trebleOuter - ringWidth, doubleOuter - ringWidth];
+  const areas: Record<string, [number, number][]> = {
+    S: [
+      [outerBull, treble],
+      [trebleOuter, double],
+    ],
+    T: [[treble, trebleOuter]],
+    D: [[double, doubleOuter]],
+  };
+  return Math.min(
+    ...areas[segment[0]!]!.map(([inner, outer]) => {
+      if (beside === 0) return ring(inner, outer);
+      // The nearest point is on the wire beside it.
+      const along = Math.min(outer, Math.max(inner, r * Math.cos(Math.min(beside, Math.PI / 2))));
+      return Math.hypot(r * Math.cos(beside) - along, r * Math.sin(beside));
+    }),
+  );
 }
 
 /** Whether two segments share a wire, so that a dart next to it can be read as either. */
