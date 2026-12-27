@@ -627,7 +627,10 @@ export class CameraVisits {
     if (cmd.type === "undo" && sameTurn) this.merges.get(before.turnIndex)?.undoLast();
     if (takenOut) this.current(before).takenOut(cmd.index);
     // Someone wants to go on with this visit: a takeout from before that no longer ends it.
-    if (cmd.type === "undo" || isBack) for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;
+    // With two boards that says nothing about an earlier turn at this one: its darts are out.
+    const isAgain = (v: View) => this.board === undefined || v.turn >= after.turnIndex;
+    if (cmd.type === "undo" || isBack)
+      for (const v of this.views.values()) if (v.out !== undefined && isAgain(v)) v.turn = -1;
     if (left > 0) {
       this.nobodys = true;
       for (const v of this.views.values()) Object.assign(v, { turn: -1, dropped: true });
