@@ -47,4 +47,18 @@ made_up/night.ps1 -Work <knurl-work> -Python <python> -Device cuda -Init <0.2.0 
 
 - It can be stopped and started again. The end times are fixed at the first start.
 - `--fixed_share` in `train.py` keeps the share of made-up pictures at 45% of a round, however many there are.
-- `steady.py` counts how often a dart drops out of sight over 24 looks at the same picture, and the false darts beside real ones and on empty boards.
+- `steady.py` counts how often a dart drops out of sight over 24 looks at the same picture, and the false darts beside real ones and on empty boards. It gives the figures for the model alone, and as the camera page counts: without a weak tip beside a surer one.
+
+## False tips on the darts themselves
+
+Most of the false tips of 0.3.0 are on a dart that is really there: the corner of a flight, or the place where the steel point comes out of the barrel. In the training a mistake close to a real tip even counts less than one elsewhere. For made-up pictures those places are known, so there a mistake can count more:
+
+```powershell
+python made_up/on_darts.py train train2 train3 --sheet   # works out the places from scenes.json, and draws some to look at
+python train.py ... --weigh_darts 4                      # or -WeighDarts 4 for night.ps1, which also runs on_darts.py
+```
+
+- A false tip at one of those places counts four times as much as one on an empty part of the board. Within 4 mm of any real tip nothing changes: there it is a tip that is a little off.
+- `on_darts.py` needs the `scenes.json` of the pictures, and stops when it doesn't belong to them.
+- DeepDarts photos have no such places, because nobody marked them.
+- Without `--weigh_darts` the training is the same as before, to the last bit. Whether the weight helps hasn't been measured yet.
