@@ -516,8 +516,20 @@ test("on a short screen the last visit comes when somebody asks for it", async (
   // All in one row.
   expect(before[3]!.height).toBeLessThanOrEqual(48);
   await back.click();
-  await expect(hint(remote)).toHaveText("Ann's last visit. Tap the wrong dart.");
+  await expect(hint(remote)).toHaveText("Ann's last visit. Tap the wrong dart, or Last visit to go back.");
+  expect(await hint(remote).evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
   await expect(last(remote, 1)).toContainText("T20");
+  // A dart of Bob can't be added by mistake, but his turn can end.
+  await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "true");
+  await expect(remote.getByRole("button", { name: "Miss", exact: true })).toBeDisabled();
+  await expect(remote.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+  await expect(remote.getByRole("button", { name: "Next player" })).toBeEnabled();
+  await tap(remote, "S3");
+  await remote.waitForTimeout(300);
+  expect(await g.turns()).toEqual(["T20 S20 S1", "S7"]);
+  await remote.getByText("Type a dart").click();
+  await expect(remote.getByLabel("Type a dart")).toBeDisabled();
+  await remote.getByText("Type a dart").click();
   expect(await boxes()).toEqual(before);
   await noProblems(remote, "looking back");
   await shot(remote, "last-visit-320x568");
@@ -530,6 +542,7 @@ test("on a short screen the last visit comes when somebody asks for it", async (
   await back.click();
   await last(remote, 2).click();
   await expect(hint(remote)).toHaveText(HINT(2));
+  await expect(remote.locator(".remote-board")).toHaveAttribute("aria-disabled", "false");
   await shot(remote, "last-visit-answers-320x568");
   await answer(remote, "S5").click();
   await expect.poll(g.turns).toEqual(["T20 S5 S1", "S7"]);

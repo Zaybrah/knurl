@@ -314,10 +314,13 @@ export function Remote({ code }: { code: string }) {
   // when somebody asks for them.
   const picked = selected?.stays ? turnAt(game, selected.turn) : undefined;
   const moment = `${snapshot!.id} ${game.turnIndex} ${current.darts.length} ${current.entered !== undefined}`;
-  const looksBack = lookedBack === moment;
+  // After a fourth dart it is there by itself, and the board goes on for the next player.
+  const looksBack = lookedBack === moment && connected && lastVisitHidden && !totalMode && !lastHadFourth;
   const inSlots =
     (lastVisitHidden && !totalMode && (picked ?? (lastHadFourth || looksBack ? previous : null))) || current;
   const lastIsShown = inSlots.turn !== game.turnIndex;
+  // With somebody else's darts in the slots, a tap on the board looks like one for those.
+  const canThrow = canScore && (selected !== null || !looksBack);
 
   const at = () => expectFrom(snapshot!.id, game);
   /** False when it asks something first, or does nothing. Null: it was never a dart. */
@@ -399,7 +402,7 @@ export function Remote({ code }: { code: string }) {
   };
 
   // The board takes taps while a dart can go in: during a visit (also offline), or to correct a dart.
-  const boardActive = canScore && (!game.turnClosed || (selected !== null && connected));
+  const boardActive = canThrow && (!game.turnClosed || (selected !== null && connected));
   const lastQueued = room.pending.at(-1);
   const canUndo = connected || (lastQueued !== undefined && !lastQueued.sent);
   const waitingCount = room.pending.length;
@@ -546,7 +549,7 @@ export function Remote({ code }: { code: string }) {
             </div>
           ) : (
             <p
-              className={`remote-hint${selected ? " is-correcting" : offline || room.queueFull ? " is-problem" : finish || hadFourth || missing || (looksBack && lastIsShown) || (asksOut && !game.turnClosed) ? " is-news" : ""}`}
+              className={`remote-hint${selected ? " is-correcting" : offline || room.queueFull ? " is-problem" : finish || hadFourth || missing || looksBack || (asksOut && !game.turnClosed) ? " is-news" : ""}`}
               data-testid="remote-hint"
             >
               {room.queueFull
@@ -559,8 +562,8 @@ export function Remote({ code }: { code: string }) {
                     : selected
                       ? (fix.question ??
                         `What was dart ${selected.index + 1}? Press it below${totalMode ? "" : ", or tap the board"}. Tap the dart again to cancel.`)
-                      : looksBack && lastIsShown
-                        ? `${players[inSlots.player]}'s last visit. Tap the wrong dart.`
+                      : looksBack
+                        ? `${players[inSlots.player]}'s last visit. Tap the wrong dart, or Last visit to go back.`
                         : finish
                           ? "The camera isn't counting this turn. Tap the rest, then press Next player."
                           : asksOut && !game.turnClosed
@@ -624,7 +627,7 @@ export function Remote({ code }: { code: string }) {
               <Undo2 aria-hidden="true" /> Undo
             </Button>
             {!totalMode && (
-              <Button onClick={() => enter({ segment: "MISS" })} disabled={!canScore}>
+              <Button onClick={() => enter({ segment: "MISS" })} disabled={!canThrow}>
                 Miss
               </Button>
             )}
@@ -650,9 +653,9 @@ export function Remote({ code }: { code: string }) {
                   setTyped(e.target.value);
                   setTypedError(false);
                 }}
-                disabled={!canScore}
+                disabled={!canThrow}
               />
-              <Button type="submit" disabled={!canScore}>
+              <Button type="submit" disabled={!canThrow}>
                 Enter
               </Button>
             </form>
@@ -671,7 +674,7 @@ export function Remote({ code }: { code: string }) {
               type="button"
               className="label look-back"
               aria-pressed={lastIsShown}
-              disabled={!connected || !previous || previous.entered !== undefined}
+              disabled={!connected || !previous || previous.entered !== undefined || lastHadFourth}
               onClick={() => {
                 setToast(null);
                 fix.cancel();
