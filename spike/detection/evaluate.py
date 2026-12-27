@@ -126,7 +126,7 @@ def run_model(net, ds, batch=16, dart_thresh=0.3, stride=4, device="cpu", worker
     return records
 
 
-def run_onnx(path, ds, dart_thresh=0.3, stride=4, threads=4):
+def run_onnx(path, ds, dart_thresh=0.3, stride=4, threads=4, max_darts=3):
     """Run an exported ONNX model one image at a time on the CPU; also returns ms per image."""
     import onnxruntime as ort
 
@@ -142,7 +142,7 @@ def run_onnx(path, ds, dart_thresh=0.3, stride=4, threads=4):
         times.append((time.perf_counter() - t) * 1000)
         n = int(tgt["n"])
         xy = tgt["xy"][:n].numpy().astype(np.float64)
-        cal, cal_conf, darts, conf = decode(peaks[0], off[0], stride, dart_thresh)
+        cal, cal_conf, darts, conf = decode(peaks[0], off[0], stride, dart_thresh, max_darts)
         records.append({"gt_cal": xy[:4], "gt_darts": xy[4:], "cal": cal, "darts": darts, "cal_conf": cal_conf, "conf": conf})
     return records, times
 

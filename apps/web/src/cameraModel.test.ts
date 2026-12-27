@@ -2,7 +2,7 @@ import manifest from "@knurl/detector-onnx/model.json";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dropOldModels, MODEL_URL } from "./cameraModel";
 
-const OLD = ["0.1.0", "0.2.0"].map((version) => `/models/knurl-darts-${version}.onnx`);
+const OLD = ["0.1.0", "0.2.0", "0.3.0"].map((version) => `/models/knurl-darts-${version}.onnx`);
 /** What the browser's cache has, and what the server has. */
 let cached: Set<string>;
 let served: Set<string>;
