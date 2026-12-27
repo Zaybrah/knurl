@@ -56,6 +56,11 @@ export class EmptyFirst {
     private readonly onLeft: (turn: string | null) => void = () => undefined,
   ) {}
 
+  /** Whether it hasn't seen an empty board yet: what the camera sees can be from before it started. */
+  isWaiting(): boolean {
+    return this.waiting;
+  }
+
   /** Each look of the model, before the events that follow from it. */
   look(look: Look): void {
     if (this.isUpToPeople() || !this.waits()) return;

@@ -2906,6 +2906,189 @@ describe("a correction that changes who won the leg, while a camera watches", ()
       expect(turn()).toBe("S20 S5 S3");
     });
 
+    describe("and the phone is away for a while after that", () => {
+      /** Ann throws her last dart, Bob a whole visit, Ann a whole visit, and so on. Nobody taps. */
+      const away = (dartsAway: number, tookOut: number) => {
+        const g = takenBack();
+        const { c } = g;
+        /** Who threw what, by segment: each of them always throws at other numbers. */
+        const by = { S3: 0, S17: 0, S2: 0, S6: 0, S9: 1, S12: 1, S14: 1 } as Record<Segment, number>;
+        const throws = { 0: ["S3", "S17", "S2"], 1: ["S9", "S12", "S14"] } as Record<number, Segment[]>;
+        let [who, thrown, inVisit] = [0, 0, 0];
+        const step = () => {
+          const full = thrown === 0 ? 1 : 3;
+          if (inVisit === full) {
+            c.takeout();
+            [who, inVisit] = [1 - who, 0];
+            thrown++;
+          } else c.sees(...at(throws[who]![inVisit++]!));
+        };
+        c.goOffline();
+        c.takeout();
+        while (thrown < tookOut) step();
+        for (let i = 0; i < dartsAway; i++) step();
+        const answers = c.comeBack();
+        const isRight = () =>
+          g.phone.lastState().game!.turns.forEach((t, i) => {
+            for (const d of Array.isArray(t) ? t : [])
+              if (d.segment in by) expect(by[d.segment], `${d.segment} in turn ${i}`).toBe(i % 2);
+          });
+        return { ...g, step, answers, isRight };
+      };
+
+      it.each([1, 2, 3, 4].flatMap((turns) => [0, 1, 2].map((darts) => [turns, darts] as const)))(
+        "for %d whole turns and %d darts: nobody gets a dart of the other",
+        (turns, darts) => {
+          const { step, answers, isRight, turn } = away(darts, turns);
+          expect(new Set(answers)).toEqual(new Set(["late"]));
+          for (let i = 0; i < 12; i++) {
+            step();
+            isRight();
+          }
+          expect(turn()).toBe("S20 S5");
+        },
+      );
+
+      it("no turn: then it is sure that she throws, and it goes on", () => {
+        const { step, isRight, turn, player } = away(0, 0);
+        step();
+        expect(turn()).toBe("S20 S5 S3");
+        step();
+        expect(player()).toBe(1);
+        isRight();
+      });
+
+      describe("and it was away already when the win was taken back", () => {
+        /** The same, but the camera loses its connection just before the correction. */
+        const awayBefore = () => {
+          const g = setup({ ...x01(), startScore: 60, legs: 2 });
+          const c = g.camera("a");
+          c.status("watching");
+          c.sees(...at("S20"));
+          c.sees(...at("D20"));
+          c.takeout();
+          c.sees(...at("S19"));
+          c.sees(...at("S7"));
+          expect(g.turn()).toBe("S19 S7");
+          c.goOffline();
+          g.phone.send({ type: "correct", turn: 0, index: 1, dart: { segment: "S5" } });
+          c.takeout();
+          return { ...g, c };
+        };
+
+        it("goes on when only the darts came out that were in the board", () => {
+          const { c, turn, player } = awayBefore();
+          expect(c.comeBack()).toEqual(["late"]);
+          expect(c.sees(...at("S3"))).toBe("changed");
+          expect(turn()).toBe("S20 S5 S3");
+          expect(c.takeout()).toBe("changed");
+          expect(player()).toBe(1);
+          c.sees(...at("S9"));
+          expect(turn()).toBe("S9");
+        });
+
+        it("misses a dart that it saved up as well, but still knows who throws", () => {
+          const { c, turn, player } = awayBefore();
+          c.sees(...at("S3"));
+          expect(c.comeBack()).toEqual(["late", "late"]);
+          expect(turn()).toBe("S20 S5");
+          expect(c.takeout()).toBe("changed");
+          expect(player()).toBe(1);
+          c.sees(...at("S9"));
+          expect(turn()).toBe("S9");
+        });
+
+        it("counts nothing once a whole turn went by", () => {
+          const { c, turn, player } = awayBefore();
+          c.sees(...at("S3"));
+          c.takeout();
+          expect(new Set(c.comeBack())).toEqual(new Set(["late"]));
+          expect(c.sees(...at("S9"))).toBe("late");
+          expect(c.takeout()).toBe("late");
+          expect(player()).toBe(0);
+          expect(turn()).toBe("S20 S5");
+        });
+      });
+
+      it("goes on once somebody has ended the turn", () => {
+        const { c, tap, next, turn, player } = away(1, 1);
+        tap("S3");
+        expect(turn()).toBe("S20 S5 S3");
+        // Bob's darts can be in the board: they don't end Ann's turn either.
+        c.takeout();
+        expect(player()).toBe(0);
+        next();
+        expect(player()).toBe(1);
+        expect(c.sees(...at("S12"))).toBe("changed");
+        expect(c.takeout()).toBe("changed");
+        expect(player()).toBe(0);
+      });
+
+      it("doesn't matter when another camera saw it all", () => {
+        const { c, other, turn, player } = takenBack(["a", "b"]);
+        c.goOffline();
+        c.takeout();
+        other!.takeout();
+        c.sees(...at("S3"));
+        other!.sees(...at("S3"));
+        expect(turn()).toBe("S20 S5 S3");
+        c.takeout();
+        other!.takeout();
+        c.sees(...at("S9"));
+        other!.sees(...at("S9"));
+        c.comeBack();
+        expect(player()).toBe(1);
+        expect(turn()).toBe("S9");
+        c.sees(...at("S12"));
+        other!.sees(...at("S12"));
+        expect(turn()).toBe("S9 S12");
+        c.takeout();
+        other!.takeout();
+        // From its next visit on, the phone that was away counts again too.
+        expect(player()).toBe(0);
+        expect(c.sees(...at("S6"))).toBe("changed");
+        expect(turn()).toBe("S6");
+      });
+
+      it("doesn't matter either when another camera is watching and saw no takeout after the first one", () => {
+        const { c, other, turn } = takenBack(["a", "b"]);
+        c.goOffline();
+        c.takeout();
+        other!.takeout();
+        // This one was wrong about these two.
+        c.sees(...at("S3"));
+        c.takeout();
+        c.comeBack();
+        expect(other!.sees(...at("S12"))).toBe("changed");
+        expect(turn()).toBe("S20 S5 S12");
+      });
+
+      it("changes nothing in a turn that no correction went back to", () => {
+        const g = setup({ ...x01(), startScore: 60, legs: 2 });
+        const c = g.camera("a");
+        c.status("watching");
+        c.goOffline();
+        c.takeout();
+        c.sees(...at("S9"));
+        c.takeout();
+        c.comeBack();
+        expect(c.sees(...at("S12"))).toBe("changed");
+        expect(g.turn()).toBe("S12");
+      });
+
+      it("is over in the next game", () => {
+        const { c, phone, turn } = away(1, 1);
+        phone.send({ type: "game.start", config: x01() });
+        c.goOffline();
+        c.takeout();
+        c.sees(...at("S9"));
+        c.takeout();
+        c.comeBack();
+        expect(c.sees(...at("S12"))).toBe("changed");
+        expect(turn()).toBe("S12");
+      });
+    });
+
     it("people can go on at once, and end the turn", () => {
       const { c, tap, next, turn, player } = takenBack();
       tap("S15");

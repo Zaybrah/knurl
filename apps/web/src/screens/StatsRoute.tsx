@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { NotFound } from "../components/NotFound";
 import { legacyStatsName, statsName, statsPath } from "../routes";
-import { Stats } from "./Stats";
+import { hasStats, Stats } from "./Stats";
 
 /**
  * /r/:code/stats/:id. An id that is not a valid player id may be a link from before player ids
@@ -26,11 +26,11 @@ function LegacyStatsLink({ code, name }: { code: string; name: string }) {
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/rooms/${encodeURIComponent(code)}/players/${encodeURIComponent(name)}/stats`)
-      .then((res) => (res.ok ? (res.json() as Promise<{ games: number }>) : null))
+      .then((res) => (res.ok ? (res.json() as Promise<Parameters<typeof hasStats>[0]>) : null))
       .then(
         (s) => {
           if (cancelled) return;
-          if (s && s.games > 0) navigate(statsPath(code, name), { replace: true });
+          if (s && hasStats(s)) navigate(statsPath(code, name), { replace: true });
           else setMissing(true);
         },
         () => !cancelled && setMissing(true),

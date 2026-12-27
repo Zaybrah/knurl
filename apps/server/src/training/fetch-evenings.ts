@@ -1,0 +1,477 @@
+/**
+ * Fetches the evenings with training pictures and camera logs that are new or changed on a Knurl server, for whoever has
+ * its private code. Nothing is deleted there. A copy here is only deleted when someone deleted it there on purpose, and
+ * never because the server lost it: this may be the only one left. On its own, without a build:
+ *
+ *   node apps/server/src/training/fetch-evenings.ts --server https://… --code-file … --to …
+ *
+ * It prints one line per evening, and keeps those in summary.txt: how much there is of what, and nothing about who played.
+ */
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { crc32 } from "node:zlib";
+
+/** What is used of the list at /api/training. */
+interface Listed {
+  id: string;
+  version: number;
+  from: number;
+  to: number;
+  /** Pictures and parts of logs: how many there are, and how many were deleted on purpose. */
+  files: number;
+  removed: number;
+  takenBack: TakenBack[];
+  pictures: number;
+  /** In the order in which the download calls them A, B and so on. */
+  phones: number[];
+  testOnly: boolean;
+  /** Of these phones nothing is for training, whatever `testOnly` says. */
+  testPhones: number[];
+  going: boolean;
+}
+/** How often all of a phone was deleted from an evening, or with 0 as the phone a single picture. */
+interface TakenBack {
+  phone: number;
+  times: number;
+}
+interface Gone {
+  id: string;
+  copies: boolean;
+  /** Nobody deleted it: the server lost it. */
+  lost: boolean;
+  takenBack: TakenBack[];
+}
+/** What an evening was like when it was fetched. `line`: for summary.txt. */
+interface Fetched extends Pick<Listed, (typeof KEYS)[number] | "takenBack" | "phones"> {
+  line: string;
+}
+
+export interface Options {
+  server: string;
+  code: string;
+  /** The folder for all evenings. Never one in a repository: people can be in the pictures. */
+  to: string;
+  /** Also an evening that can still get more. */
+  going?: boolean;
+  /** Also delete the copies of evenings that the owner deleted as a whole. By itself it only says so: perhaps he made room. */
+  deleteCopies?: boolean;
+  say?: (line: string) => void;
+}
+
+const KINDS = ["training", "test-only"] as const;
+/** With a line for each file, and the phone that it is from. */
+const LISTS = ["pictures.jsonl", "logs.jsonl"] as const;
+/** In both folders of an evening that is partly only for testing: which phone is where. */
+const SPLIT_FILE = "split.jsonl";
+const letter = (i: number) => String.fromCharCode(65 + i);
+// The server isn't trusted to choose what is written or deleted here: it can be another one than someone thinks.
+/** An evening, as the server names it. It becomes part of a path. */
+const ID = /^[0-9a-f]{12}$/;
+/** What a download has. */
+const NAME = /^(training|test-only)\/(\d{4}-\d\d-\d\d-[0-9a-f]{12})\/([\w-]+\.(?:jpg|jsonl))$/;
+/** What a run that was stopped can leave here. Nothing else: the folder can have files of someone else. */
+const LEFT = /^(\.part-[0-9a-f]{12}|(README\.txt|fetched\.json|summary\.txt)\.part)$/;
+
+export async function fetchEvenings(o: Options): Promise<void> {
+  const { server, code, to, going = false, deleteCopies = false, say = console.log } = o;
+  const api = new URL("/api/training/", server);
+  const isLocal = ["localhost", "127.0.0.1", "[::1]"].includes(api.hostname);
+  if (api.protocol !== "https:" && !isLocal) throw new Error("The server's address has to start with https://");
+  // The server's own rule. Otherwise `fetch` refuses it, and says so with all of it in the message.
+  if (!/^[\x21-\x7e]{20,200}$/.test(code))
+    throw new Error("That isn't a private code: the file must have only the code in it, and nothing below or above it");
+  const folder = resolve(to);
+  for (let up = folder; ; up = dirname(up)) {
+    if (existsSync(join(up, ".git"))) throw new Error(`${folder} is in a git repository: choose another folder`);
+    if (up === dirname(up)) break;
+  }
+  const ask = async (path: string) => {
+    // Not followed: the code is for this server only.
+    const o = { headers: { authorization: `Code ${code}` }, redirect: "manual" } as const;
+    const res = await fetch(new URL(path, api), o).catch((e: unknown) => {
+      const { code: why } = ((e as Error).cause ?? {}) as { code?: unknown };
+      throw new Error(`${api.host} doesn't answer${typeof why === "string" ? ` (${why})` : ""}`);
+    });
+    if (res.status >= 300 && res.status < 400)
+      throw new Error(`${api.host} sends this on to another address: use that one`);
+    if (res.status === 401) throw new Error("The server says that this isn't its code");
+    if (res.status === 429) throw new Error("Too many wrong codes from here: try again in a minute");
+    if (!res.ok) throw new Error(`The server answered ${res.status} to ${path || "the list"}`);
+    return res;
+  };
+
+  const { evenings, gone, phones } = (await (await ask("")).json()) as {
+    evenings: Listed[];
+    gone: Gone[];
+    phones: { id: number; testOnly: boolean }[];
+  };
+  if (![...evenings, ...gone].every(({ id }) => typeof id === "string" && ID.test(id)))
+    throw new Error("The server's list isn't right");
+  // Also after someone went back a version. Then everything would go to the folder for training.
+  if (!evenings.every(({ testPhones }) => Array.isArray(testPhones)) || !Array.isArray(phones))
+    throw new Error("The server's version is too old: it doesn't say what is only for testing. Nothing was fetched");
+  /** Of these nothing is for training, also not what is only here any more. */
+  const tests = phones.filter((p) => p.testOnly).map((p) => p.id);
+  await mkdir(folder, { recursive: true });
+  for (const left of (await readdir(folder)).filter((name) => LEFT.test(name)))
+    await rm(join(folder, left), { recursive: true });
+  const statePath = join(folder, "fetched.json");
+  const state = existsSync(statePath)
+    ? (JSON.parse(await readFile(statePath, "utf8")) as Record<string, Fetched>)
+    : ({} as Record<string, Fetched>);
+  const save = () => writeWhole(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  let fetched = 0;
+  for (const e of [...evenings].reverse()) {
+    const had = state[e.id];
+    if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) continue;
+    // Fewer than there should be: the server lost something, and what is here is worth more.
+    const keep = async (had: Fetched) => {
+      const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
+      const rest = await takeBack(folder, e.id, had, e.takenBack, say);
+      const left = rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
+      if (left) state[e.id] = { ...left, files, removed };
+      else delete state[e.id];
+      await save();
+      if (!left) return;
+      say(`The server has lost something of this evening, so the copy here stays: ${left.line}`);
+      if (left.phones.some((p) => isTest(left, p) && !e.testOnly && !tests.includes(p)))
+        say("Some of it may be used for training now, but not here: it stays in the folder for testing");
+    };
+    if (had && e.files < had.files - (e.removed - had.removed)) {
+      await keep(had);
+      continue;
+    }
+    // What someone deleted goes at once.
+    if (e.going && !going && !(had && e.removed > had.removed)) {
+      say(`${when(e)} · can still get more, so not fetched yet`);
+      continue;
+    }
+    const res = await ask(`evenings/${e.id}/file`);
+    // It can have changed since the list.
+    const version = Number(res.headers.get("knurl-version"));
+    const files = unzip(Buffer.from(await res.arrayBuffer()));
+    checkNames(files, e.id);
+    if (had && !hasAll(e, files)) {
+      await keep(had);
+      continue;
+    }
+    await put(folder, e.id, files);
+    const line = lineOf(when(e), files);
+    const { testOnly, testPhones, files: count, removed, takenBack, phones } = e;
+    state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
+    // After each one: the next can fail.
+    await save();
+    say(line);
+    fetched++;
+  }
+  for (const id of Object.keys(state).filter((id) => !evenings.some((e) => e.id === id))) {
+    const had = state[id]!;
+    const { line } = had;
+    const deleted = gone.find((g) => g.id === id);
+    if (!deleted) say(`${LOST}: ${line}`);
+    else if (deleted.copies || (deleteCopies && !deleted.lost)) {
+      await removeCopy(folder, id);
+      delete state[id];
+      await save();
+      say(`Deleted on the server, and now here too: ${line}`);
+    } else {
+      const rest = await takeBack(folder, id, had, deleted.takenBack, say);
+      const left = rest && (await toTestOnly(folder, id, rest, tests, say));
+      if (left) state[id] = left;
+      else delete state[id];
+      await save();
+      if (left)
+        say(
+          deleted.lost
+            ? `${LOST}: ${left.line}`
+            : `The owner deleted this evening on the server. The copy is still here (--delete-copies): ${left.line}`,
+        );
+    }
+  }
+  await writeWhole(
+    join(folder, "summary.txt"),
+    `${Object.values(state)
+      .map((f) => f.line)
+      .sort()
+      .join("\n")}\n`,
+  );
+  say(fetched === 0 ? "Nothing new." : `${fetched} new or changed, in ${folder}`);
+}
+
+const LOST = "Not on the server any more, but nobody deleted it there, so the copy stays";
+
+const isTest = (e: Pick<Listed, "testOnly" | "testPhones">, phone: number) =>
+  e.testOnly || e.testPhones.includes(phone);
+
+/** When one of these is another, there is something new. A delete doesn't give an evening another version. */
+const KEYS = ["version", "testOnly", "testPhones", "files", "removed"] as const;
+
+/** Whether all that is in the lists is in the download: a file can be gone from the server's disk. */
+function hasAll(e: Listed, files: Map<string, Buffer>): boolean {
+  if ([...files.keys()].filter((name) => name.endsWith(".jpg")).length < e.pictures) return false;
+  return listed(files, "logs.jsonl").every(({ folder, file, lines }) => {
+    const log = files.get(`${folder}/${file}`);
+    return log !== undefined && log.toString("latin1").split("\n").length - 1 >= lines!;
+  });
+}
+
+/** The lines of a list in the download, with the folder that it is in. */
+function listed(files: Map<string, Buffer>, list: (typeof LISTS)[number]) {
+  return [...files]
+    .filter(([name]) => name.endsWith(`/${list}`))
+    .flatMap(([name, data]) =>
+      data
+        .toString()
+        .split("\n")
+        .filter(Boolean)
+        .map((text) => ({
+          ...(JSON.parse(text) as { phone: string; game: number; file: string; lines?: number }),
+          folder: name.slice(0, -list.length - 1),
+        })),
+    );
+}
+
+/** So that a file is never half written when this is stopped. */
+async function writeWhole(path: string, text: string): Promise<void> {
+  await writeFile(`${path}.part`, text);
+  await rename(`${path}.part`, path);
+}
+
+/** Before anything is written: they become paths here. */
+function checkNames(files: Map<string, Buffer>, id: string): void {
+  for (const name of files.keys())
+    if (name !== "README.txt" && !NAME.exec(name)?.[2]!.endsWith(`-${id}`))
+      throw new Error("The download has a file that isn't expected");
+}
+
+/** Puts an evening in its folder, in the place of what was there of it. */
+async function put(folder: string, id: string, files: Map<string, Buffer>): Promise<void> {
+  const part = join(folder, `.part-${id}`);
+  await rm(part, { recursive: true, force: true });
+  const made = new Set<string>();
+  for (const [name, data] of files) {
+    if (name === "README.txt") {
+      await writeWhole(join(folder, name), data.toString());
+      continue;
+    }
+    const [, kind, evening, file] = NAME.exec(name) as unknown as [string, string, string, string];
+    await mkdir(join(part, kind, evening), { recursive: true });
+    await writeFile(join(part, kind, evening, file), data);
+    made.add(`${kind}/${evening}`);
+  }
+  await removeCopy(folder, id);
+  for (const path of made) await rename(join(part, path), join(folder, path));
+  await rm(part, { recursive: true, force: true });
+}
+
+/**
+ * Removes from the copy what people took back since it was made, when no new copy can take its place. Returns how it is
+ * then, or null when nothing is left.
+ */
+async function takeBack(
+  folder: string,
+  id: string,
+  had: Fetched,
+  now: TakenBack[],
+  say: (line: string) => void,
+): Promise<Fetched | null> {
+  const since = now.filter(({ phone, times }) => times > (had.takenBack.find((t) => t.phone === phone)?.times ?? 0));
+  if (since.length === 0) return had;
+  const gone = since
+    .map(({ phone }) => had.phones.indexOf(phone))
+    .filter((i) => i >= 0)
+    .map(letter);
+  // Files don't have the server's number of a picture, so this one can't be found here.
+  if (since.some(({ phone }) => phone === 0))
+    say(`One or more single pictures of this evening were deleted on the server, and are still here: ${had.line}`);
+  const isGone = (name: string) => gone.some((l) => isOf(name, l));
+  const left = new Map<string, Buffer>();
+  for (const path of await copyOf(folder, id)) {
+    for (const name of await readdir(join(folder, path))) {
+      const file = join(folder, path, name);
+      if (isGone(name)) await rm(file);
+      else if (name === SPLIT_FILE || LISTS.some((list) => list === name)) {
+        const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean);
+        const others = lines.filter((l) => !gone.includes((JSON.parse(l) as { phone: string }).phone));
+        await writeWhole(file, others.map((l) => `${l}\n`).join(""));
+        left.set(`${path}/${name}`, await readFile(file));
+      } else left.set(`${path}/${name}`, await readFile(file));
+    }
+  }
+  // A folder or a split of which nothing is left.
+  const isKept = (name: string) => /\.jpg$|\/log-/.test(name);
+  const paths = await copyOf(folder, id);
+  const full = paths.filter((path) => [...left.keys()].some((name) => name.startsWith(`${path}/`) && isKept(name)));
+  for (const path of paths) if (!full.includes(path)) await rm(join(folder, path), { recursive: true });
+  if (full.length < 2) for (const path of full) await rm(join(folder, path, SPLIT_FILE), { force: true });
+  for (const name of [...left.keys()])
+    if (!full.some((path) => name.startsWith(`${path}/`)) || (full.length < 2 && name.endsWith(SPLIT_FILE)))
+      left.delete(name);
+  if (gone.length > 0) say(`Phone ${gone.join(" and ")} was deleted on the server, and now here too: ${had.line}`);
+  if (full.length === 0) return null;
+  return { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
+}
+
+/**
+ * Moves what is only for testing by now out of the folder for training, when no new copy can take its place. `tests`: the
+ * phones for which that is so. Never the other way: that a copy may be trained on, only the server's own copy says.
+ */
+async function toTestOnly(
+  folder: string,
+  id: string,
+  had: Fetched,
+  tests: number[],
+  say: (line: string) => void,
+): Promise<Fetched> {
+  const now = had.phones.filter((p) => tests.includes(p) && !isTest(had, p));
+  if (now.length === 0) return had;
+  const from = (await copyOf(folder, id)).find((path) => path.startsWith("training/"));
+  if (from) {
+    const letters = now.map((p) => letter(had.phones.indexOf(p)));
+    const to = `test-only/${from.slice("training/".length)}`;
+    await mkdir(join(folder, to), { recursive: true });
+    const phoneIn = (line: string) => (JSON.parse(line) as { phone: string }).phone;
+    const read = async (path: string) =>
+      existsSync(join(folder, path)) ? (await readFile(join(folder, path), "utf8")).split("\n").filter(Boolean) : [];
+    const write = (path: string, lines: string[]) =>
+      writeWhole(join(folder, path), lines.map((l) => `${l}\n`).join(""));
+    // The files go first, and twice does no harm: this can be stopped halfway.
+    for (const name of await readdir(join(folder, from)))
+      if (letters.some((l) => isOf(name, l))) await rename(join(folder, from, name), join(folder, to, name));
+    for (const list of LISTS) {
+      const [here, there] = [await read(`${from}/${list}`), await read(`${to}/${list}`)];
+      const moved = here.filter((line) => letters.includes(phoneIn(line)) && !there.includes(line));
+      if (here.length + there.length === 0) continue;
+      await write(`${to}/${list}`, [...there, ...moved].sort());
+      await write(
+        `${from}/${list}`,
+        here.filter((line) => !letters.includes(phoneIn(line))),
+      );
+    }
+    await write(`${to}/visits.jsonl`, await read(`${from}/visits.jsonl`));
+    const rest = (await readdir(join(folder, from))).filter((name) => /\.jpg$|^log-/.test(name));
+    if (rest.length === 0) {
+      await rm(join(folder, from), { recursive: true });
+      await rm(join(folder, to, SPLIT_FILE), { force: true });
+    } else {
+      const where = [];
+      for (const path of [from, to])
+        for (const phone of new Set((await Promise.all(LISTS.map((l) => read(`${path}/${l}`)))).flat().map(phoneIn)))
+          where.push(JSON.stringify({ phone, folder: path.split("/")[0] }));
+      for (const path of [from, to]) await write(`${path}/${SPLIT_FILE}`, where.sort());
+    }
+    say(`Phone ${letters.join(" and ")} is only for testing now, and so is the copy here: ${had.line}`);
+  }
+  const files = new Map<string, Buffer>();
+  for (const path of await copyOf(folder, id))
+    for (const name of await readdir(join(folder, path)))
+      files.set(`${path}/${name}`, await readFile(join(folder, path, name)));
+  return {
+    ...had,
+    testPhones: had.phones.filter((p) => isTest(had, p) || now.includes(p)),
+    line: lineOf(had.line.split(" · ")[0]!, files),
+  };
+}
+
+/** Whether this picture or log is from the phone with that letter. */
+const isOf = (name: string, l: string) => new RegExp(`^(\\d+-game\\d+-turn\\d+-${l}-|log-game\\d+-${l}\\.)`).test(name);
+
+/** The folders of an evening here. */
+async function copyOf(folder: string, id: string): Promise<string[]> {
+  const all: string[] = [];
+  for (const kind of KINDS) {
+    await mkdir(join(folder, kind), { recursive: true });
+    for (const name of await readdir(join(folder, kind))) if (name.endsWith(`-${id}`)) all.push(`${kind}/${name}`);
+  }
+  return all;
+}
+
+async function removeCopy(folder: string, id: string): Promise<void> {
+  for (const path of await copyOf(folder, id)) await rm(join(folder, path), { recursive: true });
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+const clock = (t: Date) => `${two(t.getHours())}:${two(t.getMinutes())}`;
+function when({ from, to }: Listed): string {
+  const [a, b] = [new Date(from), new Date(to)];
+  return `${a.getFullYear()}-${two(a.getMonth() + 1)}-${two(a.getDate())} ${clock(a)}-${clock(b)}`;
+}
+const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+/** With phones of both kinds: see split.jsonl in the README of a download. */
+const SPLIT = "training and testing with the same board, so no fair test";
+/** For example: 2026-12-23 20:02-23:10 · 4 games · phone A: 184 pictures, 4 logs (3.1 MB), for training */
+function lineOf(when: string, files: Map<string, Buffer>): string {
+  const games = new Set<number>();
+  const phones = new Map<string, { pictures: number; logs: number; bytes: number; kinds: Set<string> }>();
+  for (const list of LISTS)
+    for (const { phone, game, file, folder } of listed(files, list)) {
+      const p = phones.get(phone) ?? { pictures: 0, logs: 0, bytes: 0, kinds: new Set<string>() };
+      phones.set(phone, p);
+      games.add(game);
+      p.kinds.add(folder.startsWith("training/") ? "for training" : "only for testing");
+      if (list === "pictures.jsonl") p.pictures++;
+      else {
+        p.logs++;
+        p.bytes += files.get(`${folder}/${file}`)?.length ?? 0;
+      }
+    }
+  const each = [...phones]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, p]) => {
+      const logs = p.logs > 0 ? `${many(p.logs, "log")} (${(p.bytes / 1e6).toFixed(1)} MB)` : "no log";
+      return `phone ${name}: ${many(p.pictures, "picture")}, ${logs}, ${[...p.kinds].join(" and ")}`;
+    });
+  const isSplit = [...files.keys()].some((name) => name.endsWith(`/${SPLIT_FILE}`));
+  return [when, many(games.size, "game"), ...each, ...(isSplit ? [SPLIT] : [])].join(" · ");
+}
+
+/** Reads a ZIP of this server, in which nothing is compressed. Fails when it isn't whole. */
+export function unzip(file: Buffer): Map<string, Buffer> {
+  const end = file.length - 22;
+  const is = (at: number, what: string) => at >= 0 && file.toString("latin1", at, at + 4) === what;
+  const whole = (ok: boolean) => {
+    if (!ok) throw new Error("The download isn't whole: try again");
+  };
+  whole(is(end, "PK\x05\x06"));
+  const out = new Map<string, Buffer>();
+  let at = file.readUInt32LE(end + 16);
+  for (let i = file.readUInt16LE(end + 10); i > 0; i--) {
+    whole(is(at, "PK\x01\x02"));
+    const length = file.readUInt16LE(at + 28);
+    const name = file.toString("utf8", at + 46, at + 46 + length);
+    const local = file.readUInt32LE(at + 42);
+    const from = local + 30 + file.readUInt16LE(local + 26) + file.readUInt16LE(local + 28);
+    const data = file.subarray(from, from + file.readUInt32LE(at + 24));
+    whole(crc32(data) === file.readUInt32LE(at + 16));
+    out.set(name, data);
+    at += 46 + length;
+  }
+  return out;
+}
+
+// Node 24.0 and 24.1 don't have `main` yet, and would do nothing without a word.
+if (import.meta.main ?? process.argv[1]?.endsWith("fetch-evenings.ts")) {
+  const { values } = parseArgs({
+    options: {
+      server: { type: "string" },
+      "code-file": { type: "string" },
+      to: { type: "string" },
+      going: { type: "boolean" },
+      "delete-copies": { type: "boolean" },
+    },
+  });
+  const { server, "code-file": codeFile, to, going = false, "delete-copies": deleteCopies = false } = values;
+  try {
+    if (!server || !codeFile || !to)
+      throw new Error("It takes --server https://…, --code-file with the private code in it, and --to a folder");
+    // Not as an argument: those stay in the history of the shell, and other programs can see them.
+    const code = (await readFile(codeFile, "utf8")).trim();
+    await fetchEvenings({ server, code, to, going, deleteCopies });
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : e);
+    process.exitCode = 1;
+  }
+}

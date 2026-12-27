@@ -11,6 +11,7 @@ import {
   scrubPaths,
   toSnapshot,
 } from "@knurl/protocol";
+import { gameState, isComputer } from "@knurl/rules";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
 import { addressKey, truncateAddress } from "./address";
@@ -30,7 +31,7 @@ export interface AppOptions {
    * Pictures for training the camera model, from phones let in with this code. Without a code nobody can send, see or
    * delete any; those of before still lose what links them to a room.
    */
-  training?: Omit<TrainingOptions, "now" | "turnsOf"> | undefined;
+  training?: Omit<TrainingOptions, "now" | "turnsOf" | "isComputers"> | undefined;
   /** Passes on what a phone and a screen in one room need to show the camera on the TV. */
   cameraOnTv?: boolean;
   publicDir?: string | undefined;
@@ -105,6 +106,7 @@ export async function buildApp(o: AppOptions) {
   const hub = new Hub(store, {
     video: o.cameraOnTv ?? false,
     ...o.hub,
+    onComputerError: (err) => app.log.error({ err }, "the computer couldn't play"),
     // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
     onGame: (change) => {
       try {
@@ -160,12 +162,17 @@ export async function buildApp(o: AppOptions) {
     const game = store.getGame(id);
     return game?.room === room ? game.log.turns : null;
   };
+  const isComputers = (id: string, turn: number) => {
+    const log = store.getGame(id)?.log;
+    const player = log && gameState(log).turns[turn]?.player;
+    return player !== undefined && isComputer(log!.config, player);
+  };
   const openTraining = (options: NonNullable<AppOptions["training"]>) => {
     const fromPublic = publicDir === undefined ? ".." : relative(publicDir, options.dir);
     if (!fromPublic.startsWith("..") && !isAbsolute(fromPublic))
       throw new Error("The training pictures can't be in the public folder");
     try {
-      return new TrainingStore({ ...options, now, turnsOf });
+      return new TrainingStore({ ...options, now, turnsOf, isComputers });
     } catch (err) {
       // Games come first: they don't need it.
       app.log.error({ err }, "training pictures are off: their folder can't be used");
@@ -463,7 +470,9 @@ export async function buildApp(o: AppOptions) {
     // page asks for, is a plain 404, so it fails instead of loading HTML as a script.
     if (publicDir && req.method === "GET" && page) {
       const page = routePattern(path);
-      return reply.code(page === "other" || (page === "/training" && !training) ? 404 : 200).sendFile("index.html");
+      return reply
+        .code(page === "other" || (page.startsWith("/training") && !training) ? 404 : 200)
+        .sendFile("index.html");
     }
     return reply.code(404).send({ error: "Not found" });
   });
@@ -485,11 +494,11 @@ function clientAddress(req: FastifyRequest): string {
 
 /** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */
 const KNOWN_PATHS = [
-  /^\/(join|privacy|training)?$/,
+  /^\/(join|privacy|training(\/phone)?)?$/,
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
   /^\/api\/client-errors$/,
-  /^\/api\/training(\/(phone(\/pictures)?|phones|pictures))?$/,
+  /^\/api\/training(\/(phone(\/pictures)?|phones(\/link)?|link|pictures|logs))?$/,
   /^\/(ws|healthz)$/,
   /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,
   /^\/ort\/[\d.]+\/[\w.-]+\.(mjs|wasm)$/,
