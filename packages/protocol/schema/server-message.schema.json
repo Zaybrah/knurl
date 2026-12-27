@@ -1381,6 +1381,10 @@
                         "segment"
                       ],
                       "additionalProperties": false
+                    },
+                    "takesNone": {
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [

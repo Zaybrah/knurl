@@ -21,6 +21,7 @@ export {
   correctDart,
   dartsLostBy,
   removeDart,
+  visitAfter,
   enterVisit,
   gameState,
   gameTie,

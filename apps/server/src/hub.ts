@@ -6,6 +6,7 @@ import {
   ROLE_COMMANDS,
   isFromCamera,
   RoleSchema,
+  fromSnapshot,
   helloProtocol,
   isOtherProtocolHello,
   parseClientMessage,
@@ -25,6 +26,7 @@ import {
   correctDart,
   removeDart,
   dartsIn,
+  dartsLostBy,
   enterVisit,
   gameState,
   isComputer,
@@ -713,7 +715,8 @@ export class Hub {
         break;
       case "correct":
       case "remove":
-        if (!isStillThere(game, cmd)) throw new GameError("no-such-dart", "That dart changed just now");
+        if (!isStillThere(game, cmd) || (cmd.type === "correct" && cmd.takesNone && takesDarts(game, cmd)))
+          throw new GameError("no-such-dart", "That dart changed just now");
         log =
           cmd.type === "remove"
             ? removeDart(game.log, cmd.turn, cmd.index)
@@ -1163,6 +1166,12 @@ function isStillThere(
   const now = gameState(log).log.turns[turn];
   return was.game === id && Array.isArray(now) && was.darts.every((segment, i) => now[i]?.segment === segment);
 }
+
+/** Whether this correction takes away darts that were thrown after it. */
+const takesDarts = (
+  { id, log }: { id: string; log: GameLog },
+  { turn, index, dart }: Extract<GameCommand, { type: "correct" }>,
+) => dartsLostBy(fromSnapshot(toSnapshot(id, log)), turn, index, dart).darts > 0;
 
 /** A dart that was taken out, in words that every page knows (see CauseSchema): the game itself says what is left. */
 function asKnown({ turn, index }: Extract<GameCommand, { type: "remove" }>, current: number): Cause {

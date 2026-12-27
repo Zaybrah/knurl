@@ -182,6 +182,7 @@ The game is recomputed from the corrected darts. If a corrected dart now busts o
 
 - `was` (optional): the game, and the darts of that turn as the sender showed them: `{ "game": "g_7d2c", "darts": ["S20", "S5"] }`. When the turn no longer begins with these, it is another dart by now. Then nothing changes, and the sender gets `no-such-dart`. Darts that were added after them don't matter.
 - `source` (optional): `manual` when a person did it. A `camera` may only send this command with it.
+- `takesNone` (optional): `true` refuses the correction with `no-such-dart` when it would take away darts that were thrown after this one. For a page that puts a dart back without asking.
 
 ### `remove`
 

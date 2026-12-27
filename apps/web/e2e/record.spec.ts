@@ -62,6 +62,8 @@ test("record a 501 leg: scoreboard and remote", async ({ browser }) => {
   await phone.getByRole("group", { name: "This visit", exact: true }).getByRole("button").nth(1).click();
   await pause(phone, 700);
   await tap(phone, "S5");
+  // Just after a correction a tap can be the second half of a double tap, and does nothing.
+  await pause(phone, 800);
   await tap(phone, "S5");
   await next();
   for (const s of ["T20", "T20", "T20"]) await tap(phone, s);
