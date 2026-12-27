@@ -25,7 +25,7 @@ it("counts what the camera saw in the turn of the picture, with the darts that a
 it("counts a camera's visits by its takeouts, and starts afresh when the detector does", () => {
   let n = 0;
   const views = cameraViews(() => `id${n++}`);
-  const view = (e: DetectorEvent, now: Now | null = { game: "g", seq: 7 }) => views.of(e, now);
+  const view = (e: DetectorEvent, now: Now | null = { game: "g", turn: 0, seq: 7 }) => views.of(e, now);
   const dart = { type: "dart", dart: { segment: "T20" } } as const;
   view({ type: "status", status: "starting" });
   const first = view(dart);
@@ -53,7 +53,7 @@ it("counts a camera's visits by its takeouts, and starts afresh when the detecto
 it("starts a new visit without a takeout when a person had ended the one before", () => {
   const views = cameraViews(() => "id");
   const dart = { type: "dart", dart: { segment: "T20" } } as const;
-  const now = { game: "g", seq: 1 };
+  const now = { game: "g", turn: 0, seq: 1 };
   views.emptyBoard();
   views.of(dart, now);
   expect(views.of(dart, now)).toMatchObject({ visit: 1, dart: 2 });
@@ -63,13 +63,42 @@ it("starts a new visit without a takeout when a person had ended the one before"
   expect(views.of(dart, now)).toMatchObject({ visit: 3, dart: 1 });
 });
 
+it("says of a takeout when its darts are of an earlier turn", () => {
+  const views = cameraViews(() => "id");
+  const dart = { type: "dart", dart: { segment: "T20" } } as const;
+  const at = (turn: number, game = "g") => ({ game, turn, seq: 1 });
+  const over = (turn: number, e: { over?: true } = {}, game?: string) =>
+    views.of({ type: "takeout", ...e }, at(turn, game)).over;
+  views.of(dart, at(3));
+  expect(over(3)).toBeUndefined();
+  // Whatever was counted, the detector knows that a person had ended it.
+  expect(over(3, { over: true })).toBe(true);
+  // Somebody pressed Next, but this phone didn't hear who.
+  views.of(dart, at(3));
+  expect(over(4)).toBe(true);
+  // Only the last visit matters, and the last dart of it.
+  expect(over(5)).toBeUndefined();
+  views.of(dart, at(5));
+  views.of(dart, at(6));
+  expect(over(6)).toBeUndefined();
+  // The turn went away again: the darts are those of the one that is back.
+  views.of(dart, at(7));
+  expect(over(6)).toBeUndefined();
+  views.of(dart, at(7));
+  views.of({ type: "status", status: "starting" }, at(8));
+  expect(over(8)).toBeUndefined();
+  views.of(dart, at(7));
+  expect(over(8, {}, "g2")).toBeUndefined();
+  expect(views.of({ type: "takeout" }, null)).not.toHaveProperty("over");
+});
+
 it("numbers only the darts of the game, not the practice darts before it", () => {
   const views = cameraViews(() => "id");
   const dart = { type: "dart", dart: { segment: "T20" } } as const;
   expect(views.of(dart, null)).toEqual({ id: "id", visit: 0 });
   // Those darts are still in the board, so this isn't an empty one.
   views.emptyBoard();
-  expect(views.of(dart, { game: "g1", seq: 3 })).toEqual({ id: "id", visit: 0, dart: 1, seq: 3 });
-  expect(views.of(dart, { game: "g1", seq: 4 })).toMatchObject({ dart: 2 });
-  expect(views.of(dart, { game: "g2", seq: 5 })).toMatchObject({ visit: 0, dart: 1 });
+  expect(views.of(dart, { game: "g1", turn: 0, seq: 3 })).toEqual({ id: "id", visit: 0, dart: 1, seq: 3 });
+  expect(views.of(dart, { game: "g1", turn: 0, seq: 4 })).toMatchObject({ dart: 2 });
+  expect(views.of(dart, { game: "g2", turn: 0, seq: 5 })).toMatchObject({ visit: 0, dart: 1 });
 });

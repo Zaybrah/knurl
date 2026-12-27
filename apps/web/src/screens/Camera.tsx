@@ -238,7 +238,7 @@ export function Camera({ code }: { code: string }) {
   const onEvent = useCallback(
     (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
       const now = id === model.id ? picture.place() : ahead();
-      const view = viewOf(e, now && { game: now.expect.game, seq: now.seq });
+      const view = viewOf(e, now && { game: now.expect.game, turn: now.expect.turn, seq: now.seq });
       if (id === model.id) setCounted((c) => countedAfter(c, e, placeOf(now)));
       // On a test evening people score, and nobody may see what the model counted.
       if (!now || (id === model.id && now.testEvening)) return;
