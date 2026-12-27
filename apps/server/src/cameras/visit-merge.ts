@@ -1,18 +1,17 @@
 import { DARTS_PER_TURN, type Dart } from "@knurl/rules";
 import { BURST_MS, ONE_EACH_MM, type MergeRules } from "./rules";
-import { areNeighbours, combined, gapMm, outsideMm, stronger, type Sighting } from "./sighting";
+import { areNeighbours, combined, gapMm, stronger, type Sighting } from "./sighting";
 
 /** Two cameras' readings of one dart are at most this far apart, unless one of them has the wrong spot. */
 export const MATCH_MM = 15;
-/** A finger is less exact: a tapped dart in the same segment may be this far from where a camera sees it. */
-export const TAP_MATCH_MM = 25;
 /**
- * A person sees in which segment a dart is, and a camera can read one next to a wire on the other side of it. So this far
- * outside the segment that was tapped, and from the tap, it can still be that dart. Of a dart that was typed only the
- * segment is known, so there it has to be closer: otherwise more new darts are taken for it. Chosen with random visits,
- * for cameras that are 1.5 and 3 mm off.
+ * How far a tapped dart may be from where a camera sees it. A finger is less exact than a camera, but a dart much further
+ * away is another one, also in the same segment. People see in which segment a dart is, and a camera can read one next to
+ * a wire on the other side of it: then it has to be closer. Chosen so that fewer darts count twice and no more real ones
+ * are missed, see tapped-darts.test.ts.
  */
-const ACROSS_MM = { tapped: { outside: 5, tap: 15 }, typed: { outside: 3, tap: Infinity } };
+export const TAP_MATCH_MM = 20;
+const TAP_ACROSS_MM = 9;
 /** A camera may change a dart this long after it was first counted; from then on only people can. */
 export const SETTLE_MS = 2000;
 /** More than a camera can see in a visit, and more cameras than a room holds: these keep the pairing cheap. */
@@ -475,7 +474,6 @@ export class VisitMerge {
       });
       if (!better) return sighting;
       const earlier = better.by.get(key);
-      if (this.isOwnTap(better, key)) better.seen = sighting;
       better.by.set(key, sighting);
       return earlier;
     }
@@ -501,7 +499,6 @@ export class VisitMerge {
     trackOf.forEach((t, i) => {
       if (t < 0) return;
       known[t]!.by.set(key, mine[i]!);
-      if (own[t]) known[t]!.seen = mine[i]!;
       known[t]!.seen ??= mine[i]!;
     });
     return mine[trackOf.indexOf(-1)];
@@ -584,23 +581,19 @@ const asTapped = (t: Track): Track => ({ ...t, seen: null });
 
 /**
  * How far a sighting is from a dart that a person entered, or null when it can't be that dart. In another segment it is
- * always further than in the same one.
+ * always further than in the same one. Of a typed dart only the segment is known, and a neighbour can be anywhere.
  */
 function tapMm(s: Sighting, dart: Track["dart"]): number | null {
   const tap = gapMm(s, dart);
   if (s.segment === dart.segment) return tap === null ? TAP_MATCH_MM : tap <= TAP_MATCH_MM ? tap : null;
-  // A detector that gives no place can mean any dart in the segment beside it.
-  if (s.x === undefined || s.y === undefined) return null;
-  const most = ACROSS_MM[dart.x === undefined ? "typed" : "tapped"];
-  const outside = outsideMm(s.x, s.y, dart.segment);
-  return outside <= most.outside && (tap ?? 0) <= most.tap ? TAP_MATCH_MM + outside : null;
+  return tap !== null && tap <= TAP_ACROSS_MM ? TAP_MATCH_MM + tap : null;
 }
 
 /** How far a sighting is from a dart, in mm, or null when it can't be that dart. */
 function fitMm(s: Sighting, t: Track & { byHand?: boolean }): number | null {
   const mm = t.seen && gapMm(s, t.seen);
   if (typeof mm === "number" && mm <= MATCH_MM) return mm;
-  const tap = t.byHand && (!t.seen || s.segment === t.dart.segment) ? tapMm(s, t.dart) : null;
+  const tap = t.byHand ? tapMm(s, t.dart) : null;
   if (tap !== null) return tap;
   // Without a position there is only the segment to go by, or a neighbour when the dart is next to a wire.
   if (!t.seen || mm !== null) return null;

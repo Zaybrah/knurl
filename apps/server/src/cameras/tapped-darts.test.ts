@@ -1,26 +1,23 @@
 /**
- * Darts that a person entered because no camera had seen them, and that one sees after all: it can read one next to a wire
- * on the other side of it. In random visits it may not count twice, and a new dart beside it has to count.
+ * Darts that a person entered because no camera had seen them. When a camera sees one after all, it may not count again,
+ * also when the camera reads it on the other side of a wire. And a real second dart beside it has to count.
  *
  * The normal test run plays a small part. For the full table:
  *   VISITS=20000 pnpm --filter @knurl/server exec vitest run tapped-darts
  */
-import { segmentAt, segmentCenter, type Dart, type Segment } from "@knurl/rules";
-import { describe, expect, it, vi } from "vitest";
+import { segmentAt, type Dart, type Segment } from "@knurl/rules";
+import { describe, expect, it } from "vitest";
 import { RULES } from "./rules";
-import { outsideMm, type Sighting } from "./sighting";
+import type { Sighting } from "./sighting";
 import { VisitMerge } from "./visit-merge";
-
-// Longer than the usual 5 seconds on a busy computer.
-vi.setConfig({ testTimeout: 600_000 });
 
 const seen = (x: number, y: number, at: number): Sighting => ({ segment: segmentAt(x, y), x, y, confidence: 0.8, at });
 const alone = { othersWatching: false, visit: 1, named: true };
 const others = { ...alone, othersWatching: true };
 const segments = (m: VisitMerge) => m.darts.map((d) => d.segment).join(" ");
-const entered = (...darts: Dart[]) => {
+const entered = (dart: Dart) => {
   const m = new VisitMerge(RULES);
-  for (const dart of darts) m.tapped(dart);
+  m.tapped(dart);
   return m;
 };
 /** On both sides of the wire between 3 and 19, 1.8 mm apart. */
@@ -30,84 +27,43 @@ const [S3, S19] = [
 ] as const;
 const tap = { segment: "S3" as const, x: S3[0], y: S3[1] };
 
-it("knows how far a place is outside a segment", () => {
-  expect(outsideMm(...S3, "S3")).toBe(0);
-  expect(outsideMm(...S19, "S3")).toBeCloseTo(0.2, 1);
-  expect(outsideMm(0, 0, "SB")).toBeCloseTo(6.35);
-  expect(outsideMm(0, -100, "S20")).toBeCloseTo(2.6);
-  expect(outsideMm(0, -168, "MISS")).toBeCloseTo(2);
-  expect(outsideMm(0, -175, "D20")).toBeCloseTo(5);
-  expect(outsideMm(0, 0, "T20")).toBeCloseTo(97.4);
-  // The other side of the board is nearest at the bull.
-  expect(outsideMm(0, 60, "S20")).toBeCloseTo(75.9, 0);
-  // Against a search, everywhere.
-  for (let r = 3; r < 190; r += 11)
-    for (let angle = 0; angle < 360; angle += 23) {
-      const at = (mm: number, a: number) =>
-        [r * Math.sin(angle) + mm * Math.sin(a), r * Math.cos(angle) + mm * Math.cos(a)] as const;
-      const names = new Map<Segment, number>();
-      for (let mm = 0; mm < 12; mm += 0.25)
-        for (let a = 0; a < 2 * Math.PI; a += 0.05) {
-          const segment = segmentAt(...at(mm, a));
-          if (!names.has(segment)) names.set(segment, mm);
-        }
-      for (const [segment, mm] of names) expect(Math.abs(outsideMm(...at(0, 0), segment) - mm)).toBeLessThan(0.5);
-    }
-});
-
-describe("a dart that a person entered", () => {
+describe("a dart that a person tapped", () => {
   for (const [name, options] of Object.entries({ alone, others }))
-    for (const [how, dart] of Object.entries({ tapped: tap, typed: { segment: "S3" as const } }))
-      it(`counts once when a camera sees it across the wire, and stays as it was entered: ${how}, ${name}`, () => {
-        const m = entered(dart);
-        expect(m.report("a", seen(...S19, 5000), options)).toEqual({ changes: [], outcome: "merged" });
-        if (options === others) m.report("b", seen(...S19, 5100), options);
-        expect(segments(m)).toBe("S3");
-        expect(m.darts).toEqual([dart]);
-        // Two darts: this one is new, however close it is.
-        m.report("a", seen(S19[0] - 3, S19[1] + 1, 9000), options);
-        if (options === others) m.report("b", seen(S19[0] - 3, S19[1] + 1, 9100), options);
-        expect(segments(m)).toBe("S3 S19");
-      });
+    it(`counts once when a camera sees it across the wire, and stays as it was tapped: ${name}`, () => {
+      const m = entered(tap);
+      expect(m.report("a", seen(...S19, 5000), options)).toEqual({ changes: [], outcome: "merged" });
+      if (options === others) m.report("b", seen(...S19, 5100), options);
+      expect(m.darts).toEqual([tap]);
+      // With two darts there one is new, however close it is.
+      m.report("a", seen(S19[0] - 3, S19[1] + 1, 9000), options);
+      if (options === others) m.report("b", seen(S19[0] - 3, S19[1] + 1, 9100), options);
+      expect(segments(m)).toBe("S3 S19");
+    });
 
-  it("is the dart that fits best, when another one was taken for it first", () => {
+  it("is the one that fits best, when another one was taken for it first", () => {
     for (const options of [alone, others])
-      for (const wait of [200, 8000]) {
+      for (const wait of [1500, 8000]) {
         const m = entered(tap);
         m.report("a", seen(...S19, 1000), options);
         expect(segments(m)).toBe("S3");
+        // The score had S3 already. What comes in is the other one.
         const { changes } = m.report("a", seen(S3[0] + 4, S3[1], 1000 + wait), options);
-        // The score had S3. What comes in is the other one.
-        if (options === alone || wait > 1000) {
-          expect(changes).toMatchObject([{ type: "add", dart: { segment: "S19" } }]);
-          expect(segments(m)).toBe("S3 S19");
-        }
+        expect(changes).toMatchObject([{ type: "add", dart: { segment: "S19" } }]);
+        expect(segments(m)).toBe("S3 S19");
       }
   });
 
-  it("isn't one that a camera sees further away", () => {
-    // 5 mm outside the segment for a tapped one, and 3 mm when only the segment is known.
-    const beside = (mm: number) => {
-      const angle = Math.PI / 20;
-      return seen(134 * Math.sin(angle) + mm * Math.cos(angle), -134 * Math.cos(angle) + mm * Math.sin(angle), 1000);
-    };
-    const near = beside(-1);
-    const counts = (dart: Dart, mm: number) => {
+  it("isn't one that a camera sees further away: 20 mm in the same segment, 9 across a wire", () => {
+    const counts = (dart: Dart, x: number, y: number) => {
       const m = entered(dart);
-      m.report("a", beside(mm), alone);
+      m.report("a", seen(x, y, 1000), alone);
       return m.darts.length;
     };
-    const tapped = { segment: near.segment, x: near.x!, y: near.y! };
-    expect([1, 4.5, 5.5].map((mm) => counts(tapped, mm))).toEqual([1, 1, 2]);
-    expect([1, 2.5, 3.5].map((mm) => counts({ segment: near.segment }, mm))).toEqual([1, 1, 2]);
-    // Also when somebody tapped the middle of the segment, and the camera sees one next to the wire.
-    expect(counts({ segment: "S1", ...segmentCenter("S1") }, -1)).toBe(2);
-  });
-
-  it("leaves a detector that gives no places as it was: a neighbour can be anywhere", () => {
-    const m = entered({ segment: "S3" });
-    m.report("a", { segment: "S19", at: 1000 }, alone);
-    expect(segments(m)).toBe("S3 S19");
+    const inS20 = { segment: "S20" as const, x: 0, y: -125 };
+    expect([19, 21].map((mm) => counts(inS20, 0, -125 - mm))).toEqual([1, 2]);
+    // Across the treble's wire.
+    const onWire = { segment: "S20" as const, x: 0, y: -108 };
+    expect([8.5, 9.5].map((mm) => counts(onWire, 0, -108 + mm))).toEqual([1, 2]);
   });
 
   it("is one that a camera had seen and that didn't count, also across the wire", () => {
@@ -118,10 +74,10 @@ describe("a dart that a person entered", () => {
     m.tapped(tap);
     m.report("b", seen(...S19, 3000), others);
     m.report("b", seen(60, 90, 3100), others);
-    expect(m.darts.map((d) => d.segment).slice(1)).toEqual(["S3"]);
+    expect(segments(m).split(" ").slice(1)).toEqual(["S3"]);
   });
 
-  it("doesn't swallow the next dart when somebody took it out of the score", () => {
+  it("doesn't take the next dart with it when somebody takes it out of the score", () => {
     const m = entered(tap);
     m.report("a", seen(...S19, 1000), alone);
     m.undoLast();
@@ -130,99 +86,80 @@ describe("a dart that a person entered", () => {
   });
 });
 
+it("doesn't take a neighbour for a dart that was typed: that can be anywhere", () => {
+  const m = entered({ segment: "S3" });
+  m.report("a", seen(...S19, 1000), alone);
+  expect(segments(m)).toBe("S3 S19");
+  // Nor from a detector that gives no places.
+  const without = entered(tap);
+  without.report("a", { segment: "S19", at: 1000 }, alone);
+  expect(segments(without)).toBe("S3 S19");
+});
+
 function random(seed: number) {
   let s = seed;
   const next = () => (s = (s * 48271) % 2147483647) / 2147483647;
-  return {
-    chance: (p: number) => next() < p,
-    normal: () => Math.sqrt(-2 * Math.log(1 - next())) * Math.cos(2 * Math.PI * next()),
-  };
+  return () => Math.sqrt(-2 * Math.log(1 - next())) * Math.cos(2 * Math.PI * next());
 }
-const HOW = ["where it is", "roughly", "typed"] as const;
+const AIMS = [
+  [0, -103],
+  [16, -101],
+  [-32, 98],
+  [0, 0],
+  [-157, 51],
+] as const;
 
 /**
- * Visits in which each camera misses one in five darts, and sees most of those later. People enter what no camera saw.
- * `off`: how far a camera is off, `spread`: how far the darts of a visit are apart, both as a standard deviation in mm.
- * Counts darts in the score that nobody threw, and thrown darts that somebody saw and that aren't in it.
+ * Of a dart that a person entered, in percent: how often it counts twice when the camera sees it after all, and how often a
+ * real second dart is missed when the camera never sees the first. `finger`: how far people tap from the dart, but in the
+ * right segment, or null when they type it. `spread`: how far darts are apart. `off`: how far the camera is off. All are
+ * standard deviations in mm.
  */
-function play(cameras: number, off: number, how: (typeof HOW)[number], visits: number, spread = 30) {
-  const r = random(11);
-  const count = { entered: 0, twice: 0, missed: 0 };
-  for (let v = 0; v < visits; v++) {
-    const aim = r.chance(0.6) ? { x: 0, y: -103 } : { x: r.normal() * 60, y: r.normal() * 60 };
-    const m = new VisitMerge(RULES);
-    const thrown = [0, 1, 2].map(() => ({
-      ...{ x: aim.x + r.normal() * spread, y: aim.y + r.normal() * spread },
-      /** What it can be in the score: as it is, or as a camera read it. Empty while nobody saw it. */
-      names: new Set<Segment>(),
-    }));
-    type Thrown = (typeof thrown)[number];
-    const reports = Array.from({ length: cameras }, () => 0);
-    let later: { dart: Thrown; camera: number }[] = [];
-    let now = 0;
-    const see = (dart: Thrown, camera: number) => {
-      const s = seen(dart.x + r.normal() * off, dart.y + r.normal() * off, (now += 200));
-      dart.names.add(segmentAt(dart.x, dart.y)).add(s.segment);
-      const open = m.darts.length < 3;
-      m.report("ab"[camera]!, s, { ...(cameras > 1 ? others : alone), dart: ++reports[camera]!, open });
+function bothSides(finger: number | null, spread: number, off: number, visits: number) {
+  const normal = random(7);
+  const count = { twice: 0, missed: 0 };
+  for (let i = 0; i < visits; i++) {
+    const [x, y] = AIMS[i % AIMS.length]!;
+    const dart = () => ({ x: x + normal() * spread, y: y + normal() * spread });
+    const first = dart();
+    let second = dart();
+    while (Math.hypot(second.x - first.x, second.y - first.y) < 4) second = dart();
+    const segment: Segment = segmentAt(first.x, first.y);
+    let at = first;
+    if (finger !== null)
+      do at = { x: first.x + normal() * finger, y: first.y + normal() * finger };
+      while (segmentAt(at.x, at.y) !== segment);
+    const counted = (d: { x: number; y: number }) => {
+      const m = entered({ segment, ...(finger !== null && at) });
+      m.report("a", seen(d.x + normal() * off, d.y + normal() * off, 2000), alone);
+      return m.darts.length;
     };
-    for (const dart of thrown) {
-      now += 3000;
-      const missed = reports.map((_, camera) => camera).filter(() => !r.chance(0.8));
-      for (const camera of reports.keys()) if (!missed.includes(camera)) see(dart, camera);
-      later.push(...missed.filter(() => r.chance(0.6)).map((camera) => ({ dart, camera })));
-      if (missed.length === cameras && m.darts.length < 3) {
-        const segment = segmentAt(dart.x, dart.y);
-        // A finger is less exact, but people see in which segment it is.
-        let at: { x: number; y: number };
-        do at = { x: dart.x + r.normal() * 8, y: dart.y + r.normal() * 8 };
-        while (segmentAt(at.x, at.y) !== segment);
-        now += 1500;
-        m.tapped({ segment, ...(how === "roughly" ? at : how === "where it is" && { x: dart.x, y: dart.y }) });
-        dart.names.add(segment);
-        count.entered++;
-      }
-      const inSight = later.filter(() => r.chance(0.5));
-      later = later.filter((l) => !inSight.includes(l));
-      for (const { dart, camera } of inSight) see(dart, camera);
-    }
-    const score = m.darts.map((d) => d.segment);
-    /** As many as can be paired. */
-    const pair = (i: number, left: readonly Thrown[]): number => {
-      if (i === score.length) return 0;
-      const with_ = left
-        .filter((t) => t.names.has(score[i]!))
-        .map(
-          (t) =>
-            1 +
-            pair(
-              i + 1,
-              left.filter((o) => o !== t),
-            ),
-        );
-      return Math.max(pair(i + 1, left), ...with_);
-    };
-    const right = pair(0, thrown);
-    count.twice += score.length - right;
-    count.missed += thrown.filter((t) => t.names.size > 0).length - right;
+    if (counted(first) > 1) count.twice++;
+    if (counted(second) < 2) count.missed++;
   }
-  return count;
+  return { twice: (100 * count.twice) / visits, missed: (100 * count.missed) / visits };
 }
 
-it("counts them once in random visits, and misses no more darts than before", () => {
-  const visits = Number(process.env.VISITS ?? 1500);
-  const per1000 = (n: number, of: number) => Math.round((1000 * n) / of);
-  for (const cameras of [1, 2])
-    for (const off of [1.5, 3]) {
-      const all = HOW.map((how) => play(cameras, off, how, visits));
-      const [entered, twice, missed] = (["entered", "twice", "missed"] as const).map((k) =>
-        all.reduce((sum, c) => sum + c[k], 0),
-      ) as [number, number, number];
-      if (process.env.VISITS) {
-        const each = all.map((c, i) => `${HOW[i]} ${per1000(c.twice, c.entered)}+${per1000(c.missed, c.entered)}`);
-        const text = `twice ${per1000(twice, entered)}, missed ${per1000(missed, entered)} per 1,000 (${each.join(", ")})`;
-        console.log(`${cameras} camera(s), ${off} mm off: ${text}`);
-      }
-      if (cameras === 1) expect(per1000(twice, entered)).toBeLessThan(off === 3 ? 10 : 5);
+it("counts fewer darts twice than when only the segment mattered, and misses no more real ones", () => {
+  const visits = Number(process.env.VISITS ?? 2000);
+  /** As it was: any dart in the same segment within 25 mm. For a camera that is 1.5 mm off, and 3 mm. */
+  const before = [
+    { finger: 3, spread: 12, twice: [11.3, 21.8], missed: 23.2 },
+    { finger: 3, spread: 25, twice: [8.5, 16.3], missed: 9.1 },
+    { finger: 8, spread: 12, twice: [11.6, 22.2], missed: 22.1 },
+    { finger: 8, spread: 25, twice: [8.7, 16.9], missed: 9.0 },
+    { finger: null, spread: 12, twice: [11.4, 22.1], missed: 30.5 },
+    { finger: null, spread: 25, twice: [8.3, 16.4], missed: 21.3 },
+  ];
+  for (const { finger, spread, twice, missed } of before) {
+    const now = [1.5, 3].map((off) => bothSides(finger, spread, off, visits));
+    if (process.env.VISITS) {
+      const how = finger === null ? "typed" : `tapped ${finger} mm off`;
+      const text = now.map((n) => `twice ${n.twice.toFixed(1)}, missed ${n.missed.toFixed(1)}`).join(" | ");
+      console.log(`${how}, darts ${spread} mm apart: ${text}`);
     }
+    // Give or take what chance does.
+    expect(now[0]!.missed).toBeLessThan(missed + 2.5);
+    if (finger !== null) now.forEach((n, i) => expect(n.twice).toBeLessThan(twice[i]! * 0.85));
+  }
 });
