@@ -508,6 +508,7 @@ The `GET` addresses under `/api/rooms` share a limit of 120 requests a minute pe
 
 - `409` has a `reason`: `playing` (only between games), `joined`, `same-name` or `not-here` (the room of a match can't have one itself). `410` is a match that is over, and `404` a wrong room, link or key.
 - After 20 wrong links or keys in a minute, here and in `hello` together, an address gets `429` for each other wrong one until the minute is over. A right one always works. Apart from making a match, all of these count for the 120 requests a minute as well.
+- **Past games:** those of a match also show in the first home's own room, with `"twoHomes": true`, and count in the statistics there. The room of the match only has its own, also after it is closed.
 - When nobody of the other home was there for 12 hours, the first home's own room opens again by itself. `back` goes to the match again.
 
 Player names are not accounts, so stats are scoped to a room. Rooms unused for 30 days are deleted with their games (configurable on the server).
