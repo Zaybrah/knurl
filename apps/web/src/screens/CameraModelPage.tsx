@@ -118,6 +118,7 @@ export function CameraModelPage({
   fixing,
   notRight,
   away,
+  player,
   onUnavailable,
   onAsksDartsOut,
   onAsksEmpty,
@@ -155,6 +156,8 @@ export function CameraModelPage({
   notRight: ReactNode;
   /** What to say while the computer or the other home is up. */
   away: Away | null;
+  /** Whose name and score show, when the darts below them aren't of who is up. */
+  player: number | null;
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */
   onAsksDartsOut: (asks: boolean) => void;
@@ -351,10 +354,10 @@ export function CameraModelPage({
             {playing ? (
               <div>
                 <h2 className="camera-name" data-testid="camera-player">
-                  {game.log.config.players[game.currentPlayer]}
-                  <span className="k-sr"> to throw</span>
+                  {game.log.config.players[player ?? game.currentPlayer]}
+                  {player === null && <span className="k-sr"> to throw</span>}
                 </h2>
-                <PlayerScore game={game} />
+                <PlayerScore game={game} player={player ?? undefined} />
               </div>
             ) : (
               <>

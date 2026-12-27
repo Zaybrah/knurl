@@ -8,6 +8,7 @@ import {
   changed,
   commandFor,
   dartsOf,
+  missingDart,
   onCamera,
   outcome,
   stillChosen,
@@ -86,6 +87,7 @@ export function useFixDart<Ref extends DartRef>(
     }
   }
 
+  const missing = selected?.turn === check ? missingDart(game, check, room.fourthHit) : null;
   const question = selected && asked?.slot === slotKey(selected.game, selected.turn, selected.index) ? asked : null;
   return {
     selected,
@@ -97,7 +99,7 @@ export function useFixDart<Ref extends DartRef>(
       setChosen(isThis ? null : { ref, was: dartsOf(game, ref.turn) });
     },
     cancel: () => setChosen(null),
-    answers: selected && snapshot && game ? answersFor(snapshot, game, selected) : [],
+    answers: selected && snapshot && game ? answersFor(snapshot, game, selected, missing) : [],
     /** False when it asks something first. */
     answer: (to: Dart | null): boolean => {
       if (!selected || !snapshot || !game) return false;
@@ -113,7 +115,7 @@ export function useFixDart<Ref extends DartRef>(
     },
     question: question?.text ?? null,
     /** What a camera phone says about it. */
-    onCamera: onCamera(selected, question, fixed),
+    onCamera: onCamera(selected, question, fixed, missing),
     /** What to say, after the server has done it or refused it. */
     fixed,
     canPutBack: (back: PutBack | undefined): back is PutBack =>

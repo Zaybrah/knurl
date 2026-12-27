@@ -152,10 +152,8 @@ test("the camera counts Ann's darts, waits while Bob throws, and goes on with on
   await p.ctx.close();
 });
 
-test("a false third dart is asked about at once, with the last visit to fix it in", async ({ browser }) => {
-  const p = await match(browser, { chose: "manual", size: "390x844" });
-  const says = p.camera.locator("#camera-says");
-  // An outside camera at Ann's board sees four darts.
+/** An outside camera at Ann's board sees four darts. The third was never one. */
+async function falseThird(p: Awaited<ReturnType<typeof match>>, afterThree = async () => {}) {
   await p.tv.evaluate(
     async ({ room, protocol, key }) => {
       const page = window as unknown as { sockets: Record<string, WebSocket> };
@@ -174,12 +172,19 @@ test("a false third dart is asked about at once, with the last visit to fix it i
   await sees(1, "T20", 0, -103);
   await sees(2, "S6", 120, 0);
   await sees(3, "S11", -120, 0);
-  // The turn went over, and that camera still sees her darts.
-  await expect(p.camera.locator(".does-it-count")).toBeEmpty({ timeout: 5000 });
-  await expect(says).toHaveText("Take the darts out");
+  await expect(p.camera.getByTestId("connection")).toHaveAttribute("data-status", "open");
+  await afterThree();
+  await expect(p.tv.getByTestId("score-0")).toHaveText("424");
   await sees(4, "S3", 0, 60);
+}
+
+test("a false third dart is asked about at once, with the last visit to fix it in", async ({ browser }) => {
+  const p = await match(browser, { chose: "manual", size: "390x844" });
+  const says = p.camera.locator("#camera-says");
+  // The turn went over, and that camera still sees her darts.
+  await falseThird(p, () => expect(says).toHaveText("Take the darts out", { timeout: 5000 }));
   await expect(says).toHaveText("Check the darts first");
-  await expect(p.camera.locator(".does-it-count")).toHaveText("Wrong one? Tap it.");
+  await expect(p.camera.locator(".does-it-count")).toHaveText("Ann's darts. Wrong one? Tap it.");
   const slots = p.camera.locator(".camera-slots");
   await expect(slots).toContainText("T20");
   await expect(p.camera.getByRole("button", { name: "Miss", exact: true })).toBeDisabled();
@@ -192,5 +197,37 @@ test("a false third dart is asked about at once, with the last visit to fix it i
   await p.camera.getByRole("button", { name: /^No dart/ }).click();
   // Bob hasn't thrown, so her turn comes back.
   await expect(says).toHaveText("Ann to throw");
+  await p.ctx.close();
+});
+
+test("the camera page shows whose darts those are, and asks for the missing one once Bob has thrown", async ({
+  browser,
+}) => {
+  const p = await match(browser, { chose: "model", size: "320x568" });
+  await expect(p.status).toHaveText("Counting darts", { timeout: 40_000 });
+  // Somebody stands in front of this camera, so only the other one counts them.
+  await p.see(false);
+  await p.camera.waitForTimeout(1500);
+  await falseThird(p);
+  await p.see(true);
+  const player = p.camera.getByTestId("camera-player");
+  await expect(p.status).toHaveText("Check the darts first", { timeout: 10_000 });
+  await expect(p.line).toHaveText("Wrong one? Tap it.");
+  await expect(player).toHaveText("Ann");
+  await expect(p.camera.locator(".camera-side")).toContainText("424");
+  await noProblems(p.camera, "a false third dart");
+  await p.shot("fourth-camera");
+  const slot = p.camera.locator(".camera-slots").getByRole("button").nth(2);
+  await slot.click();
+  await expect(p.camera.getByRole("button", { name: /^No dart/ })).toBeVisible();
+  await expect(p.line).toHaveText("Press what it was, or tap the board.");
+  await p.bob.throws("S1");
+  await expect(p.line).toHaveText("Press the score of the missing dart.");
+  await expect(p.camera.getByRole("button", { name: /^No dart/ })).toHaveCount(0);
+  await p.shot("fourth-missing");
+  await p.camera.locator(".fix-row").getByRole("button").first().click();
+  await expect(p.tv.getByTestId("score-0")).toHaveText("432");
+  // Back to who is up.
+  await expect(player).toContainText("Bob");
   await p.ctx.close();
 });

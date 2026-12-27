@@ -10,7 +10,7 @@ import {
   type Role,
   type ServerMessage,
 } from "@knurl/protocol";
-import { windowState, type GameState } from "@knurl/rules";
+import { windowState, type GameState, type Segment } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
@@ -64,6 +64,8 @@ export interface RoomConnection {
   dartsLeft: boolean;
   /** The turn at this board in which the cameras saw a fourth dart, so one of its three is probably wrong. */
   fourthDart: number | null;
+  /** In a match between two homes: what they saw it hit. */
+  fourthHit: Segment | null;
   /** The turn of which a camera asks whether its darts are out: it won't end by itself. */
   dartsOut: number | null;
   /** The computer's turn, when it hasn't begun because a camera still sees the darts of the turn before. */
@@ -142,13 +144,13 @@ const CONNECT_LIMIT_MAX_MS = 30_000;
 const PENDING_IN_HELLO = 64;
 
 /** Between two homes each one can have such a turn: the last one that was played at this board. */
-function fourthAt({ game, fourthDarts }: StateMessage, board: number | undefined): number | null {
-  if (!game || !fourthDarts) return null;
+function fourthAt({ game, fourthDarts }: StateMessage, board: number | undefined) {
+  if (!game) return undefined;
   const { config, summary } = game;
   const count = config.players.length;
   const boardAt = (turn: number) =>
     config.boards?.[(((summary.currentPlayer - (summary.turnIndex - turn)) % count) + count) % count];
-  return fourthDarts.find((f) => boardAt(f.turn) === board)?.turn ?? null;
+  return fourthDarts?.find((f) => boardAt(f.turn) === board);
 }
 
 /** The id of every undo, to know the answer to one. */
@@ -165,6 +167,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [members, setMembers] = useState<Member[]>([]);
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
+  const [fourthHit, setFourthHit] = useState<Segment | null>(null);
   const [dartsOut, setDartsOut] = useState<number | null>(null);
   const [waitsForDarts, setWaitsForDarts] = useState<number | null>(null);
   const [board, setBoard] = useState<number | undefined>(undefined);
@@ -311,7 +314,9 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           if (done.size) commit(pendingRef.current.filter((x) => !done.has(x.command.op)));
           seqRef.current = m.seq;
           setSnapshot(m.game);
-          setFourthDart(m.fourthDart ?? fourthAt(m, boardRef.current));
+          const fourth = fourthAt(m, boardRef.current);
+          setFourthDart(m.fourthDart ?? fourth?.turn ?? null);
+          setFourthHit(fourth?.dart.segment ?? null);
           setHeld(m.held ?? null);
           setDartsLeft(boardRef.current !== undefined && m.dartsLeft?.includes(boardRef.current) === true);
           setDartsOut(m.dartsOut ?? null);
@@ -480,6 +485,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     held,
     dartsLeft,
     fourthDart,
+    fourthHit,
     dartsOut,
     waitsForDarts,
     game,

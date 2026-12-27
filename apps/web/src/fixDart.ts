@@ -2,6 +2,7 @@ import { fromSnapshot, type ClientMessageInput, type GameSnapshot } from "@knurl
 import {
   dartsLostBy,
   GameError,
+  turnDarts,
   visitAfter,
   type Dart,
   type GameState,
@@ -71,9 +72,17 @@ const placed = ({ segment, x, y }: Dart): Dart => ({
 });
 
 /** What a camera phone says about it, or null for what it says otherwise. The score itself shows what was fixed. */
-export function onCamera(selected: DartRef | null, question: Question | null, fixed: Fixed | null): PhoneText | null {
+export function onCamera(
+  selected: DartRef | null,
+  question: Question | null,
+  fixed: Fixed | null,
+  missing: Segment | null = null,
+): PhoneText | null {
   if (question) return question.onCamera;
-  if (selected) return { status: `Fix dart ${selected.index + 1}`, line: "Press what it was, or tap the board." };
+  if (selected) {
+    const line = missing ? "Press the score of the missing dart." : "Press what it was, or tap the board.";
+    return { status: `Fix dart ${selected.index + 1}`, line };
+  }
   return fixed?.changed ? { status: "Darts changed", line: "Tap the wrong one again." } : null;
 }
 
@@ -134,14 +143,30 @@ export function commandFor(
   return to ? { type: "correct", ...at, dart: to } : { type: "remove", ...at };
 }
 
-/** What it probably was, the nearest wire first, then a miss, and no dart at all. */
-export function answersFor(snapshot: GameSnapshot, game: GameState, { turn, index }: DartRef): Answer[] {
+/**
+ * The dart that has no place in `check`, a turn that is over with one that was never a dart, once somebody has thrown
+ * since. Before that "No dart" gives the turn back, and then it can still be added. `hit`: what the cameras saw it hit.
+ */
+export const missingDart = (game: GameState | null, check: number | null, hit: Segment | null): Segment | null =>
+  game && check !== null && (game.turnIndex > check + 1 || turnDarts(turnAt(game, game.turnIndex)!) > 0) ? hit : null;
+
+/**
+ * What it probably was, the nearest wire first, then a miss, and no dart at all. `missing`: see missingDart. That one goes
+ * first, and "No dart" goes: a miss would take its place in the score.
+ */
+export function answersFor(
+  snapshot: GameSnapshot,
+  game: GameState,
+  { turn, index }: DartRef,
+  missing: Segment | null = null,
+): Answer[] {
   const dart = turnAt(game, turn)!.darts[index]!;
   const isMiss = dart.segment === "MISS";
   // In a turn that is over it would become a miss, such as those that a Next filled in.
-  const canBeNone = !isMiss || turn === game.turnIndex;
-  const all: (Segment | null)[] = [...likelyAnswers(dart)];
-  if (!isMiss) all.push("MISS");
+  const canBeNone = !missing && (!isMiss || turn === game.turnIndex);
+  const likely = likelyAnswers(dart);
+  const all: (Segment | null)[] = missing ? [missing, ...likely.filter((s) => s !== missing)] : [...likely];
+  if (!isMiss && missing !== "MISS") all.push("MISS");
   if (canBeNone) all.push(null);
   return all.map((to) => {
     const visit = known(() => visitAfter(fromSnapshot(snapshot), turn, index, to && { segment: to }));
