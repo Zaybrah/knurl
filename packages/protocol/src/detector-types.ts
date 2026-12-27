@@ -65,7 +65,10 @@ export interface Detector<Video = unknown> {
   visitOver?(early?: boolean): void;
   /** That was undone: the darts are those of the visit again. */
   visitBack?(): void;
-  /** A person says that this dart of the visit was never one. It isn't counted again, and the visit has room for one more. */
+  /**
+   * A person says that this dart of the visit was never one, also when another camera counted it. It isn't counted again,
+   * and the visit has room for one more.
+   */
   noDart?(dart: DetectedDart): void;
 }
 
@@ -91,6 +94,8 @@ export interface FrameResult {
    * and the detector begins again with this frame.
    */
   after?: "gap" | "again";
+  /** Since the last frame the phone or the board was put somewhere else. */
+  moved?: true;
 }
 
 /** A stateless model that finds the board and dart tips in one frame. */

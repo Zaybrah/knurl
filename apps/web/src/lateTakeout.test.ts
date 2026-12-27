@@ -182,7 +182,11 @@ function camera({ join, clock, cameras }: Pick<Room, "join" | "clock" | "cameras
     look: (tips: Tip[] | null) => {
       deliver();
       const darts = tips ?? [];
-      const frame = { boardFound: tips !== null, darts };
+      const frame = {
+        boardFound: tips !== null,
+        darts: darts.filter((d) => d.confidence >= 0.3),
+        others: darts.filter((d) => d.confidence < 0.3),
+      };
       first.look(frame);
       empty = looksEmpty(frame) ? empty + 1 : 0;
       if (empty >= 3) views.emptyBoard();
@@ -320,6 +324,36 @@ describe("a turn after one that a person ended", () => {
     r.looks(LONG, [OLD.clear]);
     r.looks(LONG, []);
     expect([r.turn(), r.darts(), r.ended]).toEqual([1, ["S5"], []]);
+  });
+
+  it("reaches both cameras when somebody says that something was never a dart", () => {
+    const r = setup(2);
+    // Both see it, and only the first one is sure enough to count it.
+    const faint = { ...OLD.weak, confidence: 0.2 };
+    r.looks(5, [OLD.weak], [faint]);
+    expect(r.darts()).toHaveLength(1);
+    r.noDart(0);
+    r.looks(5, [OLD.weak], [faint]);
+    r.looks(20, [], [{ ...OLD.weak, confidence: 0.44 }]);
+    expect(r.darts()).toEqual([]);
+    // Also in the next turns.
+    r.next();
+    r.looks(LONG, [OLD.weak], [{ ...OLD.weak, confidence: 0.44 }]);
+    expect([r.turn(), r.darts()]).toEqual([1, []]);
+  });
+
+  it("counts a dart that only the other camera sees, in a place where this one saw what was never a dart", () => {
+    const r = setup(2);
+    r.looks(20, [OLD.weak], []);
+    r.noDart(0);
+    // In the same turn it has to be clearly surer.
+    r.looks(8, [OLD.weak], [OLD.clear]);
+    expect(r.darts()).toEqual([OLD.clear.segment]);
+    r.looks(8, [OLD.weak], []);
+    r.next();
+    r.looks(LONG, [OLD.weak], []);
+    r.looks(8, [OLD.weak], [OLD.weak]);
+    expect([r.turn(), r.darts()]).toEqual([1, [OLD.weak.segment]]);
   });
 
   it("counts a tapped dart once when the camera sees it after the old one has left", () => {

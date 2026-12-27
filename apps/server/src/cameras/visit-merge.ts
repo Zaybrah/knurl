@@ -12,6 +12,8 @@ export const MATCH_MM = 15;
  */
 export const TAP_MATCH_MM = 20;
 const TAP_ACROSS_MM = 9;
+/** So much surer than something that was never a dart, and it is one: as on the camera page (see TurnTracker). */
+const SURER = 0.1;
 /** A camera may change a dart this long after it was first counted; from then on only people can. */
 export const SETTLE_MS = 2000;
 /** More than a camera can see in a visit, and more cameras than a room holds: these keep the pairing cheap. */
@@ -598,7 +600,10 @@ function tapMm(s: Sighting, dart: Track["dart"]): number | null {
 }
 
 /** How far a sighting is from a dart, in mm, or null when it can't be that dart. */
-function fitMm(s: Sighting, t: Track & { byHand?: boolean }): number | null {
+function fitMm(s: Sighting, t: Track & { byHand?: boolean } & Pick<Removed, "noDart">): number | null {
+  // One camera can see a real dart there, while the other one only sees what was never one.
+  if (t.noDart && ![...t.by.values()].includes(s) && (s.confidence ?? 0) >= (t.seen?.confidence ?? 1) + SURER)
+    return null;
   const mm = t.seen && gapMm(s, t.seen);
   if (typeof mm === "number" && mm <= MATCH_MM) return mm;
   const tap = t.byHand ? tapMm(s, t.dart) : null;

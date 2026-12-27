@@ -247,6 +247,18 @@ describe("fromFrameDetector", () => {
     expect(counted()).toBe(2);
   });
 
+  it("counts again in a place that was no dart, once the phone was moved", async () => {
+    const { d, look, counted } = await slowly();
+    const a = tip(0, -103);
+    for (let i = 0; i < 4; i++) await look(frame(a));
+    d.noDart!({ segment: "T20", x: 0, y: -103 });
+    for (let i = 0; i < 4; i++) await look(frame(a));
+    expect(counted()).toBe(1);
+    await look({ ...frame(a), moved: true });
+    for (let i = 0; i < 3; i++) await look(frame(a));
+    expect(counted()).toBe(2);
+  });
+
   it("knows nothing of a Next from before it began again, or from before a start", async () => {
     const { d, look, counted, events } = await slowly();
     const a = tip(0, -103);
