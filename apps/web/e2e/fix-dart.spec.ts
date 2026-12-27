@@ -453,6 +453,23 @@ for (const [name, viewport] of [
     await tap(p.camera, "D20");
     await says("Tap D20 again", "That's a win, and darts after it go.", "asks");
     expect(await g.turns()).toEqual(["T20 S20 S1"]);
+    // The longest one there is.
+    const put = (texts: string[]) =>
+      p.camera.evaluate(
+        (t) =>
+          ["detector-status", "counting-line"].map((id, i) => {
+            const node = document.querySelector(`[data-testid="${id}"]`)!.firstChild!;
+            const before = node.nodeValue!;
+            node.nodeValue = t[i]!;
+            return before;
+          }),
+        texts,
+      );
+    const shown = await put(["Tap No dart again", "Then it's no win, and darts after it go."]);
+    await shot(p.camera, `camera-longest-${name}`);
+    await p.nameAt();
+    expect(await boxes()).toEqual(before);
+    await put(shown);
 
     // Somebody else was first.
     await g.say({ type: "correct", turn: 0, index: 1, dart: { segment: "S5" } });
