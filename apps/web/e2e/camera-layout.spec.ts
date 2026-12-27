@@ -23,12 +23,14 @@ interface Options {
   game?: "501" | "Cricket";
   /** Put a dart in the bull. */
   dart?: boolean;
+  /** See fakeModel. */
+  oval?: number;
 }
 
 /** A camera page that scores with the model, with a drawn board for a camera. The game hasn't started yet. */
 async function open(
   browser: Browser,
-  { width, height, names = ["Sanne", "Bob"], game = "501", dart = false }: Options,
+  { width, height, names = ["Sanne", "Bob"], game = "501", dart = false, oval = 1 }: Options,
 ) {
   const ctx = await browser.newContext({
     viewport: { width, height },
@@ -37,7 +39,7 @@ async function open(
     // A test can change the app's own files on their way.
     serviceWorkers: "block",
   });
-  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, small: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, small: true, oval }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
@@ -659,3 +661,37 @@ test("screenshots of every state", async ({ browser }) => {
   await shot(camera, "aiming-844x390");
   await ctx.close();
 });
+
+for (const [width, height] of [
+  [320, 568],
+  [390, 844],
+  [568, 320],
+  [844, 390],
+] as const)
+  test(`says of each point how the phone stands: ${width}×${height}`, async ({ browser }) => {
+    const { ctx, camera } = await open(browser, { width, height, oval: 0.62 });
+    const row = camera.getByRole("list", { name: "How the phone stands" });
+    const points = row.getByRole("listitem");
+    const hint = camera.getByTestId("camera-hint");
+    const settles = async (distance: string, says: string) => {
+      await expect(points).toHaveText(["In view: good", `Distance: ${distance}`, "Angle: can be better"], {
+        timeout: 8000,
+      });
+      await expect(hint).toContainText(says);
+      // All on one line, and inside the page.
+      const boxes = await points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+      expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+      expect(boxes.at(-1)!.right).toBeLessThanOrEqual(width);
+      expect(await camera.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
+      expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
+    };
+    await settles("good", "The phone sees the board at a steep angle");
+    await shot(camera, `stands-1-${width}x${height}`);
+    const before = await row.boundingBox();
+    await camera.evaluate(() => void Object.assign(window, { small: true }));
+    await settles("can be better", "The board is small in the picture");
+    expect(await row.boundingBox()).toEqual(before);
+    await shot(camera, `stands-2-${width}x${height}`);
+    await ctx.close();
+  });
