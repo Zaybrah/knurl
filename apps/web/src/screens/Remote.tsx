@@ -500,8 +500,9 @@ export function Remote({ code }: { code: string }) {
             }}
           />
         )}
-        {/* In Total mode the visit's slots only matter once it has darts or a total. */}
-        {(!totalMode || lastDart || current.entered || computer) && (
+        {/* In Total mode the visit's slots only matter once it has darts or a total. Those of the computer would push the pad
+            down, and back again. */}
+        {(!totalMode || ((lastDart || current.entered) && computer !== "throws")) && (
           <TurnSlots
             last={lastIsShown}
             darts={marked(inSlots)}

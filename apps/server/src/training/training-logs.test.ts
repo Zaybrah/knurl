@@ -354,17 +354,29 @@ it("forgets the room and the game two days after the last part", async () => {
   for (const id of known) expect(allFiles(s.base)).not.toContain(id);
 });
 
-it("goes on with the pictures of a server from before the logs", async () => {
+it("goes on with the pictures of a server from before the logs, and knows who was in its downloads", async () => {
   const s = await start();
   const { key } = await s.addPhone();
+  const other = await s.addPhone();
   await s.send(key);
+  await s.unzipped();
+  await s.send(other.key, { room: "OTHER2", game: "g_other" });
   await s.stop();
   const db = new DatabaseSync(join(s.base, "training", "training.db"));
   db.exec(
-    "DROP TABLE links; ALTER TABLE phones DROP COLUMN link; ALTER TABLE phones DROP COLUMN allows; ALTER TABLE phones DROP COLUMN strict; DROP TABLE taken_back; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
+    "DROP TABLE copied; DROP TABLE lost; DROP INDEX phones_off_key; ALTER TABLE phones DROP COLUMN off_key; ALTER TABLE phones DROP COLUMN downloaded; DROP TABLE links; ALTER TABLE phones DROP COLUMN link; ALTER TABLE phones DROP COLUMN allows; ALTER TABLE phones DROP COLUMN strict; DROP TABLE taken_back; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
   );
   db.close();
   const after = await start({ dir: s.base });
   expect((await after.sendLog(key, [frame(START)])).statusCode).toBe(201);
-  expect((await after.overview()).evenings).toMatchObject([{ pictures: 1, logs: [{ phone: 1 }] }]);
+  const { evenings } = await after.overview();
+  expect(evenings.map((e) => [e.pictures, e.logs.map((l) => l.phone)]).sort()).toEqual([
+    [1, []],
+    [1, [1]],
+  ]);
+  const left = async (k: string) => (await after.ask("GET", "/phone/left", `Bearer ${k}`)).json<object>();
+  expect(await left(key)).toEqual({ on: true, server: true, copies: true });
+  expect(await left(other.key)).toEqual({ on: true, server: true, copies: false });
+  const deleted = await after.ask("DELETE", "/phone/pictures", `Bearer ${key}`);
+  expect(deleted.json()).toMatchObject({ downloaded: true });
 });

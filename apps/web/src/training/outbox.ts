@@ -1,4 +1,5 @@
 import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl/protocol/training";
+import { packLog, TRAINING_LOG_CONTENT_TYPE, type TrainingLog } from "@knurl/protocol/training-log";
 import { browserStore, done } from "../browserStore";
 import { WAITING, WAITING_STORE } from "./phone";
 
@@ -8,22 +9,40 @@ export interface WaitingPicture {
   at: number;
   jpeg: ArrayBuffer;
 }
+/** A part of the camera log. */
+export interface WaitingLog {
+  log: Omit<TrainingLog, "age" | "at">;
+  /** Date.now() when it was made. */
+  at: number;
+  text: string;
+}
+export type Waiting = WaitingPicture | WaitingLog;
+const isLog = (w: Waiting): w is WaitingLog => "log" in w;
+
 interface Label {
   id: number;
   size: number;
   /** Someone changed the score: these stay longest. */
   person: boolean;
+  /** A part of the log. */
+  log: boolean;
   /** Date.now() when it was made. */
   at: number;
   /** The phone's number then. */
   deletes: number;
 }
 
-/** Where pictures wait until they are sent, oldest first. */
+/**
+ * What has to go first when there is no more room: an ordinary picture, then the log, then a picture of a person's change.
+ * Nothing pushes out what is worth more.
+ */
+const worth = (l: Pick<Label, "person" | "log">) => (l.person ? 2 : l.log ? 1 : 0);
+
+/** Where pictures and logs wait until they are sent, oldest first. */
 export interface Shelf {
-  add(picture: WaitingPicture, label: Omit<Label, "id">): Promise<Label>;
+  add(item: Waiting, label: Omit<Label, "id">): Promise<Label>;
   list(): Promise<Label[]>;
-  read(id: number): Promise<WaitingPicture | undefined>;
+  read(id: number): Promise<Waiting | undefined>;
   remove(ids: number[]): Promise<void>;
 }
 
@@ -40,9 +59,14 @@ export type Trouble =
   | "not-loaded";
 
 export interface OutboxState {
-  /** Since the page opened. */
+  /** Pictures, since the page opened. */
   sent: number;
+  /** Pictures. */
   waiting: number;
+  /** Parts of the log. */
+  logsWaiting: number;
+  /** When the last part of the log was made that was sent since the page opened. */
+  logUntil: number | null;
   /** Some were thrown away, because there was no more room on this phone. */
   thrownAway: boolean;
   trouble: Trouble | null;
@@ -80,13 +104,17 @@ export interface OutboxOptions {
   maxBytes?: number;
 }
 
+const NOTHING: OutboxState = {
+  ...{ sent: 0, waiting: 0, logsWaiting: 0, logUntil: null, thrownAway: false, trouble: null, failingSince: null },
+};
+
 /**
- * Keeps the pictures of this phone and sends them, one at a time. Scoring goes first: while a dart waits to be sent
+ * Keeps the pictures and the log of this phone and sends them, one at a time. Scoring goes first: while a dart waits to be sent
  * nothing starts, and what is being sent is broken off and sent again later. On slow Wi-Fi the rest waits until the game
  * is over.
  */
 export class Outbox {
-  private state: OutboxState = { sent: 0, waiting: 0, thrownAway: false, trouble: null, failingSince: null };
+  private state = NOTHING;
   private readonly listeners = new Set<() => void>();
   private labels: Label[] = [];
   /** Everything that touches the shelf, one after another. Never waits for the network. */
@@ -139,23 +167,24 @@ export class Outbox {
     return !this.off && (this.state.trouble === null || this.state.trouble === "failing");
   }
 
-  /** The phone's number, for a picture that is made now. */
+  /** The phone's number, for what is made now. */
   deletes(): number {
     return this.known;
   }
 
-  add(picture: WaitingPicture): Promise<void> {
+  add(item: Waiting): Promise<void> {
     return this.queue(async () => {
       if (!this.takes()) return;
-      const size = picture.jpeg.byteLength;
+      const about = isLog(item)
+        ? { size: item.text.length, person: false, log: true, deletes: item.log.deletes }
+        : {
+            ...{ size: item.jpeg.byteLength, person: item.info.why === "person", log: false },
+            deletes: item.info.deletes,
+          };
       const gone: Label[] = [];
-      let used = this.labels.reduce((sum, l) => sum + l.size, 0) + size;
-      const person = picture.info.why === "person";
-      // The ordinary ones first, oldest first. An ordinary picture never pushes out one of a person's change.
-      for (const l of [
-        ...this.labels.filter((x) => !x.person),
-        ...(person ? this.labels.filter((x) => x.person) : []),
-      ]) {
+      let used = this.labels.reduce((sum, l) => sum + l.size, 0) + about.size;
+      // The oldest first of each kind.
+      for (const l of this.labels.filter((x) => worth(x) <= worth(about)).sort((a, b) => worth(a) - worth(b))) {
         if (used <= this.maxBytes) break;
         gone.push(l);
         used -= l.size;
@@ -163,8 +192,7 @@ export class Outbox {
       if (gone.length > 0) await this.remove(gone);
       if (gone.length > 0 || used > this.maxBytes) this.update({ thrownAway: true });
       if (used > this.maxBytes) return;
-      const { at, info } = picture;
-      this.labels.push(await this.o.shelf.add(picture, { size, person, at, deletes: info.deletes }));
+      this.labels.push(await this.o.shelf.add(item, { ...about, at: item.at }));
       this.update({});
       this.next();
     });
@@ -265,14 +293,14 @@ export class Outbox {
   }
 
   private async send(label: Label): Promise<void> {
-    let picture: WaitingPicture | undefined;
-    await this.queue(async () => void (picture = await this.o.shelf.read(label.id)));
+    let item: Waiting | undefined;
+    await this.queue(async () => void (item = await this.o.shelf.read(label.id)));
     if (!this.on) return;
     const key = this.o.key();
     if (key === null) return this.out();
-    if (!picture) return this.drop(label);
+    if (!item) return this.drop(label);
     const start = this.now();
-    const answer = await this.post(key, picture, Math.max(0, Math.round(start - picture.at)));
+    const answer = await this.post(key, item, Math.max(0, Math.round(start - item.at)));
     if (typeof answer?.json?.deletes === "number") this.heard(answer.json.deletes);
     if (!this.on) return;
     if (this.now() - start > SLOW_MS) this.slow = true;
@@ -281,7 +309,10 @@ export class Outbox {
     if (answer?.status === 201) {
       await this.queue(() => this.remove([label]));
       this.failures = 0;
-      return this.update({ sent: this.state.sent + 1, trouble: null, failingSince: null });
+      return this.update({
+        ...(label.log ? { logUntil: Math.max(this.state.logUntil ?? 0, label.at) } : { sent: this.state.sent + 1 }),
+        ...{ trouble: null, failingSince: null },
+      });
     }
     // The server will never want this one: its game is gone, or it isn't right.
     const status = typeof answer?.json?.error === "string" ? answer.status : null;
@@ -303,6 +334,8 @@ export class Outbox {
   heard(deletes: number): void {
     if (deletes === this.known) return;
     this.known = deletes;
+    // Nothing of the log is there any more.
+    this.update({ logUntil: null });
     this.o.onDeletes?.(deletes);
     this.next();
   }
@@ -327,14 +360,17 @@ export class Outbox {
   }
 
   /** Null without an answer. The time limit is for all of it: headers can come without the rest. */
-  private async post(key: string, { info, jpeg }: WaitingPicture, age: number): Promise<Answer | null> {
+  private async post(key: string, item: Waiting, age: number): Promise<Answer | null> {
     const { signal } = this.sending!;
     const late = setTimeout(() => this.sending?.abort(), GIVE_UP_MS);
     try {
-      const res = await this.fetch("/api/training/pictures", {
+      const [path, type, body] = isLog(item)
+        ? (["logs", TRAINING_LOG_CONTENT_TYPE, packLog({ ...item.log, age, at: item.at }, utf8(item.text))] as const)
+        : (["pictures", TRAINING_CONTENT_TYPE, packPicture({ ...item.info, age }, new Uint8Array(item.jpeg))] as const);
+      const res = await this.fetch(`/api/training/${path}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_CONTENT_TYPE },
-        body: packPicture({ ...info, age }, new Uint8Array(jpeg)),
+        headers: { authorization: `Bearer ${key}`, "content-type": type },
+        body,
         cache: "no-store",
         priority: "low",
         signal,
@@ -349,10 +385,13 @@ export class Outbox {
   }
 
   private update(next: Partial<OutboxState>): void {
-    this.state = { ...this.state, ...next, waiting: this.labels.length };
+    const logsWaiting = this.labels.filter((l) => l.log).length;
+    this.state = { ...this.state, ...next, waiting: this.labels.length - logsWaiting, logsWaiting };
     for (const listener of this.listeners) listener();
   }
 }
+
+const utf8 = (text: string) => new TextEncoder().encode(text);
 
 function parsed(text: string): Answer["json"] {
   try {
@@ -363,26 +402,35 @@ function parsed(text: string): Answer["json"] {
   }
 }
 
-/** In this browser's IndexedDB. A picture's key holds all that its label does, so no picture is read to look through. */
+/**
+ * In this browser's IndexedDB. A picture's key holds all that its label does, so no picture is read to look through. A
+ * part of a log also looks like a picture without anything in it. So a version of the app from before the logs sends that,
+ * hears that it is nothing, and goes on with the next one.
+ */
 export function storedShelf(): Shelf {
   const run = browserStore(WAITING, WAITING_STORE);
-  type Key = [id: number, size: number, person: number, at: number, deletes: number];
+  type Key = [id: number, size: number, kind: number, at: number, deletes: number];
+  const LOG = 2;
+  type Stored = WaitingPicture | (WaitingLog & { info: object; jpeg: ArrayBuffer });
   const keys = async (s: IDBObjectStore) => (await done(s.getAllKeys())) as Key[];
   return {
-    add: (picture, label) =>
+    add: (item, label) =>
       run("readwrite", async (s) => {
         const id = ((await keys(s)).at(-1)?.[0] ?? 0) + 1;
-        const { size, person, at, deletes } = label;
-        const key: Key = [id, size, person ? 1 : 0, at, deletes];
-        await done(s.add(picture, key));
+        const { size, person, log, at, deletes } = label;
+        const key: Key = [id, size, log ? LOG : person ? 1 : 0, at, deletes];
+        const stored: Stored = isLog(item) ? { ...item, info: {}, jpeg: new ArrayBuffer(0) } : item;
+        await done(s.add(stored, key));
         return { id, ...label };
       }),
     list: () =>
       run("readonly", async (s) =>
-        (await keys(s)).map(([id, size, person, at, deletes]) => ({ id, size, person: person === 1, at, deletes })),
+        (await keys(s)).map(([id, size, kind, at, deletes]) => {
+          return { id, size, person: kind === 1, log: kind === LOG, at, deletes };
+        }),
       ),
     read: (id) =>
-      run("readonly", (s) => done(s.get(IDBKeyRange.bound([id], [id + 1])) as IDBRequest<WaitingPicture | undefined>)),
+      run("readonly", (s) => done(s.get(IDBKeyRange.bound([id], [id + 1])) as IDBRequest<Stored | undefined>)),
     remove: (ids) =>
       run("readwrite", async (s) => {
         const gone = (await keys(s)).filter(([id]) => ids.includes(id));

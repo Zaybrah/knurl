@@ -22,11 +22,12 @@ const nothing = () => null;
 
 /** What this phone keeps while it watches, next to the camera's status: training pictures, a log, or both. */
 export function CameraSigns({ log, training }: { log: CameraLog; training: Training | null }) {
-  const { recording, full, problem } = useSyncExternalStore(log.subscribe, log.current);
+  const { recording, quiet, full, problem } = useSyncExternalStore(log.subscribe, log.current);
   const pictures = useSyncExternalStore(training?.subscribe ?? never, training?.current ?? nothing);
   const signs = [
     pictures && picturesSign(pictures),
-    recording || problem
+    // One that goes along by itself has no sign: the pictures are what people in the room have to know about.
+    (recording || problem) && !quiet
       ? {
           text: problem ? "Log stopped" : full ? "Recording (full)" : "Recording log",
           bad: problem !== null,

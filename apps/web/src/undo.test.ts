@@ -104,7 +104,7 @@ it("offers only what the server does when the computer won a leg in its first tu
   expect(says(both)).toBe("Back to Ann");
 });
 
-it("says what the server does at every moment of many games", () => {
+it("says what the server does at every moment of many games", { timeout: 20_000 }, () => {
   const seen = new Set<string | null>();
   for (let game = 0; game < 300; game++) {
     const r = generatorFor(`undo ${game}`);

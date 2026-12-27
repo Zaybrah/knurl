@@ -3,6 +3,8 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { noProblems, phone, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
 import { apiRoom, expectOpen } from "./helpers";
+import { trainingPhone } from "./training-phone";
+import { asOwner, trainingServer } from "./training-server";
 
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/computer-${name}.png` });
@@ -16,7 +18,7 @@ async function screens(browser: Browser, { remote = true, tapping = false } = {}
   const tv = await ctx.newPage();
   const code = await apiRoom(tv);
   await tv.goto(`/r/${code}/scoreboard`);
-  await expectOpen(tv);
+  await expect(tv.getByTestId("room-code").first()).toHaveText(code);
   const open = async (role: "remote" | "camera") => {
     const page = await ctx.newPage();
     await page.setViewportSize(SIZES["320x568"]);
@@ -77,10 +79,15 @@ test("the form offers the computer, with a level, only in X01", async ({ browser
   await noProblems(page, "the form with the computer");
   await level.scrollIntoViewIfNeeded();
   await shot(page, "setup-320");
+  await page.setViewportSize(SIZES["390x844"]);
+  await level.scrollIntoViewIfNeeded();
+  await shot(page, "setup-390");
+  await page.setViewportSize(SIZES["320x568"]);
 
   await page.getByRole("radio", { name: "Cricket" }).click();
   await expect(page.getByText("The computer only plays 501, 301 and 701.")).toBeVisible();
   await expect(level).toHaveCount(0);
+  await page.getByText("The computer only plays 501, 301 and 701.").scrollIntoViewIfNeeded();
   await shot(page, "setup-cricket-320");
   await page.getByRole("radio", { name: "501" }).click();
   await expect(level).toHaveText("Level: average 100");
@@ -113,6 +120,18 @@ test("the form with the extra button fits on a small TV, above the QR code", asy
   await button(tv, "Add the computer").click();
   await shot(tv, "setup-tv-1280-computer");
   await fits("one person and the computer");
+  // Everyone who can play, and what the level means as long as there is room.
+  const about = tv.getByText("Professionals average about 95.");
+  await button(tv, "Higher level").click({ clickCount: 6, delay: 50 });
+  await expect(tv.getByTestId("computer-level")).toHaveText("Level: average 100");
+  for (let players = 3; players <= 6; players++) {
+    await button(tv, "Add player").click();
+    await fits(`${players} players`);
+    await expect(about).toBeVisible({ visible: players <= 4 });
+    expect(await tv.getByTestId("computer-level").evaluate((el) => el.getClientRects().length)).toBe(1);
+    if (players === 4 || players === 6) await shot(tv, `setup-tv-1280-${players}`);
+  }
+  await expect(button(tv, "Add player")).toHaveCount(0);
   await ctx.close();
 });
 
@@ -172,8 +191,12 @@ test("totals: the pad is off while the computer throws, and one Undo takes back 
   await button(page, "Add the computer").click();
   await page.getByRole("button", { name: "Start game" }).click();
   await page.getByRole("radio", { name: "Total" }).click();
+  const pad = async () => (await page.getByTestId("total-value").boundingBox())!.y;
+  const before = await pad();
   await button(page, "60").click();
   await expect(tv.getByTestId("current-player")).toHaveText("Computer 40");
+  await expect(tv.locator(".tv-state")).toHaveText("Dart 2 of 3", ITS_TURN);
+  expect(await pad(), "the pad stays in its place").toBeCloseTo(before, 0);
   await expect(button(page, "60")).toBeDisabled();
   await expect(button(page, "Undo")).toBeEnabled();
   await shot(page, "remote-total-320");
@@ -205,6 +228,8 @@ test("without a remote, the phone starts the next leg after one that the compute
   await expect(tv.getByTestId("leg-winner")).toHaveText("Computer 100 wins leg 1");
   await expect(tv.getByText("Or press Next leg on the phone.")).toBeVisible();
   await noProblems(page, "after its leg");
+  const below = await button(page, "Next leg").evaluate((e) => e.getBoundingClientRect().bottom - innerHeight);
+  expect(below, "the button is on the screen").toBeLessThanOrEqual(0);
   await shot(page, "tapping-leg-320");
   await shot(tv, "tv-leg-no-remote");
   // A double tap.
@@ -286,12 +311,12 @@ test("the camera phone says to take the darts out while the computer waits for t
   // Somebody presses Next with the dart still in the board.
   await button(remote, "Next player").click();
   await expect(p.status).toHaveText("Take the darts out");
-  await expect(p.line).toHaveText("Then the computer throws.");
+  await expect(p.line).toHaveText("The computer waits.");
   await expect(p.tv.locator(".tv-state")).toHaveText("Take the darts out");
   await expect(button(p.camera, "Darts out")).toBeEnabled();
   await expect(button(p.camera, "Miss")).toBeDisabled();
-  await p.nameAt();
   await shot(p.camera, "phone-waits-320x568");
+  await p.nameAt();
   await expect(remote.getByTestId("remote-hint")).toHaveText("Take the darts out. Are they out? Press Next player.");
   await putDart(p.camera, false);
   await expect(p.status).toHaveText("Wait to throw", { timeout: 10_000 });
@@ -316,4 +341,51 @@ test("the camera phone has the button for the next leg", async ({ browser }) => 
   await button(p.camera, "Next leg").click();
   await expect(p.status).toHaveText("Wait to throw");
   await p.ctx.close();
+});
+
+test("no training pictures are made in its turn, but the camera log goes on", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const server = await trainingServer();
+  try {
+    const p = await trainingPhone(browser, { logs: true });
+    await p.remote({
+      type: "game.start",
+      config: {
+        ...{ kind: "x01", players: ["Ann", "Computer 40"], startScore: 501, computer: { player: 1, average: 40 } },
+      },
+    });
+    await p.go();
+    // Ann's dart comes by itself. It is taken out, and then somebody throws in the computer's turn.
+    await expect.poll(() => p.sent.filter((s) => s.info.turn === 0).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await p.remote({ type: "takeout" });
+    const status = p.camera.getByTestId("detector-status");
+    await putDart(p.camera, false);
+    await expect(status).toHaveText("Wait to throw", { timeout: 15_000 });
+    await putDart(p.camera, true);
+    await expect(status).toHaveText("Dart missing?", ITS_TURN);
+    await p.remote({ type: "game.abandon" });
+
+    type Line = { type: string; turn?: number; what?: string };
+    const lines = async () => {
+      const { evenings } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
+      const file = await (await asOwner("GET", `/evenings/${evenings[0]!.id}/file`)).arrayBuffer();
+      return [
+        ...Buffer.from(file)
+          .toString("utf8")
+          .matchAll(/\{"t":\d+,"type":"[^\n]*\}\n/g),
+      ].map(([l]) => JSON.parse(l) as Line);
+    };
+    await expect.poll(async () => (await lines()).at(-1)?.type, { timeout: 15_000 }).toBe("stop");
+    const log = await lines();
+    const begins = (turn: number) => log.findIndex((l) => l.type === "state" && l.turn === turn);
+    const its = log.slice(begins(1), begins(2)).map((l) => l.type);
+    expect(begins(2)).toBeGreaterThan(begins(1));
+    expect(its.filter((type) => type === "frame").length).toBeGreaterThan(10);
+    // The dart that was thrown too early, and what the server said to it.
+    for (const type of ["saw", "sent", "answer"]) expect(its).toContain(type);
+    expect(p.sent.filter((s) => s.info.turn === 1)).toEqual([]);
+    await p.ctx.close();
+  } finally {
+    await server.stop();
+  }
 });

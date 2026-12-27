@@ -42,9 +42,11 @@ export const withRecent = (rows: readonly Row[], name: string) => put(rows, { na
 export const withPlayer = (rows: readonly Row[]): Row[] | null =>
   rows.length < MAX_PLAYERS ? [...rows, { name: `Player ${rows.length + 1}` }] : null;
 
-/** One at most, and never in the place of the first player when that one is free too: somebody has to play against it. */
+/** One at most, not when everyone is there already, and never in the place of the first player when that one is free too: somebody has to play against it. */
 export const withComputer = (rows: readonly Row[], average: number): Row[] | null =>
-  computerIn(rows) ? null : put(rows, { average }, isPerson(rows[0]!) && isFree(rows[0]) ? 1 : 0);
+  computerIn(rows) || rows.length >= MAX_PLAYERS
+    ? null
+    : put(rows, { average }, isPerson(rows[0]!) && isFree(rows[0]) ? 1 : 0);
 
 /** One level up or down, or null at the end. */
 export function nextAverage(average: number, up: boolean): number | null {

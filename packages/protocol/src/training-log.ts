@@ -78,6 +78,7 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     ...{ covered: flag.optional(), unsure: flag.optional(), goneFor: n.optional(), aside: flag.optional() },
     counts: flag,
   }),
+  line("light", { light: n, dark: n, noise: n }),
   line("sent", {
     ...{ what: z.enum(["throw", "takeout"]), op, dart: dart.optional(), source },
     ...{ visit: count.optional(), nth: count.optional(), seq: count.optional() },
