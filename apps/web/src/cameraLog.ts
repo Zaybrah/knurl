@@ -249,6 +249,7 @@ export class CameraLog {
         fourthDart: m.fourthDart,
         dartsOut: m.dartsOut,
         cause: m.cause && this.cause(m.cause.command),
+        noDart: m.cause?.noDart && dartOf(m.cause.noDart),
         by: m.cause?.by.role,
       });
     }

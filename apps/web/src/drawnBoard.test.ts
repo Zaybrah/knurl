@@ -510,3 +510,20 @@ it("takes the rings away when a person ends the visit, and gives them back when 
   drawn.visitBack();
   expect(rings()).toEqual([3]);
 });
+
+it("takes away the ring of what was never a dart, also when another camera measured it", () => {
+  const drawn = new DrawnBoard();
+  const dart = (x: number) => ({ type: "dart", dart: { segment: "S20", x, y: -110 } }) as const;
+  const rings = () => drawn.current().darts.map((p) => p.x);
+  for (const x of [0, 10, 60]) drawn.event(dart(x));
+  drawn.noDart({ segment: "S20", x: 13, y: -110 });
+  expect(rings()).toEqual([0, 60]);
+  // None of these is there.
+  drawn.noDart({ segment: "S20", x: 76, y: -110 });
+  drawn.noDart({ segment: "S20" });
+  expect(rings()).toEqual([0, 60]);
+  drawn.noDart({ segment: "S20", x: 60, y: -110 });
+  drawn.noDart({ segment: "S20", x: 0, y: -110 });
+  drawn.noDart({ segment: "S20", x: 0, y: -110 });
+  expect(rings()).toEqual([]);
+});

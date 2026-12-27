@@ -1,6 +1,6 @@
 import { type BoardChoice, Detector as ModelDetector, type DetectionResult } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
-import { fromFrameDetector, type Detector } from "@knurl/protocol/detector";
+import { fromFrameDetector, type DetectedDart, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
@@ -65,6 +65,7 @@ function reportModelError(step: string, on: string, e: unknown): void {
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   visitOver: (early?: boolean) => void;
   visitBack: () => void;
+  noDart: (dart: DetectedDart) => void;
   /** A new game began: what is in the board is from before it. */
   newGame: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
@@ -196,6 +197,7 @@ export function cameraModelDetector(
     stop: () => inner?.stop() ?? Promise.resolve(),
     visitOver: (early) => inner?.visitOver?.(early),
     visitBack: () => inner?.visitBack?.(),
+    noDart: (dart) => inner?.noDart?.(dart),
     newGame: () => inner?.visitOver?.(),
     lastFrameAt: () => lastFrame,
   };

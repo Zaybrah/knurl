@@ -1,5 +1,5 @@
 import { BOARD } from "@knurl/rules";
-import type { DetectorEvent, FrameDart, FrameResult } from "./detector-types";
+import type { DetectedDart, DetectorEvent, FrameDart, FrameResult } from "./detector-types";
 
 /**
  * Nobody throws this soon after the start: a tip outside the double ring in one of these frames was there already. Only
@@ -19,6 +19,8 @@ const COVERED_MS = 500;
 const HIDDEN_MS = 3000;
 /** The same for a visit of which it saw no dart. Longer, because then nothing says whose the new ones are. */
 const UNSEEN_MS = 10_000;
+/** A person points at a dart in the score, and another camera can have measured that one: so far apart are two of them. */
+const SAME_DART_MM = 15;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
@@ -58,12 +60,21 @@ interface Candidate extends Point {
   seen: number;
 }
 
-/** A tip that was in the board when a person ended the visit. */
+interface Known extends Point {
+  /** It was easy to see when it was counted. */
+  sure: boolean;
+  /** Only while the host doesn't have it: the visit was full. */
+  untold?: DetectedDart;
+}
+
+/** A tip that was in the board when a person ended the visit, or that a person said was never a dart. */
 interface Old extends Point {
   /** When it was last seen. */
   seenAt: number;
   /** Frames in a row without it. */
   unseen: number;
+  /** It was never a dart, so nobody can push it aside. */
+  stays: boolean;
 }
 
 /**
@@ -72,7 +83,7 @@ interface Old extends Point {
  */
 export class TurnTracker {
   private readonly o: Required<TurnTrackerOptions>;
-  private known: Point[] = [];
+  private known: Known[] = [];
   /** The darts of this visit that were given to the host. */
   private reported = 0;
   private candidates: Candidate[] = [];
@@ -93,8 +104,6 @@ export class TurnTracker {
   private old: Old[] = [];
   /** What was old before that, for when it is undone. */
   private oldBefore: Old[] = [];
-  /** One of the known darts was easy to see when it was counted. */
-  private sure = false;
   /** Somebody was in front of the board since one of the known darts was last seen. */
   private covered = false;
   /** Nobody saw the board for a while, and none of the known darts was seen since. */
@@ -142,7 +151,7 @@ export class TurnTracker {
     this.reported = 0;
     this.candidates = [];
     this.emptyFrames = 0;
-    this.sure = this.covered = this.hidden = this.unsure = this.toldAside = false;
+    this.covered = this.hidden = this.unsure = this.toldAside = false;
     this.over = false;
     this.old = this.news = [];
   }
@@ -215,16 +224,16 @@ export class TurnTracker {
     return tips.filter((t) => !this.flickers(t)).map((t) => ({ x: t.boardX, y: t.boardY }));
   }
 
-  private makeOld(seen: Point[][]): void {
+  private makeOld(seen: Point[][], stays = false): void {
     this.candidates = [];
     const old = [...this.old];
     for (const points of seen) {
       const tips = points.map(({ x, y }) => ({ boardX: x, boardY: y, segment: "", confidence: 1 }));
       matchTips(tips, old, old.length, this.o.matchRadiusMm).forEach((j, i) => {
-        if (j < 0) old.push({ ...points[i]!, seenAt: this.at, unseen: 0 });
+        if (j < 0) old.push({ ...points[i]!, seenAt: this.at, unseen: 0, stays });
       });
     }
-    this.old = old.map(({ x, y, seenAt, unseen }) => ({ x, y, seenAt, unseen }));
+    this.old = old.map(({ x, y, seenAt, unseen, stays }) => ({ x, y, seenAt, unseen, stays }));
   }
 
   /** The visit goes on after all, unless something was counted or taken out in the meantime. */
@@ -234,6 +243,37 @@ export class TurnTracker {
     this.old = this.oldBefore;
     this.candidates = [];
     this.emptyFrames = 0;
+  }
+
+  /**
+   * A person says that this dart of the visit was never one. What is there is old from now on, and there is room for one
+   * more: also for one that was seen already, when the visit was full.
+   */
+  noDart({ x, y }: DetectedDart): void {
+    if (this.over || x === undefined || y === undefined) return;
+    const away = this.known.map((k) => apart(k, { x, y }));
+    const i = away.indexOf(Math.min(...away));
+    if (i >= 0 && away[i]! <= SAME_DART_MM) {
+      const [dart] = this.known.splice(i, 1);
+      this.makeOld([[dart!]], true);
+      if (!dart!.untold) this.reported--;
+      // Otherwise it can be one that turned out to be print (see missesWerePrint).
+    } else if (this.reported > this.known.filter((k) => !k.untold).length) this.reported--;
+  }
+
+  /** The host gets what didn't fit before, now that there is room. */
+  private tellUntold(events: DetectorEvent[]): void {
+    if (this.over) return;
+    for (const known of this.known) {
+      if (!known.untold || this.reported >= this.o.maxDartsPerTurn) continue;
+      this.reported++;
+      events.push({ type: "dart", dart: known.untold });
+      delete known.untold;
+    }
+  }
+
+  private get sure(): boolean {
+    return this.known.some((k) => k.sure);
   }
 
   /** `at`: when the frame was made, in ms on any clock. */
@@ -281,6 +321,9 @@ export class TurnTracker {
       .slice(0, this.o.maxDartsPerTurn + this.old.length);
     this.forgetWhenEmpty(tips);
     this.tellAside(events);
+    // The only one can have been no dart at all.
+    if (this.known.length === 0) this.isSure(events);
+    this.tellUntold(events);
 
     // Counted darts keep the position they were counted at: following their tip would let a new dart
     // that hides an old one take its place.
@@ -339,17 +382,17 @@ export class TurnTracker {
         this.over = false;
         this.known = [];
         this.reported = 0;
-        this.sure = false;
       }
       if (this.known.length >= this.o.maxDartsPerTurn && !isOutside(c)) this.missesWerePrint();
       if (this.known.length >= this.o.maxDartsPerTurn) continue;
-      this.known.push({ x: c.x, y: c.y });
-      this.sure ||= c.confidence >= this.o.sureConfidence;
+      const dart = { segment: c.segment, x: c.x, y: c.y, confidence: c.confidence };
+      const isFull = this.reported >= this.o.maxDartsPerTurn;
+      const sure = c.confidence >= this.o.sureConfidence;
+      this.known.push({ x: c.x, y: c.y, sure, ...(isFull && { untold: dart }) });
       this.covered = this.hidden = false;
       this.isSure(events);
-      if (this.reported >= this.o.maxDartsPerTurn) continue;
+      if (isFull) continue;
       this.reported++;
-      const dart = { segment: c.segment, x: c.x, y: c.y, confidence: c.confidence };
       events.push({ type: "dart", dart, ...(newVisit && { newVisit }) });
     }
     return events;
@@ -430,7 +473,7 @@ export class TurnTracker {
   private followOld(tips: FrameDart[]): void {
     const { matchRadiusMm, minConfidence, emptyFramesForTakeout } = this.o;
     const pairs = matchTips(tips, this.old, this.old.length, matchRadiusMm);
-    const hidden = this.old.filter((_, i) => !pairs.includes(i));
+    const hidden = this.old.filter((o, i) => !pairs.includes(i) && !o.stays);
     // Someone who takes a dart out can push the one beside it aside. Before the first dart of the next visit, a tip too
     // many close to an old dart that is out of sight is that dart. Until the darts are out, print can hide one as well.
     const hiding = this.over && this.known.length > 0 ? [...this.printed, ...this.faint] : [];
@@ -449,7 +492,7 @@ export class TurnTracker {
           ? { ...o, seenAt: this.at, unseen: 0 }
           : { ...o, unseen: o.unseen + 1 },
       ),
-      ...moved.map((t) => ({ x: t.boardX, y: t.boardY, seenAt: this.at, unseen: 0 })),
+      ...moved.map((t) => ({ x: t.boardX, y: t.boardY, seenAt: this.at, unseen: 0, stays: false })),
     ].filter((o) => o.unseen < emptyFramesForTakeout || this.at - o.seenAt < OLD_GONE_MS);
   }
 
