@@ -144,6 +144,26 @@ describe("in a room", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("the computer goes on trying when even the room can't be looked up", () => {
+    const g = setup();
+    const ann = g.enter("HOME", "remote");
+    const computer = { players: ["Computer", "Ann"], computer: { player: 0, average: 40 } };
+    ann.send({ type: "game.start", config: { ...config, ...computer } });
+    const unlock = g.lock();
+    const boards = vi.spyOn(g.store.matches, "boards").mockImplementation(() => {
+      throw new Error("disk I/O error");
+    });
+    // Its dart can't be saved, and then it can't see whether darts are still in the board.
+    expect(() => vi.advanceTimersByTime(COMPUTER_MS.first + TRY_AGAIN_MS)).not.toThrow();
+    expect(g.errors).toMatchObject([{ message: "database is locked" }, { message: "disk I/O error" }]);
+    boards.mockRestore();
+    unlock();
+    vi.advanceTimersByTime(TRY_AGAIN_MS + COMPUTER_MS.first);
+    expect([g.now("HOME").turns[0]!.darts.length, g.errors.length]).toEqual([1, 2]);
+    ann.leave();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("a full turn between two homes tries again too, and goes over once", () => {
     const g = setup();
     const { key } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string };

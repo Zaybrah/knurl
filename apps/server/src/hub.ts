@@ -1405,11 +1405,18 @@ export class Hub {
       if (this.rooms.get(room.code) !== room || room.computer !== computer || computer.timerFor !== timerFor) return;
       delete computer.timerFor;
       const isDone = this.quietly(() => (waits ? this.stopWaiting(room) : this.computerPlays(room)));
-      if (isDone) return;
-      // When something happens in the room it goes on sooner.
-      computer.timer = setTimeout(() => this.letComputerPlay(room), TRY_AGAIN_MS);
-      computer.timer.unref();
+      if (!isDone) this.letComputerTryAgain(room);
     }, ms);
+    computer.timer.unref();
+  }
+
+  /** When something happens in the room it goes on sooner. */
+  private letComputerTryAgain(room: Room): void {
+    const { computer } = room;
+    if (!computer) return;
+    computer.timer = setTimeout(() => {
+      if (!this.quietly(() => this.letComputerPlay(room))) this.letComputerTryAgain(room);
+    }, TRY_AGAIN_MS);
     computer.timer.unref();
   }
 
