@@ -13,6 +13,15 @@ describe("rematch", () => {
     expect(rematchConfig(rematchConfig(next)).players).toEqual(config.players);
   });
 
+  it("knows who the computer is when everyone moves along", () => {
+    const computer = (player: number) => ({ player, average: 60 });
+    const config = x01(["Ann", "Computer 60", "Cas"], { computer: computer(1) });
+    const next = rematchConfig(config);
+    expect(next).toEqual({ ...config, players: ["Computer 60", "Cas", "Ann"], computer: computer(0) });
+    expect(rematchConfig(next)).toMatchObject({ players: ["Cas", "Ann", "Computer 60"], computer: computer(2) });
+    expect(rematchConfig(rematchConfig(next))).toEqual(config);
+  });
+
   it("leaves a solo game as it is, and works for Cricket", () => {
     expect(rematchConfig(x01(["Ann"])).players).toEqual(["Ann"]);
     const c = { ...cricket(["Ann", "Bob"], "cutthroat"), legs: 2 };

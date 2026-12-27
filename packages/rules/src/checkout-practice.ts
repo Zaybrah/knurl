@@ -1,5 +1,6 @@
 import { isValidFinish, suggestCheckout } from "./checkout";
 import type { Scorer } from "./engine";
+import { generator } from "./random";
 import { segmentValue, type Segment } from "./segment";
 import { DARTS_PER_TURN, type CheckoutConfig } from "./types";
 
@@ -11,18 +12,6 @@ export const CHECKOUT_RANGES: Record<CheckoutConfig["range"], { from: number; to
 };
 export const CHECKOUT_ROUNDS = 10;
 export const MAX_CHECKOUT_ROUNDS = 30;
-
-/** mulberry32: a small, well-mixed 32-bit generator, so a seed always deals the same finishes everywhere. */
-function generator(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** The numbers a range can deal, worked out once per range (finding routes for 101 to 170 takes a few ms). */
 const pools = new Map<CheckoutConfig["range"], number[]>();
