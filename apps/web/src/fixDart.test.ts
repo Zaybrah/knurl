@@ -152,7 +152,7 @@ describe("on a camera phone", () => {
     const { snapshot } = play("S20 S20 S1");
     const question = askFirst(snapshot, at(0, 1), { segment: "D20" }, null, 0);
     expect(onCamera(at(0, 1), question, null)).toEqual({
-      ...{ status: "Tap D20 again", line: "That's a win, and darts after it go." },
+      ...{ status: "Tap D20 again", line: "That's a win, and darts after it go.", asks: true },
     });
     expect(onCamera(at(0, 1), null, changed())?.status).toBe("Fix dart 2");
     expect(onCamera(null, null, changed())).toEqual({ status: "Darts changed", line: "Tap the wrong one again." });
