@@ -3263,6 +3263,25 @@ describe("a person fixes a dart on a camera's page or a remote", () => {
     expect([g.turn(), changes.at(-1)]).toEqual(["T1", false]);
   });
 
+  it.each(["correct", "remove", "undo"] as const)("goes on with a match that a wrong dart had won: %s", (type) => {
+    const g = setup({ kind: "x01", players: ["Ann", "Bob"], startScore: 40 });
+    const a = g.camera("a");
+    a.sees(0, -166);
+    expect(g.phone.lastState().game!.summary.finished).toBe(true);
+    if (type === "undo") g.phone.send({ type });
+    else
+      a.send({
+        type,
+        turn: 0,
+        index: 0,
+        ...(type === "correct" && { dart: { segment: "S20" } }),
+        ...manual,
+      } as ClientMessageInput);
+    const { summary } = g.phone.lastState().game!;
+    expect([summary.finished, summary.winner, g.turn()]).toEqual([false, null, type === "correct" ? "S20" : ""]);
+    expect(g.player()).toBe(0);
+  });
+
   describe("no dart", () => {
     it("moves the others up, makes room for one more, and tells pages in words that they know", () => {
       const g = setup();

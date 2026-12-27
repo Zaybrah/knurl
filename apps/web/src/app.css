@@ -314,8 +314,12 @@ a {
   font-size: 14px;
 }
 /* It gets the focus after an answer, because the row goes. */
-:is(.remote-status, #camera-says):focus:not(:focus-visible) {
+:is(.remote-status, #camera-says, .not-right > p):focus:not(:focus-visible) {
   outline: none;
+}
+.not-right {
+  display: grid;
+  gap: var(--k-space-2);
 }
 /* Total mode: the visit's score as one number instead of the board. */
 .phone--total {

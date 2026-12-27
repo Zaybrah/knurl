@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import { Link } from "wouter";
 import { PhoneBar, remoteTestText } from "../components/Bars";
 import { FixRow } from "../components/FixRow";
+import { NotRight } from "../components/NotRight";
 import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
 import { RoomUnavailable } from "../components/RoomUnavailable";
@@ -24,7 +25,7 @@ import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTot
 import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
-import type { DartRef, PutBack } from "../fixDart";
+import { removed, type DartRef, type PutBack } from "../fixDart";
 import { useFixDart } from "../useFixDart";
 import { useMedia } from "../useMedia";
 import { useRoom } from "../useRoom";
@@ -111,6 +112,10 @@ interface SlotRef extends DartRef {
   /** Picked because the cameras saw a fourth dart: its turn stays in view until it is corrected. */
   fourth: boolean;
 }
+
+const removedVisit = (players: readonly string[], { player, bust, entered }: TurnSummary) => ({
+  text: `Removed ${players[player]}'s ${bust ? "bust" : entered!.total}`,
+});
 
 export function Remote({ code }: { code: string }) {
   const room = useRoom(code, "remote");
@@ -205,6 +210,12 @@ export function Remote({ code }: { code: string }) {
   );
 
   if (!game || game.finished) {
+    const undoLast = () => {
+      const last = currentTurn(game!);
+      setToast(last.entered ? removedVisit(game!.log.config.players, last) : removed(snapshot!.id, last));
+      fix.settle();
+      send({ type: "undo" });
+    };
     return (
       <>
         {region}
@@ -245,6 +256,17 @@ export function Remote({ code }: { code: string }) {
                   Or set up a new one below.
                 </p>
               )}
+              <NotRight
+                game={game}
+                fix={fix}
+                says={toast && toast === fix.fixed ? toast.text : null}
+                connected={connected}
+                onChoose={(index) => {
+                  setToast(null);
+                  fix.choose({ turn: game.turnIndex, index, game: snapshot!.id, fourth: false });
+                }}
+                onUndo={undoLast}
+              />
             </section>
           )}
           <GameSetup
@@ -328,22 +350,12 @@ export function Remote({ code }: { code: string }) {
       return;
     }
     if (current.entered) {
-      setToast({ text: `Removed ${players[current.player]}'s ${current.bust ? "bust" : current.entered.total}` });
+      setToast(removedVisit(players, current));
     } else if (enteredBefore) {
-      setToast({ text: `Removed ${players[previous.player]}'s ${previous.bust ? "bust" : previous.entered!.total}` });
+      setToast(removedVisit(players, previous));
       send({ type: "undo" });
     } else if (lastDart) {
-      const back: Dart = { segment: lastDart.segment };
-      if (lastDart.x !== undefined && lastDart.y !== undefined) {
-        back.x = lastDart.x;
-        back.y = lastDart.y;
-      }
-      const index = current.darts.length - 1;
-      const now = current.darts.slice(0, index).map((d) => d.segment);
-      setToast({
-        text: `Removed ${lastDart.segment}`,
-        putBack: { dart: back, game: snapshot!.id, turn: game.turnIndex, index, now, again: true },
-      });
+      setToast(removed(snapshot!.id, current));
     } else if (previous) {
       setToast({ text: `Back to ${players[previous.player]}'s turn` });
     }
