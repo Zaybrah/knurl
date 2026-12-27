@@ -403,7 +403,7 @@ for (const [name, viewport] of [
     await g.throws("T20", "S20", "S1");
     await expect(slot(p.camera, 3)).toContainText("S1");
     await slot(p.camera, 2).click();
-    await answer(p.camera, "D20").click();
+    await tap(p.camera, "D20");
     await says("Tap D20 again", "That's a win, and darts after it go.", "asks");
     expect(await g.turns()).toEqual(["T20 S20 S1"]);
 
