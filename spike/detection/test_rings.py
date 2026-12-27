@@ -48,6 +48,26 @@ def test_only_the_ring_changes():
     assert np.array_equal(new, rings.lay(im, p, ring, 7))
 
 
+def test_wires_that_shine():
+    im, p = drawn()
+    wires, r = rings.shine((4, 2)), radius(im)
+    assert np.array_equal(wires, rings.shine((4, 2))) and wires.min() >= 0 and wires.max() <= 1
+    ring, _, _ = rings.flat_ring((3, 0), black=rings.black_of(im, p))
+    plain, new = rings.lay(im, p, ring, 7), rings.lay(im, p, ring, 7, wires)
+    field = r < rings.INNER - 3
+    changed = np.abs(new.astype(int) - plain).max(2) > 0
+    assert 0 < changed[field].mean() < 0.03, "a few pieces, and the rest of the field to the last bit"
+    assert (new.astype(int) - plain)[field].max() > 50 and (new.astype(int) - plain)[field].min() < -40, "light, and its shadow"
+    assert np.array_equal(new[r > rings.OUTER + 2.5], im[r > rings.OUTER + 2.5])
+
+
+def test_the_share_of_empty_pictures():
+    _, p = drawn()
+    scenes.camera.cache_clear()
+    n = [sum(not scenes.scene("t", i, p, 1, "train", *e)["darts"] for i in range(200)) for e in ((), (0.15,), (0.4,))]
+    assert n[0] == n[1] < 50 < 60 < n[2] < 100, n
+
+
 def test_the_ring_lies_where_the_numbers_belong():
     im, p = drawn()
     marked = np.zeros((4 * rings.HALF, 4 * rings.HALF, 4), np.float32)

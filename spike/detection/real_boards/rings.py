@@ -1,12 +1,14 @@
 """New photos of real boards with another, made-up number ring laid over their own.
 
 usage: rings.py <name> <rings per photo> <seed> [--backs backs] [--boards list.json] [--kind train|check] [--kinds tabs,small]
-                [--without id,id] [--first n]
+                [--without id,id] [--shine] [--first n]
 
 Reads <KNURL_REAL>/<backs>.json, and writes the photos to <KNURL_REAL>/<name>/ and <KNURL_REAL>/<name>.json, in the same form.
 So scenes.py --backs <name> can put darts in them, and make.py renders them, without knowing about the rings. The ring comes
 from gen.py, and paste.py gives it the light, colour, softness and grain of the photo. Its black is that of the photo's own
-board. When the numbers don't stand out in the finished photo, it draws another ring. Leave out photos with something in front of the board (--without): the ring would be drawn over it. `check` has other typefaces and words
+board. When the numbers don't stand out in the finished photo, it draws another ring. Leave out photos with something in front of the board (--without): the ring would be drawn over it.
+--shine: also a few pieces of wire on the playing field that are bent, shine and cast a shadow, as on old boards. A model
+takes those for a dart when it never saw them on an empty board. `check` has other typefaces and words
 than `train`, for photos to test with. Every photo has its own seed.
 """
 import argparse, json, math, os, sys
@@ -44,6 +46,33 @@ def flat_ring(seed, kind="train", kinds=("tabs", "small"), black=None):
     return cv2.resize(np.dstack([im * a[..., None], a]).astype(np.float32), (4 * HALF, 4 * HALF), interpolation=cv2.INTER_AREA), what, cv2.resize(np.array(face)[..., 3].astype(np.float32) / 255, (4 * HALF, 4 * HALF), interpolation=cv2.INTER_AREA)
 
 
+def shine(seed):
+    """Bent, shining pieces of wire with their shadow, most of them near the bull and in the triple ring: RGBA like flat_ring."""
+    rng = np.random.default_rng(seed); U = lambda a, b: float(rng.uniform(a, b)); big = 4; n = 4 * HALF * big; mm = 2 * big
+    way = U(0, 2 * math.pi); far = U(.8, 2.6); light, dark = np.zeros((n, n), np.uint8), np.zeros((n, n), np.uint8)
+    for _ in range(int(rng.integers(2, 8))):
+        where, long = rng.random(), U(3, 13); bend, off, wide, strong = U(-1.6, 1.6), U(-1.2, 1.2), U(.45, 1.2), U(.55, 1)
+        if where < .45: r0, a = pick_ring(rng, (15.9, 15.9, 6.35)), None
+        elif where < .75: r0, a = pick_ring(rng, (99.4, 107.4)), None
+        else: r0, a = U(18, 160), math.radians(18 * int(rng.integers(20)) + 9)
+        t = np.linspace(-.5, .5, 14); curve = off + bend * (1 - 4 * t ** 2)
+        if a is None and r0 > 10 and rng.random() < .5: a, r0 = math.radians(18 * int(rng.integers(20)) + 9), r0 + long / 2 - 2  # the end of a wire, at a ring; not in the bull, where it is too much like the point of a dart
+        if a is None: at = U(0, 2 * math.pi) + t * long / r0; pts = np.c_[(r0 + curve) * np.sin(at), -(r0 + curve) * np.cos(at)]
+        else: r = r0 + t * long; pts = np.c_[r * math.sin(a) + curve * math.cos(a), -r * math.cos(a) + curve * math.sin(a)]
+        for m, move, w, s in ((dark, far, wide * 1.5, .75), (light, 0, wide, 1)):
+            q = np.round((pts + HALF + move * np.array([math.sin(way), math.cos(way)])) * mm).astype(int); one = np.zeros_like(m); cv2.polylines(one, [q], False, int(255 * strong * s), max(1, round(w * mm)), cv2.LINE_AA); np.maximum(m, one, out=m)
+    size = (4 * HALF, 4 * HALF); light, dark = (cv2.resize(cv2.GaussianBlur(m, (0, 0), big * .5), size, interpolation=cv2.INTER_AREA).astype(np.float32) / 255 for m in (light, dark)); a = light + dark * (1 - light)
+    return np.dstack([np.repeat((light * U(.75, 1))[..., None], 3, 2) + .02 * (a - light)[..., None], a]).astype(np.float32)
+
+
+def pick_ring(rng, radii): return radii[int(rng.integers(len(radii)))]
+
+
+def over(top, under):
+    """One layer on another, both RGBA with the colour times the alpha."""
+    return top + under * (1 - top[..., 3:])
+
+
 def cut_out(im, p):
     """The board with its ring in a cut of SIDE x SIDE: the cut, how it lies in the photo, how far it is enlarged, and the four points in it."""
     cal = np.array(p["cal"], float); bull = apply_h(homography(MM, cal), [[0, 0]])[0]; edge = [[OUTER * math.sin(t), OUTER * math.cos(t)] for t in np.linspace(0, 2 * math.pi, 60)]
@@ -78,21 +107,24 @@ def clear(im, p, numbers):
     return float(np.median(v)) if len(v) >= 10 else 0.
 
 
-def lay(im, p, ring, seed):
-    """The photo with that ring. Only the ring changes: the playing field and the room stay as they are, to the last bit."""
+def lay(im, p, ring, seed, wires=None):
+    """The photo with that ring, and with `wires` (see shine) on the playing field. The rest stays as it is, to the last bit."""
+    if wires is not None: ring = over(wires, ring)
     cal = np.array(p["cal"], float); cut, A, k, at = cut_out(im, p)
     layer = cv2.warpPerspective(ring, flat_to(at), (SIDE, SIDE), flags=cv2.INTER_AREA)
     s = dict(seed=seed, xy=(at / SIDE).tolist(), field=scenes.light(cut, at), aged=p.get("aged", 1), darts=[], wall=False, scale=1 / k)
     got = paste(s, cut, layer, np.ones((SIDE, SIDE), np.float32), np.full((SIDE, SIDE), .5, np.float32))
     # Back into the photo, and only where the ring is.
     h, w = im.shape[:2]; mm = apply_h(homography(cal, MM), np.stack(np.meshgrid(np.arange(w), np.arange(h)), -1).reshape(-1, 2).astype(float)); r = np.hypot(mm[:, 0], mm[:, 1]).reshape(h, w)
-    m = np.clip(np.minimum(r - INNER + 1.5, OUTER + 1.5 - r), 0, 1)[..., None]; back = cv2.warpAffine(got, cv2.invertAffineTransform(A), (w, h), flags=cv2.INTER_AREA if k > 1 else cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    m = np.clip(np.minimum(r - INNER + 1.5, OUTER + 1.5 - r), 0, 1)
+    if wires is not None: m = np.maximum(m, np.clip(4 * cv2.warpPerspective(cv2.dilate(wires[..., 3], np.ones((5, 5))), flat_to(cal), (w, h), flags=cv2.INTER_LINEAR), 0, 1) * (r < INNER))
+    m = m[..., None]; back = cv2.warpAffine(got, cv2.invertAffineTransform(A), (w, h), flags=cv2.INTER_AREA if k > 1 else cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     return np.where(m > 0, np.clip(im * (1 - m) + back * m, 0, 255).round(), im).astype(np.uint8)
 
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("name"); ap.add_argument("rings", type=int); ap.add_argument("seed", type=int); ap.add_argument("--backs", default="backs"); ap.add_argument("--boards", help="a .json with a list `train`: only photos of those boards")
-    ap.add_argument("--kind", default="train", choices=["train", "check"]); ap.add_argument("--kinds", default="tabs,small"); ap.add_argument("--without", default="", help="photos with something in front of the board"); ap.add_argument("--first", type=int, default=0, help="only so many photos"); a = ap.parse_args()
+    ap.add_argument("--kind", default="train", choices=["train", "check"]); ap.add_argument("--kinds", default="tabs,small"); ap.add_argument("--without", default="", help="photos with something in front of the board"); ap.add_argument("--shine", action="store_true", help="also bent wires that shine"); ap.add_argument("--first", type=int, default=0, help="only so many photos"); a = ap.parse_args()
     W = scenes.W; P = json.load(open(f"{W}{a.backs}.json", encoding="utf8"))
     if a.boards: only = set(json.load(open(a.boards, encoding="utf8"))["train"]); P = [p for p in P if p["board"] in only]
     leave = set(filter(None, a.without.split(",")))
@@ -103,7 +135,7 @@ def main():
         for k in range(a.rings):
             file = f"{a.name}/{p['id']}-{k}.png"
             for again in range(40):
-                ring, what, numbers = flat_ring((a.seed, i, k, again), a.kind, tuple(a.kinds.split(",")), black); new = lay(im, p, ring, a.seed * 1000 + 10 * i + k); c = clear(new, p, numbers)
+                ring, what, numbers = flat_ring((a.seed, i, k, again), a.kind, tuple(a.kinds.split(",")), black); new = lay(im, p, ring, a.seed * 1000 + 10 * i + k, shine((a.seed, i, k, 1000)) if a.shine else None); c = clear(new, p, numbers)
                 if c >= CLEAR: break
             else: print(f"{p['id']}: no ring with numbers that stand out, left out"); continue
             cv2.imwrite(W + file, new); out.append(dict(p, id=f"{p['id']}-{k}", file=file, ring=what, clear=round(c)))
