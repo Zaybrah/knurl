@@ -685,6 +685,8 @@ for (const [width, height] of [
       const boxes = await points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
       expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
       expect(boxes.at(-1)!.right).toBeLessThanOrEqual(width);
+      // Not spread over a wide page.
+      if (width > height) expect(boxes.at(-1)!.right - boxes[0]!.left).toBeLessThanOrEqual(320.5);
       expect(await camera.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
       expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);

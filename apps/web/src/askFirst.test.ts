@@ -44,9 +44,23 @@ describe("a correction that takes darts away", () => {
       return askFirst(toSnapshot("g", log), at(0, 1), { segment: "MISS" }, null, 1000)!;
     };
     expect(ask("Bob").text).toBe("Then Bob wins, and the darts after it go. Tap Miss again to do that.");
-    expect(ask("Bob").onCamera).toEqual({ status: "Tap Miss again", line: "Bob wins, and darts after it go." });
+    expect(ask("Bob").onCamera).toEqual({
+      ...{ status: "Tap Miss again", line: "Bob wins, and darts after it go.", asks: true },
+    });
     expect(ask("Bartholomeus").text).toMatch(/^Then Bartholome… wins, and/);
     expect(ask("Maximilian").text).toMatch(/^Then Maximilian wins, and/);
+  });
+
+  it("says so on a camera phone too: somebody who has closed everything can win by a dart of another player", () => {
+    const players = ["Bartholomeus", "Ann", "Cas"];
+    let log = newGame({ kind: "cricket", players, mode: "cutthroat", legs: 2 });
+    const visits = "T20 T19 T18 | T17 | T17 | T16 T15 | S17 | T20 | T17 S20 | T16 | MISS | DB SB | S5 S1";
+    for (const s of visits.split(" ")) log = s === "|" ? takeout(log) : throwDart(log, { segment: s as Segment });
+    const { turnIndex, currentPlayer } = gameState(log);
+    expect(currentPlayer).toBe(1);
+    expect(askFirst(toSnapshot("g", log), at(turnIndex, 0), { segment: "T16" }, null, 1000)!.onCamera).toEqual({
+      ...{ status: "Tap T16 again", line: "Bartholome… wins, and darts after it go.", asks: true },
+    });
   });
   it("names the button of something that was never a dart", () => {
     expect(askFirst(game("S20 D20 | S19 S7"), at(0, 1), null, null, 1000)?.text).toBe(

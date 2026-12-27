@@ -24,10 +24,11 @@ const cut = (name: string) => {
   return letters.length > 10 ? `${letters.slice(0, 10).join("")}…` : name;
 };
 
-/** What a camera phone says beside its picture. With the phone on its side only `status` shows. */
+/** What a camera phone says beside its picture. With the phone on its side only `status` shows, unless it `asks`. */
 export interface PhoneText {
   status: string;
   line: string;
+  asks?: true;
 }
 
 export interface Question {
@@ -74,9 +75,7 @@ export function askFirst(
   // As it stands in the score, or on the button.
   const answer = !dart ? "No dart" : dart.segment === "MISS" ? "Miss" : dart.segment;
   const text = `${other === null ? WHAT[what] : `Then ${other} wins`}, and the darts after it go. Tap ${answer} again to do that.`;
-  const onCamera = {
-    status: `Tap ${answer} again`,
-    line: `${other === null ? WHAT_ON_CAMERA[what] : `${other} wins`}, and darts after it go.`,
-  };
+  const line = `${other === null ? WHAT_ON_CAMERA[what] : `${other} wins`}, and darts after it go.`;
+  const onCamera = { status: `Tap ${answer} again`, line, asks: true } as const;
   return { slot, text, onCamera, about, at: now };
 }
