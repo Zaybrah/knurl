@@ -226,7 +226,7 @@ test("only the top bar says that one of two cameras doesn't count", async ({ pag
   await handled(tv, "camera", { ...COUNTS, asksEmpty: true });
   await tv.waitForTimeout(1500);
   await expect(device).toHaveText("2 cameras");
-  await expect(tv.locator(".tv-state")).toHaveText("Dart 2 of 3");
+  await expect(tv.getByText("Dart 2 of 3", { exact: true })).toBeVisible();
   await handled(tv, "second", { type: "camera.status", status: "no-board" });
   await expect(device).toHaveText("Check the camera phone", { timeout: 20_000 });
 });
