@@ -1034,6 +1034,15 @@ describe("a camera that asks whether the darts are out", () => {
     expect(camera()).toEqual({ status: "watching", missesDart: 0 });
     say({ status: "watching", missesDart: 1 });
     expect(camera()).toEqual({ status: "watching", missesDart: 1 });
+    // Or that it keeps seeing something in the board.
+    say({ asksEmpty: true });
+    expect(camera()).toEqual({ status: "starting", asksEmpty: true });
+    const asked = lists().length;
+    say({ asksEmpty: true });
+    expect(lists()).toHaveLength(asked);
+    // Nothing of that is left when it stops.
+    say({ status: "off", asksEmpty: true });
+    expect(camera()).toBeUndefined();
     say({});
     expect(camera()).toEqual({ status: "starting" });
   });

@@ -280,6 +280,41 @@ test("a remote also says that it's over when that comes just as a game starts", 
   await p.ctx.close();
 });
 
+test("doesn't say that a camera isn't counting: none does then", async ({ browser }) => {
+  const p = await trainingPhone(browser, { playing: false });
+  await p.go();
+  await p.camera.getByText("Camera settings", { exact: true }).click();
+  p.camera.on("dialog", (d) => void d.accept());
+  const row = p.camera.getByRole("switch", { name: "Test evening" });
+  await row.click();
+  await expect(row).toBeChecked();
+  const other = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  // As if the camera never gets going, and asks about it.
+  await other.routeWebSocket(/\/ws$/, (page) => {
+    const server = page.connectToServer();
+    server.onMessage((m) =>
+      page.send(String(m).replaceAll('"status":"watching"', '"status":"starting","asksEmpty":true')),
+    );
+  });
+  const [tv, remote] = [await other.newPage(), await other.newPage()];
+  await tv.goto(`${TRAINING_URL}/r/${p.room}/scoreboard`);
+  await remote.goto(`${TRAINING_URL}/r/${p.room}/remote`);
+  await p.remote({ type: "game.start", config });
+  const state = tv.locator(".tv-state");
+  await expect(state).toHaveText("Dart 1 of 3");
+  await tv.waitForTimeout(8000);
+  const hint = remote.getByTestId("remote-hint");
+  await expect(state).toHaveText("Dart 1 of 3");
+  await expect(hint).toHaveText("The camera saves pictures: tap every dart");
+  await expect(tv.getByTestId("device-camera")).toHaveText("Camera only saves pictures");
+  await expect(tv.getByText(/not counting|Check the camera phone/)).toHaveCount(0);
+  await remote.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(state).toHaveText("Dart 2 of 3");
+  await expect(hint).toHaveText("The camera saves pictures: tap every dart");
+  await other.close();
+  await p.ctx.close();
+});
+
 test("ends when the switch for pictures goes off, and says when it couldn't be changed", async ({ browser }) => {
   const p = await trainingPhone(browser, { playing: false });
   const row = p.camera.getByRole("switch", { name: "Test evening" });
