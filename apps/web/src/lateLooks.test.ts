@@ -44,7 +44,7 @@ async function setup() {
   let counted: Counted = NOTHING_COUNTED;
   const emit = (e: DetectorEvent) => {
     const place = picture.place();
-    const view = views.of(e, place && { game: place.expect.game, seq: place.seq });
+    const view = views.of(e, place && { ...place.expect, seq: place.seq });
     counted = countedAfter(counted, e, placeOf(place));
     ends.event(e);
     if (e.type !== "dart" && e.type !== "takeout") return;

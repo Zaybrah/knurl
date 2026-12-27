@@ -365,7 +365,8 @@ export class TurnTracker {
         this.reset();
         this.old = old;
         if (waits) this.newIsOld(next);
-        events.push({ type: "takeout", ...(!over && !sure && { covered: true as const }) });
+        const how = over ? { over: true as const } : !sure && { covered: true as const };
+        events.push({ type: "takeout", ...how });
         this.tellAside(events);
       }
       return events;
