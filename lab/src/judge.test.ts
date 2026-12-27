@@ -104,7 +104,7 @@ describe("the distance", () => {
   /** The model took the wires beside the real ones: everything is one number further. */
   const turned = [-9, 171, 261, 81].map((deg) => inPicture(polar(deg + 18, 170)));
   const wrongBoard: Seen = {
-    boardFound: true,
+    ...sees(),
     calibration: turned,
     tips: [{ ...tip("S20"), boardX: tip("S5").boardX, boardY: tip("S5").boardY, segment: "S5" }],
   };

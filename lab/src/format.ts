@@ -52,18 +52,23 @@ export interface Tip {
 
 /** What a model saw in one picture. This is saved, so a new way of counting doesn't need the model again. */
 export interface Seen {
+  /** What ran the model: they can differ a little. */
+  backend: "webgpu" | "wasm";
   boardFound: boolean;
   calibration: Point[];
   tips: Tip[];
 }
 
-export function seenFrom(r: Pick<DetectionResult, "boardFound" | "calibration" | "darts" | "others">): Seen {
+export function seenFrom(
+  r: Pick<DetectionResult, "backend" | "boardFound" | "calibration" | "darts" | "others">,
+): Seen {
   const tips = (darts: DetectionResult["darts"], isDart: boolean): Tip[] =>
     darts.map(({ x, y, boardX, boardY, segment, confidence }) => ({
       ...{ x, y, boardX, boardY },
       ...{ segment, confidence, isDart },
     }));
   return {
+    backend: r.backend as Seen["backend"],
     boardFound: r.boardFound,
     calibration: r.calibration.map(({ x, y }) => ({ x, y })),
     tips: [...tips(r.darts, true), ...tips(r.others, false)],

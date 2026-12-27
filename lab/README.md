@@ -2,7 +2,7 @@
 
 Tools to find out what the camera does wrong. They run on your own computer and aren't part of the site or the server.
 
-The first one is the **Failure Explorer**: it compares one or two camera models on photos of which the real score is known, and says for each turn what went wrong. There is no page yet. So far this is the part that reads the photos, judges the turns and compares two models.
+The first one is the **Failure Explorer**: it compares one or two camera models on photos of which the real score is known, and says for each turn what went wrong. The page is still a plain one, with the figures and a list of the wrong turns in words. The photos themselves come later.
 
 ## Pictures stay outside the repository
 
@@ -19,6 +19,31 @@ The first one is the **Failure Explorer**: it compares one or two camera models 
 
 - Results hold what a model saw and what was thrown, but no pictures. Keep them outside the repository as well.
 
+## Running it
+
+```bash
+KNURL_LAB=<folder outside the repository> pnpm --filter @knurl/lab start
+```
+
+Then open `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photos and one or two models, and let each model look at them once. That is best in a browser with WebGPU, such as Chrome.
+
+`settings.json` in that folder also names the photos and the models:
+
+```json
+{
+  "locked": { "folders": ["name-of-a-locked-folder"], "files": 12 },
+  "sets": [
+    { "type": "marked", "name": "Evening in May", "folder": "D:/darts/may" },
+    { "type": "deepdarts", "name": "DeepDarts, from the front", "folder": "D:/darts/deepdarts", "set": "d1" },
+    { "type": "deepdarts", "name": "DeepDarts, from the side", "folder": "D:/darts/deepdarts", "set": "d2" }
+  ],
+  "models": [{ "name": "0.4.0", "file": "D:/darts/knurl-darts-0.4.0.onnx" }]
+}
+```
+
+- **Only this computer can open the page.** It only gives out photos and models that are in the settings, by their SHA-256 and not by their name.
+- **What a model saw is saved** in `seen`, and each result in `results`, both in the same folder. So a model looks at a photo once, and you can stop and go on later. Nothing in there is replaced. The page can let a model look again, to check that it still sees the same.
+
 ## How a turn is judged
 
 - **What the page counts:** the tips that the model saw go through the camera page's own rules (`TurnTracker`), as if a phone looks at an empty board and then a while at the photo. What the page learns from the real empty board, such as where a logo is, isn't in it.
@@ -29,7 +54,7 @@ The first one is the **Failure Explorer**: it compares one or two camera models 
 - **Two models** are compared turn by turn, with an exact sign test on the turns that only one of them has right. Six against none is enough to call it more than chance, five against none isn't.
 - **Boards that the models learned from** are a source of their own. Those figures come out too high, so there is no total over everything.
 
-The same photos and model give the same result file. The model is known by the SHA-256 of its file, and the photos by that of all of them together with what was thrown. Results about other photos can't be compared.
+The same photos and model give the same result file, as long as the model sees exactly the same in them. A graphics card and a processor can differ a little, so the result says which one it was. The model is known by the SHA-256 of its file, and the photos by that of all of them together with what was thrown. Results about other photos can't be compared.
 
 ## Photos that it reads
 

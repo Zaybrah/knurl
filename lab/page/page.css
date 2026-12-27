@@ -1,0 +1,35 @@
+:root {
+  color-scheme: dark;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+body {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px 32px;
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: baseline;
+}
+h1 {
+  font-size: 20px;
+}
+select,
+button {
+  min-height: 40px;
+  font: inherit;
+}
+table {
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 6px 24px 6px 0;
+  border-bottom: 1px solid #555;
+  text-align: left;
+  vertical-align: top;
+}
