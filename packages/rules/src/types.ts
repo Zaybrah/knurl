@@ -7,8 +7,12 @@ export const MIN_START_SCORE = 2;
 export const MAX_START_SCORE = 9999;
 /** A match is "first to N legs", N from 1 to MAX_LEGS. */
 export const MAX_LEGS = 11;
-/** So many turns the server allows in a leg, and in a whole match. A long 4-player match of first to 5 needs about 1,300. */
-export const MAX_TURNS_PER_LEG = 300;
+/**
+ * So many turns the server allows in a leg. Cricket with six players who seldom hit anything often takes more than 300, and
+ * hardly ever 800.
+ */
+export const maxTurnsPerLeg = (players: number): number => 300 + 150 * Math.max(0, players - 2);
+/** And in a whole match. A long 4-player match of first to 5 needs about 1,300. */
 export const MAX_TURNS_PER_GAME = 1500;
 
 export interface X01Config {
@@ -28,7 +32,10 @@ export interface X01Config {
 export interface ComputerPlayer {
   /** Its index in `players`. */
   player: number;
-  /** What it scores with three darts on average (see computerSpread). */
+  /**
+   * What it scores with three darts on average in 501 (see computerSpread). In Cricket it is about as good as a person with
+   * that average (see cricket-level.ts).
+   */
   average: number;
 }
 
@@ -39,6 +46,8 @@ export interface CricketConfig {
   mode: "standard" | "cutthroat";
   /** First to this many legs wins; default 1 (a single leg). */
   legs?: number;
+  /** One of the players is the computer, as in X01. */
+  computer?: ComputerPlayer | undefined;
 }
 
 /** Practice: hit 1 to 20, then the bull. */
@@ -78,9 +87,12 @@ export interface CheckoutConfig {
 
 export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config | CheckoutConfig;
 
+/** The computer, when it is one of the players. It plays X01 and Cricket. */
+export const computerOf = (config: GameConfig): ComputerPlayer | undefined =>
+  config.kind === "x01" || config.kind === "cricket" ? config.computer : undefined;
+
 /** Whether this player (an index in `players`) is the computer. */
-export const isComputer = (config: GameConfig, player: number): boolean =>
-  config.kind === "x01" && config.computer?.player === player;
+export const isComputer = (config: GameConfig, player: number): boolean => computerOf(config)?.player === player;
 
 /** Around the Clock's targets in order: 1 to 20, then the bull. */
 export const CLOCK_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25] as const;

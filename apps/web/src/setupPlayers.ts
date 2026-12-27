@@ -1,4 +1,5 @@
 import {
+  computerOf,
   isComputer,
   MAX_COMPUTER_AVERAGE,
   MAX_PLAYERS,
@@ -19,13 +20,13 @@ export const computerIn = (rows: readonly Row[]) => rows.find((r) => !isPerson(r
 /** The rows for the next game: as in the last one, or for two people. */
 export function rowsFrom(previous: GameConfig | undefined): Row[] {
   if (!previous) return [{ name: "Player 1" }, { name: "Player 2" }];
-  const average = previous.kind === "x01" ? previous.computer?.average : undefined;
+  const average = computerOf(previous)?.average;
   return previous.players.map((name, i) => (average !== undefined && isComputer(previous, i) ? { average } : { name }));
 }
 
 /** The level that the computer begins with. */
 export const averageFrom = (previous: GameConfig | undefined): number =>
-  (previous?.kind === "x01" && previous.computer?.average) || FIRST_AVERAGE;
+  (previous && computerOf(previous)?.average) ?? FIRST_AVERAGE;
 
 /** Nobody has filled this one in: "", "Player 2". */
 const isFree = (row: Row) => isPerson(row) && (row.name.trim() === "" || /^Player \d+$/i.test(row.name.trim()));

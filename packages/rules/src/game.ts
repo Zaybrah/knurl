@@ -1,7 +1,7 @@
 import { bobs27Scorer } from "./bobs27";
 import { CHECKOUT_RANGES, MAX_CHECKOUT_ROUNDS, checkoutScorer } from "./checkout-practice";
 import { clockScorer } from "./clock";
-import { MAX_COMPUTER_AVERAGE, MIN_COMPUTER_AVERAGE } from "./computer";
+import { MAX_COMPUTER_AVERAGE, MIN_COMPUTER_AVERAGE } from "./level";
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
 import { visitProblem } from "./visit";
@@ -14,6 +14,7 @@ import {
   MAX_START_SCORE,
   MIN_START_SCORE,
   MIN_PLAYERS,
+  computerOf,
   dartsIn,
   isComputer,
   isEntered,
@@ -60,8 +61,9 @@ export function validateConfig(config: GameConfig): void {
       `Start score must be a whole number from ${MIN_START_SCORE} to ${MAX_START_SCORE}`,
     );
   }
-  if (config.kind === "x01" && config.computer) {
-    const { player, average } = config.computer;
+  const computer = computerOf(config);
+  if (computer) {
+    const { player, average } = computer;
     if (players.length < 2) throw new GameError("invalid-config", "The computer needs somebody to play against");
     if (!Number.isInteger(player) || player < 0 || player >= players.length)
       throw new GameError("invalid-config", "The computer has to be one of the players");
@@ -82,7 +84,7 @@ export function rematchConfig(config: GameConfig): GameConfig {
   const players = first === undefined ? [] : [...rest, first];
   if (config.kind === "checkout")
     return { ...config, players, seed: (Math.imul(config.seed, 1103515245) + 12345) >>> 0 };
-  if (config.kind === "x01" && config.computer) {
+  if ((config.kind === "x01" || config.kind === "cricket") && config.computer) {
     const player = (config.computer.player + players.length - 1) % players.length;
     return { ...config, players, computer: { ...config.computer, player } };
   }

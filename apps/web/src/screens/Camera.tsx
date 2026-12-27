@@ -5,7 +5,7 @@ import { isSegment, type Dart } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
-import { COMPUTERS_TURN, computersTurn, doubleTap, isComputersTurn } from "../computersTurn";
+import { cameraSays, computersTurn, doubleTap, isComputersTurn } from "../computersTurn";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
@@ -498,12 +498,12 @@ export function Camera({ code }: { code: string }) {
             {/* What somebody fixes stands in its place, so that nothing moves. */}
             <h2 className="remote-name" data-testid="camera-player" id="camera-says" tabIndex={-1}>
               {computer
-                ? COMPUTERS_TURN[computer].status
+                ? cameraSays(computer, players.length).status
                 : (fix.onCamera?.status ?? `${players[game.currentPlayer]} to throw`)}
             </h2>
             {computer && (
               <p className="does-it-count" role="status">
-                {COMPUTERS_TURN[computer].line}
+                {cameraSays(computer, players.length).line}
               </p>
             )}
             <p className="k-sr" role="status">

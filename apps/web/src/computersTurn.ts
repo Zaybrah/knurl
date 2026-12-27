@@ -1,4 +1,4 @@
-import { isComputer, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, type GameState } from "@knurl/rules";
+import { isComputer, MAX_TURNS_PER_GAME, maxTurnsPerLeg, type GameState } from "@knurl/rules";
 
 /** Whether the computer is up. Nothing that a person or a camera does counts then. Also after a leg that it won. */
 export const isComputersTurn = (game: Pick<GameState, "finished" | "currentPlayer" | "log">): boolean =>
@@ -21,29 +21,34 @@ export function computersTurn(
   if (!game || !isComputersTurn(game)) return null;
   if (game.turnClosed && game.turnIndex + 1 >= MAX_TURNS_PER_GAME) return "match-full";
   if (game.legWinner !== null) return "won";
-  if (game.turnClosed && game.turnIndex - game.legStartTurn + 1 >= MAX_TURNS_PER_LEG) return "leg-full";
+  const max = maxTurnsPerLeg(game.log.config.players.length);
+  if (game.turnClosed && game.turnIndex - game.legStartTurn + 1 >= max) return "leg-full";
   return waitsForDarts === game.turnIndex ? "waits" : "throws";
 }
 
 const MATCH_TURNS = MAX_TURNS_PER_GAME.toLocaleString("en");
 
-/** What the camera phone says in it. */
-export const COMPUTERS_TURN: Record<ComputersTurn, { status: string; line: string }> = {
+/** What the camera phone says in it. `players`: how many play, which says how long a leg can be. */
+export const cameraSays = (computer: ComputersTurn, players: number): { status: string; line: string } =>
+  CAMERA(players)[computer];
+const CAMERA = (players: number): Record<ComputersTurn, { status: string; line: string }> => ({
   throws: { status: "Wait to throw", line: "The computer throws. Darts don't count now." },
   // One line at 320 px, below a status that takes two.
   waits: { status: "Take the darts out", line: "The computer waits." },
   won: { status: "Leg over", line: "Press Next leg to go on." },
-  "leg-full": { status: "Leg too long", line: `It has ${MAX_TURNS_PER_LEG} turns. End the game on a remote.` },
+  "leg-full": { status: "Leg too long", line: `It has ${maxTurnsPerLeg(players)} turns. End the game on a remote.` },
   "match-full": { status: "Match too long", line: `It has ${MATCH_TURNS} turns. End the game on a remote.` },
-};
+});
 
 /** What the remote says in it. After a leg it says who won, as always. */
-export const REMOTE_HINT: Record<Exclude<ComputersTurn, "won">, string> = {
+export const remoteSays = (computer: Exclude<ComputersTurn, "won">, players: number): string =>
+  REMOTE(players)[computer];
+const REMOTE = (players: number): Record<Exclude<ComputersTurn, "won">, string> => ({
   throws: "The computer is throwing. Wait until it's your turn.",
   waits: "Take the darts out. Are they out? Press Next player.",
-  "leg-full": `This leg has reached ${MAX_TURNS_PER_LEG} turns. End the game under Game options.`,
+  "leg-full": `This leg has reached ${maxTurnsPerLeg(players)} turns. End the game under Game options.`,
   "match-full": `This match has reached ${MATCH_TURNS} turns. End the game under Game options.`,
-};
+});
 
 /** So long after Next leg, the button in its place does nothing: the second tap of two would end the first turn. */
 export const DOUBLE_TAP_MS = 700;

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION, ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { engineStats, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, roundPosition } from "@knurl/rules";
+import { engineStats, MAX_TURNS_PER_GAME, maxTurnsPerLeg, roundPosition } from "@knurl/rules";
 import { CLOSE, Hub, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
@@ -32,10 +32,10 @@ function setup(options: ConstructorParameters<typeof Hub>[1] = {}) {
 const cricket: ClientMessageInput = { type: "game.start", config: { kind: "cricket", players: ["Ann", "Bob"] } };
 
 /**
- * The heaviest match the limits allow: 6-player Cricket, 4 legs of 295 turns, then a current leg at the
- * 300-turn cap (1,480 turns in all). Every filler dart has a board position, stored to 0.1 mm.
+ * The heaviest match the limits allow: 6-player Cricket, 2 legs of 295 turns, then a current leg at the
+ * 900-turn cap (1,490 turns in all). Every filler dart has a board position, stored to 0.1 mm.
  */
-function capLog(earlierLegs = 4) {
+function capLog(earlierLegs = 2) {
   const players = ["A", "B", "C", "D", "E", "F"];
   // Spread over the whole board (radius 225 mm), with as many digits as a stored position can have.
   const filler = (i: number) =>
@@ -62,7 +62,7 @@ function capLog(earlierLegs = 4) {
       if (v < 2) for (let i = 0; i < 5; i++) turns.push(filler(turns.length));
     });
   }
-  for (let i = 0; i < MAX_TURNS_PER_LEG - 1; i++) turns.push(filler(turns.length));
+  for (let i = 0; i < maxTurnsPerLeg(6) - 1; i++) turns.push(filler(turns.length));
   turns.push([]);
   return { config: { kind: "cricket" as const, players, mode: "standard" as const, legs: 5 }, turns };
 }
@@ -97,6 +97,26 @@ describe("Hub limits", () => {
     expect(c.lastState().game?.turns).toHaveLength(4);
     expect(c.lastState().game?.summary.leg).toBe(1);
   });
+
+  it("lets a leg of six players go on that stood still at 300 turns before an update", () => {
+    const { store, room, join } = setup();
+    const { config, turns } = capLog(0);
+    store.startGame(room, "g_before", { config, turns: turns.slice(0, 300) }, null);
+    const c = join();
+    c.send({ type: "takeout" });
+    expect(c.lastState().game?.turns).toHaveLength(301);
+    expect(c.errors()).toEqual([]);
+  });
+
+  it("stops a leg of six players at 900 turns", () => {
+    const { store, room, join } = setup();
+    store.startGame(room, "g_full", capLog(0), null);
+    const c = join();
+    c.send({ type: "takeout" });
+    expect(c.lastState().game?.turns).toHaveLength(900);
+    expect(c.errors().map((e) => e.type === "error" && e.message)).toEqual(["A leg can have at most 900 turns"]);
+  });
+
   it("still bounds the whole match", () => {
     const { join } = setup({ maxTurns: 50, maxGameTurns: 6, roomBurst: 1e9 });
     const c = join();
@@ -209,8 +229,8 @@ describe("Hub cost bounds", () => {
     expect(log.turns.length).toBeLessThanOrEqual(MAX_TURNS_PER_GAME);
     store.startGame(room, "g_big", log, null);
     const c = join();
-    expect(c.lastState().game?.summary.leg).toBe(4);
-    expect(c.lastState().game?.turns).toHaveLength(MAX_TURNS_PER_LEG);
+    expect(c.lastState().game?.summary.leg).toBe(2);
+    expect(c.lastState().game?.turns).toHaveLength(maxTurnsPerLeg(6));
     const commands = 40;
     const replaysBefore = engineStats.replays;
     const started = performance.now();
@@ -238,11 +258,11 @@ describe("Hub cost bounds", () => {
       return bytes(state);
     };
     const first = size(0);
-    const atCap = size(4);
-    // Four earlier legs of 295 turns add only their results and totals, not their darts.
+    const atCap = size(2);
+    // Two earlier legs of 295 turns add only their results and totals, not their darts.
     expect(atCap - first).toBeLessThan(1024);
-    // The current leg at its 300-turn cap, with a position on every dart, stays under 40 KB (about 35 KB).
-    expect(atCap).toBeLessThan(40 * 1024);
+    // The current leg at its 900-turn cap, with a position on every dart, stays under 110 KB (about 101 KB).
+    expect(atCap).toBeLessThan(110 * 1024);
   });
 
   it("gives a device that joins mid-match the same state as the others", () => {

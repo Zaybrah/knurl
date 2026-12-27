@@ -158,9 +158,15 @@ describe("a game with the computer", () => {
     expect(start({ ...x01, computer: wrong }).ok).toBe(false);
   });
 
-  it("is only there in X01", () => {
+  it("can also be there in Cricket, and not in practice", () => {
     const r = start({ kind: "cricket", players: ["Ann", "Computer 40"], computer });
-    expect(r.ok && r.value.type === "game.start" && Object.keys(r.value.config)).not.toContain("computer");
+    expect(r.ok && r.value.type === "game.start" && r.value.config).toMatchObject({ kind: "cricket", computer });
+    for (const kind of ["clock", "bobs27"]) {
+      const practice = start({ kind, players: ["Ann", "Computer 40"], computer });
+      expect(practice.ok && practice.value.type === "game.start" && practice.value.config).not.toHaveProperty(
+        "computer",
+      );
+    }
   });
 });
 

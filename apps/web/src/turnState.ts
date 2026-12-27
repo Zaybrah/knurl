@@ -1,5 +1,5 @@
 import type { GameState } from "@knurl/rules";
-import { COMPUTERS_TURN, type ComputersTurn } from "./computersTurn";
+import { cameraSays, type ComputersTurn } from "./computersTurn";
 import { currentTurn } from "./format";
 
 /** What to do now, beside the name on the TV. `news`: what the cameras ask of people goes before that. */
@@ -13,10 +13,10 @@ export function x01State(
   computer: ComputersTurn | null,
 ): { text: string; is: "bad" | "next" | null } {
   const current = currentTurn(game);
-  if (computer && computer !== "throws") return { text: COMPUTERS_TURN[computer].status, is: null };
+  const { players } = game.log.config;
+  if (computer && computer !== "throws") return { text: cameraSays(computer, players.length).status, is: null };
   if (current.bust && !news) return { text: "Bust", is: "bad" };
   if (computer && game.turnClosed && !news) {
-    const { players } = game.log.config;
     return { text: `Next: ${players[(game.currentPlayer + 1) % players.length]}`, is: "next" };
   }
   return { text: turnState(game, current.darts.length, news), is: null };
