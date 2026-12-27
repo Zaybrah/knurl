@@ -547,7 +547,10 @@ for (const [name, viewport] of [
     expect(new Set(lefts).size).toBe(1);
     for (const b of await block.getByRole("button").all()) {
       expect(await b.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-      expect((await b.boundingBox())!.width).toBeGreaterThanOrEqual(48);
+      const { width, height } = (await b.boundingBox())!;
+      expect(height).toBeGreaterThanOrEqual(48);
+      // Beside the large picture on the smallest phone there are 248 px for five.
+      expect(width).toBeGreaterThanOrEqual(43);
     }
     await shot(p.camera, `camera-won-answers-${name}`);
     await noProblems(p.camera, "won, with the answers");
