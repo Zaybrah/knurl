@@ -413,10 +413,10 @@ export class Hub {
     for (const device of room?.members.values() ?? []) this.sendOn(room!, device);
   }
 
-  /** A board got another name. */
+  /** A board got another name. That is saved already, so who asked for it gets its answer whatever happens here. */
   boardsChanged(code: string): void {
     const room = this.rooms.get(code);
-    if (room) this.broadcastMembers(room);
+    if (room) this.quietly(() => this.broadcastMembers(room));
   }
 
   /** Everybody has to leave, and what they still send counts for nothing. */
@@ -523,11 +523,12 @@ export class Hub {
           // Every page sends these all the time, also when nothing else happens.
           if (joined?.room.toldTest) this.tellTestEvening(joined.room);
           // The TV of the first home doesn't hang in an empty room.
-          if (
-            joined?.member.board === 1 &&
-            this.matches?.goesHome(joined.room.code, () => this.isOtherHomeIn(joined!.room.code))
-          )
-            this.moveDevices(joined.room.code);
+          if (joined?.member.board === 1) {
+            const { code } = joined.room;
+            this.quietly(() => {
+              if (this.matches!.goesHome(code, () => this.isOtherHomeIn(code))) this.moveDevices(code);
+            });
+          }
           // The camera that asked can have gone silent.
           if (joined?.room.toldOut !== undefined) this.tellAsides(joined.room);
           return conn.send({ type: "pong" });
@@ -560,7 +561,7 @@ export class Hub {
           // A new number, so what a camera made before this is always older.
           room.seq++;
           room.members.set(member.clientId, { conn, member, joined: room.seq, moves: msg.moves === true });
-          if (board === OTHER_HOME) this.matches!.seen(room.code);
+          if (board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
           joined = { room, member };
           gate?.wasIn(room.code);
           this.store.touchRoom(room.code);
@@ -804,8 +805,8 @@ export class Hub {
         gate?.wasIn(room.code);
         // Whatever goes wrong with the rest: this device is gone.
         this.quietly(() => this.wantsVideo(room, member.clientId, false));
-        if (member.board === OTHER_HOME) this.matches!.seen(room.code);
         room.members.delete(member.clientId);
+        if (member.board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
         room.parts.get(member.board)?.cameras.left(member.clientId);
         // It still has them, and sends them again.
         room.held = room.held.filter((c) => c.by !== member.clientId);

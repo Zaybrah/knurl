@@ -194,6 +194,8 @@ describe("joining", () => {
     const strange = { room: other.room, link: other.link, name: "Dan's board", leaves: { ...leaves, key: other.key } };
     expect((await g.ask("/join", strange)).status).toBe(200);
     expect((await g.ask("/look", { room: bobs.room, link: bobs.link })).body).toMatchObject({ closed: false });
+    await waiting.all();
+    expect(waiting.closed()).toBeNull();
     expect((await g.ask("/join", { room, link, name: "Bob's board", leaves })).status).toBe(200);
     await waiting.all();
     expect(waiting.closed()).toBe(CLOSE.matchOver);
