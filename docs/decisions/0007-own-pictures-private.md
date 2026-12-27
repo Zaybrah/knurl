@@ -1,6 +1,6 @@
 # 0007. Keep our own training pictures private, and release the model under Apache-2.0
 
-- Status: accepted
+- Status: accepted; the model licence is changed by [0008](0008-model-cc-by-sa.md) from version 0.4.0 on
 - Date: 2026-12-23
 - Supersedes: [0003](0003-model-apache-dataset-cc-by.md)
 

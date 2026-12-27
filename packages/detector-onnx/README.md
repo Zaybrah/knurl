@@ -36,25 +36,25 @@ Segments and board geometry come from `@knurl/rules` (`segmentAt`, `BOARD`, `par
 
 ## Model
 
-`image`: float32 RGB in [0, 1], `1x3x640x640` (the model file's size; pass `inputSize` to `Detector.create` for a model exported at another size). Outputs: `peaks` (`1x5x160x160`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x160x160`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: Apache-2.0. Training data: William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-xs69](https://dx.doi.org/10.21227/05e7-xs69), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and [pictures of made-up boards](../../spike/detection/made_up) by the Knurl project.
+`image`: float32 RGB in [0, 1], `1x3x640x640` (the model file's size; pass `inputSize` to `Detector.create` for a model exported at another size). Outputs: `peaks` (`1x5x160x160`, sigmoid heatmaps after 3x3 peak suppression; channels 0-3 calibration points, 4 dart tips) and `offsets` (`1x2x160x160`, sub-cell x/y). Training code and benchmark: [`spike/detection`](../../spike/detection). Weights: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) from 0.4.0 on, Apache-2.0 before. If you pass the model on, name its makers: see its [credits](../../docs/model-credits.md). Training data: William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-xs69](https://dx.doi.org/10.21227/05e7-xs69), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [pictures of made-up boards](../../spike/detection/made_up) by the Knurl project, and photos of real boards from [DartScribe](https://huggingface.co/datasets/geforcefan/dartscribe) by Ercan Akyürek (CC BY-SA 4.0) and [others](../../docs/model-credits.md).
 
 ## Getting the model file
 
 The model is not in git. Each version is published as a GitHub Release asset (tag `model-v<version>`) with a model card and a SHA-256. [`model.json`](model.json) names the current version, its download URL and its hash.
 
-The current model, 0.3.0, is **experimental**. On 41 photos of one real board that it wasn't trained on, counted as the camera page does, it gets 94 of 116 darts right. It also sees 15 darts that aren't there, and makes a mistake in 18 of the 40 turns (one photo shows the empty board). Of those photos, 27 are a fresh test that nothing was chosen by: there it gets 13 of 26 turns completely right, where 0.2.0 got 3. That is one board, on photos taken by hand. We have no figures yet from a game with a phone on a stand. On empty boards it sees far fewer darts that aren't there: 1 on five photos, where 0.2.0 saw 10. On the DeepDarts test photos it scores 94.9% of darts correctly (88.6% on angled ones); those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.3.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.3.0).
+The current model, 0.4.0, is **experimental**. On photos of six real boards that it wasn't trained on, with made-up darts, it gets 342 of 493 darts right (69%), where 0.3.0 gets 261 (53%). On 41 photos of one other real board with real darts, counted as the camera page does, it gets 98 of 116 right (0.3.0: 94), sees 9 darts that aren't there (15), and makes a mistake in 15 of the 40 turns (18; one photo shows the empty board). That difference can be chance. We have no figures yet from a game with a phone on a stand. It can also see darts on an empty board, most of all on a worn one. On the DeepDarts test photos it scores 95.6% of darts correctly (91.2% on angled ones); those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.4.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.4.0).
 
 ```powershell
 pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models
 # or, offline / self-hosted, from a file you already have:
-node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.3.0.onnx
+node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.4.0.onnx
 ```
 
 The script writes `<out>/<file>` with the versioned name from `model.json`, skips the download when a file with the right hash is already there, and exits non-zero on a hash mismatch so a build fails instead of serving a wrong model.
 
 To serve it from a web app:
 
-- Serve the model as a static file, for example `/models/knurl-darts-0.3.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
+- Serve the model as a static file, for example `/models/knurl-darts-0.4.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
 - Serve onnxruntime-web's `ort-wasm-simd-threaded*.wasm` and `*.mjs` files (from `node_modules/onnxruntime-web/dist/`) and point `ort.env.wasm.wasmPaths` at them. Serve `.wasm` as `application/wasm`.
 - The camera needs HTTPS.
 - Optional but worth it: send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on the camera page. With them the WASM fallback can use several threads, which is several times faster on phones without WebGPU. They also block cross-origin resources without CORP/CORS headers on that page.
