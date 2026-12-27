@@ -20,16 +20,16 @@ python test_real_boards.py
 
 A list with one entry for each photo:
 
-| Field | What |
-|---|---|
-| `id`, `board`, `file` | its name, which board it shows, and the file in `KNURL_REAL` |
-| `pictures` | how many pictures to make of it at most |
-| `cal` | the four points of the board in pixels: the outer edge of the double ring at the wires 5/20, 17/3, 8/11 and 13/6 |
-| `im`, `mm` | points in pixels and on the board in mm (x to the right, y down), for the camera. The four points will do |
-| `centre`, `long` | the middle and the longest side of the whole photo, in the pixels of `file` |
-| `lamp` | `kind` (lamp, ring or flash), `angle` (0 is above, 90 is right), `aside` and `height` in mm, `size` of the lamp in mm, and `ambient`: the part of the light that comes from everywhere and casts no shadow |
-| `wall` | true when there is a wall behind the board and no surround: then no shadow falls past the edge |
-| `aged` | above 1 when the light segments are brown with age, so that there was more light than they show |
+| Field                 | What                                                                                                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `board`, `file` | its name, which board it shows, and the file in `KNURL_REAL`                                                                                                                                               |
+| `pictures`            | how many pictures to make of it at most                                                                                                                                                                    |
+| `cal`                 | the four points of the board in pixels: the outer edge of the double ring at the wires 5/20, 17/3, 8/11 and 13/6                                                                                           |
+| `im`, `mm`            | points in pixels and on the board in mm (x to the right, y down), for the camera. The four points will do                                                                                                  |
+| `centre`, `long`      | the middle and the longest side of the whole photo, in the pixels of `file`                                                                                                                                |
+| `lamp`                | `kind` (lamp, ring or flash), `angle` (0 is above, 90 is right), `aside` and `height` in mm, `size` of the lamp in mm, and `ambient`: the part of the light that comes from everywhere and casts no shadow |
+| `wall`                | true when there is a wall behind the board and no surround: then no shadow falls past the edge                                                                                                             |
+| `aged`                | above 1 when the light segments are brown with age, so that there was more light than they show                                                                                                            |
 
 The direction of the light can be measured beside the wires: each wire borders one light segment, and its shadow makes that segment darker on one side of the board.
 
@@ -47,5 +47,7 @@ A model that learns boards at any angle has to read their numbers, and then it c
 python real_boards/divide.py real1 real1-train real1-choose --choose board,board --out board,board
 made_up/night.ps1 ... -BoardSets real1-train -BoardShare 0.15 -MadeShare 0.30 -UprightBoards -Steady -ChooseAlso real1-choose -ChooseTurns "-10,-5,5,10"
 ```
+
+**Model 0.4.0** was made this way, from the checkpoint of 0.3.0: `real1` of 28 boards, divided into 20 for the training, 3 to choose the round with and 5 that stayed out, and `night.ps1` with `-BoardShare 0.15 -MadeShare 0.35 -TrainSeed 2 -MaxRounds 80`. The made-up boards are the same as for 0.3.0.
 
 `-ChooseTurns` says how far the boards are turned when the round is chosen. A round that doesn't find a board there does as badly as one that takes the wrong wires.
