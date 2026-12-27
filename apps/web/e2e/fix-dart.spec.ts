@@ -364,6 +364,8 @@ test("No dart and Undo that cross a dart of the next player change nothing, and 
   expect(await g.turns()).toEqual(["S5"]);
   await page.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").first().click();
 
+  // Right after an answer Undo does nothing: that can be the second half of a double tap.
+  await page.waitForTimeout(800);
   other.listen(false);
   await g.throws("S1");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -487,6 +489,8 @@ for (const [name, viewport] of [
     for (const visit of visits) {
       await g.throws(...visit);
       await g.say({ type: "takeout" });
+      // No faster than one device may send.
+      await p.camera.waitForTimeout(500);
     }
     await g.throws("S5", "S1");
     await expect(slot(p.camera, 2)).toContainText("S1");
