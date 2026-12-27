@@ -3,6 +3,8 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { noProblems, phone, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
 import { apiRoom, expectOpen } from "./helpers";
+import { trainingPhone } from "./training-phone";
+import { asOwner, trainingServer } from "./training-server";
 
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/computer-${name}.png` });
@@ -316,4 +318,51 @@ test("the camera phone has the button for the next leg", async ({ browser }) => 
   await button(p.camera, "Next leg").click();
   await expect(p.status).toHaveText("Wait to throw");
   await p.ctx.close();
+});
+
+test("no training pictures are made in its turn, but the camera log goes on", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const server = await trainingServer();
+  try {
+    const p = await trainingPhone(browser, { logs: true });
+    await p.remote({
+      type: "game.start",
+      config: {
+        ...{ kind: "x01", players: ["Ann", "Computer 40"], startScore: 501, computer: { player: 1, average: 40 } },
+      },
+    });
+    await p.go();
+    // Ann's dart comes by itself. It is taken out, and then somebody throws in the computer's turn.
+    await expect.poll(() => p.sent.filter((s) => s.info.turn === 0).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await p.remote({ type: "takeout" });
+    const status = p.camera.getByTestId("detector-status");
+    await putDart(p.camera, false);
+    await expect(status).toHaveText("Wait to throw", { timeout: 15_000 });
+    await putDart(p.camera, true);
+    await expect(status).toHaveText("Dart missing?", ITS_TURN);
+    await p.remote({ type: "game.abandon" });
+
+    type Line = { type: string; turn?: number; what?: string };
+    const lines = async () => {
+      const { evenings } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
+      const file = await (await asOwner("GET", `/evenings/${evenings[0]!.id}/file`)).arrayBuffer();
+      return [
+        ...Buffer.from(file)
+          .toString("utf8")
+          .matchAll(/\{"t":\d+,"type":"[^\n]*\}\n/g),
+      ].map(([l]) => JSON.parse(l) as Line);
+    };
+    await expect.poll(async () => (await lines()).at(-1)?.type, { timeout: 15_000 }).toBe("stop");
+    const log = await lines();
+    const begins = (turn: number) => log.findIndex((l) => l.type === "state" && l.turn === turn);
+    const its = log.slice(begins(1), begins(2)).map((l) => l.type);
+    expect(begins(2)).toBeGreaterThan(begins(1));
+    expect(its.filter((type) => type === "frame").length).toBeGreaterThan(10);
+    // The dart that was thrown too early, and what the server said to it.
+    for (const type of ["saw", "sent", "answer"]) expect(its).toContain(type);
+    expect(p.sent.filter((s) => s.info.turn === 1)).toEqual([]);
+    await p.ctx.close();
+  } finally {
+    await server.stop();
+  }
 });
