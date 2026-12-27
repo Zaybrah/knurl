@@ -82,14 +82,14 @@ def test_the_black_is_that_of_the_photo():
     assert abs(new[(r > 185) & (r < 215)].mean() - 30) < 7
 
 
-def test_photos_for_testing_get_no_ring():
+def test_photos_for_testing_get_no_ring_and_no_darts():
     im, p = drawn()
     with tempfile.TemporaryDirectory() as d:
         cv2.imwrite(d + "/b.png", im)
-        rings.refuse_test_photos([p], d + "/")
+        scenes.refuse_test_photos([p], d + "/")
         sha = hashlib.sha256(open(d + "/b.png", "rb").read()).hexdigest()
         json.dump([dict(name="b", sha256=sha)], open(d + "/test-only.json", "w"))
-        try: rings.refuse_test_photos([p], d + "/")
+        try: scenes.refuse_test_photos([p], d + "/")
         except SystemExit as e: assert "only for testing: b" in str(e)
         else: raise AssertionError("it has to stop")
 

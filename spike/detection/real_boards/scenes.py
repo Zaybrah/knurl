@@ -6,7 +6,7 @@ Reads <KNURL_REAL>/<backs>.json with the photos, and writes <KNURL_REAL>/<set>/s
 picture has its own seed, so the pictures that make.py renders from it are fixed. `check` has other flight shapes, colours
 and words than `train`, for pictures to test with.
 """
-import argparse, functools, json, math, os, sys
+import argparse, functools, hashlib, json, math, os, sys
 import cv2
 import numpy as np
 
@@ -123,9 +123,18 @@ def files(s, p, out):
     return s
 
 
+def refuse_test_photos(P, folder):
+    """Photos that are only for testing never get a ring or a dart: <KNURL_REAL>/test-only.json has their SHA-256."""
+    if not os.path.exists(folder + "test-only.json"): return
+    never = {x["sha256"]: x["name"] for x in json.load(open(folder + "test-only.json", encoding="utf8"))}
+    bad = [never[h] for p in P if (h := hashlib.sha256(open(folder + p["file"], "rb").read()).hexdigest()) in never]
+    if bad: sys.exit(f"only for testing: {', '.join(bad)}")
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("set"); ap.add_argument("pictures", type=int); ap.add_argument("seed", type=int); ap.add_argument("--backs", default="backs"); ap.add_argument("--kind", default="train", choices=["train", "check"]); a = ap.parse_args()
     P = json.load(open(f"{W}{a.backs}.json", encoding="utf8")); every = [j for j, p in enumerate(P) for _ in range(p["pictures"])]
+    if a.kind == "train": refuse_test_photos(P, W)
     if a.pictures > len(every): sys.exit(f"at most {len(every)} pictures from these photos")
     # Mixed, so that any number from the start has every photo in its share.
     order = np.random.default_rng(a.seed).permutation(every)[:a.pictures]; out, again = [], 0

@@ -50,7 +50,7 @@ python test_rings.py
 
 - **`--without`:** photos with something in front of the board. The ring would be drawn over it.
 - **Numbers that don't stand out in the finished photo** are drawn again, because a model can't learn to read them.
-- **Photos that are only for testing** never get a ring: `test-only.json` in `KNURL_REAL` lists their names and SHA-256.
+- **Photos that are only for testing** never get a ring, and no darts for a training: `test-only.json` in `KNURL_REAL` lists their names and SHA-256.
 
 ## Only upright boards, and choosing the round on real boards
 

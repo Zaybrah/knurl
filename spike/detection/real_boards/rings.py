@@ -9,7 +9,7 @@ from gen.py, and paste.py gives it the light, colour, softness and grain of the 
 board. When the numbers don't stand out in the finished photo, it draws another ring. Leave out photos with something in front of the board (--without): the ring would be drawn over it. `check` has other typefaces and words
 than `train`, for photos to test with. Every photo has its own seed.
 """
-import argparse, hashlib, json, math, os, sys
+import argparse, json, math, os, sys
 from types import SimpleNamespace
 import cv2
 import numpy as np
@@ -20,7 +20,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 import scenes
 from board import apply_h, homography
 from paste import contrast_of, paste
-from scenes import GEN, MM, SIDE
+from scenes import GEN, MM, SIDE, refuse_test_photos
 
 INNER, OUTER = 171.5, 223.  # mm: from just past the double ring to just inside the edge of the board
 HALF, K = 232, 4.0
@@ -88,14 +88,6 @@ def lay(im, p, ring, seed):
     h, w = im.shape[:2]; mm = apply_h(homography(cal, MM), np.stack(np.meshgrid(np.arange(w), np.arange(h)), -1).reshape(-1, 2).astype(float)); r = np.hypot(mm[:, 0], mm[:, 1]).reshape(h, w)
     m = np.clip(np.minimum(r - INNER + 1.5, OUTER + 1.5 - r), 0, 1)[..., None]; back = cv2.warpAffine(got, cv2.invertAffineTransform(A), (w, h), flags=cv2.INTER_AREA if k > 1 else cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     return np.where(m > 0, np.clip(im * (1 - m) + back * m, 0, 255).round(), im).astype(np.uint8)
-
-
-def refuse_test_photos(P, folder):
-    """Photos that are only for testing never get a ring or a dart: <KNURL_REAL>/test-only.json has their SHA-256."""
-    if not os.path.exists(folder + "test-only.json"): return
-    never = {x["sha256"]: x["name"] for x in json.load(open(folder + "test-only.json", encoding="utf8"))}
-    bad = [never[h] for p in P if (h := hashlib.sha256(open(folder + p["file"], "rb").read()).hexdigest()) in never]
-    if bad: sys.exit(f"only for testing: {', '.join(bad)}")
 
 
 def main():
