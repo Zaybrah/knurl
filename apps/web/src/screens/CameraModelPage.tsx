@@ -89,7 +89,7 @@ const HINT_TEXT: Record<keyof Spot, string> = {
     "Aim the phone at the bull, until the whole board is in this picture. Still cut off? Move it back a little.",
   far: "The board is small in the picture, so the phone may lose it. Move the phone closer.",
   steep: "The phone sees the board at a steep angle, so scores may be less accurate. Move it more to the front.",
-  glare: "Light shines into the camera, so it may miss darts. Turn off that lamp, or put the phone somewhere else.",
+  glare: "Light shines into the camera, so it may miss darts. Turn off the lamp, close the curtain, or move the phone.",
 };
 
 /** Same as in app.css: there the settings are below the first screen. */

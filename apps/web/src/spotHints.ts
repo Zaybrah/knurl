@@ -26,6 +26,8 @@ export const GLARE = { below: 0.4, until: 0.45 };
 const PALE_ABOVE = 100;
 export const HINT_AFTER_MS = 2000;
 export const NO_HINT_AFTER_MS = 1000;
+/** Light is only measured about once a second, and moving a lamp or a curtain takes a moment. */
+export const NO_GLARE_AFTER_MS = 3000;
 
 /** Can be better after a while below its limit, and good after a while at or above a slightly higher one. */
 class Limit {
@@ -33,7 +35,10 @@ class Limit {
   private towards: "good" | "better" = "good";
   private since: number | null = null;
 
-  constructor(private readonly limit: { below: number; until: number }) {}
+  constructor(
+    private readonly limit: { below: number; until: number },
+    private readonly goodAfter = NO_HINT_AFTER_MS,
+  ) {}
 
   next(value: number, at: number): void {
     const says = value < (this.is === "better" ? this.limit.until : this.limit.below) ? "better" : "good";
@@ -41,7 +46,7 @@ class Limit {
     this.towards = says;
     if (says === this.is) return;
     this.since ??= at;
-    if (at - this.since >= (says === "good" ? NO_HINT_AFTER_MS : HINT_AFTER_MS)) this.is = says;
+    if (at - this.since >= (says === "good" ? this.goodAfter : HINT_AFTER_MS)) this.is = says;
   }
 }
 
@@ -67,7 +72,7 @@ export class SpotHints {
   private cutOff = new Limit(CUT_OFF);
   private far = new Limit(TOO_FAR);
   private steep = new Limit(TOO_STEEP);
-  private glare = new Limit(GLARE);
+  private glare = new Limit(GLARE, NO_GLARE_AFTER_MS);
   private hint: SpotHint | null = null;
   private all = UNKNOWN;
   private readonly listeners = new Set<() => void>();
@@ -101,7 +106,7 @@ export class SpotHints {
     this.cutOff = new Limit(CUT_OFF);
     this.far = new Limit(TOO_FAR);
     this.steep = new Limit(TOO_STEEP);
-    this.glare = new Limit(GLARE);
+    this.glare = new Limit(GLARE, NO_GLARE_AFTER_MS);
     this.show();
   }
 

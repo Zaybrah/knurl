@@ -371,17 +371,20 @@ describe("a light that shines into the lens", () => {
     return { h, measured };
   };
 
-  it("is told after a few looks in a row, and goes when it is over", () => {
+  it("is told after 2 seconds in a row, and goes after 3 seconds without", () => {
     const { measured } = lamp();
     expect(measured(200, 130, 2)).toBe("unknown");
     expect(measured(200, 130, 1)).toBe("better");
-    expect(measured(200, 60, 1)).toBe("better");
+    expect(measured(200, 60, 3)).toBe("better");
+    // It starts counting again.
+    expect(measured(200, 130, 1)).toBe("better");
+    expect(measured(200, 60, 3)).toBe("better");
     expect(measured(200, 60, 1)).toBe("good");
   });
 
   it("isn't told for somebody who walks past", () => {
     const { measured } = lamp();
-    measured(200, 60, 2);
+    measured(200, 60, 4);
     for (let i = 0; i < 5; i++) {
       expect(measured(200, 130, 2)).toBe("good");
       expect(measured(200, 60, 1)).toBe("good");
@@ -399,7 +402,7 @@ describe("a light that shines into the lens", () => {
     const { measured } = lamp();
     measured(200, 130, 3);
     expect(measured(200, 115, 9)).toBe("better");
-    expect(measured(200, 109, 2)).toBe("good");
+    expect(measured(200, 109, 4)).toBe("good");
   });
 
   it("isn't a reason to move the phone during a game, and starts again with the others", () => {

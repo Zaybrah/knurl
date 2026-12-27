@@ -44,7 +44,8 @@ async function open(
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
   await dartsInScene(ctx, dart);
-  await ctx.addInitScript((small) => {
+  const scene = { small: SMALL, oval };
+  await ctx.addInitScript(({ small, oval }) => {
     localStorage.setItem("knurl.cameraSource", "model");
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [1920, 1080];
@@ -66,6 +67,9 @@ async function open(
         c.scale(small, small);
       }
       const middle = page.away ? 3000 : 960;
+      // As the stand-in model sees it: the light is measured in the segments.
+      c.translate(middle * (1 - oval), 0);
+      c.scale(oval, 1);
       const ring = (r: number, inner: number, odd: string, even: string) => {
         for (let i = 0; i < 20; i++) {
           const from = ((i - 0.5) * Math.PI) / 10;
@@ -85,10 +89,10 @@ async function open(
       ring(38, 0, colours[3]!, colours[3]!);
       ring(15, 0, colours[2]!, colours[2]!);
       if (page.seesDart()) ring(15, 0, "#fff", "#fff");
+      c.restore();
       // A live camera is never perfectly still.
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
       c.fillRect(500, 60, 40, 40);
-      c.restore();
       // A lamp that shines into the lens makes all of the picture pale. Not white: then the stand-in model finds nothing.
       if (page.lamp) {
         c.fillStyle = "rgb(130 130 130 / 80%)";
@@ -113,7 +117,7 @@ async function open(
         real.apply(this, args);
       };
     }
-  }, SMALL);
+  }, scene);
   const board = await ctx.newPage();
   await board.setViewportSize({ width: 640, height: 800 });
   const code = await apiRoom(board);
@@ -680,22 +684,34 @@ test("a lamp that shines into the lens gives a tip, only while waiting for a gam
   const good = ["In view: good", "Distance: good", "Angle: good"];
   await expect(points).toHaveText(good, { timeout: 6000 });
   // Long enough for the light to be known as well: nothing is said about it.
-  await camera.waitForTimeout(4000);
+  await camera.waitForTimeout(5000);
   await expect(points).toHaveText(good);
-  const before = await row.boundingBox();
+  const boxes = () => points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  const before = [await row.boundingBox(), ...(await boxes())];
   await lamp(true);
   await expect(points).toHaveText([...good, "Light: can be better"], { timeout: 10_000 });
   await expect(hint).toContainText("Light shines into the camera");
   await expect(instruction).toHaveCount(0);
-  // One line, inside the page, and the picture stays where it is.
-  const boxes = await points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
-  expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
-  expect(boxes.at(-1)!.right).toBeLessThanOrEqual(320);
-  expect(await row.boundingBox()).toEqual(before);
+  // It comes after the others, and those stay where they are.
+  const after = await boxes();
+  expect([await row.boundingBox(), ...after.slice(0, 3)]).toEqual(before);
+  expect(after[3]!.top).toBe(after[0]!.top);
+  expect(after[3]!.left - after[2]!.right).toBeCloseTo(16, 0);
   await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
   const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
   await shot(camera, "lamp-320x568");
+  // They fit on one line, also when all of them can be better.
+  const room = (await row.boundingBox())!;
+  const all = await row.evaluate((list) => {
+    const names = [...list.children].map((li) => li.className);
+    for (const li of list.children) li.className = "is-better";
+    const seen = [...list.children].map((li) => li.getBoundingClientRect().toJSON() as DOMRect);
+    [...list.children].forEach((li, i) => (li.className = names[i]!));
+    return seen;
+  });
+  expect(new Set(all.map((b) => b.height)).size).toBe(1);
+  expect(all.at(-1)!.right).toBeLessThanOrEqual(room.x + room.width);
   // Moving the phone goes first.
   await camera.evaluate(() => void Object.assign(window, { small: true }));
   await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
@@ -709,6 +725,18 @@ test("a lamp that shines into the lens gives a tip, only while waiting for a gam
   await start();
   await expect(points).toHaveCount(0);
   await expect(hint).toHaveCount(0);
+  await ctx.close();
+});
+
+test("a steep angle and a lamp both show, and the phone goes first", async ({ browser }) => {
+  const { ctx, camera } = await open(browser, { width: 320, height: 568, oval: 0.62 });
+  const points = camera.getByRole("list", { name: "How the phone stands" }).getByRole("listitem");
+  await camera.evaluate(() => void Object.assign(window, { lamp: true }));
+  await expect(points).toHaveText(["In view: good", "Distance: good", "Angle: can be better", "Light: can be better"], {
+    timeout: 12_000,
+  });
+  await expect(camera.getByTestId("camera-hint")).toContainText("The phone sees the board at a steep angle");
+  await shot(camera, "lamp-and-angle-320x568");
   await ctx.close();
 });
 
@@ -732,8 +760,8 @@ for (const [width, height] of [
       const boxes = await points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
       expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
       expect(boxes.at(-1)!.right).toBeLessThanOrEqual(width);
-      // Not spread over a wide page.
-      if (width > height) expect(boxes.at(-1)!.right - boxes[0]!.left).toBeLessThanOrEqual(320.5);
+      // Not spread over the page.
+      for (const [i, b] of boxes.slice(1).entries()) expect(b.left - boxes[i]!.right).toBeCloseTo(16, 0);
       expect(await camera.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
       expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
