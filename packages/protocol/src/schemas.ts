@@ -492,6 +492,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
      * person has changed that turn, and from the first dart of the next turn on.
      */
     fourthDart: z.number().int().nonnegative().optional(),
+    /**
+     * The same in a match between two homes, where both can have such a turn, so `fourthDart` isn't there: the turn that is
+     * on, or the last one of the home that isn't up. `dart`: the one too many. Until a person has changed that turn, or
+     * the next one there begins.
+     */
+    fourthDarts: z.array(z.object({ turn: z.number().int().nonnegative(), dart: DartSchema })).optional(),
     /** The turn, always the current one, of which a camera asks whether its darts are out: it won't end by itself. */
     dartsOut: z.number().int().nonnegative().optional(),
     /** The turn, always the current one, that the computer hasn't begun: a camera still sees the darts of the turn before. */

@@ -101,6 +101,8 @@ interface Room {
   toldWaits?: number | undefined;
   /** Which turn with a fourth dart everyone was told about. */
   toldFourth?: number | undefined;
+  /** What everyone was told about each home in a match between two: see asides. */
+  toldBesides?: string | undefined;
   /** Of which turn everyone was told that a camera asks whether its darts are out. */
   toldOut?: number | undefined;
   /** The visit as it was last told, and the `seq` since when it has been so. */
@@ -541,6 +543,11 @@ export class Hub {
           this.endWaitingVisit(room);
           this.letComputerPlay(room);
           if (this.waitsForDarts(room) !== room.toldWaits) this.tellAsides(room);
+          if (
+            JSON.stringify(this.asides(room)) !== room.toldBesides &&
+            this.roomAllows(room, member.board, this.roomBurst / 2)
+          )
+            this.tellAsides(room);
           if (this.dartsOut(room) !== room.toldOut && this.roomAllows(room, member.board, this.roomBurst / 2))
             this.tellAsides(room);
           return;
@@ -632,6 +639,7 @@ export class Hub {
                 const sighting = { ...msg.dart, at: this.now(), ...(queued && { queued }) };
                 const s = gameState(room.game!.log);
                 cameras.threwEarly(view, sighting, s, s.turnIndex);
+                if (isElsewhere && msg.view) cameras.sawFourth(msg.view, msg.dart, s);
               } else if (hasPeople(room.game!.log, member.board)) cameras.earlyOut(view, queued);
               if (op !== null) {
                 this.rememberOp(room.code, room.game!.id, op, true);
@@ -1343,6 +1351,7 @@ export class Hub {
       named: cmd.view !== undefined,
       ...(cmd.view?.dart !== undefined && { dart: cmd.view.dart }),
     });
+    if (cmd.view) cameras.sawFourth(cmd.view, asDart(cmd.dart), gameState(game.log));
     if (outdated && !unsure && outcome === "late") {
       if (open) cameras.turnAway(visit.camera);
       return { result: "late", unsure: false };
@@ -1431,6 +1440,7 @@ export class Hub {
     this.letFullTurnEnd(room);
     room.toldWaits = this.waitsForDarts(room);
     room.toldHeld = JSON.stringify(this.heldNow(room));
+    room.toldBesides = JSON.stringify(this.asides(room));
     this.broadcast(room, this.stateMessage(room, cause));
     if (room.game)
       this.onGame?.({
@@ -1510,9 +1520,29 @@ export class Hub {
     target.conn.send({ type: "video.signal", from: from.clientId, data });
   }
 
-  /** Not on a test evening: people score then. */
+  /** What the screens of a home ask about its own last turn while the other home is up, for each board. */
+  private asides(room: Room): Pick<Extract<ServerMessage, { type: "state" }>, "fourthDarts" | "dartsLeft"> | undefined {
+    const boards = this.boardsOf(room);
+    if (!room.game || !boards) return undefined;
+    const { id, log } = room.game;
+    const s = gameState(log);
+    const all = boards.map(({ board }) => ({ board, cameras: this.partOf(room, board).cameras }));
+    const fourthDarts = all.flatMap(({ cameras }) => {
+      const fourth = cameras.fourthHere(s);
+      return fourth ? [{ turn: fourth.turn, dart: asDart(fourth.dart) }] : [];
+    });
+    // Not while a dart there waits for its turn: that one has to stay.
+    const mayLeave = (board: number) => !room.held.some((c) => c.board === board && c.type === "throw");
+    const dartsLeft = all
+      .filter(({ board, cameras }) => mayLeave(board) && cameras.seesDartsLeft(s, id, this.now()))
+      .map(({ board }) => board);
+    if (fourthDarts.length + dartsLeft.length === 0) return undefined;
+    return { ...(fourthDarts.length > 0 && { fourthDarts }), ...(dartsLeft.length > 0 && { dartsLeft }) };
+  }
+
+  /** Not on a test evening: people score then. In a match between two homes `asides` says it for each. */
   private fourthDart(room: Room): number | undefined {
-    if (!room.game || this.isTestEvening(room)) return undefined;
+    if (!room.game || this.isTestEvening(room) || this.boardsOf(room)) return undefined;
     return this.camerasUp(room).fourthDart(gameState(room.game.log));
   }
 
@@ -1541,12 +1571,14 @@ export class Hub {
   private tellAsides(room: Room): void {
     const [fourth, out, waits] = [this.fourthDart(room), this.dartsOut(room), this.waitsForDarts(room)];
     const held = JSON.stringify(this.heldNow(room));
-    if (fourth === room.toldFourth && out === room.toldOut && waits === room.toldWaits && held === room.toldHeld)
-      return;
+    const besides = JSON.stringify(this.asides(room));
+    const isSame = fourth === room.toldFourth && out === room.toldOut && waits === room.toldWaits;
+    if (isSame && held === room.toldHeld && besides === room.toldBesides) return;
     room.toldFourth = fourth;
     room.toldOut = out;
     room.toldWaits = waits;
     room.toldHeld = held;
+    room.toldBesides = besides;
     room.seq++;
     this.broadcast(room, this.stateMessage(room));
   }
@@ -1563,6 +1595,7 @@ export class Hub {
       ...(room.toldWaits !== undefined && { waitsForDarts: room.toldWaits }),
       ...(waitsForNext && { waitsForNext: gameState(room.game!.log).turnIndex }),
       ...(held && { held }),
+      ...this.asides(room),
       ...(cause && { cause: { ...cause, command: asStored(cause.command) } }),
     };
   }
