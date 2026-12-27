@@ -14,6 +14,8 @@ import { StatsRoute } from "./screens/StatsRoute";
 
 /** Only the owner of a server opens it, so nobody else has to load it. */
 const Training = lazy(() => import("./screens/Training"));
+/** Only on a phone that is turned on with a link. */
+const TrainingPhone = lazy(() => import("./screens/TrainingPhone"));
 
 export function App() {
   return (
@@ -25,6 +27,13 @@ export function App() {
         {() => (
           <Suspense fallback={<main className="phone" aria-busy="true" />}>
             <Training />
+          </Suspense>
+        )}
+      </Route>
+      <Route path="/training/phone">
+        {() => (
+          <Suspense fallback={<main className="phone" aria-busy="true" />}>
+            <TrainingPhone />
           </Suspense>
         )}
       </Route>
