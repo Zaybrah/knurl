@@ -24,7 +24,11 @@ function setup(options: HubOptions = { video: true }) {
     const room = hub.createRoom();
     return { room, enter: (role: Role, more?: Parameters<typeof device>[2]) => device(room, role, more) };
   };
-  const device = (room: string, role: Role, o: { waiting?: () => number; mayPassOn?: () => boolean } = {}) => {
+  const device = (
+    room: string,
+    role: Role,
+    o: { waiting?: () => number; mayPassOn?: () => boolean; key?: string } = {},
+  ) => {
     const inbox: ServerMessage[] = [];
     // A copy, as over a connection: the server's own objects change afterwards.
     const conn = {
@@ -33,7 +37,7 @@ function setup(options: HubOptions = { video: true }) {
     };
     const s = hub.open({ ...conn, ...(o.waiting && { waiting: o.waiting }) }, undefined, o.mayPassOn);
     const send = (m: object) => s.message(JSON.stringify(m));
-    send({ type: "hello", protocol: PROTOCOL_VERSION, room, role });
+    send({ type: "hello", protocol: PROTOCOL_VERSION, room, role, ...(o.key && { key: o.key }) });
     const { clientId } = inbox.find((m) => m.type === "welcome")!;
     return {
       id: clientId,
@@ -298,6 +302,96 @@ describe("a message about the video", () => {
     ] as const)
       expect(loadConfig({ CAMERA_ON_TV: value }).cameraOnTv).toBe(on);
     expect(() => loadConfig({ CAMERA_ON_TV: "flase" })).toThrow("CAMERA_ON_TV must be true or false");
+  });
+});
+
+describe("in a match between two homes", () => {
+  const KEYS = ["key-of-ann-0123456", "key-of-bob-0123456"] as const;
+  const boards = [
+    { board: 1, name: "Ann's board" },
+    { board: 2, name: "Bob's board" },
+  ];
+  /** Each home has a TV and a phone that shows its camera, first Ann's. */
+  const match = () => {
+    let clients = 0;
+    const s = setup({
+      ...{ video: true, ids: { client: () => `c${clients++}`, game: () => "g" } },
+      matches: { boards: () => boards, boardOf: (_room, key) => KEYS.findIndex((k) => k === key) + 1 || undefined },
+    });
+    const home = (key: string) => {
+      const [tv, phone] = [s.enter("scoreboard", { key }), s.enter("camera", { key })];
+      phone.status({ video: true });
+      return { tv, phone };
+    };
+    const [ann, bob] = [home(KEYS[0]), home(KEYS[1])];
+    return { ...s, ann, bob };
+  };
+
+  it("says at which board each device is, and to no one without the right key", () => {
+    const { ann, bob, enter } = match();
+    const boardIn = (d: typeof ann.tv) => d.inbox.find((m) => m.type === "welcome")!.board;
+    expect([boardIn(ann.tv), boardIn(bob.phone)]).toEqual([1, 2]);
+    const others = [enter("remote"), enter("remote", { key: "key-of-nobody-01234" })];
+    expect(others.map(boardIn)).toEqual([undefined, undefined]);
+    const last = bob.tv.inbox.filter((m) => m.type === "members").at(-1)!;
+    expect(last.boards).toEqual(boards);
+    expect(last.members.map((m) => m.board)).toEqual([1, 1, 2, 2, undefined, undefined]);
+  });
+
+  it("each board has a picture of its own, and the other home never hears of it", () => {
+    const { ann, bob } = match();
+    expect(ann.tv.shown()).toEqual([ann.phone.id]);
+    expect(bob.tv.shown()).toEqual([bob.phone.id]);
+    // A stop in one home changes nothing in the other.
+    bob.phone.status();
+    expect(bob.tv.shown()).toEqual([]);
+    expect(ann.tv.shown()).toEqual([ann.phone.id]);
+    ann.phone.signal(ann.tv.id, offer);
+    expect(ann.tv.signals()).toHaveLength(1);
+    ann.tv.signal(ann.phone.id, answer);
+    expect(ann.phone.signals()).toHaveLength(1);
+  });
+
+  it("no address of one home goes to the other, whoever asks", () => {
+    const { ann, bob, enter } = match();
+    const guest = { tv: enter("scoreboard"), phone: enter("camera") };
+    guest.phone.status({ video: true });
+    expect(guest.tv.shown()).toEqual([]);
+    const homes = [ann, bob, guest];
+    for (const from of homes)
+      for (const to of homes) {
+        if (from === to && from !== guest) continue;
+        from.phone.signal(to.tv.id, offer);
+        from.tv.signal(to.phone.id, answer);
+      }
+    for (const { tv, phone } of homes) expect([...tv.signals(), ...phone.signals()]).toEqual([]);
+    expect(JSON.stringify(homes.flatMap((h) => [...h.tv.inbox, ...h.phone.inbox]))).not.toContain("192.168");
+  });
+
+  it("tells nothing about a camera to who only asks about the room", () => {
+    const { hub, room, enter } = match();
+    enter("camera").status({ pictures: true });
+    expect(hub.roomInfo(room)!.members.some((m) => m.camera)).toBe(false);
+  });
+
+  it("the other home gets the same messages with and without a picture, and whatever else that camera says", () => {
+    const heard = (isUsed: boolean) => {
+      const { ann, bob, enter } = match();
+      const guest = enter("scoreboard");
+      const says = (more: object, status?: string) => void (isUsed && ann.phone.status(more, status));
+      says({});
+      says({ video: true });
+      if (isUsed) ann.phone.signal(ann.tv.id, offer);
+      says({ video: true, pictures: true });
+      says({ video: true, doubtsTwenty: true }, "no-board");
+      says({}, "off");
+      says({ video: true });
+      const config = { kind: "x01", players: ["Ann", "Bob"], startScore: 501 };
+      ann.phone.send({ type: "throw", dart: { segment: "S1" } });
+      bob.tv.send({ type: "game.start", config });
+      return [bob.tv, bob.phone, guest].map((d) => d.inbox.map((m) => (m.type === "welcome" ? "welcome" : m)));
+    };
+    expect(heard(true)).toEqual(heard(false));
   });
 });
 
