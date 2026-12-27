@@ -32,6 +32,15 @@ export function useNoneCounts(
   return isLong && hasBegun;
 }
 
+/**
+ * Whether a camera asks about something in the board that should be out, and no other one counts this turn. Otherwise that
+ * one counts the darts, and nobody has to do anything now.
+ */
+export const asksAboutBoard = (members: readonly Member[], shown: Shown, turn: number): boolean => {
+  const others = members.filter((m) => m.camera?.asksEmpty !== true);
+  return others.length < members.length && !countsTurn(others, shown, turn);
+};
+
 /** So long another camera counts and this one doesn't. It is for whoever put the phone there, and nobody has to hurry. */
 const SOME_COUNT_MS = 30_000;
 

@@ -25,7 +25,7 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
 import { dartMissing, peopleFinish, useAfter } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
-import { tapOnTv, TURN_STAYS_MS, useNoneCounts, useSomeDontCount } from "../notCounting";
+import { asksAboutBoard, tapOnTv, TURN_STAYS_MS, useNoneCounts, useSomeDontCount } from "../notCounting";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
 import { turnState, matchState } from "../turnState";
@@ -62,11 +62,9 @@ export function Scoreboard({ code }: { code: string }) {
     computersTurn(game, room.waitsForDarts) === null &&
     room.members.some((m) => m.role === "camera" && !isIdle(m));
   const isStuck = useAfter(waitsForEnd ? `${snapshot.id} ${game.turnIndex}` : null, TURN_STAYS_MS);
-  const lost =
-    none ||
-    some ||
-    checkPhoneText(room.members, doubts, room.testEvening) !== null ||
-    lostText(room.members, shown, room.testEvening) !== null;
+  const asksEmpty = now !== null && asksAboutBoard(room.members, shown, now.turn);
+  const checkPhone = checkPhoneText(room.members, doubts, asksEmpty, room.testEvening);
+  const lost = none || some || checkPhone !== null || lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
@@ -145,7 +143,7 @@ export function Scoreboard({ code }: { code: string }) {
         <span>
           Room <strong>{code}</strong>
         </span>
-        <DeviceDots room={room} shown={shown} doubts={doubts} none={none} some={some} />
+        <DeviceDots room={room} shown={shown} check={checkPhone} none={none} some={some} />
         {caller.availability !== "hidden" && (
           <CallerToggle
             settings={caller.settings}

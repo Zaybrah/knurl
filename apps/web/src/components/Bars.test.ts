@@ -48,13 +48,12 @@ it("says how many cameras can't see the board, and in short beside the text abou
 it("asks to check the phone when one isn't sure where the 20 is, but not on a test evening", () => {
   const [sure, unsure] = [camera(), camera()];
   const doubts = (m: Member) => m === unsure;
-  expect(checkPhoneText([sure, unsure], doubts, false)).toBe("Check the camera phone");
-  expect(checkPhoneText([sure, unsure], doubts, true)).toBeNull();
-  expect(checkPhoneText([sure], doubts, false)).toBeNull();
+  expect(checkPhoneText([sure, unsure], doubts, false, false)).toBe("Check the camera phone");
+  expect(checkPhoneText([sure, unsure], doubts, false, true)).toBeNull();
+  expect(checkPhoneText([sure], doubts, false, false)).toBeNull();
   // Or when it keeps seeing something in the board.
-  const asks = device("camera", { camera: { status: "starting", asksEmpty: true } });
-  expect(checkPhoneText([sure, asks], () => false, false)).toBe("Check the camera phone");
-  expect(checkPhoneText([sure, asks], () => false, true)).toBeNull();
+  expect(checkPhoneText([sure], doubts, true, false)).toBe("Check the camera phone");
+  expect(checkPhoneText([sure], doubts, true, true)).toBeNull();
 });
 
 it("says that no camera counts, for one and for more, and in short beside the text about pictures", () => {

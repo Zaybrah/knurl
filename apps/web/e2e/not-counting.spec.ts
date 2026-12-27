@@ -219,6 +219,16 @@ test("only the top bar says that one of two cameras doesn't count", async ({ pag
   await shot(tv, "tv-one-of-two-cricket");
   await handled(tv, "camera", COUNTS);
   await expect(device).toHaveText("2 cameras");
+
+  // An old dart bothers one of them: the other one counts, so nobody has to go there.
+  await hand({ type: "takeout" });
+  await hand({ type: "throw", dart: { segment: "S20" } });
+  await handled(tv, "camera", { ...COUNTS, asksEmpty: true });
+  await tv.waitForTimeout(1500);
+  await expect(device).toHaveText("2 cameras");
+  await expect(tv.locator(".tv-state")).toHaveText("Dart 2 of 3");
+  await handled(tv, "second", { type: "camera.status", status: "no-board" });
+  await expect(device).toHaveText("Check the camera phone", { timeout: 20_000 });
 });
 
 for (const [size, viewport] of Object.entries({ "320x568": SIZES["320x568"], "568x320": { width: 568, height: 320 } }))

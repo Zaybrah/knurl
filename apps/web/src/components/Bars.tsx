@@ -103,11 +103,15 @@ export function lostText(members: Member[], shown: Shown, testEvening: boolean, 
 
 /**
  * What people have to do, or null. Before what the others say: then nothing counts, or not every dart, and nobody sees why.
- * `doubts`: which cameras haven't been sure for a while where the 20 is.
+ * `doubts`: which cameras haven't been sure for a while where the 20 is. `asks`: see asksAboutBoard.
  */
-export function checkPhoneText(members: Member[], doubts: (m: Member) => boolean, testEvening: boolean): string | null {
-  const asks = members.some((m) => doubts(m) || m.camera?.asksEmpty);
-  return !testEvening && asks ? "Check the camera phone" : null;
+export function checkPhoneText(
+  members: Member[],
+  doubts: (m: Member) => boolean,
+  asks: boolean,
+  testEvening: boolean,
+): string | null {
+  return !testEvening && (asks || members.some(doubts)) ? "Check the camera phone" : null;
 }
 
 /** While no camera counts (see useNoneCounts). `short` when it stands beside the text about pictures. */
@@ -187,7 +191,7 @@ export function camerasText(members: Member[], testEvening: boolean): string {
 export function DeviceDots({
   room: { members, testEvening },
   shown,
-  doubts,
+  check,
   none,
   some,
 }: {
@@ -197,14 +201,14 @@ export function DeviceDots({
   none: boolean;
   /** One doesn't count beside one that does, for a while now: see useSomeDontCount. */
   some: boolean;
-  /** Which cameras aren't sure where the 20 is: see useDoubtsTwenty. */
-  doubts: (m: Member) => boolean;
+  /** What people have to do first, if anything: see checkPhoneText. */
+  check: string | null;
 }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
   const pictures = picturesText(members, testEvening);
   const short = pictures !== null;
   const lost =
-    checkPhoneText(members, doubts, testEvening) ??
+    check ??
     noneCountsText(members, none, short) ??
     lostText(members, shown, testEvening, short) ??
     someDontCountText(members, shown, some, short);
