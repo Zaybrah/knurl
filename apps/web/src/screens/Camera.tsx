@@ -433,6 +433,7 @@ export function Camera({ code }: { code: string }) {
     <NotRight game={game} fix={fix} says={fix.fixed?.text ?? null} connected={connected} onChoose={choose} />
   );
   const canTap = connected && away === null;
+  const canAim = canTap || (connected && fix.selected !== null);
   // The darts of the other home aren't in this board.
   const shown = check !== null ? turnAt(game!, check) : elsewhere ? undefined : current;
   const scoring = game && !game.finished && (
@@ -447,11 +448,9 @@ export function Camera({ code }: { code: string }) {
           label={check === null ? "This visit" : "Your last visit"}
         />
       </div>
-      <div className="remote-board" aria-disabled={!canTap && !fix.selected}>
+      <div className="remote-board" aria-disabled={!canAim}>
         <Board
-          onSelect={
-            canTap || (connected && fix.selected) ? (s) => tap({ segment: s.segment, x: s.x, y: s.y }) : undefined
-          }
+          onSelect={canAim ? (s) => tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
           // Not while somebody fixes a dart: that can be another one.
           hit={shown?.darts.at(-1) && !fix.selected ? [shown.darts.at(-1)!.segment] : []}
           label={

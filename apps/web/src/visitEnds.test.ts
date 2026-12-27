@@ -306,18 +306,26 @@ function withBob(boards = [1, 2]) {
   const calls: string[] = [];
   const ends = visitEnds();
   ends.follow({
-    visitOver: (early) => calls.push(early ? "early" : "over"),
+    visitOver: (early, landing) => calls.push(`${early ? "early" : "over"}${landing ? " landing" : ""}`),
     visitBack: () => calls.push("back"),
     noDart: (d) => calls.push(`no ${d.segment}`),
   });
   const now = (
     turn: number,
     type?: string,
-    more: { by?: number; role?: string; clientId?: string; source?: string; noDart?: object; held?: object } = {},
+    more: {
+      by?: number;
+      role?: string;
+      clientId?: string;
+      source?: string;
+      noDart?: object;
+      held?: object;
+      summary?: object;
+    } = {},
   ) => {
-    const { by = 1, role = "remote", clientId = "c", source, noDart, ...rest } = more;
+    const { by = 1, role = "remote", clientId = "c", source, noDart, summary: how, ...rest } = more;
     const m = state(turn, type ?? "", role, "g1", clientId) as Extract<ServerMessage, { type: "state" }>;
-    const summary = { turnIndex: turn, currentPlayer: turn % boards.length, legWinner: null, finished: false };
+    const summary = { turnIndex: turn, currentPlayer: turn % boards.length, legWinner: null, finished: false, ...how };
     const game = { id: "g1", config: { kind: "x01", boards }, summary, turns: [[], []] };
     const cause = {
       command: { ...m.cause!.command, source },
@@ -427,13 +435,54 @@ it("takes the darts back that it called early, only for one of its own that the 
     other.now(2, "throw", more);
     expect(other.calls()).toBe("");
   }
-  // Something else came first, or it has counted a new one since.
+  // Also when somebody tapped another one first.
   const later = begun();
   later.now(2, "throw");
   later.now(2, "throw", mine);
-  expect(later.calls()).toBe("");
+  expect(later.calls()).toBe("back");
+  // It has counted a new one since.
   const next = begun();
   next.ends.event(dart);
   next.now(2, "throw", mine);
   expect(next.calls()).toBe("");
+});
+
+it("takes a dart that is just landing along to the own turn, only from a full turn of the other home", () => {
+  const after = (last: object, boards?: number[]) => {
+    const s = withBob(boards);
+    s.now(1);
+    s.ends.event({ type: "takeout" });
+    s.now(1, "throw", { by: 2, summary: last });
+    s.calls();
+    s.now(2, "takeout", { by: 2 });
+    return s.calls();
+  };
+  expect(after({ turnClosed: true })).toBe("early landing");
+  expect(after({ turnClosed: false })).toBe("early");
+  // Somebody starts the next leg.
+  expect(after({ turnClosed: true, legWinner: 1 })).toBe("early");
+});
+
+it("moves darts to another turn only just after one of the other home, and never with one board", () => {
+  const moves = (boards?: number[]) => {
+    const to: number[] = [];
+    const ends = visitEnds();
+    ends.follow({ visitOver: () => undefined, visitBack: () => undefined, goesOn: (turn) => to.push(turn) });
+    ends.received({ type: "welcome", clientId: "me", ...(boards && { board: 1 }) } as unknown as ServerMessage);
+    for (const [turn, by] of [
+      [0, "me"],
+      [1, "c"],
+      [2, "me"],
+    ] as const) {
+      const m = state(turn, "throw", "camera", "g1", by) as Extract<ServerMessage, { type: "state" }>;
+      const summary = { turnIndex: turn, currentPlayer: turn % 2, legWinner: null, finished: false };
+      const game = { id: "g1", config: { kind: "x01", ...(boards && { boards }) }, summary, turns: [[]] };
+      // The turn begins, and then there is a dart in it.
+      ends.received({ ...m, game, cause: undefined } as unknown as ServerMessage);
+      ends.received({ ...m, game } as unknown as ServerMessage);
+    }
+    return to;
+  };
+  expect(moves([1, 2])).toEqual([2]);
+  expect(moves()).toEqual([]);
 });

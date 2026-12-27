@@ -95,7 +95,7 @@ async function annsCamera() {
     },
   });
   ends.follow(
-    { visitOver: (e) => model.visitOver!(e), visitBack: () => model.visitBack!() },
+    { visitOver: (...how) => model.visitOver!(...how), visitBack: () => model.visitBack!() },
     first,
     {
       visitOver: () => (counted = countedAfter(counted, "over")),
@@ -132,7 +132,10 @@ async function annsCamera() {
       if (e.type === "dart") {
         const segment = e.dart.segment as Segment;
         if (!now.away) throwIt(segment);
-        else if (isHeld) {
+        else if (!ahead().away) {
+          // It was seen in the turn before: the server only takes it when that one was full.
+          if (now.expect.darts === 3) throwIt(segment);
+        } else if (isHeld) {
           waiting.push(segment);
           says();
         }
@@ -148,16 +151,20 @@ async function annsCamera() {
   says();
   const signal = { aborted: false, addEventListener: () => undefined, removeEventListener: () => undefined };
   await model.start({ video: {}, emit, signal });
+  /** `meanwhile`: while the model looks at this picture. */
+  const look = async (darts: Tip[], meanwhile = () => {}) => {
+    await vi.advanceTimersByTimeAsync(200);
+    meanwhile();
+    answers.shift()!({ boardFound: true, darts });
+    await vi.advanceTimersByTimeAsync(0);
+  };
   const looks = async (times: number, ...darts: Tip[]) => {
-    for (let i = 0; i < times; i++) {
-      await vi.advanceTimersByTimeAsync(200);
-      answers.shift()!({ boardFound: true, darts });
-      await vi.advanceTimersByTimeAsync(0);
-    }
+    for (let i = 0; i < times; i++) await look(darts);
   };
   await looks(12);
   const s = {
     looks,
+    look: (dart: Tip, meanwhile: () => void) => look([dart], meanwhile),
     outs,
     turns: () =>
       log.turns.map((t) => (Array.isArray(t) ? t.flatMap((d) => (d.auto ? [] : [d.segment])).join(" ") : "")),
@@ -271,6 +278,52 @@ describe("the camera of the home that isn't up", () => {
     await s.looks(20);
     expect(s.outs.at(-1)).not.toHaveProperty("over");
     expect(s.turns()).toHaveLength(4);
+  });
+
+  it.each([0, 1, 2])(
+    "counts one that was just landing as Bob's full turn went over: seen %s times before",
+    async (before) => {
+      const s = await annsCamera();
+      s.goesOver();
+      await s.looks(20);
+      for (let i = 0; i < 3; i++) s.bobThrows("S1");
+      await s.looks(1);
+      await s.looks(before, T11);
+      await s.look(T11, () => s.goesOver());
+      await s.looks(4, T11);
+      expect([s.turns().at(-1), s.asks(), s.counted()]).toEqual(["T11", null, [2]]);
+      // A second one is of the same visit, and all of it coming out ends the turn.
+      await s.looks(4, T11, S17);
+      await s.looks(20);
+      expect(s.turns().slice(2)).toEqual(["T11 S17", ""]);
+      expect(s.outs.at(-1)).not.toHaveProperty("over");
+    },
+  );
+
+  it("but asks for it when Bob pressed Next in the middle of his turn: nobody knows then whose moment it was", async () => {
+    const s = await annsCamera();
+    s.goesOver();
+    await s.looks(20);
+    s.bobThrows("S1");
+    await s.looks(1);
+    await s.looks(2, T11);
+    s.bobPressesNext();
+    await s.looks(6, T11);
+    expect([s.turns().at(-1), s.asks()]).toEqual(["", 2]);
+  });
+
+  it("never takes along what it had counted in Bob's turn already, or an old dart of Ann's", async () => {
+    const s = await annsCamera();
+    s.goesOver();
+    await s.looks(4, T20, S6, S3);
+    s.bobThrows("S1");
+    await s.looks(4, T20, S6, S3, T11);
+    for (let i = 0; i < 2; i++) s.bobThrows("S1");
+    await s.looks(2, T20, S6, S3, T11, S17);
+    s.goesOver();
+    await s.looks(4, T20, S6, S3, T11, S17);
+    // Only the one that was landing.
+    expect(s.turns().at(-1)).toBe("S17");
   });
 
   it("takes a dart that crossed the end of Bob's turn as one of hers, and asks nothing", async () => {
