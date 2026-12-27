@@ -89,6 +89,25 @@ describe("withPending", () => {
     expect(after.turns.at(-1)).toMatchObject({ darts: [], entered: { total: 60, darts: 3 } });
   });
 
+  it("leaves out what changes nothing because the computer is up, and starts the next leg after it won one", () => {
+    const config = { ...x01(40, 2), outMode: "straight", computer: { player: 1, average: 40 } } as GameConfig;
+    const itsTurn = toSnapshot("g6", takeout(newGame(config)));
+    const at = (snap: typeof itsTurn, q: QueuedCommand[]) => expectFrom("g6", withPending(snap, q).game);
+    // A camera sees early darts, and sees them come out. Someone presses Darts out.
+    expect(at(itsTurn, queue("g6").t("T20").next().v(60).out)).toEqual({ game: "g6", turn: 1, darts: 0 });
+    // Also behind the takeout that makes it its turn.
+    const anns = toSnapshot("g6", newGame(config));
+    expect(at(anns, queue("g6").t("S5").next().t("T20").next().out)).toEqual({ game: "g6", turn: 1, darts: 0 });
+
+    const won = toSnapshot("g6", throwDart(takeout(newGame(config)), { segment: "D20" }));
+    expect(at(won, queue("g6").t("T20").out)).toEqual({ game: "g6", turn: 1, darts: 1 });
+    expect(at(won, queue("g6").next().out)).toEqual({ game: "g6", turn: 2, darts: 0 });
+    const seen = queue("g6")
+      .next()
+      .out.map((c) => ({ ...c, view: { id: "cam", visit: 1 } }) as QueuedCommand);
+    expect(at(won, seen)).toEqual({ game: "g6", turn: 1, darts: 1 });
+  });
+
   it("names and counts queued commands for the screen", () => {
     const q = queue("g").t("T20").t("S5").next().out;
     expect(listQueued(q)).toBe("T20, S5 and Next player");

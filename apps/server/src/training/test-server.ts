@@ -105,6 +105,10 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
       outMode: "double",
     };
     const log = { config: { ...config, legs: 1 }, turns: [[]] } as unknown as Parameters<Store["startGame"]>[2];
+    // The middle turn is the computer's.
+    const computer = { players: ["Annemarie", "Computer"], computer: { player: 1, average: 40 } };
+    const turns = [[{ segment: "S20" }], [{ segment: "S5" }], []];
+    store.startGame("ROOM22", "g_computer", { config: { ...log.config, ...computer }, turns } as typeof log, null);
     for (const [id, room] of [
       ["g_first", "ROOM22"],
       ["g_second", "ROOM22"],
