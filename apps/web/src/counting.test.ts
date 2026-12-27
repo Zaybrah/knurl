@@ -202,7 +202,7 @@ it("says after a long time that it has seen no dart, and what may help, until it
 
 it("asks to check the darts when the cameras saw a fourth, if this one counts", () => {
   const fourth = { darts: 3, over: true, fourth: true };
-  expect(says(fourth)).toEqual({ status: "Check the darts first", line: "Wrong? Use a remote." });
+  expect(says(fourth)).toEqual({ status: "Check the darts first", line: "Tap a wrong one to fix it." });
   expect(says({ ...fourth, connected: false })).toEqual({ status: "Check the darts first" });
   expect(says({ ...fourth, waiting: true }).status).toBe("Take the darts out");
   expect(says({ ...fourth, status: "no-board" }).status).toBeUndefined();

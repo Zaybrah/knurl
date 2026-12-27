@@ -11,10 +11,24 @@ const WHAT = {
   bust: "That's a bust",
 };
 
+/** Beside the small picture on a camera phone there are two lines for it at 320 px. */
+const WHAT_ON_CAMERA = {
+  won: "That's a win",
+  back: "Then it's no win",
+  bust: "That's a bust",
+};
+
+/** What a camera phone says beside its picture. With the phone on its side only `status` shows. */
+export interface PhoneText {
+  status: string;
+  line: string;
+}
+
 export interface Question {
   /** The dart in the score that it is about. */
   slot: string;
   text: string;
+  onCamera: PhoneText;
   /** The answer that was pressed, with what it does: anything else is another question. */
   about: string;
   at: number;
@@ -50,5 +64,6 @@ export function askFirst(
   // As it stands in the score, or on the button.
   const answer = !dart ? "No dart" : dart.segment === "MISS" ? "Miss" : dart.segment;
   const text = `${WHAT[what]}, and the darts after it go. Tap ${answer} again to do that.`;
-  return { slot, text, about, at: now };
+  const onCamera = { status: `Tap ${answer} again`, line: `${WHAT_ON_CAMERA[what]}, and darts after it go.` };
+  return { slot, text, onCamera, about, at: now };
 }

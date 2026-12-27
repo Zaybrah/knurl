@@ -237,7 +237,7 @@ function text({
     const line = full ? "Press Darts out before the next throw." : "Then press Darts out. If not, throw on.";
     return { status: "Darts out?", line };
   }
-  if (fourth) return { status: CHECK_DARTS, line: "Wrong? Use a remote." };
+  if (fourth) return { status: CHECK_DARTS, line: "Tap a wrong one to fix it." };
   if (over) return { status: "Take the darts out" };
   // The camera counts three darts until it has seen an empty board, so one that stays in takes the place of a new one.
   const fromBefore = counted.darts.some((d) => d?.game !== place.game || (d.turn !== place.turn && !pulling));

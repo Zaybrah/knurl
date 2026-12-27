@@ -35,6 +35,7 @@ import {
   WHOSE_BOARD,
   COUNTS,
 } from "../counting";
+import type { PhoneText } from "../askFirst";
 import type { DrawnBoard } from "../drawnBoard";
 import { currentTurn } from "../format";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
@@ -110,6 +111,7 @@ export function CameraModelPage({
   waiting,
   leftToPeople,
   missesDart,
+  fixing,
   onUnavailable,
   onAsksDartsOut,
   source,
@@ -140,6 +142,8 @@ export function CameraModelPage({
   leftToPeople: boolean;
   /** It left out a dart in this turn (see AsideDart). */
   missesDart: boolean;
+  /** Somebody is fixing a dart in the score: that comes before what the camera says. */
+  fixing: PhoneText | null;
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */
   onAsksDartsOut: (asks: boolean) => void;
@@ -270,9 +274,11 @@ export function CameraModelPage({
           />
           <div className="camera-side">
             <div className="camera-now" ref={now}>
-              <p className="camera-status" role="status">
+              <p className="camera-status" role="status" id="camera-says" tabIndex={-1}>
                 <span className={`dot dot--${tone}`} aria-hidden="true" />
-                {playing && doubtsTwenty ? (
+                {fixing ? (
+                  <span data-testid="detector-status">{fixing.status}</span>
+                ) : playing && doubtsTwenty ? (
                   <button type="button" className="camera-status__ask" onClick={toQuestion}>
                     <span data-testid="detector-status">{asks}</span>
                   </button>
@@ -291,7 +297,7 @@ export function CameraModelPage({
               </p>
               {playing && (
                 <p className="camera-line" role="status" data-testid="counting-line">
-                  {doubtsTwenty && testEvening ? PRESS_HERE : counting?.line}
+                  {fixing ? fixing.line : doubtsTwenty && testEvening ? PRESS_HERE : counting?.line}
                 </p>
               )}
             </div>
@@ -353,7 +359,7 @@ export function CameraModelPage({
             {!testEvening && (
               <p className="muted">
                 Camera scoring is experimental and makes mistakes, so check every turn. Tap the board to add a dart it
-                missed, and correct a wrong one from a remote.
+                missed. Is a dart wrong? Tap it in the score.
               </p>
             )}
             {!cameraAllowed() ? (

@@ -1,5 +1,5 @@
 import type { Dart, GameState, Segment } from "@knurl/rules";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { askFirst, slotKey, type Question } from "./askFirst";
 import {
   answersFor,
@@ -7,6 +7,7 @@ import {
   canPutBack,
   changed,
   dartsOf,
+  onCamera,
   outcome,
   stillChosen,
   type Chosen,
@@ -18,16 +19,22 @@ import type { RoomConnection } from "./useRoom";
 
 /** After an answer other buttons come back under the finger, and a double tap would press one of those. */
 export const SETTLE_MS = 700;
+/** Nobody holds a camera phone. A dart that somebody tapped later on would change the one that was chosen before. */
+const CHOSEN_MS = 20_000;
+/** As long as such a text stays on a remote. */
+const CHANGED_MS = 10_000;
 
 /** Only for what happens at a tap, never while a page is drawn. */
 const clock = () => performance.now();
 
 /**
  * Fixing a dart in the score: which one somebody chose, what it probably was, and what became of it. `game`: what the
- * page shows. On a camera's page `source` is "manual": a person does it there.
+ * page shows. `isCamera`: on a camera's page. There it is only for the turn that is on, and a choice doesn't last.
  */
-export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: GameState | null, source?: "manual") {
+export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: GameState | null, isCamera = false) {
   const { snapshot } = room;
+  // Without it, the server takes a camera's command for something that the camera saw.
+  const source = isCamera ? ({ source: "manual" } as const) : {};
   const [chosen, setChosen] = useState<Chosen<Ref> | null>(null);
   // A correction that takes later darts away needs a second press.
   const [asked, setAsked] = useState<Question | null>(null);
@@ -41,12 +48,23 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
   const [fixed, setFixed] = useState<Fixed | null>(null);
   const answeredAt = useRef(-Infinity);
 
-  const is = chosen && stillChosen(chosen, game, snapshot?.id);
+  const is = chosen && stillChosen(chosen, game, snapshot?.id, isCamera);
   const selected = is === "there" ? chosen!.ref : null;
   if (chosen && !selected) {
     setChosen(null);
     if (is === "changed") setFixed(changed());
   }
+
+  useEffect(() => {
+    if (!isCamera || !selected) return;
+    const timer = setTimeout(() => setChosen(null), CHOSEN_MS);
+    return () => clearTimeout(timer);
+  }, [isCamera, selected, asked]);
+  useEffect(() => {
+    if (!isCamera || !fixed) return;
+    const timer = setTimeout(() => setFixed(null), CHANGED_MS);
+    return () => clearTimeout(timer);
+  }, [isCamera, fixed]);
 
   // Only said once the server has done it.
   if (sent) {
@@ -61,11 +79,13 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
     }
   }
 
+  const question = selected && asked?.slot === slotKey(selected.game, selected.turn, selected.index) ? asked : null;
   return {
     selected,
     /** Chooses a dart, or cancels when it was chosen already. */
     choose: (ref: Ref) => {
       setAsked(null);
+      setFixed(null);
       const isThis = selected?.turn === ref.turn && selected.index === ref.index;
       setChosen(isThis ? null : { ref, was: dartsOf(game, ref.turn) });
     },
@@ -74,11 +94,11 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
     /** False when it asks something first. */
     answer: (to: Dart | null): boolean => {
       if (!selected || !snapshot || !game) return false;
-      const question = askFirst(snapshot, selected, to, asked, clock());
-      setAsked(question);
-      if (question) return false;
+      const asks = askFirst(snapshot, selected, to, asked, clock());
+      setAsked(asks);
+      if (asks) return false;
       const { game: id, turn, index } = selected;
-      const at = { turn, index, was: { game: id, darts: [...chosen!.was] }, ...(source && { source }) };
+      const at = { turn, index, was: { game: id, darts: [...chosen!.was] }, ...source };
       room.send(to ? { type: "correct", ...at, dart: to } : { type: "remove", ...at });
       const result = outcome(snapshot, game, selected, to);
       if (result) setSent({ ref: selected, ...result, before: room });
@@ -86,7 +106,9 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
       setChosen(null);
       return true;
     },
-    question: selected && asked?.slot === slotKey(selected.game, selected.turn, selected.index) ? asked.text : null,
+    question: question?.text ?? null,
+    /** What a camera phone says about it. */
+    onCamera: onCamera(selected, question, fixed),
     /** What to say, after the server has done it or refused it. */
     fixed,
     canPutBack: (back: PutBack | undefined): back is PutBack =>
@@ -94,7 +116,7 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
     /** Not one with `again`: the page throws that itself, as any dart. */
     putBack: ({ game: id, turn, index, dart }: PutBack) => {
       const was = { game: id, darts: dartsOf(game, turn) };
-      room.send({ type: "correct", turn, index, dart, was, ...(source && { source }) });
+      room.send({ type: "correct", turn, index, dart, was, ...source });
     },
     /** Whether a tap now can be the second half of a double tap on an answer. */
     isSettling: () => clock() - answeredAt.current < SETTLE_MS,

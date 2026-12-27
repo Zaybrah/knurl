@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { PROTOCOL_VERSION } from "@knurl/protocol";
 import { segmentAt, segmentCenter, type Segment } from "@knurl/rules";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { phone } from "./camera-phone";
 import { apiRoom, expectOpen, handled } from "./helpers";
 
 const shot = async (page: Page, name: string) => {
@@ -79,7 +80,7 @@ const row = (page: Page) => page.getByRole("group", { name: "What it was" });
 const answer = (page: Page, name: string) => row(page).getByRole("button", { name, exact: false });
 const status = (page: Page) => page.locator(".remote-status");
 const hint = (page: Page) => page.getByTestId("remote-hint");
-/** On the board, in the middle of that segment. */
+/** On the only board of the page, in the middle of that segment. */
 const tap = async (page: Page, segment: Segment) => {
   const at = segmentCenter(segment);
   const point = await page.locator("svg.k-board").evaluate((svg, { x, y }) => {
@@ -308,4 +309,117 @@ test("two people at the same dart change it once", async ({ browser }) => {
   await expect(status(other.page)).toHaveText("The darts changed just now. Tap the wrong one again.");
   await other.ctx.close();
   await g.ctx.close();
+});
+
+/** Another device in the room of a camera phone, that says what the game is. */
+async function remoteOf(p: Awaited<ReturnType<typeof phone>>) {
+  await p.tv.evaluate(
+    async ({ room, protocol }) => {
+      const page = window as unknown as { sockets: Record<string, WebSocket>; game?: unknown };
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      page.sockets = { other: ws };
+      ws.addEventListener("message", (e) => {
+        const m = JSON.parse(String(e.data)) as { type: string; game: unknown };
+        if (m.type === "state") page.game = m.game;
+      });
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "hello", protocol, room, role: "remote" }));
+    },
+    { room: p.code, protocol: PROTOCOL_VERSION },
+  );
+  const say = (m: object) => handled(p.tv, "other", m);
+  return {
+    say,
+    throws: async (...darts: Segment[]) => {
+      for (const segment of darts) await say({ type: "throw", dart: { segment, ...segmentCenter(segment) } });
+    },
+    turns: () =>
+      p.tv.evaluate(() =>
+        (window as unknown as { game: { turns: { segment: string }[][] } }).game.turns.map((t) =>
+          t.map((d) => d.segment).join(" "),
+        ),
+      ),
+  };
+}
+
+for (const [name, viewport] of [
+  ["390x844", { width: 390, height: 844 }],
+  ["320x568", { width: 320, height: 568 }],
+  ["568x320", { width: 568, height: 320 }],
+  ["844x390", { width: 844, height: 390 }],
+] as const)
+  test(`on the camera phone, with nobody else's help: ${name}`, async ({ browser }) => {
+    const p = await phone(browser, { viewport, chose: "model", dart: false });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    const g = await remoteOf(p);
+    await g.say({ type: "game.start", config: x01() });
+    await g.throws("T20", "S1");
+    await expect(slot(p.camera, 2)).toContainText("S1");
+    const boxes = () =>
+      Promise.all([".remote-board", ".remote-actions", ".camera-slots"].map((l) => p.camera.locator(l).boundingBox()));
+    const before = await boxes();
+    const upright = viewport.height > viewport.width;
+    /** All of it fits beside the picture, and nothing moved. */
+    const says = async (status: string, line: string, what: string) => {
+      await expect(p.status).toHaveText(status);
+      await expect(p.line).toHaveText(line);
+      if (upright) await p.nameAt();
+      expect(await boxes(), what).toEqual(before);
+      await noProblems(p.camera, what);
+      await shot(p.camera, `camera-${what}-${name}`);
+    };
+    await slot(p.camera, 2).click();
+    await says("Fix dart 2", "Press what it was, or tap the board.", "answers");
+    // A double tap on where Darts out comes back.
+    const box = (await answer(p.camera, "No dart").boundingBox())!;
+    await p.camera.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(g.turns).toEqual(["T20"]);
+    await p.camera.waitForTimeout(900);
+    expect(await g.turns()).toEqual(["T20"]);
+    await expect(p.camera.getByRole("button", { name: "Darts out" })).toBeVisible();
+
+    await g.say({ type: "game.start", config: x01(100) });
+    await g.throws("T20", "S20", "S1");
+    await expect(slot(p.camera, 3)).toContainText("S1");
+    await slot(p.camera, 2).click();
+    await answer(p.camera, "D20").click();
+    await says("Tap D20 again", "That's a win, and darts after it go.", "asks");
+    expect(await g.turns()).toEqual(["T20 S20 S1"]);
+
+    // Somebody else was first.
+    await g.say({ type: "correct", turn: 0, index: 1, dart: { segment: "S5" } });
+    await says("Darts changed", "Tap the wrong one again.", "changed");
+    // On the board, for anything else.
+    await slot(p.camera, 1).click();
+    await tap(p.camera, "T19");
+    await expect.poll(g.turns).toEqual(["T19 S5 S1"]);
+    await slot(p.camera, 1).click();
+    await expect(p.status).toHaveText("Fix dart 1");
+    // The turn ends: the next tap is a dart of Bob.
+    await g.say({ type: "takeout" });
+    await expect(p.status).not.toHaveText(/Fix|changed/);
+    await p.camera.waitForTimeout(800);
+    await tap(p.camera, "S7");
+    await expect.poll(g.turns).toEqual(["T19 S5 S1", "S7"]);
+    await p.ctx.close();
+  });
+
+test("on a phone that people tap, and a choice that nobody finishes goes", async ({ browser }) => {
+  const p = await phone(browser, { viewport: { width: 320, height: 568 }, model: false });
+  const g = await remoteOf(p);
+  await g.say({ type: "game.start", config: x01() });
+  await g.throws("T20", "S20");
+  const name = p.camera.getByTestId("camera-player");
+  await expect(slot(p.camera, 2)).toContainText("S20");
+  const board = await p.camera.locator(".remote-board").boundingBox();
+  await slot(p.camera, 2).click();
+  await expect(name).toHaveText("Fix dart 2");
+  await expect(row(p.camera)).toBeVisible();
+  expect(await p.camera.locator(".remote-board").boundingBox()).toEqual(board);
+  await noProblems(p.camera, "tapping");
+  await shot(p.camera, "tapping-320x568");
+  await expect(name).toHaveText("Ann to throw", { timeout: 25_000 });
+  await tap(p.camera, "S5");
+  await expect.poll(g.turns).toEqual(["T20 S20 S5"]);
+  await p.ctx.close();
 });

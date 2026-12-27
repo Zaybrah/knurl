@@ -190,7 +190,7 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
   await p.tv.setViewportSize({ width: 1280, height: 720 });
   await shot(p.tv, "check-tv-long-name");
   await expect(p.status).toHaveText("Check the darts first");
-  await expect(p.line).toHaveText("Wrong? Use a remote.");
+  await expect(p.line).toHaveText("Tap a wrong one to fix it.");
   expect(await p.nameAt()).toBe(name);
   await shot(p.camera, "check-camera-320");
   await expect(hint).toHaveText("The cameras saw a 4th dart. Tap a wrong one to fix it.");
