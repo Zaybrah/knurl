@@ -58,6 +58,8 @@ export interface RoomConnection {
   board: number | undefined;
   /** Both boards with their names, in the room of such a match. */
   boards: readonly { board: number; name: string }[] | null;
+  /** The turn that waits for a Next, because somebody took it back when it was full. Otherwise it goes over by itself. */
+  waitsForNext: number | null;
   /** What waits at this board for a turn that hasn't begun, because the other home is up. */
   held: StateMessage["held"] | null;
   /** A camera at this board still sees the darts of a turn that is over. */
@@ -173,6 +175,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [board, setBoard] = useState<number | undefined>(undefined);
   const boardRef = useRef<number | undefined>(undefined);
   const [boards, setBoards] = useState<RoomConnection["boards"]>(null);
+  const [waitsForNext, setWaitsForNext] = useState<number | null>(null);
   const [held, setHeld] = useState<StateMessage["held"] | null>(null);
   const [dartsLeft, setDartsLeft] = useState(false);
   const testRef = useRef(false);
@@ -317,6 +320,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           const fourth = fourthAt(m, boardRef.current);
           setFourthDart(m.fourthDart ?? fourth?.turn ?? null);
           setFourthHit(fourth?.dart.segment ?? null);
+          setWaitsForNext(m.waitsForNext ?? null);
           setHeld(m.held ?? null);
           setDartsLeft(boardRef.current !== undefined && m.dartsLeft?.includes(boardRef.current) === true);
           setDartsOut(m.dartsOut ?? null);
@@ -482,6 +486,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     snapshot,
     board,
     boards,
+    waitsForNext,
     held,
     dartsLeft,
     fourthDart,

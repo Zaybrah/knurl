@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 export const TRAINING_CODE = "e2e-Private-Code-123456";
 const PORT = Number(process.env.E2E_PORT ?? 18732) + 1;
@@ -48,6 +49,12 @@ export async function ownServer(port: number, settings: Record<string, string>) 
     await new Promise((r) => setTimeout(r, 100));
   }
   return {
+    /** Changes something in its database, as another server could. */
+    change: (sql: string, ...values: string[]) => {
+      const db = new DatabaseSync(join(dir, "knurl.db"));
+      db.prepare(sql).run(...values);
+      db.close();
+    },
     stop: async () => {
       const gone = new Promise((r) => server.once("exit", r));
       server.kill();
