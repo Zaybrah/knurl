@@ -493,3 +493,61 @@ for (const [name, viewport] of [
     await expect(p.camera.getByRole("button", { name: "Darts out" })).toBeVisible();
     await p.ctx.close();
   });
+
+test("on a short screen the last visit comes when somebody asks for it", async ({ browser }) => {
+  const g = await room(browser, { width: 320, height: 568 });
+  const { remote } = g;
+  const back = remote.getByRole("button", { name: "Last visit", exact: true });
+  await expect(back).toBeDisabled();
+  await g.throws("T20", NEAR_5, "S1");
+  await g.say({ type: "takeout" });
+  await g.throws("S7");
+  await expect(slot(remote, 1)).toContainText("S7");
+  const boxes = () =>
+    Promise.all(
+      [".k-slots:visible", ".remote-board", ".remote-actions", ".remote-more"].map((l) =>
+        remote.locator(l).boundingBox(),
+      ),
+    );
+  const before = await boxes();
+  // All in one row.
+  expect(before[3]!.height).toBeLessThanOrEqual(48);
+  await back.click();
+  await expect(hint(remote)).toHaveText("Ann's last visit. Tap the wrong dart.");
+  await expect(last(remote, 1)).toContainText("T20");
+  expect(await boxes()).toEqual(before);
+  await noProblems(remote, "looking back");
+  await shot(remote, "last-visit-320x568");
+  // Pressed again.
+  await back.click();
+  await expect(slot(remote, 1)).toContainText("S7");
+  await expect(hint(remote)).toHaveText("Tap where the dart landed");
+
+  // After a correction it goes back by itself.
+  await back.click();
+  await last(remote, 2).click();
+  await expect(hint(remote)).toHaveText(HINT(2));
+  await shot(remote, "last-visit-answers-320x568");
+  await answer(remote, "S5").click();
+  await expect.poll(g.turns).toEqual(["T20 S5 S1", "S7"]);
+  await expect(slot(remote, 1)).toContainText("S7");
+
+  // The next dart ends it too, but not while somebody is at one of those darts.
+  await back.click();
+  await expect(last(remote, 1)).toBeVisible();
+  await g.throws("S3");
+  await expect(slot(remote, 2)).toContainText("S3");
+  await back.click();
+  await last(remote, 3).click();
+  await g.throws("S4");
+  await expect.poll(g.turns).toEqual(["T20 S5 S1", "S7 S3 S4"]);
+  await expect(last(remote, 3)).toContainText("Changing");
+  await answer(remote, "Miss").click();
+  await expect.poll(g.turns).toEqual(["T20 S5 MISS", "S7 S3 S4"]);
+  await expect(slot(remote, 3)).toContainText("S4");
+
+  // Where the last visit has its own row, there is no button.
+  await remote.setViewportSize({ width: 320, height: 720 });
+  await expect(back).toHaveCount(0);
+  await g.ctx.close();
+});
