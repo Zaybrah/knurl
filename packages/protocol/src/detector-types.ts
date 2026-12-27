@@ -17,6 +17,8 @@ export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "err
 /**
  * `newVisit`: the first dart of a visit that began without a takeout, because a person had ended the one before.
  * `covered`: its darts were hard to see, and they were gone after somebody had been in front of the board.
+ * `over`: a person had ended the visit of these darts before they came out. So this says nothing about the visit that is
+ * on now.
  * `unsure`: from now on it doesn't know whether the darts are out. All of them were hard to see, and they went out of
  * sight without anybody in front of the board. So the visit goes on until it sees more, or a person ends it. False when
  * that is over; after `visitOver` it isn't said. `goneFor`: for how long it hasn't seen them, in ms. `again`: it begins
@@ -28,7 +30,7 @@ export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "err
  */
 export type DetectorEvent =
   | { type: "dart"; dart: DetectedDart; newVisit?: true }
-  | { type: "takeout"; covered?: true }
+  | { type: "takeout"; covered?: true; over?: true }
   | { type: "unsure"; unsure: boolean; goneFor?: number }
   | { type: "aside"; aside: boolean }
   | { type: "status"; status: DetectorStatus; message?: string; again?: true };
