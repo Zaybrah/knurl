@@ -36,7 +36,8 @@ export type QueuedCommand = QueueInput & { id: string; op: string; expect: Expec
 /**
  * The game as it will be once the queued commands are applied in order, as the server will apply them,
  * and which darts in it are still waiting. Commands for another game are left out, and so is what changes nothing because
- * the computer is up: only a person starts the next leg after it won one.
+ * the computer is up: only a person starts the next leg after it won one. And so is a camera's takeout of darts from an
+ * earlier turn, which doesn't end an unfinished one.
  */
 export function withPending(snapshot: GameSnapshot, pending: readonly QueuedCommand[]) {
   const window = fromSnapshot(snapshot);
@@ -47,6 +48,7 @@ export function withPending(snapshot: GameSnapshot, pending: readonly QueuedComm
   for (const c of mine) {
     const now = hasComputer && windowState({ ...window, turns });
     if (now && isComputersTurn(now) && (c.type !== "takeout" || c.view || now.legWinner === null)) continue;
+    if (c.type === "takeout" && c.view?.over && !windowState({ ...window, turns }).turnClosed) continue;
     const last = turns.length - 1;
     const current = turns[last]!;
     // A dart after an entered visit, or a visit after darts, is refused by the server: left out here too.

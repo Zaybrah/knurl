@@ -77,7 +77,11 @@ function setup(
       ahead = m.type === "takeout" ? { turns: ahead.turns + 1, darts: 0 } : { ...ahead, darts: ahead.darts + 1 };
       return "queued";
     };
-    const send = (m: { type: "throw"; dart: object; source: string } | { type: "takeout" }, expectAt: At = at()) => {
+    const send = (
+      m: { type: "throw"; dart: object; source: string } | { type: "takeout" },
+      expectAt: At = at(),
+      over = false,
+    ) => {
       const op = `op${ops++}`;
       const { seq: madeAt, ...expect } = expectAt;
       const seq = old ? undefined : (madeAt ?? c.lastState().seq);
@@ -85,7 +89,10 @@ function setup(
         ...m,
         id: op,
         op,
-        view: { id, visit, ...(m.type === "throw" && { dart: ++dart }), ...(seq !== undefined && { seq }) },
+        view: {
+          ...{ id, visit, ...(m.type === "throw" && { dart: ++dart }) },
+          ...{ ...(seq !== undefined && { seq }), ...(over && { over }) },
+        },
         expect,
       } as ClientMessageInput);
     };
@@ -98,8 +105,9 @@ function setup(
         send({ type: "throw", source: "knurl-onnx", dart: { segment: segmentAt(x, y), x, y, confidence } }, expectAt),
       status: (status: "starting" | "watching" | "no-board" | "error" | "off") =>
         c.send({ type: "camera.status", status, view: id }),
-      takeout: () => {
-        const answer = send({ type: "takeout" });
+      /** `over`: these are the darts of an earlier turn. */
+      takeout: ({ over = false } = {}) => {
+        const answer = send({ type: "takeout" }, at(), over);
         visit++;
         dart = 0;
         return answer;
@@ -824,6 +832,43 @@ describe("joining, leaving and coming back", () => {
     expect(a.sees(...D3)).toBe("late");
     expect(a.takeout()).toBe("late");
     expect([...a.errors(), ...b.errors()]).toEqual([]);
+  });
+});
+
+describe("a takeout of darts from an earlier turn", () => {
+  for (const other of ["no other camera", "another camera that sees the board"])
+    it(`ends only a complete turn, with ${other}`, () => {
+      const g = setup();
+      const [camera, second] = [g.camera("a"), g.camera("b")];
+      const isWatching = () => other !== "no other camera" && second.status("watching");
+      isWatching();
+      g.next();
+      for (const darts of [0, 1, 2]) {
+        if (darts > 0) g.tap("S5");
+        expect(camera.takeout({ over: true })).toBe("late");
+        // Nor a little later.
+        g.clock.now += 10_000;
+        isWatching();
+        camera.status("watching");
+        expect([g.player(), g.turn()]).toEqual([1, Array(darts).fill("S5").join(" ")]);
+      }
+      g.tap("S5");
+      expect(camera.takeout({ over: true })).toBe("changed");
+      expect(g.player()).toBe(0);
+    });
+
+  it("leaves a tapped dart in the board: the camera can still see it, and then it counts once", () => {
+    const g = setup();
+    const camera = g.camera("a");
+    g.next();
+    g.tap("T20");
+    camera.takeout({ over: true });
+    g.clock.now += 5000;
+    expect(camera.sees(...T20)).toBe("merged");
+    expect(camera.sees(...D3)).toBe("changed");
+    expect(g.turn()).toBe("T20 D3");
+    expect(camera.takeout()).toBe("changed");
+    expect(g.player()).toBe(0);
   });
 });
 

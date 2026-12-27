@@ -221,6 +221,28 @@ describe("TurnTracker when a person ends the visit", () => {
     expect(darts(show(t, 5, [a]))).toEqual(["S20"]);
   });
 
+  it("says of darts that come out whether a person had ended their visit", () => {
+    const outs = (t: TurnTracker, ...d: Tip[]) => show(t, 40, d).filter((e) => e.type === "takeout");
+    const t = new TurnTracker();
+    show(t, 5, [a, logo]);
+    t.visitOver();
+    show(t, 5, [a, logo]);
+    expect(outs(t)).toEqual([{ type: "takeout", over: true }]);
+    show(t, 5, [b]);
+    expect(outs(t)).toEqual([{ type: "takeout" }]);
+    // With a dart of the next visit, also while an old one stays, or after that was undone.
+    show(t, 5, [a]);
+    t.visitOver();
+    show(t, 5, [a, b]);
+    expect(outs(t, a)).toEqual([{ type: "takeout" }]);
+    t.visitOver();
+    show(t, 60, []);
+    show(t, 5, [c]);
+    t.visitOver();
+    t.visitBack();
+    expect(outs(t)).toEqual([{ type: "takeout" }]);
+  });
+
   describe("on a board with logos, which never go away", () => {
     /** Measured on a real board: one that is seen well, one that comes and goes, and one too weak to count. */
     const [strong, weak, faint] = [
