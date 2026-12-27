@@ -18,6 +18,7 @@ import { addressKey, truncateAddress } from "./address";
 import type { LogClientAddress } from "./config";
 import { CLOSE, Hub, type HubOptions } from "./hub";
 import { JoinLimit } from "./join-limit";
+import { matchRoutes } from "./match-routes";
 import { MinuteLimit } from "./minute-limit";
 import { summarisePlayer } from "./stats";
 import { GameFactsCache } from "./summaries";
@@ -34,6 +35,8 @@ export interface AppOptions {
   training?: Omit<TrainingOptions, "now" | "turnsOf" | "isComputers"> | undefined;
   /** Passes on what a phone and a screen in one room need to show the camera on the TV. */
   cameraOnTv?: boolean;
+  /** Matches between two homes. Off until the pages can do it: a room that has a match can't start a game itself. */
+  twoHomes?: boolean;
   publicDir?: string | undefined;
   logger?: FastifyServerOptions["logger"];
   /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
@@ -105,6 +108,7 @@ export async function buildApp(o: AppOptions) {
   });
   const hub = new Hub(store, {
     video: o.cameraOnTv ?? false,
+    ...(o.twoHomes && { matches: store.matches }),
     ...o.hub,
     onTimerError: (err) => app.log.error({ err }, "the computer couldn't play, or a turn didn't go over"),
     // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
@@ -221,24 +225,29 @@ export async function buildApp(o: AppOptions) {
     }
   });
 
-  app.post("/api/rooms", (req, reply) => {
+  /** False (and a 429 sent) when this address has made enough rooms for the minute. */
+  const mayMakeRoom = (req: FastifyRequest, reply: FastifyReply): boolean => {
     const t = Date.now();
     const key = addressKey(req.ip);
     const w = created.get(key);
     if (w && t - w.since < MINUTE) {
       if (w.count >= roomsPerMinute) {
         const wait = Math.max(1, Math.ceil((w.since + MINUTE - t) / 1000));
-        return reply
+        void reply
           .code(429)
           .header("retry-after", String(wait))
           .send({ error: "Too many rooms created; try again in a minute" });
+        return false;
       }
       w.count++;
     } else {
       created.set(key, { count: 1, since: t });
     }
-    return reply.code(201).send({ code: hub.createRoom() });
-  });
+    return true;
+  };
+  app.post("/api/rooms", (req, reply) =>
+    mayMakeRoom(req, reply) ? reply.code(201).send({ code: hub.createRoom() }) : reply,
+  );
 
   // Errors from browsers, so problems on a deployment show up in its log. Only what the schema allows is
   // logged: message, stack, route pattern, app version and user agent, capped, with paths scrubbed. The
@@ -373,6 +382,12 @@ export async function buildApp(o: AppOptions) {
     readAllowed(req, reply) ? roomPlayerStats(req.params.code, req.params.name, reply) : reply,
   );
 
+  if (o.twoHomes)
+    await app.register(matchRoutes, {
+      ...{ prefix: "/api/matches", store, hub, mayMakeRoom, mayAsk: readAllowed },
+      gate: (req: FastifyRequest) => joins.for(addressKey(req.ip)),
+    });
+
   if (training && o.training?.code !== undefined)
     await app.register(
       trainingRoutes({ store: training, now, turnTestEvening: (room, by, on) => hub.turnTestEvening(room, by, on) }),
@@ -497,6 +512,7 @@ const KNOWN_PATHS = [
   /^\/(join|privacy|training(\/phone)?)?$/,
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
+  /^\/api\/matches(\/(look|join|home|back|stop))?$/,
   /^\/api\/client-errors$/,
   /^\/api\/training(\/(phone(\/pictures)?|phones(\/link)?|link|pictures|logs))?$/,
   /^\/(ws|healthz)$/,

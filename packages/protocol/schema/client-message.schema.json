@@ -39,6 +39,9 @@
           "type": "string",
           "pattern": "^[\\w-]{16,64}$"
         },
+        "moves": {
+          "type": "boolean"
+        },
         "pending": {
           "type": "array",
           "items": {

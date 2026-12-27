@@ -2031,9 +2031,7 @@
         }
       },
       "required": [
-        "type",
-        "room",
-        "key"
+        "type"
       ],
       "additionalProperties": false
     },

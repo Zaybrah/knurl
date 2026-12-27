@@ -316,7 +316,18 @@ describe("in a match between two homes", () => {
     let clients = 0;
     const s = setup({
       ...{ video: true, ids: { client: () => `c${clients++}`, game: () => "g" } },
-      matches: { boards: () => boards, boardOf: (_room, key) => KEYS.findIndex((k) => k === key) + 1 || undefined },
+      matches: {
+        boards: () => boards,
+        boardOf: (_room, key) => KEYS.findIndex((k) => k === key) + 1 || undefined,
+        ...{
+          addKey: () => null,
+          awayAt: () => null,
+          isAtHome: () => false,
+          goesHome: () => false,
+          seen: () => undefined,
+          isClosed: () => false,
+        },
+      },
     });
     const home = (key: string) => {
       const [tv, phone] = [s.enter("scoreboard", { key }), s.enter("camera", { key })];

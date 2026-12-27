@@ -7,6 +7,9 @@ export const KEYS_PER_BOARD = 100;
 /** How many rooms are remembered with or without their boards. */
 const MAX_CACHED = 10_000;
 
+/** Without the other home for so long, the first home's own room opens again. */
+export const WAITS_MS = 12 * 60 * 60_000;
+
 export type Board = 1 | 2;
 
 export interface Match {
@@ -25,6 +28,8 @@ interface MatchRow {
   name_2: string | null;
   link: Uint8Array;
   joined_at: number | null;
+  seen_at: number;
+  at_home: number;
   closed_at: number | null;
 }
 
@@ -74,6 +79,7 @@ export class Matches implements MatchRooms {
       board: Board;
     }[])
       if (timingSafeEqual(k.hash, hash)) board = k.board;
+    if (board) this.db.prepare("UPDATE match_keys SET created_at = ? WHERE hash = ?").run(this.now(), hash);
     return board;
   }
 
@@ -104,12 +110,13 @@ export class Matches implements MatchRooms {
     });
   }
 
-  /** A new link in the place of the old one, as long as nobody has joined. */
-  newLink(room: string): string | null {
+  /** A new link in the place of the old one, as long as nobody has joined. `name`: of the first board. */
+  newLink(room: string, name: string): string | null {
     const link = newSecret();
     const r = this.db
-      .prepare("UPDATE matches SET link = ? WHERE room = ? AND joined_at IS NULL AND closed_at IS NULL")
-      .run(hashOf(link), room);
+      .prepare("UPDATE matches SET link = ?, name_1 = ? WHERE room = ? AND joined_at IS NULL AND closed_at IS NULL")
+      .run(hashOf(link), name, room);
+    this.cached.delete(room);
     return r.changes === 1 ? link : null;
   }
 
@@ -154,6 +161,58 @@ export class Matches implements MatchRooms {
     return row ? toMatch(row) : null;
   }
 
+  /**
+   * The match in which the devices of this home are now, or null when it plays in its own room: it went home, or the other
+   * home wasn't there for 12 hours. From then on it stays home until somebody goes to the match again. `isThere`: whether
+   * the other home is connected now.
+   */
+  awayAt(home: string, isThere: (room: string) => boolean): string | null {
+    const match = this.db
+      .prepare("SELECT room FROM matches WHERE home = ? AND closed_at IS NULL AND at_home = 0")
+      .get(home) as { room: string } | undefined;
+    return match && !this.goesHome(match.room, () => isThere(match.room)) ? match.room : null;
+  }
+
+  /** Whether the first home goes home now, because it has waited in this room for 12 hours. */
+  goesHome(room: string, isThere: () => boolean): boolean {
+    const match = this.row(room);
+    if (!match || match.at_home === 1) return false;
+    if (this.now() - match.seen_at < WAITS_MS || isThere()) return false;
+    this.goHome(room);
+    return true;
+  }
+
+  /** Whether the first home plays in its own room meanwhile. */
+  isAtHome(room: string): boolean {
+    return this.row(room)?.at_home === 1;
+  }
+
+  goHome(room: string): void {
+    this.db.prepare("UPDATE matches SET at_home = 1 WHERE room = ?").run(room);
+  }
+
+  /** The first home goes to its open match again, and waits there for the other one. Null when it has none. */
+  goThere(home: string): string | null {
+    this.db
+      .prepare("UPDATE matches SET at_home = 0, seen_at = ? WHERE home = ? AND closed_at IS NULL")
+      .run(this.now(), home);
+    return this.openAt(home)?.room ?? null;
+  }
+
+  /** Somebody of the other home is there, or just left. */
+  seen(room: string): void {
+    this.db.prepare("UPDATE matches SET seen_at = ? WHERE room = ?").run(this.now(), room);
+  }
+
+  isClosed(room: string): boolean {
+    return (this.row(room)?.closed_at ?? null) !== null;
+  }
+
+  /** Closes a match that nobody has joined. False when somebody has. */
+  closeUnjoined(room: string): boolean {
+    return this.row(room)?.joined_at === null && this.close(room);
+  }
+
   /** For good: no key works any more. Its games stay, and so does the link that leads to them. */
   close(room: string): boolean {
     return this.transaction(() => {
@@ -169,7 +228,10 @@ export class Matches implements MatchRooms {
     return this.db.prepare("SELECT * FROM matches WHERE room = ?").get(room) as MatchRow | undefined;
   }
 
-  /** The oldest ones make way: a device that lost its key can ask for another one. */
+  /**
+   * The ones that weren't used for the longest time make way: a device that lost its key can ask for another one. When a
+   * key was last used is in `created_at`.
+   */
   private newKey(room: string, board: Board): string | null {
     const key = newSecret();
     const added = this.db
@@ -182,7 +244,7 @@ export class Matches implements MatchRooms {
     this.db
       .prepare(
         `DELETE FROM match_keys WHERE rowid IN
-         (SELECT rowid FROM match_keys WHERE room = ? AND board = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)`,
+         (SELECT rowid FROM match_keys WHERE room = ? AND board = ? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
       )
       .run(room, board, KEYS_PER_BOARD);
     return key;
