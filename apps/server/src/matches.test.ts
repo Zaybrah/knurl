@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -420,4 +421,21 @@ describe("coming in with a key", () => {
     for (let i = 0; i < 30; i++) expect(says(g, limit, g.key, "HOME").welcome).not.toHaveProperty("board");
     expect(says(g, limit, g.key).welcome).toMatchObject({ board: 1 });
   });
+});
+
+it("a database from before devices could be taken out keeps its matches and keys", () => {
+  const g = setup();
+  const guest = g.matches.letIn("MATCH", "remote")!;
+  // A server from before this adds a key without knowing of them, during an update.
+  const { db } = g.matches as unknown as { db: DatabaseSync };
+  db.prepare("INSERT INTO match_keys (hash, room, board, created_at) VALUES (?, 'MATCH', 2, 1)").run(randomBytes(32));
+  expect(g.matches.boardOf("MATCH", guest.key)).toBe(2);
+  // Two of them can press at the same moment.
+  expect([1, 2].map(() => g.matches.takeOut("MATCH", guest.id))).toEqual([true, false]);
+  expect(g.matches.boardOf("MATCH", guest.key)).toBeUndefined();
+  expect(g.matches.boardOf("MATCH", g.key)).toBe(1);
+  // Nothing is left of a match that is over.
+  g.matches.letIn("MATCH", "remote");
+  g.matches.close("MATCH");
+  expect([g.matches.guests("MATCH"), g.matches.letIn("MATCH", "remote")]).toEqual([[], null]);
 });

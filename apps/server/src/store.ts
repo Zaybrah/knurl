@@ -104,6 +104,17 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
        created_at INTEGER NOT NULL
      );
      CREATE INDEX match_keys_room ON match_keys(room, board);`),
+  // Devices that the first home let in at the board of the other one, until somebody there says that they are theirs.
+  // `guest`: this key came in that way, or was given by a device that did.
+  (db) =>
+    db.exec(`CREATE TABLE match_guests (
+       id TEXT PRIMARY KEY,
+       room TEXT NOT NULL REFERENCES matches(room) ON DELETE CASCADE,
+       role TEXT NOT NULL,
+       created_at INTEGER NOT NULL
+     );
+     CREATE INDEX match_guests_room ON match_guests(room);
+     ALTER TABLE match_keys ADD COLUMN guest TEXT;`),
 ];
 
 /** All persistence. Synchronous, so commands in a room are applied and saved one at a time. */

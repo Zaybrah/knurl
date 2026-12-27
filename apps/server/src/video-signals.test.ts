@@ -321,6 +321,11 @@ describe("in a match between two homes", () => {
         boardOf: (_room, key) => KEYS.findIndex((k) => k === key) + 1 || undefined,
         ...{
           addKey: () => null,
+          letIn: () => null,
+          guests: () => [],
+          guestOf: () => undefined,
+          accept: () => undefined,
+          takeOut: () => false,
           awayAt: () => null,
           isAtHome: () => false,
           goesHome: () => false,

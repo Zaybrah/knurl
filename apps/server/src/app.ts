@@ -205,6 +205,7 @@ export async function buildApp(o: AppOptions) {
     for (const [ip, w] of reads) if (t - w.since >= MINUTE) reads.delete(ip);
     joins.cleanup();
     videoSignals.cleanup();
+    hub.asks.cleanup();
     for (const [ip, w] of reported) if (t - w.since >= MINUTE) reported.delete(ip);
     for (const [k, r] of repeats) if (t - r.since >= CLIENT_ERROR_REPEAT_MS) repeats.delete(k);
     // At the start and from a timer, so an error here would stop the server, or keep it from starting. They go an hour later.
@@ -447,6 +448,7 @@ export async function buildApp(o: AppOptions) {
         },
         joins.for(ip),
         () => videoSignals.allows(ip),
+        ip,
       );
       const timer = setTimeout(() => {
         if (!session.joined) socket.close(CLOSE.helloTimeout, "hello expected");

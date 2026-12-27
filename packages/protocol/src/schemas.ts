@@ -339,6 +339,14 @@ export const BoardAnswerSchema = z.object({
   yes: z.boolean(),
 });
 
+/** The answer to one of the `guests` in `members`: it is ours, or take it out again. */
+export const BoardGuestSchema = z.object({
+  type: z.literal("board.guest"),
+  ...id,
+  guest: z.string().min(1).max(64),
+  ours: z.boolean(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloSchema,
   PingSchema,
@@ -346,6 +354,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   VideoSignalMessageSchema,
   BoardAskSchema,
   BoardAnswerSchema,
+  BoardGuestSchema,
   ...GameCommandSchema.options,
 ]);
 
@@ -451,10 +460,23 @@ export const MemberSchema = z.object({
   /** Where it is, in the room of a match between two homes. Without one it only watches there. */
   board: BoardSchema.optional(),
   /**
-   * It asks to be at this board, and somebody at board `from` has to say yes: the same one, or the other one when nobody is
-   * there. Without `from` nobody is at either. Only that device itself and those who can answer see this.
+   * It asks to be at this board, and somebody at board `from` has to say yes: the same one, or for board 2 the other one
+   * when nobody has been there for 2 minutes. Without `from` nobody can say it now. Only that device itself and those who
+   * can answer see this.
    */
   asks: z.object({ board: BoardSchema, from: BoardSchema.optional() }).optional(),
+  /**
+   * Board `by` said no, for the third time when `times` is 3: then it can't ask any more in this match. `wait`: in so many
+   * ms it can, when this was sent. `out`: it was at that board, and somebody there took it out. Only for that device.
+   */
+  denied: z
+    .object({
+      by: BoardSchema,
+      times: z.number().int().positive(),
+      wait: z.number().int().nonnegative(),
+      out: z.literal(true).optional(),
+    })
+    .optional(),
   /** For a camera that scores by itself and says what it sees (`camera.status`). */
   camera: z
     .object({
@@ -510,6 +532,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     members: z.array(MemberSchema),
     testEvening: z.boolean().optional(),
     boards: z.array(z.object({ board: BoardSchema, name: z.string() })).optional(),
+    /** Devices that the first home let in at this board while nobody was here. Only for who can say whether they are ours. */
+    guests: z.array(z.object({ id: z.string(), role: RoleSchema })).optional(),
   }),
   z.object({
     type: z.literal("state"),
@@ -566,6 +590,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
    * room again, so go back there. The server doesn't say which one that is, only a device that came from there knows.
    */
   z.object({ type: z.literal("match"), room: RoomCodeSchema.optional(), key: BoardKeySchema.optional() }),
+  /** The other home took out a device that was let in here. For the remotes and screens at board 1. */
+  z.object({ type: z.literal("board.out"), role: RoleSchema }),
   /**
    * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's
    * report with a `result`. merged: that dart is already counted. held: not counted, unless another camera

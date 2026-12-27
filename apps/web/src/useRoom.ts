@@ -326,7 +326,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             if (pendingRef.current.length > 0) commit(pendingRef.current.map((x) => ({ ...x, waited: true as const })));
             flush();
           }
-        } else if (m.type === "pong" || m.type === "video.signal" || m.type === "match") {
+        } else if (m.type === "pong" || m.type === "video.signal" || m.type === "match" || m.type === "board.out") {
           // A pong is only a sign of life. The second isn't about the game, and no server sends the last one yet.
         } else if (m.type === "ack") {
           if (m.result === "late") {

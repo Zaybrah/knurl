@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { Role } from "@knurl/protocol";
 import type { MatchRooms } from "./hub";
 
 /** Of one board. More devices than fit there, each coming back a few times. */
@@ -11,6 +12,12 @@ const MAX_CACHED = 10_000;
 export const WAITS_MS = 12 * 60 * 60_000;
 
 export type Board = 1 | 2;
+
+/** A device that the first home let in at the other board. */
+export interface Guest {
+  id: string;
+  role: Role;
+}
 
 export interface Match {
   room: string;
@@ -36,6 +43,8 @@ interface MatchRow {
 /** 256 random bits, so nobody can guess one, and a hash without salt gives nothing away. */
 const newSecret = () => randomBytes(32).toString("base64url");
 const hashOf = (secret: string) => createHash("sha256").update(secret).digest();
+/** To know a key again without having it. */
+export const keyId = (key: string) => hashOf(key).toString("base64url");
 
 /**
  * Every transaction here begins with a write. So with two servers, during an update, the second one waits for the first and
@@ -163,9 +172,58 @@ export class Matches implements MatchRooms {
     });
   }
 
-  /** A key for one more device at this board. Null when the match is over. */
-  addKey(room: string, board: Board): string | null {
-    return this.transaction(() => this.newKey(room, board));
+  /**
+   * A key for one more device at this board. Null when the match is over. `guest`: that of the device that lets it in, so
+   * the two go together.
+   */
+  addKey(room: string, board: Board, guest?: string): string | null {
+    return this.transaction(() => this.newKey(room, board, guest));
+  }
+
+  /** The first home lets a device in at the other board. Somebody there still has to say that it is theirs. */
+  letIn(room: string, role: string): { key: string; id: string } | null {
+    const id = newSecret().slice(0, 16);
+    return this.transaction(() => {
+      const made = this.db
+        .prepare(
+          `INSERT INTO match_guests (id, room, role, created_at)
+           SELECT ?, room, ?, ? FROM matches WHERE room = ? AND closed_at IS NULL`,
+        )
+        .run(id, role, this.now(), room);
+      return made.changes === 0 ? null : { key: this.newKey(room, 2, id)!, id };
+    });
+  }
+
+  /** Those that nobody has answered for yet, the first one first. */
+  guests(room: string): Guest[] {
+    return this.db
+      .prepare("SELECT id, role FROM match_guests WHERE room = ? ORDER BY created_at, rowid")
+      .all(room) as unknown as Guest[];
+  }
+
+  /** With which of them this key came in, if any. `key`: see keyId. */
+  guestOf(key: string): string | undefined {
+    const row = this.db.prepare("SELECT guest FROM match_keys WHERE hash = ?").get(Buffer.from(key, "base64url")) as
+      { guest: string | null } | undefined;
+    return row?.guest ?? undefined;
+  }
+
+  /** It is theirs: a device like the others from now on. */
+  accept(room: string, id: string): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM match_guests WHERE id = ? AND room = ?").run(id, room);
+      this.db.prepare("UPDATE match_keys SET guest = NULL WHERE guest = ? AND room = ?").run(id, room);
+    });
+  }
+
+  /** Its key goes, and those of the devices that it let in. False when somebody has answered already. */
+  takeOut(room: string, id: string): boolean {
+    return this.transaction(() => {
+      const known = this.db.prepare("DELETE FROM match_guests WHERE id = ? AND room = ?").run(id, room);
+      if (known.changes === 0) return false;
+      this.db.prepare("DELETE FROM match_keys WHERE guest = ? AND room = ?").run(id, room);
+      return true;
+    });
   }
 
   /** The open match that this home has. */
@@ -231,7 +289,8 @@ export class Matches implements MatchRooms {
     const r = this.db
       .prepare("UPDATE matches SET closed_at = ? WHERE room = ? AND closed_at IS NULL")
       .run(this.now(), room);
-    this.db.prepare("DELETE FROM match_keys WHERE room = ?").run(room);
+    for (const table of ["match_keys", "match_guests"])
+      this.db.prepare(`DELETE FROM ${table} WHERE room = ?`).run(room);
     return r.changes === 1;
   }
 
@@ -243,14 +302,14 @@ export class Matches implements MatchRooms {
    * The ones that weren't used for the longest time make way: a device that lost its key can ask for another one. When a
    * key was last used is in `created_at`.
    */
-  private newKey(room: string, board: Board): string | null {
+  private newKey(room: string, board: Board, guest?: string): string | null {
     const key = newSecret();
     const added = this.db
       .prepare(
-        `INSERT INTO match_keys (hash, room, board, created_at)
-         SELECT ?, room, ?, ? FROM matches WHERE room = ? AND closed_at IS NULL`,
+        `INSERT INTO match_keys (hash, room, board, created_at, guest)
+         SELECT ?, room, ?, ?, ? FROM matches WHERE room = ? AND closed_at IS NULL`,
       )
-      .run(hashOf(key), board, this.now(), room);
+      .run(hashOf(key), board, this.now(), guest ?? null, room);
     if (added.changes === 0) return null;
     this.db
       .prepare(
