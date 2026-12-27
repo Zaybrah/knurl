@@ -6,10 +6,11 @@
  * Not played, because then a person has to put it right:
  * - a dart that someone takes out and taps in again: the next one close to it is taken for it;
  * - a visit that someone changed while no phone is online: what the phones saw is turned away;
+ * - more than three things in one visit that aren't darts: a camera's list is full at six;
  * - a server restart after someone changed the visit: the server no longer knows about that change.
  */
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { segmentAt } from "@knurl/rules";
+import { segmentAt, type Dart } from "@knurl/rules";
 import { expect, it, vi } from "vitest";
 import { Hub } from "../hub";
 import { Store } from "../store";
@@ -29,9 +30,10 @@ const ROUNDED_MM = 0.1;
 /**
  * What happens to the phones. "mistakes": one phone drops out, and often sees a takeout that didn't happen while it
  * is offline; the other one stays connected. "false dart": the second phone often keeps seeing a dart that isn't
- * there, so it doesn't see the darts come out.
+ * there, so it doesn't see the darts come out. "no dart": both stay connected, and some of what they see was
+ * never a dart. The person takes that out, and it stays in the board.
  */
-type Mix = "connected" | "drops out" | "mistakes" | "false dart";
+type Mix = "connected" | "drops out" | "mistakes" | "false dart" | "no dart";
 interface Wrong {
   /** A dart is in another player's visit, or a visit ended before its darts were taken out. */
   player: boolean;
@@ -74,6 +76,8 @@ function play(seed: number, mix: Mix): Wrong | null {
   let takeoutSent = true;
   /** Darts that fell out of the board in this visit. */
   let fallen: Spot[] = [];
+  /** What is still in the board, and isn't a dart. */
+  let logos = 0;
   let touched = false;
 
   let ops = 0;
@@ -180,7 +184,7 @@ function play(seed: number, mix: Mix): Wrong | null {
     wait(50, 3000);
     for (const p of phones) p.isWatching();
     const action = random();
-    if (action < 0.45 && real.length < 3 && board.length === real.length) {
+    if (action < 0.45 && real.length < 3 && board.length === real.length + logos) {
       const d = { x: centre.x + between(-16, 16), y: centre.y + between(-16, 16) };
       if ([...board, ...fallen].some((o) => Math.hypot(o.x - d.x, o.y - d.y) < APART_MM)) continue;
       // Nobody throws two darts within a second.
@@ -192,7 +196,8 @@ function play(seed: number, mix: Mix): Wrong | null {
         wait(100, 900);
         p.sees(d);
       }
-    } else if (action < 0.6 && board.length > 0) {
+    } else if (action < 0.6 && board.length > 0 && (real.length > 0 || logos === 0)) {
+      // With nothing in the score there is nothing to take out: the turn goes on.
       log.push("takeout");
       previous = real;
       real = [];
@@ -200,6 +205,7 @@ function play(seed: number, mix: Mix): Wrong | null {
       sent = new Set();
       turn++;
       fallen = [];
+      logos = 0;
       touched = false;
       takeoutSent = false;
       for (const p of shuffled()) {
@@ -223,6 +229,14 @@ function play(seed: number, mix: Mix): Wrong | null {
         wait(20, 1500);
       }
       putRight();
+    } else if (action < 0.76 && mix === "no dart" && real.length > 0 && logos < 3 && canTouch()) {
+      const index = Math.floor(random() * real.length);
+      real.splice(index, 1);
+      logos++;
+      log.push(`no dart: ${index + 1}`);
+      touched = true;
+      const was = { game: state.game!.id, darts: (state.game!.turns.at(-1) as Dart[]).map((x) => x.segment) };
+      person({ type: "remove", turn, index, was });
     } else if (action < 0.76 && real.length > 1 && canTouch()) {
       log.push("a dart falls out: undo");
       fallen.push(real.pop()!);
@@ -288,6 +302,11 @@ vi.setConfig({ testTimeout: 60_000 });
 
 it("two phones that stay connected score exactly what was thrown", () => {
   const wrong = wrongGames(1000, "connected");
+  expect(wrong.length, wrong[0]?.text).toBe(0);
+});
+
+it("two phones never bring back what a person said isn't a dart, and lose no other dart by it", () => {
+  const wrong = wrongGames(1000, "no dart");
   expect(wrong.length, wrong[0]?.text).toBe(0);
 });
 

@@ -244,6 +244,7 @@ describe("who changed the score", () => {
       expect(changedByPerson(state(command)), command.type).toEqual({ game: "g1", turn: 4 });
     // Tapped on the page of a camera.
     expect(changedByPerson(state({ type: "throw", source: "manual" }, "camera"))).not.toBeNull();
+    expect(changedByPerson(state({ type: "correct", turn: 4, source: "manual" }, "camera"))).not.toBeNull();
   });
 
   it("isn't misled by a camera, an earlier visit, or something else", () => {

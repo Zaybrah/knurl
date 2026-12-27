@@ -10,6 +10,7 @@ import {
   isComputer,
   legWindow,
   newGame,
+  removeDart,
   takeout,
   throwDart,
   undo,
@@ -58,6 +59,10 @@ describe("a game with the computer", () => {
       "no-such-dart: The computer's darts can't be changed",
     );
     expect(refusal(() => dartsLostBy(legWindow(log), 1, 0, { segment: "S5" }))).toMatch("no-such-dart");
+    // Nor take them out, in its turn and after it.
+    for (const at of [log, play(game({ startScore: 41, legs: 2 }), "S1 S1 S1 | T5 S3 | S1")])
+      expect(refusal(() => removeDart(at, 1, 0))).toMatch("The computer's darts can't be changed");
+    expect(shown(removeDart(log, 0, 1))).toEqual(["S1 MISS S1", "T5 S3"]);
     expect(shown(correctDart(log, 0, 1, { segment: "S5" }))).toEqual(["S1 S5 S1", "T5 S3"]);
     // Ann did win: what the computer threw after it was never thrown.
     expect(dartsLostBy(legWindow(log), 0, 1, { segment: "D20" })).toEqual({ darts: 3, leg: "won" });

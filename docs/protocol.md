@@ -26,11 +26,11 @@ History: version 1 replaced version 0 when `state` started carrying only the cur
 
 ## Roles
 
-| Role         | Typical device                            | Allowed commands                         |
-| ------------ | ----------------------------------------- | ---------------------------------------- |
-| `scoreboard` | TV or laptop                              | all game commands                        |
-| `remote`     | phone in your hand                        | all game commands                        |
-| `camera`     | phone watching the board, or any detector | `throw`, `takeout` (and `camera.status`) |
+| Role         | Typical device                            | Allowed commands                                                                                                        |
+| ------------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `scoreboard` | TV or laptop                              | all game commands                                                                                                       |
+| `remote`     | phone in your hand                        | all game commands                                                                                                       |
+| `camera`     | phone watching the board, or any detector | `throw`, `takeout` (and `camera.status`). For a person on that phone, with `"source": "manual"`: `correct` and `remove` |
 
 ## Client → server
 
@@ -179,6 +179,21 @@ Replaces any dart in the game: `turn` is the 0-based turn number in the game, `i
 ```
 
 The game is recomputed from the corrected darts. If a corrected dart now busts or wins, later darts in that turn are dropped, and a win also drops the later turns. So does a leg that isn't won any more: the turns after it go, and that leg goes on with the player who seemed to win it. Otherwise their darts could go to another player. If a past turn is no longer closed, it is filled with misses. Darts of a turn that goes like that can still be in the board: until a camera has seen it empty, nothing that a camera reports counts for the turn that is back, and that takeout doesn't end it. `dartsLostBy` in `packages/rules` says beforehand how many later darts a correction takes away.
+
+- `was` (optional): the game, and the darts of that turn as the sender showed them: `{ "game": "g_7d2c", "darts": ["S20", "S5"] }`. When the turn no longer begins with these, it is another dart by now. Then nothing changes, and the sender gets `no-such-dart`. Darts that were added after them don't matter.
+- `source` (optional): `manual` when a person did it. A `camera` may only send this command with it.
+
+### `remove`
+
+Takes out something that was never a dart, for example a logo that a camera took for one. `turn`, `index`, `was` and `source` are the same as for `correct`.
+
+```json
+{ "type": "remove", "turn": 4, "index": 1 }
+```
+
+In the turn that is on, the darts after it move up, and there is room for one more. An earlier turn is over: there it becomes a miss, with the same consequences as a `correct` to `MISS`. A camera that still sees it doesn't bring it back.
+
+The `state` that follows has a `cause` that every page knows: `undo` for the turn that is on, and `correct` to `MISS` for an earlier one.
 
 ### `undo`
 

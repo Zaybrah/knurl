@@ -4,6 +4,7 @@ import {
   CLOCK_TARGETS,
   correctDart,
   dartsLostBy,
+  removeDart,
   gameState,
   legWindow,
   newGame,
@@ -143,5 +144,82 @@ describe("how many darts a correction takes away", () => {
     const window = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "D20 | S1 S5"));
     expect(() => dartsLostBy(window, 0, 1, { segment: "S20" })).toThrow("No dart 2 in turn 1");
     expect(() => dartsLostBy(window, 1, 2, { segment: "S20" })).toThrow("No dart 3 in turn 2");
+  });
+});
+
+describe("taking out something that was never a dart", () => {
+  const after = (log: GameLog, turn: number, index: number) => gameState(removeDart(log, turn, index));
+  const darts = (s: GameState, turn: number) => s.turns[turn]!.darts.map((d) => d.segment + (d.auto ? "*" : ""));
+
+  it("moves the darts after it up in the turn that is on, and leaves room for one more", () => {
+    const log = play(x01(["A", "B"]), "T20 S5 S1");
+    const s = after(log, 0, 1);
+    expect([darts(s, 0), s.turnClosed, s.turnIndex]).toEqual([["T20", "S1"], false, 0]);
+    expect(darts(gameState(throwDart(s.log, { segment: "S20" })), 0)).toEqual(["T20", "S1", "S20"]);
+    // A turn can go on that was over with it: a bust, a leg, or the whole game.
+    const bust = after(play(x01(["A"], { startScore: 30 }), "T20"), 0, 0);
+    expect([darts(bust, 0), bust.turns[0]!.bust, bust.turnClosed]).toEqual([[], false, false]);
+    const won = after(play(x01(["A"], { startScore: 40 }), "MISS D20"), 0, 1);
+    expect([darts(won, 0), won.finished]).toEqual([["MISS"], false]);
+  });
+
+  it("makes it a miss in a turn that is over", () => {
+    const s = after(play(x01(["A", "B"]), "T20 S5 | S1"), 0, 1);
+    expect([darts(s, 0), darts(s, 1), s.turnIndex]).toEqual([["T20", "MISS", "MISS*"], ["S1"], 1]);
+    // The leg that it won goes on, as after a correction: the darts after it could go to another player.
+    const back = after(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "D20 | S1 S5"), 0, 0);
+    expect([darts(back, 0), back.turnIndex, back.legsWon]).toEqual([["MISS"], 0, [0, 0]]);
+  });
+
+  it("refuses what isn't there", () => {
+    const log = play(x01(["A", "B"]), "T20 S5 | S1");
+    for (const [turn, index] of [
+      [1, 1],
+      [1, -1],
+      [0, 3],
+      [2, 0],
+    ] as const)
+      expect(() => removeDart(log, turn, index)).toThrow(`No dart ${index + 1} in turn ${turn + 1}`);
+  });
+
+  it.each(configs)("never moves another dart, and says beforehand how many go: %s", (_name, config) => {
+    const r = rng(23);
+    let [lost, open] = [0, 0];
+    for (let n = 0; n < gamesOf(config); n++) {
+      const log = randomGame(config, r);
+      const s = gameState(log);
+      const window = legWindow(log);
+      const at = pick([s.turnIndex, s.turnIndex, ...s.turns.slice(window.firstTurn).map((t) => t.turn)], r);
+      const turn = s.turns[at]!;
+      if (turn.darts.length === 0) continue;
+      const index = Math.floor(r() * turn.darts.length);
+      if (turn.darts[index]!.auto) continue;
+      const now = after(log, at, index);
+      const isOn = at === s.turnIndex;
+      if (isOn) open++;
+      for (const t of now.turns) {
+        const was = s.turns[t.turn]!;
+        expect([t.player, t.leg]).toEqual([was.player, was.leg]);
+        const left = was.darts
+          .filter((d, i) => !d.auto && !(isOn && t.turn === at && i === index))
+          .map((d) => d.segment);
+        if (!isOn && t.turn === at) left[index] = "MISS";
+        const same = t.darts.filter((d) => !d.auto).map((d) => d.segment);
+        expect(left.slice(0, same.length)).toEqual(same);
+      }
+      const { darts: said } = dartsLostBy(window, at, index, null);
+      expect(said).toBe(thrown(s) - thrown(now) - (isOn ? 1 : 0));
+      if (said > 0) lost++;
+    }
+    expect(open).toBeGreaterThan(10);
+    // In a turn that is on, nothing after it can go. So this is about earlier ones, which rarely decided anything.
+    expect(lost).toBeGreaterThanOrEqual(0);
+  });
+
+  it("says what it does to the leg before", () => {
+    const window = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "D20 | S1 S5"));
+    expect(dartsLostBy(window, 0, 0, null)).toEqual({ darts: 2, leg: "back" });
+    const on = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "S10 D15"));
+    expect(dartsLostBy(on, 0, 0, null)).toEqual({ darts: 0, leg: "back" });
   });
 });

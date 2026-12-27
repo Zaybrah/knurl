@@ -3179,3 +3179,307 @@ describe("a correction that changes who won the leg, while a camera watches", ()
     expect({ dropped: dropped > 50, addedAfter: addedAfter > 200 }).toEqual({ dropped: true, addedAfter: true });
   });
 });
+
+describe("a person fixes a dart on a camera's page or a remote", () => {
+  type Camera = ReturnType<ReturnType<typeof setup>["camera"]>;
+  type Spot = readonly [number, number];
+  const SCORE = ["T20", "S5", "S1"] as const;
+  /** The visit as the page shows it. */
+  const was = (g: ReturnType<typeof setup>, turn = -1) => {
+    const { id, turns } = g.phone.lastState().game!;
+    return { game: id, darts: (turns.at(turn) as { segment: Segment }[]).map((d) => d.segment) };
+  };
+  const manual = { source: "manual" };
+  const code = (c: { inbox: ServerMessage[] }) => {
+    const last = c.inbox.at(-1)!;
+    return last.type === "error" ? last.code : last.type;
+  };
+
+  it("takes it from a camera's page only when a person did it", () => {
+    const g = setup();
+    const a = g.camera("a");
+    a.sees(...S20);
+    const to = { turn: 0, index: 0, dart: { segment: "S5" as Segment } };
+    for (const source of [undefined, "knurl-onnx", "Manual"]) {
+      a.send({ type: "correct", ...to, ...(source && { source }) });
+      expect(code(a)).toBe("forbidden");
+      a.send({ type: "remove", turn: 0, index: 0, ...(source && { source }) });
+      expect(code(a)).toBe("forbidden");
+    }
+    expect(g.turn()).toBe("S20");
+    a.send({ type: "correct", ...to, ...manual });
+    expect(g.turn()).toBe("S5");
+    expect(g.phone.lastState().cause).toMatchObject({
+      command: { type: "correct", source: "manual" },
+      by: { role: "camera" },
+    });
+  });
+
+  it.each(["correct", "remove"] as const)(
+    "keeps what a person did on a camera's page, whatever another camera sees: %s",
+    (type) => {
+      const g = setup();
+      const [a, b, c] = ["a", "b", "c"].map((id) => g.camera(id)) as [Camera, Camera, Camera];
+      a.sees(...S20);
+      g.clock.now += 100;
+      a.send({
+        type,
+        turn: 0,
+        index: 0,
+        ...(type === "correct" && { dart: { segment: "S5" } }),
+        ...manual,
+      } as ClientMessageInput);
+      const fixed = type === "correct" ? "S5" : "";
+      expect(g.turn()).toBe(fixed);
+      // Right after it, when a camera may still change a dart of its own, and later.
+      for (const [other, ms] of [
+        [b, 200],
+        [c, 3000],
+      ] as const) {
+        g.clock.now += ms;
+        expect(other.sees(1, -108)).toBe("merged");
+        expect(g.turn()).toBe(fixed);
+      }
+      // The next dart is a new one for all of them.
+      expect([a, b, c].map((x) => x.sees(...D3))).toEqual(["changed", "merged", "merged"]);
+      expect(g.turn()).toBe(`${fixed} D3`.trim());
+      expect(b.errors()).toEqual([]);
+    },
+  );
+
+  it("tells the training pictures that a person did it", () => {
+    const changes: boolean[] = [];
+    const g = setup(x01(), { onGame: ({ byPerson }) => changes.push(byPerson) });
+    const [a, b] = [g.camera("a"), g.camera("b")];
+    a.sees(...S20);
+    a.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S5" }, ...manual });
+    a.send({ type: "remove", turn: 0, index: 0, ...manual });
+    expect(changes.slice(-3)).toEqual([false, true, true]);
+    // What two cameras make of a dart together is theirs.
+    g.next();
+    a.sees(14.97, -100.9);
+    g.clock.now += 400;
+    b.sees(18.92, -100.27);
+    expect([g.turn(), changes.at(-1)]).toEqual(["T1", false]);
+  });
+
+  describe("no dart", () => {
+    it("moves the others up, makes room for one more, and tells pages in words that they know", () => {
+      const g = setup();
+      const a = g.camera("a");
+      for (const at of [T20, S11, D3] as Spot[]) {
+        a.sees(...at);
+        g.clock.now += 3000;
+      }
+      g.phone.send({ type: "remove", turn: 0, index: 1, was: was(g) });
+      expect(g.turn()).toBe("T20 D3");
+      expect(g.phone.lastState().cause!.command).toEqual({ type: "undo" });
+      expect(a.sees(0, 150)).toBe("changed");
+      expect(g.turn()).toBe("T20 D3 S3");
+      a.takeout();
+      expect(g.player()).toBe(1);
+      // In a turn that is over it is a miss.
+      g.phone.send({ type: "remove", turn: 0, index: 0 });
+      expect(g.turn(0)).toBe("MISS D3 S3");
+      expect(g.phone.lastState().cause!.command).toEqual({
+        ...{ type: "correct", turn: 0, index: 0, dart: { segment: "MISS" }, source: "manual" },
+      });
+    });
+
+    it.each([false, true])(
+      "doesn't come back while the cameras still see it, with a restart of the server: %s",
+      (restart) => {
+        const g = setup();
+        const [a, b] = [g.camera("a"), g.camera("b")];
+        const LOGO = S11;
+        a.sees(...LOGO);
+        b.sees(-129, 1);
+        g.clock.now += 3000;
+        if (restart) {
+          g.restartServer();
+          for (const c of [a, b]) c.status("watching");
+        }
+        g.phone.send({ type: "remove", turn: 0, index: 0 });
+        // One camera looks from scratch, and counts what it sees.
+        g.clock.now += 3000;
+        b.restart();
+        expect(b.sees(-129, 1)).toBe("merged");
+        expect(g.turn()).toBe("");
+        for (const at of [T20, D3] as Spot[]) {
+          expect([a.sees(...at), b.sees(...at)]).toEqual(["changed", "merged"]);
+          g.clock.now += 3000;
+        }
+        expect(g.turn()).toBe("T20 D3");
+      },
+    );
+
+    it("stays gone for a camera that thought the board was empty, unlike a dart that was taken back", () => {
+      for (const [take, left] of [
+        ["remove", "T20"],
+        ["undo", "T20 S11"],
+      ] as const) {
+        const g = setup();
+        const a = g.camera("a");
+        for (const at of [T20, S11] as Spot[]) {
+          a.sees(...at);
+          g.clock.now += 3000;
+        }
+        g.phone.send(take === "undo" ? { type: "undo" } : { type: "remove", turn: 0, index: 1 });
+        g.phone.send({ type: "takeout" });
+        g.undo();
+        a.visitOver();
+        a.sees(...S11);
+        expect(g.turn(), take).toBe(left);
+      }
+    });
+
+    it("stays gone for the only camera when its page is loaded again", () => {
+      const g = setup();
+      const a = g.camera("a");
+      for (const at of [T20, S11] as Spot[]) {
+        a.sees(...at);
+        g.clock.now += 3000;
+      }
+      g.phone.send({ type: "remove", turn: 0, index: 1 });
+      a.restart();
+      expect([a.sees(...T20), a.sees(...S11)]).toEqual(["merged", "merged"]);
+      expect(a.sees(...D3)).toBe("changed");
+      expect(g.turn()).toBe("T20 D3");
+    });
+
+    it("leaves the darts that moved up with the cameras: together they still know best", () => {
+      const g = setup();
+      const [a, b] = [g.camera("a"), g.camera("b")];
+      a.sees(...S11);
+      b.sees(...S11);
+      g.clock.now += 3000;
+      // On one side of the wire between 20 and 1 for this camera, and further on the other side for the next.
+      a.sees(14.97, -100.9);
+      g.clock.now += 100;
+      g.phone.send({ type: "remove", turn: 0, index: 0 });
+      expect(g.turn()).toBe("T20");
+      g.clock.now += 300;
+      b.sees(18.92, -100.27);
+      expect(g.turn()).toBe("T1");
+    });
+
+    it("doesn't add what a camera saw before it, without knowing of it", () => {
+      const g = setup();
+      const a = g.camera("a");
+      a.sees(...T20);
+      const { seq } = a.lastState();
+      g.phone.send({ type: "remove", turn: 0, index: 0 });
+      g.clock.now += 3000;
+      expect(a.sees(...D3, 0.9, { ...a.at(), seq })).toBe("late");
+      expect(a.sees(...S11)).toBe("changed");
+      expect(g.turn()).toBe("S11");
+    });
+
+    it("ends the question whether the darts are out, and that one about a fourth dart", () => {
+      const g = setup();
+      const [a, b] = [g.camera("a"), g.camera("b")];
+      for (const at of [T20, S11, D3] as Spot[]) {
+        for (const c of [a, b]) c.status("watching");
+        for (const c of [a, b]) c.sees(...at);
+        g.clock.now += 3000;
+      }
+      a.sees(60, 60);
+      expect(g.phone.lastState().fourthDart).toBe(0);
+      g.phone.send({ type: "remove", turn: 0, index: 1 });
+      expect(g.phone.lastState().fourthDart).toBeUndefined();
+
+      const q = setup();
+      const c = q.camera("c");
+      const ask = () =>
+        c.send({ type: "camera.status", status: "watching", view: "c", asksDartsOut: true, doubtsDartsOut: true });
+      c.sees(...T20);
+      q.clock.now += 3000;
+      ask();
+      expect(q.phone.lastState().dartsOut).toBe(0);
+      c.sees(...D3);
+      q.phone.send({ type: "remove", turn: 0, index: 1 });
+      // One dart again, as when it asked; but that was before.
+      ask();
+      expect(q.phone.lastState().dartsOut).toBeUndefined();
+    });
+
+    it("gives no darts of the next leg to another player when it takes back a win", () => {
+      const g = setup({ ...x01(), startScore: 40, legs: 2 });
+      const a = g.camera("a");
+      a.sees(0, -165);
+      g.clock.now += 3000;
+      a.takeout();
+      a.sees(...S11);
+      g.clock.now += 3000;
+      g.phone.send({ type: "remove", turn: 0, index: 0 });
+      expect([g.turn(), g.player()]).toEqual(["MISS", 0]);
+      // Bob's dart is still in the board, and nobody's.
+      expect(a.sees(...D3)).toBe("late");
+      expect(a.takeout()).toBe("late");
+      expect([g.turn(), g.player()]).toEqual(["MISS", 0]);
+      expect(a.sees(...D3)).toBe("changed");
+    });
+  });
+
+  describe("another dart by now", () => {
+    const three = () => {
+      const g = setup();
+      for (const s of SCORE) g.tap(s);
+      return { ...g, seen: was(g) };
+    };
+
+    it("changes nothing when somebody was first, and says so", () => {
+      const g = three();
+      const other = g.camera("other");
+      // Two people take out the same dart. The one after it isn't meant.
+      g.phone.send({ type: "remove", turn: 0, index: 1, was: g.seen });
+      other.send({ type: "remove", turn: 0, index: 1, was: g.seen, ...manual });
+      expect([g.turn(), code(other)]).toEqual(["T20 S1", "no-such-dart"]);
+      // Two people correct one.
+      const seen = was(g);
+      g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S20" }, was: seen });
+      other.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" }, was: seen, ...manual });
+      expect([g.turn(), code(other)]).toEqual(["S20 S1", "no-such-dart"]);
+      // The same two again, with what is there now.
+      other.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" }, was: was(g), ...manual });
+      expect(g.turn()).toBe("S1 S1");
+    });
+
+    it("tells two equal darts apart by the ones before them", () => {
+      const g = setup();
+      for (const s of ["T20", "S5", "S5"] as const) g.tap(s);
+      const seen = was(g);
+      for (let i = 0; i < 2; i++) g.phone.send({ type: "remove", turn: 0, index: 1, was: seen });
+      expect(g.turn()).toBe("T20 S5");
+    });
+
+    it("doesn't mind a dart that came after them, or the end of the turn", () => {
+      const g = setup();
+      g.tap("T20");
+      const seen = was(g);
+      g.tap("S5");
+      g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S20" }, was: seen });
+      expect(g.turn()).toBe("S20 S5");
+      const now = was(g);
+      g.next();
+      g.phone.send({ type: "correct", turn: 0, index: 1, dart: { segment: "S1" }, was: now });
+      expect(g.turn(0)).toBe("S20 S1 MISS");
+    });
+
+    it("never changes a dart of another game", () => {
+      const g = three();
+      g.phone.send({ type: "game.start", config: x01() });
+      for (const s of SCORE) g.tap(s);
+      g.phone.send({ type: "remove", turn: 0, index: 0, was: g.seen });
+      g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" }, was: g.seen });
+      expect(g.turn()).toBe(SCORE.join(" "));
+      expect(g.phone.errors()).toMatchObject([{ code: "no-such-dart" }, { code: "no-such-dart" }]);
+    });
+
+    it("tells nobody what somebody saw before it", () => {
+      const g = three();
+      g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S1" }, was: g.seen });
+      expect(g.phone.lastState().cause!.command).not.toHaveProperty("was");
+    });
+  });
+});
