@@ -235,6 +235,25 @@ test("says what busts and wins, asks before darts are lost, and looks for a dart
   await g.ctx.close();
 });
 
+test("nothing is put back once that would take somebody's dart away", async ({ browser }) => {
+  const g = await room(browser, { width: 390, height: 844 }, x01(100, 2));
+  const { remote } = g;
+  await g.throws("T20", "D20");
+  await g.say({ type: "takeout" });
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await last(remote, 2).click();
+  await answer(remote, "S20").click();
+  await expect(status(remote)).toContainText("Dart 2 is S20 now.");
+  const back = remote.getByRole("button", { name: "Put back" });
+  await expect(back).toBeVisible();
+  // Ann is up again, and her next dart counts while the button is there.
+  await g.throws("S3");
+  await expect(back).toHaveCount(0, { timeout: 2000 });
+  await expect(status(remote)).toContainText("Dart 2 is S20 now.");
+  await expect.poll(g.turns).toEqual(["T20 S20 S3"]);
+  await g.ctx.close();
+});
+
 test("in Total mode the row takes the place of the pad", async ({ browser }) => {
   const g = await room(browser, { width: 320, height: 720 });
   const { remote } = g;

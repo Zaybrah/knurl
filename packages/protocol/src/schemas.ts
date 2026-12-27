@@ -193,7 +193,14 @@ const inScore = {
   /** "manual": a person did it. A camera's page has to say so. */
   source: z.string().min(1).max(40).optional(),
 };
-export const CorrectSchema = z.object({ type: z.literal("correct"), ...id, ...inScore, dart: DartSchema });
+export const CorrectSchema = z.object({
+  type: z.literal("correct"),
+  ...id,
+  ...inScore,
+  dart: DartSchema,
+  /** Not when it takes away darts that were thrown after it: nobody was asked. */
+  takesNone: z.literal(true).optional(),
+});
 /** Takes out something that was never a dart. */
 export const RemoveSchema = z.object({ type: z.literal("remove"), ...id, ...inScore });
 export const UndoSchema = z.object({ type: z.literal("undo"), ...id });
