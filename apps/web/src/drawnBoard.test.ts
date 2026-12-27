@@ -374,6 +374,56 @@ describe("hints for a better spot", () => {
       return h.current();
     };
   };
+  /** The same, and then each point. */
+  const spots = () => {
+    const h = new SpotHints();
+    let at = 0;
+    let told = 0;
+    h.subscribe(() => told++);
+    return {
+      h,
+      told: () => told,
+      see: (size: number, angle: number, ms: number, [x, y] = [0, 0]) => {
+        const middle = { x: MIDDLE.x + x, y: MIDDLE.y + y };
+        for (let i = 0; i < ms; i += 100) {
+          at += 100;
+          const see = camera(angle, { metres: (1200 * 340) / 1080 / size / 1000, middle });
+          h.seen(CALIBRATION_MM.map(see), FRAME, at);
+        }
+        return Object.values(h.spot()).join(" ");
+      },
+    };
+  };
+
+  it("knows of each point how it is, a moment after it began to look", () => {
+    const { h, see, told } = spots();
+    expect(see(0.6, 0, 1000)).toBe("unknown unknown unknown");
+    expect(see(0.6, 0, 100)).toBe("good good good");
+    // Nothing new.
+    const before = h.spot();
+    see(0.6, 0, 3000);
+    expect(h.spot()).toBe(before);
+    // More than one can be better, while there is one hint.
+    expect(see(0.3, 50, 2100)).toBe("good better better");
+    expect(h.current()).toBe("far");
+    expect(see(0.6, 50, 1100)).toBe("good good better");
+    expect(told()).toBe(3);
+    h.restart();
+    expect(see(0.6, 50, 100)).toBe("unknown unknown unknown");
+    expect(h.current()).toBeNull();
+  });
+
+  it("doesn't call something good that is not", () => {
+    const { see } = spots();
+    // Not on the way to "can be better" either, and it starts again when it changes its mind.
+    expect(see(0.3, 0, 2000)).toBe("good unknown good");
+    expect(see(0.6, 0, 1000)).toBe("good unknown good");
+    expect(see(0.3, 0, 2000)).toBe("good unknown good");
+    expect(see(0.3, 0, 100)).toBe("good better good");
+    // Between the two limits: as it was, or good when it wasn't known.
+    expect(see(0.37, 0, 3000)).toBe("good better good");
+    expect(spots().see(0.36, 0, 1100)).toBe("good good good");
+  });
 
   it("shows after 2 seconds below the limit, and goes after 1 second well above it", () => {
     const see = hints();

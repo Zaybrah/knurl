@@ -403,21 +403,33 @@ test("a board that is small in the picture gives a hint, only while waiting for 
   const { ctx, camera, start, away } = await open(browser, { width: 320, height: 568 });
   const hint = camera.getByTestId("camera-hint");
   const instruction = camera.getByText("The real 20 must be between the long lines", { exact: false });
+  const points = camera.getByRole("list", { name: "How the phone stands" }).getByRole("listitem");
+  await expect(points).toHaveText(["In view: good", "Distance: good", "Angle: good"], { timeout: 6000 });
+  const row = await points.first().locator("..").boundingBox();
+  const picture = await camera.locator(".camera-picture").boundingBox();
   await camera.waitForTimeout(2500);
   await expect(hint).toBeEmpty();
   await expect(instruction).toBeVisible();
+  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
+  await shot(camera, "stands-well-320x568");
   await camera.evaluate(() => void Object.assign(window, { small: true }));
   await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
   await expect(instruction).toHaveCount(0);
+  await expect(points).toHaveText(["In view: good", "Distance: can be better", "Angle: good"]);
+  expect(await points.first().locator("..").boundingBox()).toEqual(row);
+  expect(await camera.locator(".camera-picture").boundingBox()).toEqual(picture);
   await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
   await shot(camera, "hint-320x568");
   // The board is gone: one thing to say at a time.
   await away(true);
   await expect(camera.getByTestId("detector-status")).toHaveText("Board not in view", { timeout: 6000 });
   await expect(hint).toBeEmpty();
+  await expect(points).toHaveCount(0);
   await away(false);
+  await expect(points).toHaveCount(3, { timeout: 6000 });
   await start();
   await expect(hint).toHaveCount(0);
+  await expect(points).toHaveCount(0);
   await ctx.close();
 });
 
