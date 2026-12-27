@@ -21,7 +21,7 @@ const Labels = z.array(
  * The test photos of DeepDarts, as `spike/detection/make_samples.py` exports them. The two sets have another board and
  * camera, so they are two sources. The models learned from other photos of both boards.
  */
-export function deepDarts(path: string, set: "d1" | "d2", lock: Lock): Source {
+export function deepDarts(path: string, name: string, set: "d1" | "d2", lock: Lock): Source {
   const folder = new PictureFolder(path, lock);
   const turns = Labels.parse(folder.json("labels.json"))
     .filter((l) => l.set === set)
@@ -30,5 +30,5 @@ export function deepDarts(path: string, set: "d1" | "d2", lock: Lock): Source {
       pictures: [{ file, sha256: sha256(folder.read(file)), board, shows: darts.length }],
       thrown: darts.map((segment, i) => ({ segment, or: [], place: { px: points[i]! }, hidden: false })),
     }));
-  return sourceOf(`deepdarts-${set}`, true, turns);
+  return sourceOf(name, true, turns);
 }

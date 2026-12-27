@@ -7,7 +7,7 @@ The first one is the **Failure Explorer**: it compares one or two camera models 
 ## Pictures stay outside the repository
 
 - Photos are only read from a folder that isn't in a Git repository. Nothing is written in that folder.
-- `src/repository.test.ts` fails as soon as Git follows a picture, a recording or an archive.
+- `src/repository.test.ts` fails as soon as Git follows a picture, a recording, an archive, or what the Lab reads and saves: marks, looks, results, its settings and the list of locked photos. It knows those by what is in them too.
 - Some photos are locked, because they still have to judge new models. The Lab doesn't open them, also not through a link or from another folder. A copy is recognised as long as the file itself hasn't changed.
 - Which ones those are isn't in the repository. `KNURL_LAB` names a folder outside it with two files: `locked.sha256`, with the SHA-256 of a locked file on each line, and `settings.json`:
 
@@ -47,7 +47,7 @@ Then open `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photo
 ## How a turn is judged
 
 - **What the page counts:** the tips that the model saw go through the camera page's own rules (`TurnTracker`), as if a phone looks at an empty board and then a while at the photo. What the page learns from the real empty board, such as where a logo is, isn't in it.
-- **The same dart:** a dart that was counted within 20 mm of a thrown one, also in another segment.
+- **The same dart:** a dart that was counted within 20 mm of a thrown one, also in another segment. When all darts of a turn can be right together, they are: two close to a wire can each be measured in the segment of the other. The score is right then, so nobody has to correct it.
 - **The causes:** the board wasn't found, the tip is hidden (only when a person noted that), the dart was missed, or it was counted in the wrong segment. A dart that nobody threw is counted apart.
 - **Doubtful darts:** the notes with a photo can name a second segment that counts as right. The strict figures are there too.
 - **The margin** is Wilson's 95% interval. It says how certain a figure is for photos like these, not for other boards.
@@ -55,6 +55,8 @@ Then open `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photo
 - **Boards that the models learned from** are a source of their own. Those figures come out too high, so there is no total over everything.
 
 The same photos and model give the same result file, as long as the model sees exactly the same in them. A graphics card and a processor can differ a little, so the result says which one it was. The model is known by the SHA-256 of its file, and the photos by that of all of them together with what was thrown. Results about other photos can't be compared.
+
+A result also says which version of the detector and of the rules made it. Results of different versions can't be compared either: the difference wouldn't only be the model's. After a change in the detector or the ONNX Runtime a model has to look again. After a change in the rules it doesn't, because the figures are worked out from what it saw.
 
 ## Photos that it reads
 

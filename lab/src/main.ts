@@ -4,6 +4,10 @@ import { openLab } from "./lab";
 import { type Asset, startServer } from "./server";
 import { Store } from "./store";
 
+/** build.mjs fills these in. */
+declare const __DETECTOR__: string;
+declare const __RULES__: string;
+
 const TYPES = {
   html: "text/html; charset=utf-8",
   js: "text/javascript",
@@ -24,6 +28,11 @@ function assetsIn(folder: string): Map<string, Asset> {
 
 const port = Number(process.env.PORT ?? 8450);
 const lab = openLab();
-await startServer(lab, new Store(lab.folder), assetsIn(join(import.meta.dirname, "page")), port);
+await startServer(
+  lab,
+  new Store(lab.folder, { detector: __DETECTOR__, rules: __RULES__ }),
+  assetsIn(join(import.meta.dirname, "page")),
+  port,
+);
 for (const s of lab.sets) console.log(`${s.name}: ${"refused" in s ? s.refused : `${s.source.turns.length} turns`}`);
 console.log(`Open http://127.0.0.1:${port}/ on this computer`);

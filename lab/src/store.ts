@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Seen } from "./format";
 import { sha256 } from "./lock";
-import { type Result, textOf } from "./result";
+import { type Result, textOf, type Versions } from "./result";
 import { segment } from "./sources/source";
 
 const Place = z.object({ x: z.number(), y: z.number() });
@@ -23,11 +23,14 @@ export const SeenSchema: z.ZodType<Seen> = z.object({
 });
 
 /**
- * What the models saw, in the Lab's own folder: a file for each picture and model. Nothing in it is ever replaced, so a
- * figure can be worked out again later.
+ * What the models saw, in the Lab's own folder: a file for each picture, model and version of the detector. So after a change
+ * in the detector a model looks again. Nothing in it is ever replaced, so a figure can be worked out again later.
  */
 export class Store {
-  constructor(private readonly folder: string) {}
+  constructor(
+    private readonly folder: string,
+    readonly versions: Versions,
+  ) {}
 
   /** What the model saw in these pictures so far, by their SHA-256. */
   seen(model: string, pictures: Iterable<string>): Map<string, Seen> {
@@ -62,7 +65,7 @@ export class Store {
   }
 
   private seenFile(model: string, picture: string): string {
-    return join(this.folder, "seen", model, `${picture}.json`);
+    return join(this.folder, "seen", model, this.versions.detector, `${picture}.json`);
   }
 }
 

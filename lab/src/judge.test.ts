@@ -1,6 +1,6 @@
-import { polar } from "@knurl/rules";
+import { type Point, polar, segmentAt } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
-import type { Picture, Seen, Turn } from "./format";
+import type { Picture, Seen, Thrown, Tip, Turn } from "./format";
 import { judge, pictureOf } from "./judge";
 import { inPicture, NOTHING, picture, sees, thrown, tip, turn } from "./made-up";
 
@@ -97,6 +97,55 @@ describe("two darts beside each other", () => {
   it("get the tips that are nearest in total", () => {
     expect(pairs(15, 1)).toEqual([[1, 0], []]);
     expect(pairs(12)).toEqual([[undefined, 0], []]);
+  });
+
+  describe("on both sides of a wire", () => {
+    // The wire is 97.4 mm from the bull. Each is measured 3 mm further, just over it.
+    const [treble, single, inSingle, inTreble] = [
+      { x: 0, y: -99 },
+      { x: 12, y: -95 },
+      { x: 0, y: -96 },
+      { x: 12, y: -98 },
+    ] as const;
+    const dart = (p: Point, more: Partial<Thrown> = {}) =>
+      thrown(segmentAt(p.x, p.y), { place: { px: inPicture(p) }, ...more });
+    const seenAt = (p: Point, confidence = 0.9): Tip => ({
+      ...{ ...inPicture(p), boardX: p.x, boardY: p.y },
+      ...{ segment: segmentAt(p.x, p.y), confidence, isDart: true },
+    });
+    const says = (t: Turn, ...tips: Tip[]) => {
+      const { right, exact, darts } = judged(t, sees(...tips));
+      return { right, exact, darts: darts.map((d) => [d.cause, d.saw?.tip]) };
+    };
+    const [swapped, whole] = [
+      [seenAt(inSingle), seenAt(inTreble, 0.8)] as const,
+      turn("1", dart(treble), dart(single)),
+    ];
+
+    it("are right when together they are the right score", () => {
+      const right = {
+        right: true,
+        exact: true,
+        darts: [
+          [null, 1],
+          [null, 0],
+        ],
+      };
+      expect(says(whole, ...swapped)).toEqual(right);
+      const doubtful = turn("1", dart(treble, { segment: "S1", or: ["T20"] }), dart(single));
+      expect(says(doubtful, ...swapped)).toEqual({ ...right, exact: false });
+    });
+
+    it("go with the nearest one when the score isn't right anyway", () => {
+      const wrong = [
+        ["wrong-segment", 0],
+        ["wrong-segment", 1],
+      ];
+      const more = seenAt({ x: 100, y: 0 }, 0.7);
+      expect(says(whole, ...swapped, more)).toEqual({ right: false, exact: false, darts: wrong });
+      const third = turn("1", dart(treble), dart(single), dart({ x: 100, y: 0 }));
+      expect(says(third, ...swapped).darts).toEqual([...wrong, ["missed", undefined]]);
+    });
   });
 });
 

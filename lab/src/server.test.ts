@@ -8,6 +8,7 @@ import type { Seen } from "./format";
 import { openLab } from "./lab";
 import { sha256 } from "./lock";
 import { inPicture, NOTHING, sees, tip } from "./made-up";
+import type { Result } from "./result";
 import { startServer } from "./server";
 import { Store } from "./store";
 
@@ -58,7 +59,7 @@ beforeEach(async () => {
   write("index.html", "the page");
   const lab = openLab(join(root, "lab"));
   const page = new Map([["/", { file: join(root, "index.html"), type: "text/html" }]]);
-  server = await startServer(lab, new Store(lab.folder), page, 0);
+  server = await startServer(lab, new Store(lab.folder, { detector: "d1", rules: "r1" }), page, 0);
 });
 afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
@@ -143,9 +144,10 @@ describe("a model that looks", () => {
     expect(await get(pictures)).toEqual({ all: [ONE, TWO], left: [TWO] });
     expect((await result(NEW)).status).toBe(409);
     await put(NEW, TWO, NOTHING);
-    const { totals } = JSON.parse((await result(NEW)).text) as { totals: { turns: unknown; causes: unknown } };
+    const { totals, versions } = JSON.parse((await result(NEW)).text) as Result;
     expect(totals.turns).toMatchObject({ right: 1, of: 2 });
     expect(totals.causes).toMatchObject({ "no-board": 1 });
+    expect(versions).toEqual({ detector: "d1", rules: "r1" });
     // The other model has its own.
     expect((await result(OLD)).status).toBe(409);
   });

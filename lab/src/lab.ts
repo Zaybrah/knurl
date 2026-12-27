@@ -48,9 +48,10 @@ export function openLab(labFolder: string | undefined = process.env.KNURL_LAB): 
     folder,
     sets: sets.map((s): OpenSet => {
       try {
-        const source = s.type === "marked" ? markedPhotos(s.folder, s.name, lock) : deepDarts(s.folder, s.set, lock);
+        const source =
+          s.type === "marked" ? markedPhotos(s.folder, s.name, lock) : deepDarts(s.folder, s.name, s.set, lock);
         remember(pictures, source, new PictureFolder(s.folder, lock));
-        return { name: s.name, source: { ...source, name: s.name } };
+        return { name: s.name, source };
       } catch (e) {
         return { name: s.name, refused: (e as Error).message };
       }

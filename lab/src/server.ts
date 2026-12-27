@@ -121,8 +121,8 @@ export async function startServer(
     const pictures = lookedAt(source);
     const seen = store.seen(model, pictures);
     // Two models with other photos can't be compared.
-    if (seen.size < new Set(pictures).size) throw new Refused(409, "This model hasn't looked at all photos yet");
-    const made = resultOf(source, model, seen);
+    if (pictures.some((p) => !seen.has(p))) throw new Refused(409, "This model hasn't looked at all photos yet");
+    const made = resultOf(source, model, seen, store.versions);
     store.keep(made);
     return made;
   };

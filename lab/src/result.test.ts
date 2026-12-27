@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Seen } from "./format";
+import type { Seen, Source } from "./format";
 import { NOTHING, picture, sees, source, thrown, tip, turn } from "./made-up";
-import { compare, resultOf, textOf } from "./result";
+import { compare, resultOf as made, textOf, type Versions } from "./result";
 import { inWords } from "./words";
+
+const resultOf = (s: Source, model: string, seen: Map<string, Seen>, versions: Versions = V) =>
+  made(s, model, seen, versions);
 
 const all = source(
   turn("1", thrown("T20"), thrown("S5")),
@@ -10,6 +13,7 @@ const all = source(
   turn("3", thrown("S3")),
   turn("4", thrown("S7", { hidden: true }), thrown("S9")),
 );
+const V = { detector: "d1", rules: "r1" };
 const saw = (...seen: Seen[]) => new Map(seen.map((s, i) => [`hash of ${i + 1}`, s]));
 const MIXED = saw(
   sees(tip("T20"), tip("S5")),
@@ -74,6 +78,17 @@ describe("two models", () => {
   it("aren't compared on other photos", () => {
     const other = resultOf(source(...all.turns.slice(1)), "b", right);
     expect(() => compare(mixed, other)).toThrow("same photos");
+  });
+
+  it("aren't compared when the code changed in between", () => {
+    for (const versions of [
+      { ...V, detector: "d2" },
+      { ...V, rules: "r2" },
+    ]) {
+      const later = resultOf(all, "b", right, versions);
+      expect(later.versions).toEqual(versions);
+      expect(() => compare(mixed, later)).toThrow("different versions");
+    }
   });
 
   it("differ for certain from 6 turns against 0", () => {
