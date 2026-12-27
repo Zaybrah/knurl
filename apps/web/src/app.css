@@ -428,6 +428,7 @@ a {
   .phone--total .remote-status .k-toast {
     min-height: 32px;
     padding-block: 0;
+    line-height: 16px;
   }
   .total-entry {
     min-height: 44px;
@@ -494,9 +495,11 @@ a {
   .phone--fill .remote-status {
     height: 32px;
   }
+  /* Two lines fit exactly. */
   .phone--fill .remote-status .k-toast {
     min-height: 32px;
     padding-block: 0;
+    line-height: 16px;
   }
   .phone--fill .remote-actions .k-btn,
   .phone--fill .k-slot {
