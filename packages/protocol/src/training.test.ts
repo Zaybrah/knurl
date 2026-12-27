@@ -50,8 +50,6 @@ it("takes nothing that isn't listed, and no text that could hold a name", () => 
   expect(ok({ board: null, tips: [] })).toBe(true);
   for (const wrong of [
     { player: "Ann" },
-    { model: "Ann's phone" },
-    { app: "a b" },
     { why: "Ann" },
     { game: "Ann & Bob" },
     { tips: [{ ...info.tips[0], player: "Ann" }] },
@@ -61,4 +59,9 @@ it("takes nothing that isn't listed, and no text that could hold a name", () => 
     { age: -5 },
   ])
     expect(ok(wrong), JSON.stringify(wrong)).toBe(false);
+  // Not refused: that would cost a picture.
+  for (const private_ of ["Ann", "Ann's phone", "192.168.1.10", "home.example.nl", "ROOM22"])
+    expect(TrainingPictureSchema.parse({ ...info, model: private_, app: private_ })).toMatchObject({
+      ...{ model: "other", app: "other" },
+    });
 });

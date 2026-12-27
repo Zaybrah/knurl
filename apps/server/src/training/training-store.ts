@@ -1,11 +1,14 @@
 import type { TrainingPicture } from "@knurl/protocol/training";
+import type { CleanLog, TrainingLog } from "@knurl/protocol/training-log";
 import type { Turn } from "@knurl/rules";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { readFile, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import type { StoredEvening, StoredPicture } from "./export";
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
+import type { StoredEvening, StoredLog, StoredPicture } from "./export";
 
 const HOUR = 3_600_000;
 /** Without a picture for this long, the next one starts another evening. */
@@ -21,6 +24,8 @@ const DELETE_MARGIN_MS = 10_000;
 const PRINTS_KEPT_MS = 365 * 24 * HOUR;
 /** Without a picture for this long, a test evening ends once no game is going on. */
 const TEST_ENDS_MS = 2 * HOUR;
+/** The most log of one phone in one game: more than ten hours of a real one. */
+export const LOG_PER_GAME_BYTES = 50_000_000;
 /** What a file takes on the disk, more or less: whole blocks. */
 const BLOCK = 4096;
 /** The rest of the server needs room too. */
@@ -92,7 +97,40 @@ const MIGRATIONS = [
   CREATE TABLE test_games (game TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
   ALTER TABLE evenings ADD COLUMN test INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE deleted_evenings ADD COLUMN test INTEGER NOT NULL DEFAULT 0;`,
+  // Camera logs, in parts. An evening is there for as long as it has a picture or a part of a log: `kept` is both.
+  // - `size`: of the file, and `bytes`: of the lines in it, which the file has smaller.
+  // - `clock`: what the phone's clock said at the first line, and `behind`: how far it was behind this server's.
+  `CREATE TABLE logs (
+    id TEXT PRIMARY KEY,
+    evening TEXT NOT NULL REFERENCES evenings(id) ON DELETE CASCADE,
+    phone INTEGER NOT NULL REFERENCES phones(id),
+    game INTEGER NOT NULL,
+    taken_at INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    lines INTEGER NOT NULL,
+    left_out INTEGER NOT NULL,
+    clock INTEGER NOT NULL,
+    behind INTEGER NOT NULL,
+    print TEXT NOT NULL
+  );
+  CREATE INDEX logs_evening ON logs(evening, taken_at);
+  CREATE INDEX logs_phone ON logs(phone);
+  CREATE INDEX logs_print ON logs(print);
+  CREATE VIEW kept AS
+    SELECT evening, phone, taken_at, size, print FROM pictures
+    UNION ALL SELECT evening, phone, taken_at, size, print FROM logs;`,
 ];
+/**
+ * Both that can be on the shelf: the table with its folder, and how its files end. Each has a folder of its own: a server
+ * from before the logs deletes everything between the pictures that it doesn't know.
+ */
+const SHELF = [
+  { table: "pictures", end: ".jpg" },
+  { table: "logs", end: ".log.gz" },
+] as const;
+type Kind = (typeof SHELF)[number];
+const [PICTURES, LOGS] = SHELF;
 
 export interface DiskSpace {
   free: number;
@@ -114,37 +152,44 @@ export interface TrainingOptions {
 }
 
 export type Storage = "ok" | "full" | "disk-full";
-export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone";
+/** `enough`: the most log of a game. */
+export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone" | "enough";
 
 export interface EveningInfo {
   id: string;
   from: number;
   to: number;
   pictures: number;
+  /** Of the pictures. */
   bytes: number;
+  /** How much each phone's camera log is, for the phones that sent one. */
+  logs: { phone: number; bytes: number }[];
   /** In the order they were added; the screens call them A, B and so on. */
   phones: number[];
   testOnly: boolean;
   /** People scored by hand here, so it stays test only. */
   test: boolean;
   going: boolean;
-  /** `changed`: a picture or a change of the score came after the last whole download. */
+  /** `changed`: a picture, a log or a change of the score came after the last whole download. */
   downloaded: "yes" | "changed" | "no";
 }
 
 export interface PhoneInfo {
   id: number;
   addedAt: number;
-  /** False once it was removed: then it is only here for its pictures. */
+  /** False once it was removed: then it is only here for its pictures and logs. */
   on: boolean;
   pictures: number;
   last: number | null;
+  /** When the last part of its camera log was made. */
+  lastLog: number | null;
 }
 
 const database = (dir: string) => join(dir, "training.db");
 /** Whether there are, or were, training pictures here. */
 export const hasTraining = (dir: string) => existsSync(database(dir));
 
+const [zipped, unzipped] = [promisify(gzip), promisify(gunzip)];
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 const onDisk = (bytes: number) => Math.ceil(bytes / BLOCK) * BLOCK;
 const defaultDiskSpace = async (dir: string): Promise<DiskSpace> => {
@@ -153,20 +198,19 @@ const defaultDiskSpace = async (dir: string): Promise<DiskSpace> => {
 };
 
 /**
- * The training pictures, with a small database of their own beside them: apart from the games, so that a copy of those
- * never holds pictures, and deleting everything here touches nothing else. Files have random names; what the pictures
- * show is only in the database.
+ * The training pictures and camera logs, with a small database of their own beside them: apart from the games, so that a
+ * copy of those never holds pictures, and deleting everything here touches nothing else. Files have random names; what
+ * the pictures show is only in the database.
  */
 export class TrainingStore {
   private readonly db: DatabaseSync;
-  private readonly files: string;
   private readonly maxBytes: number;
   private readonly now: () => number;
   private readonly diskSpace: (dir: string) => Promise<DiskSpace>;
   private readonly codeHash: Buffer | undefined;
   /** Games of which a change couldn't be written down. */
   private readonly missed = new Set<string>();
-  /** Of pictures that are being written, so that many at once can't go over the maximum. */
+  /** Of files that are being written, so that many at once can't go over the maximum. */
   private reserved = 0;
 
   constructor(private readonly o: TrainingOptions) {
@@ -174,8 +218,7 @@ export class TrainingStore {
     this.now = o.now ?? Date.now;
     this.diskSpace = o.diskSpace ?? defaultDiskSpace;
     this.codeHash = o.code === undefined ? undefined : sha256(o.code);
-    this.files = join(o.dir, "pictures");
-    mkdirSync(this.files, { recursive: true });
+    for (const { table } of SHELF) mkdirSync(join(o.dir, table), { recursive: true });
     this.db = new DatabaseSync(database(o.dir));
     this.db.exec(
       "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;",
@@ -229,17 +272,27 @@ export class TrainingStore {
 
   /** After a crash: half-written files go, and so does whatever has no file or no row. */
   private repair(): void {
-    const sizes = new Map(
-      this.all<{ id: string; size: number }>("SELECT id, size FROM pictures").map((p) => [p.id, p.size]),
-    );
-    for (const name of readdirSync(this.files)) {
-      const id = name.endsWith(".jpg") ? name.slice(0, -4) : "";
-      const path = join(this.files, name);
-      if (sizes.get(id) === statSync(path).size) sizes.delete(id);
-      else rmSync(path, { force: true, recursive: true });
+    for (const { table, end } of SHELF) {
+      const sizes = new Map(
+        this.all<{ id: string; size: number }>(`SELECT id, size FROM ${table}`).map((k) => [k.id, k.size]),
+      );
+      const folder = join(this.o.dir, table);
+      for (const name of readdirSync(folder)) {
+        const id = name.endsWith(end) ? name.slice(0, -end.length) : "";
+        const path = join(folder, name);
+        if (sizes.get(id) === statSync(path).size) sizes.delete(id);
+        else rmSync(path, { force: true, recursive: true });
+      }
+      if (sizes.size === 0) continue;
+      this.transaction(() => {
+        for (const id of sizes.keys()) this.run(`DELETE FROM ${table} WHERE id = ?`, id);
+      });
     }
-    for (const id of sizes.keys()) this.run("DELETE FROM pictures WHERE id = ?", id);
     this.dropEmptyEvenings();
+  }
+
+  private path({ table, end }: Kind, id: string): string {
+    return join(this.o.dir, table, `${id}${end}`);
   }
 
   /** Forgets which room and games the pictures of a while ago are from. For at the start, and every hour. */
@@ -262,7 +315,7 @@ export class TrainingStore {
     // Longer than its pictures can take: one that is no longer known here would be trained on.
     this.run("DELETE FROM test_games WHERE at < ?", this.now() - 2 * LINKED_MS);
     const old = `SELECT e.id FROM evenings e WHERE e.room IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.evening = e.id AND p.taken_at > ?)`;
+      AND NOT EXISTS (SELECT 1 FROM kept k WHERE k.evening = e.id AND k.taken_at > ?)`;
     this.transaction(() => {
       const before = this.now() - LINKED_MS;
       this.run(`UPDATE evening_games SET game = NULL WHERE evening IN (${old})`, before);
@@ -315,7 +368,7 @@ export class TrainingStore {
 
   private used(): number {
     const { bytes } = this.all<{ bytes: number }>(
-      `SELECT COALESCE(SUM((size + ${BLOCK - 1}) / ${BLOCK} * ${BLOCK}), 0) AS bytes FROM pictures`,
+      `SELECT COALESCE(SUM((size + ${BLOCK - 1}) / ${BLOCK} * ${BLOCK}), 0) AS bytes FROM kept`,
     )[0]!;
     const { page_count } = this.db.prepare("PRAGMA page_count").get() as { page_count: number };
     const { page_size } = this.db.prepare("PRAGMA page_size").get() as { page_size: number };
@@ -327,13 +380,13 @@ export class TrainingStore {
     return free < neededFree;
   }
 
-  /** The disk these pictures are on, and how much must stay free on it. */
+  /** The disk all this is on, and how much must stay free on it. */
   async disk(): Promise<DiskSpace & { neededFree: number }> {
     const { free, total } = await this.diskSpace(this.o.dir);
     return { free, total, neededFree: this.o.minFreeBytes ?? Math.max(MIN_FREE_BYTES, total * MIN_FREE_PART) };
   }
 
-  /** Whether there is room for more pictures. */
+  /** Whether there is room for more. */
   async storage(): Promise<Storage> {
     // Room for one large picture: otherwise it would say "ok" and refuse the next one.
     if (this.used() + 500_000 > this.maxBytes) return "full";
@@ -347,34 +400,80 @@ export class TrainingStore {
     /** When the phone started sending it. */
     from: number,
   ): Promise<Saved> {
+    const { room: _, game: __, turn, dart, why, age: ___, deletes: ____, ...seen } = info;
+    const print = createHash("sha256").update(jpeg.data).digest("base64url");
+    const taken = from - info.age;
+    return this.keep(
+      phone,
+      info,
+      { data: jpeg.data, kind: PICTURES, print, first: taken, taken },
+      ({ id, evening, game, taken }) =>
+        this.run(
+          "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          ...[id, evening, phone, game, turn, dart ?? null, why, taken],
+          ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen), print],
+        ),
+    );
+  }
+
+  async saveLog(phone: number, info: TrainingLog, log: CleanLog, from: number): Promise<Saved> {
+    const { bytes } = this.all<{ bytes: number }>(
+      `SELECT COALESCE(SUM(l.bytes), 0) AS bytes FROM evening_games g
+         JOIN logs l ON l.evening = g.evening AND l.game = g.number WHERE g.game = ? AND l.phone = ?`,
+      info.game,
+      phone,
+    )[0]!;
+    if (bytes >= LOG_PER_GAME_BYTES) return "enough";
+    const data = await zipped(log.text);
+    const print = sha256(log.text).toString("base64url");
+    const taken = from - info.age;
+    // By the phone's own clock: how long before the part was made its first line is from.
+    const first = taken - Math.max(0, info.at - log.from);
+    return this.keep(phone, info, { data, kind: LOGS, print, first, taken }, ({ id, evening, game, taken }) =>
+      this.run(
+        "INSERT INTO logs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ...[id, evening, phone, game, taken, data.length, Buffer.byteLength(log.text), log.lines, log.leftOut],
+        ...[log.from, taken - info.at, print],
+      ),
+    );
+  }
+
+  /**
+   * Writes the file, and then what is about it with `insert`. `taken`: when it was made, and `first`: when it began. A
+   * picture is one moment.
+   */
+  private async keep(
+    phone: number,
+    info: Pick<TrainingPicture, "room" | "game" | "deletes">,
+    { data, kind, print, ...span }: { data: Buffer; kind: Kind; print: string; first: number; taken: number },
+    insert: (row: { id: string; evening: string; game: number; taken: number }) => void,
+  ): Promise<Saved> {
     const turnsNow = () => this.o.turnsOf(info.room, info.game);
     if (!turnsNow()) return "gone";
-    const bytes = onDisk(jpeg.data.length);
+    const bytes = onDisk(data.length);
     if (this.used() + this.reserved + bytes > this.maxBytes) return "full";
     const id = randomBytes(16).toString("hex");
-    const path = join(this.files, `${id}.jpg`);
-    const part = join(this.files, `${id}.part`);
+    const path = this.path(kind, id);
+    const part = `${path}.part`;
     this.reserved += bytes;
     try {
       if (await this.diskIsFull()) return "disk-full";
-      await writeFile(part, jpeg.data, { flag: "wx" });
+      await writeFile(part, data, { flag: "wx" });
       await rename(part, path);
-      const taken = from - info.age;
-      // Two pictures of a camera are never the same to the last byte: this one is sent again, because the phone never
-      // heard that it arrived. Stored twice, it could be deleted once.
-      const print = createHash("sha256").update(jpeg.data).digest("base64url");
-      const known = this.all("SELECT 1 FROM pictures WHERE print = ?", print).length > 0;
-      if (known || this.isDeleted(phone, info, taken, print) || !this.isOn(phone)) {
+      // Two pictures of a camera, or two parts of a log, are never the same to the last byte: this one is sent again,
+      // because the phone never heard that it arrived. Stored twice, it could be deleted once.
+      const known = this.all("SELECT 1 FROM kept WHERE print = ?", print).length > 0;
+      if (known || this.isDeleted(phone, info, span, print) || !this.isOn(phone)) {
         await rm(path, { force: true });
         return known ? "saved" : "deleted";
       }
-      // Not from before the file was written: until the game has a picture, its changes aren't written down.
+      // Not from before the file was written: until something of the game is here, its changes aren't written down.
       const turns = turnsNow();
       if (!turns) {
         await rm(path, { force: true });
         return "gone";
       }
-      this.insert(id, phone, info, jpeg, { turns, taken, print });
+      this.transaction(() => this.insert(info, span.taken, turns, (row) => insert({ id, ...row })));
       return "saved";
     } catch (e) {
       await Promise.all([part, path].map((p) => rm(p, { force: true }).catch(() => undefined)));
@@ -409,7 +508,12 @@ export class TrainingStore {
     return this.all("SELECT 1 FROM test_games WHERE game = ?", this.hidden(game)).length > 0;
   }
 
-  private isDeleted(phone: number, info: TrainingPicture, taken: number, print: string): boolean {
+  private isDeleted(
+    phone: number,
+    info: Pick<TrainingPicture, "room" | "game" | "deletes">,
+    { first, taken }: { first: number; taken: number },
+    print: string,
+  ): boolean {
     const { room, game, deletes } = info;
     if (deletes !== this.deletesOf(phone)) return true;
     if (this.all("SELECT 1 FROM deleted_prints WHERE print = ?", print).length > 0) return true;
@@ -417,8 +521,8 @@ export class TrainingStore {
       this.all(
         `SELECT 1 FROM deleted_evenings
          WHERE room = ? AND test = ? AND (phone IS NULL OR phone = ?)
-           AND ? BETWEEN since AND until + ${DELETE_MARGIN_MS}`,
-        ...[this.hidden(room), Number(this.isTest(game)), phone, taken],
+           AND ? >= since AND ? <= until + ${DELETE_MARGIN_MS}`,
+        ...[this.hidden(room), Number(this.isTest(game)), phone, taken, first],
       ).length > 0
     );
   }
@@ -437,45 +541,44 @@ export class TrainingStore {
   }
 
   private insert(
-    id: string,
-    phone: number,
-    info: TrainingPicture,
-    jpeg: { data: Buffer; width: number; height: number },
-    { turns, taken: at, print }: { turns: readonly Turn[]; taken: number; print: string },
+    { room, game }: { room: string; game: string },
+    at: number,
+    turns: readonly Turn[],
+    into: (row: { evening: string; game: number; taken: number }) => void,
   ) {
-    const { room, game, turn, dart, why, age: _, deletes: __, ...seen } = info;
     // Whole seconds are enough, and say less.
     const taken = Math.floor(at / 1000) * 1000;
-    this.transaction(() => {
-      const test = Number(this.isTest(game));
-      const evening = this.eveningOf(room, taken, test);
-      if (test) this.run("UPDATE test_rooms SET last = MAX(last, ?) WHERE room = ?", taken, this.hidden(room));
-      this.run(
-        "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ...[id, evening, phone, this.gameNumber(evening, game, turns), turn, dart ?? null, why, taken],
-        ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen), print],
-      );
-      this.changed(evening);
-    });
+    const test = Number(this.isTest(game));
+    const evening = this.eveningOf(room, taken, test);
+    if (test) this.run("UPDATE test_rooms SET last = MAX(last, ?) WHERE room = ?", taken, this.hidden(room));
+    into({ evening, game: this.gameNumber(evening, game, turns), taken });
+    this.changed(evening);
   }
 
   /** The room's evening at that time, or a new one. A test evening is always one of its own. */
   private eveningOf(room: string, taken: number, test: number): string {
-    const [evening] = this.all<{ id: string }>(
-      `SELECT e.id FROM evenings e JOIN pictures p ON p.evening = e.id WHERE e.room = ? AND e.test = ?
-       GROUP BY e.id HAVING ? BETWEEN MIN(p.taken_at) - ${EVENING_GAP_MS} AND MAX(p.taken_at) + ${EVENING_GAP_MS}
-       ORDER BY MAX(p.taken_at) DESC LIMIT 1`,
-      room,
-      test,
-      taken,
-    );
+    const [evening] = this.all<{ id: string }>("SELECT id FROM evenings WHERE room = ? AND test = ?", room, test)
+      .map(({ id }) => ({ id, ...this.spanOf(id) }))
+      .filter(({ from, to }) => taken >= from - EVENING_GAP_MS && taken <= to + EVENING_GAP_MS)
+      .sort((a, b) => b.to - a.to);
     if (evening) return evening.id;
     const id = randomBytes(6).toString("hex");
     this.run("INSERT INTO evenings (id, room, test, test_only) VALUES (?, ?, ?, ?)", id, room, test, test);
     return id;
   }
 
-  /** Games are only numbered: 1 for the first of the evening that has a picture. */
+  /**
+   * The first and the last of an evening. One evening at a time: in a query over several, SQLite can't use the indexes
+   * below `kept`, and reads all there is.
+   */
+  private spanOf(evening: string): { from: number; to: number } {
+    return this.all<{ from: number; to: number }>(
+      'SELECT MIN(taken_at) AS "from", MAX(taken_at) AS "to" FROM kept WHERE evening = ?',
+      evening,
+    )[0]!;
+  }
+
+  /** Games are only numbered: 1 for the first of the evening that has a picture or a log. */
   private gameNumber(evening: string, game: string, turns: readonly Turn[]): number {
     const known = this.all<{ number: number }>(
       "SELECT number FROM evening_games WHERE evening = ? AND game = ?",
@@ -488,12 +591,12 @@ export class TrainingStore {
       evening,
     )[0]!;
     this.run("INSERT INTO evening_games VALUES (?, ?, ?)", evening, next, game);
-    // What was thrown before this picture. From here on every change is written down.
+    // What was thrown before this. From here on every change is written down.
     this.updateVisits(evening, next, turns, { byPerson: false, followed: false });
     return next;
   }
 
-  /** The score of a game changed. Does nothing for a game without pictures. */
+  /** The score of a game changed. Does nothing for a game without pictures or logs. */
   scoreChanged({ game, turns, byPerson }: { game: string; turns: readonly Turn[]; byPerson: boolean }): void {
     try {
       const at = this.all<{ evening: string; number: number }>(
@@ -601,21 +704,69 @@ export class TrainingStore {
       camera: v.camera === null ? null : (JSON.parse(v.camera) as Turn),
       complete: v.complete === 1,
     }));
-    return { id, from: info.from, testOnly: info.testOnly, phones: info.phones, pictures, visits };
+    return {
+      id,
+      from: info.from,
+      testOnly: info.testOnly,
+      phones: info.phones,
+      pictures,
+      logs: this.logsOf(info),
+      visits,
+    };
+  }
+
+  /** One log for each phone and game. */
+  private logsOf({ id, from }: EveningInfo): StoredLog[] {
+    const parts = this.all<{
+      id: string;
+      phone: number;
+      game: number;
+      lines: number;
+      leftOut: number;
+      behind: number;
+    }>(
+      `SELECT id, phone, game, lines, left_out AS leftOut, behind FROM logs WHERE evening = ?
+       ORDER BY game, phone, clock, rowid`,
+      id,
+    );
+    // The way here only makes a phone's clock seem further behind, so the least is nearest to what it was.
+    const behind = new Map<number, number>();
+    for (const p of parts) behind.set(p.phone, Math.min(p.behind, behind.get(p.phone) ?? Infinity));
+    const logs = new Map<string, StoredLog>();
+    for (const { id, phone, game, lines, leftOut } of parts) {
+      const key = `${game} ${phone}`;
+      const start = from - behind.get(phone)!;
+      const log = logs.get(key) ?? { phone, game, parts: [], lines: 0, leftOut: 0, start };
+      log.parts.push(id);
+      log.lines += lines;
+      log.leftOut += leftOut;
+      logs.set(key, log);
+    }
+    return [...logs.values()];
   }
 
   /** How much a download of this evening, or of everything, is. */
-  sizeOf(evening?: string): { pictures: number; bytes: number } {
-    return this.all<{ pictures: number; bytes: number }>(
-      "SELECT COUNT(*) AS pictures, COALESCE(SUM(size), 0) AS bytes FROM pictures WHERE ?1 IS NULL OR evening = ?1",
+  sizeOf(evening?: string): { files: number; bytes: number } {
+    return this.all<{ files: number; bytes: number }>(
+      `SELECT COUNT(*) AS files, COALESCE(SUM(bytes), 0) AS bytes FROM
+         (SELECT evening, size AS bytes FROM pictures UNION ALL SELECT evening, bytes FROM logs)
+       WHERE ?1 IS NULL OR evening = ?1`,
       evening ?? null,
     )[0]!;
+  }
+
+  /** The lines of a part of a log, or null when it was deleted in the meantime. */
+  async logPart(id: string): Promise<Buffer | null> {
+    if (this.all("SELECT 1 FROM logs WHERE id = ?", id).length === 0) return null;
+    return readFile(this.path(LOGS, id))
+      .then((data) => unzipped(data))
+      .catch(() => null);
   }
 
   /** A picture's file, or null when there is no such picture. */
   async file(id: string): Promise<Buffer | null> {
     if (this.all("SELECT 1 FROM pictures WHERE id = ?", id).length === 0) return null;
-    return readFile(join(this.files, `${id}.jpg`)).catch(() => null);
+    return readFile(this.path(PICTURES, id)).catch(() => null);
   }
 
   evenings(): EveningInfo[] {
@@ -624,20 +775,24 @@ export class TrainingStore {
       test_only: number;
       test: number;
       downloaded: EveningInfo["downloaded"];
-      from: number;
-      to: number;
       pictures: number;
       bytes: number;
     }>(
-      `SELECT e.id, e.test_only, e.test, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded, MIN(p.taken_at) AS "from", MAX(p.taken_at) AS "to", COUNT(*) AS pictures,
-         SUM(p.size) AS bytes FROM evenings e JOIN pictures p ON p.evening = e.id GROUP BY e.id ORDER BY "from" DESC`,
-    );
+      `SELECT e.id, e.test_only, e.test, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
+         (SELECT COUNT(*) FROM pictures WHERE evening = e.id) AS pictures,
+         (SELECT COALESCE(SUM(size), 0) FROM pictures WHERE evening = e.id) AS bytes
+       FROM evenings e`,
+    ).map((e) => ({ ...e, ...this.spanOf(e.id) }));
+    rows.sort((a, b) => b.from - a.from);
     return rows.map(({ test_only, test, ...e }) => ({
       ...e,
-      phones: this.all<{ phone: number }>(
-        "SELECT DISTINCT phone FROM pictures WHERE evening = ? ORDER BY phone",
+      phones: this.all<{ phone: number }>("SELECT DISTINCT phone FROM kept WHERE evening = ? ORDER BY phone", e.id).map(
+        (p) => p.phone,
+      ),
+      logs: this.all<EveningInfo["logs"][number]>(
+        "SELECT phone, SUM(bytes) AS bytes FROM logs WHERE evening = ? GROUP BY phone ORDER BY phone",
         e.id,
-      ).map((p) => p.phone),
+      ),
       testOnly: test_only === 1,
       test: test === 1,
       going: this.now() - e.to < EVENING_GAP_MS,
@@ -645,10 +800,16 @@ export class TrainingStore {
   }
 
   phones(): PhoneInfo[] {
-    return this.all<Omit<PhoneInfo, "on"> & { on: number }>(
-      `SELECT f.id, f.added_at AS addedAt, f.key_hash IS NOT NULL AS "on", COUNT(p.id) AS pictures,
-         MAX(p.taken_at) AS last FROM phones f LEFT JOIN pictures p ON p.phone = f.id GROUP BY f.id ORDER BY f.id`,
-    ).map((p) => ({ ...p, on: p.on === 1 }));
+    return this.all<Omit<PhoneInfo, "on" | "last"> & { on: number; lastPicture: number | null }>(
+      `SELECT f.id, f.added_at AS addedAt, f.key_hash IS NOT NULL AS "on",
+         (SELECT COUNT(*) FROM pictures WHERE phone = f.id) AS pictures,
+         (SELECT MAX(taken_at) FROM pictures WHERE phone = f.id) AS lastPicture,
+         (SELECT MAX(taken_at) FROM logs WHERE phone = f.id) AS lastLog
+       FROM phones f ORDER BY f.id`,
+    ).map(({ on, lastPicture, ...p }) => ({
+      ...{ ...p, on: on === 1 },
+      last: lastPicture === null && p.lastLog === null ? null : Math.max(lastPicture ?? 0, p.lastLog ?? 0),
+    }));
   }
 
   usage(): { used: number; max: number } {
@@ -664,30 +825,38 @@ export class TrainingStore {
     return "done";
   }
 
-  /** Deletes the pictures that fit all that is given, and returns how many: with nothing given, all of them. */
+  /**
+   * Deletes the pictures that fit all that is given, and the logs with them: with nothing given, everything. Returns how
+   * many pictures.
+   */
   async delete(which: { id?: string; evening?: string; phone?: number } = {}): Promise<number> {
     const parts = Object.entries(which).filter(([, v]) => v !== undefined);
     const where = parts.length ? `WHERE ${parts.map(([k]) => `${k} = ?`).join(" AND ")}` : "";
     const values = parts.map(([, v]) => v as SQLInputValue);
     // Not a number: nothing fits it, and for SQLite it would be the same as not given.
     if (Number.isNaN(which.phone)) return 0;
-    const ids = this.transaction(() => {
+    const [pictures, logs] = this.transaction(() => {
       this.rememberDelete(which);
-      this.run(
-        `INSERT INTO deleted_prints SELECT DISTINCT print, ? FROM pictures ${where ? `${where} AND` : "WHERE"} print IS NOT NULL
-         ON CONFLICT DO UPDATE SET at = excluded.at`,
-        ...[this.now(), ...values],
-      );
-      const found = this.all<{ id: string }>(`SELECT id FROM pictures ${where}`, ...values);
-      this.run(`DELETE FROM pictures ${where}`, ...values);
+      const files = SHELF.map((kind) => {
+        const { table } = kind;
+        this.run(
+          `INSERT INTO deleted_prints SELECT DISTINCT print, ? FROM ${table} ${where ? `${where} AND` : "WHERE"} print IS NOT NULL
+           ON CONFLICT DO UPDATE SET at = excluded.at`,
+          ...[this.now(), ...values],
+        );
+        const found = this.all<{ id: string }>(`SELECT id FROM ${table} ${where}`, ...values);
+        this.run(`DELETE FROM ${table} ${where}`, ...values);
+        return found.map(({ id }) => this.path(kind, id));
+      });
       this.dropEmptyEvenings();
-      return found.map((p) => p.id);
+      return files as [string[], string[]];
     });
     this.dropGonePhones();
+    const files = [...pictures, ...logs];
     // One that can't be removed now goes at the next start, because it has no row any more.
-    await Promise.all(ids.map((id) => rm(join(this.files, `${id}.jpg`), { force: true }).catch(() => undefined)));
-    if (ids.length > 0) this.emptyLog();
-    return ids.length;
+    await Promise.all(files.map((file) => rm(file, { force: true }).catch(() => undefined)));
+    if (files.length > 0) this.emptyLog();
+    return pictures.length;
   }
 
   /** For what is still on its way, or waits on a phone. */
@@ -698,8 +867,8 @@ export class TrainingStore {
       return;
     }
     const [e] = this.all<{ room: string; test: number; since: number; until: number }>(
-      `SELECT e.room, e.test, MIN(p.taken_at) - ${EVENING_GAP_MS} AS since, MAX(p.taken_at) + ${EVENING_GAP_MS} AS until
-       FROM evenings e JOIN pictures p ON p.evening = e.id WHERE e.id = ? AND e.room IS NOT NULL GROUP BY e.id`,
+      `SELECT e.room, e.test, MIN(k.taken_at) - ${EVENING_GAP_MS} AS since, MAX(k.taken_at) + ${EVENING_GAP_MS} AS until
+       FROM evenings e JOIN kept k ON k.evening = e.id WHERE e.id = ? AND e.room IS NOT NULL GROUP BY e.id`,
       evening,
     );
     // Without a room its pictures are too old to be sent.
@@ -718,11 +887,11 @@ export class TrainingStore {
   }
 
   private dropEmptyEvenings(): void {
-    this.run("DELETE FROM evenings WHERE id NOT IN (SELECT evening FROM pictures)");
+    this.run("DELETE FROM evenings WHERE id NOT IN (SELECT evening FROM kept)");
   }
 
-  /** A removed phone is only remembered for as long as it has pictures. */
+  /** A removed phone is only remembered for as long as it has pictures or logs. */
   private dropGonePhones(): void {
-    this.run("DELETE FROM phones WHERE key_hash IS NULL AND id NOT IN (SELECT phone FROM pictures)");
+    this.run("DELETE FROM phones WHERE key_hash IS NULL AND id NOT IN (SELECT phone FROM kept)");
   }
 }
