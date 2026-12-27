@@ -62,6 +62,10 @@ a {
 .dot--neutral {
   background: var(--k-line-strong);
 }
+.dot--hollow {
+  border: 2px solid var(--k-ink-muted);
+  background: none;
+}
 .dot--bad {
   background: var(--k-bad);
 }
@@ -755,6 +759,22 @@ a {
 }
 .tv-state.is-bad {
   color: var(--k-bad);
+}
+/* The other home is up: brass is for here and now. */
+.tv-state.is-away {
+  color: var(--k-ink-muted);
+}
+.tv-state.is-ink {
+  color: var(--k-ink);
+}
+.tv-thrower.is-away::before,
+.tv-cricket__side.is-now.is-away::before {
+  background:
+    repeating-linear-gradient(45deg, var(--k-line-strong) 0 2px, transparent 2px 6px),
+    repeating-linear-gradient(-45deg, var(--k-line-strong) 0 2px, transparent 2px 6px);
+}
+.tv-cricket__side.is-now.is-away .tv-other__name {
+  color: var(--k-ink);
 }
 /* Who is next, with the thrower's own name beside it: a long name is cut short. */
 .tv-state.is-next {
