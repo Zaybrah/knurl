@@ -4,6 +4,7 @@ import type { ServerMessage } from "@knurl/protocol";
 import { isSegment } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { bothLogs } from "../cameraLog";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
@@ -17,6 +18,8 @@ import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
 import { currentTurn, slotsFor, visitTotal } from "../format";
+import { LightMeter } from "../light";
+import { logAbout } from "../logAbout";
 import { whatHappened } from "../happened";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
@@ -57,15 +60,18 @@ function savedSource(): Source | null {
 export function Camera({ code }: { code: string }) {
   const log = useCameraLog();
   const training = useTraining(code);
+  const logs = useMemo(() => bothLogs(log, training?.log), [log, training]);
+  const meter = useMemo(() => new LightMeter(undefined, reportError), []);
   const happened = useMemo(() => whatHappened(), []);
   const ends = useMemo(() => visitEnds(), []);
   const aside = useMemo(() => new AsideDart(), []);
   const onTv = useMemo(() => new OnTv(code), [code]);
   const observer = useMemo(
     () => ({
-      sent: (c: QueuedCommand) => log.sent(c),
+      sent: (c: QueuedCommand) => logs.sent(c),
       received: (m: ServerMessage) => {
-        log.received(m);
+        logs.received(m);
+        if (m.type === "state" && m.cause?.command.type === "correct") meter.soon();
         happened.received(m);
         ends.received(m);
         aside.received(m);
@@ -73,7 +79,7 @@ export function Camera({ code }: { code: string }) {
         onTv.received(m);
       },
     }),
-    [log, ends, aside, training, onTv, happened],
+    [logs, meter, ends, aside, training, onTv, happened],
   );
   const room = useRoom(code, "camera", observer);
   const { snapshot, pending, ahead, turn, queue } = room;
@@ -136,6 +142,17 @@ export function Camera({ code }: { code: string }) {
     training?.subscribe ?? never,
     () => training !== null && isSaving(training.current()),
   );
+  // The log on this phone goes along with the one that goes to the server, so it can be saved as a file here too.
+  const logging = useSyncExternalStore(training?.subscribe ?? never, () => training?.current().logging ?? false);
+  useEffect(() => {
+    // Not when someone records by hand already.
+    const now = log.current;
+    if (!logging || now().recording) return;
+    log.start(logAbout(), true);
+    return () => {
+      if (now().quiet) void log.stop();
+    };
+  }, [logging, log]);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
@@ -169,7 +186,7 @@ export function Camera({ code }: { code: string }) {
     [drawn],
   );
   const picture = useMemo(() => pictureGame(ahead), [ahead]);
-  const twenty = useMemo(() => new Twenty((note) => log.twenty(note), happened.now), [log, happened]);
+  const twenty = useMemo(() => new Twenty((note) => logs.twenty(note), happened.now), [logs, happened]);
   const board = useMemo(() => whichBoard(turn, twenty.isSure), [turn, twenty]);
   const model = useMemo(
     () =>
@@ -179,7 +196,7 @@ export function Camera({ code }: { code: string }) {
           (result, video, _frame, counts) => {
             if (counts) emptyFirst.look(result);
             const { width, height } = result.frame;
-            log.frame(result, width, height, () => ({ now: sizeNow(video), most: sizeAtMost(video) }));
+            logs.frame(result, width, height, () => ({ now: sizeNow(video), most: sizeAtMost(video) }));
           },
           (result, video) => drawn.seen(result, result.frame, video.clientWidth / result.frame.width),
           drawingFailed,
@@ -192,13 +209,16 @@ export function Camera({ code }: { code: string }) {
               if (!now || now.game.finished) return null;
               return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
             });
+            if (!log.current().recording && !training?.current().logging) return;
+            const light = meter.look(result, frame, counts);
+            if (light) logs.light(light);
           },
         ),
         picture.taken,
         twenty,
         board.now,
       ),
-    [modelViews, emptyFirst, log, drawn, drawingFailed, training, ahead, picture, onTv, twenty, board],
+    [modelViews, emptyFirst, log, logs, meter, drawn, drawingFailed, training, ahead, picture, onTv, twenty, board],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
@@ -237,7 +257,7 @@ export function Camera({ code }: { code: string }) {
     return drawingLast<[DetectorEvent]>(
       (e) => {
         const counts = emptyFirst.passes(e);
-        log.saw(e, counts);
+        logs.saw(e, counts);
         board.event(e, counts);
         // A dart that was set aside after a takeout is of the turn after that, which `ahead` knows already.
         const now = e.type === "dart" ? picture.place() : ahead();
@@ -252,7 +272,21 @@ export function Camera({ code }: { code: string }) {
       drawingFailed,
       (e) => emptyFirst.passed && training?.event(e),
     );
-  }, [onEvent, model, modelViews, emptyFirst, log, board, aside, ahead, picture, ends, drawn, drawingFailed, training]);
+  }, [
+    onEvent,
+    model,
+    modelViews,
+    emptyFirst,
+    logs,
+    board,
+    aside,
+    ahead,
+    picture,
+    ends,
+    drawn,
+    drawingFailed,
+    training,
+  ]);
   useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
@@ -421,7 +455,7 @@ export function Camera({ code }: { code: string }) {
         </>
       )}
       <TrainingSwitch training={training} room={room} tapping />
-      <CameraLogPanel log={log} available={false} />
+      <CameraLogPanel log={log} training={training} available={false} />
     </main>
   );
 }

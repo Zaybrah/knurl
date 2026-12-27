@@ -2,7 +2,7 @@ import type { DetectionResult } from "@knurl/detector-onnx";
 import type { ServerMessage } from "@knurl/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanLog } from "@knurl/protocol/training-log";
-import { CameraLog, STORE_LIMIT_MS, type Pieces } from "./cameraLog";
+import { bothLogs, CameraLog, STORE_LIMIT_MS, type Pieces } from "./cameraLog";
 
 afterEach(() => void vi.useRealTimers());
 
@@ -515,4 +515,50 @@ it("records whether the camera was sure where the 20 is, and that a person said 
     { t: 5000, type: "twenty", what: "check", slant: 1.2, turned: [1.3, null], agrees: false, counts: false },
     { t: 5000, type: "twenty", what: "said", slant: 1.2 },
   ]);
+});
+
+it("records how light the board is", async () => {
+  const log = new CameraLog(memory().pieces, () => 5000);
+  log.light({ light: 1, dark: 1, noise: 1 });
+  log.start({});
+  log.light({ light: 171.52, dark: 32.13, noise: 2.449 });
+  expect((await lines(log)).slice(1)).toEqual([{ t: 5000, type: "light", light: 171.5, dark: 32.1, noise: 2.4 }]);
+});
+
+it("says when it records by itself, also after the storage answered late, and no longer after that", async () => {
+  vi.useFakeTimers();
+  const { answer, pieces } = stuck();
+  const log = new CameraLog(pieces);
+  log.start({}, true);
+  expect(log.current()).toMatchObject({ recording: true, quiet: true });
+  void log.store();
+  await vi.advanceTimersByTimeAsync(STORE_LIMIT_MS);
+  expect(log.current().recording).toBe(false);
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log.current()).toMatchObject({ recording: true, quiet: true });
+  void log.stop();
+  expect(log.current()).toMatchObject({ recording: false, quiet: false });
+  log.start({});
+  expect(log.current()).toMatchObject({ recording: true, quiet: false });
+});
+
+it("writes the same in the log on this phone and in the one that goes to the server", async () => {
+  const [a, b] = [new CameraLog(memory().pieces, () => 1), new CameraLog(memory().pieces, () => 1)];
+  const both = bothLogs(a, b);
+  for (const log of [a, b]) log.start({});
+  both.frame(seen([0, -102, "T20", 0.9]), 1920, 1080);
+  both.twenty({ said: true, slant: 1 });
+  both.saw({ type: "takeout" }, true);
+  both.light({ light: 170, dark: 30, noise: 2 });
+  both.sent({ type: "takeout", id: "o1", op: "o1", expect: { game: "g1", turn: 3, darts: 3 } });
+  both.received({ type: "ack", op: "o1" });
+  const all = await lines(a);
+  expect(all.map((l) => l.type)).toEqual([
+    ...["start", "camera", "board", "frame", "twenty", "saw", "light", "sent", "answer"],
+  ]);
+  expect(await lines(b)).toEqual(all);
+  // Without a phone that sends it.
+  bothLogs(a, undefined).light({ light: 1, dark: 1, noise: 1 });
+  expect(await lines(a)).toHaveLength(10);
 });

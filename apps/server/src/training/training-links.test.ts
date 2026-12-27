@@ -127,13 +127,18 @@ it("asks for a link and for a real yes, and not too often", async () => {
   expect((await s.owner("GET", "/")).statusCode).toBe(200);
 });
 
-it("doesn't use the link up for a phone that is on already", async () => {
+it("takes a phone that is on already for the same one: it may never have heard that it was turned on", async () => {
   const s = await start();
-  const { key } = await s.addPhone();
+  const key = newKey();
+  const first = (await yes(s, (await makeLink(s)).token, key, true)).json<{ id: number }>();
+  // By then its first link is too old to ask again with.
+  s.clock.now += HOUR;
   const { token } = await makeLink(s);
-  expect((await yes(s, token, key)).statusCode).toBe(410);
-  expect(await look(s, token)).toBe(204);
-  expect(await me(s, key)).toMatchObject({ link: false, allows: true });
+  const res = await yes(s, token, key);
+  expect([res.statusCode, res.json<{ id: number }>().id]).toEqual([201, first.id]);
+  expect(await me(s, key)).toMatchObject({ link: true, allows: false });
+  expect(await look(s, token)).toBe(410);
+  expect((await s.overview()).phones).toHaveLength(1);
 });
 
 it("lets the phone's user decide about training, and the owner only be stricter", async () => {
@@ -149,8 +154,11 @@ it("lets the phone's user decide about training, and the owner only be stricter"
   const allow = async (key: string, allows: unknown) =>
     (await s.ask("PATCH", "/phone", `Bearer ${key}`, { allows })).statusCode;
   expect(await state(phone.id)).toEqual([false, true]);
-  expect(await strict(phone.id, false)).toBe(409);
-  expect(await state(phone.id)).toEqual([false, true]);
+  // His own box, which he can also untick. It stays only for testing: the phone's user wants that.
+  for (const on of [true, false]) {
+    expect(await strict(phone.id, on)).toBe(204);
+    expect((await s.overview()).phones[0]).toMatchObject({ strict: on, allows: false, testOnly: true });
+  }
   // In advance: it stays so when its user allows it later.
   expect(await strict(phone.id, true)).toBe(204);
   expect(await allow(phone.key, true)).toBe(204);
@@ -205,21 +213,60 @@ it("keeps what is only for testing out of the training folder, and says when bot
   await s.owner("PATCH", `/evenings/${evening!.id}`, { testOnly: true });
   expect((await names()).every((f) => f.startsWith("test-only/") && !f.includes("split"))).toBe(true);
   await s.owner("PATCH", `/evenings/${evening!.id}`, { testOnly: false });
+  // Unticking the owner's box makes no difference while the phone's user only allows testing.
+  for (const testOnly of [true, false]) await s.owner("PATCH", `/phones/${friend.id}`, { testOnly });
+  expect((await names()).filter((f) => f.startsWith("training/")).join()).not.toContain("-B-");
   // It counts for what was sent before, too.
   await s.ask("PATCH", "/phone", `Bearer ${friend.key}`, { allows: true });
   expect((await names()).every((f) => f.startsWith("training/") && !f.includes("split"))).toBe(true);
 });
 
-it("fixes an evening of phones that are all only for testing", async () => {
+it("says that an evening changed since the download when something of it is only for testing now, or no longer", async () => {
+  const s = await start();
+  const friend = await s.addPhoneByLink(true);
+  const own = await s.addPhone();
+  await s.send(friend.key);
+  await s.send(own.key);
+  const [{ id }] = (await s.overview()).evenings as unknown as [{ id: string }];
+  const downloaded = async () => (await s.overview()).evenings[0]!.downloaded;
+  const allow = (allows: boolean) => s.ask("PATCH", "/phone", `Bearer ${friend.key}`, { allows });
+  const strict = (testOnly: boolean) => s.owner("PATCH", `/phones/${friend.id}`, { testOnly });
+  const evening = (testOnly: boolean) => s.owner("PATCH", `/evenings/${id}`, { testOnly });
+  for (const [what, change, expected] of [
+    ["the user says no", () => allow(false), "changed"],
+    ["and no once more", () => allow(false), "yes"],
+    // It was that already.
+    ["the owner is strict too", () => strict(true), "yes"],
+    ["the user says yes, but the owner is strict", () => allow(true), "yes"],
+    ["the owner isn't any more", () => strict(false), "changed"],
+    ["the whole evening", () => evening(true), "changed"],
+    ["a phone of an evening that is only for testing", () => strict(true), "yes"],
+    ["not the whole evening any more", () => evening(false), "changed"],
+  ] as const) {
+    await s.unzipped();
+    expect(await downloaded(), what).toBe("yes");
+    await change();
+    expect(await downloaded(), what).toBe(expected);
+  }
+});
+
+it("keeps the owner's own choice for an evening apart from what its phones allow", async () => {
   const s = await start();
   const friend = await s.addPhoneByLink();
   await s.send(friend.key);
   const evening = async () => (await s.overview()).evenings[0]!;
   const { id } = await evening();
-  expect(await evening()).toMatchObject({ testOnly: true, test: true });
-  expect((await s.owner("PATCH", `/evenings/${id}`, { testOnly: false })).statusCode).toBe(409);
+  const folders = async () => [...(await s.unzipped()).keys()].slice(1).map((f) => f.split("/")[0]);
+  const choose = async (testOnly: boolean) => (await s.owner("PATCH", `/evenings/${id}`, { testOnly })).statusCode;
+  expect(await evening()).toMatchObject({ testOnly: false, test: false, testPhones: [friend.id] });
+  expect(new Set(await folders())).toEqual(new Set(["test-only"]));
+  // In advance: it stays so when the phone's user allows training later.
+  expect(await choose(true)).toBe(204);
   await s.ask("PATCH", "/phone", `Bearer ${friend.key}`, { allows: true });
-  expect(await evening()).toMatchObject({ testOnly: false, test: false });
+  expect(await evening()).toMatchObject({ testOnly: true, testPhones: [] });
+  expect(new Set(await folders())).toEqual(new Set(["test-only"]));
+  expect(await choose(false)).toBe(204);
+  expect(new Set(await folders())).toEqual(new Set(["training"]));
 });
 
 it("lets a phone stop and delete everything of itself, and says whether there are copies", async () => {

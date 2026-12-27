@@ -149,6 +149,19 @@ const MIGRATIONS = [
   ALTER TABLE phones ADD COLUMN link INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE phones ADD COLUMN allows INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE phones ADD COLUMN strict INTEGER NOT NULL DEFAULT 0;`,
+  // So that someone's delete, or no, also reaches what isn't on this server any more.
+  // - `off_key`: of a phone that was stopped or removed. With it, it can only ask what is left of it, and delete that.
+  // - `downloaded`: something of the phone was in a download, ever.
+  // - copied: which phones were in the downloads of an evening, until that phone's part is deleted.
+  // - lost: evenings with a copy that are gone here, while nobody deleted them.
+  `ALTER TABLE phones ADD COLUMN off_key TEXT;
+  CREATE UNIQUE INDEX phones_off_key ON phones(off_key);
+  ALTER TABLE phones ADD COLUMN downloaded INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE copied (evening TEXT NOT NULL, phone INTEGER NOT NULL, PRIMARY KEY (evening, phone)) WITHOUT ROWID;
+  CREATE INDEX copied_phone ON copied(phone);
+  CREATE TABLE lost (evening TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
+  INSERT INTO copied SELECT DISTINCT k.evening, k.phone FROM kept k JOIN evenings e ON e.id = k.evening WHERE e.downloaded >= 0;
+  UPDATE phones SET downloaded = 1 WHERE id IN (SELECT phone FROM copied);`,
 ];
 /** What of a phone is never trained on. */
 const ONLY_TESTS = "(strict = 1 OR allows = 0)";
@@ -188,7 +201,10 @@ export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone" | "enoug
 
 export interface EveningInfo {
   id: string;
-  /** Goes up with each picture, log or change of the score. Not when something is deleted. */
+  /**
+   * Goes up with each picture, log or change of the score, and when something of it is only for testing from now on, or no
+   * longer. Not when something is deleted.
+   */
   version: number;
   /** How many pictures and parts of logs there are, and how many were deleted on purpose. */
   files: number;
@@ -205,8 +221,9 @@ export interface EveningInfo {
   phones: number[];
   /** Those of which nothing may be trained on, whatever `testOnly` says. */
   testPhones: number[];
+  /** What the owner of the server chose for the evening. */
   testOnly: boolean;
-  /** People scored by hand here, or all its phones are only for testing: so it stays test only. */
+  /** People scored by hand here, so it stays test only. */
   test: boolean;
   going: boolean;
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
@@ -220,6 +237,8 @@ export interface EveningInfo {
 export interface GoneEvening {
   id: string;
   copies: boolean;
+  /** Nobody deleted it: this server lost it. */
+  lost: boolean;
   takenBack: TakenBack[];
 }
 
@@ -235,7 +254,7 @@ export interface TakenBack {
 export interface PhoneInfo {
   id: number;
   addedAt: number;
-  /** False once it was removed: then it is only here for its pictures and logs. */
+  /** False once it was stopped or removed: then it is only here for its pictures and logs, or for copies of them. */
   on: boolean;
   pictures: number;
   last: number | null;
@@ -326,7 +345,7 @@ export class TrainingStore {
     const check = sha256(salt + code).toString("hex");
     if (this.setting("code") === check) return;
     this.transaction(() => {
-      this.run("UPDATE phones SET key_hash = NULL");
+      this.run("UPDATE phones SET off_key = key_hash, key_hash = NULL WHERE key_hash IS NOT NULL");
       this.run("DELETE FROM links");
       for (const [name, value] of Object.entries({ salt, code: check }))
         this.run(
@@ -379,9 +398,15 @@ export class TrainingStore {
     // Nothing older is taken.
     this.run("DELETE FROM deleted_evenings WHERE at < ?", this.now() - LINKED_MS);
     this.run("DELETE FROM deleted_prints WHERE at < ?", this.now() - PRINTS_KEPT_MS);
-    this.run("DELETE FROM gone WHERE at < ?", this.now() - PRINTS_KEPT_MS);
+    // Not while a phone's part of the copy can still be deleted.
+    for (const table of ["gone", "lost"])
+      this.run(
+        `DELETE FROM ${table} WHERE at < ? AND evening NOT IN (SELECT evening FROM copied)`,
+        this.now() - PRINTS_KEPT_MS,
+      );
     this.run(
-      "DELETE FROM taken_back WHERE evening NOT IN (SELECT evening FROM gone) AND evening NOT IN (SELECT id FROM evenings)",
+      `DELETE FROM taken_back WHERE evening NOT IN
+         (SELECT evening FROM gone UNION SELECT evening FROM lost UNION SELECT id FROM evenings)`,
     );
     this.run("DELETE FROM test_rooms WHERE last < ?", this.now() - LINKED_MS);
     // Longer than its pictures can take: one that is no longer known here would be trained on.
@@ -405,15 +430,36 @@ export class TrainingStore {
     return this.codeHash !== undefined && timingSafeEqual(sha256(code), this.codeHash);
   }
 
-  /** Lets a phone in. Only the phone gets its key; the server keeps a hash. */
-  addPhone(): { id: number; key: string; deletes: number } {
-    const key = randomBytes(32).toString("base64url");
+  /**
+   * Lets a phone in. Only the phone has its key; the server keeps a hash. `key`: the one it had when it was on before.
+   */
+  addPhone(key = randomBytes(32).toString("base64url")): { id: number; key: string; deletes: number; link: boolean } {
+    return this.transaction(() => {
+      const phone = this.letIn(key);
+      return { ...phone, key, link: this.all("SELECT 1 FROM phones WHERE id = ? AND link = 1", phone.id).length > 0 };
+    });
+  }
+
+  /**
+   * A new phone, or one that was on before, by its key. That stays the same phone: so all it ever sent can be deleted
+   * from it, and what its user and the owner chose for it stays.
+   */
+  private letIn(key: string): { id: number; deletes: number } {
+    const print = sha256(key).toString("hex");
+    const known = this.phoneOf(key) ?? this.phoneOf(key, "off");
     // Not one that a phone had before, also not this one: something from then can still be waiting on it.
     const deletes = this.nextNumber();
-    const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO phones (key_hash, added_at, deletes) VALUES (?, ?, ?)")
-      .run(sha256(key).toString("hex"), this.now(), deletes);
-    return { id: Number(lastInsertRowid), key, deletes };
+    if (known === null) {
+      const { lastInsertRowid } = this.db
+        .prepare("INSERT INTO phones (key_hash, added_at, deletes) VALUES (?, ?, ?)")
+        .run(print, this.now(), deletes);
+      return { id: Number(lastInsertRowid), deletes };
+    }
+    this.run(
+      "UPDATE phones SET key_hash = ?, off_key = NULL, added_at = ?, deletes = ? WHERE id = ?",
+      ...[print, this.now(), deletes, known],
+    );
+    return { id: known, deletes };
   }
 
   /** For one other phone, in the place of a link that waits. Only its print is kept, so it can be seen once. */
@@ -461,23 +507,19 @@ export class TrainingStore {
 
   /**
    * Lets a phone in with a link, which is used up then. The phone chose `key` itself. So when it didn't get the answer it
-   * asks again with the same one, and nobody else can. Null when the link doesn't work, or no longer.
+   * asks again with the same one, and nobody else can. A phone that was on before uses its key from then. Null when the
+   * link doesn't work, or no longer.
    */
   addPhoneByLink(token: string, key: string, allows: boolean): { id: number; deletes: number } | null {
     const [hash, print] = [sha256(token).toString("hex"), sha256(key).toString("hex")];
     return this.transaction(() => {
       this.dropOldLinks();
       if (this.linkWorks(token)) {
-        const deletes = this.nextNumber();
-        // The key is of a phone that is on already. That one needs no link.
-        const added = this.run(
-          "INSERT OR IGNORE INTO phones (key_hash, added_at, deletes, link, allows) VALUES (?, ?, ?, 1, ?)",
-          ...[print, this.now(), deletes, Number(allows)],
-        );
-        if (added === 0) return null;
-        const id = this.phoneOf(key)!;
-        this.run("UPDATE links SET phone = ?, used_at = ? WHERE hash = ?", id, this.now(), hash);
-        return { id, deletes };
+        const phone = this.letIn(key);
+        // The link's user decides from now on, also about what this phone sent before.
+        this.mark(phone.id, "UPDATE phones SET link = 1, allows = ? WHERE id = ?", allows);
+        this.run("UPDATE links SET phone = ?, used_at = ? WHERE hash = ?", phone.id, this.now(), hash);
+        return phone;
       }
       const [again] = this.all<{ id: number; deletes: number }>(
         "SELECT p.id, p.deletes FROM links l JOIN phones p ON p.id = l.phone WHERE l.hash = ? AND p.key_hash = ?",
@@ -485,23 +527,35 @@ export class TrainingStore {
         print,
       );
       // Only stricter: this can be an old request that comes in late, after its user said no.
-      if (again && !allows) this.setAllows(again.id, false);
+      if (again && !allows) this.run("UPDATE phones SET allows = 0 WHERE id = ?", again.id);
       return again ?? null;
     });
   }
 
   /** The phone's own user says whether it may be trained on. Not for a phone that was turned on with the code. */
   setAllows(phone: number, allows: boolean): boolean {
-    return this.run("UPDATE phones SET allows = ? WHERE id = ? AND link = 1", Number(allows), phone) > 0;
+    return this.transaction(() => this.mark(phone, "UPDATE phones SET allows = ? WHERE id = ? AND link = 1", allows));
   }
 
-  /** The owner of the server can be stricter than the phone's user, also in advance, and never looser. */
-  setPhoneTestOnly(phone: number, testOnly: boolean): "done" | "gone" | "fixed" {
-    const [p] = this.all<{ allows: number }>("SELECT allows FROM phones WHERE id = ?", phone);
-    if (!p) return "gone";
-    if (!p.allows && !testOnly) return "fixed";
-    this.run("UPDATE phones SET strict = ? WHERE id = ?", Number(testOnly), phone);
-    return "done";
+  /**
+   * The owner's own choice, apart from what the phone's user allows: only when both are fine with it is it trained on. So
+   * the owner can be stricter, and never looser. False when there is no such phone.
+   */
+  setPhoneTestOnly(phone: number, testOnly: boolean): boolean {
+    return this.transaction(() => this.mark(phone, "UPDATE phones SET strict = ? WHERE id = ?", testOnly));
+  }
+
+  /** Its evenings are changed when that makes a difference: a download from before has it in the other folder. */
+  private mark(phone: number, sql: string, on: boolean): boolean {
+    const isTest = () => this.all(`SELECT 1 FROM phones WHERE id = ? AND ${ONLY_TESTS}`, phone).length > 0;
+    const before = isTest();
+    const found = this.run(sql, Number(on), phone) > 0;
+    if (isTest() !== before)
+      this.run(
+        "UPDATE evenings SET version = version + 1 WHERE test_only = 0 AND id IN (SELECT evening FROM kept WHERE phone = ?)",
+        phone,
+      );
+    return found;
   }
 
   /** One counter for all phones, that only goes up: no number comes back. */
@@ -514,14 +568,23 @@ export class TrainingStore {
     );
   }
 
-  phoneOf(key: string): number | null {
+  /** "off": of a phone that was stopped or removed. With that key it may only do what `left` and `delete` do. */
+  phoneOf(key: string, state: "on" | "off" = "on"): number | null {
+    const column = state === "on" ? "key_hash" : "off_key";
     const hash = sha256(key).toString("hex");
-    return this.all<{ id: number }>("SELECT id FROM phones WHERE key_hash = ?", hash)[0]?.id ?? null;
+    return this.all<{ id: number }>(`SELECT id FROM phones WHERE ${column} = ?`, hash)[0]?.id ?? null;
   }
 
-  /** Its key stops working. Its pictures stay. */
+  /** What there is of a phone: on this server, and in copies that a script fetched and can still delete. */
+  left(phone: number): { on: boolean; server: boolean; copies: boolean } {
+    const some = (table: string) => this.all(`SELECT 1 FROM ${table} WHERE phone = ? LIMIT 1`, phone).length > 0;
+    return { on: this.isOn(phone), server: some("kept"), copies: some("copied") };
+  }
+
+  /** It can't send anything any more. Its pictures stay, and its key is only good to ask about them and delete them. */
   removePhone(id: number): boolean {
-    const removed = this.run("UPDATE phones SET key_hash = NULL WHERE id = ? AND key_hash IS NOT NULL", id) > 0;
+    const removed =
+      this.run("UPDATE phones SET off_key = key_hash, key_hash = NULL WHERE id = ? AND key_hash IS NOT NULL", id) > 0;
     this.dropGonePhones();
     return removed;
   }
@@ -842,8 +905,14 @@ export class TrainingStore {
     return this.all<{ version: number }>("SELECT version FROM evenings WHERE id = ?", evening)[0]?.version ?? 0;
   }
 
-  setDownloaded(evening: string, version: number): void {
-    this.run("UPDATE evenings SET downloaded = ? WHERE id = ?", version, evening);
+  /** `phones`: those that are in the file. */
+  setDownloaded(evening: string, version: number, phones: readonly number[]): void {
+    this.transaction(() => {
+      this.run("UPDATE evenings SET downloaded = ? WHERE id = ?", version, evening);
+      for (const phone of phones)
+        if (this.run("UPDATE phones SET downloaded = 1 WHERE id = ?", phone) > 0)
+          this.run("INSERT OR IGNORE INTO copied VALUES (?, ?)", evening, phone);
+    });
   }
 
   /** Everything about one evening. */
@@ -952,7 +1021,6 @@ export class TrainingStore {
     return rows.map(({ test_only, test, ...e }) => {
       const phones = this.phonesOf(e.id);
       const testPhones = phones.filter((id) => tests.has(id));
-      const fixed = test === 1 || testPhones.length === phones.length;
       return {
         ...e,
         phones,
@@ -962,8 +1030,8 @@ export class TrainingStore {
           e.id,
         ),
         takenBack: this.takenBack(e.id),
-        testOnly: test_only === 1 || fixed,
-        test: fixed,
+        testOnly: test_only === 1,
+        test: test === 1,
         going: this.now() - e.to < EVENING_GAP_MS,
       };
     });
@@ -976,9 +1044,12 @@ export class TrainingStore {
   }
 
   goneEvenings(): GoneEvening[] {
-    return this.all<{ id: string; copies: number }>("SELECT evening AS id, copies FROM gone").map(({ id, copies }) => ({
+    return this.all<{ id: string; copies: number; lost: number }>(
+      "SELECT evening AS id, copies, 0 AS lost FROM gone UNION ALL SELECT evening, 0, 1 FROM lost",
+    ).map(({ id, copies, lost }) => ({
       id,
       copies: copies === 1,
+      lost: lost === 1,
       takenBack: this.takenBack(id),
     }));
   }
@@ -1006,26 +1077,19 @@ export class TrainingStore {
     return { used: this.used(), max: this.maxBytes };
   }
 
-  /**
-   * `fixed`: a real test evening, of which the pictures in the training would make the test worth nothing. Or one of
-   * phones that are only for testing.
-   */
+  /** `fixed`: a real test evening. Its pictures in the training would make the test worth nothing. */
   setTestOnly(evening: string, testOnly: boolean): "done" | "gone" | "fixed" {
     const e = this.evenings().find(({ id }) => id === evening);
     if (!e) return "gone";
     if (e.test && !testOnly) return "fixed";
     this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening);
+    if (e.testOnly !== testOnly && e.testPhones.length < e.phones.length) this.changed(evening);
     return "done";
   }
 
-  /** Whether something of this phone was in a whole download: those copies stay when it is deleted here. */
+  /** Whether something of this phone was in a whole download, ever: nobody here knows what became of that. */
   wasDownloaded(phone: number): boolean {
-    return (
-      this.all(
-        "SELECT 1 FROM evenings WHERE downloaded >= 0 AND id IN (SELECT evening FROM kept WHERE phone = ?)",
-        phone,
-      ).length > 0
-    );
+    return this.all("SELECT 1 FROM phones WHERE id = ? AND downloaded = 1", phone).length > 0;
   }
 
   /**
@@ -1042,6 +1106,7 @@ export class TrainingStore {
     const whose = which.id !== undefined ? 0 : which.phone;
     const [pictures, logs] = this.transaction(() => {
       this.rememberDelete(which);
+      /** The evenings that have less now, or whose copies have to. */
       const from = new Set<string>();
       const files = SHELF.map((kind) => {
         const { table } = kind;
@@ -1050,25 +1115,32 @@ export class TrainingStore {
            ON CONFLICT DO UPDATE SET at = excluded.at`,
           ...[this.now(), ...values],
         );
-        const found = this.all<{ id: string; evening: string }>(`SELECT id, evening FROM ${table} ${where}`, ...values);
+        const found = this.all<{ id: string; evening: string; phone: number }>(
+          `SELECT id, evening, phone FROM ${table} ${where}`,
+          ...values,
+        );
         this.run(`DELETE FROM ${table} ${where}`, ...values);
-        for (const { evening } of found) {
+        for (const { evening, phone } of found) {
           this.run("UPDATE evenings SET removed = removed + 1 WHERE id = ?", evening);
           from.add(evening);
+          // The last single one of a phone: then all of it was deleted.
+          if (which.id !== undefined && !this.phonesOf(evening).includes(phone)) this.takeBack(evening, phone);
         }
         return found.map(({ id }) => this.path(kind, id));
       });
-      if (whose !== undefined)
-        for (const evening of from)
-          this.run(
-            "INSERT INTO taken_back VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1",
-            evening,
-            whose,
-          );
+      if (which.phone !== undefined)
+        for (const { evening } of this.all<{ evening: string }>(
+          "SELECT evening FROM copied WHERE phone = ? AND (?2 IS NULL OR evening = ?2)",
+          ...[which.phone, which.evening ?? null],
+        ))
+          from.add(evening);
+      if (whose !== undefined) for (const evening of from) this.takeBack(evening, whose);
+      // Unless a copy still has another phone: then that part is only gone here because the server lost it.
       this.run(
-        "INSERT OR REPLACE INTO gone SELECT id, ?, ? FROM evenings WHERE id NOT IN (SELECT evening FROM kept)",
+        `INSERT OR REPLACE INTO gone SELECT id, ?1, ?2 FROM evenings
+         WHERE id NOT IN (SELECT evening FROM kept) AND (?2 = 0 OR id NOT IN (SELECT evening FROM copied))`,
         this.now(),
-        Number(which.id !== undefined || which.phone !== undefined),
+        Number(whose !== undefined),
       );
       this.dropEmptyEvenings();
       return files as [string[], string[]];
@@ -1079,6 +1151,17 @@ export class TrainingStore {
     await Promise.all(files.map((file) => rm(file, { force: true }).catch(() => undefined)));
     if (files.length > 0) this.emptyLog();
     return pictures.length;
+  }
+
+  /** For the copies of an evening, also when nothing of it is here any more. 0 as the phone: a single picture. */
+  private takeBack(evening: string, phone: number): void {
+    this.run(
+      "INSERT INTO taken_back VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1",
+      ...[evening, phone],
+    );
+    this.run("DELETE FROM copied WHERE evening = ? AND phone = ?", evening, phone);
+    // Whoever has a copy gets the full time again to hear of it.
+    for (const table of ["gone", "lost"]) this.run(`UPDATE ${table} SET at = ? WHERE evening = ?`, this.now(), evening);
   }
 
   /** For what is still on its way, or waits on a phone. */
@@ -1109,11 +1192,18 @@ export class TrainingStore {
   }
 
   private dropEmptyEvenings(): void {
+    this.run(
+      `INSERT OR IGNORE INTO lost SELECT id, ? FROM evenings WHERE id NOT IN (SELECT evening FROM kept)
+         AND id NOT IN (SELECT evening FROM gone) AND id IN (SELECT evening FROM copied)`,
+      this.now(),
+    );
     this.run("DELETE FROM evenings WHERE id NOT IN (SELECT evening FROM kept)");
   }
 
-  /** A removed phone is only remembered for as long as it has pictures or logs. */
+  /** One that is off is only remembered for as long as there is something of it, here or in a copy. */
   private dropGonePhones(): void {
-    this.run("DELETE FROM phones WHERE key_hash IS NULL AND id NOT IN (SELECT phone FROM kept)");
+    this.run(
+      "DELETE FROM phones WHERE key_hash IS NULL AND id NOT IN (SELECT phone FROM kept UNION SELECT phone FROM copied)",
+    );
   }
 }
