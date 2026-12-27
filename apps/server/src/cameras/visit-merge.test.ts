@@ -406,6 +406,45 @@ describe("times that say nothing, and doubles", () => {
   });
 });
 
+describe("something that a person said was never a dart", () => {
+  /** Camera a saw it, 0.4 sure, and somebody took it out. */
+  const removed = () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", seen(0, -100, 0, 0.4), others);
+    m.takenOut(0);
+    expect(m.darts).toEqual([]);
+    return m;
+  };
+
+  it("doesn't come back when another camera sees it as well, about as surely", () => {
+    expect(removed().report("b", seen(3, -98, 5000, 0.49), others)).toEqual({ changes: [], outcome: "merged" });
+    // A detector that gives no confidence: nobody knows.
+    const { confidence: _, ...unsaid } = seen(3, -98, 5000);
+    expect(removed().report("b", unsaid, others).changes).toEqual([]);
+    const m = new VisitMerge(chosen);
+    m.report("a", unsaid, others);
+    m.takenOut(0);
+    expect(m.report("b", seen(3, -98, 9000, 0.99), others).changes).toEqual([]);
+  });
+
+  it("doesn't keep out a real dart that only the other camera sees there", () => {
+    const m = removed();
+    expect(m.report("b", seen(3, -98, 5000, 0.5), others).outcome).toBe("counted");
+    expect(m.report("a", seen(60, 60, 9000), others).outcome).toBe("counted");
+    expect(m.report("b", seen(60, 60, 9100), others).outcome).toBe("merged");
+    expect(m.darts).toHaveLength(2);
+  });
+
+  it("stays what it was for a camera that had seen it better before that", () => {
+    const m = new VisitMerge(chosen);
+    m.report("a", seen(0, -100, 0, 0.4), others);
+    m.report("b", seen(2, -100, 300, 0.7), others);
+    m.takenOut(0);
+    expect(m.report("b", seen(60, 60, 9000), others).outcome).toBe("counted");
+    expect(m.darts).toHaveLength(1);
+  });
+});
+
 describe("a dart next to a wire, which cameras read differently", () => {
   /** By its distance from the wire between T20 and T1, as in sighting.test.ts. */
   const wire = (mm: number, at: number, confidence = 0.9) => {

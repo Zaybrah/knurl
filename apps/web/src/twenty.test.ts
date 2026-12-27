@@ -85,6 +85,21 @@ describe("at the start", () => {
   });
 });
 
+it("says once that the board is somewhere else, also when the check there agrees", () => {
+  const s = setup(true);
+  s.look(board(), 5);
+  expect(s.twenty.hasMoved()).toBe(false);
+  // It trembles, and somebody's arm moves it for a moment.
+  s.look(board(0, 8), 3);
+  s.look(board(0, 40), 2);
+  s.look(board(), 10);
+  expect(s.twenty.hasMoved()).toBe(false);
+  s.look(board(0, 40), 10);
+  expect([s.twenty.hasMoved(), s.twenty.hasMoved()]).toEqual([true, false]);
+  s.look(board(0, 40), 10);
+  expect(s.twenty.hasMoved()).toBe(false);
+});
+
 describe("while it doubts", () => {
   it("looks again every 3 seconds, so that the camera has time for the rest", () => {
     const s = setup(false);
