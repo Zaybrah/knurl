@@ -412,7 +412,9 @@ test("a board that is small in the picture gives a hint, only while waiting for 
   await camera.waitForTimeout(2500);
   await expect(hint).toBeEmpty();
   await expect(instruction).toBeVisible();
-  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
+  // Its text, also below the longest instruction: people have to see that there is more.
+  const below = (await camera.getByText("Camera settings", { exact: true }).boundingBox())!;
+  expect(below.y + below.height / 2 + 10).toBeLessThanOrEqual(568);
   await shot(camera, "stands-well-320x568");
   await camera.evaluate(() => void Object.assign(window, { small: true }));
   await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });

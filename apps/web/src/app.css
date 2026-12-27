@@ -2065,7 +2065,7 @@ a {
 }
 /* No game to score: the same picture, large enough to aim the phone. */
 .camera-model[data-state="aiming"] {
-  --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 305px));
+  --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 320px));
 }
 /* Smaller while it asks for the number between the blue lines, so that the answers are in view. In landscape there is
    room beside it, and what is there goes first. */
