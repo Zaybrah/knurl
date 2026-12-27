@@ -717,6 +717,54 @@ describe("when something goes wrong", () => {
   });
 });
 
+describe("the computer in Cricket", () => {
+  const cricket = (more: object = {}) =>
+    ({
+      ...{ kind: "cricket", players: ["Ann", "Computer 40"], mode: "standard", computer: { player: 1, average: 40 } },
+      ...more,
+    }) as Config;
+
+  it("plays by itself, and nobody and no camera counts in its turn", () => {
+    const g = setup(cricket());
+    const c = g.camera("a");
+    c.sees(...T20);
+    expect(c.seesOut()).toBe("changed");
+    expect(g.player()).toBe(1);
+    expect(c.sees(...S20)).toBe("late");
+    expect(c.seesOut()).toBe("late");
+    expect(g.tap("T20")).toEqual(["turn-closed: The computer is throwing"]);
+    expect(g.next()).toMatch("turn-closed");
+    vi.advanceTimersByTime(ITS_TURN);
+    expect(g.player()).toBe(0);
+    expect(g.log().turns.map(dartsIn)).toEqual([3, 3, 0]);
+    // What the camera sees next is Ann's.
+    c.watching();
+    c.sees(...T20);
+    expect(g.turns()).toEqual(["T20", expect.any(String), "T20"]);
+    expectOwnDarts(g.phone.state().game!.id, g.log());
+  });
+
+  it("plays whole matches, also with an undo and a restart, and throws no dart but its own", BUSY, () => {
+    for (let n = 0; n < 12; n++) {
+      const r = generatorFor(`cricket ${n}`);
+      const mode = n % 2 ? "cutthroat" : "standard";
+      const g = setup(cricket({ mode, legs: 2, computer: { player: 1, average: 80 } }), {}, `cricket ${n} `);
+      for (let i = 0; i < 2000 && !gameState(g.log()).finished; i++) {
+        const s = gameState(g.log());
+        if (s.legWinner !== null || (s.currentPlayer === 0 && s.turnClosed)) g.next();
+        else if (s.currentPlayer === 0)
+          g.tap((["T20", "T19", "T18", "T17", "T16", "T15", "DB"] as const)[Math.floor(r() * 7)]!);
+        else vi.advanceTimersByTime(ITS_TURN);
+        if (r() < 0.02) g.phone.send({ type: "undo" });
+        if (r() < 0.02) g.restart();
+      }
+      expect(gameState(g.log()).finished, `match ${n}`).toBe(true);
+      expectOwnDarts(g.phone.state().game!.id, g.log());
+      vi.clearAllTimers();
+    }
+  });
+});
+
 /** Two cameras that both see four darts of Ann, before she pulls them. */
 it("goes on asking to check her darts while the computer throws, until she throws again", () => {
   const g = setup();

@@ -12,6 +12,7 @@ export {
   computerTarget,
   type ComputerSituation,
 } from "./computer";
+export { cricketTarget } from "./computer-cricket";
 export { engineStats } from "./engine";
 export { bobs27Target } from "./bobs27";
 export { hitsClockTarget } from "./clock";

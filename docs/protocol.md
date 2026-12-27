@@ -113,7 +113,7 @@ Starts a new game in the room, replacing any unfinished one.
 
 1–6 players, names of 1–24 characters. `legs` makes it a match: first to that many legs (1–11). Defaults: `legs` 1, `inMode` `straight`, `outMode` `double`, `mode` `standard`. `outMode` `double` finishes on a double or the double bull. `master` also allows trebles, and `straight` allows any segment. In cut-throat Cricket, extra marks score points for the opponents who have not closed that number.
 
-**The computer** can be one of the players in X01, with at least one person: `"computer": { "player": 1, "average": 40 }` in the config. `player` is its index in `players`, and `average` is how good it is: what it scores with three darts on average, a whole number from 20 to 100. Its name is an ordinary name and says nothing. Its darts can't be corrected. The field is optional: a page that doesn't know it shows a usual player.
+**The computer** can be one of the players in X01 and Cricket, with at least one person: `"computer": { "player": 1, "average": 40 }` in the config. `player` is its index in `players`, and `average` is how good it is: what it scores with three darts on average in 501, a whole number from 20 to 100. In Cricket it throws just as well: about 1.8 marks per round for 40, and 4 for 80. There it closes 20 down to 15 and then the bull, and scores when it is behind. Its name is an ordinary name and says nothing. Its darts can't be corrected. The field is optional: a page that doesn't know it shows a usual player.
 
 The server throws for it, so it plays whichever screens are open, and stops while nobody is connected:
 

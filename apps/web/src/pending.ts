@@ -1,7 +1,15 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
 import type { CameraView } from "./cameraView";
 import { isComputersTurn } from "./computersTurn";
-import { dartsIn, turnDarts, windowState, type Dart, type EnteredVisit, type GameState } from "@knurl/rules";
+import {
+  computerOf,
+  dartsIn,
+  turnDarts,
+  windowState,
+  type Dart,
+  type EnteredVisit,
+  type GameState,
+} from "@knurl/rules";
 
 /** Where a queued command was meant to go: the game, and the turn and darts in it when it was made. */
 export interface Expect {
@@ -35,7 +43,7 @@ export function withPending(snapshot: GameSnapshot, pending: readonly QueuedComm
   const mine = pending.filter((c) => c.expect.game === snapshot.id);
   if (mine.length === 0) return { game: windowState(window), waiting: () => false };
   const turns = [...window.turns];
-  const hasComputer = snapshot.config.kind === "x01" && snapshot.config.computer !== undefined;
+  const hasComputer = computerOf(snapshot.config) !== undefined;
   for (const c of mine) {
     const now = hasComputer && windowState({ ...window, turns });
     if (now && isComputersTurn(now) && (c.type !== "takeout" || c.view || now.legWinner === null)) continue;

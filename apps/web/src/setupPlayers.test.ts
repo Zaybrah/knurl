@@ -25,6 +25,10 @@ it("begins with two places, or with who played last, also when that was the comp
   const last = x01(["Computer 70", "Ann"], { player: 0, average: 70 });
   expect(rowsFrom(last)).toEqual([{ average: 70 }, { name: "Ann" }]);
   expect(averageFrom(last)).toBe(70);
+  // Also from Cricket, where no page offers it yet.
+  const cricket = { kind: "cricket", players: ["Ann", "Computer 60"], mode: "standard", legs: 1 } as const;
+  const withIt = { ...cricket, players: [...cricket.players], computer: { player: 1, average: 60 } };
+  expect([rowsFrom(withIt), averageFrom(withIt)]).toEqual([[{ name: "Ann" }, { average: 60 }], 60]);
   // The name says nothing.
   expect(rowsFrom(x01(["Ann", "Computer 40"]))).toEqual(names("Ann", "Computer 40"));
   expect(rowsFrom({ kind: "cricket", players: ["Ann"], mode: "standard", legs: 1 })).toEqual(names("Ann"));
