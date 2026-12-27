@@ -313,7 +313,9 @@ export function CameraModelPage({
                     type="button"
                     className="camera-status__ask"
                     aria-label={
-                      counting.others ? `${counting.status}. Board empty? Count again` : `${counting.status} Count again`
+                      counting.others
+                        ? `${counting.status}. Board empty? Count again`
+                        : `${counting.status} Count again`
                     }
                     onClick={isEmpty}
                   >

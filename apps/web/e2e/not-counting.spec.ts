@@ -218,7 +218,9 @@ test("only the top bar says that one of two cameras doesn't count", async ({ pag
 });
 
 for (const [size, viewport] of Object.entries({ "320x568": SIZES["320x568"], "568x320": { width: 568, height: 320 } }))
-  test(`a phone beside a camera that counts begins with one press, or with the next turn: ${size}`, async ({ browser }) => {
+  test(`a phone beside a camera that counts begins with one press, or with the next turn: ${size}`, async ({
+    browser,
+  }) => {
     test.setTimeout(180_000);
     const p = await phone(browser, { viewport, chose: "model", dart: false });
     await expect(p.status).toHaveText("Board found", { timeout: 30_000 });

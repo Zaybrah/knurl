@@ -92,7 +92,9 @@ type Room = ReturnType<typeof room>;
 /** A phone with the camera page open. */
 function camera({ join, clock, cameras }: Pick<Room, "join" | "clock" | "cameras">) {
   let id = 0;
-  const newId = () => `c${cameras.length}-${id++}`;
+  // Of its own: the server takes the same one twice for a message that was sent again.
+  const me = cameras.length;
+  const newId = () => `c${me}-${id++}`;
   const inbox: ServerMessage[] = [];
   let session: ReturnType<typeof join> | null = null;
   let synced = false;

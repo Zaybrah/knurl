@@ -107,8 +107,7 @@ export function Scoreboard({ code }: { code: string }) {
   const hasRemote = room.members.some((m) => m.role === "remote");
   // Without a press the game doesn't go on, so that comes first.
   const asks =
-    (isStuck || room.dartsOut === game.turnIndex) &&
-    `Darts out? ${hasRemote ? "Press Next" : "Press it on the phone"}`;
+    (isStuck || room.dartsOut === game.turnIndex) && `Darts out? ${hasRemote ? "Press Next" : "Press it on the phone"}`;
   const finish =
     !room.testEvening && peopleFinish(room.members, shown, game.turnIndex)
       ? tapOnTv(1, hasRemote)
