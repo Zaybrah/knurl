@@ -319,8 +319,8 @@ const thrownIn = (turns: readonly TurnSummary[]) =>
 
 /**
  * How many darts thrown after this one a correction takes away (see correctDart), and what that does to the leg: it is
- * won with it, or not won any more ("back"). `winner`: who wins it then. In Cricket that can be another player, in a later turn. Null when they go because of a bust. `dart` is null when it is taken out (see
- * removeDart); that one itself isn't a dart that is lost. For a page, so from the current leg: `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
+ * won with it, or not won any more ("back"). Null when they go because of a bust. `winner`: who wins with it. In Cricket
+ * that can be another player, in a later turn. `dart` is null when it is taken out (see removeDart); that one itself isn't a dart that is lost. For a page, so from the current leg: `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
  * X01. In another game any other segment there counts as the most that it can take away.
  */
 export function dartsLostBy(
