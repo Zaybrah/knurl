@@ -32,6 +32,7 @@ const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
     ...{ status: "ready", waiting: false, settling: false, darts: 0, over: false, fourth: false, connected: true },
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
     ...{ maybeOut: false, doubtsTwenty: false, leftToPeople: false, anotherCounts: false, missing: false },
+    notAdded: null,
     computer: null,
     players: 2,
     ...o,
@@ -326,6 +327,7 @@ it("knows for how long the darts were out of sight when the doubt began, and for
 it("asks to look for a dart that it left out, after what comes first", () => {
   const MISSING = { status: "Dart missing?", line: "Not in the score? Tap it below." };
   const missing = (o: Parameters<typeof says>[0] = {}) => says({ missing: true, ...o });
+  expect(missing({ notAdded: ["S5"] }).status).toBe("Not added");
   expect(missing()).toEqual(MISSING);
   // Before that it has seen nothing for a while, and also when it counted the next dart.
   expect(missing({ missed: true, longWithout: true, darts: 2 })).toEqual(MISSING);
@@ -408,4 +410,28 @@ it("doesn't take the computer's darts for some that the camera missed", () => {
   expect(missedVisit("g1", game([]), once)).toBe(false);
   // Her own that were tapped in, also with a turn of the computer after them.
   expect(missedVisit("g1", game(["S1"]), once)).toBe(true);
+});
+
+it("says which darts weren't added, after what makes the camera not count or what is in the board", () => {
+  const refused = (o: Parameters<typeof says>[0] = {}) => says({ notAdded: ["T20", "S5"], ...o });
+  // The camera goes on counting.
+  expect(refused({ longWithout: true, missed: true })).toEqual({
+    status: "Not added",
+    line: "T20, S5. Check the score.",
+  });
+  const first = {
+    "Check the 20": { doubtsTwenty: true },
+    Starting: { status: "starting" },
+    "Finish this turn": { leftToPeople: true },
+    "Take old darts out": { waiting: true },
+    "Darts out?": { maybeOut: true, darts: 1 },
+    "Check the darts first": { fourth: true, darts: 3 },
+    "Take the darts out": { over: true, darts: 3 },
+    "Take all darts out": { counted: after([dart, at(2)]) },
+  } as const;
+  for (const [status, o] of Object.entries(first)) expect(refused(o).status).toBe(status);
+  // These have a status of their own above the line.
+  for (const status of ["no-board", "paused", "error", "unavailable"] as const)
+    expect(refused({ status })).toEqual({ line: "Tap darts below." });
+  expect(refused({ connected: false }).status).toBe("Counting darts");
 });

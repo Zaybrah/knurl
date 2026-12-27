@@ -13,6 +13,7 @@ import {
 import { windowState, type GameState } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
+import { notAddedAfter, type NotAdded } from "./notAdded";
 import { expectFrom, withPending, type Expect, type QueueInput, type QueuedCommand } from "./pending";
 
 /** "no-room", "room-full" and "outdated" (this page is older than the server) are final: the hook stops reconnecting. */
@@ -22,6 +23,8 @@ export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "no-room
 export interface PendingEntry {
   command: QueuedCommand;
   sent: boolean;
+  /** It was here when a connection came back, so what others did meanwhile goes before it. */
+  waited?: true;
 }
 
 /** Queued commands the server refused, with its reason. A new object for every refusal. */
@@ -68,6 +71,10 @@ export interface RoomConnection {
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
+  /** The darts that waited for a connection and were refused, also by an answer that isn't an error, as a camera gets. */
+  notAdded: NotAdded | null;
+  /** The page has said that for long enough. */
+  saidNotAdded: () => void;
   /** How often the server refused a correction, because it was another dart by then. */
   dartsChanged: number;
   /** How often the server refused an undo (see UNDO), because the game had gone on by then. */
@@ -144,6 +151,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [kept] = useState<readonly PendingEntry[]>(() => (valid ? keptQueue(code) : []));
   const [pending, setPending] = useState<readonly PendingEntry[]>(kept);
   const [dropped, setDropped] = useState<Dropped | null>(null);
+  const [notAdded, setNotAdded] = useState<NotAdded | null>(null);
+  const saidNotAdded = useCallback(() => setNotAdded(null), []);
   const [dartsChanged, setDartsChanged] = useState(0);
   const [undosRefused, setUndosRefused] = useState(0);
   const ws = useRef<WebSocket | null>(null);
@@ -266,11 +275,16 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           setWaitsForDarts(m.waitsForDarts ?? null);
           if (!synced.current) {
             synced.current = true;
+            if (pendingRef.current.length > 0) commit(pendingRef.current.map((x) => ({ ...x, waited: true as const })));
             flush();
           }
         } else if (m.type === "pong" || m.type === "video.signal") {
           // A pong is only a sign of life. The other isn't about the game.
         } else if (m.type === "ack") {
+          if (m.result === "late") {
+            const refused = pendingRef.current.filter((x) => x.command.op === m.op);
+            setNotAdded((before) => notAddedAfter(before, refused));
+          }
           commit(pendingRef.current.filter((x) => x.command.op !== m.op));
         } else {
           const i = m.id === undefined ? -1 : pendingRef.current.findIndex((x) => x.command.op === m.id);
@@ -290,7 +304,9 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           setError({ message: m.message, at: Date.now() });
           if (i >= 0) {
             // Everything queued after a refused command was made on top of it, so it goes too.
-            setDropped({ commands: pendingRef.current.slice(i).map((x) => x.command), message: m.message });
+            const refused = pendingRef.current.slice(i);
+            setDropped({ commands: refused.map((x) => x.command), message: m.message });
+            setNotAdded((before) => notAddedAfter(before, refused));
             commit(pendingRef.current.slice(0, i));
           }
         }
@@ -421,6 +437,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     turn,
     unqueueLast,
     dropped,
+    notAdded,
+    saidNotAdded,
     dartsChanged,
     undosRefused,
     send,

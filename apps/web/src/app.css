@@ -1382,6 +1382,13 @@ a {
   min-width: 0;
   padding-top: calc(var(--k-u) * 40);
 }
+/* The marks always stand below the dart: beside a short one there is room for them, and beside the others there isn't. */
+:is(.tv-cricket, .tv-cricket-all) .k-slot:not(.is-now, .is-empty) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: center;
+}
 /* At the right edge, so they stay in place when the text before them gets longer. */
 .tv-cricket-all .tv-head .k-slots {
   margin-left: auto;

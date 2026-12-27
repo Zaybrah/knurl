@@ -41,6 +41,7 @@ import type { PhoneText } from "../askFirst";
 import type { DrawnBoard } from "../drawnBoard";
 import { currentTurn } from "../format";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
+import { NOT_ADDED_MS, notAddedText } from "../notAdded";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
@@ -198,6 +199,7 @@ export function CameraModelPage({
         shown,
         game.turnIndex,
       ),
+    ...{ notAdded: room.notAdded, saidNotAdded: room.saidNotAdded },
     status,
     doubtsTwenty,
     seesBoard: status === "ready" && !lost,
@@ -425,6 +427,8 @@ function useCounting({
   othersSee,
   anotherCounts,
   missing,
+  notAdded,
+  saidNotAdded,
   status,
   doubtsTwenty,
   seesBoard,
@@ -447,6 +451,8 @@ function useCounting({
   anotherCounts: boolean;
   /** This one left out a dart in it, and no other camera can have counted that. */
   missing: boolean;
+  notAdded: RoomConnection["notAdded"];
+  saidNotAdded: () => void;
   status: ShownStatus;
   doubtsTwenty: boolean;
   /** Now, while `status` waits a few seconds before it says that the board is gone. */
@@ -476,6 +482,8 @@ function useCounting({
     seesBoard,
   );
   const unsure = longEnough && seesBoard;
+  // In a new game nobody has to repair the last one.
+  const refused = notAdded && notAdded.game === id ? notAdded.darts : null;
   const said =
     game && place
       ? countingText({
@@ -487,6 +495,7 @@ function useCounting({
             players: game.log.config.players.length,
             anotherCounts,
             missing,
+            notAdded: refused,
             waiting: waiting !== null,
             settling: !settled,
           },
@@ -498,6 +507,12 @@ function useCounting({
           missed: alone && missedVisit(place.game, game, counted),
         })
       : null;
+  // What goes first doesn't take its time away.
+  const says = refused !== null && said?.status === notAddedText(refused).status;
+  const isSaid = useAfter(refused && `${id} ${refused.length}`, NOT_ADDED_MS, says);
+  useEffect(() => {
+    if (isSaid) saidNotAdded();
+  }, [isSaid, saidNotAdded]);
   const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);
   return {
     counting: said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said,
