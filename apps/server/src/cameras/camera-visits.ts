@@ -441,12 +441,18 @@ export class CameraVisits {
     return merge;
   }
 
-  /** The turn in which the cameras saw a fourth dart: this one, or the last one until this one has a dart. */
+  /**
+   * The turn in which the cameras saw a fourth dart: this one, or the last one until this one has a dart. In a turn of the
+   * computer nobody has thrown since.
+   */
   fourthDart(state: GameState): number | undefined {
     if (state.finished) return undefined;
     const now = state.log.turns[state.turnIndex];
     const turns = [state.turnIndex];
-    if (Array.isArray(now) && now.length === 0 && state.previousTurn) turns.push(state.previousTurn.turn);
+    const isPersons = (t: { player: number }) => !isComputer(state.log.config, t.player);
+    const before = state.turns.slice(0, -1).findLast(isPersons);
+    const isEmpty = Array.isArray(now) && now.length === 0;
+    if (before && (isEmpty || !isPersons(state.turns.at(-1)!))) turns.push(before.turn);
     return turns.find((t) => this.merges.get(t)?.hasFourthDart);
   }
 

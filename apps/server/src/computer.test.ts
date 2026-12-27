@@ -6,6 +6,7 @@ import {
   gameState,
   generatorFor,
   isComputer,
+  MAX_TURNS_PER_LEG,
   segmentAt,
   segmentCenter,
   type GameLog,
@@ -697,6 +698,51 @@ describe("when something goes wrong", () => {
     expect(g.turns()).toHaveLength(2);
     expect(g.next()).toMatch("game-too-long");
   });
+
+  it("a leg that is full ends in its turn for good, but Undo still goes back to the person", () => {
+    const g = setup();
+    const { id, config } = g.phone.state().game!;
+    const visit = [1, 2, 3].map(() => ({ segment: "MISS" as const }));
+    const almost = Array.from({ length: MAX_TURNS_PER_LEG - 1 }, () => visit);
+    g.store.updateGame(id, [[]], almost, "active", null);
+    g.restart();
+    expect(config.players[g.player()]).toBe("Ann");
+    g.next();
+    vi.advanceTimersByTime(60_000);
+    const full = () => g.phone.state().game!;
+    expect([full().turns.length, full().summary.turnClosed, g.player()]).toEqual([MAX_TURNS_PER_LEG, true, 1]);
+    expect(g.next()).toMatch("game-too-long");
+    g.phone.send({ type: "undo" });
+    expect([full().turns.length, g.player()]).toEqual([MAX_TURNS_PER_LEG - 1, 0]);
+  });
+});
+
+/** Two cameras that both see four darts of Ann, before she pulls them. */
+it("goes on asking to check her darts while the computer throws, until she throws again", () => {
+  const g = setup();
+  const cameras = [g.camera("a"), g.camera("b")];
+  const pass = (ms: number) => {
+    for (let left = ms; left > 0; left -= 1000) {
+      vi.advanceTimersByTime(Math.min(left, 1000));
+      for (const c of cameras) c.watching();
+    }
+  };
+  for (const [x, y] of [T20, S20, S5, [120, 0] as const]) {
+    for (const c of cameras) c.sees(x, y);
+    pass(3000);
+  }
+  const asks = () => g.phone.state().fourthDart;
+  expect(asks()).toBe(0);
+  for (const c of cameras) c.seesOut();
+  expect(g.player()).toBe(1);
+  expect(asks()).toBe(0);
+  pass(first + between);
+  expect(dartsIn(g.log().turns[1]!)).toBe(2);
+  expect(asks()).toBe(0);
+  pass(ITS_TURN);
+  expect([g.player(), asks()]).toEqual([0, 0]);
+  g.tap("S1");
+  expect(asks()).toBeUndefined();
 });
 
 /** People who go on while the phone that counts is offline, although the screens stand still. */

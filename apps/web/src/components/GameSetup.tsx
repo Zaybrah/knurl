@@ -1,10 +1,22 @@
 import type { GameCommandInput } from "@knurl/protocol";
-import { MAX_LEGS, MAX_PLAYERS, type GameConfig } from "@knurl/rules";
+import { MAX_LEGS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { CHECKOUT_RANGE_LABELS } from "../format";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
+import {
+  averageFrom,
+  computerIn,
+  isPerson,
+  nextAverage,
+  playersOf,
+  rowsFrom,
+  withComputer,
+  withPlayer,
+  withRecent,
+  type Row,
+} from "../setupPlayers";
 import { Seg } from "./Seg";
 
 type Play = "match" | "practice";
@@ -54,23 +66,31 @@ export function GameSetup({
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
   const [legs, setLegs] = useState(previous?.legs ?? 1);
-  const [players, setPlayers] = useState<string[]>(previous?.players ?? ["Player 1", "Player 2"]);
+  const [rows, setRows] = useState<Row[]>(() => rowsFrom(previous));
+  // Kept while the computer is out of the game, for when it comes back.
+  const [average, setAverage] = useState(() => averageFrom(previous));
+  const isX01 = play === "match" && game !== "cricket";
+  const people = rows.filter(isPerson);
 
   const { load } = useJson<{ games: GameItem[] }>(code ? roomGamesUrl(code) : null);
   const key = (n: string) => n.trim().toLocaleLowerCase("en");
-  const taken = new Set(players.map(key));
+  const taken = new Set(people.map((p) => key(p.name)));
   const offered = load.kind === "done" ? recentPlayers(load.data.games).filter((n) => !taken.has(key(n))) : [];
-  // A recent player takes the first empty or "Player 2"-style place, else a new one.
-  const free = players.findIndex((p) => p.trim() === "" || /^Player \d+$/i.test(p.trim()));
-  const addRecent = (name: string) =>
-    setPlayers(free >= 0 ? players.map((p, i) => (i === free ? name : p)) : [...players, name]);
-  const canAdd = free >= 0 || players.length < MAX_PLAYERS;
+  const canAddRecent = withRecent(rows, "") !== null;
+  const morePlayers = withPlayer(rows);
+  const withIt = isX01 ? withComputer(rows, average) : null;
+  const remove = (row: Row) => setRows(rows.filter((r) => r !== row));
+  const setLevel = (row: Row, next: number) => {
+    setAverage(next);
+    setRows(rows.map((r) => (r === row ? { average: next } : r)));
+  };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (disabled) return;
-    const names = players.map((p) => p.trim()).filter(Boolean);
-    if (names.length === 0) return;
+    const who = playersOf(rows, isX01);
+    if (!who) return;
+    const names = who.players;
     onStart({
       type: "game.start",
       config:
@@ -82,7 +102,7 @@ export function GameSetup({
               : { kind: "clock", players: names, mode: clockMode, legs }
           : game === "cricket"
             ? { kind: "cricket", players: names, mode, legs }
-            : { kind: "x01", players: names, startScore: game, outMode, inMode, legs },
+            : { kind: "x01", ...who, startScore: game, outMode, inMode, legs },
     });
   };
 
@@ -237,41 +257,67 @@ export function GameSetup({
           {offered.length > 0 && (
             <div className="chips" role="group" aria-label="Recent players">
               {offered.map((n) => (
-                <button key={n} type="button" className="chip" disabled={!canAdd} onClick={() => addRecent(n)}>
+                <button
+                  key={n}
+                  type="button"
+                  className="chip"
+                  disabled={!canAddRecent}
+                  onClick={() => setRows(withRecent(rows, n) ?? rows)}
+                >
                   <Plus aria-hidden="true" /> {n}
                 </button>
               ))}
             </div>
           )}
           <div className="players">
-            {players.map((p, i) => (
-              <div key={i} className="player-row">
-                <span className="muted">{i + 1}</span>
-                <input
-                  className="input"
-                  aria-label={`Player ${i + 1} name`}
-                  value={p}
-                  maxLength={24}
-                  onChange={(e) => setPlayers(players.map((x, j) => (j === i ? e.target.value : x)))}
+            {(isX01 ? rows : people).map((row, i) =>
+              isPerson(row) ? (
+                <div key={i} className="player-row">
+                  <span className="muted">{i + 1}</span>
+                  <input
+                    className="input"
+                    aria-label={`Player ${i + 1} name`}
+                    value={row.name}
+                    maxLength={24}
+                    onChange={(e) => setRows(rows.map((r) => (r === row ? { name: e.target.value } : r)))}
+                  />
+                  {people.length > 1 ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Remove player ${i + 1}`}
+                      onClick={() => remove(row)}
+                    >
+                      <X aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                </div>
+              ) : (
+                <ComputerRow
+                  key={i}
+                  place={i + 1}
+                  average={row.average}
+                  onAverage={(next) => setLevel(row, next)}
+                  onRemove={() => remove(row)}
                 />
-                {players.length > 1 ? (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={`Remove player ${i + 1}`}
-                    onClick={() => setPlayers(players.filter((_, j) => j !== i))}
-                  >
-                    <X aria-hidden="true" />
-                  </button>
-                ) : (
-                  <span />
+              ),
+            )}
+            {!isX01 && computerIn(rows) && <p className="muted">The computer only plays 501, 301 and 701.</p>}
+            {(morePlayers || withIt) && (
+              <div className="setup-add">
+                {morePlayers && (
+                  <Button variant="ghost" block onClick={() => setRows(morePlayers)}>
+                    <Plus aria-hidden="true" /> Add player
+                  </Button>
+                )}
+                {withIt && (
+                  <Button variant="ghost" block onClick={() => setRows(withIt)}>
+                    <Plus aria-hidden="true" /> Add the computer
+                  </Button>
                 )}
               </div>
-            ))}
-            {players.length < MAX_PLAYERS && (
-              <Button variant="ghost" block onClick={() => setPlayers([...players, `Player ${players.length + 1}`])}>
-                <Plus aria-hidden="true" /> Add player
-              </Button>
             )}
           </div>
         </div>
@@ -294,5 +340,55 @@ export function GameSetup({
         )}
       </div>
     </form>
+  );
+}
+
+function ComputerRow({
+  place,
+  average,
+  onAverage,
+  onRemove,
+}: {
+  place: number;
+  average: number;
+  onAverage: (average: number) => void;
+  onRemove: () => void;
+}) {
+  const [lower, higher] = [nextAverage(average, false), nextAverage(average, true)];
+  return (
+    <div className="player-row computer-row" role="group" aria-label="Computer">
+      <span className="muted">{place}</span>
+      <b>Computer</b>
+      <button type="button" className="icon-btn" aria-label="Remove the computer" onClick={onRemove}>
+        <X aria-hidden="true" />
+      </button>
+      <div className="computer-row__level">
+        <span aria-live="polite" data-testid="computer-level">
+          Level: average {average}
+        </span>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Lower level"
+          disabled={lower === null}
+          onClick={() => lower !== null && onAverage(lower)}
+        >
+          <Minus aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Higher level"
+          disabled={higher === null}
+          onClick={() => higher !== null && onAverage(higher)}
+        >
+          <Plus aria-hidden="true" />
+        </button>
+      </div>
+      <p className="muted computer-row__about">
+        The average of three dart throws, over many legs. One leg can be better or worse. Professionals average about
+        95.
+      </p>
+    </div>
   );
 }

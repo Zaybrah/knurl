@@ -18,6 +18,8 @@ import {
 } from "@knurl/protocol";
 import {
   GameError,
+  MAX_TURNS_PER_GAME,
+  MAX_TURNS_PER_LEG,
   computerStep,
   correctDart,
   dartsIn,
@@ -119,9 +121,12 @@ export interface TestEvenings {
 }
 
 export interface HubOptions {
-  /** A leg ends with an error once it has this many turns. */
+  /** A leg ends with an error once it has this many turns. The screens only know the usual ones (see computersTurn.ts). */
   maxTurns?: number;
-  /** A whole match ends with an error at this many turns; this bounds the cost of every command. */
+  /**
+   * A whole match ends with an error at this many turns. Together with the room budget this bounds the CPU that one room
+   * can use: see the cost test in hub.test.ts.
+   */
   maxGameTurns?: number;
   /** Per-connection token bucket for incoming messages. */
   burst?: number;
@@ -152,11 +157,7 @@ const VIDEO_WAITING_BYTES = 64 * 1024;
 /** A test evening ends when no phone in the room has saved pictures for this long. */
 export const TEST_WITHOUT_PICTURES_MS = 5 * 60_000;
 export const MAX_MEMBERS_PER_ROOM = 16;
-export const MAX_TURNS_PER_LEG = 300;
 export const ROOM_COMMANDS_PER_SECOND = 10;
-// A long 4-player match of first to 5 needs about 1,300 turns. Together with the room budget this
-// bounds the CPU one room can use: see the cost test in hub.test.ts.
-export const MAX_TURNS_PER_GAME = 1500;
 
 class HubError extends Error {
   constructor(
