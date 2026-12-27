@@ -17,18 +17,17 @@ export function FixRow({
     <div className="remote-actions fix-row" role="group" aria-label="What it was">
       {answers.map(({ to, result }) => {
         const name = to === null ? "No dart" : to === "MISS" ? "Miss" : to;
-        // Begins with what stands on the button, so that people can also say it.
-        const spoken = to === null || to === "MISS" ? name : `${name}, ${spokenSegment(to)}`;
+        // Begins with all that stands on the button, so that people can also say it.
+        const shown = result ? `${name} ${result}` : name;
         return (
           <Button
             key={name}
             disabled={disabled}
-            aria-label={result ? `${spoken}. ${result}` : spoken}
+            aria-label={to === null || to === "MISS" ? shown : `${shown}, ${spokenSegment(to)}`}
             className={to === null ? "fix-row__none" : undefined}
             onClick={() => onAnswer(to && { segment: to })}
           >
-            {name}
-            {result && <small>{result}</small>}
+            {name} {result && <small>{result}</small>}
           </Button>
         );
       })}

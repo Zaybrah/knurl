@@ -192,8 +192,8 @@ test("says what busts and wins, asks before darts are lost, and looks for a dart
   const { remote } = g;
   await g.throws("T20", { x: 0, y: -158 });
   await slot(remote, 2).click();
-  await expect(answer(remote, "D20")).toHaveAccessibleName("D20, double 20. Wins");
-  await expect(answer(remote, "D20")).toHaveText("D20Wins");
+  await expect(answer(remote, "D20")).toHaveAccessibleName("D20 Wins, double 20");
+  await expect(answer(remote, "D20")).toHaveText("D20 Wins");
   await shot(remote, "wins-320x568");
   await noProblems(remote, "wins");
   await answer(remote, "D20").click();
