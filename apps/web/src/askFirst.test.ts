@@ -1,0 +1,56 @@
+import { toSnapshot } from "@knurl/protocol";
+import { newGame, takeout, throwDart, type Segment, type X01Config } from "@knurl/rules";
+import { describe, expect, it } from "vitest";
+import { askFirst, READ_MS } from "./askFirst";
+
+/** "S20 D20 | S19" with "|" for a Next, from 60 in a match of 2 legs. */
+const game = (script: string) => {
+  const config: X01Config = {
+    ...{ kind: "x01", players: ["Ann", "Bob"], startScore: 60, inMode: "straight", outMode: "double", legs: 2 },
+  };
+  let log = newGame(config);
+  for (const s of script.split(" ")) log = s === "|" ? takeout(log) : throwDart(log, { segment: s as Segment });
+  return toSnapshot("g_1", log);
+};
+const at = (turn: number, index: number) => ({ turn, index });
+const ask = (script: string, turn: number, index: number, segment: Segment) =>
+  askFirst(game(script), at(turn, index), { segment }, null, 1000)?.text;
+
+describe("a correction that takes darts away", () => {
+  it("asks first, and says why they go and what to tap", () => {
+    expect(ask("S20 S5 S1 | S19 S7", 0, 1, "D20")).toBe(
+      "That's a win, and the darts after it go. Tap D20 again to do that.",
+    );
+    expect(ask("S20 D20 | S19 S7", 0, 1, "S20")).toBe(
+      "Then it's no win any more, and the darts after it go. Tap S20 again to do that.",
+    );
+    expect(ask("S20 S5 S1", 0, 1, "T20")).toBe("That's a bust, and the darts after it go. Tap T20 again to do that.");
+    expect(ask("S20 D20 | S19 S7", 0, 1, "MISS")).toBe(
+      "Then it's no win any more, and the darts after it go. Tap Miss again to do that.",
+    );
+  });
+  it("isn't asked about when no dart goes", () => {
+    expect(ask("S20 S5 S1 | S19 S7", 0, 1, "S1")).toBeUndefined();
+    expect(ask("S20 D20 |", 0, 1, "S5")).toBeUndefined();
+    expect(ask("S20 D20 | S19", 0, 1, "D20")).toBeUndefined();
+    expect(ask("S20 S5", 0, 1, "D20")).toBeUndefined();
+  });
+
+  it("is done when the same answer is pressed again, but not by a double tap", () => {
+    const s = game("S20 D20 | S19 S7");
+    const first = askFirst(s, at(0, 1), { segment: "S5" }, null, 1000);
+    expect(askFirst(s, at(0, 1), { segment: "S5" }, first, 1000 + READ_MS - 1)).toBe(first);
+    expect(askFirst(s, at(0, 1), { segment: "S5" }, first, 1000 + READ_MS)).toBeNull();
+  });
+
+  it("asks again about another answer or another dart", () => {
+    const s = game("S20 D20 | S19 S7");
+    const first = askFirst(s, at(0, 1), { segment: "S5" }, null, 1000);
+    expect(askFirst(s, at(0, 1), { segment: "S1" }, first, 5000)).toMatchObject({ at: 5000 });
+    expect(askFirst(s, at(0, 0), { segment: "S5" }, first, 5000)).toMatchObject({ at: 5000 });
+  });
+
+  it("leaves a dart to the server that it doesn't have", () => {
+    expect(ask("S20 D20 | S19", 1, 2, "S5")).toBeUndefined();
+  });
+});
