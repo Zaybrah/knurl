@@ -443,6 +443,7 @@ a {
   .phone--total .remote-status .k-toast {
     min-height: 32px;
     padding-block: 0;
+    line-height: 16px;
   }
   .total-entry {
     min-height: 44px;
@@ -509,9 +510,11 @@ a {
   .phone--fill .remote-status {
     height: 32px;
   }
+  /* Two lines fit exactly. */
   .phone--fill .remote-status .k-toast {
     min-height: 32px;
     padding-block: 0;
+    line-height: 16px;
   }
   .phone--fill .remote-actions .k-btn,
   .phone--fill .k-slot {
@@ -2197,7 +2200,8 @@ a {
     grid-area: board;
     height: var(--rest);
   }
-  .camera-model .remote-actions {
+  /* Not the one under the result of a game, which isn't in this grid. */
+  .camera-model[data-state="playing"] .remote-actions {
     grid-area: actions;
     align-self: end;
   }

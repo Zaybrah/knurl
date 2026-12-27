@@ -106,7 +106,7 @@ function TurnSlots({ last, onSlotClick, ...slots }: { last: boolean } & Componen
     if (last) return () => void (left.current = performance.now());
   }, [last]);
   const click = (index: number) => {
-    if (performance.now() - left.current >= LEFT_MS) onSlotClick?.(index);
+    if (last || performance.now() - left.current >= LEFT_MS) onSlotClick?.(index);
   };
   return <DartSlots {...slots} {...(onSlotClick && { onSlotClick: click })} />;
 }
@@ -223,6 +223,8 @@ export function Remote({ code }: { code: string }) {
     const undoLast = back && {
       back,
       press: () => {
+        // It takes the place of the answers.
+        if (fix.isSettling()) return;
         setToast(tookBack(snapshot!.id, game.log.config.players, back));
         fix.settle();
         send({ type: "undo" });
