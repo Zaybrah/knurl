@@ -92,6 +92,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     /** Those darts are the computer's: none of them was ever in the board. */
     computer: z.literal(true).optional(),
     ...{ fourthDart: count.optional(), dartsOut: count.optional(), cause: cause.optional(), by: RoleSchema.optional() },
+    /** With the cause "undo": somebody said that this was never a dart. */
+    noDart: dart.optional(),
   }),
 ]);
 export type LogLine = z.output<typeof LogLineSchema>;

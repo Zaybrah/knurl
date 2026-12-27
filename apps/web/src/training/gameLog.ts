@@ -1,5 +1,5 @@
 import type { ServerMessage } from "@knurl/protocol";
-import { CameraLog, type LogEvents } from "../cameraLog";
+import { CameraLog, type About, type LogEvents } from "../cameraLog";
 import type { Outbox } from "./outbox";
 
 /** A part goes to the server this often, or when it is this large. Less often would lose more when the page is closed. */
@@ -21,7 +21,7 @@ export class GameLog implements LogEvents {
   constructor(
     private readonly room: string,
     private readonly outbox: Pick<Outbox, "add" | "takes" | "deletes">,
-    private readonly about: () => Record<string, unknown>,
+    private readonly about: () => About,
     /** Whether it records now. */
     private readonly changed: (recording: boolean) => void = () => undefined,
     private readonly now: () => number = Date.now,
