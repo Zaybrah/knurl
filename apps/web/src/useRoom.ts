@@ -70,6 +70,8 @@ export interface RoomConnection {
   dropped: Dropped | null;
   /** How often the server refused a correction, because it was another dart by then. */
   dartsChanged: number;
+  /** How often the server refused an undo (see UNDO), because the game had gone on by then. */
+  undosRefused: number;
   /** `quiet`: no message when it can't be sent, for something the user didn't do. */
   send: (command: ClientMessageInput, quiet?: boolean) => void;
 }
@@ -111,6 +113,9 @@ const CONNECT_LIMIT_MAX_MS = 30_000;
 /** The server checks at most this many ops from a hello's pending list. */
 const PENDING_IN_HELLO = 64;
 
+/** The id of every undo, to know the answer to one. */
+export const UNDO = "undo";
+
 /** A random op id. crypto.randomUUID only exists on HTTPS pages, and Knurl also runs over plain HTTP. */
 export const newOp = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -140,6 +145,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [pending, setPending] = useState<readonly PendingEntry[]>(kept);
   const [dropped, setDropped] = useState<Dropped | null>(null);
   const [dartsChanged, setDartsChanged] = useState(0);
+  const [undosRefused, setUndosRefused] = useState(0);
   const ws = useRef<WebSocket | null>(null);
   // The socket handlers need the queue as it is now, not as it was when they were created.
   const pendingRef = useRef<readonly PendingEntry[]>(kept);
@@ -280,6 +286,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           if (i >= 0 && holding.current) return;
           // The page says it where the dart is.
           if (m.code === "no-such-dart") return setDartsChanged((n) => n + 1);
+          if (m.code === "game-moved" && m.id === UNDO) return setUndosRefused((n) => n + 1);
           setError({ message: m.message, at: Date.now() });
           if (i >= 0) {
             // Everything queued after a refused command was made on top of it, so it goes too.
@@ -415,6 +422,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     unqueueLast,
     dropped,
     dartsChanged,
+    undosRefused,
     send,
   };
 }

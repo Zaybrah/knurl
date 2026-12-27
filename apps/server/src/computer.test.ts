@@ -691,6 +691,25 @@ describe("when something goes wrong", () => {
     expect(dartsIn(g.phone.state().game!.turns.at(-1)!)).toBe(1);
   });
 
+  it("an undo works whatever it has thrown meanwhile, but not once a person has", () => {
+    const g = setup();
+    g.phone.send({ type: "throw", dart: { segment: "S20" } });
+    g.next();
+    const before = g.phone.expectNow();
+    for (const ms of [first, 60_000]) {
+      vi.advanceTimersByTime(ms);
+      // Its first dart, and then all of its turn.
+      expect(g.turns().length).toBeGreaterThanOrEqual(2);
+      g.phone.send({ type: "undo", seen: before });
+      expect([g.turns().length, g.player()]).toEqual([1, 0]);
+      g.next();
+    }
+    vi.advanceTimersByTime(60_000);
+    g.phone.send({ type: "throw", dart: { segment: "T20" } });
+    g.phone.send({ type: "undo", seen: before });
+    expect(g.turns().at(-1)).toBe("T20");
+  });
+
   it("a leg that gets too long stops it, and Next says why", () => {
     const g = setup(game(), { maxTurns: 2 });
     g.next();

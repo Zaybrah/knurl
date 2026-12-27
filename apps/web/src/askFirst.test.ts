@@ -29,6 +29,25 @@ describe("a correction that takes darts away", () => {
       "Then it's no win any more, and the darts after it go. Tap Miss again to do that.",
     );
   });
+  it("says that it is a bust when somebody else had won the leg already", () => {
+    expect(ask("S20 S1 S1 | S20 D20", 0, 0, "T20")).toBe(
+      "That's a bust, and the darts after it go. Tap T20 again to do that.",
+    );
+  });
+
+  it("says who wins when it isn't the one who threw the dart", () => {
+    // Bob closes everything and is level on points, once Ann's 20 for points is gone.
+    const ask = (bob: string, players = ["Ann", bob]) => {
+      let log = newGame({ kind: "cricket", players, mode: "standard", legs: 2 });
+      const visits = "T20 S20 MISS | T20 T19 T18 | MISS MISS MISS | T17 T16 T15 | MISS MISS MISS | DB SB S20 | S1";
+      for (const s of visits.split(" ")) log = s === "|" ? takeout(log) : throwDart(log, { segment: s as Segment });
+      return askFirst(toSnapshot("g", log), at(0, 1), { segment: "MISS" }, null, 1000)!;
+    };
+    expect(ask("Bob").text).toBe("Then Bob wins, and the darts after it go. Tap Miss again to do that.");
+    expect(ask("Bob").onCamera).toEqual({ status: "Tap Miss again", line: "Bob wins, and darts after it go." });
+    expect(ask("Bartholomeus").text).toMatch(/^Then Bartholome… wins, and/);
+    expect(ask("Maximilian").text).toMatch(/^Then Maximilian wins, and/);
+  });
   it("names the button of something that was never a dart", () => {
     expect(askFirst(game("S20 D20 | S19 S7"), at(0, 1), null, null, 1000)?.text).toBe(
       "Then it's no win any more, and the darts after it go. Tap No dart again to do that.",
