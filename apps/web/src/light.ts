@@ -11,6 +11,8 @@ export interface Light {
 /** The size of the picture that the model gets. The figures belong to it: another size gives another noise. */
 const SIDE = 640;
 const EVERY_MS = 10_000;
+/** Before a game people are still putting the phone in its place. */
+export const TIP_EVERY_MS = 1000;
 /** When it didn't work: the board moved, or somebody was in front of it. */
 const AGAIN_MS = 1000;
 /** Two pictures further apart than this don't belong together. */
@@ -83,8 +85,9 @@ function drawing(): Draw {
 type Seen = Pick<DetectionResult, "boardFound" | "calibration" | "crop" | "frame">;
 
 /**
- * Measures the light on the board about every ten seconds, from two pictures that the model looked at anyway. For the
- * camera log, to find out later when it is too dark for the camera.
+ * Measures the light on the board about every ten seconds, or as often as `every` says, from two pictures that the model
+ * looked at anyway. For the camera log, to find out later when it is too dark for the camera, and for the tip about a lamp
+ * that shines into the lens.
  */
 export class LightMeter {
   private before: { data: Uint8ClampedArray; look: Seen; at: number } | null = null;
@@ -94,6 +97,7 @@ export class LightMeter {
   constructor(
     private readonly draw: Draw = drawing(),
     private readonly failed: (e: unknown) => void = () => undefined,
+    private readonly every = EVERY_MS,
   ) {}
 
   /** Someone changed a dart: something went wrong, so how the light is now says more than usual. */
@@ -107,7 +111,7 @@ export class LightMeter {
     try {
       return this.next(look, frame, sure, at);
     } catch (e) {
-      // It's only for the log: the camera goes on without it.
+      // It's only for the log and a tip: the camera goes on without it.
       this.broken = true;
       this.failed(e);
       return null;
@@ -125,7 +129,7 @@ export class LightMeter {
       return null;
     }
     const measured = this.measure(before, look, frame, at);
-    this.nextAt = at + (measured ? EVERY_MS : AGAIN_MS);
+    this.nextAt = at + (measured ? this.every : AGAIN_MS);
     return measured;
   }
 

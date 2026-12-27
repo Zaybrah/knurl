@@ -50,7 +50,7 @@ async function open(
     [canvas.width, canvas.height] = [1920, 1080];
     const c = canvas.getContext("2d")!;
     const page = Object.assign(window as unknown as { seesDart: () => boolean }, {
-      ...{ away: false, small: false, cameras: 0, crops: [] as number[][] },
+      ...{ away: false, small: false, lamp: false, cameras: 0, crops: [] as number[][] },
     });
     const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
     const draw = () => {
@@ -89,6 +89,11 @@ async function open(
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;
       c.fillRect(500, 60, 40, 40);
       c.restore();
+      // A lamp that shines into the lens makes all of the picture pale. Not white: then the stand-in model finds nothing.
+      if (page.lamp) {
+        c.fillStyle = "rgb(130 130 130 / 80%)";
+        c.fillRect(0, 0, canvas.width, canvas.height);
+      }
     };
     draw();
     setInterval(draw, 100);
@@ -662,6 +667,48 @@ test("screenshots of every state", async ({ browser }) => {
   }
   const { ctx, camera } = await open(browser, { width: 844, height: 390 });
   await shot(camera, "aiming-844x390");
+  await ctx.close();
+});
+
+test("a lamp that shines into the lens gives a tip, only while waiting for a game", async ({ browser }) => {
+  const { ctx, camera, start } = await open(browser, { width: 320, height: 568 });
+  const hint = camera.getByTestId("camera-hint");
+  const instruction = camera.getByText("The real 20 must be between the long lines", { exact: false });
+  const row = camera.getByRole("list", { name: "How the phone stands" });
+  const points = row.getByRole("listitem");
+  const lamp = (on: boolean) => camera.evaluate((l) => void Object.assign(window, { lamp: l }), on);
+  const good = ["In view: good", "Distance: good", "Angle: good"];
+  await expect(points).toHaveText(good, { timeout: 6000 });
+  // Long enough for the light to be known as well: nothing is said about it.
+  await camera.waitForTimeout(4000);
+  await expect(points).toHaveText(good);
+  const before = await row.boundingBox();
+  await lamp(true);
+  await expect(points).toHaveText([...good, "Light: can be better"], { timeout: 10_000 });
+  await expect(hint).toContainText("Light shines into the camera");
+  await expect(instruction).toHaveCount(0);
+  // One line, inside the page, and the picture stays where it is.
+  const boxes = await points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+  expect(boxes.at(-1)!.right).toBeLessThanOrEqual(320);
+  expect(await row.boundingBox()).toEqual(before);
+  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
+  const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
+  await shot(camera, "lamp-320x568");
+  // Moving the phone goes first.
+  await camera.evaluate(() => void Object.assign(window, { small: true }));
+  await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
+  await camera.evaluate(() => void Object.assign(window, { small: false }));
+  await lamp(false);
+  await expect(points).toHaveText(good, { timeout: 10_000 });
+  await expect(instruction).toBeVisible();
+  // It never stops a game.
+  await lamp(true);
+  await expect(points).toHaveCount(4, { timeout: 10_000 });
+  await start();
+  await expect(points).toHaveCount(0);
+  await expect(hint).toHaveCount(0);
   await ctx.close();
 });
 
