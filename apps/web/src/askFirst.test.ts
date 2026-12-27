@@ -1,5 +1,5 @@
 import { toSnapshot } from "@knurl/protocol";
-import { newGame, takeout, throwDart, type Segment, type X01Config } from "@knurl/rules";
+import { gameState, newGame, takeout, throwDart, type Segment, type X01Config } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import { askFirst, READ_MS } from "./askFirst";
 
@@ -39,6 +39,31 @@ describe("a correction that takes darts away", () => {
     const s = game("S20 D20 | S19 S7");
     const first = askFirst(s, at(0, 1), { segment: "MISS" }, null, 1000);
     expect(askFirst(s, at(0, 1), null, first, 5000)).toMatchObject({ at: 5000 });
+  });
+
+  it("never asks about that in the turn that is on, which is all that a camera phone has", () => {
+    const thrown: Segment[] = ["S1", "S19", "S20", "D20", "T20", "MISS"];
+    let asked = 0;
+    for (const a of thrown)
+      for (const b of thrown)
+        for (const c of thrown)
+          for (const startScore of [40, 41, 42, 60, 61, 80, 100]) {
+            let log = newGame({
+              kind: "x01",
+              players: ["Ann"],
+              startScore,
+              inMode: "straight",
+              outMode: "double",
+              legs: 1,
+            });
+            // Until it is won or a bust.
+            for (const segment of [a, b, c])
+              if (!gameState(log).turnClosed && !gameState(log).finished) log = throwDart(log, { segment });
+            const { length } = gameState(log).turns[0]!.darts;
+            for (let i = 0; i < length; i++, asked++)
+              expect(askFirst(toSnapshot("g", log), at(0, i), null, null, 1000)).toBeNull();
+          }
+    expect(asked).toBeGreaterThan(2000);
   });
 
   it("isn't asked about when no dart goes", () => {
