@@ -74,7 +74,7 @@ export default function TrainingPanel({
   tapping: boolean;
 }) {
   const state = useSyncExternalStore(training.subscribe, training.current);
-  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  const [said, setSaid] = useState<{ text: string; bad: boolean; about?: "training" } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     training.control("shown");
@@ -162,23 +162,27 @@ export default function TrainingPanel({
           </p>
           {logs && <p data-testid="training-log">{logText(state)}</p>}
           {allows !== null && (
-            <label className="training-check">
-              <input
-                type="checkbox"
-                checked={allows}
-                disabled={busy}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  void during(() =>
-                    training.mayTrain(next).then(
-                      () => setSaid({ text: next ? "Saved." : ONLY_TESTS, bad: false }),
-                      () => setSaid({ text: "That didn't work. Check the connection, and try again.", bad: true }),
-                    ),
-                  );
-                }}
-              />
-              <span>Also use them to train the camera</span>
-            </label>
+            <>
+              <label className="training-check">
+                <input
+                  type="checkbox"
+                  checked={allows}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    const say = (text: string, bad: boolean) => setSaid({ text, bad, about: "training" });
+                    void during(() =>
+                      training.mayTrain(next).then(
+                        () => say(next ? "Saved." : ONLY_TESTS, false),
+                        () => say("That didn't work. Check the connection, and try again.", true),
+                      ),
+                    );
+                  }}
+                />
+                <span>Also use them to train the camera</span>
+              </label>
+              <Said said={said?.about === "training" ? said : null} testId="training-said-about-training" />
+            </>
           )}
           {logs === false && (
             <label className="training-check">
@@ -255,10 +259,19 @@ export default function TrainingPanel({
       <Button variant="danger" disabled={busy} onClick={() => void remove()}>
         Delete this phone's pictures{(logs || state.logUntil !== null) && " and logs"}
       </Button>
-      <p role="status" data-testid="training-said" className="training-panel__said">
+      <Said said={said?.about ? null : said} testId="training-said" />
+    </section>
+  );
+}
+
+/** What came of it, right below what was pressed. */
+function Said({ said, testId }: { said: { text: string; bad: boolean } | null; testId: string }) {
+  return (
+    <>
+      <p role="status" data-testid={testId} className="training-panel__said">
         {said && !said.bad && said.text}
       </p>
       {said?.bad && <Banner tone="bad">{said.text}</Banner>}
-    </section>
+    </>
   );
 }

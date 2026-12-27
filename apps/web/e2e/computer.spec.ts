@@ -127,9 +127,9 @@ test("the form with the extra button fits on a small TV, above the QR code", asy
   for (let players = 3; players <= 6; players++) {
     await button(tv, "Add player").click();
     await fits(`${players} players`);
-    await expect(about).toBeVisible({ visible: players <= 4 });
+    await expect(about).toBeVisible({ visible: players <= 3 });
     expect(await tv.getByTestId("computer-level").evaluate((el) => el.getClientRects().length)).toBe(1);
-    if (players === 4 || players === 6) await shot(tv, `setup-tv-1280-${players}`);
+    if (players === 3 || players === 6) await shot(tv, `setup-tv-1280-${players}`);
   }
   await expect(button(tv, "Add player")).toHaveCount(0);
   await ctx.close();

@@ -93,6 +93,24 @@ it("records when the cameras saw a fourth dart, and what people corrected after 
   expect((await lines(log))[2]).not.toHaveProperty("fourthDart");
 });
 
+it("says when it is the computer's turn, because its darts were never in the board", async () => {
+  const log = new CameraLog(memory().pieces);
+  log.start({});
+  const m = state({ type: "undo" }) as Extract<ServerMessage, { type: "state" }>;
+  const game = (player: number) => ({
+    ...m.game!,
+    config: { ...m.game!.config, computer: { player, average: 40 } },
+  });
+  log.received(m);
+  // It isn't up.
+  log.received({ ...m, game: game(0) });
+  log.received({ ...m, game: game(1), cause: undefined });
+  // Its last dart can win the match.
+  log.received({ ...m, game: { ...game(1), summary: { ...m.game!.summary, finished: true } } });
+  log.received({ ...m, game: null });
+  expect((await lines(log)).slice(1).map((l) => l.computer)).toEqual([undefined, undefined, true, true, undefined]);
+});
+
 it("records frames, what was sent, the answers and the game's state", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
   log.start({ version: "1a2b3c4" });

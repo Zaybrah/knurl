@@ -1,6 +1,7 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { GameCommand, ServerMessage } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
+import { isComputer } from "@knurl/rules";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
 import type { PictureSize } from "./cameraSize";
@@ -245,6 +246,8 @@ export class CameraLog {
           turn: m.game.summary.turnIndex,
           player: m.game.summary.currentPlayer,
           darts: Array.isArray(turn) ? turn.map((d) => d.segment) : visitOf(turn),
+          // Whoever reads this would take its darts for some that the camera missed.
+          ...(isComputer(m.game.config, m.game.summary.currentPlayer) && { computer: true }),
         }),
         fourthDart: m.fourthDart,
         dartsOut: m.dartsOut,
