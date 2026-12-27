@@ -130,6 +130,36 @@ test("says when the camera can't count here, and asks nothing then", async ({ br
   await open.ctx.close();
 });
 
+for (const [size, viewport] of Object.entries(SIZES))
+  test(`asks to reload when Knurl got another camera model while the page was open: ${size}`, async ({ browser }) => {
+    const p = await phone(browser, { viewport, dart: false });
+    await expect(p.question).toBeVisible();
+    const model = `**/models/${manifest.file}`;
+    await p.ctx.unroute(model);
+    await p.ctx.route(model, (route) => route.fulfill({ status: 404 }));
+    await letCameraCount(p.camera);
+    await expect(p.panel.getByRole("heading")).toHaveText("Knurl was updated", { timeout: 30_000 });
+    await expect(p.panel.getByRole("paragraph")).toHaveText("Reload this page to use the camera.");
+    await noProblems(p.camera, "updated");
+    await shot(p.camera, `updated-${size}`);
+    // People can go on by hand, and the camera is off.
+    await expect(p.camera.locator("video")).toHaveCount(0);
+    await p.start();
+    const reload = p.panel.getByRole("button", { name: "Reload" });
+    await expect(p.camera.getByRole("button", { name: "Darts out" })).toBeInViewport({ ratio: 1 });
+    await expect(reload).toBeVisible();
+    await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
+    await expect(p.tv.getByText("Dart 2 of 3")).toBeVisible();
+    await noProblems(p.camera, "updated, in a game");
+    await shot(p.camera, `updated-playing-${size}`);
+    // After that it is the page of today, which has the model of today. Here that is the question whether it has one.
+    const loaded = p.camera.waitForEvent("load");
+    await reload.click();
+    await loaded;
+    await expect(p.panel.getByRole("heading")).toHaveText("The camera can't count on this server");
+    await p.ctx.close();
+  });
+
 test("says it when it can't find out whether there is a camera model, and asks once it can", async ({ browser }) => {
   const p = await phone(browser);
   const model = `**/models/${manifest.file}`;

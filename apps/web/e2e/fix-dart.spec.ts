@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { PROTOCOL_VERSION } from "@knurl/protocol";
 import { segmentAt, segmentCenter, type Segment } from "@knurl/rules";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { phone } from "./camera-phone";
+import { phone, remoteOf } from "./camera-phone";
 import { apiRoom, expectOpen, handled } from "./helpers";
 
 const shot = async (page: Page, name: string) => {
@@ -380,37 +380,6 @@ test("No dart and Undo that cross a dart of the next player change nothing, and 
   await g.ctx.close();
 });
 
-/** Another device in the room of a camera phone, that says what the game is. */
-async function remoteOf(p: Awaited<ReturnType<typeof phone>>) {
-  await p.tv.evaluate(
-    async ({ room, protocol }) => {
-      const page = window as unknown as { sockets: Record<string, WebSocket>; game?: unknown };
-      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
-      page.sockets = { other: ws };
-      ws.addEventListener("message", (e) => {
-        const m = JSON.parse(String(e.data)) as { type: string; game: unknown };
-        if (m.type === "state") page.game = m.game;
-      });
-      await new Promise((r) => (ws.onopen = r));
-      ws.send(JSON.stringify({ type: "hello", protocol, room, role: "remote" }));
-    },
-    { room: p.code, protocol: PROTOCOL_VERSION },
-  );
-  const say = (m: object) => handled(p.tv, "other", m);
-  return {
-    say,
-    throws: async (...darts: Segment[]) => {
-      for (const segment of darts) await say({ type: "throw", dart: { segment, ...segmentCenter(segment) } });
-    },
-    turns: () =>
-      p.tv.evaluate(() =>
-        (window as unknown as { game: { turns: { segment: string }[][] } }).game.turns.map((t) =>
-          t.map((d) => d.segment).join(" "),
-        ),
-      ),
-  };
-}
-
 for (const [name, viewport] of [
   ["390x844", { width: 390, height: 844 }],
   ["320x568", { width: 320, height: 568 }],
@@ -438,6 +407,17 @@ for (const [name, viewport] of [
       await noProblems(p.camera, what);
       await shot(p.camera, `camera-${what}-${name}`);
     };
+    // The last dart is marked, but not while another one is being fixed.
+    const board = (which: string) => p.camera.getByLabel(`Dartboard. Tap where ${which} landed.`);
+    const marked = p.camera.locator(".k-board .is-hit");
+    await expect(board("the dart")).toBeVisible();
+    await expect(marked.first()).toHaveAttribute("data-segment", "S1");
+    await slot(p.camera, 1).click();
+    await expect(board("dart 1")).toBeVisible();
+    await expect(marked).toHaveCount(0);
+    await slot(p.camera, 1).click();
+    await expect(board("the dart")).toBeVisible();
+    await expect(marked.first()).toHaveAttribute("data-segment", "S1");
     await slot(p.camera, 2).click();
     await says("Fix dart 2", "Press what it was, or tap the board.", "answers");
     // A double tap on where Darts out comes back.

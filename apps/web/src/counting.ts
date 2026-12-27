@@ -1,9 +1,10 @@
 import type { CameraStatus, Member } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
-import { isComputer, type GameState } from "@knurl/rules";
+import { isComputer, type GameState, type Segment } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
 import { cameraSays, type ComputersTurn } from "./computersTurn";
 import { CHECK_DARTS } from "./format";
+import { notAddedText } from "./notAdded";
 import type { ShownStatus } from "./shownStatus";
 import type { SpotHint } from "./spotHints";
 
@@ -108,6 +109,8 @@ export interface CountingText {
   asks?: true;
   /** It asks whether the board is empty. */
   isEmpty?: true;
+  /** The line shows with the phone on its side too: without it the status says too little. */
+  always?: true;
 }
 
 const NOTHING_SEEN = {
@@ -186,7 +189,8 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
  * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts. `leftToPeople`: it
  * counts nothing in this turn (see EmptyFirst). `anotherCounts`: another camera does (see countsTurn). `missing`: it left out
- * a dart (see dartMissing). `computer`: what the computer does, when it is up. `players`: how many play.
+ * a dart (see dartMissing). `notAdded`: darts that waited for a connection and were refused. `computer`: what the
+ * computer does, when it is up. `players`: how many play.
  */
 function text({
   status,
@@ -207,6 +211,7 @@ function text({
   hint,
   maybeOut,
   missing,
+  notAdded,
   computer,
   players,
 }: {
@@ -228,6 +233,7 @@ function text({
   hint: SpotHint | null;
   maybeOut: boolean;
   missing: boolean;
+  notAdded: readonly Segment[] | null;
   computer: ComputersTurn | null;
   players: number;
 }): CountingText {
@@ -265,6 +271,7 @@ function text({
   // The camera counts three darts until it has seen an empty board, so one that stays in takes the place of a new one.
   const fromBefore = counted.darts.some((d) => d?.game !== place.game || (d.turn !== place.turn && !pulling));
   if (fromBefore) return { status: "Take all darts out", line: "Not counted? Tap below.", unsure: true, asks: true };
+  if (notAdded && connected) return notAddedText(notAdded);
   // Without a connection the board can't be tapped.
   if (missing && connected && darts < 3) return { status: "Dart missing?", line: "Not in the score? Tap it below." };
   // Only until it counts one: a phone that works shouldn't be moved.
