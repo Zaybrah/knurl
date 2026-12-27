@@ -865,6 +865,10 @@
           "minLength": 1,
           "maxLength": 40
         },
+        "takesNone": {
+          "type": "boolean",
+          "const": true
+        },
         "dart": {
           "type": "object",
           "properties": {
@@ -887,10 +891,6 @@
           "required": [
             "segment"
           ]
-        },
-        "takesNone": {
-          "type": "boolean",
-          "const": true
         }
       },
       "required": [
@@ -910,6 +910,30 @@
         "id": {
           "type": "string",
           "maxLength": 64
+        },
+        "seen": {
+          "type": "object",
+          "properties": {
+            "game": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "turn": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "darts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            }
+          },
+          "required": [
+            "game",
+            "turn",
+            "darts"
+          ]
         }
       },
       "required": [
@@ -963,6 +987,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 40
+        },
+        "takesNone": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

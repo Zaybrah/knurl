@@ -1,4 +1,4 @@
-import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
+import { fromSnapshot, type ClientMessageInput, type GameSnapshot } from "@knurl/protocol";
 import {
   dartsLostBy,
   GameError,
@@ -109,6 +109,27 @@ function known<T>(work: () => T): T | null {
     if (e instanceof GameError) return null;
     throw e;
   }
+}
+
+/**
+ * What an answer sends. When no later dart goes with it nobody was asked, so it says so: one can be on its way here, and the
+ * server refuses it then. `source`: see useFixDart.
+ */
+export function commandFor(
+  snapshot: GameSnapshot,
+  { ref: { game, turn, index }, was }: Chosen,
+  to: Dart | null,
+  source: { source?: "manual" } = {},
+): Extract<ClientMessageInput, { type: "correct" | "remove" }> {
+  const lost = known(() => dartsLostBy(fromSnapshot(snapshot), turn, index, to));
+  const at = {
+    turn,
+    index,
+    was: { game, darts: [...was] },
+    ...source,
+    ...(lost?.darts === 0 && { takesNone: true as const }),
+  };
+  return to ? { type: "correct", ...at, dart: to } : { type: "remove", ...at };
 }
 
 /** What it probably was, the nearest wire first, then a miss, and no dart at all. */

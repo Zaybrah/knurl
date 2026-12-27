@@ -182,11 +182,11 @@ The game is recomputed from the corrected darts. If a corrected dart now busts o
 
 - `was` (optional): the game, and the darts of that turn as the sender showed them: `{ "game": "g_7d2c", "darts": ["S20", "S5"] }`. When the turn no longer begins with these, it is another dart by now. Then nothing changes, and the sender gets `no-such-dart`. Darts that were added after them don't matter.
 - `source` (optional): `manual` when a person did it. A `camera` may only send this command with it.
-- `takesNone` (optional): `true` refuses the correction with `no-such-dart` when it would take away darts that were thrown after this one. For a page that puts a dart back without asking.
+- `takesNone` (optional): `true` refuses the correction with `no-such-dart` when it would take away darts that were thrown after this one. For a page that didn't ask people about that: a dart can be on its way when they press.
 
 ### `remove`
 
-Takes out something that was never a dart, for example a logo that a camera took for one. `turn`, `index`, `was` and `source` are the same as for `correct`.
+Takes out something that was never a dart, for example a logo that a camera took for one. `turn`, `index`, `was`, `source` and `takesNone` are the same as for `correct`.
 
 ```json
 { "type": "remove", "turn": 4, "index": 1 }
@@ -199,6 +199,12 @@ The `state` that follows has a `cause` that every page knows: `undo` for the tur
 ### `undo`
 
 Removes the last dart or entered visit, or, at the start of a turn, undoes the takeout (and the misses it filled in), going back past any turns sat out in Bob's 27. In a game with the computer it goes back past the computer's whole turn, also during it, to the last turn of a person; without one the answer is `nothing-to-undo`. Darts inside an entered visit cannot be corrected.
+
+```json
+{ "type": "undo", "seen": { "game": "g_7d2c", "turn": 15, "darts": 1 } }
+```
+
+`seen` (optional) is how far the game was on the screen of who pressed it: the game, the turn and the darts in it, as in `expect` below. When somebody threw or ended a turn since, the undo would take that back, so it is refused with `game-moved`. Unlike `expect` it also fits when the game went back since then: two quick presses take back two darts. The computer's darts don't matter.
 
 ### `game.abandon`
 
