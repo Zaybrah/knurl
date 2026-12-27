@@ -1293,6 +1293,13 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* As wide as the side: who is next can be a long name. */
+.tv-cricket__state {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The knurled band marks the thrower's side, as on the X01 stage. */
 .tv-cricket__side.is-now::before {
   content: "";

@@ -27,7 +27,7 @@ import { dartMissing, peopleFinish } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
-import { turnState, x01State } from "../turnState";
+import { turnState, matchState } from "../turnState";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
@@ -167,7 +167,7 @@ export function Scoreboard({ code }: { code: string }) {
       ) : game.kind === "x01" ? (
         <X01Stage game={game} news={news} camera={camera} computer={computersTurn(game, room.waitsForDarts)} />
       ) : game.kind === "cricket" ? (
-        <CricketStage game={game} news={news} />
+        <CricketStage game={game} news={news} computer={computersTurn(game, room.waitsForDarts)} />
       ) : (
         <PracticeStage game={game} news={news} />
       )}
@@ -321,7 +321,7 @@ function X01Stage({
   const current = currentTurn(game);
   const stats = playerStats(game);
   const thrown = current.darts.length;
-  const state = x01State(game, news, computer);
+  const state = matchState(game, news, computer);
   const remaining = game.remaining[p]!;
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   const lastScore = (i: number) => {
@@ -444,14 +444,23 @@ const MARK = ["", "/", "X", "Ⓧ"];
 const SHOWN = [...CRICKET_TARGETS].reverse(); // 20 … 15, then Bull last
 const ORDER = [...SHOWN.filter((t) => t !== 25), 25];
 
-/** Cricket: the two sides around the numbers; with other player counts, one column per player. */
-function CricketStage({ game, news }: { game: CricketState; news: string | null }) {
+/** Cricket: the two sides around the numbers; with other player counts, one column per player. `computer`: see X01Stage. */
+export function CricketStage({
+  game,
+  news,
+  computer,
+}: {
+  game: CricketState;
+  news: string | null;
+  computer: ComputersTurn | null;
+}) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const idx = (t: number) => CRICKET_TARGETS.indexOf(t as (typeof CRICKET_TARGETS)[number]);
   const closedByAll = (t: number) => game.marks.every((m) => m[idx(t)]! >= 3);
   const thrown = current.darts.length;
+  const state = matchState(game, news, computer);
   const side = (i: number, right: boolean) => (
     <div className={`tv-cricket__side${right ? " is-right" : ""}${i === p ? " is-now" : ""}`}>
       <span className="row" style={right ? { flexDirection: "row-reverse" } : undefined}>
@@ -472,12 +481,12 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
           />
         )}
       </div>
-      <span className="tv-label">
+      <span className="tv-label tv-cricket__state">
         Points
         {i === p && (
           <>
             {" · "}
-            <span className={news ? "brass" : undefined}>{turnState(game, thrown, news)}</span>
+            <span className={state.text === news ? "brass" : undefined}>{state.text}</span>
           </>
         )}
       </span>
@@ -517,7 +526,7 @@ function CricketStage({ game, news }: { game: CricketState; news: string | null 
         <h1 className="tv-name" data-testid="current-player">
           {players[p]}
         </h1>
-        <span className="tv-state">{turnState(game, thrown, news)}</span>
+        <span className={`tv-state${state.is ? ` is-${state.is}` : ""}`}>{state.text}</span>
         <DartSlots
           darts={slotsFor(current, "cricket")}
           current={game.turnClosed ? undefined : thrown}

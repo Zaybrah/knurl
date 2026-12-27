@@ -55,7 +55,7 @@ export function nextAverage(average: number, up: boolean): number | null {
   return next === average ? null : next;
 }
 
-/** Who plays, for the game's config. Only X01 has a computer. Null when no person has a name. */
+/** Who plays, for the game's config. Practice has no computer. Null when no person has a name. */
 export function playersOf(
   rows: readonly Row[],
   hasComputer: boolean,

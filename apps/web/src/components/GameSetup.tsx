@@ -69,7 +69,7 @@ export function GameSetup({
   const [rows, setRows] = useState<Row[]>(() => rowsFrom(previous));
   // Kept while the computer is out of the game, for when it comes back.
   const [average, setAverage] = useState(() => averageFrom(previous));
-  const isX01 = play === "match" && game !== "cricket";
+  const isMatch = play === "match";
   const people = rows.filter(isPerson);
 
   const { load } = useJson<{ games: GameItem[] }>(code ? roomGamesUrl(code) : null);
@@ -78,7 +78,7 @@ export function GameSetup({
   const offered = load.kind === "done" ? recentPlayers(load.data.games).filter((n) => !taken.has(key(n))) : [];
   const canAddRecent = withRecent(rows, "") !== null;
   const morePlayers = withPlayer(rows);
-  const withIt = isX01 ? withComputer(rows, average) : null;
+  const withIt = isMatch ? withComputer(rows, average) : null;
   const remove = (row: Row) => setRows(rows.filter((r) => r !== row));
   const setLevel = (row: Row, next: number) => {
     setAverage(next);
@@ -88,7 +88,7 @@ export function GameSetup({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (disabled) return;
-    const who = playersOf(rows, isX01);
+    const who = playersOf(rows, isMatch);
     if (!who) return;
     const names = who.players;
     onStart({
@@ -101,7 +101,7 @@ export function GameSetup({
               ? { kind: "checkout", players: names, range, rounds: 10, seed: newSeed(), legs: 1 }
               : { kind: "clock", players: names, mode: clockMode, legs }
           : game === "cricket"
-            ? { kind: "cricket", players: names, mode, legs }
+            ? { kind: "cricket", ...who, mode, legs }
             : { kind: "x01", ...who, startScore: game, outMode, inMode, legs },
     });
   };
@@ -270,7 +270,7 @@ export function GameSetup({
             </div>
           )}
           <div className="players">
-            {(isX01 ? rows : people).map((row, i) =>
+            {(isMatch ? rows : people).map((row, i) =>
               isPerson(row) ? (
                 <div key={i} className="player-row">
                   <span className="muted">{i + 1}</span>
@@ -299,12 +299,13 @@ export function GameSetup({
                   key={i}
                   place={i + 1}
                   average={row.average}
+                  inCricket={game === "cricket"}
                   onAverage={(next) => setLevel(row, next)}
                   onRemove={() => remove(row)}
                 />
               ),
             )}
-            {!isX01 && computerIn(rows) && <p className="muted">The computer only plays 501, 301 and 701.</p>}
+            {!isMatch && computerIn(rows) && <p className="muted">The computer doesn&apos;t play practice games.</p>}
             {(morePlayers || withIt) && (
               <div className="setup-add">
                 {morePlayers && (
@@ -346,11 +347,13 @@ export function GameSetup({
 function ComputerRow({
   place,
   average,
+  inCricket,
   onAverage,
   onRemove,
 }: {
   place: number;
   average: number;
+  inCricket: boolean;
   onAverage: (average: number) => void;
   onRemove: () => void;
 }) {
@@ -386,7 +389,9 @@ function ComputerRow({
         </button>
       </div>
       <p className="muted computer-row__about">
-        Its average with three darts, over many legs. One leg can be better or worse. Professionals average about 95.
+        {inCricket
+          ? `About as good as somebody who averages ${average} in 501. That's an estimate, and one leg can be better or worse.`
+          : "Its average with three darts, over many legs. One leg can be better or worse. Professionals average about 95."}
       </p>
     </div>
   );
