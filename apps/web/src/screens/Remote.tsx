@@ -106,7 +106,7 @@ function TurnSlots({ last, onSlotClick, ...slots }: { last: boolean } & Componen
     if (last) return () => void (left.current = performance.now());
   }, [last]);
   const click = (index: number) => {
-    if (performance.now() - left.current >= LEFT_MS) onSlotClick?.(index);
+    if (last || performance.now() - left.current >= LEFT_MS) onSlotClick?.(index);
   };
   return <DartSlots {...slots} {...(onSlotClick && { onSlotClick: click })} />;
 }
