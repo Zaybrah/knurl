@@ -2199,8 +2199,9 @@ a {
   line-height: 34px;
 }
 @media (orientation: landscape) and (max-height: 500px) {
-  /* No room beside so small a picture, but for what an answer would do: the buttons don't say that. */
-  .camera-line:not(.is-question) {
+  /* No room beside so small a picture, but for what an answer would do, which the buttons don't say, and for which darts
+     weren't added. */
+  .camera-line:not(.is-question, .is-always) {
     display: none;
   }
   /* The points stay together beside the picture. */

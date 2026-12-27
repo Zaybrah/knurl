@@ -1,6 +1,6 @@
 import type { DetectorStatus } from "@knurl/protocol/detector";
 import { turnDarts, type GameState } from "@knurl/rules";
-import { Button } from "@knurl/ui";
+import { Button, cx } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
 import type { ComputersTurn } from "../computersTurn";
@@ -41,7 +41,7 @@ import type { PhoneText } from "../askFirst";
 import type { DrawnBoard } from "../drawnBoard";
 import { currentTurn } from "../format";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
-import { NOT_ADDED_MS, notAddedText } from "../notAdded";
+import { NOT_ADDED_MS, stillMissing } from "../notAdded";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { SpotHint } from "../spotHints";
 import type { Training } from "../training/useTraining";
@@ -200,6 +200,7 @@ export function CameraModelPage({
         game.turnIndex,
       ),
     ...{ notAdded: room.notAdded, saidNotAdded: room.saidNotAdded },
+    answered: !room.pending.some((e) => e.waited),
     status,
     doubtsTwenty,
     seesBoard: status === "ready" && !lost,
@@ -308,7 +309,11 @@ export function CameraModelPage({
               </p>
               {playing && (
                 <p
-                  className={`camera-line${fixing?.asks ? " is-question" : ""}`}
+                  className={cx(
+                    "camera-line",
+                    fixing?.asks && "is-question",
+                    !fixing && counting?.always && "is-always",
+                  )}
                   role="status"
                   data-testid="counting-line"
                 >
@@ -429,6 +434,7 @@ function useCounting({
   missing,
   notAdded,
   saidNotAdded,
+  answered,
   status,
   doubtsTwenty,
   seesBoard,
@@ -453,6 +459,8 @@ function useCounting({
   missing: boolean;
   notAdded: RoomConnection["notAdded"];
   saidNotAdded: () => void;
+  /** The server has answered everything that waited for a connection. */
+  answered: boolean;
   status: ShownStatus;
   doubtsTwenty: boolean;
   /** Now, while `status` waits a few seconds before it says that the board is gone. */
@@ -482,8 +490,11 @@ function useCounting({
     seesBoard,
   );
   const unsure = longEnough && seesBoard;
-  // In a new game nobody has to repair the last one.
-  const refused = notAdded && notAdded.game === id ? notAdded.darts : null;
+  // In a new game nobody has to repair the last one. And not one by one, while the answers come in.
+  const isAbout = notAdded !== null && notAdded.game === id && game !== null && answered;
+  const refused = isAbout ? stillMissing(notAdded, game) : null;
+  // They are in the score, or somebody has added them. Later on that turn can't be seen any more.
+  const isFixed = isAbout && refused === null;
   const said =
     game && place
       ? countingText({
@@ -508,11 +519,10 @@ function useCounting({
         })
       : null;
   // What goes first doesn't take its time away.
-  const says = refused !== null && said?.status === notAddedText(refused).status;
-  const isSaid = useAfter(refused && `${id} ${refused.length}`, NOT_ADDED_MS, says);
+  const isSaid = useAfter(refused && `${id} ${refused.length}`, NOT_ADDED_MS, said?.always === true);
   useEffect(() => {
-    if (isSaid) saidNotAdded();
-  }, [isSaid, saidNotAdded]);
+    if (isSaid || isFixed) saidNotAdded();
+  }, [isSaid, isFixed, saidNotAdded]);
   const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);
   return {
     counting: said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said,

@@ -418,6 +418,7 @@ it("says which darts weren't added, after what makes the camera not count or wha
   expect(refused({ longWithout: true, missed: true })).toEqual({
     status: "Not added",
     line: "T20, S5. Check the score.",
+    always: true,
   });
   const first = {
     "Check the 20": { doubtsTwenty: true },

@@ -1,10 +1,12 @@
-import type { Segment } from "@knurl/rules";
+import { isComputer, type GameState, type Segment } from "@knurl/rules";
+import { turnAt } from "./format";
 import type { QueuedCommand } from "./pending";
 
-/** Darts that waited for a connection, and that the server then refused: they aren't in the score. */
+/** Darts that waited for a connection, and that the server then refused. */
 export interface NotAdded {
   game: string;
-  darts: readonly Segment[];
+  /** `nth`: which dart of its turn it was, with those that were in the score before the connection went. */
+  darts: readonly { segment: Segment; turn: number; nth: number }[];
 }
 
 /** So long the page says it: nobody holds a camera phone. */
@@ -20,9 +22,31 @@ export function notAddedAfter(
 ): NotAdded | null {
   return refused.reduce<NotAdded | null>((now, { command: c, waited }) => {
     if (!waited || c.type !== "throw") return now;
-    const { game } = c.expect;
-    return { game, darts: [...(now?.game === game ? now.darts : []), c.dart.segment] };
+    const { game, turn, darts } = c.expect;
+    const dart = { segment: c.dart.segment, turn, nth: darts + 1 };
+    return { game, darts: [...(now?.game === game ? now.darts : []), dart] };
   }, before);
+}
+
+/**
+ * The refused darts of the turns that have fewer darts in the score than the camera saw. The others people entered
+ * themselves meanwhile. When a turn isn't in the state any more nobody knows, so then they are here too. Null without any.
+ */
+export function stillMissing({ darts }: NotAdded, game: GameState): Segment[] | null {
+  const lacksSome = (turn: number) => {
+    const mine = darts.filter((d) => d.turn === turn);
+    const its = turnAt(game, turn);
+    // Nobody throws for the computer: they were thrown in the turn after it, which only this page didn't know.
+    const isComputers = its !== undefined && isComputer(game.log.config, its.player);
+    const inScore = isComputers ? turnAt(game, turn + 1) : its;
+    if (!inScore) return true;
+    // A Next fills in what wasn't thrown. Without that, or in a turn that is on, a total, a bust or a win made it complete.
+    const isComplete = inScore.turn === game.turnIndex ? game.turnClosed : inScore.darts.every((d) => !d.auto);
+    const saw = isComputers ? mine.length : Math.max(...mine.map((d) => d.nth));
+    return !isComplete && inScore.darts.filter((d) => !d.auto).length < saw;
+  };
+  const missing = darts.filter((d) => lacksSome(d.turn)).map((d) => d.segment);
+  return missing.length > 0 ? missing : null;
 }
 
 const nameOf = (segment: Segment) => (segment === "MISS" ? "Miss" : segment);
@@ -31,4 +55,5 @@ const nameOf = (segment: Segment) => (segment === "MISS" ? "Miss" : segment);
 export const notAddedText = (darts: readonly Segment[]) => ({
   status: "Not added",
   line: `${darts.length > 3 ? `${darts.length} darts` : darts.map(nameOf).join(", ")}. Check the score.`,
+  always: true as const,
 });

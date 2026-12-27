@@ -109,6 +109,8 @@ export interface CountingText {
   asks?: true;
   /** It asks whether the board is empty. */
   isEmpty?: true;
+  /** The line shows with the phone on its side too: without it the status says too little. */
+  always?: true;
 }
 
 const NOTHING_SEEN = {
