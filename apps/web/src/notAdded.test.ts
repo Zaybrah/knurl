@@ -85,6 +85,24 @@ describe("compared with the score", () => {
     expect(missing(saw("S5 S1", 0, 1), ["T20 S5 S1", ""])).toBeNull();
   });
 
+  it("doesn't look for a miss in a turn that is over, because a Next filled it in", () => {
+    expect(missing(saw("T20 S5 MISS"), ["T20 S5", ""])).toBeNull();
+    expect(missing(saw("MISS"), ["", ""])).toBeNull();
+    expect(missing(saw("MISS", 0, 1), ["T20", ""])).toBeNull();
+    // Also one that somebody tapped, before the connection went or since.
+    expect(missing(saw("T20 MISS"), ["MISS T20", ""])).toBeNull();
+    expect(missing(saw("T20", 0, 1), ["MISS T20", ""])).toBeNull();
+    expect(missing(saw("T20", 0, 1), ["MISS", ""])).toEqual(["T20"]);
+    // It names only the darts that people have to add.
+    expect(missing(saw("T20 MISS S5"), ["T20", ""])).toEqual(["T20", "S5"]);
+    expect(missing(saw("T20 S5 MISS"), ["MISS MISS", ""])).toEqual(["T20", "S5"]);
+    // In a turn that is on, the next throw would take its place.
+    expect(missing(saw("T20 MISS"), ["T20"])).toEqual(["T20", "MISS"]);
+    // Long ago, or in a turn that hasn't begun.
+    expect(missing(saw("MISS"), ["", "", "", ""])).toBeNull();
+    expect(missing(saw("MISS", 5), [""])).toEqual(["MISS"]);
+  });
+
   it("takes a total, a bust and a win for complete, in a turn that is over and in one that is on", () => {
     const low = { ...x01, startScore: 40 };
     for (const [turns, config] of [

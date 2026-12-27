@@ -33,6 +33,8 @@ export function notAddedAfter(
  * themselves meanwhile. When a turn isn't in the state any more nobody knows, so then they are here too. Null without any.
  */
 export function stillMissing({ darts }: NotAdded, game: GameState): Segment[] | null {
+  // A Next fills in misses, so a turn that is over lacks none of those.
+  const matters = (d: { segment: Segment }, turn: number) => turn >= game.turnIndex || d.segment !== "MISS";
   const lacksSome = (turn: number) => {
     const mine = darts.filter((d) => d.turn === turn);
     const its = turnAt(game, turn);
@@ -42,10 +44,14 @@ export function stillMissing({ darts }: NotAdded, game: GameState): Segment[] | 
     if (!inScore) return true;
     // A Next fills in what wasn't thrown. Without that, or in a turn that is on, a total, a bust or a win made it complete.
     const isComplete = inScore.turn === game.turnIndex ? game.turnClosed : inScore.darts.every((d) => !d.auto);
-    const saw = isComputers ? mine.length : Math.max(...mine.map((d) => d.nth));
-    return !isComplete && inScore.darts.filter((d) => !d.auto).length < saw;
+    const nths = mine.map((d) => d.nth);
+    const before = isComputers ? 0 : Math.min(...nths) - 1;
+    const misses = mine.filter((d) => !matters(d, inScore.turn)).length;
+    const saw = (isComputers ? mine.length : Math.max(...nths) - before) - misses;
+    const since = inScore.darts.filter((d) => !d.auto).slice(before);
+    return !isComplete && since.filter((d) => matters(d, inScore.turn)).length < saw;
   };
-  const missing = darts.filter((d) => lacksSome(d.turn)).map((d) => d.segment);
+  const missing = darts.filter((d) => matters(d, d.turn) && lacksSome(d.turn)).map((d) => d.segment);
   return missing.length > 0 ? missing : null;
 }
 
