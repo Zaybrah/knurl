@@ -190,7 +190,12 @@ export const StartGameSchema = z.object({
   config: GameConfigSchema,
   follows: z.string().max(64).nullable().optional(),
 });
-export const AbandonGameSchema = z.object({ type: z.literal("game.abandon"), ...id });
+/** `follows`: the game that it ends. Refused when that is another one by now. */
+export const AbandonGameSchema = z.object({
+  type: z.literal("game.abandon"),
+  ...id,
+  follows: z.string().max(64).nullable().optional(),
+});
 export const ThrowSchema = z.object({
   type: z.literal("throw"),
   ...id,
