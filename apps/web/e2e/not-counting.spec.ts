@@ -91,6 +91,27 @@ test("one press on the phone gets it going, and the TV stops asking", async ({ b
   await p.ctx.close();
 });
 
+const players = ["Bartholomeus van den Ber", "Bob"];
+/** This text is on one line and not cut short, beside a long name, and the page isn't wider than any TV. */
+const fitsOn = async (tv: Page, text: string) => {
+  const asks = tv.getByText(text, { exact: true });
+  await expect(asks).toBeVisible({ timeout: 10_000 });
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await tv.setViewportSize({ width, height });
+    const at = await asks.evaluate((e) => {
+      const [text, place] = [e.getBoundingClientRect(), e.parentElement!.getBoundingClientRect()];
+      const room = Math.min(text.left - place.left, place.right - text.right);
+      return { room, cut: e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0, lines: e.getClientRects().length };
+    });
+    expect([at.room >= -0.5, at.cut, at.lines], `${text} at ${width}`).toEqual([true, false, 1]);
+    expect(await tv.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+};
+
 test("it fits on every TV, and waits a few seconds", async ({ page: tv }) => {
   test.setTimeout(120_000);
   const { start, code } = await room(tv);
@@ -98,25 +119,7 @@ test("it fits on every TV, and waits a few seconds", async ({ page: tv }) => {
   const remote = await tv.context().newPage();
   await remote.goto(`/r/${code}/remote`);
   await expectOpen(remote);
-  const players = ["Bartholomeus van den Ber", "Bob"];
   const device = tv.getByTestId("device-camera");
-  const fits = async (text: string) => {
-    const asks = tv.getByText(text, { exact: true });
-    await expect(asks).toBeVisible({ timeout: 10_000 });
-    for (const [width, height] of [
-      [1920, 1080],
-      [1024, 576],
-      [1280, 720],
-    ] as const) {
-      await tv.setViewportSize({ width, height });
-      const at = await asks.evaluate((e) => {
-        const [text, place] = [e.getBoundingClientRect(), e.parentElement!.getBoundingClientRect()];
-        const room = Math.min(text.left - place.left, place.right - text.right);
-        return { room, cut: e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0, lines: e.getClientRects().length };
-      });
-      expect([at.room >= -0.5, at.cut, at.lines], `${text} at ${width}`).toEqual([true, false, 1]);
-    }
-  };
   for (const [name, config] of [
     ["x01", { kind: "x01", players, startScore: 501 }],
     ["cricket", { kind: "cricket", players }],
@@ -128,7 +131,7 @@ test("it fits on every TV, and waits a few seconds", async ({ page: tv }) => {
     await expect(tv.getByText(TAP, { exact: true })).toHaveCount(0);
     // It repeats that every few seconds, as the camera page does.
     await says("starting");
-    await fits(TAP);
+    await fitsOn(tv, TAP);
     await expect(device).toHaveText("Camera: not counting");
     await noProblems(tv, `not counting, ${name}`);
     await shot(tv, `tv-${name}`);
@@ -157,7 +160,7 @@ test("asks for a dart that it may have missed, and for Next when a whole turn st
   const { start, hand, code } = await room(tv);
   const says = (more: object) => handled(tv, "camera", { ...COUNTS, ...more });
   await says({});
-  await start({ kind: "x01", players: ["Ann", "Bob"], startScore: 501 });
+  await start({ kind: "x01", players, startScore: 501 });
   const state = tv.locator(".tv-state");
   const device = tv.getByTestId("device-camera");
   await says({ asksEmpty: true });
@@ -171,6 +174,7 @@ test("asks for a dart that it may have missed, and for Next when a whole turn st
   await expect(state).toHaveText("Dart missing? Tap it in");
   const hint = remote.getByTestId("remote-hint");
   await expect(hint).toHaveText("The camera may have missed a dart. Not in the score? Tap where it landed.");
+  await fitsOn(tv, "Dart missing? Tap it in");
   await noProblems(tv, "dart missing");
   await shot(tv, "tv-dart-missing");
   await shot(remote, "remote-dart-missing");
@@ -185,34 +189,34 @@ test("asks for a dart that it may have missed, and for Next when a whole turn st
   await expect(hint).toHaveText("Visit done. Darts out, then Next player");
   await shot(tv, "tv-darts-out");
   await remote.close();
-  await expect(state).toHaveText("Darts out? Press it on the phone", { timeout: 10_000 });
+  await fitsOn(tv, "Darts out? Press it on the phone");
+  await shot(tv, "tv-darts-out-no-remote");
   await hand({ type: "undo" });
   await expect(state).toHaveText("Dart 3 of 3");
 });
 
 test("only the top bar says that one of two cameras doesn't count", async ({ page: tv }) => {
   test.setTimeout(120_000);
-  const { start, code } = await room(tv);
+  const { start, hand, code } = await room(tv);
   await second(tv, code);
   await handled(tv, "second", COUNTS);
   await handled(tv, "camera", { type: "camera.status", status: "starting" });
-  await start({ kind: "x01", players: ["Ann", "Bob"], startScore: 501 });
+  await start({ kind: "cricket", players });
   const device = tv.getByTestId("device-camera");
   await tv.waitForTimeout(25_000);
   await expect(device).toHaveText("2 cameras");
   await expect(device).toHaveText("1 of 2 cameras isn't counting", { timeout: 10_000 });
-  await expect(tv.locator(".tv-state")).toHaveText("Dart 1 of 3");
-  for (const [width, height] of [
-    [1920, 1080],
-    [1024, 576],
-    [1280, 720],
-  ] as const) {
-    await tv.setViewportSize({ width, height });
-    expect(await device.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), String(width)).toBe(true);
-    expect(await tv.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  }
+  await fitsOn(tv, "Dart 1 of 3");
   await noProblems(tv, "one of two");
   await shot(tv, "tv-one-of-two");
+  // All of it at once: no remote, and a turn that stays.
+  for (const segment of ["S20", "S20", "S20"]) await hand({ type: "throw", dart: { segment } });
+  await tv.waitForTimeout(28_000);
+  await fitsOn(tv, "Darts out? Press it on the phone");
+  await expect(device).toHaveText("1 of 2 cameras isn't counting");
+  expect(await device.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  await noProblems(tv, "one of two, and a turn that stays");
+  await shot(tv, "tv-one-of-two-cricket");
   await handled(tv, "camera", COUNTS);
   await expect(device).toHaveText("2 cameras");
 });
