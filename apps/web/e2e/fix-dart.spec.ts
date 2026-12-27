@@ -539,6 +539,16 @@ for (const [name, viewport] of [
     // It scrolls by itself, so that all of the answers can be seen.
     await expect(answer(p.camera, "No dart")).toBeInViewport({ ratio: 1 });
     await expect(says).toBeInViewport({ ratio: 1 });
+    // Below each other, as wide as the text, and each button with room for what stands on it.
+    const block = p.camera.locator(".not-right");
+    const lefts = await block
+      .locator(":scope > *")
+      .evaluateAll((all) => all.map((e) => e.getBoundingClientRect().left));
+    expect(new Set(lefts).size).toBe(1);
+    for (const b of await block.getByRole("button").all()) {
+      expect(await b.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+      expect((await b.boundingBox())!.width).toBeGreaterThanOrEqual(48);
+    }
     await shot(p.camera, `camera-won-answers-${name}`);
     await noProblems(p.camera, "won, with the answers");
     await answer(p.camera, "S20").click();

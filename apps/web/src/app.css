@@ -2200,7 +2200,8 @@ a {
     grid-area: board;
     height: var(--rest);
   }
-  .camera-model .remote-actions {
+  /* Not the one under the result of a game, which isn't in this grid. */
+  .camera-model[data-state="playing"] .remote-actions {
     grid-area: actions;
     align-self: end;
   }
