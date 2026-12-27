@@ -6,8 +6,8 @@ import { currentTurn } from "./format";
 export const turnState = (game: GameState, thrown: number, news: string | null) =>
   news ?? (game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`);
 
-/** The same in X01, where the computer (see computersTurn) can be up. Its darts aren't in the board. */
-export function x01State(
+/** The same in X01 and Cricket, where the computer (see computersTurn) can be up. Its darts aren't in the board. */
+export function matchState(
   game: GameState,
   news: string | null,
   computer: ComputersTurn | null,

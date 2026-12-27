@@ -57,7 +57,7 @@ const startShort = (page: Page, code: string, startScore: number, more: object =
     ] as const,
   );
 
-test("the form offers the computer, with a level, only in X01", async ({ browser }) => {
+test("the form offers the computer, with a level, in X01 and Cricket", async ({ browser }) => {
   const { ctx, remote, tv } = await screens(browser);
   const page = remote!;
   await page.getByLabel("Player 1 name").fill("Ann");
@@ -85,10 +85,15 @@ test("the form offers the computer, with a level, only in X01", async ({ browser
   await page.setViewportSize(SIZES["320x568"]);
 
   await page.getByRole("radio", { name: "Cricket" }).click();
-  await expect(page.getByText("The computer only plays 501, 301 and 701.")).toBeVisible();
-  await expect(level).toHaveCount(0);
-  await page.getByText("The computer only plays 501, 301 and 701.").scrollIntoViewIfNeeded();
+  await expect(level).toHaveText("Level: average 100");
+  await page.getByText("About as good as somebody who averages 100 in 501.").scrollIntoViewIfNeeded();
+  await noProblems(page, "the form with the computer in Cricket");
   await shot(page, "setup-cricket-320");
+  await page.getByRole("radio", { name: "Practice" }).click();
+  await page.getByText("The computer doesn't play practice games.").scrollIntoViewIfNeeded();
+  await expect(level).toHaveCount(0);
+  await shot(page, "setup-practice-320");
+  await page.getByRole("radio", { name: "Match" }).click();
   await page.getByRole("radio", { name: "501" }).click();
   await expect(level).toHaveText("Level: average 100");
   await button(page, "Remove the computer").click();
@@ -130,8 +135,43 @@ test("the form with the extra button fits on a small TV, above the QR code", asy
     await expect(about).toBeVisible({ visible: players <= 4 });
     expect(await tv.getByTestId("computer-level").evaluate((el) => el.getClientRects().length)).toBe(1);
     if (players === 4 || players === 6) await shot(tv, `setup-tv-1280-${players}`);
+    await tv.getByRole("radio", { name: "Cricket" }).click();
+    await fits(`${players} players in Cricket`);
+    await expect(tv.getByText("About as good as somebody who averages 100 in 501.")).toBeVisible({
+      visible: players <= 4,
+    });
+    if (players === 4) await shot(tv, "setup-tv-1280-cricket");
+    await tv.getByRole("radio", { name: "501" }).click();
   }
   await expect(button(tv, "Add player")).toHaveCount(0);
+  await ctx.close();
+});
+
+test("Cricket: the TV says who is next behind the points, also with a long name", async ({ browser }) => {
+  const { ctx, remote, tv } = await screens(browser);
+  const page = remote!;
+  const long = "Bartholomeus van den Berg";
+  await page.getByRole("radio", { name: "Cricket" }).click();
+  await page.getByLabel("Player 1 name").fill(long);
+  await button(page, "Add the computer").click();
+  await page.getByRole("button", { name: "Start game" }).click();
+  const line = tv.locator(".tv-cricket__state", { hasText: "·" });
+  await expect(line).toHaveText("Points · Dart 1 of 3");
+  for (let i = 0; i < 3; i++) await button(page, "Miss").click();
+  await expect(line).toHaveText("Points · Take the darts out");
+  await button(page, "Next player").click();
+  await expect(tv.getByTestId("current-player")).toHaveText("Computer 40");
+  await expect(line).toHaveText("Points · Dart 1 of 3");
+  await expect(page.getByTestId("remote-hint")).toHaveText("The computer is throwing. Wait until it's your turn.");
+  await expect(line).toHaveText(`Points · Next: ${long}`, ITS_TURN);
+  expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await noProblems(tv, "who is next in Cricket");
+  await shot(tv, "tv-cricket-next");
+  await expect(tv.getByTestId("current-player")).toHaveText(long, ITS_TURN);
+  await expect(line).toHaveText("Points · Dart 1 of 3");
+  // One press goes back past all of its turn.
+  await button(page, "Undo").click();
+  await expect(line).toHaveText("Points · Take the darts out");
   await ctx.close();
 });
 

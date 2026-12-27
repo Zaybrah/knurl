@@ -69,7 +69,7 @@ it("starts the game with everyone who has a name, and says where the computer is
   expect(playersOf(names(" Ann ", "", "Bob"), true)).toEqual({ players: ["Ann", "Bob"] });
   const rows = [{ name: "" }, { name: "Ann" }, { average: 60 }];
   expect(playersOf(rows, true)).toEqual({ players: ["Ann", "Computer 60"], computer: { player: 1, average: 60 } });
-  // In Cricket and practice it stays out.
+  // In practice it stays out.
   expect(playersOf(rows, false)).toEqual({ players: ["Ann"] });
   // Somebody has to play.
   expect(playersOf([{ name: " " }, its], true)).toBeNull();
