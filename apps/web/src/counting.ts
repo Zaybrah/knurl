@@ -195,7 +195,7 @@ export function stillThere({ over, darts, connected }: Hands & { darts: number }
   if (darts > 0)
     return connected ? { status: "Dart missing?", line: "Not in the score? Tap it below.", stuck: true } : null;
   // Also right with a real dart in the board: then people tap it.
-  const line = connected ? "If so, press here. If not, tap below." : "If so, press here.";
+  const line = connected ? "If so, press here. If not, tap your darts." : "If so, press here.";
   return { status: "Board empty?", line, unsure: true, isEmpty: true, stuck: true, always: true };
 }
 

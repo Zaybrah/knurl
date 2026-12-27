@@ -75,7 +75,7 @@ test("one press on the phone gets it going, and the TV stops asking", async ({ b
   await p.camera.reload();
   const asks = p.camera.getByRole("button", { name: "Board empty? Count again" });
   await expect(asks).toBeVisible({ timeout: 60_000 });
-  await expect(p.line).toHaveText("If so, press here. If not, tap below.");
+  await expect(p.line).toHaveText("If so, press here. If not, tap your darts.");
   await expect(p.line).toBeVisible();
   const name = await p.nameAt();
   await noProblems(p.camera, "board empty? on its side");

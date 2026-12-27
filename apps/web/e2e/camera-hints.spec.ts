@@ -41,7 +41,7 @@ for (const [size, viewport] of Object.entries(PLAYING))
     await p.camera.waitForTimeout(10_000);
     await expect(p.status).toHaveText("Take all darts out");
     await expect(p.status).toHaveText("Board empty?", { timeout: 10_000 });
-    expect(await says("Board empty?", "If so, press here. If not, tap below.")).toBeCloseTo(name, 0);
+    expect(await says("Board empty?", "If so, press here. If not, tap your darts.")).toBeCloseTo(name, 0);
     // What people press covers the line too.
     const area = await asks.evaluate((e) => {
       const { height } = getComputedStyle(e, "::after");
@@ -235,7 +235,7 @@ test("says that people can tap when the camera has a problem, but not without a 
   const texts = [
     ["Starting", "Darts don't count yet. Tap them below."],
     ["Take all darts out", "Not counted? Tap below."],
-    ["Board empty?", "If so, press here. If not, tap below."],
+    ["Board empty?", "If so, press here. If not, tap your darts."],
     ["Darts out?", "Press Darts out before the next throw."],
     ["Counting darts", "Tap darts below, or aim the phone at the bull."],
     ["Counting darts", "Tap darts below, or move the phone closer."],

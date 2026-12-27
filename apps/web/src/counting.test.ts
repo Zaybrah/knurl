@@ -147,7 +147,7 @@ it("doesn't ask to tap when nothing can be added to the turn", () => {
 it("says something else when what should be out is still there after a while", () => {
   const says = (darts: number, over = false, connected = true) => stillThere({ darts, over, connected });
   const empty = { status: "Board empty?", unsure: true, isEmpty: true, stuck: true, always: true };
-  expect(says(0)).toEqual({ ...empty, line: "If so, press here. If not, tap below." });
+  expect(says(0)).toEqual({ ...empty, line: "If so, press here. If not, tap your darts." });
   // The board can't be tapped without a connection, but the camera can count again.
   expect(says(0, false, false)).toEqual({ ...empty, line: "If so, press here." });
   // It counted some of them, so not that the board is empty: a press would leave the turn on.
