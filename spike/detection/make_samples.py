@@ -1,4 +1,4 @@
-"""Export DeepDarts test images + ground-truth segments for the browser benchmark, and a
+"""Export DeepDarts test images + ground-truth segments and points for the browser benchmark and the lab, and a
 fake-camera MJPEG clip (darts landing one by one) for headless end-to-end tests.
 
 Images stay outside the repo (they are CC BY 4.0 DeepDarts data: McNally et al., 2021).
@@ -34,7 +34,7 @@ def main():
             darts = [s[0] for s in score_image_points(xy[:4], xy[4:])]
             name = f"{row.img_folder}_{row.img_name}"
             shutil.copy(os.path.join(args.images, row.img_folder, row.img_name), os.path.join(args.out, name))
-            items.append({"file": name, "darts": darts, "set": dset})
+            items.append({"file": name, "darts": darts, "set": dset, "points": xy[4:].tolist(), "board": xy[:4].tolist()})
     with open(os.path.join(args.out, "labels.json"), "w") as f:
         json.dump(items, f, indent=0)
     print("samples:", len(items))

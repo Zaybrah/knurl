@@ -1,0 +1,18 @@
+{
+  "name": "@knurl/lab",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Compares camera models on photos with a known score, and says what went wrong in each turn. Runs on your own computer only.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@knurl/detector-onnx": "workspace:*",
+    "@knurl/protocol": "workspace:*",
+    "@knurl/rules": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}
