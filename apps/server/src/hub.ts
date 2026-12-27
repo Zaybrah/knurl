@@ -69,6 +69,8 @@ interface Device {
   member: Member;
   /** The `seq` of the state it got when it connected. */
   joined: number;
+  /** Its page goes to another room when a `match` says so. */
+  moves: boolean;
   /** It says that its camera is for the TV, but another phone may have taken its place. */
   wantsVideo?: boolean;
   /** The last `members` it got, in a match between two homes. */
@@ -202,6 +204,18 @@ export interface MatchRooms {
   boards(room: string): { board: number; name: string }[] | null;
   /** The board that this key is for, in this room. */
   boardOf(room: string, key: string): number | undefined;
+  /** A key for one more device there. Null when that match is over. */
+  addKey(room: string, board: 1 | 2): string | null;
+  /** The room of the match where the devices of this home are now. `isThere`: whether the other home is connected. */
+  awayAt(home: string, isThere: (room: string) => boolean): string | null;
+  /** Whether the first home goes home now, because it has waited in this room for too long. */
+  goesHome(room: string, isThere: () => boolean): boolean;
+  /** Whether the first home plays in its own room meanwhile. */
+  isAtHome(room: string): boolean;
+  /** Somebody of the other home is there, or just left. */
+  seen(room: string): void;
+  /** The match is over for good. */
+  isClosed(room: string): boolean;
 }
 
 export interface HubOptions {
@@ -259,6 +273,9 @@ export const CLOSE = { ...CLOSE_CODES, later: 1013 } as const;
 
 const moved = () => new HubError("game-moved", "The game moved on before this was sent");
 const changedJustNow = () => new GameError("no-such-dart", "That dart changed just now");
+
+/** The board of the home that joined. The first one can also play in its own room meanwhile. */
+const OTHER_HOME = 2;
 
 const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
 const COMPUTER_THROWS = "The computer is throwing";
@@ -365,6 +382,51 @@ export class Hub {
     return { members: [], game: g ? { id: g.id, log: g.log } : null };
   }
 
+  /** Where the devices of this home play now: in the room of a match, or null when that is here. */
+  private awayAt(room: Room): string | null {
+    return this.matches?.awayAt(room.code, (match) => this.isOtherHomeIn(match)) ?? null;
+  }
+
+  private isOtherHomeIn(match: string): boolean {
+    return [...(this.rooms.get(match)?.members.values() ?? [])].some((d) => d.member.board === OTHER_HOME);
+  }
+
+  /**
+   * To the room of its match, or back when the first home plays in its own room. It hears this every time it comes in, so
+   * nothing depends on one message: a device that misses it is in one of the two rooms, and is sent on from there. Which
+   * room is its own, only that device knows.
+   */
+  private sendOn(room: Room, { conn, member, moves }: Device): void {
+    if (!moves || !this.matches) return;
+    if (this.boardsOf(room)) {
+      if (member.board === 1 && this.matches.isAtHome(room.code)) conn.send({ type: "match" });
+      return;
+    }
+    const match = this.awayAt(room);
+    const key = match && this.matches.addKey(match, 1);
+    if (key) conn.send({ type: "match", room: match, key });
+  }
+
+  /** The devices in this room belong in another one now. */
+  moveDevices(code: string): void {
+    const room = this.rooms.get(code);
+    for (const device of room?.members.values() ?? []) this.sendOn(room!, device);
+  }
+
+  /** A board got another name. That is saved already, so who asked for it gets its answer whatever happens here. */
+  boardsChanged(code: string): void {
+    const room = this.rooms.get(code);
+    if (room) this.quietly(() => this.broadcastMembers(room));
+  }
+
+  /** Everybody has to leave, and what they still send counts for nothing. */
+  closeMatch(code: string): void {
+    for (const { conn, member } of this.rooms.get(code)?.members.values() ?? []) {
+      delete member.board;
+      conn.close(CLOSE.matchOver, "the match is over");
+    }
+  }
+
   /**
    * Starts or ends a test evening, for the whole room and only between games, so that each game is all test or not at
    * all. `by`: the phone that asks, which has to be in the room, and to save pictures when it starts one.
@@ -460,6 +522,13 @@ export class Hub {
         if (msg.type === "ping") {
           // Every page sends these all the time, also when nothing else happens.
           if (joined?.room.toldTest) this.tellTestEvening(joined.room);
+          // The TV of the first home doesn't hang in an empty room.
+          if (joined?.member.board === 1) {
+            const { code } = joined.room;
+            this.quietly(() => {
+              if (this.matches!.goesHome(code, () => this.isOtherHomeIn(code))) this.moveDevices(code);
+            });
+          }
           // The camera that asked can have gone silent.
           if (joined?.room.toldOut !== undefined) this.tellAsides(joined.room);
           return conn.send({ type: "pong" });
@@ -473,6 +542,7 @@ export class Hub {
             error("no-room", `Room ${msg.room} does not exist`, msg.id);
             return conn.close(CLOSE.noRoom, "no such room");
           }
+          if (this.matches?.isClosed(msg.room)) return conn.close(CLOSE.matchOver, "the match is over");
           const known = this.rooms.get(msg.room);
           // The device can come from another server, where the game went on.
           if (known) this.refresh(known);
@@ -490,7 +560,8 @@ export class Hub {
           };
           // A new number, so what a camera made before this is always older.
           room.seq++;
-          room.members.set(member.clientId, { conn, member, joined: room.seq });
+          room.members.set(member.clientId, { conn, member, joined: room.seq, moves: msg.moves === true });
+          if (board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
           joined = { room, member };
           gate?.wasIn(room.code);
           this.store.touchRoom(room.code);
@@ -509,6 +580,7 @@ export class Hub {
           conn.send({ ...this.stateMessage(room), ...(applied && { applied }) });
           this.letComputerPlay(room);
           this.letFullTurnEnd(room);
+          this.sendOn(room, room.members.get(member.clientId)!);
           return;
         }
         if (!joined) return error("not-joined", "Send hello first", msg.id);
@@ -734,6 +806,7 @@ export class Hub {
         // Whatever goes wrong with the rest: this device is gone.
         this.quietly(() => this.wantsVideo(room, member.clientId, false));
         room.members.delete(member.clientId);
+        if (member.board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
         room.parts.get(member.board)?.cameras.left(member.clientId);
         // It still has them, and sends them again.
         room.held = room.held.filter((c) => c.by !== member.clientId);
@@ -1096,6 +1169,8 @@ export class Hub {
       if (cmd.follows !== undefined && cmd.follows !== (room.game?.id ?? null)) throw moved();
     }
     if (cmd.type === "game.start") {
+      // A page that doesn't know about matches stays here. The other ones are in the room of the match.
+      if (this.awayAt(room)) throw new HubError("forbidden", "This room is playing from two homes. Reload this page.");
       const isMatch = this.boardsOf(room) !== null;
       if (cmd.config.boards && !isMatch) throw new GameError("invalid-config", "This room has one board");
       // A page that doesn't know about boards: nobody can say who throws where.

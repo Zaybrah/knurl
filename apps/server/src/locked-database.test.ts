@@ -10,11 +10,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PROTOCOL_VERSION, type ServerMessage } from "@knurl/protocol";
 import { gameState, segmentAt } from "@knurl/rules";
+import Fastify from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { buildApp } from "./app";
 import { CameraVisits } from "./cameras/camera-visits";
 import { COMPUTER_MS, FULL_TURN_MS, Hub, TRY_AGAIN_MS } from "./hub";
+import { matchRoutes } from "./match-routes";
+import { WAITS_MS } from "./matches";
 import { Store } from "./store";
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -61,7 +64,7 @@ describe("in a room", () => {
       const inbox: ServerMessage[] = [];
       const s = hub.open({ send: (m) => inbox.push(m as ServerMessage), close: () => undefined });
       const send = (m: object) => s.message(JSON.stringify(m));
-      send({ type: "hello", protocol: PROTOCOL_VERSION, room, role, ...(key && { key }) });
+      send({ type: "hello", protocol: PROTOCOL_VERSION, room, role, moves: true, ...(key && { key }) });
       const members = () => inbox.filter((m) => m.type === "members").at(-1)!.members;
       return { inbox, send, members, leave: () => s.close() };
     };
@@ -210,6 +213,39 @@ describe("in a room", () => {
     expect([g.errors.length, g.now("MATCH").turnIndex]).toEqual([1, 1]);
   });
 
+  it("the other home leaves a match, or comes in", () => {
+    const g = setup();
+    const { key, link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string; link: string };
+    const bob = g.store.matches.join("MATCH", link, "Bob's board") as { key: string };
+    const [ann, his] = [g.enter("MATCH", "remote", key), g.enter("MATCH", "remote", bob.key)];
+    const unlock = g.lock();
+    expect(() => his.leave()).not.toThrow();
+    expect(g.errors).toHaveLength(1);
+    expect(ann.members()).toHaveLength(1);
+    unlock();
+    ann.send({ type: "game.start", config: { ...config, boards: [1, 2] }, follows: null });
+    expect(g.now("MATCH").turnIndex).toBe(0);
+    // When he was last there is only remembered: he gets in without it.
+    const seen = vi.spyOn(g.store.matches, "seen").mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    expect(g.enter("MATCH", "remote", bob.key).members()).toHaveLength(2);
+    seen.mockRestore();
+  });
+
+  it("the first home has waited for 12 hours, and its TV only says that it is there", () => {
+    const g = setup();
+    const { key } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string };
+    const tv = g.enter("MATCH", "scoreboard", key);
+    vi.advanceTimersByTime(WAITS_MS);
+    const unlock = g.lock();
+    expect(() => tv.send({ type: "ping" })).not.toThrow();
+    expect([g.errors.length, tv.inbox.at(-1)]).toEqual([1, { type: "pong" }]);
+    unlock();
+    tv.send({ type: "ping" });
+    expect(tv.inbox.slice(-2)).toEqual([{ type: "match" }, { type: "pong" }]);
+  });
+
   it("nothing can be read either, when a device leaves", () => {
     const g = setup();
     const { key } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string };
@@ -257,6 +293,62 @@ it("a connection that closes never stops the server, whatever goes wrong then", 
   for (const listener of others) process.on("uncaughtException", listener);
   expect(uncaught).not.toHaveBeenCalled();
   expect((await fetch(`http://127.0.0.1:${port}/healthz`)).status).toBe(200);
+});
+
+it("a request about a match gets an error that says nothing about the database, and works later", async () => {
+  const { store, lock } = database();
+  const app = await buildApp({ store, twoHomes: true });
+  cleanup.push(() => app.close());
+  store.createRoom("HOME");
+  const ask = (url: string, payload: object) => app.inject({ method: "POST", url: `/api/matches${url}`, payload });
+  const made = (await ask("", { home: "HOME", name: "Ann" })).json<{ room: string; key: string; link: string }>();
+  const all = [
+    ["", { home: "HOME", name: "Ann" }],
+    ["/join", { ...made, name: "Bob" }],
+    ["/home", made],
+    ["/back", { home: "HOME" }],
+    ["/stop", made],
+  ] as const;
+  const unlock = lock();
+  for (const [url, payload] of all) {
+    const answer = await ask(url, payload);
+    expect([url, answer.statusCode, answer.json()]).toEqual([url, 500, { error: "The server couldn't do that" }]);
+  }
+  unlock();
+  expect((await ask("/join", { ...made, name: "Bob" })).statusCode).toBe(200);
+});
+
+it("the other home gets its key when it joins, or can join again: the link works only once", async () => {
+  const { store, db } = database();
+  const errors: unknown[] = [];
+  const hub = new Hub(store, { matches: store.matches, onTimerError: (e) => errors.push(e) });
+  const app = Fastify();
+  cleanup.push(() => app.close());
+  const gate = { allowsKey: () => true, wrongKey: () => undefined };
+  await app.register(matchRoutes, { store, hub, gate: () => gate, mayAsk: () => true, mayMakeRoom: () => true });
+  for (const home of ["HOME", "BOBS"]) store.createRoom(home);
+  const { link } = store.matches.create("HOME", "MATCH", "Ann") as { link: string };
+  const { key } = store.matches.create("BOBS", "BOBSM", "Bob") as { key: string };
+  const tryToJoin = async () => {
+    const payload = { room: "MATCH", link, name: "Bob", leaves: { room: "BOBSM", key } };
+    const answer = await app.inject({ method: "POST", url: "/join", payload });
+    return [answer.statusCode, Object.keys(answer.json<object>())];
+  };
+  // Only closing his own match fails, after he has joined this one.
+  db.exec("CREATE TRIGGER full BEFORE DELETE ON match_keys BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  expect(await tryToJoin()).toEqual([500, ["error"]]);
+  expect(store.matches.isClosed("BOBSM")).toBe(false);
+  db.exec("DROP TRIGGER full");
+
+  const s = hub.open({ send: () => undefined, close: () => undefined });
+  s.message(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room: "MATCH", role: "remote" }));
+  // And only telling the others fails.
+  const boards = vi.spyOn(store.matches, "boards").mockImplementation(() => {
+    throw new Error("disk I/O error");
+  });
+  expect(await tryToJoin()).toEqual([200, ["key"]]);
+  boards.mockRestore();
+  expect([errors.length, store.matches.isClosed("BOBSM")]).toEqual([1, true]);
 });
 
 describe("cleaning up the rooms that nobody used", () => {

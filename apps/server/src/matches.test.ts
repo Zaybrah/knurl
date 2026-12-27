@@ -7,7 +7,7 @@ import { newGame } from "@knurl/rules";
 import { afterEach, describe, expect, it } from "vitest";
 import { CLOSE, Hub } from "./hub";
 import { JoinLimit } from "./join-limit";
-import { KEYS_PER_BOARD } from "./matches";
+import { KEYS_PER_BOARD, WAITS_MS } from "./matches";
 import { Store } from "./store";
 
 const dirs: string[] = [];
@@ -71,7 +71,7 @@ describe("the room of a match", () => {
     expect(g.matches.close("MATCH")).toBe(false);
     for (const key of [g.key, g.bobsKey]) expect(g.matches.boardOf("MATCH", key)).toBeUndefined();
     expect(g.matches.addKey("MATCH", 2)).toBeNull();
-    expect(g.matches.newLink("MATCH")).toBeNull();
+    expect(g.matches.newLink("MATCH", "Ann's board")).toBeNull();
     expect(g.matches.join("MATCH", g.link, "Bob's board")).toBeNull();
     expect(g.matches.openAt("HOME")).toBeNull();
     expect(g.matches.isLink("MATCH", g.link)).toBe(true);
@@ -105,9 +105,15 @@ describe("the key of a board", () => {
 
   it("makes way when there are too many at that board", () => {
     const g = joined();
-    const keys = Array.from({ length: KEYS_PER_BOARD }, () => g.matches.addKey("MATCH", 1)!);
-    expect(g.matches.boardOf("MATCH", g.key)).toBeUndefined();
-    expect(g.matches.boardOf("MATCH", keys[0]!)).toBe(1);
+    const add = (n: number) => Array.from({ length: n }, () => g.matches.addKey("MATCH", 1)!);
+    const [second] = add(KEYS_PER_BOARD - 1);
+    g.clock.now++;
+    // The first one is the oldest, but it is in use.
+    expect(g.matches.boardOf("MATCH", g.key)).toBe(1);
+    const [next] = add(1);
+    expect(["key", g.key, second!, next!].map((k) => g.matches.boardOf("MATCH", k))).toEqual([
+      ...[undefined, 1, undefined, 1],
+    ]);
     expect(g.matches.boardOf("MATCH", g.bobsKey)).toBe(2);
   });
 
@@ -142,14 +148,14 @@ describe("the link", () => {
 
   it("can be replaced until somebody joined, and then the old one is nothing any more", () => {
     const g = setup();
-    const link = g.matches.newLink("MATCH")!;
+    const link = g.matches.newLink("MATCH", "Ann's board")!;
     expect(g.matches.join("MATCH", g.link, "Bob's board")).toBeNull();
     expect([g.matches.isLink("MATCH", g.link), g.matches.isLink("MATCH", link)]).toEqual([false, true]);
     expect(g.matches.join("MATCH", link, "Bob's board")).toMatchObject({ key: expect.any(String) as string });
-    expect(g.matches.newLink("MATCH")).toBeNull();
+    expect(g.matches.newLink("MATCH", "Ann's board")).toBeNull();
     const over = setup();
     over.matches.close("MATCH");
-    expect(over.matches.newLink("MATCH")).toBeNull();
+    expect(over.matches.newLink("MATCH", "Ann's board")).toBeNull();
     // The hash of nothing is no way in where there is no match.
     expect([g.matches.isLink("HOME", ""), g.matches.isLink("NONE", "")]).toEqual([false, false]);
   });
@@ -263,7 +269,7 @@ describe("with a version from before this", () => {
       return [answer, names?.[1]];
     };
     expect(joins((o, link) => o.matches.join("MATCH", link, "Cas' board"))).toEqual(["joined", "Cas' board"]);
-    expect(joins((o) => o.matches.newLink("MATCH"))).toEqual([null, null]);
+    expect(joins((o) => o.matches.newLink("MATCH", "Ann's board"))).toEqual([null, null]);
     expect(joins((o) => o.matches.close("MATCH"))).toEqual([null, undefined]);
   });
 
@@ -285,14 +291,22 @@ describe("with a version from before this", () => {
 });
 
 describe("coming in with a key", () => {
-  const says = (g: ReturnType<typeof joined>, limit: JoinLimit, key: string, room = "MATCH", address = "1.2.3.4") => {
+  const says = (
+    ...[g, limit, key, room = "MATCH", address = "1.2.3.4"]: [
+      ReturnType<typeof joined>,
+      JoinLimit,
+      (string | undefined)?,
+      string?,
+      string?,
+    ]
+  ) => {
     const hub = new Hub(g.store, { matches: g.matches });
     const inbox: ServerMessage[] = [];
     const closed: number[] = [];
     const conn = { send: (m: unknown) => inbox.push(m as ServerMessage), close: (code: number) => closed.push(code) };
     const s = hub.open(conn, limit.for(address));
-    s.message(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", key }));
-    return { welcome: inbox.find((m) => m.type === "welcome"), closed, inbox };
+    s.message(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", key, moves: true }));
+    return { welcome: inbox.find((m) => m.type === "welcome"), closed, inbox, hub, s };
   };
 
   it("gives a device its board, and with a wrong one it only watches", () => {
@@ -304,6 +318,31 @@ describe("coming in with a key", () => {
     expect(welcome).not.toHaveProperty("board");
     // Whoever comes in hears nothing of the first home's own room.
     expect(JSON.stringify(inbox)).not.toContain("HOME");
+  });
+
+  it("the first home waits on, also when the other one came in on another server", () => {
+    const g = joined();
+    const limit = new JoinLimit();
+    g.clock.now += WAITS_MS - 1;
+    says(g, limit, g.bobsKey);
+    g.clock.now += WAITS_MS - 1;
+    // Another server, that doesn't know that he is there.
+    const home = () => says(g, limit, undefined, "HOME").inbox.filter((m) => m.type === "match");
+    expect(home()).toMatchObject([{ room: "MATCH" }]);
+    g.clock.now += 1;
+    expect(home()).toEqual([]);
+  });
+
+  it("what a device still sends after the match was closed counts for nothing", () => {
+    const g = joined();
+    const { hub, s, inbox, closed } = says(g, new JoinLimit(), g.key);
+    g.matches.close("MATCH");
+    hub.closeMatch("MATCH");
+    expect(closed).toEqual([CLOSE.matchOver]);
+    const config = { kind: "x01", players: ["Ann", "Bob"], startScore: 501, boards: [1, 2] };
+    s.message(JSON.stringify({ type: "game.start", config, follows: null }));
+    expect(inbox.at(-1)).toMatchObject({ type: "error", code: "forbidden" });
+    expect(g.store.currentGame("MATCH")).toBeUndefined();
   });
 
   it("not after too many wrong ones: then also a right one is refused, for that address, for a minute", () => {

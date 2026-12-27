@@ -32,6 +32,14 @@ export function twoHomes(config: Config, options: ConstructorParameters<typeof H
   const matches = {
     boards: () => BOARDS,
     boardOf: (_room: string, key: string) => (key === KEYS[1] ? 1 : key === KEYS[2] ? 2 : undefined),
+    ...{
+      addKey: () => null,
+      awayAt: () => null,
+      isAtHome: () => false,
+      goesHome: () => false,
+      seen: () => undefined,
+      isClosed: () => false,
+    },
   };
   const start = () => new Hub(store, { now: () => clock.now, burst: 1e9, roomBurst: 1e9, matches, ...options });
   let hub = start();

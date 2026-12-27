@@ -1,0 +1,416 @@
+/** Making a match between two homes, moving there and back, and stopping, through the app as a page does it. */
+import type { AddressInfo } from "node:net";
+import { PROTOCOL_VERSION, type ServerMessage } from "@knurl/protocol";
+import { newGame } from "@knurl/rules";
+import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+import { buildApp } from "./app";
+import { CLOSE } from "./hub";
+import { WAITS_MS } from "./matches";
+import { Store } from "./store";
+
+const HOUR = 60 * 60_000;
+const cleanup: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const f of cleanup.splice(0).reverse()) await f();
+});
+
+const x01 = { kind: "x01", players: ["Ann", "Bob"], startScore: 501 } as const;
+
+async function setup(options: Partial<Parameters<typeof buildApp>[0]> = {}) {
+  const clock = { now: 1_000_000 };
+  const store = new Store(":memory:", () => clock.now);
+  const app = await buildApp({ store, twoHomes: true, ...options });
+  await app.ready();
+  cleanup.push(async () => {
+    await app.close();
+    store.close();
+  });
+  const ask = async (path: string, payload: object) => {
+    const res = await app.inject({ method: "POST", url: `/api/matches${path}`, payload });
+    return { status: res.statusCode, body: res.body ? res.json<Record<string, unknown>>() : null };
+  };
+  const make = async (home: string, name = "Ann's board") => {
+    const { status, body } = await ask("", { home, name });
+    expect(status).toBe(201);
+    return body as { room: string; key: string; link: string };
+  };
+  /** A page: `moves` when it knows about matches. */
+  const device = async (room: string, hello: { key?: string; moves?: boolean; role?: string } = { moves: true }) => {
+    const ws = await app.injectWS("/ws");
+    const inbox: ServerMessage[] = [];
+    let closed: number | null = null;
+    ws.on("message", (data: Buffer) => inbox.push(JSON.parse(data.toString()) as ServerMessage));
+    ws.on("close", (code: number) => (closed = code));
+    cleanup.push(() => ws.terminate());
+    const send = (m: object) => ws.send(JSON.stringify(m));
+    /** Everything that the server had to say by now. */
+    const all = async () => {
+      const pongs = () => inbox.filter((m) => m.type === "pong").length;
+      const before = pongs();
+      send({ type: "ping" });
+      for (let i = 0; i < 200 && pongs() === before && closed === null; i++) await new Promise((r) => setTimeout(r, 2));
+      return inbox;
+    };
+    send({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", ...hello });
+    await all();
+    return {
+      inbox,
+      send,
+      all,
+      closed: () => closed,
+      leave: () => ws.terminate(),
+      /** Where it was sent, each time. */
+      sentTo: async () => (await all()).filter((m) => m.type === "match"),
+      errors: async () => (await all()).filter((m) => m.type === "error").map((m) => m.message),
+    };
+  };
+  store.createRoom("HOME");
+  /** A match that both homes are in. */
+  const both = async () => {
+    const ann = await make("HOME");
+    const { body } = await ask("/join", { room: ann.room, link: ann.link, name: "Bob's board" });
+    return { ...ann, bobsKey: (body as { key: string }).key };
+  };
+  return { clock, store, app, ask, make, device, both };
+}
+
+describe("making a match", () => {
+  it("moves the devices of that home, each with a key of its own", async () => {
+    const g = await setup();
+    const [phone, tv] = [await g.device("HOME"), await g.device("HOME")];
+    const { room, key } = await g.make("HOME");
+    const [[one], [two]] = [await phone.sentTo(), await tv.sentTo()] as [ServerMessage[], ServerMessage[]];
+    expect([one, two]).toMatchObject([
+      { type: "match", room },
+      { type: "match", room },
+    ]);
+    const keys = [key, ...[one, two].map((m) => (m as { key: string }).key)];
+    expect(new Set(keys).size).toBe(3);
+    for (const k of keys) {
+      const there = await g.device(room, { key: k, moves: true });
+      expect(there.inbox[0]).toMatchObject({ type: "welcome", board: 1 });
+      expect(await there.sentTo()).toEqual([]);
+    }
+  });
+
+  it("sends on whoever comes to the own room later, and a page that doesn't know about matches stays", async () => {
+    const g = await setup();
+    const old = await g.device("HOME", {});
+    const { room } = await g.make("HOME");
+    expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
+    // Halfway through the move the connection was gone: it hears it again.
+    expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
+    expect(await old.sentTo()).toEqual([]);
+    old.send({ type: "game.start", config: x01 });
+    expect(await old.errors()).toEqual(["This room is playing from two homes. Reload this page."]);
+  });
+
+  it("only between games, for a room that is there, and with a name", async () => {
+    const g = await setup();
+    g.store.startGame("HOME", "g1", newGame({ ...x01, players: [...x01.players] } as never), null);
+    expect(await g.ask("", { home: "HOME", name: "Ann" })).toMatchObject({ status: 409, body: { reason: "playing" } });
+    g.store.dismissGame("HOME", "g1", true);
+    expect((await g.ask("", { home: "NONE", name: "Ann" })).status).toBe(404);
+    for (const name of ["", "  ", "x".repeat(21), undefined])
+      expect((await g.ask("", { home: "HOME", name })).status).toBe(400);
+    const { room } = await g.make("HOME");
+    expect(await g.ask("", { home: room, name: "Ann" })).toMatchObject({ status: 409, body: { reason: "not-here" } });
+  });
+
+  it("again before anybody joined gives a new link in the same room, and after that nothing", async () => {
+    const g = await setup();
+    const first = await g.make("HOME");
+    const second = await g.make("HOME", "Gerrit's board");
+    expect(second.room).toBe(first.room);
+    expect((await g.ask("/look", { room: first.room, link: first.link })).status).toBe(404);
+    expect(await g.ask("/look", { room: second.room, link: second.link })).toEqual({
+      status: 200,
+      body: { name: "Gerrit's board", joined: false, closed: false },
+    });
+    await g.ask("/join", { room: second.room, link: second.link, name: "Bob's board" });
+    expect(await g.ask("", { home: "HOME", name: "Ann" })).toMatchObject({ status: 409, body: { reason: "joined" } });
+  });
+
+  it("again after going home brings that home to the match, where the new name shows", async () => {
+    const g = await setup();
+    const { room, key } = await g.make("HOME");
+    const tv = await g.device(room, { key, moves: true });
+    const phone = await g.device("HOME");
+    await g.ask("/home", { room, key });
+    expect(await (await g.device("HOME")).sentTo()).toEqual([]);
+    await g.make("HOME", "Gerrit's board");
+    expect(await phone.sentTo()).toMatchObject([{ room }, { room }]);
+    const names = (await tv.all()).flatMap((m) => (m.type === "members" ? [m.boards![0]!.name] : []));
+    expect(names).toEqual(["Ann's board", "Gerrit's board"]);
+  });
+
+  it("isn't there unless the server has it on", async () => {
+    const g = await setup({ twoHomes: false });
+    expect((await g.ask("", { home: "HOME", name: "Ann" })).status).toBe(404);
+    const phone = await g.device("HOME");
+    phone.send({ type: "game.start", config: x01 });
+    expect(await phone.errors()).toEqual([]);
+  });
+});
+
+describe("joining", () => {
+  it("gives the first one a key, and everybody in the room hears the name", async () => {
+    const g = await setup();
+    const { room, key, link } = await g.make("HOME");
+    const ann = await g.device(room, { key, moves: true });
+    const { status, body } = await g.ask("/join", { room, link, name: " Bob's board " });
+    expect(status).toBe(200);
+    const bob = await g.device(room, { key: (body as { key: string }).key, moves: true });
+    expect(bob.inbox[0]).toMatchObject({ type: "welcome", board: 2 });
+    const members = (await ann.all()).filter((m) => m.type === "members");
+    expect(members.map((m) => m.boards?.[1]?.name)).toEqual(["", "Bob's board", "Bob's board"]);
+    expect(await g.ask("/join", { room, link, name: "Cas' board" })).toMatchObject({
+      ...{ status: 409, body: { reason: "joined" } },
+    });
+  });
+
+  it("not with the name of the other board, a wrong link, or after it was stopped", async () => {
+    const g = await setup();
+    const { room, key, link } = await g.make("HOME");
+    const join = (more: object) => g.ask("/join", { room, link, name: "Bob's board", ...more });
+    expect(await join({ name: "ann's BOARD" })).toMatchObject({ status: 409, body: { reason: "same-name" } });
+    expect(await join({ link: key })).toEqual({ status: 404, body: { error: "No such match" } });
+    expect(await join({ room: "HOME" })).toEqual({ status: 404, body: { error: "No such match" } });
+    await g.ask("/stop", { room, key });
+    expect(await join({})).toMatchObject({ status: 410, body: { reason: "closed" } });
+    expect((await g.ask("/look", { room, link })).body).toEqual({ name: "Ann's board", joined: false, closed: true });
+  });
+
+  it("closes the match that this home was waiting in itself, but not one that somebody joined", async () => {
+    const g = await setup();
+    for (const home of ["BOBS", "CASS"]) g.store.createRoom(home);
+    const bobs = await g.make("BOBS", "Bob's board");
+    const waiting = await g.device(bobs.room, { key: bobs.key, moves: true });
+    const { room, link } = await g.make("HOME");
+    const leaves = { room: bobs.room, key: bobs.key };
+    // Only with a key of that match: everybody who has a link could close any other one.
+    const other = await g.make("CASS", "Cas' board");
+    const strange = { room: other.room, link: other.link, name: "Dan's board", leaves: { ...leaves, key: other.key } };
+    expect((await g.ask("/join", strange)).status).toBe(200);
+    expect((await g.ask("/look", { room: bobs.room, link: bobs.link })).body).toMatchObject({ closed: false });
+    await waiting.all();
+    expect(waiting.closed()).toBeNull();
+    expect((await g.ask("/join", { room, link, name: "Bob's board", leaves })).status).toBe(200);
+    await waiting.all();
+    expect(waiting.closed()).toBe(CLOSE.matchOver);
+    expect((await g.ask("/look", { room: bobs.room, link: bobs.link })).body).toMatchObject({ closed: true });
+
+    g.store.createRoom("EVES");
+    const eves = await g.make("EVES", "Eve's board");
+    const also = { room: eves.room, link: eves.link, name: "Cas' board", leaves: { room: other.room, key: other.key } };
+    expect((await g.ask("/join", also)).status).toBe(200);
+    expect((await g.ask("/look", { room: other.room, link: other.link })).body).toMatchObject({ closed: false });
+  });
+});
+
+describe("playing at home again", () => {
+  it("sends the first home back without saying where, and the match waits", async () => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    const [ann, bob] = [
+      await g.device(room, { key, moves: true }),
+      await g.device(room, { key: bobsKey, moves: true }),
+    ];
+    expect(await g.ask("/home", { room, key })).toEqual({ status: 204, body: null });
+    expect(await ann.sentTo()).toEqual([{ type: "match" }]);
+    expect(await bob.sentTo()).toEqual([]);
+    // One that slept hears it when it comes back.
+    expect(await (await g.device(room, { key, moves: true })).sentTo()).toEqual([{ type: "match" }]);
+    const home = await g.device("HOME");
+    expect(await home.sentTo()).toEqual([]);
+    home.send({ type: "game.start", config: x01 });
+    expect(await home.errors()).toEqual([]);
+    // Not while they play there.
+    expect(await g.ask("/back", { home: "HOME" })).toMatchObject({ status: 409, body: { reason: "playing" } });
+    g.store.dismissGame("HOME", g.store.currentGame("HOME")!.id, true);
+    expect((await g.ask("/back", { home: "HOME" })).status).toBe(204);
+    expect(await home.sentTo()).toMatchObject([{ type: "match", room }]);
+    expect((await g.ask("/back", { home: "NONE" })).status).toBe(404);
+  });
+
+  it("only the home that made the match can do it, with its key, and between games", async () => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    expect((await g.ask("/home", { room, key: bobsKey })).status).toBe(403);
+    expect((await g.ask("/home", { room, key: "w".repeat(43) })).status).toBe(404);
+    const ann = await g.device(room, { key, moves: true });
+    ann.send({ type: "game.start", config: { ...x01, boards: [1, 2] }, follows: null });
+    expect(await ann.errors()).toEqual([]);
+    for (const path of ["/home", "/stop"])
+      expect(await g.ask(path, { room, key })).toMatchObject({ status: 409, body: { reason: "playing" } });
+  });
+
+  it("a TV that stays in the empty room hears it too, and going back begins the 12 hours again", async () => {
+    const g = await setup();
+    const { room, key } = await g.both();
+    const tv = await g.device(room, { key, moves: true });
+    g.clock.now += WAITS_MS - 1;
+    expect(await tv.sentTo()).toEqual([]);
+    g.clock.now += 1;
+    expect(await tv.sentTo()).toEqual([{ type: "match" }]);
+    // Said once.
+    expect(await tv.sentTo()).toHaveLength(1);
+    const home = await g.device("HOME");
+    expect(await home.sentTo()).toEqual([]);
+    expect((await g.ask("/back", { home: "HOME" })).status).toBe(204);
+    expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
+    g.clock.now += WAITS_MS - 1;
+    expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
+  });
+
+  it("by itself when nobody of the other home was there for 12 hours", async () => {
+    const g = await setup();
+    const { room, bobsKey, link } = await g.both();
+    g.clock.now += WAITS_MS - 1;
+    expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
+    // Bob comes along for a moment, so it begins again when he leaves.
+    const bob = await g.device(room, { key: bobsKey, moves: true });
+    g.clock.now += 20 * HOUR;
+    expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
+    bob.leave();
+    await new Promise((r) => setTimeout(r, 30));
+    g.clock.now += WAITS_MS - 1;
+    expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
+    g.clock.now += 1;
+    const home = await g.device("HOME");
+    expect(await home.sentTo()).toEqual([]);
+    // When Bob comes back that evening, nobody at Ann's is pulled out of a game.
+    await g.device(room, { key: bobsKey, moves: true });
+    expect(await (await g.device("HOME")).sentTo()).toEqual([]);
+    expect((await g.ask("/look", { room, link })).body).toMatchObject({ closed: false });
+    expect((await g.ask("/back", { home: "HOME" })).status).toBe(204);
+    expect(await home.sentTo()).toMatchObject([{ room }]);
+  });
+});
+
+describe("stopping", () => {
+  it.each(["ann", "bob"])("closes the room for both homes, whoever does it: %s", async (who) => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    const devices = [
+      await g.device(room, { key, moves: true }),
+      await g.device(room, { key: bobsKey, moves: true }),
+      await g.device(room, {}),
+    ];
+    expect((await g.ask("/stop", { room, key: who === "ann" ? key : bobsKey })).status).toBe(204);
+    for (const d of devices) {
+      // What was still on its way counts for nothing.
+      d.send({ type: "game.start", config: { ...x01, boards: [1, 2] }, follows: null });
+      await d.all();
+      expect(d.closed()).toBe(CLOSE.matchOver);
+    }
+    expect(g.store.currentGame(room)).toBeUndefined();
+    const late = await g.device(room, { key, moves: true });
+    expect([late.inbox, late.closed()]).toEqual([[], CLOSE.matchOver]);
+    // The first home plays in its own room again, and can make another match.
+    const home = await g.device("HOME");
+    home.send({ type: "game.start", config: x01 });
+    expect([await home.sentTo(), await home.errors()]).toEqual([[], []]);
+    home.send({ type: "game.abandon" });
+    await home.all();
+    expect((await g.make("HOME")).room).not.toBe(room);
+  });
+});
+
+describe("what nobody hears", () => {
+  it("the first home's own room is in nothing that the match room or an answer says", async () => {
+    const g = await setup();
+    const { room, key, bobsKey, link } = await g.both();
+    const devices = [
+      await g.device(room, { key, moves: true }),
+      await g.device(room, { key: bobsKey, moves: true }),
+      await g.device(room, { moves: true }),
+    ];
+    const answers = [
+      await g.ask("/look", { room, link }),
+      await g.ask("/join", { room, link, name: "Cas" }),
+      await g.ask("/home", { room, key: bobsKey }),
+      await g.ask("/home", { room, key }),
+      await g.ask("/stop", { room, key: bobsKey }),
+    ];
+    const rest = ["", "/games", "/stats/QW5u"].map((p) => g.app.inject({ url: `/api/rooms/${room}${p}` }));
+    const said = JSON.stringify([
+      ...(await Promise.all(devices.map((d) => d.all()))),
+      ...answers,
+      ...(await Promise.all(rest)).map((r) => r.body),
+    ]);
+    expect(said).toContain("Bob's board");
+    expect(said).not.toContain("HOME");
+  });
+
+  it("no key, link or code is in the log of the server", async () => {
+    const lines: string[] = [];
+    const g = await setup({ logger: { level: "info", stream: { write: (line: string) => void lines.push(line) } } });
+    const { room, key, bobsKey, link } = await g.both();
+    await g.ask("/look", { room, link });
+    await g.ask("/look", { room, link: "wrong-link-wrong-link" });
+    await g.ask(`/look?link=${link}`, { room, link });
+    await g.ask("/home", { room, key });
+    await g.ask("/stop", { room, key: bobsKey });
+    const log = lines.join("");
+    expect(log).toContain("/api/matches/look");
+    for (const secret of [room, key, bobsKey, link, "HOME", "wrong-link"]) expect(log).not.toContain(secret);
+  });
+});
+
+describe("limits", () => {
+  it("after 20 wrong links or keys an address hears nothing, also not about a right one", async () => {
+    const g = await setup();
+    const { room, key, link } = await g.make("HOME");
+    for (let i = 0; i < 20; i++) {
+      const wrong = { room, link: `wrong-wrong-wrong-${i}`, key: `wrong-wrong-wrong-${i}`, name: "Bob" };
+      expect((await g.ask(["/look", "/join", "/home", "/stop"][i % 4]!, wrong)).status).toBe(404);
+    }
+    for (const path of ["/look", "/join", "/home", "/stop"])
+      expect((await g.ask(path, { room, link, key, name: "Bob's board" })).status).toBe(429);
+    expect(g.store.matches.isAtHome(room)).toBe(false);
+  });
+
+  it("counts what an address tries here and with a socket together", async () => {
+    const g = await setup();
+    const { room, key } = await g.make("HOME");
+    // A socket that is made up for a test has no address.
+    await g.app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = g.app.server.address() as AddressInfo;
+    const comesIn = (withKey: string) =>
+      new Promise<string | number>((done) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+        ws.on("open", () =>
+          ws.send(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", key: withKey })),
+        );
+        ws.on("message", (data: Buffer) => {
+          const m = JSON.parse(data.toString()) as ServerMessage;
+          if (m.type === "welcome") done(m.board === 1 ? "at board 1" : "only watches");
+          ws.close();
+        });
+        ws.on("close", done);
+      });
+    const asks = async () => {
+      const init = { method: "POST", headers: { "content-type": "application/json" }, body: "" };
+      init.body = JSON.stringify({ room, key: "wrong-wrong-wrong-wrong" });
+      return (await fetch(`http://127.0.0.1:${port}/api/matches/stop`, init)).status;
+    };
+    expect(await comesIn(key)).toBe("at board 1");
+    for (let i = 0; i < 10; i++) {
+      expect(await comesIn(`wrong-wrong-wrong-${i}`)).toBe("only watches");
+      expect(await asks()).toBe(404);
+    }
+    expect([await comesIn(key), await asks()]).toEqual([CLOSE.later, 429]);
+  });
+
+  it("makes as many as rooms in a minute, and answers as much as about rooms", async () => {
+    const g = await setup({ roomsPerMinute: 2, readsPerMinute: 3 });
+    const { room, link } = await g.make("HOME");
+    await g.make("HOME");
+    expect((await g.ask("", { home: "HOME", name: "Ann" })).status).toBe(429);
+    for (let i = 0; i < 3; i++) await g.ask("/look", { room, link });
+    for (const path of ["/look", "/join", "/home", "/back", "/stop"])
+      expect((await g.ask(path, { room, link, home: "HOME", key: link, name: "Bob" })).status).toBe(429);
+  });
+});

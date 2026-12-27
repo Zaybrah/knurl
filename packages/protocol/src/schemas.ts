@@ -23,8 +23,14 @@ import { VideoSignalSchema } from "./video";
  */
 export const PROTOCOL_VERSION = 4;
 
-/** WebSocket close codes the server uses. `outdated`: the client speaks another protocol version (reload). */
-export const CLOSE_CODES = { helloTimeout: 4400, noRoom: 4404, outdated: 4426, roomFull: 4429 } as const;
+/**
+ * WebSocket close codes the server uses. `outdated`: the client speaks another protocol version (reload). `matchOver`: this
+ * was the room of a match between two homes, and it is closed for good.
+ */
+export const CLOSE_CODES = {
+  ...{ helloTimeout: 4400, noRoom: 4404, matchOver: 4410 },
+  ...{ outdated: 4426, roomFull: 4429 },
+} as const;
 
 export const SegmentSchema = z
   .string()
@@ -65,7 +71,7 @@ const BoardSchema = z.number().int().min(1).max(MAX_BOARDS);
 /** At which board each player throws. Only in the room of a match between two homes. */
 const BoardsSchema = z.array(BoardSchema).min(MIN_PLAYERS).max(MAX_PLAYERS).optional();
 /** The secret of one board in such a room: a device that has it is at that board. */
-const BoardKeySchema = z.string().regex(/^[\w-]{16,64}$/);
+export const BoardKeySchema = z.string().regex(/^[\w-]{16,64}$/);
 
 /** One of the players is the computer. A page from before this leaves it out, and shows a usual player. */
 const ComputerSchema = z
@@ -172,6 +178,8 @@ export const HelloSchema = z.object({
   name: z.string().trim().max(40).optional(),
   /** Of the board where this device is, in the room of a match between two homes. `welcome` says which one that is. */
   key: BoardKeySchema.optional(),
+  /** This page goes to another room when a `match` says so. Only then it gets a key for that room. */
+  moves: z.boolean().optional(),
   /**
    * Ops this client sent without seeing them applied; the join state says which were. Only the last 64
    * are checked (older ones are acked when sent again), and a longer list is trimmed, not refused, so a
@@ -532,8 +540,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("video.signal"), from: z.string().min(1).max(64), data: VideoSignalSchema }),
   /** The answer to a ping. */
   z.object({ type: z.literal("pong") }),
-  /** This room plays a match with another home: go on in that room, with this key. A page from before this ignores it. */
-  z.object({ type: z.literal("match"), room: RoomCodeSchema, key: BoardKeySchema }),
+  /**
+   * This home plays a match with another one: go on in that room, with this key. Without `room`: this home plays in its own
+   * room again, so go back there. The server doesn't say which one that is, only a device that came from there knows.
+   */
+  z.object({ type: z.literal("match"), room: RoomCodeSchema.optional(), key: BoardKeySchema.optional() }),
   /**
    * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's
    * report with a `result`. merged: that dart is already counted. held: not counted, unless another camera

@@ -464,7 +464,8 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - **`"held": { "turn": 7, "darts": 2, "complete": true }`** in `state` is what waits for the first turn that has something. `complete`: with its `takeout`, or as a total. A dart that waited belongs to `turn`, also for `view.over`.
 - **`"fourthDarts": [{ "turn": 6, "dart": { "segment": "T19", … } }]`** in `state` takes the place of `fourthDart`, because both homes can have such a turn: the one that is on, or the last one of the home that isn't up. It's there with one camera as well. A false third dart ends the turn, and the real one comes when the other home is up already. `dart` is the one too many. It goes when a person changes that turn, or when the next turn there begins.
 - **`"dartsLeft": [1]`** in `state` are the boards where a camera still sees the darts of a turn that is over.
-- **`{ "type": "match", "room": "Q4XN8T", "key": "…" }`** from the server means that this room plays a match with another home. Join that room, with this key.
+- **`{ "type": "match", "room": "Q4XN8T", "key": "…" }`** from the server means that this home plays a match with another one. Join that room, with this key. You only get it when your `hello` had `"moves": true`, and you get it again each time you come into the first room. **Without `room`** it means that the first home plays in its own room again: go back there. The server never says which room that is, so remember where you came from.
+- **Close code `4410`:** this was the room of a match, and it's closed for good. Don't reconnect.
 
 ## Limits and connection behaviour
 
@@ -475,7 +476,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - A leg can have at most 300 turns with one or two players, and 150 more for each further one: 900 with six. A whole match can have at most 1,500. A `takeout` beyond that is rejected with `game-too-long`.
 - Game commands from all connections in a room share a budget of about 10 per second (bursts of up to 30); beyond that they get `rate-limited` ("This room is busy").
 - The server pings every 30 seconds and drops sockets that did not answer the previous ping. Browsers and the `ws` library answer automatically.
-- Close codes: `4400` no `hello` in time, `4404` unknown room, `4426` the `hello` is for another protocol version (a page from before an update: reload it). A `hello` for protocol 0 is not closed: it gets a protocol 0 `welcome`, a `state` with no game, and the error "Knurl was updated. Reload this page." every 3 seconds, and its commands are refused with that error, so pages opened before protocol 1 show their lobby with a reload notice, `4429` room full, `1008` too many sockets waiting to say `hello` from one address, `1013` try again later: too many are waiting from all addresses together, or this address tried too many rooms that don't exist, `1011` internal error.
+- Close codes: `4400` no `hello` in time, `4404` unknown room, `4410` the room of a match between two homes that is over, `4426` the `hello` is for another protocol version (a page from before an update: reload it). A `hello` for protocol 0 is not closed: it gets a protocol 0 `welcome`, a `state` with no game, and the error "Knurl was updated. Reload this page." every 3 seconds, and its commands are refused with that error, so pages opened before protocol 1 show their lobby with a reload notice, `4429` room full, `1008` too many sockets waiting to say `hello` from one address, `1013` try again later: too many are waiting from all addresses together, or this address tried too many rooms that don't exist, `1011` internal error.
 
 ## HTTP API
 
@@ -491,6 +492,21 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 | `GET /api/rooms/:code/players/:name/stats` | the same, by plain name (older form; avoid for names with `%` or `/`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 The `GET` addresses under `/api/rooms` share a limit of 120 requests a minute per IP address (`READS_PER_MINUTE` on the server): `429` beyond, with `Retry-After` in seconds.
+
+**Matches between two homes** (not in use yet: the server has them off). All are `POST`, with everything in the body, because an address ends up in logs. Keys and links are secrets: the server only gives each one once.
+
+| Path                | Body                                                                              | Returns                                                                                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/api/matches`      | `{ home, name }`: the own room, and a name for its board of at most 20 characters | `201 { room, key, link }`. Counts as making a room. The devices in the own room hear `match`. Again before anybody has joined: a new link for the same room, and the old one stops working |
+| `/api/matches/look` | `{ room, link }`                                                                  | `{ name, joined, closed }`: the name of the first board                                                                                                                                    |
+| `/api/matches/join` | `{ room, link, name, leaves? }`                                                   | `{ key }` for board 2, only the first time. `leaves: { room, key }` is a match that this home made itself: it's closed if nobody has joined that one                                       |
+| `/api/matches/home` | `{ room, key }` of board 1                                                        | `204`. The first home plays in its own room, and the match waits                                                                                                                           |
+| `/api/matches/back` | `{ home }`                                                                        | `204`. The first home goes to its match again                                                                                                                                              |
+| `/api/matches/stop` | `{ room, key }` of either board                                                   | `204`. The room closes for good, and everybody in it is closed with `4410`                                                                                                                 |
+
+- `409` has a `reason`: `playing` (only between games), `joined`, `same-name` or `not-here` (the room of a match can't have one itself). `410` is a match that is over, and `404` a wrong room, link or key.
+- After 20 wrong links or keys in a minute, here and in `hello` together, an address gets `429` for everything, also with a right one, until the minute is over. Apart from making a match, they count for the 120 requests a minute as well.
+- When nobody of the other home was there for 12 hours, the first home's own room opens again by itself. `back` goes to the match again.
 
 Player names are not accounts, so stats are scoped to a room. Rooms unused for 30 days are deleted with their games (configurable on the server).
 
@@ -534,7 +550,7 @@ A detector only needs two commands, `throw` and `takeout`. The TV and phones sta
 
    Commands queued after a refused one are refused too.
 
-7. **Reconnect** when the socket closes, except after `4404` (no such room), `4426` (another protocol version) or `4429` (room full). Put the ops you sent but never saw answered in `pending` in the new `hello`. The join `state` lists in `applied` those that were. Send the others again, unchanged, in order.
+7. **Reconnect** when the socket closes, except after `4404` (no such room), `4410` (the match is over), `4426` (another protocol version) or `4429` (room full). Put the ops you sent but never saw answered in `pending` in the new `hello`. The join `state` lists in `applied` those that were. Send the others again, unchanged, in order.
 8. **Ping** with `{ "type": "ping" }` every few seconds and reconnect when no `pong` comes back. A socket on a lost Wi-Fi link can look open for minutes.
 
 A detector that only reports segments, without positions, works fine: its darts just don't appear on heatmaps.
