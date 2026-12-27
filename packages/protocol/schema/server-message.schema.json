@@ -192,6 +192,26 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 11
+                        },
+                        "computer": {
+                          "type": "object",
+                          "properties": {
+                            "player": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 5
+                            },
+                            "average": {
+                              "type": "integer",
+                              "minimum": 20,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "player",
+                            "average"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -796,6 +816,26 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 11
+                            },
+                            "computer": {
+                              "type": "object",
+                              "properties": {
+                                "player": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 5
+                                },
+                                "average": {
+                                  "type": "integer",
+                                  "minimum": 20,
+                                  "maximum": 100
+                                }
+                              },
+                              "required": [
+                                "player",
+                                "average"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
