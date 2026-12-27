@@ -201,6 +201,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
               replaced = null;
               emit({ type: "status", status: "starting", again: true });
             }
+            if (frame.moved) tracker.moved();
             const events = tracker.update(frame, last);
             if (frame.after === "gap") tracker.newIsOld();
             // What is in this picture was there before, also when nobody had seen it yet.

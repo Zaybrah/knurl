@@ -97,6 +97,18 @@ describe("TurnTracker when a person says that something was never a dart", () =>
     expect(said(show(t, 5, g, e, a, b, print))).toEqual([]);
   });
 
+  it("makes no room in a visit that a person ended, for when that is undone", () => {
+    const t = new TurnTracker();
+    show(t, 12);
+    show(t, 5, a, print, print2);
+    const e = { ...b, confidence: 0.9 };
+    expect(said(show(t, 5, e, a, print, print2))).toEqual([]);
+    t.visitOver();
+    t.noDart(at(d));
+    t.visitBack();
+    expect(said(show(t, 5, e, a, print, print2))).toEqual([]);
+  });
+
   it("goes on when it was the only one", () => {
     const t = new TurnTracker();
     show(t, 5, logo);
@@ -142,6 +154,163 @@ describe("TurnTracker when a person says that something was never a dart", () =>
     t.noDart({ segment: "S17" });
     expect(said(show(t, 10, logo, a, b, c))).toEqual([]);
     expect(said(show(t, 10, logo))).toEqual([]);
+  });
+
+  describe("the place", () => {
+    const false_ = (confidence = 0.4, dx = 0) => ({ ...tip(20 + dx, 60, "S17", confidence), segment: "S17" });
+    /** Five looks a second. What is below 0.3 doesn't count, but the tracker gets it. */
+    function marked() {
+      const t = new TurnTracker();
+      let now = 0;
+      const looks = (n: number, ...tips: Tip[]) =>
+        Array.from({ length: n }, () =>
+          t.update(
+            {
+              boardFound: true,
+              darts: tips.filter((x) => x.confidence >= 0.3),
+              others: tips.filter((x) => x.confidence < 0.3),
+            },
+            (now += 200),
+          ),
+        ).flat();
+      looks(5, false_());
+      t.noDart(at(false_()));
+      return { t, looks };
+    }
+
+    it("stays for as long as there is a trace of it, and a minute after that", () => {
+      const { looks } = marked();
+      looks(600, false_(0.12));
+      expect(said(looks(5, false_()))).toEqual([]);
+      looks(298);
+      expect(said(looks(5, false_()))).toEqual([]);
+      looks(300);
+      expect(said(looks(5, false_()))).toEqual(["S17"]);
+    });
+
+    it("isn't kept by a trace of something else", () => {
+      const { looks } = marked();
+      looks(310, false_(0.2, 6));
+      expect(said(looks(5, false_()))).toEqual(["S17"]);
+    });
+
+    it("counts a dart next to it, as weak as that is", () => {
+      expect(said(marked().looks(5, false_(0.4, 6)))).toEqual(["S17"]);
+      expect(said(marked().looks(5, false_(0.4, 4)))).toEqual([]);
+      // Also with both in sight.
+      expect(said(marked().looks(5, false_(0.35), false_(0.4, 4)))).toEqual(["S17"]);
+    });
+
+    it("counts a dart right there that is clearly surer", () => {
+      expect(said(marked().looks(5, false_(0.51)))).toEqual(["S17"]);
+      expect(said(marked().looks(20, false_(0.49)))).toEqual([]);
+    });
+
+    it("goes along with something that slowly gets surer, which no dart does", () => {
+      const { looks } = marked();
+      for (let c = 0.42; c < 0.8; c += 0.02) expect(said(looks(5, false_(c)))).toEqual([]);
+      expect(said(looks(5, false_(0.95)))).toEqual(["S17"]);
+    });
+
+    it("leaves a counted dart beside it alone, also when that gets hard to see", () => {
+      const { looks } = marked();
+      const real = false_(0.8, 4);
+      expect(said(looks(5, false_(), real))).toEqual(["S17"]);
+      expect(said(looks(20, { ...real, confidence: 0.35 }))).toEqual([]);
+      expect(said(looks(10, false_()))).toEqual(["takeout"]);
+    });
+
+    it("is forgotten when the phone was moved", () => {
+      const { t, looks } = marked();
+      t.moved();
+      expect(said(looks(5, false_()))).toEqual(["S17"]);
+    });
+
+    it("is also marked by a camera that sees something there, when another one counted it", () => {
+      const other = (...tips: Tip[]) => {
+        const t = new TurnTracker();
+        show(t, 5);
+        Array.from({ length: 5 }, () => t.update({ boardFound: true, darts: [], others: tips }));
+        t.noDart({ ...at(false_(), 4), confidence: 0.4 });
+        return said(show(t, 5, false_()));
+      };
+      expect(other(false_(0.2))).toEqual([]);
+      // It sees nothing there now, so what comes can be a dart.
+      expect(other()).toEqual(["S17"]);
+      expect(other(false_(0.2, -9))).toEqual(["S17"]);
+    });
+
+    it("is what this camera sees nearest to where the other one had it, and not too far away", () => {
+      const other = (...then: Tip[]) => {
+        const t = new TurnTracker();
+        const others = [false_(0.2, 9), false_(0.2, 1), false_(0.2, -12)];
+        Array.from({ length: 5 }, () => t.update({ boardFound: true, darts: [], others }));
+        t.noDart({ ...at(false_()), confidence: 0.4 });
+        return said(show(t, 5, ...then));
+      };
+      expect(other(false_(0.4, 1))).toEqual([]);
+      expect(other(false_(0.4, 9))).toEqual(["S17"]);
+
+      const t = new TurnTracker();
+      Array.from({ length: 5 }, () => t.update({ boardFound: true, darts: [], others: [false_(0.2, -12)] }));
+      t.noDart({ ...at(false_()), confidence: 0.4 });
+      expect(said(show(t, 5, false_(0.4, -12)))).toEqual(["S17"]);
+    });
+
+    it("lies in the middle of where it was seen", () => {
+      const t = new TurnTracker();
+      show(t, 2, false_());
+      // It counts where it was in the third look.
+      expect(said(show(t, 1, false_(0.4, 4)))).toEqual(["S17"]);
+      show(t, 5, false_());
+      t.noDart(at(false_(), 4));
+      expect(said(show(t, 5, false_(0.4, -3)))).toEqual([]);
+    });
+
+    it("doesn't take the place of a dart beside it after a Next", () => {
+      for (const looks of [0, 5]) {
+        const m = marked();
+        // Also the weak looks of it aren't something that has to come out.
+        m.looks(looks, false_(0.2));
+        m.t.visitOver();
+        m.looks(looks, false_(0.2));
+        expect(said(m.looks(5, false_(0.2), false_(0.5, 8)))).toEqual(["S17"]);
+      }
+    });
+
+    it("goes on when somebody has to say it again", () => {
+      const { t, looks } = marked();
+      expect(said(looks(5, false_(0.6)))).toEqual(["S17"]);
+      t.noDart(at(false_()));
+      expect(said(looks(5, false_(0.6)))).toEqual([]);
+      expect(said(looks(5, false_(), false_(0.45, 4)))).toEqual(["S17"]);
+    });
+
+    it("isn't marked on a dart that this camera counted, or is about to count", () => {
+      const real = false_(0.45, 5);
+      const t = new TurnTracker();
+      show(t, 5, a, real);
+      // Another camera has something 16 mm from it, and a trace of this dart is all that is near.
+      t.noDart(at(real, 16));
+      expect(said(show(t, 10, a, real))).toEqual([]);
+      expect(said(show(t, 5))).toEqual(["takeout"]);
+      expect(said(show(t, 5, real))).toEqual(["S17"]);
+
+      const soon = new TurnTracker();
+      show(soon, 5);
+      show(soon, 2, real);
+      soon.noDart(at(real, 3));
+      expect(said(show(soon, 3, real))).toEqual(["S17"]);
+    });
+
+    it("is marked in a visit that a person ended as well", () => {
+      const t = new TurnTracker();
+      show(t, 5, a);
+      t.visitOver();
+      Array.from({ length: 5 }, () => t.update({ boardFound: true, darts: [a], others: [false_(0.2)] }));
+      t.noDart({ ...at(false_()), confidence: 0.4 });
+      expect(said(show(t, 5, a, false_()))).toEqual([]);
+    });
   });
 
   it("doesn't touch a visit that a person ended", () => {

@@ -169,8 +169,11 @@ export function cameraModelDetector(
           const tips = (darts: DetectionResult["darts"]) =>
             darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));
           const goes = r.boardFound ? twenty.goesOn() : "on";
-          const after = goes !== "on" && { after: goes };
-          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others), ...after };
+          const more = {
+            ...(goes !== "on" && { after: goes }),
+            ...(r.boardFound && twenty.hasMoved() && { moved: true as const }),
+          };
+          return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others), ...more };
         },
       },
     });
