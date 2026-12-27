@@ -102,7 +102,7 @@ test.describe("on a server with a code", () => {
 
   test("lets nobody in without the code, and never puts it in an address", async ({ browser }) => {
     const { ctx, page, asked } = await open(browser, { width: 320, height: 568 });
-    await expect(page.getByRole("heading", { name: "Training pictures" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Training pictures and logs" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Turn on for this phone" })).toHaveCount(0);
     const field = page.getByLabel("Private code");
     await expect(field).toHaveAttribute("type", "password");
@@ -135,7 +135,7 @@ test.describe("on a server with a code", () => {
     await expect(page.getByText("No pictures yet.")).toBeVisible();
     await shot(page, "empty-390");
     await page.getByRole("button", { name: "Turn on for this phone" }).click();
-    await expect(page.getByText("This phone is on. It saves pictures during games.")).toBeVisible();
+    await expect(page.getByText("This phone is on. It saves pictures and its camera log during games.")).toBeVisible();
     await expect(page.getByTestId("training-phone").getByRole("heading")).toHaveText(/^Added .+ · this phone$/);
     const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("knurl.training") ?? "null") as unknown);
     expect(await kept()).toMatchObject({ saving: true });
@@ -154,7 +154,9 @@ test.describe("on a server with a code", () => {
     await expect(page.getByText("This phone is on.")).toBeVisible();
     question = answer(page);
     await page.getByRole("button", { name: "Turn off for this phone" }).click();
-    expect(await question).toContain("Pictures already sent stay on the server.");
+    expect(await question).toBe(
+      "Turn off for this phone? What hasn't been sent is deleted. What was already sent stays on the server.",
+    );
     await expect(page.getByText("This phone is on.")).toHaveCount(0);
     expect(await kept()).toBeNull();
     const { phones } = (await (await asOwner("GET")).json()) as { phones: unknown[] };
@@ -206,6 +208,27 @@ test.describe("on a server with a code", () => {
     await ctx.close();
   });
 
+  test("the camera page has no switch any more for a phone that may no longer send", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    const { id, key } = await addPhone();
+    await page.evaluate(
+      (k) => {
+        localStorage.setItem("knurl.training", JSON.stringify(k));
+        localStorage.setItem("knurl.cameraSource", "manual");
+      },
+      { id, key, saving: true },
+    );
+    const { room } = await playedRoom(page);
+    await asOwner("DELETE", `/phones/${id}`);
+    await page.goto(`${TRAINING_URL}/r/${room}/camera`);
+    const panel = page.getByTestId("training-panel");
+    await expect(panel).toHaveText("This phone is off. It may no longer send pictures. Turn it on again at /training.");
+    await expect(panel.getByRole("switch")).toHaveCount(0);
+    await noProblems(page, "off on the camera page");
+    await shot(page, "removed-camera-390");
+    await ctx.close();
+  });
+
   test("lists the evenings, and downloads one of them as a ZIP", async ({ browser }) => {
     const { ctx, page, asked } = await open(browser);
     await filled(page);
@@ -216,7 +239,7 @@ test.describe("on a server with a code", () => {
     await expect(evenings(page).nth(1)).toContainText("4 pictures · 1 MB · phone A");
     await expect(
       page.getByText(
-        /^The pictures use \d+ MB of the 10 MB allowed\. The server's disk has [\d,]+ GB free of [\d,]+ GB\.$/,
+        /^The pictures and logs use \d+ MB of the 10 MB allowed\. The server's disk has [\d,]+ GB free of [\d,]+ GB\.$/,
       ),
     ).toBeVisible();
     for (let i = 0; i < 3; i++) await expect(evenings(page).nth(i)).toContainText("Not downloaded yet");
@@ -248,7 +271,7 @@ test.describe("on a server with a code", () => {
     await expect(evenings(page).nth(1)).not.toContainText("Not downloaded yet");
     await expect(evenings(page).nth(0)).toContainText("Not downloaded yet");
     // Still the same page, and the code in no address.
-    await expect(page.getByRole("heading", { name: "Training pictures" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Training pictures and logs" })).toBeVisible();
     expect(asked.filter((url) => url.includes(TRAINING_CODE))).toEqual([]);
     await ctx.close();
   });

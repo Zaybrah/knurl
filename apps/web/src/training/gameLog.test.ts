@@ -1,0 +1,164 @@
+import type { DetectionResult } from "@knurl/detector-onnx";
+import type { ServerMessage } from "@knurl/protocol";
+import { cleanLog } from "@knurl/protocol/training-log";
+import { expect, it } from "vitest";
+import { GameLog } from "./gameLog";
+import type { Waiting, WaitingLog } from "./outbox";
+
+const seen = (segment?: string) =>
+  ({
+    ...{ boardFound: true, totalMs: 41.7, backend: "wasm", others: [] },
+    calibration: [0, 1, 2, 3].map((i) => ({ x: 100 * i, y: 200, confidence: 0.9 })),
+    darts: segment ? [{ boardX: 0, boardY: -102, segment, confidence: 0.9 }] : [],
+  }) as unknown as DetectionResult;
+const game = (id: string, seq: number, more: { finished?: boolean; darts?: string[] } = {}) =>
+  ({
+    ...{ type: "state", seq },
+    game: {
+      id,
+      config: { kind: "x01", players: ["Ann", "Bob"] },
+      summary: { turnIndex: 3, currentPlayer: 1, finished: more.finished ?? false },
+      turns: [(more.darts ?? []).map((segment) => ({ segment }))],
+    },
+  }) as unknown as ServerMessage;
+
+function phone() {
+  const sent: WaitingLog[] = [];
+  const says: boolean[] = [];
+  const at = { now: 1000, takes: true, deletes: 7 };
+  const outbox = {
+    add: (w: Waiting) => (sent.push(w as WaitingLog), Promise.resolve()),
+    takes: () => at.takes,
+    deletes: () => at.deletes,
+  };
+  const log = new GameLog(
+    "ROOM22",
+    outbox,
+    () => ({ version: "1a2b3c4" }),
+    (on) => says.push(on),
+    () => ++at.now,
+  );
+  log.allow(true);
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  /** The lines of each part: what they are, or the number of the state. */
+  const parts = async () => {
+    await settle();
+    return sent.map(({ text }) => {
+      // The server keeps all of it.
+      expect(cleanLog(text)).toMatchObject({ leftOut: 0, text });
+      return text
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { type: string; seq?: number })
+        .map((l) => (l.type === "state" ? `state ${l.seq}` : l.type));
+    });
+  };
+  const frame = (segment?: string) => log.frame(seen(segment), 1920, 1080);
+  return { log, at, sent, says, parts, frame };
+}
+
+it("makes one log for each game: from how it stood to the state that says that it is over", async () => {
+  const p = phone();
+  p.frame();
+  expect(p.says).toEqual([]);
+  p.log.received(game("g1", 1));
+  p.log.received(game("g1", 2, { darts: ["T20"] }));
+  p.frame("T20");
+  p.log.light({ light: 171.52, dark: 32.13, noise: 2.44 });
+  p.log.received(game("g1", 3, { finished: true, darts: ["T20"] }));
+  // Between two games there is nothing.
+  p.frame();
+  p.log.received(game("g2", 4));
+  p.frame();
+  p.log.received({ type: "state", seq: 5, game: null });
+  p.frame();
+  expect(await p.parts()).toEqual([
+    ["start", "state 2", "camera", "board", "frame", "light", "state 3", "stop"],
+    ["start", "state 4", "camera", "board", "frame", "stop"],
+  ]);
+  expect(p.sent.map((s) => s.log)).toEqual([
+    { room: "ROOM22", game: "g1", deletes: 7 },
+    { room: "ROOM22", game: "g2", deletes: 7 },
+  ]);
+  expect(p.sent[0]!.text).toContain('"version":"1a2b3c4"');
+  expect(p.sent[0]!.text).toContain('"light":171.5,"dark":32.1,"noise":2.4');
+  expect(p.sent.map((s) => s.text).join("")).not.toMatch(/Ann|Bob|ROOM22|g1|g2/);
+  expect(p.says).toEqual([true, false, true, false]);
+});
+
+it("ends the log of a game when another one takes its place", async () => {
+  const p = phone();
+  p.log.received(game("g1", 1));
+  p.frame();
+  p.log.received(game("g2", 2));
+  p.frame();
+  p.log.end();
+  // What was said about the other game isn't in the log of the first.
+  expect(await p.parts()).toEqual([
+    ["start", "state 1", "camera", "board", "frame", "stop"],
+    ["start", "state 2", "camera", "board", "frame", "stop"],
+  ]);
+});
+
+it("makes nothing without a yes, or when there is nowhere for it to go, and ends when that is taken back", async () => {
+  const p = phone();
+  p.log.allow(false);
+  p.log.received(game("g1", 1));
+  p.frame();
+  p.log.allow(true);
+  p.at.takes = false;
+  p.frame();
+  expect([p.says, await p.parts()]).toEqual([[], []]);
+  p.at.takes = true;
+  p.frame();
+  p.log.allow(false);
+  p.frame();
+  expect(await p.parts()).toEqual([["start", "state 1", "camera", "board", "frame", "stop"]]);
+});
+
+it("sends a part every half a minute, or when it is large, and the rest when the page may close", async () => {
+  const p = phone();
+  p.log.received(game("g1", 1));
+  p.frame();
+  p.at.now += 29_000;
+  p.frame();
+  expect(await p.parts()).toEqual([]);
+  p.at.now += 1000;
+  p.frame();
+  expect(await p.parts()).toHaveLength(1);
+  p.frame();
+  p.log.store();
+  expect((await p.parts())[1]).toEqual(["frame"]);
+  for (let i = 0; i < 2000; i++) p.frame("T20");
+  await p.parts();
+  expect(p.sent.length).toBeGreaterThan(3);
+  expect(Math.max(...p.sent.map((s) => s.text.length))).toBeLessThan(61_000);
+});
+
+it("sends nothing after a delete of what was collected before it, not even that it stopped", async () => {
+  const p = phone();
+  p.log.received(game("g1", 1));
+  p.frame("T20");
+  p.log.discard();
+  expect(await p.parts()).toEqual([]);
+  expect(p.says).toEqual([true, false]);
+  // It goes on with what comes after that, and with the new number.
+  p.at.deletes = 8;
+  p.frame();
+  p.log.end();
+  expect(await p.parts()).toEqual([["start", "state 1", "camera", "board", "frame", "stop"]]);
+  expect(p.sent[0]!.log.deletes).toBe(8);
+});
+
+it("also throws away a part that was being stored at that moment", async () => {
+  const p = phone();
+  p.log.received(game("g1", 1));
+  p.frame();
+  p.log.store();
+  p.log.discard();
+  expect(await p.parts()).toEqual([]);
+  p.frame();
+  p.log.end();
+  p.log.discard();
+  expect(await p.parts()).toEqual([]);
+});

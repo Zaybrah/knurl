@@ -79,7 +79,7 @@ Phones download ONNX Runtime and the model only when they first use the camera m
 
 **After an update of Knurl with a new model,** the file has another name. With the build argument the new image has it. If you mount or copy the file yourself, add the new one, or the camera page offers only tapping. **To go back to the model before,** go back to the Knurl version before it: each version of Knurl uses its own model.
 
-To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone.
+To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone, except on a phone that you turned on for [training pictures and camera logs](#training-pictures).
 
 ### Two or more phones
 
@@ -151,10 +151,11 @@ To train the camera model on your own board, phones that you choose can save pic
 
 1. Make a code: `openssl rand -base64 18`. Set it as `TRAINING_CODE` and restart. Knurl refuses to start with fewer than 20 characters.
 2. Open `/training` on your server and enter the code. Nothing links to this page, and the code is asked for again after a reload.
-3. Open the same page on a phone and turn it on. Its camera page then has a switch, "Save training pictures", under Camera settings. It makes pictures only during a game, while the camera model scores or watches (see [test evenings](#test-evenings)).
-4. On the page you also see, download and delete the pictures.
+3. Open the same page on a phone and turn it on. Its camera page then has a switch, "Save pictures and camera log", under Camera settings. It makes pictures and a [camera log](camera-log.md) only during a game, while the camera model scores or watches (see [test evenings](#test-evenings)). A phone that was on before the log went along asks once whether that is fine.
+4. **For someone else's phone,** make a link on the page under "Turn on another phone". It works for one phone and for 48 hours, and your code isn't needed there. That person reads what is saved, says yes, and can stop or delete everything of that phone at `/training/phone`. Without a clear yes to training you may only use it for testing: the download keeps it apart in "test-only".
+5. On the page you also see, download and delete the pictures and logs, and say per phone or evening that it is only for testing.
 
-**Tell everyone you play with:** people can get in a picture. While a phone saves them, its camera page says "Saving pictures" and the TV says "Camera saves pictures". **Reload the TV page once before the first game:** a page that was opened before the update to this version doesn't show that. [Privacy](privacy.md#training-pictures) has the details.
+**Tell everyone you play with:** people can get in a picture. While a phone saves them, its camera page says "Saving pictures" and the TV says "Camera saves pictures". **Reload the TV page once before the first game:** a page that was opened before the update to this version doesn't show that. [Privacy](privacy.md#training-pictures-and-camera-logs) has the details.
 
 - **Where they are:** in `/data/training`, beside the database. An update keeps them.
 - **There is no backup of them.** The backup above copies only `knurl.db`. **Deleting the volume deletes the pictures too,** also when a cleanup of "unused" volumes in Docker, Dokploy or Portainer does it while the container isn't running. So download each evening at `/training`; the list shows which evenings you haven't downloaded yet, or that changed since.
@@ -174,7 +175,8 @@ node apps/server/src/training/fetch-evenings.ts --server https://knurl.example.c
 - **It deletes nothing on the server,** and an evening that it fetched counts as downloaded at `/training`.
 - **An evening is fetched 6 hours after its last picture or log,** when nothing can be added to it any more. `--going` fetches it now.
 - **It prints one line per evening,** and keeps them in `summary.txt`: how many games, pictures and logs, and whether they may be used for training. There are no names in it.
-- **When someone deletes their pictures and logs,** or you delete those of one phone, the copy goes too, also when nothing of an evening is left, and also when you deleted the rest after that.
+- **When someone deletes their pictures and logs,** or you delete those of one phone, the copy goes too, also when nothing of an evening is left, and also when you deleted the evening on the server before or after that.
+- **When someone no longer allows training,** or you mark a phone as only for testing, its part of the copy moves to `test-only`. The other way round only happens when the evening is fetched again.
 - **When you delete whole evenings at `/training`,** for example to make room, the copies stay, and the script says so. Did someone ask you to delete it? Then run it once with `--delete-copies`.
 - **When the server loses something,** the copy stays as it is, and the script says so.
 
@@ -182,7 +184,7 @@ It refuses a folder in a git repository, so that no picture is published by acci
 
 ### Test evenings
 
-To find out how good the camera model is, you need games in which people entered every dart themselves. Under "Save training pictures", turn on **Test evening** between games. For everyone in that room, no camera scores then: enter every dart on a remote. The camera pages and the TV say so.
+To find out how good the camera model is, you need games in which people entered every dart themselves. Under "Save pictures and camera log", turn on **Test evening** between games. For everyone in that room, no camera scores then: enter every dart on a remote. The camera pages and the TV say so.
 
 It goes off when you turn it off between games, when no phone saves pictures any more, or after 2 hours without a picture, but never during a game. A phone that is only gone for a moment doesn't end it; after 5 minutes it does. The pictures become an evening of their own at `/training`, which always stays "Test only", and are in a separate folder in the download.
 

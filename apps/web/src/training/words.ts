@@ -25,22 +25,39 @@ export const eveningTitle = (e: Pick<TrainingEvening, "from">, now: number) =>
   `${eveningDay(e, now)}, from ${clock(e.from)}`;
 
 export const letter = (i: number) => String.fromCharCode(65 + i);
-function phonesText(n: number): string {
-  const letters = Array.from({ length: n }, (_, i) => letter(i));
-  return n < 2 ? "phone A" : `phones ${letters.slice(0, -1).join(", ")} and ${letters.at(-1)}`;
-}
+/** "phone B", or "phones A and B". */
+const named = (letters: string[]) =>
+  letters.length < 2 ? `phone ${letters.join("")}` : `phones ${letters.slice(0, -1).join(", ")} and ${letters.at(-1)}`;
 
 const DOWNLOADED = { yes: null, no: "Not downloaded yet", changed: "Changed since the last download" };
-/** "184 pictures · 37 MB · phones A and B · still going", and what there is to say about its download. */
+/**
+ * "184 pictures · 37 MB · log 3 MB · phones A and B · no log from phone B · still going", and what there is to say about
+ * its download.
+ */
 export function eveningMeta(e: TrainingEvening): { line: string; download: string | null } {
+  const log = e.logs.reduce((sum, l) => sum + l.bytes, 0);
+  const letters = e.phones.map((_, i) => letter(i));
+  const without = letters.filter((_, i) => !e.logs.some((l) => l.phone === e.phones[i]));
   const parts = [
-    pictures(e.pictures),
-    megabytes(e.bytes),
-    phonesText(e.phones.length),
+    ...(e.pictures > 0 ? [pictures(e.pictures), megabytes(e.bytes)] : ["No pictures"]),
+    ...(log > 0 ? [`log ${megabytes(log)}`] : []),
+    named(letters),
+    // Not when nobody sent one: then it is from before the logs.
+    ...(log > 0 && without.length > 0 ? [`no log from ${named(without)}`] : []),
     ...(e.going ? ["still going"] : []),
   ];
   return { line: parts.join(" · "), download: DOWNLOADED[e.downloaded] };
 }
+
+/** "Phone B: only for testing": because its user wants that, or the owner of the server. */
+export const testPhonesText = (e: Pick<TrainingEvening, "phones" | "testPhones">): string | null => {
+  const letters = e.testPhones.map((id) => letter(e.phones.indexOf(id)));
+  const text = named(letters);
+  return letters.length === 0 ? null : `${text[0]!.toUpperCase()}${text.slice(1)}: only for testing`;
+};
+
+/** "Mon 28 December, 20:14" */
+export const linkUntil = (until: number, now: number) => `${day(until, now, true)}, ${clock(until)}`;
 
 const added = (p: TrainingPhone, now: number) => `${day(p.addedAt, now, false)}, ${clock(p.addedAt)}`;
 
@@ -74,8 +91,15 @@ export function phoneText(
       : ` · last one ${isSameDay(p.last, now) ? "today" : day(p.last, now, false)}, ${clock(p.last)}`;
   const newest = newestLetter(p, { evenings });
   return {
-    title: `Added ${added(p, now)}${own ? " · this phone" : p.on ? "" : " · removed"}`,
-    pictures: pictures(p.pictures) + last,
+    title: `Added ${added(p, now)}${p.link ? " · with a link" : ""}${own ? " · this phone" : p.on ? "" : " · removed"}`,
+    pictures:
+      (p.lastLog === null
+        ? p.pictures === 0
+          ? "No pictures"
+          : pictures(p.pictures)
+        : p.pictures === 0
+          ? "No pictures, only its log"
+          : `${pictures(p.pictures)} and its log`) + last,
     letter: newest ? `Phone ${newest.letter} on ${eveningTitle(newest.evening, now)}` : null,
   };
 }
@@ -92,27 +116,40 @@ export const outcome = {
   already: "That was already deleted.",
 };
 
-const deleteAll = (n: number) => (n === 1 ? "Delete 1 picture" : `Delete all ${pictures(n)}`);
+/** "Delete all 184 pictures and the logs": nobody should delete more than the question says. */
+const deleteAll = (n: number, logs: boolean) =>
+  n === 0 && logs
+    ? "Delete the logs"
+    : `${n === 1 ? "Delete 1 picture" : `Delete all ${pictures(n)}`}${logs ? " and the logs" : ""}`;
 const UNDONE = "This can't be undone.";
+/** What there is of a phone, or null. */
+export const has = (p: Pick<TrainingPhone, "pictures" | "lastLog">): string | null =>
+  p.pictures > 0 ? (p.lastLog === null ? "pictures" : "pictures and logs") : p.lastLog === null ? null : "logs";
 
 /** What the browser asks before something is deleted. */
 export const question = {
   evening: (e: TrainingEvening, now: number) =>
     [
-      `${deleteAll(e.pictures)} of ${eveningTitle(e, now)}?`,
+      `${deleteAll(e.pictures, e.logs.length > 0)} of ${eveningTitle(e, now)}?`,
       UNDONE,
-      ...(e.downloaded === "no" ? [`You haven't downloaded ${e.pictures === 1 ? "it" : "them"} yet.`] : []),
+      ...(e.downloaded === "no"
+        ? [`You haven't downloaded ${e.pictures === 1 && e.logs.length === 0 ? "it" : "them"} yet.`]
+        : []),
       ...(e.downloaded === "changed" ? ["Something changed since your last download."] : []),
       ...(e.testOnly ? ["This is a test evening."] : []),
     ].join(" "),
   phone: (p: TrainingPhone, c: PhoneContext) =>
-    `${deleteAll(p.pictures)} from ${phoneName(p, c)}? That's from every evening, also the test evenings. ${UNDONE}`,
-  phoneOfEvening: (n: number, phone: string) => `${deleteAll(n)} from phone ${phone} of this evening? ${UNDONE}`,
+    `${deleteAll(p.pictures, p.lastLog !== null)} from ${phoneName(p, c)}? That's from every evening, also the test evenings. ${UNDONE}`,
+  phoneOfEvening: (n: number, phone: string, logs: boolean) =>
+    `${deleteAll(n, logs)} from phone ${phone} of this evening? ${UNDONE}`,
   removePhone: (p: TrainingPhone, c: PhoneContext) =>
-    `Remove ${phoneName(p, c)}? It stops saving.${p.pictures > 0 ? " Its pictures stay until you delete them." : ""}`,
+    `Remove ${phoneName(p, c)}? It stops saving.${has(p) ? ` Its ${has(p)} stay until you delete them.` : ""}`,
   everything: (evenings: TrainingEvening[]) =>
     [
-      `${deleteAll(evenings.reduce((sum, e) => sum + e.pictures, 0))} from every evening, also the test evenings?`,
+      `${deleteAll(
+        evenings.reduce((sum, e) => sum + e.pictures, 0),
+        evenings.some((e) => e.logs.length > 0),
+      )} from every evening, also the test evenings?`,
       UNDONE,
       ...(evenings.some((e) => e.downloaded !== "yes") ? ["Not everything has been downloaded."] : []),
     ].join(" "),
@@ -156,7 +193,7 @@ export function pictureText(
 }
 
 export const spaceText = (o: Pick<TrainingOverview, "used" | "max">) =>
-  `The pictures use ${megabytes(o.used)} of the ${megabytes(o.max)} allowed.`;
+  `The pictures and logs use ${megabytes(o.used)} of the ${megabytes(o.max)} allowed.`;
 export const diskText = ({ disk }: Pick<TrainingOverview, "disk">) =>
   `The server's disk has ${gigabytes(disk.free)} GB free of ${gigabytes(disk.total)} GB.`;
 

@@ -53,6 +53,7 @@ const LINES = [
   },
   { t: 1010, type: "state", seq: 6, game: 1, turn: 1, player: 1, darts: { total: 60, darts: 3 } },
   { t: 1011, type: "stop" },
+  { t: 1012, type: "light", light: 171.5, dark: 32.1, noise: 2.4 },
 ];
 const textOf = (lines: object[]) => lines.map((l) => JSON.stringify(l) + "\n").join("");
 
