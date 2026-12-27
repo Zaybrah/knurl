@@ -105,6 +105,7 @@ export async function buildApp(o: AppOptions) {
   const hub = new Hub(store, {
     video: o.cameraOnTv ?? false,
     ...o.hub,
+    onComputerError: (err) => app.log.error({ err }, "the computer couldn't play"),
     // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
     onGame: (change) => {
       try {
