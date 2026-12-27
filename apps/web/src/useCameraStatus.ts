@@ -25,7 +25,7 @@ export function cameraStatus(detector: DetectorStatus, msSinceFrame: number): Ca
  * that has been so for a few seconds. The question is about the visit in which it began, so it goes with the last state
  * from then. `video`: someone turned on "Show on the TV" here. `doubtsTwenty`: it isn't sure which number is the 20, so
  * nothing counts. `leavesTurn`: the turn in which it counts nothing, because it couldn't for a while. `missesDart`: the turn
- * in which it left out a dart.
+ * in which it left out a dart. `asksEmpty`: it keeps seeing something in the board that should be out, and asks about it.
  */
 export function useCameraStatus(
   room: Pick<RoomConnection, "status" | "send" | "ahead">,
@@ -40,6 +40,7 @@ export function useCameraStatus(
   doubtsTwenty: boolean,
   leavesTurn: number | null,
   missesDart: number | null,
+  asksEmpty: boolean,
 ): void {
   const { status, send, ahead } = room;
   const toldAt = useRef(-Infinity);
@@ -67,6 +68,7 @@ export function useCameraStatus(
         ...(doubtsTwenty && { doubtsTwenty }),
         ...(leavesTurn !== null && { leavesTurn }),
         ...(missesDart !== null && { missesDart }),
+        ...(asksEmpty && { asksEmpty }),
       };
       send({ type: "camera.status", status: seen, view: viewId(), ...more }, true);
       timer = setTimeout(tell, REPEAT_MS);
@@ -93,5 +95,6 @@ export function useCameraStatus(
     doubtsTwenty,
     leavesTurn,
     missesDart,
+    asksEmpty,
   ]);
 }

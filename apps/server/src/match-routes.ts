@@ -1,5 +1,5 @@
 import { AtBoardSchema, BackToMatchSchema, JoinMatchSchema, LookAtMatchSchema, MakeMatchSchema } from "@knurl/protocol";
-import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyError, FastifyPluginCallback, FastifyReply, FastifyRequest } from "fastify";
 import { randomRoomCode, type Hub } from "./hub";
 import type { JoinGate } from "./join-limit";
 import type { Store } from "./store";
@@ -27,6 +27,12 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   const { matches } = store;
   const refuse = (reply: FastifyReply, code: number, error: string, reason?: string) =>
     reply.code(code).send({ error, ...(reason && { reason }) });
+  // What goes wrong here is about the database: that is for the log of the server.
+  app.setErrorHandler<FastifyError>((err, req, reply) => {
+    if ((err.statusCode ?? 500) < 500) return reply.send(err);
+    req.log.error({ err }, "a request about a match failed");
+    return refuse(reply, 500, "The server couldn't do that");
+  });
   const isPlaying = (room: string) => store.currentGame(room)?.status === "active";
   const PLAYING = "You can do this between games";
 
@@ -87,16 +93,15 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     const body = bodyOf(JoinMatchSchema, req, reply);
     if (!body) return reply;
     const { room, link, name, leaves } = body;
-    const joined = matches.join(room, link, name);
+    // Both homes can have made a match for each other. This one is played, so nobody waits in the other one any more.
+    const joined = matches.join(room, link, name, leaves);
     if (joined === null)
       return matches.isLink(room, link) ? refuse(reply, 410, "The match room is closed", "closed") : wrong(req, reply);
     if (joined === "joined") return refuse(reply, 409, "Somebody has joined already", "joined");
     if (joined === "same-name") return refuse(reply, 409, "The other board has that name already", "same-name");
-    // Both homes made a match for each other. This one is played, so nobody waits in the other one any more.
-    if (leaves && matches.boardOf(leaves.room, leaves.key) === 1 && matches.closeUnjoined(leaves.room))
-      hub.closeMatch(leaves.room);
+    if (joined.left) hub.closeMatch(leaves!.room);
     hub.boardsChanged(room);
-    return joined;
+    return { key: joined.key };
   });
 
   /** For a device at one of the boards, between games. Null, and an answer sent, when it isn't. */

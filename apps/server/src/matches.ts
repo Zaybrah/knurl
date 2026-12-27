@@ -129,8 +129,16 @@ export class Matches implements MatchRooms {
   /**
    * The other home joins with the link, and names its board. Only the first time that gives a key: after that somebody at
    * a board has to say yes. "same-name": both boards would have the same name. Null when the link is wrong, or the match over.
+   *
+   * `leaves`: a match that this home made itself, with a key of it. When nobody has joined that one, it closes (`left`).
+   * Both happen or neither: the link works once, so joining without hearing the key would shut this home out.
    */
-  join(room: string, link: string, name: string): { key: string } | "joined" | "same-name" | null {
+  join(
+    room: string,
+    link: string,
+    name: string,
+    leaves?: { room: string; key: string },
+  ): { key: string; left: boolean } | "joined" | "same-name" | null {
     const match = this.row(room);
     const isOpen = (m = this.row(room)) => m?.closed_at === null && this.isLink(room, link);
     if (!match || !isOpen(match)) return null;
@@ -146,9 +154,15 @@ export class Matches implements MatchRooms {
         .run(name, t, t, room, match.link);
       if (joins.changes === 0) return isOpen() ? "joined" : null;
       this.cached.delete(room);
-      return { key: this.newKey(room, 2)! };
+      const left =
+        leaves !== undefined &&
+        this.boardOf(leaves.room, leaves.key) !== undefined &&
+        this.row(leaves.room)!.joined_at === null &&
+        this.closeNow(leaves.room);
+      return { key: this.newKey(room, 2)!, left };
     });
   }
+
   /** A key for one more device at this board. Null when the match is over. */
   addKey(room: string, board: Board): string | null {
     return this.transaction(() => this.newKey(room, board));
@@ -208,20 +222,17 @@ export class Matches implements MatchRooms {
     return (this.row(room)?.closed_at ?? null) !== null;
   }
 
-  /** Closes a match that nobody has joined. False when somebody has. */
-  closeUnjoined(room: string): boolean {
-    return this.row(room)?.joined_at === null && this.close(room);
-  }
-
   /** For good: no key works any more. Its games stay, and so does the link that leads to them. */
   close(room: string): boolean {
-    return this.transaction(() => {
-      const r = this.db
-        .prepare("UPDATE matches SET closed_at = ? WHERE room = ? AND closed_at IS NULL")
-        .run(this.now(), room);
-      this.db.prepare("DELETE FROM match_keys WHERE room = ?").run(room);
-      return r.changes === 1;
-    });
+    return this.transaction(() => this.closeNow(room));
+  }
+
+  private closeNow(room: string): boolean {
+    const r = this.db
+      .prepare("UPDATE matches SET closed_at = ? WHERE room = ? AND closed_at IS NULL")
+      .run(this.now(), room);
+    this.db.prepare("DELETE FROM match_keys WHERE room = ?").run(room);
+    return r.changes === 1;
   }
 
   private row(room: string): MatchRow | undefined {

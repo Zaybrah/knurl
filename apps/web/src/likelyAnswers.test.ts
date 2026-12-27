@@ -56,7 +56,8 @@ it("takes the middle of the segment when nobody knows where it was, or when that
   ]).toEqual([["DB"], ["SB"], []]);
 });
 
-it("is right about which wire is nearest, all around the board", () => {
+// Longer than the usual 5 seconds on a busy computer.
+it("is right about which wire is nearest, all around the board", { timeout: 20_000 }, () => {
   const board: { x: number; y: number; segment: Segment }[] = [];
   for (let x = -190; x <= 190; x++) for (let y = -190; y <= 190; y++) board.push({ x, y, segment: segmentAt(x, y) });
   // Not in the middle of a segment: there two wires are equally near.

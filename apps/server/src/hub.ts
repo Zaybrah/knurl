@@ -150,6 +150,8 @@ interface FullTurn {
 }
 
 export const FULL_TURN_MS = 2000;
+/** The computer's dart, or the end of a full turn, couldn't be saved: the database was locked, or the disk full. */
+export const TRY_AGAIN_MS = 5000;
 
 /**
  * Something for a turn that hasn't begun, in a match between two homes: a dart just before the other home's turn is over,
@@ -244,10 +246,7 @@ export interface HubOptions {
   video?: boolean;
   /** The rooms of matches between two homes. Without it every room is for one home. */
   matches?: MatchRooms;
-  /**
-   * Told when the computer couldn't play, or a turn couldn't go over by itself. The room goes on: it tries again when
-   * something happens there, and for a turn there is Next.
-   */
+  /** Told when something failed that nobody waits for an answer to: a timer, or a connection that closed. */
   onTimerError?: (err: unknown) => void;
 }
 
@@ -347,6 +346,20 @@ export class Hub {
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
   }
 
+  /**
+   * For everything that is no answer to a message: timers, and a connection that closes. The database can be locked then, or
+   * the disk full, and an error that nobody catches there stops the server, for every room. Returns whether it worked.
+   */
+  private quietly(work: () => void): boolean {
+    try {
+      work();
+      return true;
+    } catch (err) {
+      this.onTimerError(err);
+      return false;
+    }
+  }
+
   /** Creates a room with a fresh code. */
   createRoom(): string {
     for (;;) {
@@ -400,10 +413,10 @@ export class Hub {
     for (const device of room?.members.values() ?? []) this.sendOn(room!, device);
   }
 
-  /** A board got another name. */
+  /** A board got another name. That is saved already, so who asked for it gets its answer whatever happens here. */
   boardsChanged(code: string): void {
     const room = this.rooms.get(code);
-    if (room) this.broadcastMembers(room);
+    if (room) this.quietly(() => this.broadcastMembers(room));
   }
 
   /** Everybody has to leave. What they still send counts for nothing: every message is looked at. */
@@ -511,11 +524,12 @@ export class Hub {
           // Every page sends these all the time, also when nothing else happens.
           if (joined?.room.toldTest) this.tellTestEvening(joined.room);
           // The TV of the first home doesn't hang in an empty room.
-          if (
-            joined?.member.board === 1 &&
-            this.matches?.goesHome(joined.room.code, () => this.isOtherHomeIn(joined!.room.code))
-          )
-            this.moveDevices(joined.room.code);
+          if (joined?.member.board === 1) {
+            const { code } = joined.room;
+            this.quietly(() => {
+              if (this.matches!.goesHome(code, () => this.isOtherHomeIn(code))) this.moveDevices(code);
+            });
+          }
           // The camera that asked can have gone silent.
           if (joined?.room.toldOut !== undefined) this.tellAsides(joined.room);
           return conn.send({ type: "pong" });
@@ -552,7 +566,7 @@ export class Hub {
           // A new number, so what a camera made before this is always older.
           room.seq++;
           room.members.set(member.clientId, { conn, member, joined: room.seq, moves: msg.moves === true });
-          if (board === OTHER_HOME) this.matches!.seen(room.code);
+          if (board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
           joined = { room, member };
           gate?.wasIn(room.code);
           this.store.touchRoom(room.code);
@@ -595,6 +609,7 @@ export class Hub {
           const doubtsTwenty = status !== undefined && msg.doubtsTwenty === true;
           const leavesTurn = status === undefined ? undefined : msg.leavesTurn;
           const missesDart = status === undefined ? undefined : msg.missesDart;
+          const asksEmpty = status !== undefined && msg.asksEmpty === true;
           this.wantsVideo(room, member.clientId, status !== undefined && msg.video === true);
           const isNews =
             member.camera?.status !== status ||
@@ -603,6 +618,7 @@ export class Hub {
             (member.camera?.doubtsTwenty ?? false) !== doubtsTwenty ||
             member.camera?.leavesTurn !== leavesTurn ||
             member.camera?.missesDart !== missesDart ||
+            (member.camera?.asksEmpty ?? false) !== asksEmpty ||
             room.videos.get(member.board) !== room.toldVideos.get(member.board);
           if (isNews && this.roomAllows(room, member.board, this.roomBurst / 2)) {
             if (status)
@@ -610,7 +626,7 @@ export class Hub {
                 ...{ status, ...(pictures && { pictures }) },
                 ...{ ...(asksDartsOut && { asksDartsOut }), ...(doubtsTwenty && { doubtsTwenty }) },
                 ...(leavesTurn !== undefined && { leavesTurn }),
-                ...(missesDart !== undefined && { missesDart }),
+                ...{ ...(missesDart !== undefined && { missesDart }), ...(asksEmpty && { asksEmpty }) },
               };
             else delete member.camera;
             // It says itself that it stopped, so there is no need to wait for it.
@@ -792,9 +808,10 @@ export class Hub {
         const { room, member } = joined;
         joined = null;
         gate?.wasIn(room.code);
-        this.wantsVideo(room, member.clientId, false);
-        if (member.board === OTHER_HOME) this.matches!.seen(room.code);
+        // Whatever goes wrong with the rest: this device is gone.
+        this.quietly(() => this.wantsVideo(room, member.clientId, false));
         room.members.delete(member.clientId);
+        if (member.board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
         room.parts.get(member.board)?.cameras.left(member.clientId);
         // It still has them, and sends them again.
         room.held = room.held.filter((c) => c.by !== member.clientId);
@@ -804,10 +821,10 @@ export class Hub {
           clearTimeout(room.fullTurn?.timer);
           return void this.rooms.delete(room.code);
         }
-        this.broadcastMembers(room);
-        this.endWaitingVisit(room);
-        this.letComputerPlay(room);
-        this.tellAsides(room);
+        this.quietly(() => this.broadcastMembers(room));
+        this.quietly(() => this.endWaitingVisit(room));
+        this.quietly(() => this.letComputerPlay(room));
+        this.quietly(() => this.tellAsides(room));
       },
     };
     return session;
@@ -1120,14 +1137,17 @@ export class Hub {
     if (is === null) return void (room.fullTurn = undefined);
     const fullTurn: FullTurn = { is };
     room.fullTurn = fullTurn;
-    fullTurn.timer = setTimeout(() => {
-      try {
-        this.endFullTurn(room);
-      } catch (err) {
-        this.onTimerError(err);
-      }
-    }, FULL_TURN_MS);
-    fullTurn.timer.unref();
+    const endIn = (ms: number) => {
+      fullTurn.timer = setTimeout(() => {
+        const isDone = this.quietly(() => {
+          // It can have been saved before something else failed. Then the turn that is on now isn't this one.
+          if (room.fullTurn === fullTurn && this.fullTurn(room) === is) this.endFullTurn(room);
+        });
+        if (!isDone) endIn(TRY_AGAIN_MS);
+      }, ms);
+      fullTurn.timer.unref();
+    };
+    endIn(FULL_TURN_MS);
   }
 
   private endFullTurn(room: Room): void {
@@ -1292,12 +1312,11 @@ export class Hub {
     computer.timer = setTimeout(() => {
       if (this.rooms.get(room.code) !== room || room.computer !== computer || computer.timerFor !== timerFor) return;
       delete computer.timerFor;
-      try {
-        if (waits) this.stopWaiting(room);
-        else this.computerPlays(room);
-      } catch (err) {
-        this.onTimerError(err);
-      }
+      const isDone = this.quietly(() => (waits ? this.stopWaiting(room) : this.computerPlays(room)));
+      if (isDone) return;
+      // When something happens in the room it goes on sooner.
+      computer.timer = setTimeout(() => this.letComputerPlay(room), TRY_AGAIN_MS);
+      computer.timer.unref();
     }, ms);
     computer.timer.unref();
   }
@@ -1490,8 +1509,11 @@ export class Hub {
     if (left <= 0) return;
     room.waiting = setTimeout(() => {
       if (this.rooms.get(room.code) !== room) return;
-      this.endWaitingVisit(room);
-      this.lookAgainLater(room);
+      // When that fails, the next message is a moment to look again: a camera says every 3 seconds that it is there.
+      this.quietly(() => {
+        this.endWaitingVisit(room);
+        this.lookAgainLater(room);
+      });
     }, left + 50);
     room.waiting.unref();
   }
