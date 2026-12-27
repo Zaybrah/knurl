@@ -206,10 +206,37 @@ describe("TurnTracker when a person says that something was never a dart", () =>
       expect(said(marked().looks(20, false_(0.49)))).toEqual([]);
     });
 
-    it("goes along with something that slowly gets surer, which no dart does", () => {
+    /** Somebody throws one elsewhere and takes it out, while this is in the marked place, and that after it. */
+    const turn = (looks: ReturnType<typeof marked>["looks"], during: number, after = during) => {
+      expect(said(looks(5, false_(during), a))).toEqual(["S20"]);
+      expect(said(looks(10, false_(after)))).toEqual(["takeout"]);
+    };
+
+    it("goes along with something that slowly gets surer", () => {
       const { looks } = marked();
-      for (let c = 0.42; c < 0.8; c += 0.02) expect(said(looks(5, false_(c)))).toEqual([]);
+      for (let c = 0.45; c < 0.8; c += 0.05) turn(looks, c);
       expect(said(looks(5, false_(0.95)))).toEqual(["S17"]);
+    });
+
+    it("isn't pushed up by real darts that were left out there", () => {
+      const { looks } = marked();
+      // As weak as what was there, so somebody has to tap them in. After each turn only that is there again.
+      for (let i = 0; i < 5; i++) turn(looks, 0.49, 0.4);
+      expect(said(looks(5, false_(0.51)))).toEqual(["S17"]);
+    });
+
+    it("keeps what it knew when it is weaker or out of sight after a turn", () => {
+      const { looks } = marked();
+      expect(said(looks(5, false_(), a))).toEqual(["S20"]);
+      expect(said(looks(10))).toEqual(["takeout"]);
+      turn(looks, 0.4, 0.31);
+      expect(said(looks(5, false_(0.49)))).toEqual([]);
+    });
+
+    it("doesn't go along with it during a turn", () => {
+      const { looks } = marked();
+      looks(5, false_(0.49));
+      expect(said(looks(5, false_(0.55)))).toEqual(["S17"]);
     });
 
     it("leaves a counted dart beside it alone, also when that gets hard to see", () => {
