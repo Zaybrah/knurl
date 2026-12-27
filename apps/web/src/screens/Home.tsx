@@ -66,8 +66,8 @@ export function Home() {
             <p>
               If this server has the camera model, your phone can watch the board and score each dart. You can try it,
               but don't rely on it yet: check every turn. On photos of one board it wasn't trained on, it got{" "}
-              {DARTS_RIGHT} darts right, but it made a mistake in {TURNS_WRONG}. In a game it can do worse. Tapping
-              always works.
+              {DARTS_RIGHT} darts right, but it made a mistake in {TURNS_WRONG}. On your board or in a game it can do
+              worse. Tapping always works.
             </p>
           </div>
         </section>
