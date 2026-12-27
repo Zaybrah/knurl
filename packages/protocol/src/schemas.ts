@@ -160,6 +160,7 @@ const ViewSchema = z.object({
   visit: z.number().int().min(0),
   dart: z.number().int().min(1).optional(),
   seq: z.number().int().min(0).optional(),
+  over: z.boolean().optional(),
 });
 
 export const HelloSchema = z.object({
