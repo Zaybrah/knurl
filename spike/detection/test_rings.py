@@ -1,5 +1,6 @@
 """Checks of real_boards/rings.py, on a drawn board. usage: python test_rings.py   (needs the typefaces of Windows)"""
 import hashlib, json, math, os, sys, tempfile
+from types import SimpleNamespace
 import cv2
 import numpy as np
 
@@ -59,6 +60,47 @@ def test_wires_that_shine():
     assert 0 < changed[field].mean() < 0.03, "a few pieces, and the rest of the field to the last bit"
     assert (new.astype(int) - plain)[field].max() > 50 and (new.astype(int) - plain)[field].min() < -40, "light, and its shadow"
     assert np.array_equal(new[r > rings.OUTER + 2.5], im[r > rings.OUTER + 2.5])
+
+
+def test_the_same_rings_with_and_without_wires():
+    im, p = drawn()
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(d + "/r"), os.makedirs(d + "/r-shine")
+        cv2.imwrite(d + "/b.png", im)
+        out, say = rings.make((d + "/", 0, p, SimpleNamespace(name="r", rings=2, seed=5, kind="train", kinds="tabs,small", shine=True)))
+        assert [x["id"] for x in out] == ["b-0", "b-1"] and not say and all(x["clear"] >= rings.CLEAR for x in out)
+        r = radius(im)
+        for x in out:
+            plain, shine = cv2.imread(f"{d}/{x['file']}"), cv2.imread(f"{d}/{x['file'].replace('r/', 'r-shine/')}")
+            differs = np.abs(plain.astype(int) - shine).max(2) > 0
+            assert differs[r < rings.INNER].any() and not differs[r > rings.INNER + 3].any(), "the same ring"
+
+
+def test_a_twin_has_the_same_darts():
+    import make
+    im, p = drawn()
+    other = np.clip(im.astype(int) + 25, 0, 255).astype(np.uint8)
+    before = scenes.W
+    with tempfile.TemporaryDirectory() as d:
+        scenes.W = d + "/"
+        scenes.photo.cache_clear(), scenes.camera.cache_clear()
+        cv2.imwrite(d + "/b.png", im), cv2.imwrite(d + "/c.png", other)
+        s = next(s for s in (scenes.scene("t", i, p, 1, "train") for i in range(50)) if len(s["darts"]) == 3)
+        for x in ("work", "one", "two"): os.makedirs(f"{d}/{x}")
+        s = make.prepare((s, p, d + "/work/", dict(p, file="c.png")))
+        # Blender's part: a red square for a dart.
+        dart = np.zeros((800, 800, 4), np.float32)
+        dart[300:340, 380:420] = 0.6, 0.02, 0.02, 1
+        np.savez(f"{d}/work/{s['name']}.npz", dart=dart, shade=np.ones((800, 800), np.float32), level=np.full((800, 800), 0.5, np.float32))
+        assert make.finish((s, d + "/work/", d + "/one/", d + "/two/")) is None
+        one, two = (cv2.imread(f"{d}/{x}/{s['name']}.jpg").astype(int) for x in ("one", "two"))
+        for got in (one, two): assert (got[305:335, 385:415, 2] - got[305:335, 385:415, 0]).mean() > 60, "the dart is in both"
+        assert 15 < (two - one)[420:480, 200:260].mean() < 35, "each in its own photo"
+        scenes.W = before
+        scenes.photo.cache_clear()
+    many = [dict(name="x", seed=i, darts=[] if i % 2 else [1]) for i in range(400)]
+    kept = [s for s in many if s["darts"] or np.random.default_rng((s["seed"], 3)).random() < 0.4]
+    assert 60 < sum(not s["darts"] for s in kept) < 100
 
 
 def test_the_share_of_empty_pictures():

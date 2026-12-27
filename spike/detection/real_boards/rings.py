@@ -1,17 +1,18 @@
 """New photos of real boards with another, made-up number ring laid over their own.
 
 usage: rings.py <name> <rings per photo> <seed> [--backs backs] [--boards list.json] [--kind train|check] [--kinds tabs,small]
-                [--without id,id] [--shine] [--first n]
+                [--without id,id] [--shine] [--first n] [--workers 1]
 
 Reads <KNURL_REAL>/<backs>.json, and writes the photos to <KNURL_REAL>/<name>/ and <KNURL_REAL>/<name>.json, in the same form.
 So scenes.py --backs <name> can put darts in them, and make.py renders them, without knowing about the rings. The ring comes
 from gen.py, and paste.py gives it the light, colour, softness and grain of the photo. Its black is that of the photo's own
 board. When the numbers don't stand out in the finished photo, it draws another ring. Leave out photos with something in front of the board (--without): the ring would be drawn over it.
---shine: also a few pieces of wire on the playing field that are bent, shine and cast a shadow, as on old boards. A model
-takes those for a dart when it never saw them on an empty board. `check` has other typefaces and words
+--shine: a second set, <name>-shine, of the same photos with the same rings. There a few pieces of wire on the playing field are
+bent, shine and cast a shadow, as on old boards. A model takes those for a dart when it never saw them on an empty board. `check` has other typefaces and words
 than `train`, for photos to test with. Every photo has its own seed.
 """
 import argparse, json, math, os, sys
+from concurrent.futures import ProcessPoolExecutor
 from types import SimpleNamespace
 import cv2
 import numpy as np
@@ -122,24 +123,34 @@ def lay(im, p, ring, seed, wires=None):
     return np.where(m > 0, np.clip(im * (1 - m) + back * m, 0, 255).round(), im).astype(np.uint8)
 
 
+def make(job):
+    """All rings of one photo: their entries, and what to say."""
+    cv2.setNumThreads(1); W, i, p, a = job; im = cv2.imread(W + p["file"]); black = black_of(im, p); out, say = [], []
+    for k in range(a.rings):
+        file, seed = f"{a.name}/{p['id']}-{k}.png", a.seed * 1000 + 10 * i + k
+        for again in range(40):
+            ring, what, numbers = flat_ring((a.seed, i, k, again), a.kind, tuple(a.kinds.split(",")), black); new = lay(im, p, ring, seed); c = clear(new, p, numbers)
+            if c >= CLEAR: break
+        else: say.append(f"{p['id']}: no ring with numbers that stand out, left out"); continue
+        cv2.imwrite(W + file, new); out.append(dict(p, id=f"{p['id']}-{k}", file=file, ring=what, clear=round(c)))
+        if a.shine: cv2.imwrite(f"{W}{a.name}-shine/{p['id']}-{k}.png", lay(im, p, ring, seed, shine((a.seed, i, k, 1000))))
+    return out, say
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("name"); ap.add_argument("rings", type=int); ap.add_argument("seed", type=int); ap.add_argument("--backs", default="backs"); ap.add_argument("--boards", help="a .json with a list `train`: only photos of those boards")
-    ap.add_argument("--kind", default="train", choices=["train", "check"]); ap.add_argument("--kinds", default="tabs,small"); ap.add_argument("--without", default="", help="photos with something in front of the board"); ap.add_argument("--shine", action="store_true", help="also bent wires that shine"); ap.add_argument("--first", type=int, default=0, help="only so many photos"); a = ap.parse_args()
+    ap.add_argument("--kind", default="train", choices=["train", "check"]); ap.add_argument("--kinds", default="tabs,small"); ap.add_argument("--without", default="", help="photos with something in front of the board"); ap.add_argument("--shine", action="store_true", help="also <name>-shine, with bent wires that shine"); ap.add_argument("--first", type=int, default=0, help="only so many photos"); ap.add_argument("--workers", type=int, default=1); a = ap.parse_args()
     W = scenes.W; P = json.load(open(f"{W}{a.backs}.json", encoding="utf8"))
     if a.boards: only = set(json.load(open(a.boards, encoding="utf8"))["train"]); P = [p for p in P if p["board"] in only]
     leave = set(filter(None, a.without.split(",")))
     if leave - {p["id"] for p in P}: sys.exit(f"no such photos: {sorted(leave - {p['id'] for p in P})}")
     P = [p for p in P if p["id"] not in leave]; P = P[:a.first] if a.first else P; refuse_test_photos(P, W); os.makedirs(W + a.name, exist_ok=True); out = []
-    for i, p in enumerate(P):
-        im = cv2.imread(W + p["file"]); black = black_of(im, p)
-        for k in range(a.rings):
-            file = f"{a.name}/{p['id']}-{k}.png"
-            for again in range(40):
-                ring, what, numbers = flat_ring((a.seed, i, k, again), a.kind, tuple(a.kinds.split(",")), black); new = lay(im, p, ring, a.seed * 1000 + 10 * i + k, shine((a.seed, i, k, 1000)) if a.shine else None); c = clear(new, p, numbers)
-                if c >= CLEAR: break
-            else: print(f"{p['id']}: no ring with numbers that stand out, left out"); continue
-            cv2.imwrite(W + file, new); out.append(dict(p, id=f"{p['id']}-{k}", file=file, ring=what, clear=round(c)))
-    json.dump(out, open(f"{W}{a.name}.json", "w", encoding="utf8"), indent=1); print(a.name, len(out), "photos of", len({p["board"] for p in out}), "boards,", {w: sum(p["ring"] == w for p in out) for w in {p["ring"] for p in out}})
+    if a.shine: os.makedirs(f"{W}{a.name}-shine", exist_ok=True)
+    with ProcessPoolExecutor(a.workers) as pool:
+        for got, say in pool.map(make, [(W, i, p, a) for i, p in enumerate(P)]): out += got; [print(x, flush=True) for x in say]
+    json.dump(out, open(f"{W}{a.name}.json", "w", encoding="utf8"), indent=1)
+    if a.shine: json.dump([dict(p, file=p["file"].replace(a.name + "/", a.name + "-shine/", 1)) for p in out], open(f"{W}{a.name}-shine.json", "w", encoding="utf8"), indent=1)
+    print(a.name, len(out), "photos of", len({p["board"] for p in out}), "boards,", {w: sum(p["ring"] == w for p in out) for w in {p["ring"] for p in out}})
 
 
 if __name__ == "__main__":
