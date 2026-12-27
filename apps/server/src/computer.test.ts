@@ -677,7 +677,7 @@ describe("when something goes wrong", () => {
 
   it("a database that fails doesn't stop the server, and it tries again", () => {
     const errors: unknown[] = [];
-    const g = setup(game(), { onComputerError: (e) => errors.push(e) });
+    const g = setup(game(), { onTimerError: (e) => errors.push(e) });
     g.next();
     const save = vi.spyOn(g.store, "updateGame").mockImplementation(() => {
       throw new Error("disk full");

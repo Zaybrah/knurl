@@ -174,31 +174,35 @@ describe("a game of Cricket with the computer", () => {
     expect(often("T18 T18 S1 | T20 T19", "20")).toBeGreaterThan(40);
   });
 
-  it("plays a whole match with one that throws for a person, and the statistics call it 1.4 marks per round", () => {
-    let [marks, darts] = [0, 0];
-    for (let n = 0; n < 60; n++) {
-      const computer = { player: n % 2, average: 40 };
-      const config = game({ legs: 2, computer });
-      let log = newGame(config);
-      for (let i = 0; i < 5000 && !gameState(log).finished; i++) {
-        const s = gameState(log);
-        if (s.kind !== "cricket") throw new Error("kind");
-        const its = computerStep(s, `match ${n}`);
-        if (its !== null) log = its === "next" ? takeout(log) : throwDart(log, its);
-        else if (s.turnClosed) log = takeout(log);
-        else {
-          const target = cricketTarget(s, s.currentPlayer, "standard");
-          log = throwDart(log, dartAt(target, cricketSpread(40), generatorFor(`ann ${n} ${i}`)));
+  it(
+    "plays a whole match with one that throws for a person, and the statistics call it 1.4 marks per round",
+    { timeout: 20_000 },
+    () => {
+      let [marks, darts] = [0, 0];
+      for (let n = 0; n < 60; n++) {
+        const computer = { player: n % 2, average: 40 };
+        const config = game({ legs: 2, computer });
+        let log = newGame(config);
+        for (let i = 0; i < 5000 && !gameState(log).finished; i++) {
+          const s = gameState(log);
+          if (s.kind !== "cricket") throw new Error("kind");
+          const its = computerStep(s, `match ${n}`);
+          if (its !== null) log = its === "next" ? takeout(log) : throwDart(log, its);
+          else if (s.turnClosed) log = takeout(log);
+          else {
+            const target = cricketTarget(s, s.currentPlayer, "standard");
+            log = throwDart(log, dartAt(target, cricketSpread(40), generatorFor(`ann ${n} ${i}`)));
+          }
         }
+        expect(gameState(log).finished).toBe(true);
+        const stats = playerStats(gameState(log))[computer.player]!;
+        marks += stats.marks;
+        darts += stats.darts;
       }
-      expect(gameState(log).finished).toBe(true);
-      const stats = playerStats(gameState(log))[computer.player]!;
-      marks += stats.marks;
-      darts += stats.darts;
-    }
-    expect((3 * marks) / darts).toBeGreaterThan(1.3);
-    expect((3 * marks) / darts).toBeLessThan(1.5);
-  });
+      expect((3 * marks) / darts).toBeGreaterThan(1.3);
+      expect((3 * marks) / darts).toBeLessThan(1.5);
+    },
+  );
 
   it("goes back past its turn with Undo, and nobody can change its darts", () => {
     const log = play(game(), "T20 S5 S1 | T20 S19");

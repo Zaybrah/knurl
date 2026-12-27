@@ -5,7 +5,7 @@
  *   EVENINGS=150 pnpm --filter @knurl/server exec vitest run two-homes --testTimeout=300000
  */
 import { boardOf, dartsIn, gameState, type Dart } from "@knurl/rules";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { twoHomes, x01 } from "./two-homes-setup";
 
 describe("the cameras at two boards", () => {
@@ -306,6 +306,8 @@ interface Thrown {
   player: number;
   /** The turn it is for, or -1 when it was thrown while another player was up. */
   turn: number;
+  /** That turn was full already: the next one could begin before the last camera saw the dart. */
+  mayBe?: number | undefined;
   board: 1 | 2;
 }
 
@@ -315,14 +317,17 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
   const random = () => (a = (a * 48271) % 2147483647) / 2147483647;
   const chance = (p: number) => random() < p;
   const g = twoHomes(x01(boards));
-  type Camera = ReturnType<typeof g.camera> & { inIt: number; isOld: boolean };
+  /** `sawIn`: the turn in which it saw its last dart. */
+  type Camera = ReturnType<typeof g.camera> & { inIt: number; isOld: boolean; sawIn: number };
   const homes = ([1, 2] as const).map((board, i) => ({
     board,
     remote: [g.ann, g.bob][i]!,
     cameras: Array.from({ length: camerasAt[i]! }, (_, n): Camera =>
-      Object.assign(g.camera(board, `${board}-${n}`), { inIt: 0, isOld: false }),
+      Object.assign(g.camera(board, `${board}-${n}`), { inIt: 0, isOld: false, sawIn: -1 }),
     ),
     darts: 0,
+    /** The turn that began with a dart in it that was thrown a moment too early. Nobody takes that one out as an old one. */
+    began: -1,
   }));
   const thrown = new Map<string, Thrown>();
   const place = ({ x, y }: { x: number; y: number }) => `${x} ${y}`;
@@ -334,16 +339,17 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
   let n = 0;
   /** Darts of who was up that didn't count: the turn had ended, or nobody knew any more whose they were. */
   let refused = 0;
-  const throwAt = (home: (typeof homes)[number], player: number, turn: number) => {
+  const throwAt = (home: (typeof homes)[number], player: number, turn: number, mayBe?: number) => {
     const spot = spots[n % spots.length]!;
     const at = { x: spot.x + Math.floor(n / spots.length) / 10, y: spot.y };
     n++;
     home.darts++;
-    thrown.set(place(at), { player, turn, board: home.board });
+    thrown.set(place(at), { player, turn, mayBe, board: home.board });
     for (const c of home.cameras) {
       if (!chance(0.96)) continue;
       c.inIt++;
       c.isOld = false;
+      c.sawIn = gameState(g.log()).turnIndex;
       if (c.sees(at.x, at.y) === "late" && turn >= 0) refused++;
       if (home.cameras.length > 1) g.clock.now += 100;
     }
@@ -374,18 +380,27 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
     if (s.turnIndex !== last) {
       last = s.turnIndex;
       // What is in this board now is old, for the cameras that know it.
-      for (const c of up.cameras) if (c.inIt > 0 && !c.isOld) [c.isOld] = [true, c.newVisit()];
+      for (const c of up.cameras) if (c.inIt > 0 && !c.isOld && c.sawIn < last) [c.isOld] = [true, c.newVisit()];
     }
-    if (chance(0.06))
+    if (chance(0.06)) {
+      const mayBe = s.turnClosed ? s.turnIndex + 1 : undefined;
       throwAt(
         other,
         boards.findIndex((b) => b !== board),
         -1,
+        mayBe,
       );
+      const now = gameState(g.log());
+      if (now.turnIndex === mayBe) {
+        if (dartsIn(now.log.turns[mayBe]!) > 0) other.began = mayBe;
+        // The other home is up by now.
+        continue;
+      }
+    }
     if (chance(0.25) && other.darts > 0) takesOut(other);
     const isFull = s.turnClosed || up.darts >= 3;
     if (!isFull && chance(0.8)) {
-      if (chance(0.7)) takesOldOut(up);
+      if (up.began !== s.turnIndex && chance(0.7)) takesOldOut(up);
       const before = dartsIn(g.log().turns[s.turnIndex]!);
       throwAt(up, s.currentPlayer, s.turnIndex);
       const now = gameState(g.log());
@@ -410,7 +425,7 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
       const real = thrown.get(key);
       if (!real) wrong.push(`${key} was never thrown`);
       else if (real.board !== boards[t.player]) wrong.push(`turn ${turn}: a dart of the other board`);
-      else if (real.turn !== turn) wrong.push(`turn ${turn}: a dart of turn ${real.turn}`);
+      else if (real.turn !== turn && real.mayBe !== turn) wrong.push(`turn ${turn}: a dart of turn ${real.turn}`);
       else if (counted.has(key)) wrong.push(`turn ${turn}: the same dart twice`);
       else right++;
       counted.add(key);
@@ -419,7 +434,12 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
   return { wrong, right, refused, turns: gameState(g.log()).turnIndex };
 }
 
-describe("random evenings from two homes", { timeout: 60_000 }, () => {
+const EVENINGS = Number(process.env.EVENINGS ?? 8);
+describe("random evenings from two homes", { timeout: 60_000 + EVENINGS * 1000 }, () => {
+  // A turn goes over by itself.
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
   it.each([
     ["one camera at each board", [1, 2], [1, 1]],
     ["two cameras at each board", [1, 2], [2, 2]],
@@ -428,7 +448,7 @@ describe("random evenings from two homes", { timeout: 60_000 }, () => {
     ["two people after each other at one board", [1, 1, 2], [2, 1]],
   ] as const)("no dart counts for somebody else, for another turn or twice: %s", (_name, boards, cameras) => {
     let [right, turns, refused] = [0, 0, 0];
-    for (let seed = 1; seed <= Number(process.env.EVENINGS ?? 8); seed++) {
+    for (let seed = 1; seed <= EVENINGS; seed++) {
       const result = evening(seed, [...boards], [...cameras]);
       expect(result.wrong, `evening ${seed}`).toEqual([]);
       right += result.right;

@@ -496,6 +496,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     dartsOut: z.number().int().nonnegative().optional(),
     /** The turn, always the current one, that the computer hasn't begun: a camera still sees the darts of the turn before. */
     waitsForDarts: z.number().int().nonnegative().optional(),
+    /**
+     * The turn, always the current one, that is full and doesn't go over by itself: an undo brought it back. In a match
+     * between two homes, with the other board up next.
+     */
+    waitsForNext: z.number().int().nonnegative().optional(),
     /** The boards where a camera still sees the darts of a turn that is over, in a match between two homes. */
     dartsLeft: z.array(BoardSchema).optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */

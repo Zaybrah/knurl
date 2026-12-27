@@ -10,7 +10,7 @@ import {
   type GameLog,
   type Segment,
 } from "@knurl/rules";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { twoHomes, x01 } from "./cameras/two-homes-setup";
 
 type Home = ReturnType<typeof twoHomes>["ann"];
@@ -82,6 +82,20 @@ describe("people in two homes", () => {
     expect(refusal(g.ann, { type: "undo" })).toBe("nothing-to-undo");
     expect(refusal(g.bob, { type: "undo" })).toBeNull();
     expect(g.turns()).toEqual(["S20 S5", ""]);
+  });
+
+  it("an undo that crosses the one of the other home doesn't take their own turn back", () => {
+    const g = twoHomes(x01([1, 2]));
+    tap(g.ann, "S20");
+    g.ann.next();
+    tap(g.bob, "S1");
+    // On her screen his dart is still there.
+    const seen = g.ann.expected();
+    expect(refusal(g.bob, { type: "undo" })).toBeNull();
+    expect(refusal(g.ann, { type: "undo", seen })).toBe("game-moved");
+    expect(g.up()).toBe("Bob");
+    expect(refusal(g.ann, { type: "undo", seen: g.ann.expected() })).toBeNull();
+    expect(g.up()).toBe("Ann");
   });
 
   it("after a leg only the home that won it takes the win back", () => {
@@ -260,13 +274,21 @@ function evening(seed: number, kind: "x01" | "cricket", boards: number[]) {
       for (const l of late) run(l);
       late = [];
     }
+    const before = JSON.stringify([1, 2].map((b) => dartsOf(g.log(), b).join(" ").trim()));
     g.clock.now += Math.floor(random() * 3000);
+    if (JSON.stringify([1, 2].map((b) => dartsOf(g.log(), b).join(" ").trim())) !== before)
+      wrong.push("a dart changed by itself");
   }
   return { wrong, ...count };
 }
 
 describe("random evenings in which both homes press everything", () => {
-  it("nobody changes a dart of the other home unasked", { timeout: 60_000 }, () => {
+  // A turn goes over by itself.
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  const evenings = Number(process.env.EVENINGS ?? 25);
+  it("nobody changes a dart of the other home unasked", { timeout: 60_000 + evenings * 1000 }, () => {
     const matches = [
       ["x01", [1, 2]],
       ["cricket", [1, 2]],
@@ -275,7 +297,7 @@ describe("random evenings in which both homes press everything", () => {
     ] as const;
     let [done, taken] = [0, 0];
     for (const [kind, boards] of matches)
-      for (let seed = 1; seed <= Number(process.env.EVENINGS ?? 25); seed++) {
+      for (let seed = 1; seed <= evenings; seed++) {
         const result = evening(seed, kind, [...boards]);
         expect(result.wrong, `${kind} ${boards.join()}, evening ${seed}`).toEqual([]);
         done += result.done;

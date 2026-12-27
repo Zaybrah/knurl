@@ -13,7 +13,7 @@ import type { QueuedCommand } from "./pending";
 
 type State = Extract<ServerMessage, { type: "state" }>;
 /** What a `state` says that the log leaves out on purpose. A new field goes into the log, or here. */
-const NOT_LOGGED: readonly string[] = ["waitsForDarts", "dartsLeft", "applied"];
+const NOT_LOGGED: readonly string[] = ["waitsForDarts", "waitsForNext", "dartsLeft", "applied"];
 
 /** In the list because every dart in it has the same fields. No camera is sure about a dart that a person changed. */
 const NEVER_WRITTEN: readonly string[] = [":state.cause:correct.dart.confidence", ":state.noDart.confidence"];
@@ -41,7 +41,16 @@ const CAUSES: { [Type in Cause["type"]]: Extract<Cause, { type: Type }> } = {
   undo: { type: "undo" },
 };
 const stateAfter = (command: Cause, game: State["game"]): Required<State> => ({
-  ...{ type: "state", seq: 9, game, fourthDart: 1, dartsOut: 1, waitsForDarts: 1, applied: ["o1"], dartsLeft: [1] },
+  ...{
+    type: "state",
+    seq: 9,
+    game,
+    fourthDart: 1,
+    dartsOut: 1,
+    waitsForDarts: 1,
+    applied: ["o1"],
+    ...{ waitsForNext: 1, dartsLeft: [1] },
+  },
   cause: { command, by: { clientId: "c", role: "camera" }, noDart: { ...dart } } satisfies Required<
     NonNullable<State["cause"]>
   >,
