@@ -9,12 +9,11 @@ const Z = 1.96;
 
 /** Wilson's 95% interval for `right` of `of`. It also holds for few turns, and for none or all of them right. */
 export function margin(right: number, of: number): Margin {
-  if (of === 0) return { from: 0, to: 1 };
   const p = right / of;
   const z2 = (Z * Z) / of;
   const middle = (p + z2 / 2) / (1 + z2);
   const half = (Z * Math.sqrt((p * (1 - p)) / of + z2 / (4 * of))) / (1 + z2);
-  // Rounding can put none right a hair above 0, or all right a hair below 1.
+  // Rounding can put none right a hair beside 0, and all right a hair beside 1. Without any turns it can be anything.
   return { from: right === 0 ? 0 : middle - half, to: right === of ? 1 : middle + half };
 }
 

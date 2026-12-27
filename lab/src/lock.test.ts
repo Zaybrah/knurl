@@ -8,7 +8,7 @@ let root: string;
 const hashes = [sha256("one photo"), sha256("another photo")];
 const write = (lines: string, files: unknown = 2, folders: unknown = ["Kept-Apart"]) => {
   writeFileSync(join(root, "locked.sha256"), lines);
-  writeFileSync(join(root, "settings.json"), JSON.stringify({ locked: { folders, files } }));
+  writeFileSync(join(root, "settings.json"), `\uFEFF${JSON.stringify({ locked: { folders, files } })}`);
 };
 
 beforeEach(() => void (root = mkdtempSync(join(tmpdir(), "knurl-lab-"))));

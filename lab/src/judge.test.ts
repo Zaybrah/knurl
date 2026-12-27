@@ -82,12 +82,22 @@ it("takes a doubtful dart as right in the other segment, but not strictly", () =
   expect(judged(doubtful, sees(tip("T20")))).toMatchObject({ right: true, exact: true, darts: [{ exact: true }] });
 });
 
-it("pairs as many darts as it can, and not each with the nearest", () => {
-  // The first tip is nearest to both. Only one way gives each dart a tip.
-  const t = turn("1", thrown("S20"), thrown("S20", { place: { px: inPicture({ x: 14, y: tip("S20").boardY }) } }));
-  const { darts, extra } = judged(t, sees(tip("S20", 0.9, 6), tip("S20", 0.8, -9)));
-  expect(darts.map((d) => d.saw?.tip)).toEqual([1, 0]);
-  expect(extra).toEqual([]);
+describe("two darts beside each other", () => {
+  /** The second one is 14 mm to the right of the first. */
+  const two = turn("1", thrown("S20"), thrown("S20", { place: { px: inPicture({ x: 14, y: tip("S20").boardY }) } }));
+  const pairs = (...right: number[]) => {
+    const { darts, extra } = judged(two, sees(...right.map((mm, i) => tip("S20", 0.9 - i / 10, mm))));
+    return [darts.map((d) => d.saw?.tip), extra];
+  };
+
+  it("get as many tips as possible, also when that isn't the nearest one", () => {
+    expect(pairs(6, -9)).toEqual([[1, 0], []]);
+  });
+
+  it("get the tips that are nearest in total", () => {
+    expect(pairs(15, 1)).toEqual([[1, 0], []]);
+    expect(pairs(12)).toEqual([[undefined, 0], []]);
+  });
 });
 
 describe("the distance", () => {
@@ -104,6 +114,13 @@ describe("the distance", () => {
     const { darts, extra } = judged(t, wrongBoard, { board: sees().calibration });
     expect(extra).toEqual([]);
     expect(darts[0]).toMatchObject({ cause: "wrong-segment", saw: { off: 0 } });
+  });
+
+  it("is in mm of the real board, also when the model has the wrong size", () => {
+    const half = sees().calibration.map(({ x, y }) => ({ x: (x + 400) / 2, y: (y + 400) / 2 }));
+    const seen = { ...sees(tip("T20", 0.9, 0, 12)), calibration: half };
+    const { darts } = judged(turn("1", thrown("T20")), seen, { board: sees().calibration });
+    expect(darts[0]!.saw!.off).toBeCloseTo(12);
   });
 
   it("goes by the mm of the model when the score has the place in mm", () => {

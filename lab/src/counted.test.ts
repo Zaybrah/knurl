@@ -12,6 +12,8 @@ it("counts what the page counts", () => {
 
 it("leaves out what the page leaves out", () => {
   expect(segments(tip("T20"), tip("S5", 0.29))).toEqual(["T20"]);
+  // More than the detector gives as darts, however sure it is of them.
+  expect(segments(tip("T20"), { ...tip("S5"), isDart: false })).toEqual(["T20"]);
   // Mostly a flight or a barrel of the same dart. A sure one is another dart.
   expect(segments(tip("S6"), tip("S6", 0.6, 0, 8))).toEqual(["S6"]);
   expect(segments(tip("S6"), tip("S6", 0.7, 0, 8))).toEqual(["S6", "S6"]);

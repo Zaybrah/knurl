@@ -12,8 +12,7 @@ it("gives Wilson's margin", () => {
   // The normal approximation would say that these are certain.
   expect(percent(0, 10)).toEqual([0, 27.8]);
   expect(percent(10, 10)).toEqual([72.2, 100]);
-  expect(margin(0, 7).from).toBe(0);
-  expect(margin(7, 7).to).toBe(1);
+  for (let of = 1; of <= 100; of++) expect([margin(0, of).from, margin(of, of).to], String(of)).toEqual([0, 1]);
   expect(margin(0, 0)).toEqual({ from: 0, to: 1 });
 });
 
