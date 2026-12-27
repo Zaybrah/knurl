@@ -162,6 +162,24 @@ To train the camera model on your own board, phones that you choose can save pic
 - **Look at every picture of an empty board before you train on it,** and leave out those with a dart in them. The phone takes the board for empty because the model sees no darts, so a dart that it misses can still be there. In a simulation that was so in 1 to 3% of those from the first turn of a game. In the download they have `"why": "empty"` in `pictures.jsonl`, and "empty" in their name.
 - **To turn all phones off,** change the code. To stop altogether, remove it; the pictures stay in the folder until you delete them.
 
+### Fetching them with a script
+
+Instead of downloading each evening at `/training`, a computer can fetch what is new or changed. It needs this repository and Node 24 or newer, and no build:
+
+```sh
+node apps/server/src/training/fetch-evenings.ts --server https://knurl.example.com --code-file ~/.config/knurl/training-code.txt --to ~/knurl-evenings
+```
+
+- **The code is only in that file,** not in the command or an address. Make sure that nobody else can read the file.
+- **It deletes nothing on the server,** and an evening that it fetched counts as downloaded at `/training`.
+- **An evening is fetched 6 hours after its last picture or log,** when nothing can be added to it any more. `--going` fetches it now.
+- **It prints one line per evening,** and keeps them in `summary.txt`: how many games, pictures and logs, and whether they may be used for training. There are no names in it.
+- **When someone deletes their pictures and logs,** or you delete those of one phone, the copy goes too, also when nothing of an evening is left, and also when you deleted the rest after that.
+- **When you delete whole evenings at `/training`,** for example to make room, the copies stay, and the script says so. Did someone ask you to delete it? Then run it once with `--delete-copies`.
+- **When the server loses something,** the copy stays as it is, and the script says so.
+
+It refuses a folder in a git repository, so that no picture is published by accident.
+
 ### Test evenings
 
 To find out how good the camera model is, you need games in which people entered every dart themselves. Under "Save training pictures", turn on **Test evening** between games. For everyone in that room, no camera scores then: enter every dart on a remote. The camera pages and the TV say so.

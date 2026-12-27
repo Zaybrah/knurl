@@ -120,6 +120,18 @@ const MIGRATIONS = [
   CREATE VIEW kept AS
     SELECT evening, phone, taken_at, size, print FROM pictures
     UNION ALL SELECT evening, phone, taken_at, size, print FROM logs;`,
+  // For copies elsewhere: what was deleted on purpose, apart from what this server may have lost.
+  // - `removed`: how many pictures and parts of logs of an evening.
+  // - gone: evenings of which nothing is left. `copies`: whether their copies have to go too.
+  // - taken_back: how often all of a phone was deleted from an evening, or, with 0 as the phone, a single picture.
+  `ALTER TABLE evenings ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE gone (evening TEXT PRIMARY KEY, at INTEGER NOT NULL, copies INTEGER NOT NULL) WITHOUT ROWID;
+  CREATE TABLE taken_back (
+    evening TEXT NOT NULL,
+    phone INTEGER NOT NULL,
+    times INTEGER NOT NULL,
+    PRIMARY KEY (evening, phone)
+  ) WITHOUT ROWID;`,
 ];
 /**
  * Both that can be on the shelf: the table with its folder, and how its files end. Each has a folder of its own: a server
@@ -157,6 +169,12 @@ export type Saved = "saved" | "full" | "disk-full" | "deleted" | "gone" | "enoug
 
 export interface EveningInfo {
   id: string;
+  /** Goes up with each picture, log or change of the score. Not when something is deleted. */
+  version: number;
+  /** How many pictures and parts of logs there are, and how many were deleted on purpose. */
+  files: number;
+  removed: number;
+  takenBack: TakenBack[];
   from: number;
   to: number;
   pictures: number;
@@ -172,6 +190,25 @@ export interface EveningInfo {
   going: boolean;
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
   downloaded: "yes" | "changed" | "no";
+}
+
+/**
+ * An evening of which everything was deleted on purpose. `copies`: those have to go too, because it was about someone's
+ * pictures. Not when the owner of the server deleted whole evenings: that is also how he makes room.
+ */
+export interface GoneEvening {
+  id: string;
+  copies: boolean;
+  takenBack: TakenBack[];
+}
+
+/**
+ * How often everything of a phone was deleted from an evening, or with 0 as the phone a single picture. A copy from before
+ * the last time still has it.
+ */
+export interface TakenBack {
+  phone: number;
+  times: number;
 }
 
 export interface PhoneInfo {
@@ -311,6 +348,10 @@ export class TrainingStore {
     // Nothing older is taken.
     this.run("DELETE FROM deleted_evenings WHERE at < ?", this.now() - LINKED_MS);
     this.run("DELETE FROM deleted_prints WHERE at < ?", this.now() - PRINTS_KEPT_MS);
+    this.run("DELETE FROM gone WHERE at < ?", this.now() - PRINTS_KEPT_MS);
+    this.run(
+      "DELETE FROM taken_back WHERE evening NOT IN (SELECT evening FROM gone) AND evening NOT IN (SELECT id FROM evenings)",
+    );
     this.run("DELETE FROM test_rooms WHERE last < ?", this.now() - LINKED_MS);
     // Longer than its pictures can take: one that is no longer known here would be trained on.
     this.run("DELETE FROM test_games WHERE at < ?", this.now() - 2 * LINKED_MS);
@@ -772,13 +813,16 @@ export class TrainingStore {
   evenings(): EveningInfo[] {
     const rows = this.all<{
       id: string;
+      version: number;
+      removed: number;
+      files: number;
       test_only: number;
       test: number;
       downloaded: EveningInfo["downloaded"];
       pictures: number;
       bytes: number;
     }>(
-      `SELECT e.id, e.test_only, e.test, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
+      `SELECT e.id, e.version, e.removed, (SELECT COUNT(*) FROM kept WHERE evening = e.id) AS files, e.test_only, e.test, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
          (SELECT COUNT(*) FROM pictures WHERE evening = e.id) AS pictures,
          (SELECT COALESCE(SUM(size), 0) FROM pictures WHERE evening = e.id) AS bytes
        FROM evenings e`,
@@ -793,10 +837,23 @@ export class TrainingStore {
         "SELECT phone, SUM(bytes) AS bytes FROM logs WHERE evening = ? GROUP BY phone ORDER BY phone",
         e.id,
       ),
+      takenBack: this.takenBack(e.id),
       testOnly: test_only === 1,
       test: test === 1,
       going: this.now() - e.to < EVENING_GAP_MS,
     }));
+  }
+
+  goneEvenings(): GoneEvening[] {
+    return this.all<{ id: string; copies: number }>("SELECT evening AS id, copies FROM gone").map(({ id, copies }) => ({
+      id,
+      copies: copies === 1,
+      takenBack: this.takenBack(id),
+    }));
+  }
+
+  private takenBack(evening: string): TakenBack[] {
+    return this.all<TakenBack>("SELECT phone, times FROM taken_back WHERE evening = ? ORDER BY phone", evening);
   }
 
   phones(): PhoneInfo[] {
@@ -835,8 +892,11 @@ export class TrainingStore {
     const values = parts.map(([, v]) => v as SQLInputValue);
     // Not a number: nothing fits it, and for SQLite it would be the same as not given.
     if (Number.isNaN(which.phone)) return 0;
+    // Whole evenings say nothing about a phone.
+    const whose = which.id !== undefined ? 0 : which.phone;
     const [pictures, logs] = this.transaction(() => {
       this.rememberDelete(which);
+      const from = new Set<string>();
       const files = SHELF.map((kind) => {
         const { table } = kind;
         this.run(
@@ -844,10 +904,26 @@ export class TrainingStore {
            ON CONFLICT DO UPDATE SET at = excluded.at`,
           ...[this.now(), ...values],
         );
-        const found = this.all<{ id: string }>(`SELECT id FROM ${table} ${where}`, ...values);
+        const found = this.all<{ id: string; evening: string }>(`SELECT id, evening FROM ${table} ${where}`, ...values);
         this.run(`DELETE FROM ${table} ${where}`, ...values);
+        for (const { evening } of found) {
+          this.run("UPDATE evenings SET removed = removed + 1 WHERE id = ?", evening);
+          from.add(evening);
+        }
         return found.map(({ id }) => this.path(kind, id));
       });
+      if (whose !== undefined)
+        for (const evening of from)
+          this.run(
+            "INSERT INTO taken_back VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1",
+            evening,
+            whose,
+          );
+      this.run(
+        "INSERT OR REPLACE INTO gone SELECT id, ?, ? FROM evenings WHERE id NOT IN (SELECT evening FROM kept)",
+        this.now(),
+        Number(which.id !== undefined || which.phone !== undefined),
+      );
       this.dropEmptyEvenings();
       return files as [string[], string[]];
     });

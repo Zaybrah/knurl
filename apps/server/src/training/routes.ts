@@ -198,6 +198,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       storage: await store.storage(),
       disk: await store.disk(),
       evenings: store.evenings(),
+      gone: store.goneEvenings(),
       phones: store.phones(),
     }));
     app.post("/phones", { onRequest: withCode }, (_req, reply) => reply.code(201).send(store.addPhone()));
@@ -259,12 +260,8 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       link(req.params.id)(req, reply),
     );
     app.post("/download", { onRequest: withCode }, link());
-    // A link works once. Not for HEAD, or a browser that only looks first would use it up.
-    app.get<{ Params: { token: string } }>("/download/:token", { exposeHeadRoute: false }, (req, reply) => {
-      const l = links.get(req.params.token);
-      links.delete(req.params.token);
-      if (!l || now() > l.until) return reply.code(404).send({ error: "This link doesn't work any more" });
-      const ids = l.evening === undefined ? store.evenings().map((e) => e.id) : [l.evening];
+    /** What the page and a script download. An evening is only downloaded when all of the file has gone out. */
+    const download = (reply: FastifyReply, ids: readonly string[], about = "") => {
       const versions = new Map<string, number>();
       function* evenings() {
         for (const id of ids) {
@@ -274,7 +271,6 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
           if (e) yield e;
         }
       }
-      /** An evening is only downloaded when all of the file has gone out. */
       async function* file() {
         yield* zip(
           exportEntries(
@@ -285,11 +281,37 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
         );
         for (const [id, version] of versions) store.setDownloaded(id, version);
       }
-      const name = `knurl-training-${new Date(now()).toISOString().slice(0, 10)}${l.evening ? `-${l.evening}` : ""}.zip`;
+      const name = `knurl-training-${new Date(now()).toISOString().slice(0, 10)}${about}.zip`;
       return reply
         .type("application/zip")
         .header("content-disposition", `attachment; filename="${name}"`)
         .send(Readable.from(file()));
+    };
+    // For a script, which can send the code in a header itself: see fetch-evenings.ts.
+    // Not for HEAD: that would count as a download.
+    app.get<{ Params: { id: string } }>(
+      "/evenings/:id/file",
+      { onRequest: withCode, exposeHeadRoute: false },
+      (req, reply) => {
+        const { id } = req.params;
+        const { files, bytes } = store.sizeOf(id);
+        if (files === 0) return reply.code(404).send({ error: "Evening not found" });
+        if (bytes > ZIP_MAX_BYTES || files > ZIP_MAX_ENTRIES)
+          return reply.code(413).send({ error: "Too much for one file" });
+        return download(reply.header("knurl-version", String(store.versionOf(id))), [id], `-${id}`);
+      },
+    );
+
+    // A link works once. Not for HEAD, or a browser that only looks first would use it up.
+    app.get<{ Params: { token: string } }>("/download/:token", { exposeHeadRoute: false }, (req, reply) => {
+      const l = links.get(req.params.token);
+      links.delete(req.params.token);
+      if (!l || now() > l.until) return reply.code(404).send({ error: "This link doesn't work any more" });
+      if (l.evening !== undefined) return download(reply, [l.evening], `-${l.evening}`);
+      return download(
+        reply,
+        store.evenings().map((e) => e.id),
+      );
     });
 
     app.delete<{ Params: { id: string } }>("/pictures/:id", { onRequest: withCode }, async (req) => ({
