@@ -360,16 +360,20 @@ describe("what nobody hears", () => {
 });
 
 describe("limits", () => {
-  it("after 20 wrong links or keys an address hears nothing, also not about a right one", async () => {
+  it("after 20 wrong links or keys an address gets no answer about another wrong one, and always about a right one", async () => {
     const g = await setup();
     const { room, key, link } = await g.make("HOME");
     for (let i = 0; i < 20; i++) {
       const wrong = { room, link: `wrong-wrong-wrong-${i}`, key: `wrong-wrong-wrong-${i}`, name: "Bob" };
       expect((await g.ask(["/look", "/join", "/home", "/stop"][i % 4]!, wrong)).status).toBe(404);
     }
-    for (const path of ["/look", "/join", "/home", "/stop"])
-      expect((await g.ask(path, { room, link, key, name: "Bob's board" })).status).toBe(429);
-    expect(g.store.matches.isAtHome(room)).toBe(false);
+    const paths = ["/look", "/join", "/home", "/stop"];
+    const wrong = { room, link: "wrong-wrong-wrong-20", key: "wrong-wrong-wrong-20", name: "Bob" };
+    for (const path of paths) expect((await g.ask(path, wrong)).status).toBe(429);
+    const right = { room, link, key, name: "Bob's board" };
+    const answers = [];
+    for (const path of paths) answers.push((await g.ask(path, right)).status);
+    expect(answers).toEqual([200, 200, 204, 204]);
   });
 
   it("counts what an address tries here and with a socket together", async () => {
@@ -401,7 +405,8 @@ describe("limits", () => {
       expect(await comesIn(`wrong-wrong-wrong-${i}`)).toBe("only watches");
       expect(await asks()).toBe(404);
     }
-    expect([await comesIn(key), await asks()]).toEqual([CLOSE.later, 429]);
+    expect([await comesIn("wrong-wrong-wrong-10"), await asks()]).toEqual([CLOSE.later, 429]);
+    expect(await comesIn(key)).toBe("at board 1");
   });
 
   it("makes as many as rooms in a minute, and answers as much as about rooms", async () => {

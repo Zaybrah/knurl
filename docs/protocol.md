@@ -447,7 +447,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 **Not in use yet:** the fields are in the schemas, and the server refuses a game with `boards`. In a match between two homes each home throws at its own board, in a room of its own. All of this is optional, and a room for one home never has it.
 
 - **Each board has its own cameras and limits.** What a camera reports only counts in a turn at its own board. In a turn at the other one it gets an `ack` with `late`, or without an `op` a `turn-closed` for a dart, as in a turn of the computer. Each board has room for 16 connections and its own budget for commands.
-- **`key`** in `hello` is the secret of one board, 16 to 64 characters. The server answers with `"board": 1` or `2` in `welcome`. Every device has a key of its own. After 20 wrong ones in a minute an address is closed with `1013` for each `hello` with a `key`, also a right one, until the minute is over. **Send no scores when you sent a `key` and got no `board`:** then the server doesn't know for which board they are. A device without a `key` only watches.
+- **`key`** in `hello` is the secret of one board, 16 to 64 characters. The server answers with `"board": 1` or `2` in `welcome`. Every device has a key of its own. After 20 wrong ones in a minute an address is closed with `1013` for each `hello` with another wrong one, until the minute is over. A right one always works. **Send no scores when you sent a `key` and got no `board`:** then the server doesn't know for which board they are. A device without a `key` only watches.
 - **The camera on the TV** only goes to a screen at the same board. Each board has a picture of its own: `"video": true` in `members` is about your own board, and what is meant for the other one is dropped. A device without a board shows and sees none.
 - **`members`** has `"boards": [{ "board": 1, "name": "Ann's board" }, …]`, and `board` for each device that has one.
 - **`"boards": [1, 2]`** in the config of a game says at which board each player throws. A rematch keeps everyone at his own board. Two different boards only go in X01 and Cricket, without the computer.
@@ -505,7 +505,7 @@ The `GET` addresses under `/api/rooms` share a limit of 120 requests a minute pe
 | `/api/matches/stop` | `{ room, key }` of either board                                                   | `204`. The room closes for good, and everybody in it is closed with `4410`                                                                                                                 |
 
 - `409` has a `reason`: `playing` (only between games), `joined`, `same-name` or `not-here` (the room of a match can't have one itself). `410` is a match that is over, and `404` a wrong room, link or key.
-- After 20 wrong links or keys in a minute, here and in `hello` together, an address gets `429` for everything, also with a right one, until the minute is over. Apart from making a match, they count for the 120 requests a minute as well.
+- After 20 wrong links or keys in a minute, here and in `hello` together, an address gets `429` for each other wrong one until the minute is over. A right one always works. Apart from making a match, all of these count for the 120 requests a minute as well.
 - When nobody of the other home was there for 12 hours, the first home's own room opens again by itself. `back` goes to the match again.
 
 Player names are not accounts, so stats are scoped to a room. Rooms unused for 30 days are deleted with their games (configurable on the server).
