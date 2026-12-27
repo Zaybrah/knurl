@@ -21,7 +21,7 @@ import {
 import {
   GameError,
   MAX_TURNS_PER_GAME,
-  MAX_TURNS_PER_LEG,
+  maxTurnsPerLeg,
   computerStep,
   correctDart,
   removeDart,
@@ -199,7 +199,7 @@ export function randomRoomCode(length = 6): string {
 /** Rooms, members and live games. Applies game commands with the rules engine and saves every change. */
 export class Hub {
   private readonly rooms = new Map<string, Room>();
-  private readonly maxTurns: number;
+  private readonly maxTurns: number | undefined;
   private readonly maxGameTurns: number;
   private readonly burst: number;
   private readonly perSecond: number;
@@ -230,7 +230,7 @@ export class Hub {
     private readonly store: Store,
     options: HubOptions = {},
   ) {
-    this.maxTurns = options.maxTurns ?? MAX_TURNS_PER_LEG;
+    this.maxTurns = options.maxTurns;
     this.maxGameTurns = options.maxGameTurns ?? MAX_TURNS_PER_GAME;
     this.burst = options.burst ?? 30;
     this.perSecond = options.messagesPerSecond ?? 10;
@@ -745,8 +745,9 @@ export class Hub {
     const s = gameState(log);
     // A takeout after a won leg starts the next leg, which gets its own allowance.
     const legTurns = s.turns.filter((t) => t.leg === s.leg).length;
-    if (s.legWinner === null && legTurns >= this.maxTurns) {
-      throw new HubError("game-too-long", `A leg can have at most ${this.maxTurns} turns`);
+    const max = this.maxTurns ?? maxTurnsPerLeg(log.config.players.length);
+    if (s.legWinner === null && legTurns >= max) {
+      throw new HubError("game-too-long", `A leg can have at most ${max} turns`);
     }
     isAllowed();
     return takeout(log);

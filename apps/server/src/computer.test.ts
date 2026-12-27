@@ -6,7 +6,7 @@ import {
   gameState,
   generatorFor,
   isComputer,
-  MAX_TURNS_PER_LEG,
+  maxTurnsPerLeg,
   segmentAt,
   segmentCenter,
   type GameLog,
@@ -703,17 +703,17 @@ describe("when something goes wrong", () => {
     const g = setup();
     const { id, config } = g.phone.state().game!;
     const visit = [1, 2, 3].map(() => ({ segment: "MISS" as const }));
-    const almost = Array.from({ length: MAX_TURNS_PER_LEG - 1 }, () => visit);
+    const almost = Array.from({ length: maxTurnsPerLeg(2) - 1 }, () => visit);
     g.store.updateGame(id, [[]], almost, "active", null);
     g.restart();
     expect(config.players[g.player()]).toBe("Ann");
     g.next();
     vi.advanceTimersByTime(60_000);
     const full = () => g.phone.state().game!;
-    expect([full().turns.length, full().summary.turnClosed, g.player()]).toEqual([MAX_TURNS_PER_LEG, true, 1]);
+    expect([full().turns.length, full().summary.turnClosed, g.player()]).toEqual([maxTurnsPerLeg(2), true, 1]);
     expect(g.next()).toMatch("game-too-long");
     g.phone.send({ type: "undo" });
-    expect([full().turns.length, g.player()]).toEqual([MAX_TURNS_PER_LEG - 1, 0]);
+    expect([full().turns.length, g.player()]).toEqual([maxTurnsPerLeg(2) - 1, 0]);
   });
 });
 

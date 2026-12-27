@@ -20,7 +20,7 @@ import { LastVisit, lastVisitOf } from "../components/LastVisit";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
-import { computersTurn, REMOTE_HINT } from "../computersTurn";
+import { computersTurn, remoteSays } from "../computersTurn";
 import { dartMissing, peopleFinish } from "../counting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
@@ -582,7 +582,7 @@ export function Remote({ code }: { code: string }) {
                               : hadFourth
                                 ? `${lastHadFourth ? `${players[previous.player]}'s darts: the cameras saw a 4th.` : "The cameras saw a 4th dart."} Tap a wrong one to fix it.`
                                 : computer && computer !== "won"
-                                  ? REMOTE_HINT[computer]
+                                  ? remoteSays(computer, players.length)
                                   : game.legWinner !== null
                                     ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
                                     : current.bust

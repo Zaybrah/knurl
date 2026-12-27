@@ -7,8 +7,12 @@ export const MIN_START_SCORE = 2;
 export const MAX_START_SCORE = 9999;
 /** A match is "first to N legs", N from 1 to MAX_LEGS. */
 export const MAX_LEGS = 11;
-/** So many turns the server allows in a leg, and in a whole match. A long 4-player match of first to 5 needs about 1,300. */
-export const MAX_TURNS_PER_LEG = 300;
+/**
+ * So many turns the server allows in a leg. Cricket with six players who seldom hit anything often takes more than 300, and
+ * hardly ever 800.
+ */
+export const maxTurnsPerLeg = (players: number): number => 300 + 150 * Math.max(0, players - 2);
+/** And in a whole match. A long 4-player match of first to 5 needs about 1,300. */
 export const MAX_TURNS_PER_GAME = 1500;
 
 export interface X01Config {

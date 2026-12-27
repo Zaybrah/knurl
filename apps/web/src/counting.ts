@@ -2,7 +2,7 @@ import type { CameraStatus, Member } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import { isComputer, type GameState } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
-import { COMPUTERS_TURN, type ComputersTurn } from "./computersTurn";
+import { cameraSays, type ComputersTurn } from "./computersTurn";
 import { CHECK_DARTS } from "./format";
 import type { ShownStatus } from "./shownStatus";
 import type { SpotHint } from "./spotHints";
@@ -186,7 +186,7 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
  * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts. `leftToPeople`: it
  * counts nothing in this turn (see EmptyFirst). `anotherCounts`: another camera does (see countsTurn). `missing`: it left out
- * a dart (see dartMissing). `computer`: what the computer does, when it is up.
+ * a dart (see dartMissing). `computer`: what the computer does, when it is up. `players`: how many play.
  */
 function text({
   status,
@@ -208,6 +208,7 @@ function text({
   maybeOut,
   missing,
   computer,
+  players,
 }: {
   status: ShownStatus;
   doubtsTwenty: boolean;
@@ -228,11 +229,12 @@ function text({
   maybeOut: boolean;
   missing: boolean;
   computer: ComputersTurn | null;
+  players: number;
 }): CountingText {
   if (doubtsTwenty)
     return { status: CHECK_THE_20, line: `${PRESS_HERE}${over || computer ? "" : " Until then, tap your darts."}` };
   if (computer) {
-    const { status: says, line } = COMPUTERS_TURN[computer];
+    const { status: says, line } = cameraSays(computer, players);
     // Without a view of the board that comes first.
     if (status !== "ready" && status !== "starting") return line === undefined ? {} : { line };
     return { status: status === "ready" ? says : "Starting", line, unsure: true };

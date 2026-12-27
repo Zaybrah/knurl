@@ -10,7 +10,7 @@ import {
   gameState,
   generatorFor,
   isComputer,
-  MAX_TURNS_PER_LEG,
+  maxTurnsPerLeg,
   newGame,
   playerStats,
   rematchConfig,
@@ -122,13 +122,19 @@ describe.each(MODES)("the level in Cricket, %s", (mode) => {
 
   it("ends every leg of two before the server stops it, also at the lowest level", { timeout: 20_000 }, () => {
     for (let i = 0; i < 1500; i++) {
-      expect(playLeg(mode, [20, 20], `low ${i}`, i % 2).turns).toBeLessThan(MAX_TURNS_PER_LEG);
+      expect(playLeg(mode, [20, 20], `low ${i}`, i % 2).turns).toBeLessThan(maxTurnsPerLeg(2));
     }
   });
 
-  it("ends every leg with more players at last", { timeout: 20_000 }, () => {
-    for (let i = 0; i < 100; i++) playLeg(mode, [20, 40, 20, 60, 20, 30], `six ${i}`, i % 6);
+  it.each([3, 4, 5, 6])("and those of %d", { timeout: 20_000 }, (players) => {
+    const levels = Array.from({ length: players }, () => 20);
+    for (let i = 0; i < 200; i++)
+      expect(playLeg(mode, levels, `${players} low ${i}`, i % players).turns).toBeLessThan(maxTurnsPerLeg(players));
   });
+});
+
+it("gives a leg of one or two players 300 turns, and 150 more for each further one", () => {
+  expect([1, 2, 3, 4, 5, 6].map(maxTurnsPerLeg)).toEqual([300, 300, 450, 600, 750, 900]);
 });
 
 describe("a game of Cricket with the computer", () => {

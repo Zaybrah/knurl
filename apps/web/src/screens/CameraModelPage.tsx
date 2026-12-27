@@ -479,6 +479,7 @@ function useCounting({
             doubtsTwenty,
             leftToPeople,
             computer,
+            players: game.log.config.players.length,
             anotherCounts,
             missing,
             waiting: waiting !== null,
