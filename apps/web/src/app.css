@@ -1382,6 +1382,13 @@ a {
   min-width: 0;
   padding-top: calc(var(--k-u) * 40);
 }
+/* The marks always stand below the dart: beside a short one there is room for them, and beside the others there isn't. */
+:is(.tv-cricket, .tv-cricket-all) .k-slot:not(.is-now, .is-empty) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: center;
+}
 /* At the right edge, so they stay in place when the text before them gets longer. */
 .tv-cricket-all .tv-head .k-slots {
   margin-left: auto;
@@ -2148,7 +2155,7 @@ a {
     font-size: 48px;
   }
   .who-counts {
-    gap: var(--k-space-4);
+    gap: var(--k-space-3);
   }
 }
 @media (min-height: 741px) and (min-width: 360px) {
@@ -2192,8 +2199,9 @@ a {
   line-height: 34px;
 }
 @media (orientation: landscape) and (max-height: 500px) {
-  /* No room beside so small a picture, but for what an answer would do: the buttons don't say that. */
-  .camera-line:not(.is-question) {
+  /* No room beside so small a picture, but for what an answer would do, which the buttons don't say, and for which darts
+     weren't added. */
+  .camera-line:not(.is-question, .is-always) {
     display: none;
   }
   /* The points stay together beside the picture. */
