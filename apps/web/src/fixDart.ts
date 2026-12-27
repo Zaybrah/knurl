@@ -1,0 +1,163 @@
+import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
+import {
+  dartsLostBy,
+  GameError,
+  visitAfter,
+  type Dart,
+  type GameState,
+  type Segment,
+  type TurnSummary,
+} from "@knurl/rules";
+import type { PhoneText, Question } from "./askFirst";
+import { isComputersTurn } from "./computersTurn";
+import { turnAt } from "./format";
+import { likelyAnswers } from "./likelyAnswers";
+
+/** A dart in the score. */
+export interface DartRef {
+  game: string;
+  turn: number;
+  index: number;
+}
+
+/** One that somebody chose to fix. `was`: the darts of its turn at that moment. */
+export interface Chosen<Ref extends DartRef = DartRef> {
+  ref: Ref;
+  was: readonly Segment[];
+}
+
+/** `to`: what it was, or null when it was never a dart. */
+export interface Answer {
+  to: Segment | null;
+  /** What it does to the visit. */
+  result: "Bust" | "Wins" | null;
+}
+
+/** What to say after it. A new object each time. */
+export interface Fixed {
+  text: string;
+  /** Stays longer: there is something to do. */
+  long?: boolean;
+  putBack?: PutBack;
+  /** Nothing was done: somebody else changed that turn. */
+  changed?: true;
+}
+/** The dart that was there, for as long as the visit is as it was left: `now`. */
+export interface PutBack extends DartRef {
+  dart: Dart;
+  now: readonly Segment[];
+  /** It was taken out of the turn that is on: it can only be thrown again. */
+  again: boolean;
+}
+
+export const changed = (): Fixed => ({
+  text: "The darts changed just now. Tap the wrong one again.",
+  long: true,
+  changed: true,
+});
+
+/** What to say when an undo takes the last dart out of the turn that is on. */
+export function removed(game: string, { turn, darts }: Pick<TurnSummary, "turn" | "darts">): Fixed {
+  const index = darts.length - 1;
+  const dart = placed(darts[index]!);
+  const now = darts.slice(0, index).map((d) => d.segment);
+  return { text: `Removed ${dart.segment}`, putBack: { game, turn, index, dart, now, again: true } };
+}
+
+/** Only what somebody threw, without what the game made of it. */
+const placed = ({ segment, x, y }: Dart): Dart => ({
+  segment,
+  ...(x !== undefined && y !== undefined && { x, y }),
+});
+
+/** What a camera phone says about it, or null for what it says otherwise. The score itself shows what was fixed. */
+export function onCamera(selected: DartRef | null, question: Question | null, fixed: Fixed | null): PhoneText | null {
+  if (question) return question.onCamera;
+  if (selected) return { status: `Fix dart ${selected.index + 1}`, line: "Press what it was, or tap the board." };
+  return fixed?.changed ? { status: "Darts changed", line: "Tap the wrong one again." } : null;
+}
+
+/** The darts of a turn, as far as the page has it. */
+export const dartsOf = (game: GameState | null, turn: number): Segment[] =>
+  ((game && turnAt(game, turn)?.darts) ?? []).map((d) => d.segment);
+
+/** More darts after them don't matter. */
+export const beginsWith = (all: readonly Segment[], first: readonly Segment[]) => first.every((s, i) => all[i] === s);
+
+/**
+ * Whether the dart that somebody chose is still that one. "gone": there is none in its place, or it is another game.
+ * "changed": the darts of that turn did, so another one can stand there now. `onlyNow`: a dart of a turn that is over
+ * isn't there any more, nor one of the computer.
+ */
+export function stillChosen(
+  { ref, was }: Chosen,
+  game: GameState | null,
+  id: string | undefined,
+  onlyNow = false,
+): "there" | "gone" | "changed" {
+  const isOver = onlyNow && (ref.turn !== game?.turnIndex || isComputersTurn(game));
+  const now = ref.game === id && !isOver ? dartsOf(game, ref.turn) : [];
+  if (now[ref.index] === undefined) return "gone";
+  return beginsWith(now, was) ? "there" : "changed";
+}
+
+/** The server doesn't have this dart, or not any more: it says so itself. */
+function known<T>(work: () => T): T | null {
+  try {
+    return work();
+  } catch (e) {
+    if (e instanceof GameError) return null;
+    throw e;
+  }
+}
+
+/** What it probably was, the nearest wire first, then a miss, and no dart at all. */
+export function answersFor(snapshot: GameSnapshot, game: GameState, { turn, index }: DartRef): Answer[] {
+  const dart = turnAt(game, turn)!.darts[index]!;
+  const isMiss = dart.segment === "MISS";
+  // In a turn that is over it would become a miss, such as those that a Next filled in.
+  const canBeNone = !isMiss || turn === game.turnIndex;
+  const all: (Segment | null)[] = [...likelyAnswers(dart)];
+  if (!isMiss) all.push("MISS");
+  if (canBeNone) all.push(null);
+  return all.map((to) => {
+    const visit = known(() => visitAfter(fromSnapshot(snapshot), turn, index, to && { segment: to }));
+    return { to, result: visit?.bust ? "Bust" : visit?.win ? "Wins" : null };
+  });
+}
+
+/** What the visit is after an answer, and what to say then. Null when the server doesn't have this dart yet. */
+export function outcome(
+  snapshot: GameSnapshot,
+  game: GameState,
+  ref: DartRef,
+  to: Dart | null,
+): { now: readonly Segment[]; fixed: Fixed } | null {
+  const { turn, index } = ref;
+  const window = fromSnapshot(snapshot);
+  const after = known(() => visitAfter(window, turn, index, to));
+  const lost = known(() => dartsLostBy(window, turn, index, to));
+  if (!after || !lost) return null;
+  const before = turnAt(game, turn)!;
+  const now = after.darts.map((d) => d.segment);
+  const isOn = turn === game.turnIndex;
+  const is = !to && isOn ? "gone" : !to || to.segment === "MISS" ? "a miss now" : `${to.segment} now`;
+  const text = `Dart ${index + 1} is ${is}.`;
+  // What was thrown while the turn was over isn't in the score, and no camera counts it any more.
+  if (isOn && (before.bust || before.win) && !after.bust && !after.win && now.length < 3)
+    return { now, fixed: { text: `${text} Is there another dart in the board? Tap it.`, long: true } };
+  // Nothing brings back what went with it.
+  if (lost.darts > 0) return { now, fixed: { text } };
+  return { now, fixed: { text, putBack: { ...ref, dart: placed(before.darts[index]!), now, again: !to && isOn } } };
+}
+
+/** `game`: what the page shows of it. */
+export function canPutBack(back: PutBack, snapshot: GameSnapshot, game: GameState): boolean {
+  const { turn, index, dart, now, again } = back;
+  const darts = dartsOf(game, turn);
+  if (back.game !== snapshot.id || !beginsWith(darts, now)) return false;
+  // A turn that is over has three, or was closed by its last dart.
+  if (again) return !game.turnClosed && darts.length === now.length;
+  // It can end the visit again, and then what was thrown since would go. Nobody asks here.
+  return known(() => dartsLostBy(fromSnapshot(snapshot), turn, index, dart))?.darts === 0;
+}

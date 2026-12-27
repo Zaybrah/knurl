@@ -171,6 +171,29 @@ it("ends the count when another camera saw the darts come out and this one doesn
   expect(calls()).toBe("over,back");
 });
 
+it("tells which one was never a dart, and how many the visit has left", () => {
+  const calls: unknown[] = [];
+  const ends = visitEnds();
+  ends.follow(
+    {
+      visitOver: () => calls.push("over"),
+      visitBack: () => calls.push("back"),
+      noDart: (...args) => calls.push(args),
+    },
+    { visitOver: () => undefined, visitBack: () => undefined },
+  );
+  const logo = { segment: "S11", x: -129, y: 1 };
+  const without = (turn: number, darts: unknown) => {
+    const m = state(turn, "undo") as Extract<ServerMessage, { type: "state" }>;
+    const game = { ...m.game, turns: [[], darts] };
+    return { ...m, game, cause: { ...m.cause, noDart: logo } } as ServerMessage;
+  };
+  ends.received(state(0, "game.start"));
+  ends.received(state(1, "takeout"));
+  ends.received(without(1, [{ segment: "S20" }, { segment: "S5" }]));
+  expect(calls).toEqual(["over", [logo, 2]]);
+});
+
 /** Ann and the computer, which is player 1. No `type`: the server did it. */
 const played = (turn: number, currentPlayer: number, type?: string, legWinner: number | null = null, role = "remote") =>
   ({

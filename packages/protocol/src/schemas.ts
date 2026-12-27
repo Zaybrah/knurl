@@ -181,16 +181,35 @@ export const TakeoutSchema = z.object({
   view: ViewSchema.optional(),
   ...queued,
 });
+/** Which dart of the score somebody means. */
+const inScore = {
+  turn: z.number().int().min(0),
+  index: z.number().int().min(0).max(2),
+  /**
+   * The game, and the darts of that turn as this page showed them. When the turn no longer begins with these, it is another
+   * dart by now, and nothing changes. More darts after them don't matter.
+   */
+  was: z.object({ game: z.string().max(64), darts: z.array(SegmentSchema).min(1).max(3) }).optional(),
+  /** "manual": a person did it. A camera's page has to say so. */
+  source: z.string().min(1).max(40).optional(),
+};
 export const CorrectSchema = z.object({
   type: z.literal("correct"),
   ...id,
-  turn: z.number().int().min(0),
-  index: z.number().int().min(0).max(2),
+  ...inScore,
   dart: DartSchema,
+  /** Not when it takes away darts that were thrown after it: nobody was asked. */
+  takesNone: z.literal(true).optional(),
 });
+/** Takes out something that was never a dart. */
+export const RemoveSchema = z.object({ type: z.literal("remove"), ...id, ...inScore });
 export const UndoSchema = z.object({ type: z.literal("undo"), ...id });
 
-export const GameCommandSchema = z.discriminatedUnion("type", [
+/**
+ * What a `state` can say that changed the game. Never add one: pages that are open drop a message with a value they don't
+ * know, and would miss that change.
+ */
+export const CauseSchema = z.discriminatedUnion("type", [
   StartGameSchema,
   AbandonGameSchema,
   ThrowSchema,
@@ -199,6 +218,9 @@ export const GameCommandSchema = z.discriminatedUnion("type", [
   CorrectSchema,
   UndoSchema,
 ]);
+export type Cause = z.output<typeof CauseSchema>;
+
+export const GameCommandSchema = z.discriminatedUnion("type", [...CauseSchema.options, RemoveSchema]);
 
 /** Asks the server for a pong, so a client notices a dead connection quickly. Allowed before hello too. */
 export const PingSchema = z.object({ type: z.literal("ping") });
@@ -261,9 +283,10 @@ export type GameCommandInput = z.input<typeof GameCommandSchema>;
 
 /** Which game commands each role may send. Hello is always allowed. */
 export const ROLE_COMMANDS: Record<Role, readonly GameCommand["type"][]> = {
-  scoreboard: ["game.start", "game.abandon", "throw", "visit", "takeout", "correct", "undo"],
-  remote: ["game.start", "game.abandon", "throw", "visit", "takeout", "correct", "undo"],
-  camera: ["throw", "takeout"],
+  scoreboard: ["game.start", "game.abandon", "throw", "visit", "takeout", "correct", "remove", "undo"],
+  remote: ["game.start", "game.abandon", "throw", "visit", "takeout", "correct", "remove", "undo"],
+  // The last two only with `source: "manual"`: a person did it on that phone.
+  camera: ["throw", "takeout", "correct", "remove"],
 };
 
 const StoredDartSchema = z.object({
@@ -401,8 +424,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     /** Increases with every change in the room. */
     seq: z.number().int(),
     game: GameSnapshotSchema.nullable(),
-    /** The command that produced this state, and who sent it; absent on join. */
-    cause: z.object({ command: GameCommandSchema, by: MemberSchema }).optional(),
+    /**
+     * The command that produced this state, and who sent it; absent on join. `noDart`: somebody took this one out of the turn
+     * that is on, because it was never a dart. The command is an "undo" then.
+     */
+    cause: z.object({ command: CauseSchema, by: MemberSchema, noDart: DartSchema.optional() }).optional(),
     /**
      * The turn with three darts in which the cameras saw a fourth: one of the three is probably wrong. Absent once a
      * person has changed that turn, and from the first dart of the next turn on.

@@ -82,6 +82,8 @@ interface Removed extends Track {
    * camera's report that is a bit later can be this one.
    */
   doubleBy?: string[];
+  /** A person said that it was never a dart. So it is still there, whatever a camera thought in the meantime. */
+  noDart?: boolean;
 }
 
 const keyOf = (camera: string, visit: number) => `${camera}/${visit}`;
@@ -196,6 +198,15 @@ export class VisitMerge {
   undoLast(): void {
     const track = this.counted.pop();
     if (track) this.remove(track);
+    this.undone = true;
+  }
+
+  /** A person says that this isn't a dart. The ones after it move up. */
+  takenOut(index: number): void {
+    const [track] = this.counted.splice(index, 1);
+    const others = this.removed.length;
+    if (track) this.remove(track);
+    for (const r of this.removed.slice(others)) r.noDart = true;
     this.undone = true;
   }
 
@@ -335,13 +346,13 @@ export class VisitMerge {
    * saw while it was offline can have been reported by another camera since, also one that is gone now.
    */
   private mayBe(
-    track: Track & Pick<Counted, "tapped" | "gone">,
+    track: Track & Pick<Counted, "tapped" | "gone"> & Pick<Removed, "noDart">,
     key: string,
     options: ReportOptions,
     mayBeUnclaimed: boolean,
     queued: boolean,
   ): boolean {
-    if (track.by.has(key)) return true;
+    if (track.by.has(key) || track.noDart) return true;
     const isRemoved = this.removed.includes(track);
     if ([...track.by.keys()].some((k) => cameraOf(k) === cameraOf(key))) {
       // It reported this one in an earlier visit and saw an empty board since. Another camera can know better.

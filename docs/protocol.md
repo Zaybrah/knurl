@@ -26,11 +26,11 @@ History: version 1 replaced version 0 when `state` started carrying only the cur
 
 ## Roles
 
-| Role         | Typical device                            | Allowed commands                         |
-| ------------ | ----------------------------------------- | ---------------------------------------- |
-| `scoreboard` | TV or laptop                              | all game commands                        |
-| `remote`     | phone in your hand                        | all game commands                        |
-| `camera`     | phone watching the board, or any detector | `throw`, `takeout` (and `camera.status`) |
+| Role         | Typical device                            | Allowed commands                                                                                                        |
+| ------------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `scoreboard` | TV or laptop                              | all game commands                                                                                                       |
+| `remote`     | phone in your hand                        | all game commands                                                                                                       |
+| `camera`     | phone watching the board, or any detector | `throw`, `takeout` (and `camera.status`). For a person on that phone, with `"source": "manual"`: `correct` and `remove` |
 
 ## Client → server
 
@@ -179,6 +179,22 @@ Replaces any dart in the game: `turn` is the 0-based turn number in the game, `i
 ```
 
 The game is recomputed from the corrected darts. If a corrected dart now busts or wins, later darts in that turn are dropped, and a win also drops the later turns. So does a leg that isn't won any more: the turns after it go, and that leg goes on with the player who seemed to win it. Otherwise their darts could go to another player. If a past turn is no longer closed, it is filled with misses. Darts of a turn that goes like that can still be in the board: until a camera has seen it empty, nothing that a camera reports counts for the turn that is back, and that takeout doesn't end it. `dartsLostBy` in `packages/rules` says beforehand how many later darts a correction takes away.
+
+- `was` (optional): the game, and the darts of that turn as the sender showed them: `{ "game": "g_7d2c", "darts": ["S20", "S5"] }`. When the turn no longer begins with these, it is another dart by now. Then nothing changes, and the sender gets `no-such-dart`. Darts that were added after them don't matter.
+- `source` (optional): `manual` when a person did it. A `camera` may only send this command with it.
+- `takesNone` (optional): `true` refuses the correction with `no-such-dart` when it would take away darts that were thrown after this one. For a page that puts a dart back without asking.
+
+### `remove`
+
+Takes out something that was never a dart, for example a logo that a camera took for one. `turn`, `index`, `was` and `source` are the same as for `correct`.
+
+```json
+{ "type": "remove", "turn": 4, "index": 1 }
+```
+
+In the turn that is on, the darts after it move up, and there is room for one more. An earlier turn is over: there it becomes a miss, with the same consequences as a `correct` to `MISS`. A camera that still sees it doesn't bring it back.
+
+The `state` that follows has a `cause` that every page knows: `undo` for the turn that is on, and `correct` to `MISS` for an earlier one. With the `undo` comes `"noDart": { "segment": "S11", "x": -129.0, "y": 1.2 }` in `cause`, the dart that was taken out. A camera uses it to not count that place again, and to make room for one more dart.
 
 ### `undo`
 
@@ -509,12 +525,13 @@ interface Detector<Video = unknown> {
   stop(): Promise<void>;
   visitOver?(early?: boolean): void; // a person ended the visit: what is in the board now is old. early: see below
   visitBack?(): void; // that was undone
+  noDart?(dart): void; // a person says that this dart of the visit was never one: there is room for one more
 }
 ```
 
 In the browser, `Video` is the camera's `HTMLVideoElement`. The types are generic so the package does not depend on DOM types.
 
-A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. In each frame, every dart already counted takes at most one tip within 10 mm of it. A tip that is left over in 3 consecutive frames is a new dart. Within 10 mm of a dart already counted, or of a more confident new tip, it also needs a confidence of at least 0.65 (`closeMinConfidence`) in each of those frames, because models often report a flight or barrel as a weak second tip there. If your model scores confidence differently, set that option to match. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. But when every dart of the visit was counted with a confidence below 0.5 (`sureConfidence`), they can have dropped out of sight while they are still in the board. Then it is only a takeout if the board was out of view for at least half a second since one of them was last seen, because somebody stood in front of it. Until then the visit goes on, and the tracker says `unsure`. Print outside the double ring, such as a logo or a number, can look like a dart: a place there where a tip is seen in the first 10 frames without anything inside the ring, or where one shows up and then stays away for 5 frames before it counts, is part of the board until the detector starts again. It never counts and never holds up a takeout. Any other tip outside the ring is a miss. So a model should give all tips it finds, not just three: the tracker uses the three most confident ones that are not print. When a person ends the visit (`visitOver`), the darts of the visit and all tips seen in the last 5 seconds are old, except a tip outside the ring that stayed below 0.5 and was too weak to count more than half of the time: that is print. They don't count for as long as they stay, and one can only count again after it was gone for 5 seconds and at least 5 frames, or once the board has been empty for 3 seconds and at least 5 frames. Time without the board in view doesn't count. A tip within 5 mm of print is that print: it doesn't keep an old dart in the board, nor the board from being empty. For this, a tip outside the ring that is too weak to count in the first 10 frames is print too. Before the first new dart, a tip that shows up within 20 mm of an old one that is out of sight is that same dart, pushed aside. Until the darts are out, so is one that shows up within 20 mm of print. The next new dart then starts a new visit without a takeout (`newVisit`), unless the board was seen empty first. With `visitOver(true)` nothing counted in that visit, as in a turn of the computer: a dart that was thrown in it and is still there gives an `aside`. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
+A model that only finds the board and the dart tips in a single frame implements the simpler frame-level contract. `fromFrameDetector` wraps it as a `Detector`: it runs the model on camera frames (one at a time, at most `maxFps`) and a `TurnTracker` turns the per-frame tips into events. In each frame, every dart already counted takes at most one tip within 10 mm of it. A tip that is left over in 3 consecutive frames is a new dart. Within 10 mm of a dart already counted, or of a more confident new tip, it also needs a confidence of at least 0.65 (`closeMinConfidence`) in each of those frames, because models often report a flight or barrel as a weak second tip there. If your model scores confidence differently, set that option to match. With the board visible and no tips for 5 frames after at least one dart, the turn is a takeout. But when every dart of the visit was counted with a confidence below 0.5 (`sureConfidence`), they can have dropped out of sight while they are still in the board. Then it is only a takeout if the board was out of view for at least half a second since one of them was last seen, because somebody stood in front of it. Until then the visit goes on, and the tracker says `unsure`. Print outside the double ring, such as a logo or a number, can look like a dart: a place there where a tip is seen in the first 10 frames without anything inside the ring, or where one shows up and then stays away for 5 frames before it counts, is part of the board until the detector starts again. It never counts and never holds up a takeout. Any other tip outside the ring is a miss. So a model should give all tips it finds, not just three: the tracker uses the three most confident ones that are not print. When a person ends the visit (`visitOver`), the darts of the visit and all tips seen in the last 5 seconds are old, except a tip outside the ring that stayed below 0.5 and was too weak to count more than half of the time: that is print. They don't count for as long as they stay, and one can only count again after it was gone for 5 seconds and at least 5 frames, or once the board has been empty for 3 seconds and at least 5 frames. Time without the board in view doesn't count. A tip within 5 mm of print is that print: it doesn't keep an old dart in the board, nor the board from being empty. For this, a tip outside the ring that is too weak to count in the first 10 frames is print too. Before the first new dart, a tip that shows up within 20 mm of an old one that is out of sight is that same dart, pushed aside. Until the darts are out, so is one that shows up within 20 mm of print. The next new dart then starts a new visit without a takeout (`newVisit`), unless the board was seen empty first. When a person says that a dart was never one (`noDart`), only that place is old, and the visit has room for one more. With `visitOver(true)` nothing counted in that visit, as in a turn of the computer: a dart that was thrown in it and is still there gives an `aside`. Starting the detector again stops the previous loop, and after a failed frame the status returns to `ready` (or `no-board`) on the next good frame.
 
 ```ts
 interface FrameResult {

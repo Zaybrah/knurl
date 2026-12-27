@@ -20,6 +20,7 @@ import {
   parseClientMessage,
   parseServerMessage,
   PROTOCOL_VERSION,
+  CauseSchema,
   ROLE_COMMANDS,
   toSnapshot,
 } from "./index";
@@ -67,6 +68,10 @@ describe("client messages", () => {
     ["empty name", { type: "game.start", config: { kind: "cricket", players: [" "] } }],
     ["twelve legs", { type: "game.start", config: { kind: "cricket", players: ["A"], legs: 12 } }],
     ["dart index 3", { type: "correct", turn: 0, index: 3, dart: { segment: "S1" } }],
+    ["remove index 3", { type: "remove", turn: 0, index: 3 }],
+    ["remove without a turn", { type: "remove", index: 0 }],
+    ["was without darts", { type: "remove", turn: 0, index: 0, was: { game: "g", darts: [] } }],
+    ["was with 4 darts", { type: "remove", turn: 0, index: 0, was: { game: "g", darts: ["S1", "S1", "S1", "S1"] } }],
     ["confidence above 1", { type: "throw", dart: { segment: "S1", confidence: 2 } }],
     ["x without y", { type: "throw", dart: { segment: "S1", x: 3 } }],
     ["y without x", { type: "throw", dart: { segment: "S1", y: 3 } }],
@@ -106,12 +111,23 @@ describe("client messages", () => {
     }
   });
 
-  it("only lets the camera throw and take out", () => {
-    expect(ROLE_COMMANDS.camera).toEqual(["throw", "takeout"]);
+  it("only lets the camera throw and take out, and a person on its page correct", () => {
+    expect(ROLE_COMMANDS.camera).toEqual(["throw", "takeout", "correct", "remove"]);
     expect(parseClientMessage('{"type":"camera.status","status":"watching","view":"k1"}').ok).toBe(true);
     expect(parseClientMessage('{"type":"camera.status","status":"asleep"}').ok).toBe(false);
     expect(ROLE_COMMANDS.remote).toContain("correct");
   });
+});
+
+it("never tells pages of a change in words that an open page doesn't know", () => {
+  const by = { clientId: "c", role: "remote" };
+  const state = (command: object) =>
+    parseServerMessage(JSON.stringify({ type: "state", seq: 1, game: null, cause: { command, by } }));
+  // Those from before `remove`: each one that was open then would miss that state.
+  const known = ["game.start", "game.abandon", "throw", "visit", "takeout", "correct", "undo"];
+  expect(CauseSchema.options.map((o) => o.shape.type.value)).toEqual(known);
+  expect(state({ type: "undo" }).ok).toBe(true);
+  expect(state({ type: "remove", turn: 0, index: 0 }).ok).toBe(false);
 });
 
 describe("a game with the computer", () => {

@@ -268,6 +268,22 @@ export function correctDart(log: GameLog, turn: number, index: number, dart: Dar
   return corrected(gameState(log), turn, index, dart, (turns) => gameState({ config: log.config, turns })).log;
 }
 
+/**
+ * Takes out something that was never a dart. In the turn that is on, the darts after it move up and there is room for one
+ * more. An earlier turn is over, so there it becomes a miss. Not one of the computer.
+ */
+export function removeDart(log: GameLog, turn: number, index: number): GameLog {
+  return removed(gameState(log), turn, index, (turns) => gameState({ config: log.config, turns })).log;
+}
+
+function removed(s: GameState, turn: number, index: number, play: (turns: Turn[]) => GameState): GameState {
+  if (turn !== s.turnIndex) return corrected(s, turn, index, { segment: "MISS" }, play);
+  const last = s.log.turns.at(-1)!;
+  if (!Array.isArray(last) || index < 0 || index >= last.length) throw noSuchDart(turn, index);
+  refuseComputers(s.turns.at(-1)!, s);
+  return play([...s.log.turns.slice(0, -1), last.filter((_, i) => i !== index)]);
+}
+
 /** `s` can also be the state of a window; `turn` is global. `play` derives such a state from other turns. */
 function corrected(
   s: GameState,
@@ -303,22 +319,24 @@ const thrownIn = (turns: readonly TurnSummary[]) =>
 
 /**
  * How many darts thrown after this one a correction takes away (see correctDart), and what that does to the leg: it is
- * won with it, or not won any more ("back"). Null when they go because of a bust. For a page, so from the current leg:
- * `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
+ * won with it, or not won any more ("back"). Null when they go because of a bust. `dart` is null when it is taken out (see
+ * removeDart); that one itself isn't a dart that is lost. For a page, so from the current leg: `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
  * X01. In another game any other segment there counts as the most that it can take away.
  */
 export function dartsLostBy(
   window: LegWindow,
   turn: number,
   index: number,
-  dart: Dart,
+  to: Dart | null,
 ): { darts: number; leg: "won" | "back" | null } {
   const s = windowState(window);
   const { previous, config } = window;
+  const isTakenOut = to === null && turn === s.turnIndex;
+  const dart: Dart = to ?? { segment: "MISS" };
   if (turn !== previous?.turn) {
-    const after = corrected(s, turn, index, dart, (turns) => windowState({ ...window, turns }));
+    const after = inThisLeg(window, turn, index, to);
     const wasFilledIn = s.turns[turn - s.firstTurn]!.darts[index]!.auto ? 1 : 0;
-    const darts = thrownIn(s.turns) + wasFilledIn - thrownIn(after.turns);
+    const darts = thrownIn(s.turns) + wasFilledIn - thrownIn(after.turns) - (isTakenOut ? 1 : 0);
     return { darts, leg: after.legWinner !== null ? "won" : s.legWinner !== null ? "back" : null };
   }
   const was = previous.darts[index];
@@ -328,13 +346,51 @@ export function dartsLostBy(
   if (config.kind !== "x01") {
     return dart.segment === was.segment ? { darts: 0, leg: "won" } : { darts: later + thrownIn(s.turns), leg: "back" };
   }
+  const visit = lastVisitWith(previous, config, index, dart);
+  const inVisit = previous.darts.length - visit.darts.length;
+  return visit.win ? { darts: inVisit, leg: "won" } : { darts: inVisit + thrownIn(s.turns), leg: "back" };
+}
+
+function inThisLeg(window: LegWindow, turn: number, index: number, to: Dart | null): GameState {
+  const s = windowState(window);
+  const play = (turns: Turn[]) => windowState({ ...window, turns });
+  return to ? corrected(s, turn, index, to, play) : removed(s, turn, index, play);
+}
+
+/** The visit that won the last leg, with another dart in it. */
+function lastVisitWith(previous: TurnSummary, config: X01Config, index: number, dart: Dart) {
   const startScore = previous.darts[0]!.remainingBefore!;
   // Whoever has scored is in, also with double in.
   const inMode = startScore < config.startScore ? "straight" : config.inMode;
   const darts = previous.darts.map((d, i) => (i === index ? dart : d));
-  const [visit] = replay([darts], 1, 1, () => x01Scorer({ ...config, players: ["one"], startScore, inMode })).turns;
-  const inVisit = darts.length - visit!.darts.length;
-  return visit!.win ? { darts: inVisit, leg: "won" } : { darts: inVisit + thrownIn(s.turns), leg: "back" };
+  return replay([darts], 1, 1, () => x01Scorer({ ...config, players: ["one"], startScore, inMode })).turns[0]!;
+}
+
+/**
+ * What a visit will be after a correction, or with null as the dart after that one is taken out. From what a page has: see
+ * dartsLostBy, also for what it can't know. Then `win` is null.
+ */
+export function visitAfter(
+  window: LegWindow,
+  turn: number,
+  index: number,
+  to: Dart | null,
+): { darts: readonly Dart[]; bust: boolean; win: boolean | null } {
+  const { previous, config } = window;
+  if (turn !== previous?.turn) {
+    const { darts, bust, win } = inThisLeg(window, turn, index, to).turns[turn - window.firstTurn]!;
+    return { darts, bust, win };
+  }
+  if (!previous.darts[index]) throw noSuchDart(turn, index);
+  const dart: Dart = to ?? { segment: "MISS" };
+  if (config.kind !== "x01")
+    return {
+      darts: previous.darts.map((d, i) => (i === index ? dart : d)).slice(0, index + 1),
+      bust: false,
+      win: null,
+    };
+  const { darts, bust, win } = lastVisitWith(previous, config, index, dart);
+  return { darts, bust, win };
 }
 /** A turn closed without darts or an entered visit: one a player sat out. */
 const satOut = (t: TurnSummary) => t.closed && t.darts.length === 0 && !t.entered;

@@ -5,6 +5,7 @@ import { gameState, newGame, takeout as endVisit, throwDart, type GameLog, type 
 import {
   boardEmpty,
   countedAfter,
+  withoutOne,
   countingText,
   countsTurn,
   dartMissing,
@@ -203,7 +204,7 @@ it("says after a long time that it has seen no dart, and what may help, until it
 
 it("asks to check the darts when the cameras saw a fourth, if this one counts", () => {
   const fourth = { darts: 3, over: true, fourth: true };
-  expect(says(fourth)).toEqual({ status: "Check the darts first", line: "Wrong? Use a remote." });
+  expect(says(fourth)).toEqual({ status: "Check the darts first", line: "Wrong one? Tap it." });
   expect(says({ ...fourth, connected: false })).toEqual({ status: "Check the darts first" });
   expect(says({ ...fourth, waiting: true }).status).toBe("Take the darts out");
   expect(says({ ...fourth, status: "no-board" }).status).toBeUndefined();
@@ -353,6 +354,15 @@ it("knows whether people have to look for a dart, unless another camera can have
   expect(says(3, camera("b", { status: "no-board" }))).toBe(true);
   expect(says(3, { clientId: "b", role: "camera" })).toBe(true);
   expect(dartMissing([camera("b", {})], (m) => m.camera?.status, 3)).toBe(false);
+});
+
+it("forgets what was never a dart, unless another camera counted that one", () => {
+  const place = (turn: number, game = "g") => ({ game, turn });
+  const counted: Counted = { ...NOTHING_COUNTED, darts: [null, place(1), place(2), place(2, "f"), place(2), place(2)] };
+  const darts = (left: number) => withoutOne(counted, place(2), left).darts;
+  expect(darts(2)).toEqual([null, place(1), place(2), place(2, "f"), place(2)]);
+  expect(darts(0)).toEqual([null, place(1), place(2, "f")]);
+  expect(darts(3)).toEqual(counted.darts);
 });
 
 it("says to wait while the computer throws, and what to do after a leg that it won", () => {

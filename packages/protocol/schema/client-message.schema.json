@@ -838,6 +838,33 @@
           "minimum": 0,
           "maximum": 2
         },
+        "was": {
+          "type": "object",
+          "properties": {
+            "game": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "darts": {
+              "minItems": 1,
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[SDT](?:[1-9]|1[0-9]|20)|SB|DB|MISS)$"
+              }
+            }
+          },
+          "required": [
+            "game",
+            "darts"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
         "dart": {
           "type": "object",
           "properties": {
@@ -860,6 +887,10 @@
           "required": [
             "segment"
           ]
+        },
+        "takesNone": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -883,6 +914,61 @@
       },
       "required": [
         "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "remove"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "was": {
+          "type": "object",
+          "properties": {
+            "game": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "darts": {
+              "minItems": 1,
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[SDT](?:[1-9]|1[0-9]|20)|SB|DB|MISS)$"
+              }
+            }
+          },
+          "required": [
+            "game",
+            "darts"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "type",
+        "turn",
+        "index"
       ]
     }
   ]

@@ -239,6 +239,21 @@ a {
   align-items: center;
   cursor: pointer;
 }
+.look-back {
+  min-height: var(--k-tap);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.look-back[aria-pressed="true"] {
+  color: var(--k-brass);
+}
+.look-back:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .remote-more .typed {
   margin-top: var(--k-space-2);
 }
@@ -296,6 +311,34 @@ a {
 }
 .remote-actions .k-btn {
   min-height: var(--k-tap-lg);
+}
+/* What a dart was, in the place of the other buttons. Fewer answers are as wide as five would be. */
+.fix-row {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.fix-row .k-btn {
+  flex-direction: column;
+  gap: 1px;
+  padding: 0;
+}
+.fix-row small {
+  font-size: 13px;
+  color: var(--k-ink-muted);
+}
+.fix-row .fix-row__none {
+  font-size: 14px;
+}
+/* It gets the focus after an answer, because the row goes. */
+:is(.remote-status, #camera-says, .not-right > p):focus:not(:focus-visible) {
+  outline: none;
+}
+.not-right {
+  display: grid;
+  gap: var(--k-space-2);
+}
+/* Always two lines, or the darts move under the finger that taps one. */
+.not-right > p {
+  min-height: calc(2em * var(--k-leading-body));
 }
 /* Total mode: the visit's score as one number instead of the board. */
 .phone--total {
@@ -474,7 +517,7 @@ a {
   .phone--fill .k-slot {
     min-height: var(--k-tap);
   }
-  .phone--fill .remote-more summary {
+  .phone--fill .remote-more :is(summary, .look-back) {
     min-height: 44px;
   }
 }

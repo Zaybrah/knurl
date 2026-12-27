@@ -190,9 +190,13 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
   await p.tv.setViewportSize({ width: 1280, height: 720 });
   await shot(p.tv, "check-tv-long-name");
   await expect(p.status).toHaveText("Check the darts first");
-  await expect(p.line).toHaveText("Wrong? Use a remote.");
+  await expect(p.line).toHaveText("Wrong one? Tap it.");
   expect(await p.nameAt()).toBe(name);
   await shot(p.camera, "check-camera-320");
+  await p.camera.setViewportSize(SIZES["390x844"]);
+  await p.nameAt();
+  await shot(p.camera, "check-camera-390");
+  await p.camera.setViewportSize(SIZES["320x568"]);
   await expect(hint).toHaveText("The cameras saw a 4th dart. Tap a wrong one to fix it.");
   /** All of the text is there, and the board didn't move. */
   const fits = async () => {
@@ -218,9 +222,10 @@ test("a fourth dart: everyone is asked to check, and a correction ends it", asyn
     .getByRole("button")
     .nth(2)
     .click();
-  await expect(hint).toHaveText("Tap where dart 3 really landed, or tap it again to cancel");
+  await expect(hint).toHaveText("What was dart 3? Press it below, or tap the board. Tap the dart again to cancel.");
   await remote.getByRole("button", { name: "Miss" }).click();
-  await expect(hint).toHaveText("Tap where the dart landed");
+  await expect(remote.locator(".remote-status")).toContainText("Dart 3 is a miss now.");
+  await expect(hint).toHaveText("Tap where the dart landed", { timeout: 10_000 });
 
   // A bust: the word at the bottom stays.
   await four(x01(107), "T20", "D3", "D20");
@@ -277,7 +282,8 @@ test("on a small remote the last visit takes the empty slots, and a correction n
   const x01 = { kind: "x01", players: ["Ann", "Bob"], startScore: 501 };
   const afterTurn = async () => {
     await four(x01, "T20", "D3", "S11");
-    await expect(hint).toHaveText("The cameras saw a 4th dart. Tap a wrong one to fix it.");
+    // What the last correction did can still stand there, for 5 seconds.
+    await expect(hint).toHaveText("The cameras saw a 4th dart. Tap a wrong one to fix it.", { timeout: 10_000 });
     await takeOut();
     await expect(hint).toHaveText(WARNING);
   };
@@ -286,7 +292,9 @@ test("on a small remote the last visit takes the empty slots, and a correction n
       .getByRole("button")
       .nth(n - 1)
       .click();
-    await expect(hint).toHaveText(`Tap where dart ${n} really landed, or tap it again to cancel`);
+    await expect(hint).toHaveText(
+      `What was dart ${n}? Press it below, or tap the board. Tap the dart again to cancel.`,
+    );
   };
 
   await four(x01, "T20", "D3", "S11");
@@ -321,7 +329,7 @@ test("on a small remote the last visit takes the empty slots, and a correction n
   await expect.poll(turns).toEqual(["T20 D3 MISS", ""]);
   await expect(now).toBeVisible();
   await expect(last).toHaveCount(0);
-  await expect(hint).toHaveText("Tap where the dart landed");
+  await expect(hint).toHaveText("Tap where the dart landed", { timeout: 10_000 });
 
   // Nothing is picked: the next player's first dart, as always.
   await afterTurn();
@@ -379,7 +387,7 @@ test("on a small remote the last visit takes the empty slots, and a correction n
   await remote.waitForTimeout(800);
   await expect(hint).toHaveText("Tap where the dart landed");
   await now.getByRole("button").first().click();
-  await expect(hint).toHaveText("Tap where dart 1 really landed, or tap it again to cancel");
+  await expect(hint).toHaveText("What was dart 1? Press it below, or tap the board. Tap the dart again to cancel.");
 
   // Not in Total mode, and not where the last visit has its own row.
   await afterTurn();

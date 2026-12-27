@@ -519,8 +519,16 @@ export class CameraVisits {
   changed(cmd: GameCommand, before: GameState, after: GameState, seq: number, at: number): void {
     // An undo that only takes back a Next changes no dart.
     const sameTurn = after.turnIndex === before.turnIndex;
-    if (cmd.type === "correct" || cmd.type === "throw" || cmd.type === "visit" || (cmd.type === "undo" && sameTurn)) {
-      const turn = cmd.type === "correct" ? cmd.turn : before.turnIndex;
+    // Taking a dart out of a turn that is over makes it a miss.
+    const fixed =
+      cmd.type === "correct"
+        ? cmd
+        : cmd.type === "remove" && cmd.turn !== before.turnIndex
+          ? { ...cmd, dart: { segment: "MISS" as const } }
+          : null;
+    const takenOut = cmd.type === "remove" && !fixed;
+    if (fixed || takenOut || cmd.type === "throw" || cmd.type === "visit" || (cmd.type === "undo" && sameTurn)) {
+      const turn = fixed?.turn ?? before.turnIndex;
       this.touches.push({ turn, seq, at, camera: cmd.type === "throw" ? cmd.view?.id : undefined });
       this.touches = this.touches.slice(-MAX_TOUCHES);
     }
@@ -528,14 +536,13 @@ export class CameraVisits {
     this.touches = this.touches.filter((t) => t.turn <= after.turnIndex);
     if (cmd.type === "takeout") this.turnEnded(before.turnIndex);
     // So it knows where a corrected dart was, also when no camera has reported anything since a server restart.
-    if (cmd.type === "correct" && cmd.turn === before.turnIndex) this.current(before);
+    if (fixed?.turn === before.turnIndex) this.current(before);
     if (cmd.type === "throw") this.current(before).tapped(cmd.dart);
-    else if (cmd.type === "correct") this.merges.get(cmd.turn)?.corrected(cmd.index, cmd.dart);
-    else if (cmd.type === "undo") {
-      // The game can be back where a camera asked: it has to ask again.
-      for (const s of this.statuses.values()) if (s.asks) s.asks = null;
-      if (after.turnIndex === before.turnIndex) this.merges.get(before.turnIndex)?.undoLast();
-    }
+    else if (fixed) this.merges.get(fixed.turn)?.corrected(fixed.index, fixed.dart);
+    // The game can be back where a camera asked: it has to ask again.
+    if (cmd.type === "undo" || takenOut) for (const s of this.statuses.values()) if (s.asks) s.asks = null;
+    if (cmd.type === "undo" && sameTurn) this.merges.get(before.turnIndex)?.undoLast();
+    if (takenOut) this.current(before).takenOut(cmd.index);
     // Someone wants to go on with this visit: a takeout from before that no longer ends it.
     if (cmd.type === "undo" || after.turnIndex < before.turnIndex)
       for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;
@@ -543,11 +550,11 @@ export class CameraVisits {
     const inBoard = isComputer(before.log.config, before.currentPlayer)
       ? 0
       : dartsIn(before.log.turns[before.turnIndex]!);
-    if (cmd.type === "correct" && after.turnIndex < before.turnIndex && inBoard > 0) {
+    if (fixed && after.turnIndex < before.turnIndex && inBoard > 0) {
       this.nobodys = true;
       for (const v of this.views.values()) Object.assign(v, { turn: -1, dropped: true });
     }
-    if (cmd.type === "correct" && after.turnIndex < before.turnIndex)
+    if (fixed && after.turnIndex < before.turnIndex)
       this.reopened = { turn: after.turnIndex, from: before.turnIndex, seq };
     // Nothing can be added to a complete turn. So then the darts that come out end it, whoever they were.
     if (this.nobodys && after.turnClosed) {

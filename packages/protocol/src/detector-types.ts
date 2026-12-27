@@ -63,6 +63,8 @@ export interface Detector<Video = unknown> {
   visitOver?(early?: boolean): void;
   /** That was undone: the darts are those of the visit again. */
   visitBack?(): void;
+  /** A person says that this dart of the visit was never one. It isn't counted again, and the visit has room for one more. */
+  noDart?(dart: DetectedDart): void;
 }
 
 /** One tip found in one frame by a frame-level detector. */

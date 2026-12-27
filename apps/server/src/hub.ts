@@ -2,9 +2,11 @@ import { randomBytes } from "node:crypto";
 import {
   CLOSE_CODES,
   PROTOCOL_VERSION,
+  type Cause,
   ROLE_COMMANDS,
   isFromCamera,
   RoleSchema,
+  fromSnapshot,
   helloProtocol,
   isOtherProtocolHello,
   parseClientMessage,
@@ -22,7 +24,9 @@ import {
   MAX_TURNS_PER_LEG,
   computerStep,
   correctDart,
+  removeDart,
   dartsIn,
+  dartsLostBy,
   enterVisit,
   gameState,
   isComputer,
@@ -31,6 +35,7 @@ import {
   takeout,
   throwDart,
   undo,
+  type Dart,
   type GameLog,
   type Turn,
 } from "@knurl/rules";
@@ -53,6 +58,9 @@ export interface Session {
   message(raw: string): void;
   close(): void;
 }
+
+/** What changed the game, for a `state`. */
+type Caused = NonNullable<Extract<ServerMessage, { type: "state" }>["cause"]>;
 
 interface Room {
   code: string;
@@ -446,14 +454,17 @@ export class Hub {
           if (this.dartsOut(room) !== room.toldOut && this.roomAllows(room, this.roomBurst / 2)) this.tellAsides(room);
           return;
         }
-        if (!ROLE_COMMANDS[member.role].includes(msg.type)) {
+        const isOwnCorrection =
+          member.role === "camera" && (msg.type === "correct" || msg.type === "remove") && msg.source !== "manual";
+        if (!ROLE_COMMANDS[member.role].includes(msg.type) || isOwnCorrection) {
           return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
         }
         const op = isQueueable(msg) && msg.op !== undefined ? msg.op : null;
         // Sent again after a lost connection, but already applied: confirm it, change nothing.
         if (op !== null && this.opGames.get(op)?.room === room.code) return conn.send({ type: "ack", op });
         if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
-        let cause: GameCommand = msg;
+        let cause: Cause | null = msg.type === "remove" ? null : msg;
+        let noDart: Dart | undefined;
         try {
           if (member.role === "camera" && isReport(msg) && !isTap(msg) && room.game && this.isTestEvening(room)) {
             if (op !== null) {
@@ -520,6 +531,10 @@ export class Hub {
             } else if (before && room.game) {
               room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
             }
+            if (msg.type === "remove") {
+              cause = asKnown(msg, before!.turnIndex);
+              if (cause.type === "undo") noDart = asDart(before!.turns.at(-1)!.darts[msg.index]!);
+            }
             if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op);
           }
         } catch (e) {
@@ -530,7 +545,7 @@ export class Hub {
           }
           throw e;
         }
-        this.gameChanged(room, { command: cause, by: member });
+        this.gameChanged(room, { command: cause!, by: member, ...(noDart && { noDart }) });
         this.endWaitingVisit(room);
       },
       close: () => {
@@ -707,7 +722,13 @@ export class Hub {
         log = this.nextTurn(game.log, refuseInComputersTurn);
         break;
       case "correct":
-        log = correctDart(game.log, cmd.turn, cmd.index, cmd.dart);
+      case "remove":
+        if (!isStillThere(game, cmd) || (cmd.type === "correct" && cmd.takesNone && takesDarts(game, cmd)))
+          throw new GameError("no-such-dart", "That dart changed just now");
+        log =
+          cmd.type === "remove"
+            ? removeDart(game.log, cmd.turn, cmd.index)
+            : correctDart(game.log, cmd.turn, cmd.index, cmd.dart);
         break;
       case "undo":
         log = undo(game.log);
@@ -835,7 +856,7 @@ export class Hub {
     room: Room,
     cmd: Report,
     member: string,
-  ): { cause?: GameCommand; result?: "merged" | "held" | "late"; waits?: boolean; unsure?: boolean } {
+  ): { cause?: Cause; result?: "merged" | "held" | "late"; waits?: boolean; unsure?: boolean } {
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
     const s = gameState(game.log);
@@ -1003,7 +1024,7 @@ export class Hub {
     this.gameChanged(room, by && { command: { type: "takeout" }, by });
   }
 
-  private gameChanged(room: Room, cause?: { command: GameCommand; by: Member }): void {
+  private gameChanged(room: Room, cause?: Caused): void {
     room.seq++;
     if (room.game) room.cameras.turnIs(gameState(room.game.log).turnIndex, this.now());
     const visit = room.game ? JSON.stringify(this.visitNow(room.game)) : "";
@@ -1097,7 +1118,7 @@ export class Hub {
     this.broadcast(room, this.stateMessage(room));
   }
 
-  private stateMessage(room: Room, cause?: { command: GameCommand; by: Member }): ServerMessage {
+  private stateMessage(room: Room, cause?: Caused): ServerMessage {
     return {
       type: "state",
       seq: room.seq,
@@ -1134,10 +1155,36 @@ function isQueueable(c: GameCommand): c is Extract<GameCommand, { type: "throw" 
 
 type Report = Extract<GameCommand, { type: "throw" | "takeout" }>;
 
-/** A camera's own report becomes a `correct` when it changes a dart; cameras can't send that themselves. */
-function isByPerson({ command: c, by }: { command: GameCommand; by: Member }): boolean {
+/**
+ * A camera's own report becomes a `correct` when it changes a dart. One that a person did on a camera's page says so: a
+ * camera can't send another.
+ */
+function isByPerson({ command: c, by }: { command: Cause; by: Member }): boolean {
   if (c.type === "throw") return c.source === "manual";
-  return c.type === "visit" || c.type === "undo" || (c.type === "correct" && by.role !== "camera");
+  if (c.type === "correct") return by.role !== "camera" || c.source === "manual";
+  return c.type === "visit" || c.type === "undo";
+}
+
+/** Whether somebody still means a dart that is in the score: another one can have taken its place since. */
+function isStillThere(
+  { id, log }: { id: string; log: GameLog },
+  { turn, was }: Extract<GameCommand, { type: "correct" | "remove" }>,
+): boolean {
+  if (!was) return true;
+  const now = gameState(log).log.turns[turn];
+  return was.game === id && Array.isArray(now) && was.darts.every((segment, i) => now[i]?.segment === segment);
+}
+
+/** Whether this correction takes away darts that were thrown after it. */
+const takesDarts = (
+  { id, log }: { id: string; log: GameLog },
+  { turn, index, dart }: Extract<GameCommand, { type: "correct" }>,
+) => dartsLostBy(fromSnapshot(toSnapshot(id, log)), turn, index, dart).darts > 0;
+
+/** A dart that was taken out, in words that every page knows (see CauseSchema): the game itself says what is left. */
+function asKnown({ turn, index }: Extract<GameCommand, { type: "remove" }>, current: number): Cause {
+  if (turn === current) return { type: "undo" };
+  return { type: "correct", turn, index, dart: { segment: "MISS" }, source: "manual" };
 }
 
 /** What a detector saw, as opposed to a dart tapped on the camera's screen. */
@@ -1149,7 +1196,7 @@ function isReport(c: GameCommand): c is Report {
 const isTap = (c: Report) => c.source === "manual";
 const savesPictures = (room: Room) => [...room.members.values()].some((m) => m.member.camera?.pictures);
 
-const asDart = ({ segment, x, y, confidence }: Change["dart"]) => ({
+const asDart = ({ segment, x, y, confidence }: Dart & { confidence?: number }) => ({
   segment,
   ...(x !== undefined && y !== undefined && { x, y }),
   ...(confidence !== undefined && { confidence }),
@@ -1181,11 +1228,16 @@ function applyChanges(
 
 /**
  * A command as the room sees it. Board positions to 0.1 mm, as the log stores them, so the echo matches the
- * dart in the state. Not a camera's `view`: whoever knows its id can speak for that camera.
+ * dart in the state. Not a camera's `view`: whoever knows its id can speak for that camera. Nor what somebody saw before
+ * a correction.
  */
-function asStored(c: GameCommand): GameCommand {
+function asStored(c: Cause): Cause {
   if ("view" in c) {
     const { view: _, ...rest } = c;
+    return asStored(rest);
+  }
+  if ("was" in c) {
+    const { was: _, ...rest } = c;
     return asStored(rest);
   }
   if ((c.type === "throw" || c.type === "correct") && c.dart.x !== undefined && c.dart.y !== undefined) {

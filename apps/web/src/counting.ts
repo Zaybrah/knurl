@@ -60,6 +60,13 @@ export function countedAfter(
   return e.type === "takeout" || e.status === "starting" ? { darts: [], game, upTo } : before;
 }
 
+/** A person took out what was never a dart. `left`: how many the visit has now. Another camera can have counted that one. */
+export function withoutOne(before: Counted, { game, turn }: Place, left: number): Counted {
+  const isIn = (d: Place | null) => d?.game === game && d.turn === turn;
+  const darts = before.darts.filter((d, i) => !isIn(d) || before.darts.slice(0, i).filter(isIn).length < left);
+  return { ...before, darts };
+}
+
 /**
  * Whether people entered the darts of a visit that is over, while the camera counted nothing in it and nothing since. Not
  * for a visit that someone skipped: its misses were filled in. Nor for one of the computer.
@@ -251,7 +258,7 @@ function text({
     const line = full ? "Press Darts out before the next throw." : "Then press Darts out. If not, throw on.";
     return { status: "Darts out?", line };
   }
-  if (fourth) return { status: CHECK_DARTS, line: "Wrong? Use a remote." };
+  if (fourth) return { status: CHECK_DARTS, line: "Wrong one? Tap it." };
   if (over) return { status: "Take the darts out" };
   // The camera counts three darts until it has seen an empty board, so one that stays in takes the place of a new one.
   const fromBefore = counted.darts.some((d) => d?.game !== place.game || (d.turn !== place.turn && !pulling));

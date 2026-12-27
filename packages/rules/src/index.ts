@@ -20,6 +20,8 @@ export { addDoubles, doubleAttempts, type DoubleRecord, type DoubleRecords } fro
 export {
   correctDart,
   dartsLostBy,
+  removeDart,
+  visitAfter,
   enterVisit,
   gameState,
   gameTie,

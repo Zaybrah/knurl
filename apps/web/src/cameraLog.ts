@@ -1,5 +1,5 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
-import type { GameCommand, ServerMessage } from "@knurl/protocol";
+import type { Cause, GameCommand, ServerMessage } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import { isComputer } from "@knurl/rules";
 import { browserStore, done } from "./browserStore";
@@ -252,12 +252,13 @@ export class CameraLog {
         fourthDart: m.fourthDart,
         dartsOut: m.dartsOut,
         cause: m.cause && this.cause(m.cause.command),
+        noDart: m.cause?.noDart && dartOf(m.cause.noDart),
         by: m.cause?.by.role,
       });
     }
   }
 
-  private cause(c: GameCommand): Record<string, unknown> {
+  private cause(c: Cause): Record<string, unknown> {
     // Another phone's command has no number here.
     const queued = (q: Extract<GameCommand, { type: "throw" | "visit" | "takeout" }>) => ({
       op: this.ops.get(q.op ?? ""),
