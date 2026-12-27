@@ -96,6 +96,9 @@ async function everything(): Promise<string> {
   for (const command of Object.values(CAUSES)) log.received(stateAfter(command, annsTurn));
   log.received(stateAfter(CAUSES.undo, entered));
   log.received(stateAfter(CAUSES.undo, toSnapshot("g", itsTurn)));
+  // Ann throws at board 2, and this phone is at no board.
+  const elsewhere = { ...annsTurn, config: { ...annsTurn.config, boards: [1, 2] } };
+  log.received(stateAfter(CAUSES.undo, elsewhere));
   await log.stop();
   return pieces.join("");
 }

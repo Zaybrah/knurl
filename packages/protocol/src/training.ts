@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RoomCodeSchema, SegmentSchema } from "./schemas";
+import { BoardSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
 
 /**
  * Training pictures: what a camera phone sends when its owner lets it save pictures of the board.
@@ -45,6 +45,8 @@ export const TrainingPictureSchema = z.strictObject({
   /** Only to find the evening it belongs to. Never stored with the picture. */
   room: RoomCodeSchema,
   game: z.string().regex(/^[\w-]{1,64}$/),
+  /** Where this phone is, in a match between two homes. Each board has evenings of its own, and without it the server refuses. */
+  atBoard: BoardSchema.optional(),
   /** Whose darts are in it: the turn's number in the game. */
   turn: z.number().int().min(0).max(10_000),
   /** For a dart the camera counted: which one of the visit. */
