@@ -315,8 +315,9 @@ test.describe("the switch for training pictures", () => {
     await p.camera.route(PICTURES, (route) => route.fulfill({ status: 401, json: { error: "No" } }));
     await p.remote({ type: "throw", dart: { segment: "T20" } });
     await expect(sign(p)).toHaveText("Pictures stopped", { timeout: 15_000 });
-    await expect(progress(p)).toContainText("Turn it on again at /training.");
-    await expect(p.camera.getByRole("button", { name: "Delete this phone's pictures" })).toHaveCount(0);
+    const panel = p.camera.getByTestId("training-panel");
+    await expect(panel).toHaveText("This phone is off. It may no longer send pictures. Turn it on again at /training.");
+    await expect(panel.locator("input, button")).toHaveCount(0);
     await p.ctx.close();
   });
 
