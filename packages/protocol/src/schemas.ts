@@ -325,11 +325,27 @@ export const VideoSignalMessageSchema = z.object({
   data: VideoSignalSchema,
 });
 
+/**
+ * In the room of a match between two homes, a device without a board asks to be at one. Null: not any more. Somebody there
+ * has to say yes, and then it gets a `match` with a key.
+ */
+export const BoardAskSchema = z.object({ type: z.literal("board.ask"), ...id, board: BoardSchema.nullable() });
+/** The answer to `asks` of another device. The server checks who may give it. */
+export const BoardAnswerSchema = z.object({
+  type: z.literal("board.answer"),
+  ...id,
+  to: z.string().min(1).max(64),
+  board: BoardSchema,
+  yes: z.boolean(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloSchema,
   PingSchema,
   CameraStatusMessageSchema,
   VideoSignalMessageSchema,
+  BoardAskSchema,
+  BoardAnswerSchema,
   ...GameCommandSchema.options,
 ]);
 
@@ -434,6 +450,11 @@ export const MemberSchema = z.object({
   name: z.string().optional(),
   /** Where it is, in the room of a match between two homes. Without one it only watches there. */
   board: BoardSchema.optional(),
+  /**
+   * It asks to be at this board, and somebody at board `from` has to say yes: the same one, or the other one when nobody is
+   * there. Without `from` nobody is at either. Only that device itself and those who can answer see this.
+   */
+  asks: z.object({ board: BoardSchema, from: BoardSchema.optional() }).optional(),
   /** For a camera that scores by itself and says what it sees (`camera.status`). */
   camera: z
     .object({
