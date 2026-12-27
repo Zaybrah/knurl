@@ -340,6 +340,44 @@ test("two people at the same dart change it once", async ({ browser }) => {
   await g.ctx.close();
 });
 
+test("No dart and Undo that cross a dart of the next player change nothing, and say so", async ({ browser }) => {
+  const g = await room(browser, undefined, x01(40, 2));
+  const { remote } = g;
+  await g.throws("D20");
+  await remote.getByRole("button", { name: "Next leg" }).click();
+  const other = await deafRemote(browser, g);
+  const { page } = other;
+  await page.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").first().click();
+  other.listen(false);
+  await g.throws("S5");
+  await answer(page, "No dart").click();
+  await page.waitForTimeout(300);
+  other.listen(true);
+  await expect(status(page)).toHaveText("The darts changed just now. Tap the wrong one again.");
+  expect(await g.turns()).toEqual(["S5"]);
+  // Now it knows, and asks.
+  await page.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").first().click();
+  await answer(page, "No dart").click();
+  await expect(hint(page)).toHaveText(
+    "Then it's no win any more, and the darts after it go. Tap No dart again to do that.",
+  );
+  expect(await g.turns()).toEqual(["S5"]);
+  await page.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").first().click();
+
+  other.listen(false);
+  await g.throws("S1");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForTimeout(300);
+  other.listen(true);
+  await expect(status(page)).toHaveText("Not undone. The score changed just now.");
+  await shot(page, "undo-refused-390x844");
+  expect(await g.turns()).toEqual(["S5 S1"]);
+  await page.getByRole("button", { name: "Undo", exact: true }).dblclick();
+  await expect.poll(g.turns).toEqual([""]);
+  await other.ctx.close();
+  await g.ctx.close();
+});
+
 /** Another device in the room of a camera phone, that says what the game is. */
 async function remoteOf(p: Awaited<ReturnType<typeof phone>>) {
   await p.tv.evaluate(
@@ -448,6 +486,48 @@ for (const [name, viewport] of [
     await p.camera.waitForTimeout(800);
     await tap(p.camera, "S7");
     await expect.poll(g.turns).toEqual(["T19 S5 S1", "S7"]);
+    await p.ctx.close();
+  });
+
+for (const [name, viewport] of [
+  ["320x568", { width: 320, height: 568 }],
+  ["568x320", { width: 568, height: 320 }],
+] as const)
+  test(`the camera phone says who wins when that is somebody else: ${name}`, async ({ browser }) => {
+    const p = await phone(browser, { viewport, chose: "model", dart: false });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    const g = await remoteOf(p);
+    const players = ["Bartholomeus", "Ann", "Cas"];
+    await g.say({ type: "game.start", config: { kind: "cricket", players, mode: "cutthroat", legs: 2 } });
+    // The first one has closed everything, and wins as soon as Cas has more points.
+    const visits: Segment[][] = [
+      ...([["T20", "T19", "T18"], ["T17"], ["T17"], ["T16", "T15"], ["S17"], ["T20"]] as Segment[][]),
+      ...([["T17", "S20"], ["T16"], ["S1"], ["DB", "SB"]] as Segment[][]),
+    ];
+    for (const visit of visits) {
+      await g.throws(...visit);
+      await g.say({ type: "takeout" });
+    }
+    await g.throws("S5", "S1");
+    await expect(slot(p.camera, 2)).toContainText("S1");
+    const boxes = () =>
+      Promise.all([".remote-board", ".remote-actions", ".camera-slots"].map((l) => p.camera.locator(l).boundingBox()));
+    const before = await boxes();
+    await slot(p.camera, 1).click();
+    await tap(p.camera, "T16");
+    await expect(p.status).toHaveText("Tap T16 again");
+    await expect(p.line).toHaveText("Bartholome… wins, and darts after it go.");
+    await expect(p.line).toBeInViewport({ ratio: 1 });
+    // Nothing is cut off, it takes two lines at most, and nothing moved.
+    expect(
+      await p.line.evaluate((e) => {
+        const line = parseFloat(getComputedStyle(e).lineHeight);
+        return [e.scrollWidth <= e.clientWidth, Math.round(e.getBoundingClientRect().height / line) <= 2];
+      }),
+    ).toEqual([true, true]);
+    expect(await boxes()).toEqual(before);
+    await noProblems(p.camera, "who wins");
+    await shot(p.camera, `camera-other-wins-${name}`);
     await p.ctx.close();
   });
 

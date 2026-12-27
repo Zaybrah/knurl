@@ -1,6 +1,6 @@
 /** Several cameras in one game, through the hub: what they send, and what people do meanwhile. */
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { segmentAt, segmentCenter, type Segment } from "@knurl/rules";
+import { dartsIn, segmentAt, segmentCenter, type Segment } from "@knurl/rules";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hub } from "../hub";
 import { Store } from "../store";
@@ -3342,6 +3342,84 @@ describe("a person fixes a dart on a camera's page or a remote", () => {
     // By hand people can still do it: the page asks first then.
     g.phone.send({ type: "correct", turn: 0, index: 0, dart: D16 });
     expect(g.turn(0)).toBe("D16");
+  });
+
+  it.each(["correct", "remove"] as const)(
+    "%s that nobody was asked about takes no dart away that crossed it",
+    (type) => {
+      const g = setup({ kind: "x01", players: ["Ann", "Bob"], startScore: 40, legs: 2 });
+      g.phone.send({ type: "throw", dart: { segment: "D20" } });
+      g.next();
+      const at = { turn: 0, index: 0, was: { game: g.phone.lastState().game!.id, darts: ["D20" as const] } };
+      const fix = (more: object) =>
+        g.phone.send({
+          ...{ type, ...at, ...more },
+          ...(type === "correct" && { dart: { segment: "S20" } }),
+        } as ClientMessageInput);
+      // Bob's first dart of the next leg.
+      g.phone.send({ type: "throw", dart: { segment: "S5" } });
+      fix({ takesNone: true });
+      expect([code(g.phone), g.turn(0), g.player()]).toEqual(["no-such-dart", "S5", 1]);
+      // After the question, which comes now, people can still do it.
+      fix({});
+      expect([g.turn(0), g.player()]).toEqual([type === "correct" ? "S20" : "MISS", 0]);
+    },
+  );
+
+  describe("an undo", () => {
+    const at = (g: ReturnType<typeof setup>) => {
+      const { id, summary, turns } = g.phone.lastState().game!;
+      return { game: id, turn: summary.turnIndex, darts: dartsIn(turns.at(-1)!) };
+    };
+    const tap = (g: ReturnType<typeof setup>, ...segments: Segment[]) => {
+      for (const segment of segments) g.phone.send({ type: "throw", dart: { segment } });
+    };
+
+    it("that crosses the next player's first dart is refused", () => {
+      const g = setup();
+      tap(g, "S20", "S20", "S1");
+      g.next();
+      const seen = at(g);
+      tap(g, "T20");
+      g.phone.send({ type: "undo", id: "undo", seen });
+      expect(g.phone.errors().at(-1)).toMatchObject({ code: "game-moved", id: "undo" });
+      expect([g.turn(1), g.player()]).toEqual(["T20", 1]);
+      // With the score as it is now it works.
+      g.phone.send({ type: "undo", seen: at(g) });
+      expect([g.turn(1), g.player()]).toEqual(["", 1]);
+    });
+
+    it("that crosses another dart of the same turn, a Next or a new game is refused", () => {
+      const g = setup();
+      tap(g, "S20");
+      const seen = at(g);
+      tap(g, "S5");
+      g.phone.send({ type: "undo", seen });
+      expect([code(g.phone), g.turn()]).toEqual(["game-moved", "S20 S5"]);
+      const before = at(g);
+      g.next();
+      g.phone.send({ type: "undo", seen: before });
+      expect(g.player()).toBe(1);
+      const last = at(g);
+      g.phone.send({ type: "game.start", config: x01() });
+      tap(g, "S1");
+      g.phone.send({ type: "undo", seen: { ...last, turn: 9 } });
+      expect(g.turn()).toBe("S1");
+    });
+
+    it("pressed twice, before the page heard of the first one, still takes back two", () => {
+      const g = setup();
+      tap(g, "S20", "S5", "S1");
+      const seen = at(g);
+      for (let i = 0; i < 2; i++) g.phone.send({ type: "undo", seen });
+      expect(g.turn()).toBe("S20");
+      // As with a total and its Next.
+      g.next();
+      const later = at(g);
+      for (let i = 0; i < 2; i++) g.phone.send({ type: "undo", seen: later });
+      expect([g.turn(), g.player()]).toEqual(["", 0]);
+      expect(g.phone.errors()).toEqual([]);
+    });
   });
 
   it("puts it back when nothing was thrown since", () => {

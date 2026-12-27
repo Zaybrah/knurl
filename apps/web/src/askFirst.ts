@@ -1,5 +1,5 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
-import { GameError, dartsLostBy, type Dart } from "@knurl/rules";
+import { GameError, dartsLostBy, windowState, type Dart } from "@knurl/rules";
 
 /** A press this soon after the question is the second half of a double tap: nobody has read it by then. */
 export const READ_MS = 500;
@@ -16,6 +16,12 @@ const WHAT_ON_CAMERA = {
   won: "That's a win",
   back: "Then it's no win",
   bust: "That's a bust",
+};
+
+/** A longer one would take a third line. */
+const cut = (name: string) => {
+  const letters = Array.from(name);
+  return letters.length > 10 ? `${letters.slice(0, 10).join("")}…` : name;
 };
 
 /** What a camera phone says beside its picture. With the phone on its side only `status` shows, unless it `asks`. */
@@ -59,13 +65,17 @@ export function askFirst(
   }
   if (lost.darts === 0) return null;
   const what = lost.leg ?? "bust";
+  const { config, previous, firstTurn } = snapshot;
+  const thrown = turn === previous?.turn ? previous : windowState(fromSnapshot(snapshot)).turns[turn - firstTurn]!;
+  // In Cricket somebody else can have won in a later turn then.
+  const other = lost.winner === null || lost.winner === thrown.player ? null : cut(config.players[lost.winner]!);
   const slot = slotKey(snapshot.id, turn, index);
   const about = `${slot} ${dart?.segment ?? "none"} ${what}`;
   if (asked?.about === about) return now - asked.at < READ_MS ? asked : null;
   // As it stands in the score, or on the button.
   const answer = !dart ? "No dart" : dart.segment === "MISS" ? "Miss" : dart.segment;
-  const text = `${WHAT[what]}, and the darts after it go. Tap ${answer} again to do that.`;
-  const line = `${WHAT_ON_CAMERA[what]}, and darts after it go.`;
+  const text = `${other === null ? WHAT[what] : `Then ${other} wins`}, and the darts after it go. Tap ${answer} again to do that.`;
+  const line = `${other === null ? WHAT_ON_CAMERA[what] : `${other} wins`}, and darts after it go.`;
   const onCamera = { status: `Tap ${answer} again`, line, asks: true } as const;
   return { slot, text, onCamera, about, at: now };
 }

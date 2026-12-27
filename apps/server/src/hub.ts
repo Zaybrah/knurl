@@ -723,7 +723,7 @@ export class Hub {
         break;
       case "correct":
       case "remove":
-        if (!isStillThere(game, cmd) || (cmd.type === "correct" && cmd.takesNone && takesDarts(game, cmd)))
+        if (!isStillThere(game, cmd) || (cmd.takesNone && takesDarts(game, cmd)))
           throw new GameError("no-such-dart", "That dart changed just now");
         log =
           cmd.type === "remove"
@@ -731,6 +731,7 @@ export class Hub {
             : correctDart(game.log, cmd.turn, cmd.index, cmd.dart);
         break;
       case "undo":
+        if (cmd.seen && wentOn(game, cmd.seen)) throw moved();
         log = undo(game.log);
         break;
     }
@@ -1182,8 +1183,26 @@ function isStillThere(
 /** Whether this correction takes away darts that were thrown after it. */
 const takesDarts = (
   { id, log }: { id: string; log: GameLog },
-  { turn, index, dart }: Extract<GameCommand, { type: "correct" }>,
-) => dartsLostBy(fromSnapshot(toSnapshot(id, log)), turn, index, dart).darts > 0;
+  cmd: Extract<GameCommand, { type: "correct" | "remove" }>,
+) =>
+  dartsLostBy(fromSnapshot(toSnapshot(id, log)), cmd.turn, cmd.index, cmd.type === "remove" ? null : cmd.dart).darts >
+  0;
+
+/**
+ * Whether somebody threw or ended a turn after what the sender of an undo had seen. Not when the game went back: that can be
+ * his own undo, just before this one. The computer's darts don't matter either, because an undo goes back past them.
+ */
+function wentOn(
+  { id, log }: { id: string; log: GameLog },
+  seen: NonNullable<Extract<GameCommand, { type: "undo" }>["seen"]>,
+): boolean {
+  if (seen.game !== id) return true;
+  const { turnIndex, turns, log: now } = gameState(log);
+  const darts = dartsIn(now.turns[turnIndex]!);
+  if (turnIndex < seen.turn || (turnIndex === seen.turn && darts <= seen.darts)) return false;
+  const isOnlyComputers = turnIndex === seen.turn || (turnIndex === seen.turn + 1 && darts === 0);
+  return !(isOnlyComputers && isComputer(log.config, turns[seen.turn]!.player));
+}
 
 /** A dart that was taken out, in words that every page knows (see CauseSchema): the game itself says what is left. */
 function asKnown({ turn, index }: Extract<GameCommand, { type: "remove" }>, current: number): Cause {
@@ -1233,7 +1252,7 @@ function applyChanges(
 /**
  * A command as the room sees it. Board positions to 0.1 mm, as the log stores them, so the echo matches the
  * dart in the state. Not a camera's `view`: whoever knows its id can speak for that camera. Nor what somebody saw before
- * a correction.
+ * a correction or an undo.
  */
 function asStored(c: Cause): Cause {
   if ("view" in c) {
@@ -1243,6 +1262,10 @@ function asStored(c: Cause): Cause {
   if ("was" in c) {
     const { was: _, ...rest } = c;
     return asStored(rest);
+  }
+  if ("seen" in c) {
+    const { seen: _, ...rest } = c;
+    return rest;
   }
   if ((c.type === "throw" || c.type === "correct") && c.dart.x !== undefined && c.dart.y !== undefined) {
     return { ...c, dart: { ...c.dart, x: roundPosition(c.dart.x), y: roundPosition(c.dart.y) } };

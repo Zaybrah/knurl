@@ -321,8 +321,8 @@ const thrownIn = (turns: readonly TurnSummary[]) =>
 
 /**
  * How many darts thrown after this one a correction takes away (see correctDart), and what that does to the leg: it is
- * won with it, or not won any more ("back"). Null when they go because of a bust. `dart` is null when it is taken out (see
- * removeDart); that one itself isn't a dart that is lost. For a page, so from the current leg: `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
+ * won with it, or not won any more ("back"). Null when they go because of a bust. `winner`: who wins with it. In Cricket
+ * that can be another player, in a later turn. `dart` is null when it is taken out (see removeDart); that one itself isn't a dart that is lost. For a page, so from the current leg: `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
  * X01. In another game any other segment there counts as the most that it can take away.
  */
 export function dartsLostBy(
@@ -330,7 +330,7 @@ export function dartsLostBy(
   turn: number,
   index: number,
   to: Dart | null,
-): { darts: number; leg: "won" | "back" | null } {
+): { darts: number; leg: "won" | "back" | null; winner: number | null } {
   const s = windowState(window);
   const { previous, config } = window;
   const isTakenOut = to === null && turn === s.turnIndex;
@@ -339,18 +339,27 @@ export function dartsLostBy(
     const after = inThisLeg(window, turn, index, to);
     const wasFilledIn = s.turns[turn - s.firstTurn]!.darts[index]!.auto ? 1 : 0;
     const darts = thrownIn(s.turns) + wasFilledIn - thrownIn(after.turns) - (isTakenOut ? 1 : 0);
-    return { darts, leg: after.legWinner !== null ? "won" : s.legWinner !== null ? "back" : null };
+    // Somebody can have won it already, later on. Then this is only about the visit itself.
+    const isWonByIt =
+      after.legWinner !== null &&
+      (after.turns[turn - s.firstTurn]!.win || after.turnIndex !== s.turnIndex || s.legWinner === null);
+    if (isWonByIt) return { darts, leg: "won", winner: after.legWinner };
+    return { darts, leg: after.legWinner === null && s.legWinner !== null ? "back" : null, winner: null };
   }
   const was = previous.darts[index];
   if (!was) throw noSuchDart(turn, index);
   refuseComputers(previous, s);
   const later = previous.darts.length - 1 - index;
   if (config.kind !== "x01") {
-    return dart.segment === was.segment ? { darts: 0, leg: "won" } : { darts: later + thrownIn(s.turns), leg: "back" };
+    return dart.segment === was.segment
+      ? { darts: 0, leg: "won", winner: previous.player }
+      : { darts: later + thrownIn(s.turns), leg: "back", winner: null };
   }
   const visit = lastVisitWith(previous, config, index, dart);
   const inVisit = previous.darts.length - visit.darts.length;
-  return visit.win ? { darts: inVisit, leg: "won" } : { darts: inVisit + thrownIn(s.turns), leg: "back" };
+  return visit.win
+    ? { darts: inVisit, leg: "won", winner: previous.player }
+    : { darts: inVisit + thrownIn(s.turns), leg: "back", winner: null };
 }
 
 function inThisLeg(window: LegWindow, turn: number, index: number, to: Dart | null): GameState {
