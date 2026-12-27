@@ -227,6 +227,29 @@ test("Cricket with two players: both sides stay level, and only a name is cut sh
   }
 });
 
+test("Cricket: the marks stand below every dart, however short it is", async ({ page: tv }) => {
+  const { start } = await room(tv);
+  for (const players of [
+    ["Ann", "Bob"],
+    ["Ann", "Bob", "Cas"],
+  ]) {
+    await start({ kind: "cricket", players }, "S5", "S20", "T17");
+    const slots = tv.locator(".k-slot");
+    await expect(slots).toHaveText(["S5 0 marks", "S20 1 mark", "T17 3 marks"]);
+    const below = await slots.evaluateAll((all) =>
+      all.map((slot) => {
+        const text = document.createRange();
+        text.selectNode(slot.lastChild!);
+        const [dart, marks] = [slot.querySelector("b")!.getBoundingClientRect(), text.getBoundingClientRect()];
+        const place = slot.getBoundingClientRect();
+        return marks.top >= dart.bottom - 1 && Math.abs(marks.left - dart.left) < 1 && marks.bottom <= place.bottom;
+      }),
+    );
+    expect(below).toEqual([true, true, true]);
+    if (process.env.SHOTS) await tv.screenshot({ path: `${process.env.SHOTS}/cricket-slots-${players.length}.png` });
+  }
+});
+
 test("Cricket: every row, mark and score is on the TV, with 1 to 6 players", async ({ page: tv }) => {
   test.slow();
   const { start, ask, hand } = await room(tv);
