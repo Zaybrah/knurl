@@ -453,7 +453,8 @@ export class Hub {
         }
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);
-          if (gate && !gate.allows(msg.room)) return conn.close(CLOSE.later, "try again later");
+          if (gate && (!gate.allows(msg.room) || (msg.key !== undefined && !gate.allowsKey())))
+            return conn.close(CLOSE.later, "try again later");
           if (!this.store.roomExists(msg.room)) {
             gate?.noSuchRoom();
             error("no-room", `Room ${msg.room} does not exist`, msg.id);
@@ -464,6 +465,7 @@ export class Hub {
           if (known) this.refresh(known);
           const room = this.room(msg.room);
           const board = msg.key === undefined ? undefined : this.matches?.boardOf(room.code, msg.key);
+          if (msg.key !== undefined && board === undefined && this.boardsOf(room)) gate?.wrongKey();
           if ([...room.members.values()].filter((d) => d.member.board === board).length >= MAX_MEMBERS_PER_ROOM) {
             error("forbidden", "This room is full", msg.id);
             if (room.members.size === 0) this.rooms.delete(room.code);

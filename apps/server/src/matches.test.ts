@@ -1,0 +1,336 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { PROTOCOL_VERSION, type ServerMessage } from "@knurl/protocol";
+import { newGame } from "@knurl/rules";
+import { afterEach, describe, expect, it } from "vitest";
+import { CLOSE, Hub } from "./hub";
+import { JoinLimit } from "./join-limit";
+import { KEYS_PER_BOARD } from "./matches";
+import { Store } from "./store";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const newFile = () => {
+  const dir = mkdtempSync(join(tmpdir(), "knurl-"));
+  dirs.push(dir);
+  return { dir, path: join(dir, "knurl.db") };
+};
+
+/** Ann's own room is HOME, and her match with Bob is in MATCH. */
+const setup = (path = ":memory:") => {
+  const clock = { now: 1000 };
+  const store = new Store(path, () => clock.now);
+  store.createRoom("HOME");
+  const made = store.matches.create("HOME", "MATCH", "Ann's board");
+  if (!made || made === "taken") throw new Error("no match");
+  return { clock, store, matches: store.matches, ...made };
+};
+const joined = (path?: string) => {
+  const g = setup(path);
+  const bob = g.matches.join("MATCH", g.link, "Bob's board");
+  if (!bob || typeof bob === "string") throw new Error("not joined");
+  return { ...g, bobsKey: bob.key };
+};
+const game = () =>
+  newGame({ kind: "x01", players: ["Ann", "Bob"], startScore: 501, inMode: "straight", outMode: "double" });
+
+describe("the room of a match", () => {
+  it("has two boards, and the second one a name once somebody joined", () => {
+    const g = setup();
+    expect(g.store.roomExists("MATCH")).toBe(true);
+    const names = () => g.matches.boards("MATCH")?.map((b) => b.name);
+    expect(names()).toEqual(["Ann's board", ""]);
+    g.matches.join("MATCH", g.link, "Bob's board");
+    expect(names()).toEqual(["Ann's board", "Bob's board"]);
+    expect(g.matches.boards("HOME")).toBeNull();
+    expect(g.matches.boards("NONE")).toBeNull();
+  });
+
+  it("is made once for each home, not for the room of a match, and not for a room that isn't there", () => {
+    const g = setup();
+    expect(g.matches.create("HOME", "MATCH2", "Ann's board")).toBeNull();
+    expect(g.matches.create("MATCH", "MATCH2", "Ann's board")).toBeNull();
+    expect(g.matches.create("NONE", "MATCH2", "Ann's board")).toBeNull();
+    // Nothing is left of those.
+    expect(g.store.roomExists("MATCH2")).toBe(false);
+    g.store.createRoom("OTHER");
+    expect(g.matches.create("OTHER", "HOME", "Cas' board")).toBe("taken");
+    expect(g.matches.openAt("OTHER")).toBeNull();
+    g.matches.close("MATCH");
+    expect(g.matches.create("HOME", "MATCH2", "Ann's board")).toMatchObject({ link: expect.any(String) as string });
+    expect(g.matches.openAt("HOME")).toMatchObject({ room: "MATCH2", home: "HOME", names: ["Ann's board", null] });
+  });
+
+  it("closes for good: no key works, nobody joins, and only the link to its games stays", () => {
+    const g = joined();
+    expect(g.matches.close("MATCH")).toBe(true);
+    expect(g.matches.close("MATCH")).toBe(false);
+    for (const key of [g.key, g.bobsKey]) expect(g.matches.boardOf("MATCH", key)).toBeUndefined();
+    expect(g.matches.addKey("MATCH", 2)).toBeNull();
+    expect(g.matches.newLink("MATCH")).toBeNull();
+    expect(g.matches.join("MATCH", g.link, "Bob's board")).toBeNull();
+    expect(g.matches.openAt("HOME")).toBeNull();
+    expect(g.matches.isLink("MATCH", g.link)).toBe(true);
+    // Still a room with two boards: without a key nobody can do anything there.
+    expect(g.matches.boards("MATCH")).toHaveLength(2);
+  });
+});
+
+describe("the key of a board", () => {
+  it("is for its own board in its own match, and for nothing else", () => {
+    const g = joined();
+    g.store.createRoom("HOME2");
+    const other = g.matches.create("HOME2", "MATCH2", "Cas' board") as { key: string };
+    expect(g.matches.boardOf("MATCH", g.key)).toBe(1);
+    expect(g.matches.boardOf("MATCH", g.bobsKey)).toBe(2);
+    expect(g.matches.boardOf("MATCH2", g.key)).toBeUndefined();
+    expect(g.matches.boardOf("MATCH", other.key)).toBeUndefined();
+    expect(g.matches.boardOf("HOME", g.key)).toBeUndefined();
+    for (const wrong of ["", "x", g.link, g.key.slice(1), g.key.toUpperCase()])
+      expect(g.matches.boardOf("MATCH", wrong)).toBeUndefined();
+  });
+
+  it("is another one for each device, 256 bits long, and fits the protocol", () => {
+    const g = setup();
+    const keys = [g.key, ...[1, 2, 1].map((board) => g.matches.addKey("MATCH", board as 1 | 2)!)];
+    expect(new Set([...keys, g.link]).size).toBe(5);
+    for (const secret of [...keys, g.link]) expect(Buffer.from(secret, "base64url")).toHaveLength(32);
+    expect(keys.map((k) => g.matches.boardOf("MATCH", k))).toEqual([1, 1, 2, 1]);
+    for (const key of keys) expect(key).toMatch(/^[\w-]{16,64}$/);
+  });
+
+  it("makes way when there are too many at that board", () => {
+    const g = joined();
+    const keys = Array.from({ length: KEYS_PER_BOARD }, () => g.matches.addKey("MATCH", 1)!);
+    expect(g.matches.boardOf("MATCH", g.key)).toBeUndefined();
+    expect(g.matches.boardOf("MATCH", keys[0]!)).toBe(1);
+    expect(g.matches.boardOf("MATCH", g.bobsKey)).toBe(2);
+  });
+
+  it("is nowhere in the database, and neither is the link", () => {
+    const { dir, path } = newFile();
+    const g = joined(path);
+    const extra = g.matches.addKey("MATCH", 2)!;
+    const files = () => readdirSync(dir).map((f) => readFileSync(join(dir, f)));
+    for (const secret of [g.key, g.bobsKey, g.link, extra])
+      for (const file of files()) {
+        expect(file.includes(secret)).toBe(false);
+        expect(file.includes(Buffer.from(secret, "base64url"))).toBe(false);
+      }
+    // Otherwise this says nothing.
+    expect(files().some((f) => f.includes("Bob's board"))).toBe(true);
+    g.store.close();
+  });
+});
+
+describe("the link", () => {
+  it("lets one home in, once", () => {
+    const g = setup();
+    expect(g.matches.join("MATCH", "wrong", "Bob's board")).toBeNull();
+    expect(g.matches.join("HOME", g.link, "Bob's board")).toBeNull();
+    expect(g.matches.join("MATCH", g.key, "Bob's board")).toBeNull();
+    expect(g.matches.join("MATCH", g.link, " ANN'S board ")).toBe("same-name");
+    const bob = g.matches.join("MATCH", g.link, "Bob's board") as { key: string };
+    expect(g.matches.boardOf("MATCH", bob.key)).toBe(2);
+    expect(g.matches.join("MATCH", g.link, "Cas' board")).toBe("joined");
+    expect(g.matches.openAt("HOME")?.names).toEqual(["Ann's board", "Bob's board"]);
+  });
+
+  it("can be replaced until somebody joined, and then the old one is nothing any more", () => {
+    const g = setup();
+    const link = g.matches.newLink("MATCH")!;
+    expect(g.matches.join("MATCH", g.link, "Bob's board")).toBeNull();
+    expect([g.matches.isLink("MATCH", g.link), g.matches.isLink("MATCH", link)]).toEqual([false, true]);
+    expect(g.matches.join("MATCH", link, "Bob's board")).toMatchObject({ key: expect.any(String) as string });
+    expect(g.matches.newLink("MATCH")).toBeNull();
+    const over = setup();
+    over.matches.close("MATCH");
+    expect(over.matches.newLink("MATCH")).toBeNull();
+    // The hash of nothing is no way in where there is no match.
+    expect([g.matches.isLink("HOME", ""), g.matches.isLink("NONE", "")]).toEqual([false, false]);
+  });
+});
+
+describe("how long it stays", () => {
+  const idle = (g: ReturnType<typeof setup>, live: string[] = []) => g.store.deleteIdleRooms(5000, new Set(live));
+
+  it("as long as the first home's own room, with its games", () => {
+    const g = joined();
+    g.store.startGame("MATCH", "g1", game(), null);
+    g.clock.now = 10_000;
+    g.store.touchRoom("HOME");
+    expect(idle(g)).toBe(0);
+    expect(g.store.getGame("g1")).toBeDefined();
+  });
+
+  it("and that room stays as long as the match is used", () => {
+    const g = joined();
+    expect(idle(g, ["MATCH"])).toBe(0);
+    g.clock.now = 10_000;
+    g.store.touchRoom("MATCH");
+    expect(idle(g)).toBe(0);
+    expect([g.store.roomExists("HOME"), g.store.roomExists("MATCH")]).toEqual([true, true]);
+  });
+
+  it("closes when nobody used it, while the first home's own room and its games stay", () => {
+    const g = joined();
+    g.store.startGame("MATCH", "g1", game(), null);
+    g.clock.now = 10_000;
+    g.store.touchRoom("HOME");
+    expect(idle(g, ["MATCH"])).toBe(0);
+    expect(g.matches.boardOf("MATCH", g.bobsKey)).toBe(2);
+    expect(idle(g)).toBe(0);
+    expect([g.matches.boardOf("MATCH", g.bobsKey), g.matches.openAt("HOME")]).toEqual([undefined, null]);
+    expect(g.matches.join("MATCH", g.link, "Cas' board")).toBeNull();
+    expect([g.store.getGame("g1")?.id, g.matches.isLink("MATCH", g.link)]).toEqual(["g1", true]);
+  });
+
+  it("and then everything goes, also of a match that is over", () => {
+    const g = joined();
+    g.store.startGame("MATCH", "g1", game(), null);
+    g.matches.close("MATCH");
+    g.matches.create("HOME", "MATCH2", "Ann's board");
+    g.store.createRoom("OTHER");
+    g.clock.now = 10_000;
+    g.store.touchRoom("OTHER");
+    expect(idle(g)).toBe(3);
+    expect(["HOME", "MATCH", "MATCH2", "OTHER"].map((r) => g.store.roomExists(r))).toEqual([false, false, false, true]);
+    expect(g.store.getGame("g1")).toBeUndefined();
+    expect(g.matches.isLink("MATCH", g.link)).toBe(false);
+  });
+});
+
+describe("with a version from before this", () => {
+  /** As that version deletes a room: it doesn't know of matches. */
+  const deletes = (path: string, code: string) => {
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA foreign_keys = ON;");
+    db.prepare("UPDATE rooms SET current_game = NULL WHERE code = ?").run(code);
+    db.prepare("DELETE FROM game_players WHERE game_id IN (SELECT id FROM games WHERE room = ?)").run(code);
+    db.prepare("DELETE FROM games WHERE room = ?").run(code);
+    db.prepare("DELETE FROM rooms WHERE code = ?").run(code);
+    const left = db.prepare("SELECT count(*) AS n FROM match_keys").get() as { n: number };
+    db.close();
+    return left.n;
+  };
+
+  it("a room can still be deleted, and what belongs to its match goes along", () => {
+    const { path } = newFile();
+    const g = joined(path);
+    g.store.startGame("MATCH", "g1", game(), null);
+    expect(deletes(path, "MATCH")).toBe(0);
+    expect([g.store.roomExists("HOME"), g.matches.openAt("HOME")]).toEqual([true, null]);
+    g.store.close();
+    const other = newFile();
+    const h = joined(other.path);
+    expect(deletes(other.path, "HOME")).toBe(0);
+    // Nobody can do anything there any more, and it goes when nobody has used it for a while.
+    expect([h.store.roomExists("MATCH"), h.matches.boardOf("MATCH", h.key)]).toEqual([true, undefined]);
+    h.store.close();
+  });
+
+  it("a match that is used keeps the first home's own room there too", () => {
+    const { path } = newFile();
+    const g = joined(path);
+    g.clock.now = 10_000;
+    g.store.touchRoom("MATCH");
+    const db = new DatabaseSync(path);
+    expect(db.prepare("SELECT code FROM rooms WHERE last_used_at < ?").all(5000)).toEqual([]);
+    db.close();
+    g.store.close();
+  });
+
+  it("the other server is first, just while somebody joins", () => {
+    const joins = (first: (other: Store, link: string) => void) => {
+      const { path } = newFile();
+      const g = setup(path);
+      const other = new Store(path);
+      // Between looking and writing it asks what time it is.
+      let isAsked = false;
+      const slow = new Store(path, () => {
+        if (!isAsked) first(other, g.link);
+        isAsked = true;
+        return 5000;
+      });
+      const answer = slow.matches.join("MATCH", g.link, "Bob's board");
+      expect(isAsked).toBe(true);
+      const names = other.matches.openAt("HOME")?.names;
+      for (const s of [g.store, other, slow]) s.close();
+      return [answer, names?.[1]];
+    };
+    expect(joins((o, link) => o.matches.join("MATCH", link, "Cas' board"))).toEqual(["joined", "Cas' board"]);
+    expect(joins((o) => o.matches.newLink("MATCH"))).toEqual([null, null]);
+    expect(joins((o) => o.matches.close("MATCH"))).toEqual([null, undefined]);
+  });
+
+  it("two servers side by side: what one of them changes, the other one knows when a device comes in", () => {
+    const { path } = newFile();
+    const g = setup(path);
+    const other = new Store(path);
+    expect(other.matches.boards("MATCH")?.[1]?.name).toBe("");
+    const bob = g.matches.join("MATCH", g.link, "Bob's board") as { key: string };
+    expect(other.matches.boardOf("MATCH", bob.key)).toBe(2);
+    expect(other.matches.boards("MATCH")?.[1]?.name).toBe("Bob's board");
+    expect(other.matches.join("MATCH", g.link, "Cas' board")).toBe("joined");
+    expect(other.matches.create("HOME", "MATCH2", "Ann's board")).toBeNull();
+    other.matches.close("MATCH");
+    expect(g.matches.boardOf("MATCH", bob.key)).toBeUndefined();
+    other.close();
+    g.store.close();
+  });
+});
+
+describe("coming in with a key", () => {
+  const says = (g: ReturnType<typeof joined>, limit: JoinLimit, key: string, room = "MATCH", address = "1.2.3.4") => {
+    const hub = new Hub(g.store, { matches: g.matches });
+    const inbox: ServerMessage[] = [];
+    const closed: number[] = [];
+    const conn = { send: (m: unknown) => inbox.push(m as ServerMessage), close: (code: number) => closed.push(code) };
+    const s = hub.open(conn, limit.for(address));
+    s.message(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room, role: "remote", key }));
+    return { welcome: inbox.find((m) => m.type === "welcome"), closed, inbox };
+  };
+
+  it("gives a device its board, and with a wrong one it only watches", () => {
+    const g = joined();
+    const limit = new JoinLimit();
+    expect(says(g, limit, g.bobsKey).welcome).toMatchObject({ board: 2 });
+    const { welcome, inbox } = says(g, limit, "w".repeat(43));
+    expect(welcome).toBeDefined();
+    expect(welcome).not.toHaveProperty("board");
+    // Whoever comes in hears nothing of the first home's own room.
+    expect(JSON.stringify(inbox)).not.toContain("HOME");
+  });
+
+  it("not after too many wrong ones: then also a right one is refused, for that address, for a minute", () => {
+    const g = joined();
+    const clock = { now: 1_000_000 };
+    const limit = new JoinLimit({ now: () => clock.now });
+    for (let i = 0; i < 20; i++) expect(says(g, limit, `wrong-key-number-${i}`).closed).toEqual([]);
+    expect(says(g, limit, g.bobsKey)).toMatchObject({ welcome: undefined, closed: [CLOSE.later] });
+    expect(says(g, limit, g.bobsKey, "HOME").closed).toEqual([CLOSE.later]);
+    expect(says(g, limit, g.bobsKey, "MATCH", "5.6.7.8").welcome).toMatchObject({ board: 2 });
+    limit.cleanup();
+    clock.now += 59_999;
+    expect(says(g, limit, g.bobsKey).closed).toEqual([CLOSE.later]);
+    clock.now += 1;
+    expect(says(g, limit, g.bobsKey).welcome).toMatchObject({ board: 2 });
+  });
+
+  it("a right key never counts as a wrong one", () => {
+    const g = joined();
+    const limit = new JoinLimit();
+    for (let i = 0; i < 30; i++) expect(says(g, limit, g.bobsKey).welcome).toMatchObject({ board: 2 });
+  });
+
+  it("a key says nothing in a room for one home, and doesn't count as a wrong one there", () => {
+    const g = joined();
+    const limit = new JoinLimit();
+    for (let i = 0; i < 30; i++) expect(says(g, limit, g.key, "HOME").welcome).not.toHaveProperty("board");
+    expect(says(g, limit, g.key).welcome).toMatchObject({ board: 1 });
+  });
+});

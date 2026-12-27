@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { GameConfig, GameLog, Turn } from "@knurl/rules";
+import { Matches } from "./matches";
 
 export type GameStatus = "active" | "finished" | "abandoned";
 
@@ -72,11 +73,37 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
     for (const r of rows) set.run(nameKey(r.name), r.game_id, r.seat);
     db.exec("CREATE INDEX game_players_key ON game_players(name_key, game_id)");
   },
+  // Matches between two homes, each in a room of its own. Only new tables, and with ON DELETE CASCADE: a version from before
+  // this deletes rooms without knowing them, during an update or after going back, and may not fail on that.
+  // `seen_at`: when somebody of the other home was last there. `at_home`: the first home plays in its own room meanwhile.
+  (db) =>
+    db.exec(`CREATE TABLE matches (
+       room TEXT PRIMARY KEY REFERENCES rooms(code) ON DELETE CASCADE,
+       home TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
+       name_1 TEXT NOT NULL,
+       name_2 TEXT,
+       link BLOB NOT NULL,
+       created_at INTEGER NOT NULL,
+       joined_at INTEGER,
+       seen_at INTEGER NOT NULL,
+       at_home INTEGER NOT NULL DEFAULT 0,
+       closed_at INTEGER
+     );
+     CREATE INDEX matches_home ON matches(home);
+     CREATE UNIQUE INDEX matches_open ON matches(home) WHERE closed_at IS NULL;
+     CREATE TABLE match_keys (
+       hash BLOB PRIMARY KEY,
+       room TEXT NOT NULL REFERENCES matches(room) ON DELETE CASCADE,
+       board INTEGER NOT NULL,
+       created_at INTEGER NOT NULL
+     );
+     CREATE INDEX match_keys_room ON match_keys(room, board);`),
 ];
 
 /** All persistence. Synchronous, so commands in a room are applied and saved one at a time. */
 export class Store {
   private readonly db: DatabaseSync;
+  readonly matches: Matches;
 
   constructor(
     path: string,
@@ -86,6 +113,7 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
     this.migrate();
+    this.matches = new Matches(this.db, (work) => this.transaction(work), this.now);
   }
 
   private migrate(): void {
@@ -131,8 +159,14 @@ export class Store {
     return this.db.prepare("SELECT 1 FROM rooms WHERE code = ?").get(code) !== undefined;
   }
 
+  /**
+   * The room of a match also keeps the first home's own room, where its games show. Here too, and not only in
+   * deleteIdleRooms: a version from before matches deletes by this time alone.
+   */
   touchRoom(code: string): void {
-    this.db.prepare("UPDATE rooms SET last_used_at = ? WHERE code = ?").run(this.now(), code);
+    this.db
+      .prepare("UPDATE rooms SET last_used_at = ? WHERE code = ? OR code = (SELECT home FROM matches WHERE room = ?)")
+      .run(this.now(), code, code);
   }
 
   /** Makes a new game the room's current one; the previous game, if given, is marked abandoned. */
@@ -206,11 +240,16 @@ export class Store {
     return rows.map(toRecord);
   }
 
-  /** Deletes rooms (and their games) unused since `before`, except the codes in `keep`. Returns how many. */
+  /**
+   * Deletes rooms (and their games) unused since `before`, except the codes in `keep`. Returns how many. The rooms of
+   * matches go together with the first home's own room, and only then. Until then one that nobody uses is only closed.
+   */
   deleteIdleRooms(before: number, keep: ReadonlySet<string>): number {
-    const codes = (this.db.prepare("SELECT code FROM rooms WHERE last_used_at < ?").all(before) as { code: string }[])
-      .map((r) => r.code)
-      .filter((c) => !keep.has(c));
+    const idle = this.db.prepare("SELECT code FROM rooms WHERE last_used_at < ?").all(before) as { code: string }[];
+    const codes = new Set(idle.map((r) => r.code).filter((c) => !keep.has(c)));
+    const matches = this.db.prepare("SELECT room, home FROM matches").all() as { room: string; home: string }[];
+    for (const { room, home } of matches) if (!codes.has(room)) codes.delete(home);
+    for (const { room, home } of matches) if (!codes.has(home) && codes.delete(room)) this.matches.close(room);
     this.transaction(() => {
       for (const code of codes) {
         this.db.prepare("UPDATE rooms SET current_game = NULL WHERE code = ?").run(code);
@@ -219,7 +258,7 @@ export class Store {
         this.db.prepare("DELETE FROM rooms WHERE code = ?").run(code);
       }
     });
-    return codes.length;
+    return codes.size;
   }
 }
 
