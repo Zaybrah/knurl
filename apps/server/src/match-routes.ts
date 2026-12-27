@@ -30,15 +30,12 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   const isPlaying = (room: string) => store.currentGame(room)?.status === "active";
   const PLAYING = "You can do this between games";
 
-  /** An address that tries many keys or links gets no answer at all, also not about a right one. */
-  const mayTry = (req: FastifyRequest, reply: FastifyReply): boolean => {
-    if (!o.mayAsk(req, reply)) return false;
-    if (o.gate(req).allowsKey()) return true;
-    void refuse(reply.header("retry-after", "60"), 429, "Too many wrong tries; try again in a minute");
-    return false;
-  };
+  /** Only wrong keys and links are limited. A right one works always: others at that address may have tried wrong ones. */
   const wrong = (req: FastifyRequest, reply: FastifyReply) => {
-    o.gate(req).wrongKey();
+    const gate = o.gate(req);
+    if (!gate.allowsKey())
+      return refuse(reply.header("retry-after", "60"), 429, "Too many wrong tries; try again in a minute");
+    gate.wrongKey();
     return refuse(reply, 404, "No such match");
   };
   /** Only answers with something that fits: null, and a 400 sent, otherwise. */
@@ -77,7 +74,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   });
 
   app.post("/look", (req, reply) => {
-    if (!mayTry(req, reply)) return reply;
+    if (!o.mayAsk(req, reply)) return reply;
     const body = bodyOf(LookAtMatchSchema, req, reply);
     if (!body) return reply;
     if (!matches.isLink(body.room, body.link)) return wrong(req, reply);
@@ -86,7 +83,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   });
 
   app.post("/join", (req, reply) => {
-    if (!mayTry(req, reply)) return reply;
+    if (!o.mayAsk(req, reply)) return reply;
     const body = bodyOf(JoinMatchSchema, req, reply);
     if (!body) return reply;
     const { room, link, name, leaves } = body;
@@ -104,7 +101,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
 
   /** For a device at one of the boards, between games. Null, and an answer sent, when it isn't. */
   const atBoard = (req: FastifyRequest, reply: FastifyReply): { room: string; board: number } | null => {
-    if (!mayTry(req, reply)) return null;
+    if (!o.mayAsk(req, reply)) return null;
     const body = bodyOf(AtBoardSchema, req, reply);
     if (!body) return null;
     const board = matches.boardOf(body.room, body.key);

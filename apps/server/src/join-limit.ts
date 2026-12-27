@@ -53,7 +53,7 @@ export class JoinLimit {
         return isWithin(this.unknown, this.unknownPerMinute);
       },
       noSuchRoom: (): void => add(this.unknown),
-      /** Above the limit also a right key is refused, and in any room: otherwise it would stand out. */
+      /** Whether it may try another wrong one. A right key always works: nobody can guess one of 256 random bits. */
       allowsKey: (): boolean => isWithin(this.wrongKeys, this.wrongKeysPerMinute),
       wrongKey: (): void => add(this.wrongKeys),
       /** It is in the room, or just left it. */

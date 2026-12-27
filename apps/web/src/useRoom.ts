@@ -314,7 +314,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
       socket.onclose = (e) => {
         synced.current = false;
         if (stopped) return;
-        if (e.code === CLOSE_CODES.noRoom) return setStatus("no-room");
+        // The room of a match that is over is no room to come back to either.
+        if (e.code === CLOSE_CODES.noRoom || e.code === CLOSE_CODES.matchOver) return setStatus("no-room");
         if (e.code === CLOSE_CODES.roomFull) return setStatus("room-full");
         if (e.code === CLOSE_CODES.outdated) {
           // This page is about to be reloaded: keep what it could not send for the new one.

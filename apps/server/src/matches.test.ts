@@ -333,31 +333,79 @@ describe("coming in with a key", () => {
     expect(home()).toEqual([]);
   });
 
+  const start = (follows: string | null = null) => {
+    const config = { kind: "x01", players: ["Ann", "Bob"], startScore: 501, boards: [1, 2] };
+    return JSON.stringify({ type: "game.start", config, follows });
+  };
+
   it("what a device still sends after the match was closed counts for nothing", () => {
     const g = joined();
     const { hub, s, inbox, closed } = says(g, new JoinLimit(), g.key);
     g.matches.close("MATCH");
     hub.closeMatch("MATCH");
     expect(closed).toEqual([CLOSE.matchOver]);
-    const config = { kind: "x01", players: ["Ann", "Bob"], startScore: 501, boards: [1, 2] };
-    s.message(JSON.stringify({ type: "game.start", config, follows: null }));
-    expect(inbox.at(-1)).toMatchObject({ type: "error", code: "forbidden" });
-    expect(g.store.currentGame("MATCH")).toBeUndefined();
+    const heard = inbox.length;
+    s.message(start());
+    expect([inbox.length, g.store.currentGame("MATCH")]).toEqual([heard, undefined]);
   });
 
-  it("not after too many wrong ones: then also a right one is refused, for that address, for a minute", () => {
+  it.each([
+    ["starts a game", start(), 0],
+    ["throws in the one that was on", JSON.stringify({ type: "throw", dart: { segment: "T20" } }), 1],
+    ["only says that it is there", JSON.stringify({ type: "ping" }), 0],
+  ])("also when it was closed on another server, and a device here %s", (_name, message, games) => {
+    const g = joined();
+    const { s, closed, hub } = says(g, new JoinLimit(), g.key);
+    if (games) s.message(start());
+    const before = g.store.currentGame("MATCH")?.log.turns;
+    // Another device in the same room, that says nothing now.
+    const quiet: number[] = [];
+    const tv = hub.open({ send: () => undefined, close: (code) => quiet.push(code) });
+    tv.message(JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room: "MATCH", role: "scoreboard" }));
+    g.matches.close("MATCH");
+    s.message(message);
+    expect([closed, quiet]).toEqual([[CLOSE.matchOver], [CLOSE.matchOver]]);
+    expect(g.store.currentGame("MATCH")?.log.turns).toEqual(before);
+  });
+
+  it("after too many wrong ones an address is refused with another wrong one, for a minute, and never with a right one", () => {
     const g = joined();
     const clock = { now: 1_000_000 };
     const limit = new JoinLimit({ now: () => clock.now });
     for (let i = 0; i < 20; i++) expect(says(g, limit, `wrong-key-number-${i}`).closed).toEqual([]);
-    expect(says(g, limit, g.bobsKey)).toMatchObject({ welcome: undefined, closed: [CLOSE.later] });
-    expect(says(g, limit, g.bobsKey, "HOME").closed).toEqual([CLOSE.later]);
-    expect(says(g, limit, g.bobsKey, "MATCH", "5.6.7.8").welcome).toMatchObject({ board: 2 });
+    const wrong = "another-wrong-key";
+    expect(says(g, limit, wrong)).toMatchObject({ welcome: undefined, closed: [CLOSE.later] });
+    expect(says(g, limit, g.bobsKey).welcome).toMatchObject({ board: 2 });
+    // Without a key anybody can come in to watch, as before.
+    expect(says(g, limit).welcome).toBeDefined();
+    expect(says(g, limit, wrong, "MATCH", "5.6.7.8").welcome).toBeDefined();
     limit.cleanup();
     clock.now += 59_999;
-    expect(says(g, limit, g.bobsKey).closed).toEqual([CLOSE.later]);
+    expect(says(g, limit, wrong).closed).toEqual([CLOSE.later]);
     clock.now += 1;
+    expect(says(g, limit, wrong).welcome).toBeDefined();
+  });
+
+  it("also when that address tried too many rooms that aren't there", () => {
+    const g = joined();
+    const limit = new JoinLimit({ unknownPerMinute: 1 });
+    says(g, limit, undefined, "NONE");
     expect(says(g, limit, g.bobsKey).welcome).toMatchObject({ board: 2 });
+    const other = new JoinLimit({ unknownPerMinute: 1 });
+    says(g, other, undefined, "NONE");
+    for (const key of [undefined, "a-key-that-is-wrong"]) expect(says(g, other, key).closed).toEqual([CLOSE.later]);
+  });
+
+  it("the devices of a match that is over hear that, however often they come, and hold up nobody", () => {
+    const g = joined();
+    const keys = Array.from({ length: 8 }, () => g.matches.addKey("MATCH", 1)!);
+    g.matches.close("MATCH");
+    const next = g.matches.create("HOME", "MATCH2", "Ann's board") as { key: string };
+    const limit = new JoinLimit();
+    for (let i = 0; i < 5; i++) for (const key of keys) expect(says(g, limit, key).closed).toEqual([CLOSE.matchOver]);
+    expect(says(g, limit, next.key, "MATCH2").welcome).toMatchObject({ board: 1 });
+    // Nor did those count as wrong ones.
+    expect(says(g, limit, "a-key-that-is-wrong", "MATCH2").welcome).toBeDefined();
   });
 
   it("a right key never counts as a wrong one", () => {

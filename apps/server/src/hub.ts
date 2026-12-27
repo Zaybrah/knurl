@@ -406,12 +406,10 @@ export class Hub {
     if (room) this.broadcastMembers(room);
   }
 
-  /** Everybody has to leave, and what they still send counts for nothing. */
+  /** Everybody has to leave. What they still send counts for nothing: every message is looked at. */
   closeMatch(code: string): void {
-    for (const { conn, member } of this.rooms.get(code)?.members.values() ?? []) {
-      delete member.board;
+    for (const { conn } of this.rooms.get(code)?.members.values() ?? [])
       conn.close(CLOSE.matchOver, "the match is over");
-    }
   }
 
   /**
@@ -506,6 +504,9 @@ export class Hub {
           return error("bad-message", parsed.error, parsed.id);
         }
         const msg = parsed.value;
+        // Somebody can have stopped the match on another server, which knows nothing of the devices here.
+        if (joined && this.boardsOf(joined.room) && this.matches!.isClosed(joined.room.code))
+          return this.closeMatch(joined.room.code);
         if (msg.type === "ping") {
           // Every page sends these all the time, also when nothing else happens.
           if (joined?.room.toldTest) this.tellTestEvening(joined.room);
@@ -521,20 +522,24 @@ export class Hub {
         }
         if (msg.type === "hello") {
           if (joined) return error("bad-message", "Already joined", msg.id);
-          if (gate && (!gate.allows(msg.room) || (msg.key !== undefined && !gate.allowsKey())))
-            return conn.close(CLOSE.later, "try again later");
+          // A right key always gets in. Nobody can guess one, and others at the same address may have tried wrong ones.
+          const board = msg.key === undefined ? undefined : this.matches?.boardOf(msg.room, msg.key);
+          if (board === undefined && gate && !gate.allows(msg.room)) return conn.close(CLOSE.later, "try again later");
           if (!this.store.roomExists(msg.room)) {
             gate?.noSuchRoom();
             error("no-room", `Room ${msg.room} does not exist`, msg.id);
             return conn.close(CLOSE.noRoom, "no such room");
           }
+          // The keys of a match that is over don't work any more, but they are no wrong ones. The page has to stop trying.
           if (this.matches?.isClosed(msg.room)) return conn.close(CLOSE.matchOver, "the match is over");
+          if (gate && msg.key !== undefined && board === undefined && this.matches?.boards(msg.room)) {
+            if (!gate.allowsKey()) return conn.close(CLOSE.later, "try again later");
+            gate.wrongKey();
+          }
           const known = this.rooms.get(msg.room);
           // The device can come from another server, where the game went on.
           if (known) this.refresh(known);
           const room = this.room(msg.room);
-          const board = msg.key === undefined ? undefined : this.matches?.boardOf(room.code, msg.key);
-          if (msg.key !== undefined && board === undefined && this.boardsOf(room)) gate?.wrongKey();
           if ([...room.members.values()].filter((d) => d.member.board === board).length >= MAX_MEMBERS_PER_ROOM) {
             error("forbidden", "This room is full", msg.id);
             if (room.members.size === 0) this.rooms.delete(room.code);
