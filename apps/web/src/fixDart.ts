@@ -1,6 +1,7 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
 import { dartsLostBy, GameError, visitAfter, type Dart, type GameState, type Segment } from "@knurl/rules";
 import type { PhoneText, Question } from "./askFirst";
+import { isComputersTurn } from "./computersTurn";
 import { turnAt } from "./format";
 import { likelyAnswers } from "./likelyAnswers";
 
@@ -64,7 +65,7 @@ export const beginsWith = (all: readonly Segment[], first: readonly Segment[]) =
 /**
  * Whether the dart that somebody chose is still that one. "gone": there is none in its place, or it is another game.
  * "changed": the darts of that turn did, so another one can stand there now. `onlyNow`: a dart of a turn that is over
- * isn't there any more.
+ * isn't there any more, nor one of the computer.
  */
 export function stillChosen(
   { ref, was }: Chosen,
@@ -72,7 +73,7 @@ export function stillChosen(
   id: string | undefined,
   onlyNow = false,
 ): "there" | "gone" | "changed" {
-  const isOver = onlyNow && ref.turn !== game?.turnIndex;
+  const isOver = onlyNow && (ref.turn !== game?.turnIndex || isComputersTurn(game));
   const now = ref.game === id && !isOver ? dartsOf(game, ref.turn) : [];
   if (now[ref.index] === undefined) return "gone";
   return beginsWith(now, was) ? "there" : "changed";
@@ -130,10 +131,13 @@ export function outcome(
   return { now, fixed: { text, putBack: { ...ref, dart, now, again: !to && isOn } } };
 }
 
-/** `game`: what the page shows of the game with this `id`. */
-export function canPutBack(back: PutBack, game: GameState, id: string | undefined): boolean {
-  const darts = dartsOf(game, back.turn);
-  if (back.game !== id || !beginsWith(darts, back.now)) return false;
+/** `game`: what the page shows of it. */
+export function canPutBack(back: PutBack, snapshot: GameSnapshot, game: GameState): boolean {
+  const { turn, index, dart, now, again } = back;
+  const darts = dartsOf(game, turn);
+  if (back.game !== snapshot.id || !beginsWith(darts, now)) return false;
   // A turn that is over has three, or was closed by its last dart.
-  return !back.again || (!game.turnClosed && darts.length === back.now.length);
+  if (again) return !game.turnClosed && darts.length === now.length;
+  // It can end the visit again, and then what was thrown since would go. Nobody asks here.
+  return known(() => dartsLostBy(fromSnapshot(snapshot), turn, index, dart))?.darts === 0;
 }

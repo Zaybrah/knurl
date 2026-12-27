@@ -22,10 +22,12 @@ import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type E
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
+import { computersTurn, type ComputersTurn } from "../computersTurn";
 import { dartMissing, peopleFinish } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
+import { turnState, x01State } from "../turnState";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
@@ -151,9 +153,19 @@ export function Scoreboard({ code }: { code: string }) {
           </div>
         </div>
       ) : game.legWinner !== null ? (
-        <LegWon game={game} check={check} onNext={() => send({ type: "takeout" })} />
+        <LegWon
+          game={game}
+          check={check}
+          // After its own leg nobody has darts to take out, and a TV often has no mouse.
+          onPhone={
+            computersTurn(game, null) === "won" &&
+            !room.members.some((m) => m.role === "remote") &&
+            room.members.some((m) => m.role === "camera")
+          }
+          onNext={() => send({ type: "takeout" })}
+        />
       ) : game.kind === "x01" ? (
-        <X01Stage game={game} news={news} camera={camera} />
+        <X01Stage game={game} news={news} camera={camera} computer={computersTurn(game, room.waitsForDarts)} />
       ) : game.kind === "cricket" ? (
         <CricketStage game={game} news={news} />
       ) : (
@@ -290,21 +302,26 @@ function Device({ role, title, line, ink, saves }: Pick<Entry, "role" | "title" 
   );
 }
 
-/** What to do now. `news`: what the cameras ask of people goes before that. */
-const turnState = (game: GameState, thrown: number, news: string | null) =>
-  news ?? (game.turnClosed ? "Take the darts out" : `Dart ${thrown + 1} of 3`);
-
 /** X01: the thrower on the left with the big score, everyone else in the rail. */
-/** `camera`: its window stands in the rail, and what stood there makes way. */
-function X01Stage({ game, news, camera }: { game: X01State; news: string | null; camera: boolean }) {
+/** `camera`: its window stands in the rail, and what stood there makes way. `computer`: what it does, when it is up. */
+function X01Stage({
+  game,
+  news,
+  camera,
+  computer,
+}: {
+  game: X01State;
+  news: string | null;
+  camera: boolean;
+  computer: ComputersTurn | null;
+}) {
   const players = game.log.config.players;
   const inRows = players.length >= 4 || (camera && players.length === 3);
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const stats = playerStats(game);
   const thrown = current.darts.length;
-  const bust = current.bust && !news;
-  const state = bust ? "Bust" : turnState(game, thrown, news);
+  const state = x01State(game, news, computer);
   const remaining = game.remaining[p]!;
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   const lastScore = (i: number) => {
@@ -319,7 +336,7 @@ function X01Stage({ game, news, camera }: { game: X01State; news: string | null;
             {players[p]}
           </h1>
           <MatchLegs game={game} player={p} {...(inRows && { room: ROW_LEGS })} />
-          <span className={`tv-state${bust ? " is-bad" : ""}`}>{state}</span>
+          <span className={`tv-state${state.is ? ` is-${state.is}` : ""}`}>{state.text}</span>
         </div>
         <span data-testid={`score-${p}`}>
           <Score size="tv-l" value={remaining} label={`${players[p]}, ${remaining} left`} />

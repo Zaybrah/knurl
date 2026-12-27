@@ -54,7 +54,12 @@ async function setup() {
   };
   const signal = { aborted: false, addEventListener: () => undefined, removeEventListener: () => undefined };
   await model.start({ video: {}, emit, signal });
-  const state = () => ({ id: now.id, summary: { turnIndex: now.turn } }) as unknown as GameSnapshot;
+  const state = () =>
+    ({
+      id: now.id,
+      config: { kind: "x01" },
+      summary: { turnIndex: now.turn, currentPlayer: 0 },
+    }) as unknown as GameSnapshot;
   /** Someone on another device does this. */
   const does = (command: string, next: Partial<typeof now>, role = "remote") => {
     now = { ...now, seq: now.seq + 1, ...next };
