@@ -22,6 +22,7 @@ import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
 import { computersTurn, remoteSays } from "../computersTurn";
 import { dartMissing, peopleFinish } from "../counting";
+import { tapOnRemote, useNoneCounts } from "../notCounting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
 import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
@@ -141,6 +142,8 @@ export function Remote({ code }: { code: string }) {
   );
   const game = view?.game ?? null;
   const shownCameras = useShownCameras(room.members, LOST_IN_GAME_MS);
+  const counts = snapshot && game && !game.finished && !room.testEvening;
+  const none = useNoneCounts(room.members, shownCameras, counts ? { game: snapshot.id, turn: game.turnIndex } : null);
   // Two-tap correction: tap a dart slot, then what it was: in the row below the board, or on the board.
   const fix = useFixDart<SlotRef>(room, game);
   const { selected } = fix;
@@ -320,7 +323,9 @@ export function Remote({ code }: { code: string }) {
   // Not once something was tapped here that is still on its way: that answers it.
   const asksOut = room.dartsOut === game.turnIndex && room.pending.length === 0;
   const finish =
-    !room.testEvening && game.legWinner === null && peopleFinish(room.members, shownCameras, game.turnIndex);
+    !room.testEvening && game.legWinner === null && peopleFinish(room.members, shownCameras, game.turnIndex)
+      ? tapOnRemote(1, totalMode)
+      : none && !game.turnClosed && computer === null && tapOnRemote(current.darts.length, totalMode);
   // There is no board to tap on in Total mode.
   const missing =
     !room.testEvening &&
@@ -580,7 +585,7 @@ export function Remote({ code }: { code: string }) {
                       : looksBack
                         ? `${players[inSlots.player]}'s last visit. Tap the wrong dart, or Last visit to go back.`
                         : finish
-                          ? "The camera isn't counting this turn. Tap the rest, then press Next player."
+                          ? finish
                           : asksOut && !game.turnClosed
                             ? "Darts out? Press Next player. If not, throw on."
                             : missing

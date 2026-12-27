@@ -13,11 +13,12 @@ for (const [size, viewport] of Object.entries(PLAYING))
     const p = await phone(browser, { viewport, chose: "model" });
     const picture = p.camera.locator(".camera-picture");
     const empty = p.camera.getByRole("button", { name: "The board is empty: count again" });
-    // In landscape there is no room for the line beside so small a picture.
+    const asks = p.camera.getByRole("button", { name: "Board empty? Count again" });
+    // In landscape there is no room for the line beside so small a picture, except for this question.
     const says = async (status: string, line: string) => {
       await expect(p.status).toHaveText(status);
       await expect(p.line).toHaveText(line);
-      if (line) await expect(p.line).toBeVisible({ visible: viewport.height > 500 });
+      if (line) await expect(p.line).toBeVisible({ visible: viewport.height > 500 || status === "Board empty?" });
       return p.nameAt();
     };
     await expect(p.counts).toContainText("Dart seen", { timeout: 30_000 });
@@ -37,10 +38,16 @@ for (const [size, viewport] of Object.entries(PLAYING))
       return { stretch: fontStretch, room: menu.clientWidth - 24 - text };
     });
     expect(room.room, JSON.stringify(room)).toBeGreaterThanOrEqual(0);
-    await p.camera.waitForTimeout(25_000);
+    await p.camera.waitForTimeout(10_000);
     await expect(p.status).toHaveText("Take all darts out");
     await expect(p.status).toHaveText("Board empty?", { timeout: 10_000 });
-    expect(await says("Board empty?", "Tap below, or see Camera settings.")).toBeCloseTo(name, 0);
+    expect(await says("Board empty?", "If so, press here. If not, tap below.")).toBeCloseTo(name, 0);
+    // What people press covers the line too.
+    const area = await asks.evaluate((e) => {
+      const { height } = getComputedStyle(e, "::after");
+      return parseFloat(height);
+    });
+    expect(area).toBeGreaterThanOrEqual(47.5);
     await expect(picture).toHaveClass(/is-neutral/);
     // It is the first thing under Camera settings.
     const settings = p.camera.getByTestId("camera-settings").locator(".stack").first();
@@ -54,11 +61,20 @@ for (const [size, viewport] of Object.entries(PLAYING))
     await shot(p.camera, `board-empty-${size}`);
 
     // Then the settings close, and people see that it worked. A keyboard goes on where it was.
-    await empty.click();
+    if (size === "390x844") await empty.click();
+    else {
+      // The quick way is the status itself, and there the settings are closed.
+      await p.camera.getByText("Camera settings", { exact: true }).click();
+      await asks.scrollIntoViewIfNeeded();
+      const line = (await p.line.boundingBox())!;
+      await p.camera.mouse.click(line.x + 10, line.y + line.height - 4);
+      await expect(p.camera.locator("#camera-says")).toBeFocused();
+      await expect(asks).toHaveCount(0);
+    }
     expect(await says("Counting darts", "")).toBeCloseTo(name, 0);
     await expect(p.status).toBeInViewport({ ratio: 1 });
     await expect(p.camera.getByTestId("camera-settings")).not.toHaveAttribute("open");
-    await expect(p.camera.getByText("Camera settings", { exact: true })).toBeFocused();
+    if (size === "390x844") await expect(p.camera.getByText("Camera settings", { exact: true })).toBeFocused();
     await expect(picture).toHaveClass(/is-ok/);
     await expect(empty).toHaveCount(0);
     // What it took for a dart stays where it is and doesn't count, and nobody's turn ended.
@@ -119,7 +135,7 @@ test("asks for darts that stay in after another camera ended the turn, once peop
   await p.ctx.close();
 });
 
-test("asks whether the board is empty when it keeps waiting for that, but not while people tap the turn", async ({
+test("asks whether the darts are out when it keeps waiting for that after a whole turn, but not while people tap it", async ({
   browser,
 }) => {
   test.setTimeout(120_000);
@@ -138,15 +154,12 @@ test("asks whether the board is empty when it keeps waiting for that, but not wh
   for (let i = 0; i < 2; i++) await miss.click();
   await expect(p.status).toHaveText("Take the darts out");
   await expect(p.line).toHaveText("Then the camera counts.");
-  await expect(p.status).toHaveText("Board empty?", { timeout: 35_000 });
-  await expect(p.line).toHaveText("See Camera settings.");
-  await p.camera.getByText("Camera settings", { exact: true }).click();
-  const player = await p.camera.getByTestId("camera-player").textContent();
-  await p.camera.getByRole("button", { name: "The board is empty: count again" }).click();
-  // The turn is still complete, and a person ends it.
+  // Not that the board is empty: that would leave the turn on.
+  await p.camera.waitForTimeout(25_000);
   await expect(p.status).toHaveText("Take the darts out");
-  await expect(p.line).toBeEmpty();
-  await expect(p.camera.getByTestId("camera-player")).toHaveText(player!);
+  await expect(p.status).toHaveText("Darts out?", { timeout: 10_000 });
+  await expect(p.line).toHaveText("Press Darts out before the next throw.");
+  await expect(p.camera.getByRole("button", { name: /Board empty|board is empty/ })).toHaveCount(0);
   await p.camera.getByRole("button", { name: "Darts out" }).click();
   await expect(p.status).toHaveText("Counting darts");
   await p.ctx.close();
@@ -222,7 +235,8 @@ test("says that people can tap when the camera has a problem, but not without a 
   const texts = [
     ["Starting", "Darts don't count yet. Tap them below."],
     ["Take all darts out", "Not counted? Tap below."],
-    ["Board empty?", "Tap below, or see Camera settings."],
+    ["Board empty?", "If so, press here. If not, tap below."],
+    ["Darts out?", "Press Darts out before the next throw."],
     ["Counting darts", "Tap darts below, or aim the phone at the bull."],
     ["Counting darts", "Tap darts below, or move the phone closer."],
     ["Counting darts", "Tap darts below, or move the phone to the front."],

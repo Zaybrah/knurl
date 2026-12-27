@@ -1,6 +1,6 @@
 import type { Member } from "@knurl/protocol";
 import { expect, it } from "vitest";
-import { camerasText, lostText, othersCountText, remoteTestText, twentyText } from "./Bars";
+import { camerasText, checkPhoneText, lostText, noneCountsText, othersCountText, remoteTestText } from "./Bars";
 
 let n = 0;
 const device = (role: Member["role"], more: Partial<Member> = {}): Member => ({ clientId: `c${n++}`, role, ...more });
@@ -40,9 +40,21 @@ it("says how many cameras can't see the board, and in short beside the text abou
 it("asks to check the phone when one isn't sure where the 20 is, but not on a test evening", () => {
   const [sure, unsure] = [camera(), camera()];
   const doubts = (m: Member) => m === unsure;
-  expect(twentyText([sure, unsure], doubts, false)).toBe("Check the camera phone");
-  expect(twentyText([sure, unsure], doubts, true)).toBeNull();
-  expect(twentyText([sure], doubts, false)).toBeNull();
+  expect(checkPhoneText([sure, unsure], doubts, false)).toBe("Check the camera phone");
+  expect(checkPhoneText([sure, unsure], doubts, true)).toBeNull();
+  expect(checkPhoneText([sure], doubts, false)).toBeNull();
+  // Or when it keeps seeing something in the board.
+  const asks = device("camera", { camera: { status: "starting", asksEmpty: true } });
+  expect(checkPhoneText([sure, asks], () => false, false)).toBe("Check the camera phone");
+  expect(checkPhoneText([sure, asks], () => false, true)).toBeNull();
+});
+
+it("says that no camera counts, for one and for more, and in short beside the text about pictures", () => {
+  const says = (none: boolean, ...members: Member[]) =>
+    [false, true].map((short) => noneCountsText([device("scoreboard"), ...members, tapping()], none, short));
+  expect(says(false, camera())).toEqual([null, null]);
+  expect(says(true, camera())).toEqual(["Camera: not counting", "Not counting"]);
+  expect(says(true, camera(), camera())).toEqual(["No camera is counting", "None is counting"]);
 });
 
 it("says on a camera page that others count too", () => {

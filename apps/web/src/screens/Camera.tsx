@@ -147,7 +147,7 @@ export function Camera({ code }: { code: string }) {
   const [unavailable, setUnavailable] = useState(false);
   /** The camera hasn't known for a few seconds now if the darts are out: the others in the room can say so as well. */
   const [asksDartsOut, setAsksDartsOut] = useState(false);
-  /** The page asks whether the board is empty: the camera keeps seeing something in it, and doesn't count all darts. */
+  /** The camera keeps seeing something in the board that should be out, and doesn't count all darts. */
   const [asksEmpty, setAsksEmpty] = useState(false);
   // Everyone in the room is told, also before the first picture. Without the model there are none.
   const saving = useSyncExternalStore(

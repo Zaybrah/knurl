@@ -101,9 +101,20 @@ export function lostText(members: Member[], shown: Shown, testEvening: boolean, 
   return `${lost} of ${cameras.length}${short ? "" : " cameras"} can't see the board`;
 }
 
-/** What people have to do, or null. Before what `lostText` says: then nothing counts, and nobody sees why. */
-export function twentyText(members: Member[], doubts: (m: Member) => boolean, testEvening: boolean): string | null {
-  return !testEvening && members.some(doubts) ? "Check the camera phone" : null;
+/**
+ * What people have to do, or null. Before what the others say: then nothing counts, or not every dart, and nobody sees why.
+ * `doubts`: which cameras haven't been sure for a while where the 20 is.
+ */
+export function checkPhoneText(members: Member[], doubts: (m: Member) => boolean, testEvening: boolean): string | null {
+  const asks = members.some((m) => doubts(m) || m.camera?.asksEmpty);
+  return !testEvening && asks ? "Check the camera phone" : null;
+}
+
+/** While no camera counts (see useNoneCounts). `short` when it stands beside the text about pictures. */
+export function noneCountsText(members: Member[], none: boolean, short = false): string | null {
+  if (!none) return null;
+  if (members.filter(isActive).length > 1) return short ? "None is counting" : "No camera is counting";
+  return short ? "Not counting" : "Camera: not counting";
 }
 
 /** Under Camera settings, for someone who wonders whether two phones count a dart twice. Null when it is the only one. */
@@ -166,15 +177,22 @@ export function DeviceDots({
   room: { members, testEvening },
   shown,
   doubts,
+  none,
 }: {
   room: RoomConnection;
   shown: Shown;
+  /** No camera counts, for a while now: see useNoneCounts. */
+  none: boolean;
   /** Which cameras aren't sure where the 20 is: see useDoubtsTwenty. */
   doubts: (m: Member) => boolean;
 }) {
   const has = (role: Member["role"]) => members.some((m) => m.role === role);
   const pictures = picturesText(members, testEvening);
-  const lost = twentyText(members, doubts, testEvening) ?? lostText(members, shown, testEvening, pictures !== null);
+  const short = pictures !== null;
+  const lost =
+    checkPhoneText(members, doubts, testEvening) ??
+    noneCountsText(members, none, short) ??
+    lostText(members, shown, testEvening, short);
   const cameraName = (!pictures && lost) || camerasText(members, testEvening);
   return (
     <>
