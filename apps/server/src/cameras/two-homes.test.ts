@@ -428,9 +428,17 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
       }
       continue;
     }
+    // Or takes back the last dart, just before the turn is over.
+    if (s.turnClosed && chance(0.05)) {
+      const last = s.turns[s.turnIndex]!.darts.at(-1) as Dart;
+      up.remote.send({ type: "undo" });
+      if (last.x !== undefined && last.y !== undefined) removed.add(place({ x: last.x, y: last.y }));
+      continue;
+    }
     if (chance(0.06) && thrownEarly < 2) {
       thrownEarly++;
-      const isOver = s.turnClosed || furthest > s.turnIndex;
+      const waits = g.ann.state().held?.turn === s.turnIndex + 1;
+      const isOver = s.turnClosed || furthest > s.turnIndex || waits;
       const isNext = boards[(s.currentPlayer + 1) % boards.length] === other.board;
       const mayBe = isOver && isNext ? s.turnIndex + 1 : undefined;
       throwAt(
