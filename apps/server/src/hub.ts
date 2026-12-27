@@ -331,6 +331,9 @@ export class Hub {
             error("no-room", `Room ${msg.room} does not exist`, msg.id);
             return conn.close(CLOSE.noRoom, "no such room");
           }
+          const known = this.rooms.get(msg.room);
+          // The device can come from another server, where the game went on.
+          if (known) this.refresh(known);
           const room = this.room(msg.room);
           if (room.members.size >= MAX_MEMBERS_PER_ROOM) {
             error("forbidden", "This room is full", msg.id);
@@ -562,8 +565,28 @@ export class Hub {
     return room;
   }
 
+  /**
+   * Takes the game from the database when that is another one than in memory, and tells everyone. While an update is going
+   * on two servers run, and some devices can still play on the other one. Returns whether it was another one.
+   */
+  private refresh(room: Room): boolean {
+    const saved = this.store.currentGame(room.code);
+    const same =
+      saved?.id === room.game?.id &&
+      (!saved || !room.game || JSON.stringify(saved.log.turns) === JSON.stringify(room.game.log.turns));
+    if (same) return false;
+    room.game = saved ? { id: saved.id, log: saved.log } : null;
+    // As after a restart: what the cameras saw was about the game as this server knew it.
+    room.cameras = new CameraVisits();
+    this.gameChanged(room);
+    return true;
+  }
+
   /** Validates and saves a command, and only then changes the room, so memory never runs ahead of the database. */
   private apply(room: Room, cmd: GameCommand): void {
+    const moved = () => new HubError("game-moved", "The game moved on before this was sent");
+    // Both leave the game that is on: only when that is the one on the screen of who asks.
+    if ((cmd.type === "game.start" || cmd.type === "game.abandon") && this.refresh(room)) throw moved();
     if (cmd.type === "game.start") {
       const log = newGame(cmd.config);
       const abandon = room.game && !gameState(room.game.log).finished ? room.game.id : null;
@@ -591,7 +614,7 @@ export class Hub {
         cmd.expect.turn !== s.turnIndex ||
         cmd.expect.darts !== darts
       ) {
-        throw new HubError("game-moved", "The game moved on before this was sent");
+        throw moved();
       }
     }
     let log: GameLog;
@@ -623,12 +646,16 @@ export class Hub {
         log = undo(game.log);
         break;
     }
-    this.save(game, log);
+    this.save(room, game, log);
   }
 
-  private save(game: { id: string; log: GameLog }, log: GameLog): void {
+  /** Refused, with the game as it is now for everyone, when another server saved it since. */
+  private save(room: Room, game: { id: string; log: GameLog }, log: GameLog): void {
     const s = gameState(log);
-    this.store.updateGame(game.id, log.turns, s.finished ? "finished" : "active", s.winner);
+    if (!this.store.updateGame(game.id, game.log.turns, log.turns, s.finished ? "finished" : "active", s.winner)) {
+      this.refresh(room);
+      throw new HubError("game-moved", "The game moved on before this was sent");
+    }
     game.log = log;
   }
 
@@ -649,6 +676,10 @@ export class Hub {
     const connected = (id: string) => room.members.has(id);
     if (cmd.type === "takeout" && !cmd.view) {
       if (room.cameras.alreadyEnded(member, s, game.id, connected)) return { result: "late" };
+      if (room.cameras.areNobodys && !isTap(cmd)) {
+        room.cameras.boardIsEmpty(s.turnIndex);
+        return { result: "late" };
+      }
       // Also "Darts out" tapped on a camera page: it doesn't make that phone a camera that is watching, and as a
       // person's choice it never waits for one that is.
       room.cameras.boardIsEmpty(s.turnIndex);
@@ -658,11 +689,14 @@ export class Hub {
     }
     const now = this.now();
     const othersWatching = room.cameras.othersWatching(member, game.id, now, connected);
-    const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     const { expect } = cmd;
     const joined = room.members.get(member)?.joined ?? 0;
     const seen = cmd.view?.seq;
     const queued = seen !== undefined && seen < joined;
+    if (cmd.type === "takeout" && queued && !othersWatching && expect?.game === game.id) {
+      room.cameras.wasAway(expect.turn, s.turnIndex, seen);
+    }
+    const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     // Behind a report that was refused. For a camera that was offline that may be a takeout that didn't happen, and
     // then this is about an earlier player's darts. Another camera knows better; without one, this is all there is.
     const others = [...room.members.values()].some(
@@ -707,6 +741,7 @@ export class Hub {
 
     const moved = () => new HubError("game-moved", "The game moved on before this was sent");
     if (!cmd.view && expect && (afterMissing || expect.game !== game.id || expect.turn !== s.turnIndex)) throw moved();
+    if (!cmd.view && room.cameras.areNobodys) throw moved();
     // Made without knowing the darts that are there now: it can be one of them, but not a new one.
     const crossed = !cmd.view && expect !== undefined && expect.darts !== dartsIn(s.log.turns[s.turnIndex]!);
     if (cmd.view && visit.isNew && room.cameras.isFromLastTurn(cmd.view.id, sighting, s, game.id)) {
@@ -752,7 +787,7 @@ export class Hub {
     const merge = room.cameras.current(s);
     try {
       const { log, applied } = applyChanges(game.log, s.turnIndex, changes, (i) => merge.isByPerson(i));
-      if (applied.length > 0) this.save(game, log);
+      if (applied.length > 0) this.save(room, game, log);
       return applied;
     } finally {
       const turn = gameState(game.log).log.turns[s.turnIndex];

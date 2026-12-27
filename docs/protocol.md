@@ -113,6 +113,8 @@ Starts a new game in the room, replacing any unfinished one.
 
 1–6 players, names of 1–24 characters. `legs` makes it a match: first to that many legs (1–11). Defaults: `legs` 1, `inMode` `straight`, `outMode` `double`, `mode` `standard`. `outMode` `double` finishes on a double or the double bull. `master` also allows trebles, and `straight` allows any segment. In cut-throat Cricket, extra marks score points for the opponents who have not closed that number.
 
+**The computer** can be one of the players in X01, with at least one person: `"computer": { "player": 1, "average": 40 }` in the config. `player` is its index in `players`, and `average` is how good it is: what it scores with three darts on average, a whole number from 20 to 100. Its name is an ordinary name and says nothing. Its darts can't be corrected. The field is optional: a page that doesn't know it shows a usual player.
+
 Practice games:
 
 - **`clock`** (Around the Clock): each player hits 1 to 20, then the bull, one hit per target. `mode` says which hits count: `any` (default; any segment of the number), `doubles` or `trebles` (the bull: the double bull in both). The first to hit the bull wins the leg. `legs` works as in X01.
@@ -168,11 +170,11 @@ Replaces any dart in the game: `turn` is the 0-based turn number in the game, `i
 { "type": "correct", "turn": 4, "index": 1, "dart": { "segment": "S20" } }
 ```
 
-The game is recomputed from the corrected darts. If a corrected dart now busts or wins, later darts in that turn are dropped, and a win also drops the later turns. If a past turn is no longer closed, it is filled with misses.
+The game is recomputed from the corrected darts. If a corrected dart now busts or wins, later darts in that turn are dropped, and a win also drops the later turns. So does a leg that isn't won any more: the turns after it go, and that leg goes on with the player who seemed to win it. Otherwise their darts could go to another player. If a past turn is no longer closed, it is filled with misses. Darts of a turn that goes like that can still be in the board: until a camera has seen it empty, nothing that a camera reports counts for the turn that is back, and that takeout doesn't end it. `dartsLostBy` in `packages/rules` says beforehand how many later darts a correction takes away.
 
 ### `undo`
 
-Removes the last dart or entered visit, or, at the start of a turn, undoes the takeout (and the misses it filled in), going back past any turns sat out in Bob's 27. Darts inside an entered visit cannot be corrected.
+Removes the last dart or entered visit, or, at the start of a turn, undoes the takeout (and the misses it filled in), going back past any turns sat out in Bob's 27. In a game with the computer it goes back past the computer's whole turn, also during it, to the last turn of a person; without one the answer is `nothing-to-undo`. Darts inside an entered visit cannot be corrected.
 
 ### `game.abandon`
 
