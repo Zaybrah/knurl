@@ -1,7 +1,7 @@
 import { gameState, newGame, takeout, throwDart, type GameLog, type Segment } from "@knurl/rules";
 import { expect, it } from "vitest";
 import { computersTurn } from "./computersTurn";
-import { x01State } from "./turnState";
+import { matchState } from "./turnState";
 
 const start = (startScore = 501, players = ["Ann", "Computer", "Bob"]): GameLog =>
   newGame({
@@ -11,7 +11,7 @@ const start = (startScore = 501, players = ["Ann", "Computer", "Bob"]): GameLog 
 const darts = (log: GameLog, ...segments: Segment[]) => segments.reduce((g, segment) => throwDart(g, { segment }), log);
 const says = (log: GameLog, news: string | null = null, waits: number | null = null) => {
   const game = gameState(log);
-  const { text, is } = x01State(game, news, computersTurn(game, waits));
+  const { text, is } = matchState(game, news, computersTurn(game, waits));
   return is ? `${text} (${is})` : text;
 };
 

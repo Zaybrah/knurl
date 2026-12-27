@@ -1,6 +1,6 @@
 import { newGame, gameState, takeout, throwDart, type GameLog } from "@knurl/rules";
 import { expect, it } from "vitest";
-import { COMPUTERS_TURN, computersTurn, DOUBLE_TAP_MS, doubleTap, REMOTE_HINT } from "./computersTurn";
+import { cameraSays, computersTurn, DOUBLE_TAP_MS, doubleTap, remoteSays } from "./computersTurn";
 
 const start = (startScore = 501, legs = 1): GameLog =>
   newGame({
@@ -55,10 +55,25 @@ it("says when a leg or a match has no room for another turn", () => {
   expect(now(misses(300))).toBe("leg-full");
   // In Ann's own turn Next says so.
   expect(now(misses(299))).toBeNull();
-  expect(COMPUTERS_TURN["leg-full"]).toEqual({
+  expect(cameraSays("leg-full", 2)).toEqual({
     ...{ status: "Leg too long", line: "It has 300 turns. End the game on a remote." },
   });
-  expect(REMOTE_HINT["match-full"]).toBe("This match has reached 1,500 turns. End the game under Game options.");
+  expect(remoteSays("match-full", 2)).toBe("This match has reached 1,500 turns. End the game under Game options.");
+});
+
+it("gives a leg of more players more turns, and says how many", () => {
+  const four = (turns: number) => {
+    const config = { ...start().config, players: ["A", "B", "C", "D"] };
+    return now({
+      ...misses(turns),
+      config: { ...config, computer: { player: (turns - 1) % 4, average: 40 } } as GameLog["config"],
+    });
+  };
+  expect(four(300)).toBe("throws");
+  expect(four(599)).toBe("throws");
+  expect(four(600)).toBe("leg-full");
+  expect(cameraSays("leg-full", 4).line).toBe("It has 600 turns. End the game on a remote.");
+  expect(remoteSays("leg-full", 4)).toBe("This leg has reached 600 turns. End the game under Game options.");
 });
 
 it("counts the turns of a leg from its own start, and all of them for the match", () => {

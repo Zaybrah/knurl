@@ -25,6 +25,10 @@ it("begins with two places, or with who played last, also when that was the comp
   const last = x01(["Computer 70", "Ann"], { player: 0, average: 70 });
   expect(rowsFrom(last)).toEqual([{ average: 70 }, { name: "Ann" }]);
   expect(averageFrom(last)).toBe(70);
+  // Also from Cricket, where no page offers it yet.
+  const cricket = { kind: "cricket", players: ["Ann", "Computer 60"], mode: "standard", legs: 1 } as const;
+  const withIt = { ...cricket, players: [...cricket.players], computer: { player: 1, average: 60 } };
+  expect([rowsFrom(withIt), averageFrom(withIt)]).toEqual([[{ name: "Ann" }, { average: 60 }], 60]);
   // The name says nothing.
   expect(rowsFrom(x01(["Ann", "Computer 40"]))).toEqual(names("Ann", "Computer 40"));
   expect(rowsFrom({ kind: "cricket", players: ["Ann"], mode: "standard", legs: 1 })).toEqual(names("Ann"));
@@ -65,7 +69,7 @@ it("starts the game with everyone who has a name, and says where the computer is
   expect(playersOf(names(" Ann ", "", "Bob"), true)).toEqual({ players: ["Ann", "Bob"] });
   const rows = [{ name: "" }, { name: "Ann" }, { average: 60 }];
   expect(playersOf(rows, true)).toEqual({ players: ["Ann", "Computer 60"], computer: { player: 1, average: 60 } });
-  // In Cricket and practice it stays out.
+  // In practice it stays out.
   expect(playersOf(rows, false)).toEqual({ players: ["Ann"] });
   // Somebody has to play.
   expect(playersOf([{ name: " " }, its], true)).toBeNull();

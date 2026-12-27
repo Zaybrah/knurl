@@ -59,6 +59,18 @@ const LegsSchema = z.number().int().min(1).max(MAX_LEGS).default(1);
 
 const PlayersSchema = z.array(z.string().trim().min(1).max(24)).min(MIN_PLAYERS).max(MAX_PLAYERS);
 
+/** One of the players is the computer. A page from before this leaves it out, and shows a usual player. */
+const ComputerSchema = z
+  .object({
+    player: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_PLAYERS - 1),
+    average: z.number().int().min(MIN_COMPUTER_AVERAGE).max(MAX_COMPUTER_AVERAGE),
+  })
+  .optional();
+
 export const GameConfigSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("x01"),
@@ -67,23 +79,14 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
     inMode: z.enum(["straight", "double"]).default("straight"),
     outMode: z.enum(["double", "master", "straight"]).default("double"),
     legs: LegsSchema,
-    /** One of the players is the computer. A page from before this leaves it out, and shows a usual player. */
-    computer: z
-      .object({
-        player: z
-          .number()
-          .int()
-          .min(0)
-          .max(MAX_PLAYERS - 1),
-        average: z.number().int().min(MIN_COMPUTER_AVERAGE).max(MAX_COMPUTER_AVERAGE),
-      })
-      .optional(),
+    computer: ComputerSchema,
   }),
   z.object({
     kind: z.literal("cricket"),
     players: PlayersSchema,
     mode: z.enum(["standard", "cutthroat"]).default("standard"),
     legs: LegsSchema,
+    computer: ComputerSchema,
   }),
   z.object({
     kind: z.literal("clock"),

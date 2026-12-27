@@ -24,13 +24,24 @@ it("offers the computer in X01, once", () => {
   expect(again).toContain("Remove the computer");
 });
 
-it("doesn't offer it in Cricket and practice", () => {
-  const cricket = html({ kind: "cricket", players: ["Ann"], mode: "standard", legs: 1 });
+it("offers it in Cricket too, and says what the level means there", () => {
+  const cricket = { kind: "cricket", players: ["Ann", "Computer 60"], mode: "standard", legs: 1 } as const;
+  expect(html({ ...cricket, players: ["Ann", "Bob"] })).toContain("Add the computer");
+  const again = html({ ...cricket, players: [...cricket.players], computer: { player: 1, average: 60 } });
+  expect(again).not.toContain("Add the computer");
+  expect(again).toContain("Level: average 60");
+  const about =
+    "About as good as somebody who averages 60 in 501. That&#x27;s an estimate, and one leg can be better or worse.";
+  expect(again).toContain(about);
+  expect(again).not.toContain("Its average with three darts");
+  expect(html(x01)).toContain("Its average with three darts");
+  expect(html(x01)).not.toContain("About as good as");
+});
+
+it("doesn't offer it in practice", () => {
   const practice = html({ kind: "clock", players: ["Ann"], mode: "any", legs: 1 });
-  for (const page of [cricket, practice]) {
-    expect(page).toContain("Add player");
-    expect(page).not.toContain("Add the computer");
-  }
+  expect(practice).toContain("Add player");
+  expect(practice).not.toContain("Add the computer");
 });
 
 it("says after a leg that there is a button on the phone, when that is the only one within reach", () => {

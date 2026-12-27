@@ -6,7 +6,7 @@ import {
   gameState,
   generatorFor,
   isComputer,
-  MAX_TURNS_PER_LEG,
+  maxTurnsPerLeg,
   segmentAt,
   segmentCenter,
   type GameLog,
@@ -703,17 +703,65 @@ describe("when something goes wrong", () => {
     const g = setup();
     const { id, config } = g.phone.state().game!;
     const visit = [1, 2, 3].map(() => ({ segment: "MISS" as const }));
-    const almost = Array.from({ length: MAX_TURNS_PER_LEG - 1 }, () => visit);
+    const almost = Array.from({ length: maxTurnsPerLeg(2) - 1 }, () => visit);
     g.store.updateGame(id, [[]], almost, "active", null);
     g.restart();
     expect(config.players[g.player()]).toBe("Ann");
     g.next();
     vi.advanceTimersByTime(60_000);
     const full = () => g.phone.state().game!;
-    expect([full().turns.length, full().summary.turnClosed, g.player()]).toEqual([MAX_TURNS_PER_LEG, true, 1]);
+    expect([full().turns.length, full().summary.turnClosed, g.player()]).toEqual([maxTurnsPerLeg(2), true, 1]);
     expect(g.next()).toMatch("game-too-long");
     g.phone.send({ type: "undo" });
-    expect([full().turns.length, g.player()]).toEqual([MAX_TURNS_PER_LEG - 1, 0]);
+    expect([full().turns.length, g.player()]).toEqual([maxTurnsPerLeg(2) - 1, 0]);
+  });
+});
+
+describe("the computer in Cricket", () => {
+  const cricket = (more: object = {}) =>
+    ({
+      ...{ kind: "cricket", players: ["Ann", "Computer 40"], mode: "standard", computer: { player: 1, average: 40 } },
+      ...more,
+    }) as Config;
+
+  it("plays by itself, and nobody and no camera counts in its turn", () => {
+    const g = setup(cricket());
+    const c = g.camera("a");
+    c.sees(...T20);
+    expect(c.seesOut()).toBe("changed");
+    expect(g.player()).toBe(1);
+    expect(c.sees(...S20)).toBe("late");
+    expect(c.seesOut()).toBe("late");
+    expect(g.tap("T20")).toEqual(["turn-closed: The computer is throwing"]);
+    expect(g.next()).toMatch("turn-closed");
+    vi.advanceTimersByTime(ITS_TURN);
+    expect(g.player()).toBe(0);
+    expect(g.log().turns.map(dartsIn)).toEqual([3, 3, 0]);
+    // What the camera sees next is Ann's.
+    c.watching();
+    c.sees(...T20);
+    expect(g.turns()).toEqual(["T20", expect.any(String), "T20"]);
+    expectOwnDarts(g.phone.state().game!.id, g.log());
+  });
+
+  it("plays whole matches, also with an undo and a restart, and throws no dart but its own", BUSY, () => {
+    for (let n = 0; n < 12; n++) {
+      const r = generatorFor(`cricket ${n}`);
+      const mode = n % 2 ? "cutthroat" : "standard";
+      const g = setup(cricket({ mode, legs: 2, computer: { player: 1, average: 80 } }), {}, `cricket ${n} `);
+      for (let i = 0; i < 2000 && !gameState(g.log()).finished; i++) {
+        const s = gameState(g.log());
+        if (s.legWinner !== null || (s.currentPlayer === 0 && s.turnClosed)) g.next();
+        else if (s.currentPlayer === 0)
+          g.tap((["T20", "T19", "T18", "T17", "T16", "T15", "DB"] as const)[Math.floor(r() * 7)]!);
+        else vi.advanceTimersByTime(ITS_TURN);
+        if (r() < 0.02) g.phone.send({ type: "undo" });
+        if (r() < 0.02) g.restart();
+      }
+      expect(gameState(g.log()).finished, `match ${n}`).toBe(true);
+      expectOwnDarts(g.phone.state().game!.id, g.log());
+      vi.clearAllTimers();
+    }
   });
 });
 
