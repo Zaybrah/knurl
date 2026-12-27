@@ -49,7 +49,7 @@ def colour(base, spread):
     return np.clip(np.array(base, np.float32) + rng.normal(0, spread, 3), 0, 255)
 
 
-def stamp(img, text, r_mm, deg, height_mm, col, arc=False, flip=False, spacing=1.0, bg=None, level=False):
+def stamp(img, text, r_mm, deg, height_mm, col, arc=False, flip=False, spacing=1.0, bg=None, level=False, narrow=1.0):
     """Text at a place on the board; along the circle when `arc`. `flip`: readable at the bottom. `level`: upright everywhere."""
     font = ImageFont.truetype(pick(FONTS) if stamp.font is None else stamp.font, max(8, int(height_mm * K)))
     parts = list(text) if arc else [text]
@@ -62,6 +62,7 @@ def stamp(img, text, r_mm, deg, height_mm, col, arc=False, flip=False, spacing=1
         W, H = int(box[2] - box[0] + 12), int(box[3] - box[1] + 12)
         tile = Image.new("RGBA", (W, H), (0, 0, 0, 0) if bg is None else (*map(int, bg), 255))
         ImageDraw.Draw(tile).text((6 - box[0], 6 - box[1]), p, font=font, fill=(*map(int, col), 255))
+        if narrow != 1: tile = tile.resize((max(1, int(W * narrow)), H), Image.LANCZOS)
         if not level: tile = tile.rotate(-(a + (180 if flip else 0)), expand=True, resample=Image.BICUBIC)
         x, y = C + r_mm * K * math.sin(math.radians(a)), C - r_mm * K * math.cos(math.radians(a))
         img.alpha_composite(tile, (int(np.clip(x - tile.width / 2, 0, S - tile.width)), int(np.clip(y - tile.height / 2, 0, S - tile.height))))
@@ -109,30 +110,34 @@ def usual_ring(pil):
     pil.alpha_composite(Image.fromarray(black)); pil.alpha_composite(face)
 
 
-def other_ring(pil, rim):
-    """Numbers as on boards whose ring isn't the usual one, with what stands beside them. Gives the kind and the numbers."""
+def other_ring(pil, rim, narrow=False):
+    """Numbers as on boards whose ring isn't the usual one, with what stands beside them. Gives the kind and the numbers.
+    `narrow`: numbers that are higher than wide, on tabs over the coloured marks, and more often ten words and marks in turn."""
     what = pick(["tabs", "small", "printed", "usual"], [.42, .25, .2, .13]); face = Image.new("RGBA", pil.size, (0, 0, 0, 0)); under = ImageDraw.Draw(pil)
     h, r = {"tabs": (U(8.5, 13), U(209, 216)), "small": (U(8.5, 16), U(196, 216)), "printed": (U(16, 28), U(184, 200)), "usual": (U(18, 27), U(200, 209))}[what]
+    thin = U(.5, .95) if narrow else 1.0
+    if narrow and what in ("tabs", "small"): h, r = U(11, 19), U(208, 214) if what == "tabs" else U(196, 214)
     level = rng.random() < {"tabs": .75, "small": .4, "printed": .5, "usual": .3}[what]; upright = rng.random() < .5
     ink = colour(pick([(238, 238, 236), (190, 190, 194), (228, 206, 160), (206, 40, 44), (226, 180, 50), (70, 130, 205)], [.6, .14, .08, .08, .06, .04]), 5)
     if what in ("tabs", "small") and rng.random() < .88:
         # Large letters and coloured marks nearer to the board than the numbers, where they are easily taken for numbers.
         n, turn, word, size, at = int(pick([3, 4, 5, 6, 8])), U(0, 60), pick(WORDS), U(11, 22), U(182, 195); marks = rng.random() < .6; paint = colour(pick([(206, 52, 32), (190, 28, 38), (40, 90, 170), (214, 172, 60), (120, 120, 124)]), 8); letters = colour(pick([(150, 150, 152), (232, 232, 230), (228, 206, 160)], [.5, .35, .15]), 8); wide = U(9, 15); round_ = rng.random() < .6
+        if narrow: n = int(pick([4, 6, 8, 10], [.15, .15, .2, .5])); turn = U(0, 60) if rng.random() < .5 else 18 * int(rng.integers(4)); marks = rng.random() < .75; at_mark = U(188, 203)
         for i in range(n):
             a = turn + 360 * i / n; flip = not round_ and 90 < a % 360 < 270; mark = marks and i % 2 == 1; stamp.font = pick(FONTS) if i == 0 else stamp.font
             if mark:
-                edge = [(at + s, a + t) for s, ts in ((size * .62, np.linspace(-wide, wide, 12)), (-size * .62, np.linspace(wide, -wide, 12))) for t in ts]
+                at_ = at_mark if narrow else at; edge = [(at_ + s, a + t) for s, ts in ((size * .62, np.linspace(-wide, wide, 12)), (-size * .62, np.linspace(wide, -wide, 12))) for t in ts]
                 under.polygon([(C + q * K * math.sin(math.radians(t)), C - q * K * math.cos(math.radians(t))) for q, t in edge], fill=(*map(int, paint), 255))
-            stamp(pil, pick(SMALL) if mark else word, at, a, size * (.75 if mark else 1), rim * .8 if mark else letters, arc=True, flip=flip, spacing=U(1, 1.25))
+            stamp(pil, pick(SMALL) if mark else word, at_mark - size * .2 if narrow and mark else at, a, size * (.75 if mark else 1), rim * .8 if mark else letters, arc=True, flip=flip, spacing=U(1, 1.25))
     stamp.font = pick(FONTS + [F + "segoeuib.ttf", F + "bahnschrift.ttf", F + "calibrib.ttf"] * 3)
     tab = np.clip(rim + U(8, 40), 0, 255) if rng.random() < .8 else colour((205, 205, 205), 10)
     if what == "tabs":
         if tab.mean() > 150: ink = colour((26, 26, 28), 5)
         for k in range(20):
-            W, H = int(h * K * 1.75), int(h * K * 1.5); t = Image.new("RGBA", (W, H), (0, 0, 0, 0)); ImageDraw.Draw(t).rounded_rectangle((0, 0, W - 1, H - 1), H // 3, fill=(*map(int, tab), 255), outline=(*map(int, tab * .6), 255), width=2)
+            W, H = int(h * K * (1.75 if not narrow else .75 + 1.1 * thin)), int(h * K * (1.5 if not narrow else 1.15)); t = Image.new("RGBA", (W, H), (0, 0, 0, 0)); ImageDraw.Draw(t).rounded_rectangle((0, 0, W - 1, H - 1), H // 3, fill=(*map(int, tab), 255), outline=(*map(int, tab * .6), 255), width=2)
             t = t.rotate(-18 * k, expand=True, resample=Image.BICUBIC); a = math.radians(18 * k); pil.alpha_composite(t, (int(C + r * K * math.sin(a) - t.width / 2), int(C - r * K * math.cos(a) - t.height / 2)))
         under.ellipse((C - 222 * K, C - 222 * K, C + 222 * K, C + 222 * K), outline=(*map(int, tab), 255), width=int(U(2, 6) * K))
-    for k, n in enumerate(NUM): stamp(face, str(n), r, k * 18 + U(-.6, .6), h, ink, flip=not level and upright and 90 < k * 18 < 270, level=level)
+    for k, n in enumerate(NUM): stamp(face, str(n), r, k * 18 + U(-.6, .6), h, ink, flip=not level and upright and 90 < k * 18 < 270, level=level, narrow=thin)
     if args.rings == "blank":
         dim = np.array(face); dim[..., 3] = (dim[..., 3] * (0 if rng.random() < .5 else U(.03, .18))).astype(np.uint8); face = Image.fromarray(dim); what += ", blank"
     return what, face
