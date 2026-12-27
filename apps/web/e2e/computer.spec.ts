@@ -1,4 +1,5 @@
 /** A game against the computer, on every screen. SHOTS=<folder> */
+import { segmentCenter, type Segment } from "@knurl/rules";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { noProblems, phone, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
@@ -150,7 +151,8 @@ test("the form with the extra button fits on a small TV, above the QR code", asy
 test("Cricket: the TV says who is next behind the points, also with a long name", async ({ browser }) => {
   const { ctx, remote, tv } = await screens(browser);
   const page = remote!;
-  const long = "Bartholomeus van den Berg";
+  // As long as the form takes.
+  const long = "Bartholomeus van de Berg";
   await page.getByRole("radio", { name: "Cricket" }).click();
   await page.getByLabel("Player 1 name").fill(long);
   await button(page, "Add the computer").click();
@@ -247,6 +249,132 @@ test("totals: the pad is off while the computer throws, and one Undo takes back 
   await expect(tv.getByTestId("score-0")).toHaveText("501");
   await ctx.close();
 });
+
+/** On the board of a remote or a camera phone. */
+const tap = async (page: Page, segment: Segment) => {
+  const at = await page.locator("svg.k-board").evaluate((svg, { x, y }) => {
+    const p = new DOMPoint(x, y).matrixTransform((svg as unknown as SVGGraphicsElement).getScreenCTM()!);
+    return { x: p.x, y: p.y };
+  }, segmentCenter(segment));
+  await page.mouse.click(at.x, at.y);
+};
+/** Ann needs four turns, and has 60 points at once. The computer at its lowest level is never that quick. */
+const CLOSING: Segment[][] = [
+  ["T20", "T20", "T19"],
+  ["T18", "T17", "T16"],
+];
+const CRICKET = {
+  ...{ kind: "cricket", players: ["Ann", "Computer 20"], mode: "standard", legs: 1 },
+  computer: { player: 1, average: 20 },
+};
+const cricketLine = (tv: Page) => tv.locator(".tv-cricket__state", { hasText: "·" });
+/** She won, and its marks per round stand in the table. */
+const annWins = async (tv: Page, name: string) => {
+  await expect(tv.getByText("Ann wins").first()).toBeVisible(ITS_TURN);
+  const table = tv.getByRole("table");
+  await expect(table.getByRole("row", { name: /Computer 20/ })).toBeVisible();
+  await noProblems(tv, `the result, ${name}`);
+  await shot(tv, `tv-cricket-result-${name}`);
+};
+
+test("Cricket: a whole match with only a remote, and Undo in each phase of its turn", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const { ctx, remote, tv, code } = await screens(browser);
+  const page = remote!;
+  await startShort(tv, code, 0, CRICKET);
+  const name = tv.getByTestId("current-player");
+  const line = cricketLine(tv);
+  const undo = async () => {
+    await button(page, "Undo").click();
+    await expect(page.getByText("Back to Ann's turn")).toBeVisible();
+    await expect(name).toHaveText("Ann");
+    await expect(line).toHaveText("Points · Take the darts out");
+    await expect(tv.getByTestId("marks-0-20")).toHaveText("Ⓧ");
+    await button(page, "Next player").click();
+    await expect(name).toHaveText("Computer 20");
+  };
+  for (const s of CLOSING[0]!) await tap(page, s);
+  await button(page, "Next player").click();
+  await expect(line).toHaveText("Points · Dart 1 of 3");
+  await undo();
+  await expect(line).toHaveText("Points · Dart 2 of 3", ITS_TURN);
+  await shot(tv, "tv-cricket-throws");
+  await noProblems(page, "the remote in its turn in Cricket");
+  await shot(page, "remote-cricket-320");
+  await undo();
+  await expect(line).toHaveText("Points · Next: Ann", ITS_TURN);
+  await undo();
+  // Its turn is over, and Ann hasn't thrown.
+  await expect(name).toHaveText("Ann", ITS_TURN);
+  await undo();
+  for (const darts of [CLOSING[1]!, ["T15", "DB", "SB"] as Segment[]]) {
+    await expect(name).toHaveText("Ann", ITS_TURN);
+    for (const s of darts) await tap(page, s);
+    if (darts === CLOSING[1]) await button(page, "Next player").click();
+  }
+  await annWins(tv, "remote");
+  await expect(page.getByText("Ann wins").first()).toBeVisible();
+  await ctx.close();
+});
+
+for (const both of [false, true])
+  test(`Cricket: a whole match with a camera phone${both ? " and a remote" : " alone"}, and a dart thrown too early`, async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"] });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    await startShort(p.tv, p.code, 0, CRICKET);
+    let taps = p.camera;
+    if (both) {
+      taps = await p.ctx.newPage();
+      await taps.setViewportSize({ width: 390, height: 844 });
+      await taps.goto(`/r/${p.code}/remote`);
+      await expectOpen(taps);
+      await p.camera.bringToFront();
+    }
+    const line = cricketLine(p.tv);
+    const name = p.tv.getByTestId("current-player");
+    await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+    await p.camera.waitForTimeout(1500);
+    for (const visit of CLOSING) {
+      await expect(name).toHaveText("Ann", ITS_TURN);
+      await p.camera.waitForTimeout(1000);
+      for (const s of visit) await tap(taps, s);
+      await expect(line).toHaveText("Points · Take the darts out");
+      await button(taps, both ? "Next player" : "Darts out").click();
+      await expect(p.status).toHaveText("Wait to throw");
+      await expect(line).toHaveText("Points · Dart 1 of 3");
+      if (visit !== CLOSING[0]) continue;
+      await shot(p.camera, `phone-cricket-throws${both ? "-both" : ""}-320x568`);
+      // Ann throws too early. It doesn't count, and is asked about in her own turn. Not at once: what the camera sees in its
+      // first look after Darts out is old for it.
+      await p.camera.waitForTimeout(1500);
+      await putDart(p.camera, true);
+      await expect(p.status).toHaveText("Dart missing?", ITS_TURN);
+      await expect(line).toHaveText("Points · Dart missing? Tap it in");
+      await expect(p.tv.getByTestId("marks-0-25")).toHaveText("");
+      if (!both) await shot(p.tv, "tv-cricket-missing");
+      await putDart(p.camera, false);
+      await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+      await expect(name).toHaveText("Ann");
+    }
+    // The camera sees the rest: the bull, and that the dart comes out. That ends her turn by itself.
+    await expect(name).toHaveText("Ann", ITS_TURN);
+    await p.camera.waitForTimeout(1000);
+    await tap(taps, "T15");
+    await expect(line).toHaveText("Points · Dart 2 of 3");
+    await putDart(p.camera, true);
+    await expect(p.tv.getByTestId("marks-0-25")).toHaveText("X", { timeout: 15_000 });
+    await putDart(p.camera, false);
+    await expect(name).toHaveText("Computer 20", { timeout: 15_000 });
+    await expect(name).toHaveText("Ann", ITS_TURN);
+    await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+    await p.camera.waitForTimeout(1000);
+    await putDart(p.camera, true);
+    await annWins(p.tv, both ? "both" : "camera");
+    await p.ctx.close();
+  });
 
 test("without a remote, the phone starts the next leg after one that the computer won", async ({ browser }) => {
   const { ctx, camera, tv, code } = await screens(browser, { remote: false, tapping: true });
