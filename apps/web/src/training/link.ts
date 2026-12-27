@@ -1,0 +1,187 @@
+import { emptyWaiting, offKey, saveKey, savedKey, saveOff, turnedOff, type OffKey, type TrainingKey } from "./phone";
+import { askTraining, TrainingError } from "./trainingApi";
+
+/** Where the page of a phone that is turned on with a link is. */
+export const PHONE_PAGE = "/training/phone";
+/** What is behind the # goes to no server, and so into no log. */
+export const linkUrl = (token: string) => `${location.origin}${PHONE_PAGE}#${token}`;
+export const tokenIn = (hash: string): string | null => (/^#[\w-]{20,100}$/.test(hash) ? hash.slice(1) : null);
+
+/**
+ * Phones don't send their camera log yet, and the page of a phone with a link says that they do. So until then nobody can
+ * make one on the page. A test sets it in the page before that loads. No address or setting does that.
+ */
+const LINKS_ARE_READY = false;
+export const showsLinks = (): boolean =>
+  LINKS_ARE_READY || (globalThis as { knurlLinks?: boolean }).knurlLinks === true;
+
+/** The browser inside another app, as far as it says so. What is kept there isn't in the browser that people play in. */
+export const isInsideApp = (browser: string): boolean =>
+  /WhatsApp|FBAN|FBAV|FB_IAB|Instagram|Snapchat|Telegram|LinkedInApp|Twitter|; wv\)|GSA\//.test(browser);
+
+const ASKED = "knurl.training.asked";
+
+function newKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+/** Why a phone couldn't be turned on. "nothing-kept": this browser saves nothing, and the link wasn't used. */
+export type LinkProblem = "gone" | "no-answer" | "too-many" | "nothing-kept" | "failed";
+export class LinkError extends Error {
+  constructor(readonly problem: LinkProblem) {
+    super(`A link for a phone: ${problem}`);
+  }
+}
+
+/** What to say when a yes didn't work. */
+export function linkProblem(e: unknown, online: boolean): string {
+  const problem = e instanceof LinkError ? e.problem : "failed";
+  if (problem === "gone") return "This link doesn't work any more. Ask for a new one.";
+  if (problem === "nothing-kept")
+    return "This browser doesn't save anything, so this phone can't stay on. Turn off private browsing and try again.";
+  if (problem === "too-many") return "Too many tries at once. Wait a minute and try again.";
+  if (problem === "failed") return "That didn't work. Nothing was changed. Try again.";
+  return online ? "The server didn't answer. Try again." : "No connection to the server. Try again.";
+}
+
+/**
+ * The key from when this phone was on before, or null. With it the server knows that it is the same phone, so that a
+ * delete also reaches what it sent then. A delete that waits goes first: it may not be forgotten.
+ */
+async function keyFromBefore(): Promise<string | null> {
+  const off = offKey();
+  if (off?.deleting && (await finishDelete(off)) === "not-yet") throw new TrainingError("offline");
+  return offKey()?.key ?? null;
+}
+
+/** Turns this phone on with the private code. */
+export async function turnOnByCode(code: string): Promise<TrainingKey> {
+  const before = await keyFromBefore();
+  const { id, key, deletes, link } = await askTraining<Omit<TrainingKey, "saving">>(
+    ...([{ code }, "POST", "/phones"] as const),
+    before === null ? undefined : { key: before },
+  );
+  const next = { id, key, saving: true, ...(deletes !== undefined && { deletes }), ...(link && { link }) };
+  if (!saveKey(next)) {
+    await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
+    throw new LinkError("nothing-kept");
+  }
+  saveOff(null);
+  return next;
+}
+
+/**
+ * Turns this phone on. It makes its own key and keeps that before it asks. So when the answer gets lost, also after a
+ * reload, it asks again with the same key, and the server knows that it is the same phone.
+ */
+export async function turnOnByLink(token: string, allows: boolean): Promise<TrainingKey> {
+  const before = await keyFromBefore().catch(() => {
+    throw new LinkError("no-answer");
+  });
+  let key: string;
+  let again: boolean;
+  try {
+    const asked = JSON.parse(localStorage.getItem(ASKED) ?? "null") as { token?: unknown; key?: unknown } | null;
+    again = asked?.token === token && typeof asked.key === "string";
+    key = again ? (asked!.key as string) : (before ?? newKey());
+    localStorage.setItem(ASKED, JSON.stringify({ token, key }));
+    if (localStorage.getItem(ASKED) === null) throw new Error("nothing is kept");
+  } catch {
+    throw new LinkError("nothing-kept");
+  }
+  let answer: { id: number; deletes: number };
+  try {
+    answer = await askTraining({ link: token }, "POST", "/phones/link", { key, allows });
+  } catch (e) {
+    const { problem } = e instanceof TrainingError ? e : { problem: "failed" as const };
+    if (problem === "gone") localStorage.removeItem(ASKED);
+    throw new LinkError(
+      problem === "gone" || problem === "too-many" ? problem : problem === "offline" ? "no-answer" : "failed",
+    );
+  }
+  const next: TrainingKey = { id: answer.id, key, saving: true, deletes: answer.deletes, link: true };
+  if (!saveKey(next)) throw new LinkError("nothing-kept");
+  localStorage.removeItem(ASKED);
+  saveOff(null);
+  // The server only takes a no from a repeat, because one can come in late. So a change of mind is said once more.
+  if (again && allows) await sayAllows(key, true).catch(() => undefined);
+  return next;
+}
+
+/** Whether what comes from this phone may be trained on. */
+export const sayAllows = (key: string, allows: boolean) => askTraining({ key }, "PATCH", "/phone", { allows });
+
+/** Stops on this phone. Without a connection the server hears of it later: see leftOf. */
+export async function stopPhone(): Promise<OffKey | null> {
+  const mine = savedKey();
+  if (!mine) return offKey();
+  const off = turnedOff(mine);
+  await askTraining({ key: mine.key }, "DELETE", "/phone").catch(() => undefined);
+  return off;
+}
+
+/**
+ * What there still is of a phone that is off. "copies": only those, because the owner deleted it on the server.
+ * "unknown": this server doesn't know the phone, so nobody can say.
+ */
+export type Left = "server" | "copies" | "nothing" | "unknown" | "no-answer";
+
+/** Forgets the key when it is good for nothing any more. */
+export async function leftOf({ key, link }: OffKey): Promise<Left> {
+  try {
+    const { on, server, copies } = await askTraining<Record<"on" | "server" | "copies", boolean>>(
+      ...([{ key }, "GET", "/phone/left"] as const),
+    );
+    // It never heard that this phone was stopped.
+    if (on) await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
+    if (server || copies) return server ? "server" : "copies";
+    saveOff(null);
+    return "nothing";
+  } catch (e) {
+    if (!(e instanceof TrainingError) || e.problem !== "code") return "no-answer";
+    saveOff(null);
+    // A server that knows links forgets a phone once nothing is left of it. One that was removed on an older server was
+    // forgotten at once, with its pictures still there.
+    return link ? "nothing" : "unknown";
+  }
+}
+
+/** "unknown": the server doesn't know this phone any more, so nobody can say what is still there. */
+export type Deleted = "deleted" | "deleted-with-copies" | "not-yet" | "unknown";
+
+/**
+ * Stops, and deletes all of this phone. It is off at once. When the server can't be reached the key is kept, only to try
+ * this again.
+ */
+export async function deleteAndStop(): Promise<Deleted> {
+  const mine = savedKey();
+  const off = mine ? turnedOff(mine, { deleting: true }) : offKey();
+  if (mine) await emptyWaiting().catch(() => undefined);
+  return off ? finishDelete(off) : "unknown";
+}
+
+async function finishDelete(off: OffKey): Promise<Deleted> {
+  const { key } = off;
+  let { copies } = off;
+  try {
+    if (copies === undefined) {
+      saveOff({ ...off, deleting: true, asked: true });
+      const { downloaded } = await askTraining<{ downloaded?: boolean }>({ key }, "DELETE", "/phone/pictures");
+      // When the first answer got lost there may be nothing left there to know it from.
+      copies = off.asked === true || downloaded !== false;
+      saveOff({ ...off, deleting: true, copies });
+    }
+    await askTraining({ key }, "DELETE", "/phone");
+  } catch (e) {
+    // It was removed there before all of it was deleted here, or the answer to the last question got lost.
+    if (!(e instanceof TrainingError) || e.problem !== "code") return "not-yet";
+    // It was asked before. That worked then: a server that knows links only forgets a phone once nothing is left of it.
+    if (off.asked && off.link) copies ??= true;
+  }
+  saveOff(null);
+  return copies === undefined ? "unknown" : copies ? "deleted-with-copies" : "deleted";
+}

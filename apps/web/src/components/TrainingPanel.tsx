@@ -1,5 +1,6 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Link } from "wouter";
 import { isSaving, type Training, type TrainingState } from "../training/useTraining";
 import type { RoomConnection } from "../useRoom";
 import "./training-panel.css";
@@ -13,13 +14,14 @@ export function progressText({
   thrownAway,
   trouble,
   paused,
-}: TrainingState): [numbers: string, problem: string] {
+}: Omit<TrainingState, "trouble"> & { trouble: Exclude<TrainingState["trouble"], "removed"> }): [
+  numbers: string,
+  problem: string,
+] {
   const numbers = [...(sent === null ? [] : [`${count(sent)} sent`]), `${count(waiting)} waiting`].join(" · ");
   switch (trouble) {
     case "no-room":
       return ["", "Stopped: the server has no room for more pictures. Scoring goes on. Make room at /training first."];
-    case "removed":
-      return ["", "Stopped: this phone may no longer send pictures. Turn it on again at /training."];
     case "enough":
       return ["", "Stopped for today: this phone has sent the most it can in one day."];
     case "not-loaded":
@@ -34,7 +36,7 @@ export function progressText({
 
 /** Without a connection the number isn't known. */
 export const deleteQuestion = (sent: number | null) =>
-  `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone.`;
+  `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.`;
 
 const START_TEST =
   "Start a test evening for everyone in this room? No camera scores then: people enter every dart on a remote.";
@@ -77,9 +79,26 @@ export default function TrainingPanel({
             },
       );
     });
-  const [numbers, problem] = progressText({ ...state, paused: state.paused && !tapping });
-  const playing = room.game !== null && !room.game.finished;
   if (!known) return null;
+  // A switch that is on while nothing is saved would be wrong, and it can't turn anything on.
+  if (trouble === "removed")
+    return (
+      <section className="training-panel stack" aria-label="Training pictures" data-testid="training-panel">
+        <p role="status">
+          <b>This phone is off.</b>{" "}
+          {state.link
+            ? "The owner of this server turned it off, so nothing new is saved. You can still delete what was saved."
+            : "It may no longer send pictures. Turn it on again at /training."}
+        </p>
+        {state.link && (
+          <Link href="/training/phone" className="training-panel__page">
+            Go to the page of this phone
+          </Link>
+        )}
+      </section>
+    );
+  const [numbers, problem] = progressText({ ...state, trouble, paused: state.paused && !tapping });
+  const playing = room.game !== null && !room.game.finished;
   return (
     <section className="training-panel stack" aria-label="Training pictures" data-testid="training-panel">
       <label className="switch">
@@ -155,11 +174,9 @@ export default function TrainingPanel({
           </p>
         </div>
       )}
-      {trouble !== "removed" && (
-        <Button variant="danger" disabled={busy} onClick={() => void remove()}>
-          Delete this phone's pictures
-        </Button>
-      )}
+      <Button variant="danger" disabled={busy} onClick={() => void remove()}>
+        Delete this phone's pictures
+      </Button>
       <p role="status" data-testid="training-said" className="training-panel__said">
         {said && !said.bad && said.text}
       </p>

@@ -20,6 +20,8 @@ const ASK_EVERY_MS = 60_000;
 export interface TrainingState {
   /** False once it was turned off at /training in another tab: then there is no switch any more. */
   known: boolean;
+  /** Turned on with a link, by someone who has a page of his own for this phone. */
+  link: boolean;
   /** The switch. */
   saving: boolean;
   /** How many of this phone's pictures the server has, or null when that isn't known. */
@@ -74,9 +76,10 @@ export class Training {
     private readonly failed: (e: unknown) => void = reportError,
     private readonly empty: () => Promise<void> = emptyWaiting,
   ) {
-    const saving = savedKey()?.saving ?? false;
+    const { saving = false, link = false } = savedKey() ?? {};
     this.state = {
       known: true,
+      link,
       saving,
       sent: null,
       waiting: 0,
@@ -148,7 +151,12 @@ export class Training {
     if (!other && now?.saving === this.state.saving) return;
     this.key = now?.key;
     if (other) this.before = null;
-    this.update({ known: now !== null, saving: now?.saving ?? false, ...(other && { sent: null, trouble: null }) });
+    this.update({
+      known: now !== null,
+      link: now?.link ?? false,
+      saving: now?.saving ?? false,
+      ...(other && { sent: null, trouble: null }),
+    });
     await this.end();
     if (now) await this.start();
   }

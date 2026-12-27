@@ -134,7 +134,7 @@ export function TrainingPictures({
     }
     const count = now.pictures.filter((p) => p.phone === phone).length;
     if (count === 0) return setSaid(outcome.already);
-    if (!confirm(question.phoneOfEvening(count, letter(now.phones.indexOf(phone))))) return;
+    if (!confirm(question.phoneOfEvening(count, letter(now.phones.indexOf(phone)), now.logs.includes(phone)))) return;
     await remove(`/evenings/${evening}?phone=${phone}`, (p) => p.phone === phone, now);
   };
   const remove = async (path: string, gone: (p: PictureInfo) => boolean, of = data!) => {

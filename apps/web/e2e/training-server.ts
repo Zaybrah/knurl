@@ -1,4 +1,5 @@
 import { packPicture, type TrainingReason } from "@knurl/protocol/training";
+import { packLog, TRAINING_LOG_CONTENT_TYPE } from "@knurl/protocol/training-log";
 import type { Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -126,6 +127,22 @@ function another(jpeg: Uint8Array): Uint8Array {
     digits = Math.floor(digits / 250);
   }
   return out;
+}
+
+/** A small part of a camera log. */
+export async function sendLog(key: string, { room, game }: { room: string; game: string }): Promise<number> {
+  const at = Date.now();
+  const lines = [
+    { t: at - 2000, type: "start", format: 2 },
+    { t: at - 1000, type: "frame", ms: 90, board: true, tips: [] },
+  ];
+  const info = { room, game, age: 0, at, deletes: await numberOf(key) };
+  const res = await fetch(`${TRAINING_URL}/api/training/logs`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_LOG_CONTENT_TYPE },
+    body: packLog(info, new TextEncoder().encode(lines.map((l) => `${JSON.stringify(l)}\n`).join(""))),
+  });
+  return res.status;
 }
 
 export interface Sent {

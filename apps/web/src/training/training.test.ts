@@ -6,6 +6,8 @@ import {
   diskText,
   eveningMeta,
   eveningTitle,
+  has,
+  linkUntil,
   megabytes,
   phoneText,
   pictureText,
@@ -13,6 +15,7 @@ import {
   question,
   spaceText,
   storageWarning,
+  testPhonesText,
 } from "./words";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -21,8 +24,9 @@ const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, ho
 const NOW = at(24, 9);
 const evening: TrainingEvening = {
   ...{ id: "ab12", from: at(23, 20), to: at(23, 22, 10), pictures: 184, bytes: 36_800_000, phones: [1, 2] },
-  ...{ testOnly: false, test: false, going: false, downloaded: "yes" },
+  ...{ logs: [], testPhones: [], testOnly: false, test: false, going: false, downloaded: "yes" },
 };
+const PHONE = { lastLog: null, link: false, allows: true, strict: false };
 
 describe("the words on the page", () => {
   it("says what there is of an evening", () => {
@@ -41,8 +45,65 @@ describe("the words on the page", () => {
     });
   });
 
+  it("says which phones sent a log, once there is one", () => {
+    const log = (phone: number, bytes: number) => ({ phone, bytes });
+    const line = (more: Partial<TrainingEvening>) => eveningMeta({ ...evening, ...more }).line;
+    expect(line({ logs: [log(1, 2_100_000), log(2, 900_000)] })).toBe(
+      "184 pictures · 37 MB · log 3 MB · phones A and B",
+    );
+    expect(line({ logs: [log(1, 3_000_000)] })).toBe(
+      "184 pictures · 37 MB · log 3 MB · phones A and B · no log from phone B",
+    );
+    expect(line({ phones: [1, 2, 3], logs: [log(2, 40)], going: true })).toBe(
+      "184 pictures · 37 MB · log 1 MB · phones A, B and C · no log from phones A and C · still going",
+    );
+    expect(line({ pictures: 0, bytes: 0, phones: [2], logs: [log(2, 3_000_000)] })).toBe(
+      "No pictures · log 3 MB · phone A",
+    );
+  });
+
+  it("says which phones are only for testing, and until when a link works", () => {
+    expect(testPhonesText(evening)).toBeNull();
+    expect(testPhonesText({ phones: [4, 9], testPhones: [9] })).toBe("Phone B: only for testing");
+    expect(testPhonesText({ phones: [4, 9], testPhones: [4, 9] })).toBe("Phones A and B: only for testing");
+    expect(linkUntil(at(28, 20, 14), NOW)).toBe("Mon 28 December, 20:14");
+  });
+
+  it("names the logs in what it says of a phone and in each question that deletes them", () => {
+    const phone = { ...PHONE, id: 2, addedAt: at(23, 19, 42), on: true, pictures: 412, last: at(24, 8, 10) };
+    const about = { now: NOW, own: false, evenings: [evening], phones: [phone] };
+    const both = { ...phone, lastLog: at(24, 8, 10), link: true };
+    const only = { ...both, pictures: 0 };
+    expect([phone, both, only, { ...phone, pictures: 0 }].map(has)).toEqual([
+      "pictures",
+      "pictures and logs",
+      "logs",
+      null,
+    ]);
+    expect(phoneText(both, about)).toMatchObject({
+      title: "Added 23 December, 19:42 · with a link",
+      pictures: "412 pictures and its log · last one today, 08:10",
+    });
+    expect(phoneText(only, about).pictures).toBe("No pictures, only its log · last one today, 08:10");
+    const start = (text: string) => text.split(/ (?:from|of) /)[0];
+    expect(start(question.phone(both, about))).toBe("Delete all 412 pictures and the logs");
+    expect(start(question.phone({ ...both, pictures: 1 }, about))).toBe("Delete 1 picture and the logs");
+    expect(start(question.phone(only, about))).toBe("Delete the logs");
+    expect(question.removePhone(both, about)).toMatch(/ Its pictures and logs stay until you delete them\.$/);
+    expect(question.removePhone(only, about)).toMatch(/ Its logs stay until you delete them\.$/);
+    const logs = [{ phone: 2, bytes: 9 }];
+    expect(question.evening({ ...evening, logs, downloaded: "no", pictures: 1 }, NOW)).toBe(
+      "Delete 1 picture and the logs of Wed 23 December, from 20:00? This can't be undone. You haven't downloaded them yet.",
+    );
+    expect(start(question.everything([evening, { ...evening, logs }]))).toBe("Delete all 368 pictures and the logs");
+    expect(question.phoneOfEvening(3, "B", true)).toBe(
+      "Delete all 3 pictures and the logs from phone B of this evening? This can't be undone.",
+    );
+    expect(start(question.phoneOfEvening(3, "B", false))).toBe("Delete all 3 pictures");
+  });
+
   it("says what there is of a phone, and what it is called in its newest evening", () => {
-    const phone = { id: 2, addedAt: at(23, 19, 42), on: true, pictures: 1412, last: at(24, 8, 10) };
+    const phone = { ...PHONE, id: 2, addedAt: at(23, 19, 42), on: true, pictures: 1412, last: at(24, 8, 10) };
     const evenings = [
       { ...evening, from: at(23, 23), phones: [1] },
       { ...evening, from: at(23, 20), phones: [1, 2] },
@@ -59,7 +120,7 @@ describe("the words on the page", () => {
       letter: null,
     });
     const without = phoneText({ ...phone, pictures: 0, last: null }, { now: NOW, own: false, evenings: [] });
-    expect(without).toMatchObject({ title: "Added 23 December, 19:42", pictures: "0 pictures" });
+    expect(without).toMatchObject({ title: "Added 23 December, 19:42", pictures: "No pictures yet" });
   });
 
   it("asks before deleting, with the time, the phone, and whether there is a copy", () => {
@@ -73,7 +134,7 @@ describe("the words on the page", () => {
       / This can't be undone\. Something changed since your last download\.$/,
     );
     expect(question.evening({ ...evening, downloaded: "no" }, NOW)).toMatch(/ You haven't downloaded them yet\.$/);
-    const phone = { id: 2, addedAt: at(23, 19, 42), on: true, pictures: 412, last: NOW };
+    const phone = { ...PHONE, id: 2, addedAt: at(23, 19, 42), on: true, pictures: 412, last: NOW };
     const about = { now: NOW, own: false, evenings: [evening], phones: [phone] };
     expect(question.phone(phone, about)).toBe(
       "Delete all 412 pictures from the phone added 23 December, 19:42? That's from every evening, also the test evenings. This can't be undone.",
@@ -128,7 +189,7 @@ describe("the words on the page", () => {
       "2,000 MB",
       "1,240 pictures",
     ]);
-    expect(spaceText({ used: 412e6, max: 2e9 })).toBe("The pictures use 412 MB of the 2,000 MB allowed.");
+    expect(spaceText({ used: 412e6, max: 2e9 })).toBe("The pictures and logs use 412 MB of the 2,000 MB allowed.");
     expect(diskText({ disk: { free: 632.4e9, total: 933e9, neededFree: 93e9 } })).toBe(
       "The server's disk has 632 GB free of 933 GB.",
     );
@@ -166,9 +227,11 @@ describe("asking the server", () => {
     const fetched = answer(200, '{"used":1}');
     expect(await askTraining({ code: "secret-code" }, "GET")).toEqual({ used: 1 });
     await askTraining({ key: "secret-key" }, "DELETE", "/phone/pictures");
+    await askTraining({ link: "secret-link" }, "GET", "/phones/link");
     expect(fetched.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get("authorization")])).toEqual([
       ["/api/training", "Code secret-code"],
       ["/api/training/phone/pictures", "Bearer secret-key"],
+      ["/api/training/phones/link", "Link secret-link"],
     ]);
     expect(fetched.mock.calls.every(([, init]) => init.cache === "no-store")).toBe(true);
   });
@@ -179,6 +242,7 @@ describe("asking the server", () => {
     for (const [status, expected] of [
       [401, "code"],
       [404, "missing"],
+      [410, "gone"],
       [413, "too-large"],
       [500, "failed"],
     ] as const) {

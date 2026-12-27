@@ -463,7 +463,9 @@ export async function buildApp(o: AppOptions) {
     // page asks for, is a plain 404, so it fails instead of loading HTML as a script.
     if (publicDir && req.method === "GET" && page) {
       const page = routePattern(path);
-      return reply.code(page === "other" || (page === "/training" && !training) ? 404 : 200).sendFile("index.html");
+      return reply
+        .code(page === "other" || (page.startsWith("/training") && !training) ? 404 : 200)
+        .sendFile("index.html");
     }
     return reply.code(404).send({ error: "Not found" });
   });
@@ -485,7 +487,7 @@ function clientAddress(req: FastifyRequest): string {
 
 /** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */
 const KNOWN_PATHS = [
-  /^\/(join|privacy|training)?$/,
+  /^\/(join|privacy|training(\/phone)?)?$/,
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
   /^\/api\/client-errors$/,
