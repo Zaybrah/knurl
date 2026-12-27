@@ -4,6 +4,7 @@ import type { DetectorEvent } from "@knurl/protocol/detector";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
 import type { PictureSize } from "./cameraSize";
+import type { Light } from "./light";
 import type { QueuedCommand } from "./pending";
 import type { TwentyNote } from "./twenty";
 
@@ -18,8 +19,23 @@ export interface Pieces {
   read(): Promise<string[]>;
 }
 
+/** What a camera log is made of. */
+export type LogEvents = Pick<CameraLog, "frame" | "twenty" | "saw" | "light" | "sent" | "received">;
+
+/** The same for the log that someone keeps on this phone, and for the one that goes to the server. */
+export const bothLogs = (a: LogEvents, b: LogEvents | undefined): LogEvents => ({
+  frame: (...e) => (a.frame(...e), b?.frame(...e)),
+  twenty: (...e) => (a.twenty(...e), b?.twenty(...e)),
+  saw: (...e) => (a.saw(...e), b?.saw(...e)),
+  light: (...e) => (a.light(...e), b?.light(...e)),
+  sent: (...e) => (a.sent(...e), b?.sent(...e)),
+  received: (m) => (a.received(m), b?.received(m)),
+});
+
 export interface LogState {
   recording: boolean;
+  /** It records by itself, because this phone sends its log to the server. Nobody has to look after it. */
+  quiet: boolean;
   /** What is stored, in bytes. */
   size: number;
   /** At the size limit: each new part replaces the oldest one. */
@@ -76,7 +92,7 @@ const numberOf = (numbers: Map<string, number>, id: string): number => {
  * part of it, which may hold more than you expect.
  */
 export class CameraLog {
-  private state: LogState = { recording: false, size: 0, full: false, problem: null };
+  private state: LogState = { recording: false, quiet: false, size: 0, full: false, problem: null };
   private readonly listeners = new Set<() => void>();
   private lines: string[] = [];
   private length = 0;
@@ -101,6 +117,7 @@ export class CameraLog {
     private readonly pieces: Pieces,
     private readonly now: () => number = Date.now,
     private readonly maxBytes = MAX_LOG_BYTES,
+    private readonly piece = { bytes: PIECE_BYTES, everyMs: STORE_EVERY_MS },
   ) {
     this.work = pieces.list().then(
       (list) => {
@@ -118,7 +135,7 @@ export class CameraLog {
   };
   readonly current = (): LogState => this.state;
 
-  start(about: Record<string, unknown>): void {
+  start(about: Record<string, unknown>, quiet = false): void {
     if (this.state.recording) return;
     this.about = about;
     this.goOn = false;
@@ -126,13 +143,13 @@ export class CameraLog {
     this.camera = "";
     this.games = new Map();
     this.ops = new Map();
-    this.update({ recording: true, problem: null });
+    this.update({ recording: true, quiet, problem: null });
     this.write({ type: "start", format: 2, ...about });
   }
 
   stop(): Promise<void> {
     this.write({ type: "stop" });
-    this.update({ recording: false });
+    this.update({ recording: false, quiet: false });
     return this.store();
   }
 
@@ -171,6 +188,10 @@ export class CameraLog {
       tips: tips(r.darts),
       ...(r.others.length > 0 && { others: tips(r.others) }),
     });
+  }
+
+  light({ light, dark, noise }: Light): void {
+    this.write({ type: "light", light: round(light, 1), dark: round(dark, 1), noise: round(noise, 1) });
   }
 
   /** Whether the camera is sure which number is the 20: what a check found, or that someone said so. */
@@ -280,7 +301,7 @@ export class CameraLog {
           }
           if (old.length) await this.pieces.remove(old);
           this.update({ full: this.state.full || old.length > 0 });
-          if (this.goOn) this.start(this.about);
+          if (this.goOn) this.start(this.about, this.state.quiet);
           else if (this.state.problem === NO_ANSWER_STOPPED) this.update({ problem: null });
         } catch {
           this.lines = [];
@@ -295,6 +316,12 @@ export class CameraLog {
     return this.work;
   }
 
+  /** Throws away what isn't stored yet. */
+  forget(): void {
+    this.lines = [];
+    this.length = 0;
+  }
+
   /** Fails when the storage doesn't answer, so nobody waits for ever. */
   async file(): Promise<Blob> {
     const parts = await inTime(this.store().then(() => this.pieces.read()));
@@ -304,8 +331,7 @@ export class CameraLog {
   /** Also ends the recording: after this nothing is stored until someone starts it again. */
   clear(): Promise<void> {
     this.goOn = false;
-    this.lines = [];
-    this.length = 0;
+    this.forget();
     this.update({
       recording: false,
       problem: this.state.problem === NO_ANSWER ? NO_ANSWER_STOPPED : this.state.problem,
@@ -326,7 +352,7 @@ export class CameraLog {
     this.lines.push(line);
     this.length += line.length;
     this.sinceCamera += line.length;
-    if (this.length >= PIECE_BYTES || t - this.storedAt >= STORE_EVERY_MS) void this.store();
+    if (this.length >= this.piece.bytes || t - this.storedAt >= this.piece.everyMs) void this.store();
   }
 
   private update(next: Partial<LogState>): void {

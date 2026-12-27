@@ -371,7 +371,7 @@ it("says to wait while the computer throws, and what to do after a leg that it w
   expect(says({ computer: "throws" })).toEqual(throws);
   expect(says({ computer: "won", over: true })).toEqual(won);
   expect(says({ computer: "waits" })).toEqual({
-    ...{ status: "Take the darts out", line: "Then the computer throws.", unsure: true },
+    ...{ status: "Take the darts out", line: "The computer waits.", unsure: true },
   });
   // No other question about darts goes before it, also with its own three darts in the score.
   const all = { waiting: true, leftToPeople: true, maybeOut: true, fourth: true, missing: true, missed: true };
@@ -388,7 +388,7 @@ it("lets a question about the board and a problem with the camera go before the 
   expect(says({ computer: "throws", status: "paused" })).toEqual({
     line: "The computer throws. Darts don't count now.",
   });
-  expect(says({ computer: "waits", status: "error" })).toEqual({ line: "Then the computer throws." });
+  expect(says({ computer: "waits", status: "error" })).toEqual({ line: "The computer waits." });
   expect(says({ computer: "throws", status: "starting" })).toMatchObject({ status: "Starting", unsure: true });
 });
 

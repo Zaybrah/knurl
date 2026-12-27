@@ -305,15 +305,19 @@ export function GameSetup({
               ),
             )}
             {!isX01 && computerIn(rows) && <p className="muted">The computer only plays 501, 301 and 701.</p>}
-            {morePlayers && (
-              <Button variant="ghost" block onClick={() => setRows(morePlayers)}>
-                <Plus aria-hidden="true" /> Add player
-              </Button>
-            )}
-            {withIt && (
-              <Button variant="ghost" block onClick={() => setRows(withIt)}>
-                <Plus aria-hidden="true" /> Add the computer
-              </Button>
+            {(morePlayers || withIt) && (
+              <div className="setup-add">
+                {morePlayers && (
+                  <Button variant="ghost" block onClick={() => setRows(morePlayers)}>
+                    <Plus aria-hidden="true" /> Add player
+                  </Button>
+                )}
+                {withIt && (
+                  <Button variant="ghost" block onClick={() => setRows(withIt)}>
+                    <Plus aria-hidden="true" /> Add the computer
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </div>
