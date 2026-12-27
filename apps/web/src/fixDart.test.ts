@@ -13,7 +13,8 @@ import {
   type Segment,
 } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
-import { answersFor, canPutBack, dartsOf, outcome, stillChosen, type PutBack } from "./fixDart";
+import { askFirst } from "./askFirst";
+import { answersFor, canPutBack, changed, dartsOf, onCamera, outcome, stillChosen, type PutBack } from "./fixDart";
 
 const x01 = (startScore = 60): GameConfig => ({
   ...{ kind: "x01", players: ["Ann", "Bob"], startScore, inMode: "straight", outMode: "double", legs: 2 },
@@ -87,6 +88,37 @@ describe("whether it is still the dart that somebody chose", () => {
     expect(is("T20 S5 S5", "g2")).toBe("gone");
     expect(stillChosen(chosen, null, undefined)).toBe("gone");
     expect(stillChosen({ ref: at(4, 0), was: ["T20"] }, play("T20", high).game, "g1")).toBe("gone");
+  });
+});
+
+describe("on a camera phone", () => {
+  it("is only for the turn that is on", () => {
+    const chosen = { ref: at(0, 0), was: ["T20"] as Segment[] };
+    const is = (script: string) => stillChosen(chosen, play(script, high).game, "g1", true);
+    expect(is("T20 S5")).toBe("there");
+    expect(is("S5")).toBe("changed");
+    expect(is("T20 |")).toBe("gone");
+    expect(stillChosen(chosen, play("T20 |", high).game, "g1")).toBe("there");
+  });
+
+  it("is never for a dart of the computer", () => {
+    const { game } = play("T20 | T5", { ...high, computer: { player: 1, average: 40 } } as GameConfig);
+    const at1 = { ref: at(1, 0), was: ["T5"] as Segment[] };
+    expect(stillChosen(at1, game, "g1", true)).toBe("gone");
+    expect(stillChosen(at1, play("T20 | T5", high).game, "g1", true)).toBe("there");
+  });
+
+  it("says what to do beside the picture", () => {
+    const { snapshot } = play("S20 S20 S1");
+    const question = askFirst(snapshot, at(0, 1), { segment: "D20" }, null, 0);
+    expect(onCamera(at(0, 1), question, null)).toEqual({
+      ...{ status: "Tap D20 again", line: "That's a win, and darts after it go." },
+    });
+    expect(onCamera(at(0, 1), null, changed())?.status).toBe("Fix dart 2");
+    expect(onCamera(null, null, changed())).toEqual({ status: "Darts changed", line: "Tap the wrong one again." });
+    // The score shows that already.
+    expect(onCamera(null, null, { text: "Dart 2 is S5 now." })).toBeNull();
+    expect(onCamera(null, null, null)).toBeNull();
   });
 });
 

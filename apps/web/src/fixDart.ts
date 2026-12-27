@@ -1,5 +1,7 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
 import { dartsLostBy, GameError, visitAfter, type Dart, type GameState, type Segment } from "@knurl/rules";
+import type { PhoneText, Question } from "./askFirst";
+import { isComputersTurn } from "./computersTurn";
 import { turnAt } from "./format";
 import { likelyAnswers } from "./likelyAnswers";
 
@@ -29,6 +31,8 @@ export interface Fixed {
   /** Stays longer: there is something to do. */
   long?: boolean;
   putBack?: PutBack;
+  /** Nothing was done: somebody else changed that turn. */
+  changed?: true;
 }
 /** The dart that was there, for as long as the visit is as it was left: `now`. */
 export interface PutBack extends DartRef {
@@ -38,7 +42,18 @@ export interface PutBack extends DartRef {
   again: boolean;
 }
 
-export const changed = (): Fixed => ({ text: "The darts changed just now. Tap the wrong one again.", long: true });
+export const changed = (): Fixed => ({
+  text: "The darts changed just now. Tap the wrong one again.",
+  long: true,
+  changed: true,
+});
+
+/** What a camera phone says about it, or null for what it says otherwise. The score itself shows what was fixed. */
+export function onCamera(selected: DartRef | null, question: Question | null, fixed: Fixed | null): PhoneText | null {
+  if (question) return question.onCamera;
+  if (selected) return { status: `Fix dart ${selected.index + 1}`, line: "Press what it was, or tap the board." };
+  return fixed?.changed ? { status: "Darts changed", line: "Tap the wrong one again." } : null;
+}
 
 /** The darts of a turn, as far as the page has it. */
 export const dartsOf = (game: GameState | null, turn: number): Segment[] =>
@@ -49,14 +64,17 @@ export const beginsWith = (all: readonly Segment[], first: readonly Segment[]) =
 
 /**
  * Whether the dart that somebody chose is still that one. "gone": there is none in its place, or it is another game.
- * "changed": the darts of that turn did, so another one can stand there now.
+ * "changed": the darts of that turn did, so another one can stand there now. `onlyNow`: a dart of a turn that is over
+ * isn't there any more, nor one of the computer.
  */
 export function stillChosen(
   { ref, was }: Chosen,
   game: GameState | null,
   id: string | undefined,
+  onlyNow = false,
 ): "there" | "gone" | "changed" {
-  const now = ref.game === id ? dartsOf(game, ref.turn) : [];
+  const isOver = onlyNow && (ref.turn !== game?.turnIndex || isComputersTurn(game));
+  const now = ref.game === id && !isOver ? dartsOf(game, ref.turn) : [];
   if (now[ref.index] === undefined) return "gone";
   return beginsWith(now, was) ? "there" : "changed";
 }

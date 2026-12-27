@@ -1,7 +1,7 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import type { ServerMessage } from "@knurl/protocol";
-import { isSegment } from "@knurl/rules";
+import { isSegment, type Dart } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
@@ -11,6 +11,7 @@ import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraVi
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
+import { FixRow } from "../components/FixRow";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
@@ -33,6 +34,7 @@ import { visitEnds } from "../visitEnds";
 import { whichBoard } from "../whichBoard";
 import { cameraAllowed } from "../useCameraStream";
 import { useDetector } from "../useDetector";
+import { useFixDart } from "../useFixDart";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
@@ -337,6 +339,18 @@ export function Camera({ code }: { code: string }) {
   useEffect(() => onTv.camera(looking, seen), [onTv, looking, seen]);
   useEffect(() => () => onTv.close(), [onTv]);
 
+  const fix = useFixDart(room, game, true);
+  /** Null: it was never a dart. */
+  const answer = (dart: Dart | null) => {
+    // The row that had the focus goes.
+    if (fix.answer(dart)) document.getElementById("camera-says")?.focus({ preventScroll: true });
+  };
+  const tap = (dart: Dart) => {
+    if (fix.selected) answer(dart);
+    // Otherwise it can be the second half of a double tap on an answer.
+    else if (!fix.isSettling()) manual.tap(dart);
+  };
+
   const computer = computersTurn(game, room.waitsForDarts);
   const isNextLeg = computer === "won";
   const afterNextLeg = useMemo(() => doubleTap(), []);
@@ -375,28 +389,34 @@ export function Camera({ code }: { code: string }) {
           darts={slotsFor(current, game.kind)}
           total={visitTotal(current)}
           current={game.turnClosed ? undefined : current?.darts.length}
+          selected={fix.selected?.index}
+          onSlotClick={canTap ? (index) => fix.choose({ game: snapshot!.id, turn: game.turnIndex, index }) : undefined}
           label="This visit"
         />
       </div>
       <div className="remote-board" aria-disabled={!canTap}>
         <Board
-          onSelect={canTap ? (s) => manual.tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
+          onSelect={canTap ? (s) => tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
           hit={current?.darts.at(-1) ? [current.darts.at(-1)!.segment] : []}
           label="Dartboard. Tap where the dart landed."
         />
       </div>
-      <div className="remote-actions" style={{ gridTemplateColumns: "1fr 1.6fr" }}>
-        <Button onClick={() => manual.tap({ segment: "MISS" })} disabled={!canTap}>
-          Miss
-        </Button>
-        <Button
-          variant={isNextLeg || computer === "waits" || (game.turnClosed && !computer) ? "primary" : "secondary"}
-          onClick={() => (isNextLeg || afterNextLeg.isOver()) && manual.takeout()}
-          disabled={!connected || (computer !== null && computer !== "waits" && !isNextLeg)}
-        >
-          {isNextLeg ? "Next leg" : "Darts out"}
-        </Button>
-      </div>
+      {fix.selected ? (
+        <FixRow answers={fix.answers} disabled={!connected} onAnswer={answer} />
+      ) : (
+        <div className="remote-actions" style={{ gridTemplateColumns: "1fr 1.6fr" }}>
+          <Button onClick={() => tap({ segment: "MISS" })} disabled={!canTap}>
+            Miss
+          </Button>
+          <Button
+            variant={isNextLeg || computer === "waits" || (game.turnClosed && !computer) ? "primary" : "secondary"}
+            onClick={() => !fix.isSettling() && (isNextLeg || afterNextLeg.isOver()) && manual.takeout()}
+            disabled={!connected || (computer !== null && computer !== "waits" && !isNextLeg)}
+          >
+            {isNextLeg ? "Next leg" : "Darts out"}
+          </Button>
+        </div>
+      )}
     </>
   );
   if (modelPage) {
@@ -418,6 +438,7 @@ export function Camera({ code }: { code: string }) {
         waiting={waiting}
         leftToPeople={leavesTurn !== null}
         missesDart={missesDart !== null}
+        fixing={current && !computer ? fix.onCamera : null}
         computer={computer}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
@@ -467,14 +488,20 @@ export function Camera({ code }: { code: string }) {
         <>
           {/* The line has no gap above it: the buttons have to stay on a small screen. */}
           <div>
-            <h2 className="remote-name" data-testid="camera-player">
-              {computer ? COMPUTERS_TURN[computer].status : `${players[game.currentPlayer]} to throw`}
+            {/* What somebody fixes stands in its place, so that nothing moves. */}
+            <h2 className="remote-name" data-testid="camera-player" id="camera-says" tabIndex={-1}>
+              {computer
+                ? COMPUTERS_TURN[computer].status
+                : (fix.onCamera?.status ?? `${players[game.currentPlayer]} to throw`)}
             </h2>
             {computer && (
               <p className="does-it-count" role="status">
                 {COMPUTERS_TURN[computer].line}
               </p>
             )}
+            <p className="k-sr" role="status">
+              {!computer && fix.onCamera && `${fix.onCamera.status}. ${fix.onCamera.line}`}
+            </p>
           </div>
           {scoring}
         </>

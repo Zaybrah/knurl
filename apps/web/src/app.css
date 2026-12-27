@@ -314,7 +314,7 @@ a {
   font-size: 14px;
 }
 /* It gets the focus after an answer, because the row goes. */
-.remote-status:focus:not(:focus-visible) {
+:is(.remote-status, #camera-says):focus:not(:focus-visible) {
   outline: none;
 }
 /* Total mode: the visit's score as one number instead of the board. */
