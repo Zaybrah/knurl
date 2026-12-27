@@ -32,6 +32,22 @@ export function useNoneCounts(
   return isLong && hasBegun;
 }
 
+/** So long another camera counts and this one doesn't. It is for whoever put the phone there, and nobody has to hurry. */
+const SOME_COUNT_MS = 30_000;
+
+/** Whether there is a camera that doesn't count beside one that does, for a while now. `place`: see useNoneCounts. */
+export function useSomeDontCount(
+  members: readonly Member[],
+  shown: Shown,
+  place: { game: string; turn: number } | null,
+): boolean {
+  const some = members.some((m) => m.camera && shown(m) === "starting");
+  return useAfter(place && some && countsTurn(members, shown, place.turn) ? place.game : null, SOME_COUNT_MS);
+}
+
+/** So long a whole turn can stay in the board: people often look at their darts for a while. */
+export const TURN_STAYS_MS = 30_000;
+
 /** What people do in this turn, on the TV. `darts`: how many it has in the score. */
 export const tapOnTv = (darts: number, hasRemote: boolean): string => {
   if (darts === 0) return hasRemote ? "Tap this turn, then press Next" : "Tap this turn on the phone";

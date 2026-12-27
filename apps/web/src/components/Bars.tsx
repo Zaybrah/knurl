@@ -117,6 +117,17 @@ export function noneCountsText(members: Member[], none: boolean, short = false):
   return short ? "Not counting" : "Camera: not counting";
 }
 
+/**
+ * "1 of 2 cameras isn't counting", while another one is (see useSomeDontCount). `some`: for long enough now. `short` when
+ * it stands beside the text about pictures.
+ */
+export function someDontCountText(members: Member[], shown: Shown, some: boolean, short = false): string | null {
+  const cameras = members.filter(isActive);
+  const n = cameras.filter((m) => shown(m) === "starting").length;
+  if (!some || n === 0) return null;
+  return `${n} of ${cameras.length}${short ? "" : " cameras"} ${n === 1 ? "isn't" : "aren't"} counting`;
+}
+
 /** Under Camera settings, for someone who wonders whether two phones count a dart twice. Null when it is the only one. */
 export function othersCountText(others: Member[]): string | null {
   const n = others.filter((m) => isActive(m) && m.camera?.status !== "error").length;
@@ -178,11 +189,14 @@ export function DeviceDots({
   shown,
   doubts,
   none,
+  some,
 }: {
   room: RoomConnection;
   shown: Shown;
   /** No camera counts, for a while now: see useNoneCounts. */
   none: boolean;
+  /** One doesn't count beside one that does, for a while now: see useSomeDontCount. */
+  some: boolean;
   /** Which cameras aren't sure where the 20 is: see useDoubtsTwenty. */
   doubts: (m: Member) => boolean;
 }) {
@@ -192,7 +206,8 @@ export function DeviceDots({
   const lost =
     checkPhoneText(members, doubts, testEvening) ??
     noneCountsText(members, none, short) ??
-    lostText(members, shown, testEvening, short);
+    lostText(members, shown, testEvening, short) ??
+    someDontCountText(members, shown, some, short);
   const cameraName = (!pictures && lost) || camerasText(members, testEvening);
   return (
     <>

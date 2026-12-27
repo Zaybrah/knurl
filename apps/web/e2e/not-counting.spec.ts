@@ -2,6 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { noProblems, phone, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
+import { PROTOCOL_VERSION } from "@knurl/protocol";
 import { expectOpen, handled } from "./helpers";
 import { room } from "./tv-room";
 
@@ -90,7 +91,7 @@ test("one press on the phone gets it going, and the TV stops asking", async ({ b
   await p.ctx.close();
 });
 
-test("it fits on every TV, waits a few seconds, and says nothing when another camera counts", async ({ page: tv }) => {
+test("it fits on every TV, and waits a few seconds", async ({ page: tv }) => {
   test.setTimeout(120_000);
   const { start, code } = await room(tv);
   const says = (status: string, more: object = {}) => handled(tv, "camera", { type: "camera.status", status, ...more });
@@ -136,3 +137,118 @@ test("it fits on every TV, waits a few seconds, and says nothing when another ca
     await expect(device).toHaveText("Camera");
   }
 });
+
+/** Another camera in the room, that says what the test tells it to: `handled(page, "second", …)`. */
+const second = (page: Page, room: string) =>
+  page.evaluate(
+    async ([room, protocol]) => {
+      const w = window as unknown as { sockets?: Record<string, WebSocket> };
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "hello", protocol, room, role: "camera" }));
+      w.sockets = { ...w.sockets, second: ws };
+    },
+    [room, PROTOCOL_VERSION] as const,
+  );
+const COUNTS = { type: "camera.status", status: "watching" };
+
+test("asks for a dart that it may have missed, and for Next when a whole turn stays", async ({ page: tv }) => {
+  test.setTimeout(150_000);
+  const { start, hand, code } = await room(tv);
+  const says = (more: object) => handled(tv, "camera", { ...COUNTS, ...more });
+  await says({});
+  await start({ kind: "x01", players: ["Ann", "Bob"], startScore: 501 });
+  const state = tv.locator(".tv-state");
+  const device = tv.getByTestId("device-camera");
+  await says({ asksEmpty: true });
+  await expect(device).toHaveText("Check the camera phone");
+  await expect(state).toHaveText("Dart 1 of 3");
+  const remote = await tv.context().newPage();
+  await remote.setViewportSize({ width: 320, height: 568 });
+  await remote.goto(`/r/${code}/remote`);
+  await expectOpen(remote);
+  await hand({ type: "throw", dart: { segment: "S1" } });
+  await expect(state).toHaveText("Dart missing? Tap it in");
+  const hint = remote.getByTestId("remote-hint");
+  await expect(hint).toHaveText("The camera may have missed a dart. Not in the score? Tap where it landed.");
+  await noProblems(tv, "dart missing");
+  await shot(tv, "tv-dart-missing");
+  await shot(remote, "remote-dart-missing");
+  await says({});
+  await expect(state).toHaveText("Dart 2 of 3");
+
+  for (const segment of ["S1", "S1"]) await hand({ type: "throw", dart: { segment } });
+  await expect(state).toHaveText("Take the darts out");
+  await tv.waitForTimeout(25_000);
+  await expect(state).toHaveText("Take the darts out");
+  await expect(state).toHaveText("Darts out? Press Next", { timeout: 8000 });
+  await expect(hint).toHaveText("Visit done. Darts out, then Next player");
+  await shot(tv, "tv-darts-out");
+  await remote.close();
+  await expect(state).toHaveText("Darts out? Press it on the phone", { timeout: 10_000 });
+  await hand({ type: "undo" });
+  await expect(state).toHaveText("Dart 3 of 3");
+});
+
+test("only the top bar says that one of two cameras doesn't count", async ({ page: tv }) => {
+  test.setTimeout(120_000);
+  const { start, code } = await room(tv);
+  await second(tv, code);
+  await handled(tv, "second", COUNTS);
+  await handled(tv, "camera", { type: "camera.status", status: "starting" });
+  await start({ kind: "x01", players: ["Ann", "Bob"], startScore: 501 });
+  const device = tv.getByTestId("device-camera");
+  await tv.waitForTimeout(25_000);
+  await expect(device).toHaveText("2 cameras");
+  await expect(device).toHaveText("1 of 2 cameras isn't counting", { timeout: 10_000 });
+  await expect(tv.locator(".tv-state")).toHaveText("Dart 1 of 3");
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await tv.setViewportSize({ width, height });
+    expect(await device.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), String(width)).toBe(true);
+    expect(await tv.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await noProblems(tv, "one of two");
+  await shot(tv, "tv-one-of-two");
+  await handled(tv, "camera", COUNTS);
+  await expect(device).toHaveText("2 cameras");
+});
+
+for (const [size, viewport] of Object.entries({ "320x568": SIZES["320x568"], "568x320": { width: 568, height: 320 } }))
+  test(`a phone beside a camera that counts begins with one press, or with the next turn: ${size}`, async ({ browser }) => {
+    test.setTimeout(180_000);
+    const p = await phone(browser, { viewport, chose: "model", dart: false });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    await second(p.tv, p.code);
+    await handled(p.tv, "second", COUNTS);
+    await p.start();
+    const wait = async () => {
+      await p.camera.reload();
+      await expect(p.status).toHaveText("Not counting yet", { timeout: 30_000 });
+      await expect(p.line).toHaveText("Another camera counts.");
+    };
+    await putDart(p.camera, true);
+    await p.camera.getByRole("button", { name: "Darts out" }).click();
+    await wait();
+    const name = await p.nameAt();
+    const asks = p.camera.getByRole("button", { name: "Not counting yet. Board empty? Count again" });
+    await p.camera.waitForTimeout(24_000);
+    await expect(asks).toHaveCount(0);
+    await expect(asks).toBeVisible({ timeout: 12_000 });
+    await expect(p.line).toHaveText("Board empty? Press here.");
+    await expect(p.line).toBeVisible();
+    expect(await p.nameAt()).toBeCloseTo(name, 0);
+    await noProblems(p.camera, "beside one that counts");
+    await shot(p.camera, `phone-beside-${size}`);
+    await asks.click();
+    await expect(p.status).toHaveText("Counting darts");
+
+    await wait();
+    await handled(p.tv, "second", { type: "throw", dart: { segment: "S1" }, source: "test" });
+    await handled(p.tv, "second", { type: "takeout", source: "test" });
+    await expect(p.status).toHaveText("Counting darts");
+    await p.ctx.close();
+  });

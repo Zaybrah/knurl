@@ -32,7 +32,9 @@ const turnOf = ({ id, config, summary }: GameSnapshot): Turn => ({
  * stays stuck. A takeout that another camera saw doesn't count: this one will see it too, and the server sorts it out.
  * Unless this one doesn't know whether the darts are out: then the other one is the answer, also when that came first.
  * Otherwise the next player's darts would go to the visit that it still holds. Also when somebody says that it counted
- * something that was never a dart.
+ * something that was never a dart. And unless this one still waits for an empty board (see EmptyFirst): it isn't sure what
+ * is old, and may never see one. Another one at this board did, just now. Until then this one counted nothing, so it can't
+ * lose a dart by it.
  *
  * The end of the computer's turn is like a Next: what is in the board then was never for the next turn.
  */
@@ -97,7 +99,9 @@ export function visitEnds() {
         over = null;
         for (const c of counts) c.visitBack();
       } else if (now.turn > before.turn) {
-        if (by.role !== "camera" || unsure) end(before.turn);
+        // Of a camera at another board the server says nothing.
+        const sawEmpty = by.clientId !== me && by.camera !== undefined && counts.some((c) => c.isWaiting?.());
+        if (by.role !== "camera" || unsure || sawEmpty) end(before.turn);
         else if (by.clientId !== me) past ??= before.turn;
       }
     },
