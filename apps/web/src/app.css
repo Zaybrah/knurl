@@ -2262,6 +2262,15 @@ a {
     column-gap: var(--k-space-5);
   }
 }
+/* The smallest phones have 125 px beside the picture: the question stays on one line there, and what it does on two. */
+@media (max-width: 359px), (orientation: landscape) and (max-height: 500px) and (max-width: 699px) {
+  .camera-now:has(.is-question) .camera-status {
+    font-size: 15px;
+  }
+  .camera-now:has(.is-question) .dot {
+    display: none;
+  }
+}
 @media (orientation: landscape) and (max-height: 500px) and (min-width: 700px) and (min-height: 330px) {
   .camera-model[data-state="playing"] {
     --pic: 160px;
