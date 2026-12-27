@@ -461,14 +461,17 @@ export function Camera({ code }: { code: string }) {
         </>
       ) : (
         <>
-          <h2 className="remote-name" data-testid="camera-player">
-            {computer ? COMPUTERS_TURN[computer].status : `${players[game.currentPlayer]} to throw`}
-          </h2>
-          {computer && COMPUTERS_TURN[computer].line && (
-            <p className="does-it-count" role="status">
-              {COMPUTERS_TURN[computer].line}
-            </p>
-          )}
+          {/* The line has no gap above it: the buttons have to stay on a small screen. */}
+          <div>
+            <h2 className="remote-name" data-testid="camera-player">
+              {computer ? COMPUTERS_TURN[computer].status : `${players[game.currentPlayer]} to throw`}
+            </h2>
+            {computer && (
+              <p className="does-it-count" role="status">
+                {COMPUTERS_TURN[computer].line}
+              </p>
+            )}
+          </div>
           {scoring}
         </>
       )}
