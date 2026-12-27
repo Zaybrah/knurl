@@ -54,11 +54,12 @@ it("remembers a fixed number of rooms, and forgets the ones from longest ago fir
 it("remembers nothing about an address after a day, once it has cleaned up", () => {
   const { clock, limit } = setup();
   const remembered = () => {
-    const { known, unknown } = limit as unknown as Record<"known" | "unknown", Map<string, unknown>>;
-    return [...known.keys(), ...unknown.keys()];
+    const of = limit as unknown as Record<"known" | "unknown" | "wrongKeys", Map<string, unknown>>;
+    return [...of.known.keys(), ...of.unknown.keys(), ...of.wrongKeys.keys()];
   };
   limit.for("1.2.3.4").wasIn("HOME");
   limit.for("1.2.3.4").noSuchRoom();
+  limit.for("1.2.3.4").wrongKey();
   clock.now += 12 * HOUR;
   limit.for("5.6.7.8").wasIn("LATER");
   limit.cleanup();
