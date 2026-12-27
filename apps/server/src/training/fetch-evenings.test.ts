@@ -69,6 +69,57 @@ it("fetches an evening once, says what is in it, and fetches it again when somet
   expect(readdirSync(s.to).filter((f) => f.includes("part"))).toEqual([]);
 });
 
+it("stops at a server from before the marks, and leaves what is here where it is", async () => {
+  const s = await ready();
+  await s.owner("PATCH", `/phones/${s.b.id}`, { testOnly: true });
+  await s.fetchAll();
+  const before = s.folders();
+  const list = (await s.owner("GET", "/")).json<{ evenings: Record<string, unknown>[] }>();
+  const { address } = await other(() => ({
+    body: { ...list, evenings: list.evenings.map(({ testPhones: _, ...e }) => ({ ...e, version: 99 })) },
+  }));
+  await expect(s.fetchAll({ server: address })).rejects.toThrow("version is too old");
+  expect(s.folders()).toEqual(before);
+});
+
+it("says that a mark didn't reach a copy that the server can't replace", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  const [file] = readdirSync(join(s.base, "training", "pictures"));
+  rmSync(join(s.base, "training", "pictures", file!));
+  await s.owner("PATCH", `/phones/${s.b.id}`, { testOnly: true });
+  const said = await s.fetchAll();
+  expect(said[0]).toContain("has lost something");
+  expect(said[1]).toContain("only for testing has changed");
+});
+
+it("takes the split away with the only phone for testing", async () => {
+  const s = await ready();
+  await s.owner("PATCH", `/phones/${s.b.id}`, { testOnly: true });
+  await s.fetchAll();
+  expect(s.folders()).toHaveLength(2);
+  await s.owner("DELETE", `/phones/${s.b.id}/pictures`);
+  await s.owner("DELETE", "/pictures");
+  expect((await s.fetchAll())[1]).toMatch(/phone A: 2 pictures, 1 log \(0\.0 MB\), for training$/);
+  expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`]);
+  expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`))).not.toContain("split.jsonl");
+});
+
+it("moves a phone's pictures when it is only for testing from now on, and says that it's no fair test", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  await s.owner("PATCH", `/phones/${s.b.id}`, { testOnly: true });
+  const [line] = await s.fetchAll();
+  expect(line).toMatch(
+    /phone A: [^·]*, for training · phone B: [^·]*, only for testing · training and testing with the/,
+  );
+  expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`, `test-only/2026-12-23-${s.id}`]);
+  expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`)).filter((f) => f.includes("-B-"))).toEqual([]);
+  await s.owner("PATCH", `/phones/${s.a.id}`, { testOnly: true });
+  expect((await s.fetchAll())[0]).not.toContain("training");
+  expect(s.folders()).toEqual([`test-only/2026-12-23-${s.id}`]);
+});
+
 it("follows what was deleted of one phone, also when nothing of an evening is left", async () => {
   const s = await ready();
   const [line] = await s.fetchAll();

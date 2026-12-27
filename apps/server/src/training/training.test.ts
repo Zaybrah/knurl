@@ -50,7 +50,7 @@ describe("who may do what", () => {
     expect((await s.send(a.key)).statusCode).toBe(201);
     expect((await s.send(b.key)).statusCode).toBe(201);
     expect((await s.ask("GET", "/phone", `Bearer ${a.key}`)).json()).toEqual({
-      ...{ id: a.id, pictures: 1, lastLog: null, deletes: a.deletes, storage: "ok" },
+      ...{ id: a.id, pictures: 1, lastLog: null, link: false, allows: true, deletes: a.deletes, storage: "ok" },
     });
     for (const auth of [undefined, `Bearer ${a.key}`, `Code ${a.key}`, `Bearer ${CODE}`, "Code", CODE]) {
       for (const [method, path] of [
@@ -64,7 +64,7 @@ describe("who may do what", () => {
     for (const auth of [undefined, `Code ${CODE}`, `Bearer ${CODE}`, "Bearer x"])
       expect((await s.ask("DELETE", "/phone/pictures", auth)).statusCode).toBe(401);
     expect((await s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`)).json()).toEqual({
-      ...{ deleted: 1, deletes: expect.any(Number) as number },
+      ...{ deleted: 1, downloaded: false, deletes: expect.any(Number) as number },
     });
     expect((await s.overview()).phones.map((p) => p.pictures)).toEqual([0, 1]);
   });

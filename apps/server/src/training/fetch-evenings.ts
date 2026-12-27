@@ -27,6 +27,8 @@ interface Listed {
   /** In the order in which the download calls them A, B and so on. */
   phones: number[];
   testOnly: boolean;
+  /** Of these phones nothing is for training, whatever `testOnly` says. */
+  testPhones: number[];
   going: boolean;
 }
 /** How often all of a phone was deleted from an evening, or with 0 as the phone a single picture. */
@@ -40,7 +42,7 @@ interface Gone {
   takenBack: TakenBack[];
 }
 /** What an evening was like when it was fetched. `line`: for summary.txt. */
-interface Fetched extends Pick<Listed, "version" | "testOnly" | "files" | "removed" | "takenBack" | "phones"> {
+interface Fetched extends Pick<Listed, (typeof KEYS)[number] | "takenBack" | "phones"> {
   line: string;
 }
 
@@ -59,6 +61,8 @@ export interface Options {
 const KINDS = ["training", "test-only"] as const;
 /** With a line for each file, and the phone that it is from. */
 const LISTS = ["pictures.jsonl", "logs.jsonl"] as const;
+/** In both folders of an evening that is partly only for testing: which phone is where. */
+const SPLIT_FILE = "split.jsonl";
 const letter = (i: number) => String.fromCharCode(65 + i);
 // The server isn't trusted to choose what is written or deleted here: it can be another one than someone thinks.
 /** An evening, as the server names it. It becomes part of a path. */
@@ -102,6 +106,9 @@ export async function fetchEvenings(o: Options): Promise<void> {
   };
   if (![...evenings, ...gone].every(({ id }) => typeof id === "string" && ID.test(id)))
     throw new Error("The server's list isn't right");
+  // Also after someone went back a version. Then everything would go to the folder for training.
+  if (!evenings.every(({ testPhones }) => Array.isArray(testPhones)))
+    throw new Error("The server's version is too old: it doesn't say what is only for testing. Nothing was fetched");
   await mkdir(folder, { recursive: true });
   for (const left of (await readdir(folder)).filter((name) => LEFT.test(name)))
     await rm(join(folder, left), { recursive: true });
@@ -113,7 +120,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
   let fetched = 0;
   for (const e of [...evenings].reverse()) {
     const had = state[e.id];
-    if (had && KEYS.every((key) => had[key] === e[key])) continue;
+    if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) continue;
     // Fewer than there should be: the server lost something, and what is here is worth more.
     const keep = async (had: Fetched) => {
       const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
@@ -121,7 +128,10 @@ export async function fetchEvenings(o: Options): Promise<void> {
       if (left) state[e.id] = { ...left, files, removed };
       else delete state[e.id];
       await save();
-      if (left) say(`The server has lost something of this evening, so the copy here stays: ${left.line}`);
+      if (!left) return;
+      say(`The server has lost something of this evening, so the copy here stays: ${left.line}`);
+      if (MARKS.some((key) => String(had[key]) !== String(e[key])))
+        say("What is only for testing has changed there since, and not here. Look at it before you train on this");
     };
     if (had && e.files < had.files - (e.removed - had.removed)) {
       await keep(had);
@@ -143,8 +153,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
     }
     await put(folder, e.id, files);
     const line = lineOf(when(e), files);
-    const { testOnly, files: count, removed, takenBack, phones } = e;
-    state[e.id] = { version, testOnly, files: count, removed, takenBack, phones, line };
+    const { testOnly, testPhones, files: count, removed, takenBack, phones } = e;
+    state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
     // After each one: the next can fail.
     await save();
     say(line);
@@ -180,7 +190,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
 }
 
 /** When one of these is another, there is something new. A delete doesn't give an evening another version. */
-const KEYS = ["version", "testOnly", "files", "removed"] as const;
+const MARKS = ["testOnly", "testPhones"] as const;
+const KEYS = ["version", "testOnly", "testPhones", "files", "removed"] as const;
 
 /** Whether all that is in the lists is in the download: a file can be gone from the server's disk. */
 function hasAll(e: Listed, files: Map<string, Buffer>): boolean {
@@ -267,7 +278,7 @@ async function takeBack(
     for (const name of await readdir(join(folder, path))) {
       const file = join(folder, path, name);
       if (isGone(name)) await rm(file);
-      else if (LISTS.some((list) => list === name)) {
+      else if (name === SPLIT_FILE || LISTS.some((list) => list === name)) {
         const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean);
         const others = lines.filter((l) => !gone.includes((JSON.parse(l) as { phone: string }).phone));
         await writeWhole(file, others.map((l) => `${l}\n`).join(""));
@@ -275,11 +286,17 @@ async function takeBack(
       } else left.set(`${path}/${name}`, await readFile(file));
     }
   }
+  // A folder or a split of which nothing is left.
+  const isKept = (name: string) => /\.jpg$|\/log-/.test(name);
+  const paths = await copyOf(folder, id);
+  const full = paths.filter((path) => [...left.keys()].some((name) => name.startsWith(`${path}/`) && isKept(name)));
+  for (const path of paths) if (!full.includes(path)) await rm(join(folder, path), { recursive: true });
+  if (full.length < 2) for (const path of full) await rm(join(folder, path, SPLIT_FILE), { force: true });
+  for (const name of [...left.keys()])
+    if (!full.some((path) => name.startsWith(`${path}/`)) || (full.length < 2 && name.endsWith(SPLIT_FILE)))
+      left.delete(name);
   if (gone.length > 0) say(`Phone ${gone.join(" and ")} was deleted on the server, and now here too: ${had.line}`);
-  if (![...left.keys()].some((name) => /\.jpg$|\/log-/.test(name))) {
-    await removeCopy(folder, id);
-    return null;
-  }
+  if (full.length === 0) return null;
   return { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
 }
 
@@ -305,6 +322,8 @@ function when({ from, to }: Listed): string {
 }
 const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
+/** With phones of both kinds: see split.jsonl in the README of a download. */
+const SPLIT = "training and testing with the same board, so no fair test";
 /** For example: 2026-12-23 20:02-23:10 · 4 games · phone A: 184 pictures, 4 logs (3.1 MB), for training */
 function lineOf(when: string, files: Map<string, Buffer>): string {
   const games = new Set<number>();
@@ -327,7 +346,8 @@ function lineOf(when: string, files: Map<string, Buffer>): string {
       const logs = p.logs > 0 ? `${many(p.logs, "log")} (${(p.bytes / 1e6).toFixed(1)} MB)` : "no log";
       return `phone ${name}: ${many(p.pictures, "picture")}, ${logs}, ${[...p.kinds].join(" and ")}`;
     });
-  return [when, many(games.size, "game"), ...each].join(" · ");
+  const isSplit = [...files.keys()].some((name) => name.endsWith(`/${SPLIT_FILE}`));
+  return [when, many(games.size, "game"), ...each, ...(isSplit ? [SPLIT] : [])].join(" · ");
 }
 
 /** Reads a ZIP of this server, in which nothing is compressed. Fails when it isn't whole. */

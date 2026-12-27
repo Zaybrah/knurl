@@ -244,7 +244,16 @@ it("takes at most 50 MB of one phone in one game", async () => {
 describe("a log in a download", () => {
   const parts: Record<string, string> = { "1": "first\n", "2": "second\n" };
   const log = { phone: 1, game: 1, parts: ["1", "2", "gone"], lines: 2, leftOut: 0, start: 0 };
-  const evening = { id: "e", from: START, testOnly: false, phones: [1], pictures: [], visits: [], logs: [log] };
+  const evening = {
+    id: "e",
+    from: START,
+    testOnly: false,
+    testPhones: [],
+    phones: [1],
+    pictures: [],
+    visits: [],
+    logs: [log],
+  };
   const read = (id: string) => Promise.resolve(parts[id] === undefined ? null : Buffer.from(parts[id]));
   const file = (readLog: typeof read) => zip(exportEntries([evening], read, readLog));
 
@@ -352,7 +361,7 @@ it("goes on with the pictures of a server from before the logs", async () => {
   await s.stop();
   const db = new DatabaseSync(join(s.base, "training", "training.db"));
   db.exec(
-    "DROP TABLE taken_back; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
+    "DROP TABLE links; ALTER TABLE phones DROP COLUMN link; ALTER TABLE phones DROP COLUMN allows; ALTER TABLE phones DROP COLUMN strict; DROP TABLE taken_back; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
   );
   db.close();
   const after = await start({ dir: s.base });

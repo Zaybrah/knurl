@@ -489,7 +489,7 @@ const KNOWN_PATHS = [
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
   /^\/api\/client-errors$/,
-  /^\/api\/training(\/(phone(\/pictures)?|phones|pictures|logs))?$/,
+  /^\/api\/training(\/(phone(\/pictures)?|phones(\/link)?|link|pictures|logs))?$/,
   /^\/(ws|healthz)$/,
   /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,
   /^\/ort\/[\d.]+\/[\w.-]+\.(mjs|wasm)$/,

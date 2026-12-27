@@ -1,5 +1,6 @@
 import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl/protocol/training";
 import { packLog, TRAINING_LOG_CONTENT_TYPE, type TrainingLog } from "@knurl/protocol/training-log";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,6 +127,16 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
     });
   const owner = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: object) =>
     ask(method, path, `Code ${code}`, body);
+  /** Turns a phone on with a link, as its user does. */
+  const addPhoneByLink = async (allows = false) => {
+    const { token } = (await owner("POST", "/link")).json<{ token: string }>();
+    const key = randomBytes(32).toString("base64url");
+    const { id, deletes } = (await ask("POST", "/phones/link", `Link ${token}`, { key, allows })).json<{
+      id: number;
+      deletes: number;
+    }>();
+    return { id, key, deletes };
+  };
   const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string; deletes: number }>();
   const point = { x: 540, y: 200, confidence: 0.9 };
   /** With `half`, the second half of it is only sent after that. */
@@ -184,17 +195,27 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
       bytes: number;
       logs: { phone: number; bytes: number }[];
       phones: number[];
+      testPhones: number[];
       testOnly: boolean;
       test: boolean;
       going: boolean;
       from: number;
       downloaded: "yes" | "changed" | "no";
     }[];
-    phones: { id: number; pictures: number; on: boolean; lastLog: number | null }[];
+    phones: {
+      id: number;
+      pictures: number;
+      on: boolean;
+      lastLog: number | null;
+      link: boolean;
+      allows: boolean;
+      testOnly: boolean;
+    }[];
+    link: { until: number } | null;
   }
   const files = () => ["pictures", "logs"].flatMap((f) => readdirSync(join(base, "training", f)).sort());
   return {
-    ...{ app, base, clock, ask, owner, addPhone, send, sendLog, stop, files },
+    ...{ app, base, clock, ask, owner, addPhone, addPhoneByLink, send, sendLog, stop, files },
     /** What is in a download: of one evening, or of everything. */
     unzipped: async (evening?: string) => {
       const { url } = (await owner("POST", evening ? `/evenings/${evening}/download` : "/download")).json<{
