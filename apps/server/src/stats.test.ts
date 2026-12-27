@@ -37,6 +37,40 @@ describe("summarisePlayer", () => {
     expect(s.cricket).toMatchObject({ games: 1, darts: 3, marks: 9 });
   });
 
+  it("counts the darts against the computer, but no game or win, and nothing of the computer itself", () => {
+    const play = (players: string[], computer?: number) => {
+      const config: GameConfig = {
+        ...{ kind: "x01", players, startScore: 100, inMode: "straight", outMode: "double" },
+        ...(computer !== undefined && { computer: { player: computer, average: 40 } }),
+      };
+      let log = newGame(config);
+      for (const s of ["T20", "D20"] as const) log = throwDart(log, { segment: s, x: 1, y: 2 });
+      return log;
+    };
+    const lost = () => {
+      const { config, turns } = play(["Computer 40", "Ann"], 0);
+      return gameState({ config, turns: [[{ segment: "S20" }, { segment: "S20" }, { segment: "S20" }], ...turns] }).log;
+    };
+    const against = [record("a", play(["Ann", "Computer 40"], 1)), record("b", lost())];
+    const ann = summarisePlayer("Ann", against);
+    expect(ann).toMatchObject({ games: 0, wins: 0, x01: { games: 2, darts: 4, points: 200, threeDartAverage: 150 } });
+    expect(ann.history).toHaveLength(2);
+    expect(ann.doubles).toEqual({ D20: { attempts: 2, hits: 2 } });
+    expect(ann.heat).toHaveLength(4);
+    expect(summarisePlayer("Ann", [...against, record("c", play(["Ann", "Bob"]))])).toMatchObject({
+      games: 1,
+      wins: 1,
+    });
+    expect(summarisePlayer("Computer 40", against)).toMatchObject({
+      games: 0,
+      x01: { games: 0, darts: 0 },
+      history: [],
+    });
+    // A person who is called that.
+    const named = summarisePlayer("Computer 40", [record("d", play(["Computer 40", "Computer 40"], 1))]);
+    expect(named.x01).toMatchObject({ games: 1, darts: 2 });
+  });
+
   it("counts no win for a shared top score", () => {
     // Both miss D1 to D5: out on -3 together, a tie.
     let log = newGame({ kind: "bobs27", players: ["Ann", "Bob"] });

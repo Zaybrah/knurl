@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION, ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { engineStats, roundPosition } from "@knurl/rules";
-import { CLOSE, Hub, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, ROOM_COMMANDS_PER_SECOND } from "./hub";
+import { engineStats, MAX_TURNS_PER_GAME, MAX_TURNS_PER_LEG, roundPosition } from "@knurl/rules";
+import { CLOSE, Hub, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
 /** Drives the hub without sockets. */

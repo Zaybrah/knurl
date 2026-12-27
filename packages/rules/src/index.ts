@@ -8,6 +8,7 @@ export {
   MIN_COMPUTER_AVERAGE,
   computerDart,
   computerSpread,
+  computerStep,
   computerTarget,
   type ComputerSituation,
 } from "./computer";
