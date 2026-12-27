@@ -91,8 +91,7 @@ export function TrainingLink({
             <b>Best: scan this with the camera app of the other phone.</b> Then it opens in the browser of that phone.
           </p>
           <p>Not in the same place? Send the link. It works for one phone, until {linkUntil(made.until, now)}.</p>
-          <CopyLink key={made.token} url={linkUrl(made.token)} />
-          <div className="training-block__actions">{cancelButton}</div>
+          <CopyLink key={made.token} url={linkUrl(made.token)} beside={cancelButton} />
         </>
       ) : waits ? (
         <>

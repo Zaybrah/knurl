@@ -206,6 +206,27 @@ test.describe("on a server with a code", () => {
     await ctx.close();
   });
 
+  test("the camera page has no switch any more for a phone that may no longer send", async ({ browser }) => {
+    const { ctx, page } = await open(browser);
+    const { id, key } = await addPhone();
+    await page.evaluate(
+      (k) => {
+        localStorage.setItem("knurl.training", JSON.stringify(k));
+        localStorage.setItem("knurl.cameraSource", "manual");
+      },
+      { id, key, saving: true },
+    );
+    const { room } = await playedRoom(page);
+    await asOwner("DELETE", `/phones/${id}`);
+    await page.goto(`${TRAINING_URL}/r/${room}/camera`);
+    const panel = page.getByTestId("training-panel");
+    await expect(panel).toHaveText("This phone is off. It may no longer send pictures. Turn it on again at /training.");
+    await expect(panel.getByRole("switch")).toHaveCount(0);
+    await noProblems(page, "off on the camera page");
+    await shot(page, "removed-camera-390");
+    await ctx.close();
+  });
+
   test("lists the evenings, and downloads one of them as a ZIP", async ({ browser }) => {
     const { ctx, page, asked } = await open(browser);
     await filled(page);

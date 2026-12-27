@@ -54,6 +54,7 @@
 }
 .training-link__qr {
   width: 200px;
+  padding: 16px;
 }
 .training-block {
   display: grid;
