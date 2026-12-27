@@ -28,7 +28,7 @@ describe("Store", () => {
     s.createRoom("ABCD");
     expect(s.currentGame("ABCD")).toBeUndefined();
     s.startGame("ABCD", "g1", x01(["Ann", "Bob"]), null);
-    s.updateGame("g1", [[{ segment: "D20" }]], "finished", 0);
+    s.updateGame("g1", [[]], [[{ segment: "D20" }]], "finished", 0);
     s.startGame("ABCD", "g2", x01(["Ann"]), null);
     expect(s.currentGame("ABCD")?.id).toBe("g2");
     s.startGame("ABCD", "g3", x01(["Ann"]), "g2");
