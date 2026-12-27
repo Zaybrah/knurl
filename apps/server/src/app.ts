@@ -110,7 +110,7 @@ export async function buildApp(o: AppOptions) {
     video: o.cameraOnTv ?? false,
     ...(o.twoHomes && { matches: store.matches }),
     ...o.hub,
-    onTimerError: (err) => app.log.error({ err }, "the computer couldn't play, or a turn didn't go over"),
+    onTimerError: (err) => app.log.error({ err }, "something failed in a room that nobody was waiting for"),
     // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
     onGame: (change) => {
       try {
@@ -198,9 +198,12 @@ export async function buildApp(o: AppOptions) {
     videoSignals.cleanup();
     for (const [ip, w] of reported) if (t - w.since >= MINUTE) reported.delete(ip);
     for (const [k, r] of repeats) if (t - r.since >= CLIENT_ERROR_REPEAT_MS) repeats.delete(k);
-    if (roomTtlMs > 0) {
-      const removed = store.deleteIdleRooms(t - roomTtlMs, hub.liveRooms());
+    // At the start and from a timer, so an error here would stop the server, or keep it from starting. They go an hour later.
+    try {
+      const removed = roomTtlMs > 0 ? store.deleteIdleRooms(t - roomTtlMs, hub.liveRooms()) : 0;
       if (removed > 0) app.log.info(`deleted ${removed} idle rooms`);
+    } catch (err) {
+      app.log.error({ err }, "cleaning up the idle rooms failed; it tries again in an hour");
     }
   };
   const janitor = setInterval(cleanup, HOUR);
@@ -451,7 +454,12 @@ export async function buildApp(o: AppOptions) {
         settle();
         clearTimeout(timer);
         alive.delete(socket);
-        session.close();
+        // Nobody waits for an answer here, so nothing else would catch it.
+        try {
+          session.close();
+        } catch (err) {
+          app.log.error({ err }, "failed to handle a connection that closed");
+        }
       });
     });
     done();
