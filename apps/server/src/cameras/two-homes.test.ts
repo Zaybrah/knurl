@@ -371,7 +371,9 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
       c.inIt++;
       c.isOld = false;
       c.sawIn = gameState(g.log()).turnIndex;
-      if (c.sees(at.x, at.y) === "late" && turn >= 0) refused++;
+      const answer = c.sees(at.x, at.y);
+      if (answer === "late" && turn >= 0) refused++;
+      if (answer === "waits for its turn") c.sawIn++;
       if (home.cameras.length > 1) g.clock.now += 100;
     }
   };
@@ -393,6 +395,11 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
     }
   };
   let last = -1;
+  /** Darts at the board that isn't up. A whole visit there makes it unsure who is next, and that has a test of its own. */
+  let thrownEarly = 0;
+  /** Further than now when somebody took a turn back. */
+  let furthest = -1;
+  const removed = new Set<string>();
   for (let step = 0; step < 260; step++) {
     const s = gameState(g.log());
     if (s.turnIndex > 150) break;
@@ -400,23 +407,39 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
     const [up, other] = board === 1 ? [homes[0]!, homes[1]!] : [homes[1]!, homes[0]!];
     if (s.turnIndex !== last) {
       last = s.turnIndex;
-      // What is in this board now is old, for the cameras that know it.
-      for (const c of up.cameras) if (c.inIt > 0 && !c.isOld && c.sawIn < last) [c.isOld] = [true, c.newVisit()];
+      furthest = Math.max(furthest, last);
+      thrownEarly = 0;
+      // As the page: when the turn is over, what its camera saw in it is old. Also at the board that isn't up.
+      for (const c of homes.flatMap((h) => h.cameras))
+        if (c.inIt > 0 && !c.isOld && c.sawIn < last) [c.isOld] = [true, c.newVisit()];
+      if (dartsIn(s.log.turns[last]!) > 0) up.began = last;
     }
-    if (chance(0.06)) {
-      const mayBe = s.turnClosed ? s.turnIndex + 1 : undefined;
+    // Who was up looks at the last turn again, or takes a dart out that wasn't one.
+    const isNew = dartsIn(s.log.turns[s.turnIndex]!) === 0 && s.turnIndex > 0;
+    if (isNew && boards[s.turns[s.turnIndex - 1]!.player] !== board && chance(0.05)) {
+      const { darts } = s.turns[s.turnIndex - 1]!;
+      const index = Math.floor(random() * darts.length);
+      const dart: Dart = darts[index]!;
+      if (chance(0.5)) other.remote.send({ type: "undo" });
+      else {
+        other.remote.send({ type: "remove", turn: s.turnIndex - 1, index });
+        if (dart.x !== undefined && dart.y !== undefined) removed.add(place({ x: dart.x, y: dart.y }));
+      }
+      continue;
+    }
+    if (chance(0.06) && thrownEarly < 2) {
+      thrownEarly++;
+      const isOver = s.turnClosed || furthest > s.turnIndex;
+      const isNext = boards[(s.currentPlayer + 1) % boards.length] === other.board;
+      const mayBe = isOver && isNext ? s.turnIndex + 1 : undefined;
       throwAt(
         other,
         boards.findIndex((b) => b !== board),
         -1,
         mayBe,
       );
-      const now = gameState(g.log());
-      if (now.turnIndex === mayBe) {
-        if (dartsIn(now.log.turns[mayBe]!) > 0) other.began = mayBe;
-        // The other home is up by now.
-        continue;
-      }
+      // The other home can be up by now.
+      if (gameState(g.log()).turnIndex !== s.turnIndex) continue;
     }
     if (chance(0.25) && other.darts > 0) takesOut(other);
     const isFull = s.turnClosed || up.darts >= 3;
@@ -439,6 +462,8 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
   const wrong: string[] = [];
   const counted = new Set<string>();
   let right = 0;
+  /** Thrown a moment too early, and counted in the turn it was for. */
+  let early = 0;
   gameState(g.log()).turns.forEach((t, turn) => {
     for (const d of t.darts as readonly Dart[]) {
       if (d.x === undefined || d.y === undefined) continue;
@@ -448,11 +473,13 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
       else if (real.board !== boards[t.player]) wrong.push(`turn ${turn}: a dart of the other board`);
       else if (real.turn !== turn && real.mayBe !== turn) wrong.push(`turn ${turn}: a dart of turn ${real.turn}`);
       else if (counted.has(key)) wrong.push(`turn ${turn}: the same dart twice`);
+      else if (removed.has(key)) wrong.push(`turn ${turn}: a dart that somebody took out`);
+      else if (real.turn < 0) early++;
       else right++;
       counted.add(key);
     }
   });
-  return { wrong, right, refused, turns: gameState(g.log()).turnIndex };
+  return { wrong, right, early, refused, turns: gameState(g.log()).turnIndex };
 }
 
 const EVENINGS = Number(process.env.EVENINGS ?? 8);
@@ -468,11 +495,12 @@ describe("random evenings from two homes", { timeout: 60_000 + EVENINGS * 1000 }
     ["two people at one board", [1, 2, 1], [1, 1]],
     ["two people after each other at one board", [1, 1, 2], [2, 1]],
   ] as const)("no dart counts for somebody else, for another turn or twice: %s", (_name, boards, cameras) => {
-    let [right, turns, refused] = [0, 0, 0];
+    let [right, early, turns, refused] = [0, 0, 0, 0];
     for (let seed = 1; seed <= EVENINGS; seed++) {
       const result = evening(seed, [...boards], [...cameras]);
       expect(result.wrong, `evening ${seed}`).toEqual([]);
       right += result.right;
+      early += result.early;
       turns += result.turns;
       refused += result.refused;
     }
@@ -480,5 +508,6 @@ describe("random evenings from two homes", { timeout: 60_000 + EVENINGS * 1000 }
     expect(refused).toBe(0);
     // Otherwise this says nothing.
     expect(right / turns).toBeGreaterThan(0.5);
+    expect(early).toBeGreaterThan(0);
   });
 });

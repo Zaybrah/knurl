@@ -457,6 +457,11 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - **A turn goes over by itself** 2 seconds after its third dart, a bust or an entered total, when the other board is up next. That `state` has no `cause`. A change in the turn starts the time again. A `takeout` for a turn that went over already gets an `ack` and changes nothing.
 - **`waitsForNext`** in `state` is the current turn when it doesn't do that, because an `undo` brought it back. It waits for a `takeout`, or for a change in that turn. After a restart of the server it does go over.
 - **A `correct` or `remove` gives the last turn back** when that one went over by itself, isn't full or a bust any more, and nobody has thrown since. `remove` then really takes the dart out: the `cause` is an `undo` with `noDart`.
+- **What comes in for a turn that hasn't begun waits for it.** Only with an `op` and an `expect`, and only for a turn at the sender's own board:
+  - a `throw`, `visit` or `takeout` with an `expect` for a later turn: a phone was offline, and the other home took its turn back meanwhile;
+  - a `throw` from a camera with a `view`, when its board is up next and the turn at the other board is full, or was taken back.
+- **There is no answer while it waits.** It's handled when that turn begins, as if it came in then, and is answered then. A phone keeps it until that, and sends it again after a lost connection. It's dropped, with `game-moved` or for a camera `late`, when the leg is won or its win is taken back, or with a new game. What only cameras saw is also dropped when one of them sees the darts come out, unless the `takeout` of that turn waits too.
+- **`"held": { "turn": 7, "darts": 2, "complete": true }`** in `state` is what waits for the first turn that has something. `complete`: with its `takeout`, or as a total. A dart that waited belongs to `turn`, also for `view.over`.
 - **`"dartsLeft": [1]`** in `state` are the boards where a camera still sees the darts of a turn that is over.
 - **`{ "type": "match", "room": "Q4XN8T", "key": "…" }`** from the server means that this room plays a match with another home. Join that room, with this key.
 
