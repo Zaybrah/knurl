@@ -109,6 +109,27 @@ describe("the cameras at two boards", () => {
     expect(g.turns()).toEqual(["T20", "S20"]);
   });
 
+  it("only its own home hears that a camera keeps seeing something in the board", () => {
+    const g = setup(x01([1, 2]));
+    const a = g.camera(1, "a");
+    const [annsTv, bobsTv, nowhere] = [g.join("scoreboard", 1), g.join("scoreboard", 2), g.join("scoreboard")];
+    const lists = ({ inbox }: typeof annsTv) => inbox.flatMap((m) => (m.type === "members" ? [m.members] : []));
+    const camera = (d: typeof annsTv) =>
+      lists(d)
+        .at(-1)!
+        .find((m) => m.role === "camera");
+    const before = [bobsTv, nowhere, g.bob].map((d) => d.inbox.length);
+    a.watches({ asksEmpty: true });
+    for (const d of [annsTv, g.ann]) expect(camera(d)?.camera).toEqual({ status: "watching", asksEmpty: true });
+    // Not even that something changed.
+    expect([bobsTv, nowhere, g.bob].map((d) => d.inbox.length)).toEqual(before);
+    expect(JSON.stringify([bobsTv.inbox, nowhere.inbox, g.bob.inbox])).not.toContain("asksEmpty");
+    // It counts as before.
+    expect(a.sees(0, -103)).toBe("changed");
+    a.watches();
+    expect(camera(annsTv)?.camera).toEqual({ status: "watching" });
+  });
+
   it("a camera at one board doesn't wait for one at the other", () => {
     const g = setup(x01([1, 2]));
     const [a, b] = [g.camera(1, "a"), g.camera(2, "b")];

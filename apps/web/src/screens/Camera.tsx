@@ -145,6 +145,8 @@ export function Camera({ code }: { code: string }) {
   const [unavailable, setUnavailable] = useState(false);
   /** The camera hasn't known for a few seconds now if the darts are out: the others in the room can say so as well. */
   const [asksDartsOut, setAsksDartsOut] = useState(false);
+  /** The page asks whether the board is empty: the camera keeps seeing something in it, and doesn't count all darts. */
+  const [asksEmpty, setAsksEmpty] = useState(false);
   // Everyone in the room is told, also before the first picture. Without the model there are none.
   const saving = useSyncExternalStore(
     training?.subscribe ?? never,
@@ -333,6 +335,7 @@ export function Camera({ code }: { code: string }) {
     doubts && !answered && looking,
     leavesTurn,
     missesDart,
+    asksEmpty,
   );
   const { send, status: connection } = room;
   useEffect(() => onTv.connected(connection === "open" ? (m) => send(m, true) : null), [onTv, connection, send]);
@@ -448,6 +451,7 @@ export function Camera({ code }: { code: string }) {
         computer={computer}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
+        onAsksEmpty={setAsksEmpty}
         source={sourceChoice}
       >
         {scoring}

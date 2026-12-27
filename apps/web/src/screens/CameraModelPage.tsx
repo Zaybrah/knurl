@@ -118,6 +118,7 @@ export function CameraModelPage({
   computer,
   onUnavailable,
   onAsksDartsOut,
+  onAsksEmpty,
   source,
   children,
 }: {
@@ -155,6 +156,8 @@ export function CameraModelPage({
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */
   onAsksDartsOut: (asks: boolean) => void;
+  /** Whether the page asks now if the board is empty. */
+  onAsksEmpty: (asks: boolean) => void;
   source: ReactNode;
   children: ReactNode;
 }) {
@@ -211,6 +214,11 @@ export function CameraModelPage({
     onAsksDartsOut(unsure);
     return () => onAsksDartsOut(false);
   }, [unsure, onAsksDartsOut]);
+  const asksEmpty = counting?.isEmpty === true;
+  useEffect(() => {
+    onAsksEmpty(asksEmpty);
+    return () => onAsksEmpty(false);
+  }, [asksEmpty, onAsksEmpty]);
   const tone = doubtsTwenty ? "bad" : counting?.unsure ? "neutral" : TONE[status];
   const settings = useRef<HTMLDetailsElement>(null);
   const now = useRef<HTMLDivElement>(null);

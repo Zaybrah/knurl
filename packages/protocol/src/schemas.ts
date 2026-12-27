@@ -281,7 +281,9 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
  * began to say so last is the one that shows it. `doubtsTwenty`: it isn't sure which number is the 20, so it doesn't
  * count, and somebody has to look at the phone. `leavesTurn`: the turn in which it counts nothing more, because it wasn't
  * looking, or not well enough, while darts may have come out: people finish that one. `missesDart`: the turn in which it
- * left out a new dart, because it doesn't know whose that is: people compare the board with the score.
+ * left out a new dart, because it doesn't know whose that is: people compare the board with the score. `asksEmpty`: for a
+ * while now it has seen something in the board that should be out, perhaps a dart that isn't there. Until it is out, or a
+ * person says that it is, the camera counts nothing, or not all darts.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),
@@ -296,6 +298,7 @@ export const CameraStatusMessageSchema = z.object({
   doubtsTwenty: z.boolean().optional(),
   leavesTurn: z.number().int().nonnegative().optional(),
   missesDart: z.number().int().nonnegative().optional(),
+  asksEmpty: z.boolean().optional(),
 });
 
 /**
@@ -432,6 +435,8 @@ export const MemberSchema = z.object({
       leavesTurn: z.number().int().optional(),
       /** The turn in which it saw a new dart that it doesn't count: people compare the board with the score. */
       missesDart: z.number().int().optional(),
+      /** It keeps seeing something in the board that should be out, so it doesn't count, or not every dart. */
+      asksEmpty: z.boolean().optional(),
     })
     .optional(),
 });
