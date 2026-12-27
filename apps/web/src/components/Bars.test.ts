@@ -1,6 +1,14 @@
 import type { Member } from "@knurl/protocol";
 import { expect, it } from "vitest";
-import { camerasText, checkPhoneText, lostText, noneCountsText, othersCountText, remoteTestText } from "./Bars";
+import {
+  camerasText,
+  checkPhoneText,
+  lostText,
+  noneCountsText,
+  othersCountText,
+  remoteTestText,
+  someDontCountText,
+} from "./Bars";
 
 let n = 0;
 const device = (role: Member["role"], more: Partial<Member> = {}): Member => ({ clientId: `c${n++}`, role, ...more });
@@ -40,13 +48,12 @@ it("says how many cameras can't see the board, and in short beside the text abou
 it("asks to check the phone when one isn't sure where the 20 is, but not on a test evening", () => {
   const [sure, unsure] = [camera(), camera()];
   const doubts = (m: Member) => m === unsure;
-  expect(checkPhoneText([sure, unsure], doubts, false)).toBe("Check the camera phone");
-  expect(checkPhoneText([sure, unsure], doubts, true)).toBeNull();
-  expect(checkPhoneText([sure], doubts, false)).toBeNull();
+  expect(checkPhoneText([sure, unsure], doubts, false, false)).toBe("Check the camera phone");
+  expect(checkPhoneText([sure, unsure], doubts, false, true)).toBeNull();
+  expect(checkPhoneText([sure], doubts, false, false)).toBeNull();
   // Or when it keeps seeing something in the board.
-  const asks = device("camera", { camera: { status: "starting", asksEmpty: true } });
-  expect(checkPhoneText([sure, asks], () => false, false)).toBe("Check the camera phone");
-  expect(checkPhoneText([sure, asks], () => false, true)).toBeNull();
+  expect(checkPhoneText([sure], doubts, true, false)).toBe("Check the camera phone");
+  expect(checkPhoneText([sure], doubts, true, true)).toBeNull();
 });
 
 it("says that no camera counts, for one and for more, and in short beside the text about pictures", () => {
@@ -55,6 +62,18 @@ it("says that no camera counts, for one and for more, and in short beside the te
   expect(says(false, camera())).toEqual([null, null]);
   expect(says(true, camera())).toEqual(["Camera: not counting", "Not counting"]);
   expect(says(true, camera(), camera())).toEqual(["No camera is counting", "None is counting"]);
+});
+
+it("says how many cameras don't count beside one that does", () => {
+  const starts = () => device("camera", { camera: { status: "starting" } });
+  const says = (some: boolean, ...members: Member[]) =>
+    [false, true].map((short) =>
+      someDontCountText([device("scoreboard"), ...members, tapping()], (m) => m.camera?.status, some, short),
+    );
+  expect(says(true, camera(), starts())).toEqual(["1 of 2 cameras isn't counting", "1 of 2 isn't counting"]);
+  expect(says(true, camera(), starts(), starts())[0]).toBe("2 of 3 cameras aren't counting");
+  expect(says(false, camera(), starts())).toEqual([null, null]);
+  expect(says(true, camera(), camera())).toEqual([null, null]);
 });
 
 it("says on a camera page that others count too", () => {

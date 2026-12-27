@@ -2285,11 +2285,14 @@ a {
   .camera-now:has(.is-question) .dot {
     display: none;
   }
-}
-/* A status to press stays on one line there too, above a line of two. */
-@media (orientation: landscape) and (max-height: 500px) and (max-width: 699px) {
+  /* A status to press stays on one line there too, above a line of two. */
   .camera-status:has(.camera-status__ask):has(+ .is-always) .dot {
     display: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 699px) {
+  .camera-status:has(.camera-status__ask):has(+ .is-always) {
+    font-size: 16px;
   }
 }
 @media (orientation: landscape) and (max-height: 500px) and (min-width: 700px) and (min-height: 330px) {

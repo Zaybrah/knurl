@@ -332,7 +332,7 @@ export function Remote({ code }: { code: string }) {
     !totalMode &&
     !game.turnClosed &&
     room.pending.length === 0 &&
-    dartMissing(room.members, shownCameras, game.turnIndex);
+    dartMissing(room.members, shownCameras, game.turnIndex, current.darts.length);
   const hadFourth = !totalMode && ((room.fourthDart === game.turnIndex && !asksOut) || lastHadFourth);
   // Where the row with the last visit is hidden, its darts stand in the slots that the next player doesn't need yet, or
   // when somebody asks for them.

@@ -92,7 +92,9 @@ type Room = ReturnType<typeof room>;
 /** A phone with the camera page open. */
 function camera({ join, clock, cameras }: Pick<Room, "join" | "clock" | "cameras">) {
   let id = 0;
-  const newId = () => `c${cameras.length}-${id++}`;
+  // Of its own: the server takes the same one twice for a message that was sent again.
+  const me = cameras.length;
+  const newId = () => `c${me}-${id++}`;
   const inbox: ServerMessage[] = [];
   let session: ReturnType<typeof join> | null = null;
   let synced = false;
@@ -370,6 +372,52 @@ it("a press on Board empty? with a real dart in the board: that one doesn't coun
   // The one that counted says when they are out.
   r.looks(LONG, [OLD.weak]);
   expect(r.ended).toEqual([{ turn: 0, darts: 2 }]);
+});
+
+describe("a phone that waits for an empty board beside one that counts", () => {
+  /** The second one starts while something stays in its picture that the first one doesn't see. */
+  const second = () => {
+    const r = room();
+    camera(r);
+    r.looks(12, []);
+    camera(r);
+    r.looks(12, [], [OLD.clear]);
+    return r;
+  };
+
+  it("counts from the next turn on, and what it saw before stays old", () => {
+    const r = second();
+    r.looks(8, [DARTS[0]!], [OLD.clear, DARTS[0]!]);
+    r.looks(8, [], [OLD.clear]);
+    expect([r.turn(), r.ended]).toEqual([1, [{ turn: 0, darts: 1 }]]);
+    r.looks(LONG, [], [OLD.clear]);
+    expect(r.darts()).toEqual([]);
+    // Only the second one sees this dart: before, somebody had to tap it.
+    r.looks(8, [], [OLD.clear, DARTS[1]!]);
+    expect(r.darts()).toEqual([DARTS[1]!.segment]);
+    // And one that both see counts once.
+    r.looks(8, [DARTS[2]!], [OLD.clear, DARTS[1]!, DARTS[2]!]);
+    expect(r.darts()).toEqual([DARTS[1]!.segment, DARTS[2]!.segment]);
+  });
+
+  it("doesn't end the next turn when the darts leave its picture later", () => {
+    const r = second();
+    r.looks(8, [DARTS[0]!], [OLD.clear, DARTS[0]!]);
+    r.looks(6, [], [OLD.clear, DARTS[0]!]);
+    expect(r.turn()).toBe(1);
+    r.looks(8, [DARTS[1]!], [OLD.clear, DARTS[0]!, DARTS[1]!]);
+    r.looks(LONG, [DARTS[1]!], [OLD.clear, DARTS[1]!]);
+    expect([r.turn(), r.darts()]).toEqual([1, [DARTS[1]!.segment]]);
+  });
+
+  it("waits again when that turn is taken back", () => {
+    const r = second();
+    r.looks(8, [DARTS[0]!], [OLD.clear, DARTS[0]!]);
+    r.looks(8, [], [OLD.clear]);
+    r.person({ type: "undo" });
+    r.looks(8, [], [OLD.clear, DARTS[1]!]);
+    expect([r.turn(), r.darts()]).toEqual([0, ["T20"]]);
+  });
 });
 
 describe("a turn that still ends by itself", () => {

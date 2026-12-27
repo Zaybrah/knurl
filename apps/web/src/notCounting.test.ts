@@ -1,6 +1,6 @@
 import type { Member } from "@knurl/protocol";
 import { expect, it } from "vitest";
-import { noneCounts, tapOnRemote, tapOnTv } from "./notCounting";
+import { asksAboutBoard, noneCounts, tapOnRemote, tapOnTv } from "./notCounting";
 
 const camera = (status: NonNullable<Member["camera"]>["status"], more: object = {}): Member => ({
   ...{ clientId: `${status}${JSON.stringify(more)}`, role: "camera", camera: { status, ...more } },
@@ -23,6 +23,20 @@ it("knows when a camera should count and none does", () => {
   expect(none(camera("no-board"))).toBe(false);
   expect(none(camera("error"))).toBe(false);
   expect(none()).toBe(false);
+});
+
+it("sends people to a phone that asks about the board only when no other camera counts this turn", () => {
+  const asks = (...members: Member[]) => asksAboutBoard([...members, tapping, remote], (m) => m.camera?.status, 3);
+  for (const status of ["starting", "watching"] as const) {
+    const old = camera(status, { asksEmpty: true });
+    expect(asks(old)).toBe(true);
+    expect(asks(old, camera("watching"))).toBe(false);
+    expect(asks(old, camera("no-board"))).toBe(true);
+    expect(asks(old, camera("watching", { leavesTurn: 3 }))).toBe(true);
+    // The other one may miss a dart as well.
+    expect(asks(old, camera("watching", { asksEmpty: true, pictures: true }))).toBe(true);
+  }
+  expect(asks(camera("starting"))).toBe(false);
 });
 
 it("says how to get through the turn, on the TV and on a remote", () => {

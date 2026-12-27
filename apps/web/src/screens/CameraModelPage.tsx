@@ -18,6 +18,7 @@ import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
+  BEGIN_TOO,
   CHECK_THE_20,
   type Counted,
   countingText,
@@ -311,7 +312,11 @@ export function CameraModelPage({
                   <button
                     type="button"
                     className="camera-status__ask"
-                    aria-label={`${counting.status} Count again`}
+                    aria-label={
+                      counting.others
+                        ? `${counting.status}. Board empty? Count again`
+                        : `${counting.status} Count again`
+                    }
                     onClick={isEmpty}
                   >
                     <span data-testid="detector-status">{counting.status}</span>
@@ -550,7 +555,14 @@ function useCounting({
     STILL_THERE_MS[full ? "full" : "open"],
     ready,
   );
-  const instead = said?.asks && isStillThere ? stillThere({ over: game!.turnClosed, darts, connected }) : null;
+  // Not for each turn again: the other camera ends those.
+  const isLeftOut = useAfter(said?.others ? `${id} ${waiting}` : null, STILL_THERE_MS.full, ready);
+  const instead =
+    said?.asks && isStillThere
+      ? stillThere({ over: game!.turnClosed, darts, connected })
+      : said?.others && isLeftOut && connected
+        ? BEGIN_TOO
+        : null;
   return {
     counting: instead ?? said,
     unsure,

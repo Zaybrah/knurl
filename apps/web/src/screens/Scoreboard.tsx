@@ -13,7 +13,7 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { checkPhoneText, DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
+import { checkPhoneText, DeviceDots, isIdle, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { CameraWindow } from "../components/CameraWindow";
 import { GameSetup } from "../components/GameSetup";
@@ -23,9 +23,9 @@ import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
-import { dartMissing, peopleFinish } from "../counting";
+import { dartMissing, peopleFinish, useAfter } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
-import { tapOnTv, useNoneCounts } from "../notCounting";
+import { asksAboutBoard, tapOnTv, TURN_STAYS_MS, useNoneCounts, useSomeDontCount } from "../notCounting";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
 import { turnState, matchState } from "../turnState";
@@ -51,11 +51,20 @@ export function Scoreboard({ code }: { code: string }) {
   const pictures = picturesText(room.members, room.testEvening) !== null;
   const doubts = useDoubtsTwenty(room.members, LOST_IN_GAME_MS);
   const counts = snapshot && game && !game.finished && !room.testEvening;
-  const none = useNoneCounts(room.members, shown, counts ? { game: snapshot.id, turn: game.turnIndex } : null);
-  const lost =
-    none ||
-    checkPhoneText(room.members, doubts, room.testEvening) !== null ||
-    lostText(room.members, shown, room.testEvening) !== null;
+  const now = counts ? { game: snapshot.id, turn: game.turnIndex } : null;
+  const none = useNoneCounts(room.members, shown, now);
+  const some = useSomeDontCount(room.members, shown, now);
+  // Where a camera should end it. After a leg there is a button.
+  const waitsForEnd =
+    counts &&
+    game.turnClosed &&
+    game.legWinner === null &&
+    computersTurn(game, room.waitsForDarts) === null &&
+    room.members.some((m) => m.role === "camera" && !isIdle(m));
+  const isStuck = useAfter(waitsForEnd ? `${snapshot.id} ${game.turnIndex}` : null, TURN_STAYS_MS);
+  const asksEmpty = now !== null && asksAboutBoard(room.members, shown, now.turn);
+  const checkPhone = checkPhoneText(room.members, doubts, asksEmpty, room.testEvening);
+  const lost = none || some || checkPhone !== null || lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
   useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
@@ -95,7 +104,8 @@ export function Scoreboard({ code }: { code: string }) {
   const check = room.fourthDart === game.turnIndex;
   const hasRemote = room.members.some((m) => m.role === "remote");
   // Without a press the game doesn't go on, so that comes first.
-  const asks = room.dartsOut === game.turnIndex && `Darts out? ${hasRemote ? "Press Next" : "Press it on the phone"}`;
+  const asks =
+    (isStuck || room.dartsOut === game.turnIndex) && `Darts out? ${hasRemote ? "Press Next" : "Press it on the phone"}`;
   const finish =
     !room.testEvening && peopleFinish(room.members, shown, game.turnIndex)
       ? tapOnTv(1, hasRemote)
@@ -106,9 +116,9 @@ export function Scoreboard({ code }: { code: string }) {
   const missing =
     !room.testEvening &&
     !game.turnClosed &&
-    dartMissing(room.members, shown, game.turnIndex) &&
+    dartMissing(room.members, shown, game.turnIndex, currentTurn(game).darts.length) &&
     "Dart missing? Tap it in";
-  const news = finish || asks || (check && CHECK_DARTS) || missing || null;
+  const news = (isStuck && asks) || finish || asks || (check && CHECK_DARTS) || missing || null;
   return (
     <div className="tv">
       <TvBar room={room}>
@@ -133,7 +143,7 @@ export function Scoreboard({ code }: { code: string }) {
         <span>
           Room <strong>{code}</strong>
         </span>
-        <DeviceDots room={room} shown={shown} doubts={doubts} none={none} />
+        <DeviceDots room={room} shown={shown} check={checkPhone} none={none} some={some} />
         {caller.availability !== "hidden" && (
           <CallerToggle
             settings={caller.settings}

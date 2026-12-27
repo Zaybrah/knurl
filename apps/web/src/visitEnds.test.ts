@@ -171,6 +171,37 @@ it("ends the count when another camera saw the darts come out and this one doesn
   expect(calls()).toBe("over,back");
 });
 
+it("begins after a turn that another camera at this board ended, while it waits for an empty board", () => {
+  const calls: string[] = [];
+  let waits = true;
+  const ends = visitEnds();
+  ends.follow({
+    visitOver: (early) => calls.push(early ? "early" : "over"),
+    visitBack: () => calls.push("back"),
+    isWaiting: () => waits,
+  });
+  const by = (turn: number, type: string, clientId: string, camera?: object) => {
+    const m = state(turn, type, "camera", "g1", clientId) as Extract<ServerMessage, { type: "state" }>;
+    return { ...m, cause: { ...m.cause, by: { ...m.cause!.by, ...(camera && { camera }) } } } as ServerMessage;
+  };
+  const counts = { status: "watching" };
+  ends.received({ type: "welcome", clientId: "me" } as unknown as ServerMessage);
+  ends.received(state(0, "game.start"));
+  // At the other home: that says nothing about this board.
+  ends.received(by(1, "takeout", "theirs"));
+  ends.received(by(2, "takeout", "me", counts));
+  ends.received(by(2, "throw", "other", counts));
+  expect(calls).toEqual([]);
+  ends.received(by(3, "takeout", "other", counts));
+  expect(calls).toEqual(["over"]);
+  ends.received(state(2, "undo"));
+  expect(calls).toEqual(["over", "back"]);
+  // One that counts sees for itself that the darts are out.
+  waits = false;
+  ends.received(by(3, "takeout", "other", counts));
+  expect(calls).toEqual(["over", "back"]);
+});
+
 it("tells which one was never a dart, and how many the visit has left", () => {
   const calls: unknown[] = [];
   const ends = visitEnds();
