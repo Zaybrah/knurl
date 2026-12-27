@@ -254,3 +254,44 @@ for (const [size, viewport] of Object.entries({ "320x568": SIZES["320x568"], "56
     await expect(p.status).toHaveText("Counting darts");
     await p.ctx.close();
   });
+
+test("asks nobody to tap in the computer's turn or after a won leg", async ({ page: tv }) => {
+  test.setTimeout(120_000);
+  const { start, hand, code } = await room(tv);
+  const remote = await tv.context().newPage();
+  await remote.goto(`/r/${code}/remote`);
+  await expectOpen(remote);
+  const state = tv.locator(".tv-state");
+  const hint = remote.getByTestId("remote-hint");
+  await handled(tv, "camera", { type: "camera.status", status: "starting" });
+  const players = ["Ann", "Computer 40"];
+  await start({ kind: "x01", players, startScore: 501, computer: { player: 1, average: 40 } });
+  await expect(state).toHaveText(TAP, { timeout: 10_000 });
+  await expect(hint).toHaveText(YET);
+  for (const segment of ["S1", "S1", "S1"]) await hand({ type: "throw", dart: { segment } });
+  await expect(state).toHaveText("Take the darts out");
+  await expect(hint).toHaveText("Visit done. Darts out, then Next player");
+  await hand({ type: "takeout" });
+  const turn = () => tv.evaluate(() => (window as unknown as { game: { turn: number } }).game.turn);
+  await expect.poll(turn).toBe(1);
+  // Longer than it takes to say it in a new turn, or this proves nothing.
+  const since = Date.now();
+  let lasted = 0;
+  for (;;) {
+    const said = [await state.textContent(), await hint.textContent()];
+    if ((await turn()) !== 1) break;
+    lasted = Date.now() - since;
+    expect(said.join()).not.toMatch(/Tap|isn't counting/);
+    await tv.waitForTimeout(150);
+  }
+  expect(lasted).toBeGreaterThan(3000);
+  await expect(state).toHaveText(TAP, { timeout: 5000 });
+
+  await start({ kind: "x01", players: ["Ann", "Bob"], startScore: 40, legs: 2 });
+  await expect(state).toHaveText(TAP, { timeout: 10_000 });
+  await hand({ type: "throw", dart: { segment: "D20" } });
+  await expect(hint).toHaveText("Ann wins leg 1. Start the next leg when ready");
+  await tv.waitForTimeout(3000);
+  await expect(hint).toHaveText("Ann wins leg 1. Start the next leg when ready");
+  await expect(tv.getByText(/^(Tap|Finish|Darts out)/)).toHaveCount(0);
+});
