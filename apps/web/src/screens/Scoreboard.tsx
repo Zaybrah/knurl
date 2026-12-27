@@ -13,7 +13,7 @@ import { Camera, Smartphone, Tv } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
-import { DeviceDots, lostText, PicturesLine, picturesText, TvBar, twentyText } from "../components/Bars";
+import { checkPhoneText, DeviceDots, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { CameraWindow } from "../components/CameraWindow";
 import { GameSetup } from "../components/GameSetup";
@@ -25,6 +25,7 @@ import { RoomUnavailable } from "../components/RoomUnavailable";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
 import { dartMissing, peopleFinish } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
+import { tapOnTv, useNoneCounts } from "../notCounting";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
 import { turnState, matchState } from "../turnState";
@@ -49,8 +50,11 @@ export function Scoreboard({ code }: { code: string }) {
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
   const pictures = picturesText(room.members, room.testEvening) !== null;
   const doubts = useDoubtsTwenty(room.members, LOST_IN_GAME_MS);
+  const counts = snapshot && game && !game.finished && !room.testEvening;
+  const none = useNoneCounts(room.members, shown, counts ? { game: snapshot.id, turn: game.turnIndex } : null);
   const lost =
-    twentyText(room.members, doubts, room.testEvening) !== null ||
+    none ||
+    checkPhoneText(room.members, doubts, room.testEvening) !== null ||
     lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId;
@@ -89,14 +93,16 @@ export function Scoreboard({ code }: { code: string }) {
     );
   }
   const check = room.fourthDart === game.turnIndex;
+  const hasRemote = room.members.some((m) => m.role === "remote");
   // Without a press the game doesn't go on, so that comes first.
-  const asks =
-    room.dartsOut === game.turnIndex &&
-    `Darts out? ${room.members.some((m) => m.role === "remote") ? "Press Next" : "Press it on the phone"}`;
+  const asks = room.dartsOut === game.turnIndex && `Darts out? ${hasRemote ? "Press Next" : "Press it on the phone"}`;
   const finish =
-    !room.testEvening &&
-    peopleFinish(room.members, shown, game.turnIndex) &&
-    (room.members.some((m) => m.role === "remote") ? "Tap the rest, then press Next" : "Finish this turn on the phone");
+    !room.testEvening && peopleFinish(room.members, shown, game.turnIndex)
+      ? tapOnTv(1, hasRemote)
+      : none &&
+        !game.turnClosed &&
+        computersTurn(game, room.waitsForDarts) === null &&
+        tapOnTv(currentTurn(game).darts.length, hasRemote);
   const missing =
     !room.testEvening &&
     !game.turnClosed &&
@@ -127,7 +133,7 @@ export function Scoreboard({ code }: { code: string }) {
         <span>
           Room <strong>{code}</strong>
         </span>
-        <DeviceDots room={room} shown={shown} doubts={doubts} />
+        <DeviceDots room={room} shown={shown} doubts={doubts} none={none} />
         {caller.availability !== "hidden" && (
           <CallerToggle
             settings={caller.settings}

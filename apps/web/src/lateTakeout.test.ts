@@ -350,6 +350,28 @@ describe("a turn after one that a person ended", () => {
   });
 });
 
+it("a press on Board empty? with a real dart in the board: that one doesn't count, and the next ones do", () => {
+  const r = room();
+  const phone = camera(r);
+  // Something was there as the camera started, so it waits for an empty board.
+  r.looks(20, [OLD.weak]);
+  r.looks(10, [OLD.weak, DARTS[0]!]);
+  expect(r.darts()).toEqual([]);
+  phone.boardIsEmpty();
+  r.looks(10, [OLD.weak, DARTS[0]!]);
+  // The score shows it: this is still the first dart of the turn.
+  expect([r.turn(), r.darts()]).toEqual([0, []]);
+  r.looks(5, [OLD.weak, DARTS[0]!, DARTS[1]!]);
+  expect(r.darts()).toEqual([DARTS[1]!.segment]);
+  // Somebody taps the one that isn't in the score, and it doesn't count again.
+  r.tap("T20", { x: 1, y: -102 });
+  r.looks(20, [OLD.weak, DARTS[0]!, DARTS[1]!]);
+  expect(r.darts()).toEqual([DARTS[1]!.segment, "T20"]);
+  // The one that counted says when they are out.
+  r.looks(LONG, [OLD.weak]);
+  expect(r.ended).toEqual([{ turn: 0, darts: 2 }]);
+});
+
 describe("a turn that still ends by itself", () => {
   it("ends when it has three tapped darts and the board is empty", () => {
     const r = setup();

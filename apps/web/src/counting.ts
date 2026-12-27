@@ -96,8 +96,11 @@ export const NOTHING_SEEN_MS = 60_000;
  * within about 3 seconds. Sooner when nothing can be added to the visit: the next throw is another player's.
  */
 export const DARTS_OUT_MS = { open: 5000, full: 3000 };
-/** Someone who was asked to take the darts out has done that by now, so the camera sees something else in them. */
-export const STILL_THERE_MS = 30_000;
+/**
+ * Someone who was asked to take the darts out has done that by now, so the camera sees something else in them. Longer
+ * after a whole turn: people often look at their darts for a while.
+ */
+export const STILL_THERE_MS = { open: 15_000, full: 30_000 };
 
 export interface CountingText {
   /** None when the camera has a problem, which says it all. */
@@ -105,10 +108,12 @@ export interface CountingText {
   line?: string | undefined;
   /** Darts don't count now, or not all of them. */
   unsure?: true;
-  /** It asks to take darts out. After a while there may be none, and then the page asks that (see boardEmpty). */
+  /** It asks to take darts out. After a while there may be none, and then the page says something else (see stillThere). */
   asks?: true;
-  /** It asks whether the board is empty. */
+  /** It asks whether the board is empty. The status is the button that says so. */
   isEmpty?: true;
+  /** Something that should be out keeps it from counting, or from counting every dart, and the others should know. */
+  stuck?: true;
   /** The line shows with the phone on its side too: without it the status says too little. */
   always?: true;
 }
@@ -168,11 +173,22 @@ export const WHOSE_BOARD = "Whose board?";
 /** The status above it is a button then, for this line too. */
 export const PRESS_HERE = "Press here.";
 
-export const boardEmpty = ({ over, connected }: Hands): CountingText => ({
-  status: "Board empty?",
-  line: !connected ? undefined : over ? "See Camera settings." : "Tap below, or see Camera settings.",
-  ...{ unsure: true, isEmpty: true },
-});
+/**
+ * What the page says when darts that should be out are still there after a while (see STILL_THERE_MS). Null: what it said
+ * is still right. With darts in the score the empty board isn't the question: a press would leave the turn on, and the
+ * camera may have counted some of them. `darts`: how many the turn has in the score.
+ */
+export function stillThere({ over, darts, connected }: Hands & { darts: number }): CountingText | null {
+  if (over || darts >= 3) {
+    const line = connected ? "Press Darts out before the next throw." : undefined;
+    return { status: "Darts out?", line, unsure: true };
+  }
+  if (darts > 0)
+    return connected ? { status: "Dart missing?", line: "Not in the score? Tap it below.", stuck: true } : null;
+  // Also right with a real dart in the board: then people tap it.
+  const line = connected ? "If so, press here. If not, tap your darts." : "If so, press here.";
+  return { status: "Board empty?", line, unsure: true, isEmpty: true, stuck: true, always: true };
+}
 
 /** What the page says during a game: whether a dart counts now, and if not, why and what to do. See `text`. */
 export function countingText(now: Parameters<typeof text>[0] & Hands): CountingText {

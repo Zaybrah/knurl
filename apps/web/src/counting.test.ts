@@ -3,7 +3,6 @@ import { expect, it } from "vitest";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import { gameState, newGame, takeout as endVisit, throwDart, type GameLog, type Segment } from "@knurl/rules";
 import {
-  boardEmpty,
   countedAfter,
   withoutOne,
   countingText,
@@ -14,6 +13,7 @@ import {
   NOTHING_COUNTED,
   peopleFinish,
   placeOf,
+  stillThere,
   unasked,
   type Counted,
   type Place,
@@ -133,8 +133,23 @@ it("says so in the room only when no other camera counts", () => {
 it("doesn't ask to tap when nothing can be added to the turn", () => {
   expect(says({ status: "starting", over: true }).line).toBe("Darts don't count yet.");
   expect(says({ waiting: true, settling: true, over: true }).line).toBe("Darts don't count yet.");
-  expect(boardEmpty({ over: false, connected: true }).line).toBe("Tap below, or see Camera settings.");
-  expect(boardEmpty({ over: true, connected: true }).line).toBe("See Camera settings.");
+});
+
+it("says something else when what should be out is still there after a while", () => {
+  const says = (darts: number, over = false, connected = true) => stillThere({ darts, over, connected });
+  const empty = { status: "Board empty?", unsure: true, isEmpty: true, stuck: true, always: true };
+  expect(says(0)).toEqual({ ...empty, line: "If so, press here. If not, tap your darts." });
+  // The board can't be tapped without a connection, but the camera can count again.
+  expect(says(0, false, false)).toEqual({ ...empty, line: "If so, press here." });
+  // It counted some of them, so not that the board is empty: a press would leave the turn on.
+  for (const darts of [1, 2]) {
+    expect(says(darts)).toEqual({ status: "Dart missing?", line: "Not in the score? Tap it below.", stuck: true });
+    expect(says(darts, false, false)).toBeNull();
+  }
+  // Darts out ends the turn, and that is what has to happen.
+  const out = { status: "Darts out?", line: "Press Darts out before the next throw.", unsure: true };
+  for (const said of [says(3), says(3, true), says(1, true), says(0, true)]) expect(said).toEqual(out);
+  expect(says(3, true, false)!.line).toBeUndefined();
 });
 
 it("has no line without a connection, because the board can't be tapped then", () => {
@@ -143,7 +158,6 @@ it("has no line without a connection, because the board can't be tapped then", (
     ...[{ waiting: true, over: true }, { counted: after([dart]) }, { longWithout: true }],
   ] as Parameters<typeof says>[0][];
   for (const o of offline) expect(says({ ...o, connected: false }).line).toBeUndefined();
-  for (const over of [true, false]) expect(boardEmpty({ over, connected: false }).line).toBeUndefined();
   // The status is still right.
   expect(says({ waiting: true, connected: false }).status).toBe("Take old darts out");
 });

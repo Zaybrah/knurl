@@ -18,7 +18,6 @@ import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
-  boardEmpty,
   CHECK_THE_20,
   type Counted,
   countingText,
@@ -32,6 +31,7 @@ import {
   PULLING_MS,
   SETTLE_MS,
   STILL_THERE_MS,
+  stillThere,
   unasked,
   useAfter,
   WHOSE_BOARD,
@@ -119,6 +119,7 @@ export function CameraModelPage({
   computer,
   onUnavailable,
   onAsksDartsOut,
+  onAsksEmpty,
   source,
   children,
 }: {
@@ -156,6 +157,8 @@ export function CameraModelPage({
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */
   onAsksDartsOut: (asks: boolean) => void;
+  /** Whether something in the board keeps this camera from counting every dart (see CountingText). */
+  onAsksEmpty: (asks: boolean) => void;
   source: ReactNode;
   children: ReactNode;
 }) {
@@ -214,6 +217,11 @@ export function CameraModelPage({
     onAsksDartsOut(unsure);
     return () => onAsksDartsOut(false);
   }, [unsure, onAsksDartsOut]);
+  const asksEmpty = counting?.stuck === true;
+  useEffect(() => {
+    onAsksEmpty(asksEmpty);
+    return () => onAsksEmpty(false);
+  }, [asksEmpty, onAsksEmpty]);
   const tone = doubtsTwenty ? "bad" : counting?.unsure ? "neutral" : TONE[status];
   const settings = useRef<HTMLDetailsElement>(null);
   const now = useRef<HTMLDivElement>(null);
@@ -248,6 +256,11 @@ export function CameraModelPage({
       onRight={(place) => countAgain(() => (whose ? twenty.isOurs(place) : twenty.answer(place)))}
     />
   );
+  /** The same with the status itself: that stays where it is, and says that it worked. */
+  const isEmpty = () => {
+    onBoardEmpty();
+    document.getElementById("camera-says")!.focus({ preventScroll: true });
+  };
   // Only when someone presses for it: people may be tapping a dart.
   const toQuestion = () => {
     if (!settings.current!.open) setLedThere(true);
@@ -293,6 +306,15 @@ export function CameraModelPage({
                 ) : playing && doubtsTwenty ? (
                   <button type="button" className="camera-status__ask" onClick={toQuestion}>
                     <span data-testid="detector-status">{asks}</span>
+                  </button>
+                ) : counting?.isEmpty ? (
+                  <button
+                    type="button"
+                    className="camera-status__ask"
+                    aria-label={`${counting.status} Count again`}
+                    onClick={isEmpty}
+                  >
+                    <span data-testid="detector-status">{counting.status}</span>
                   </button>
                 ) : (
                   <span data-testid="detector-status">
@@ -523,9 +545,14 @@ function useCounting({
   useEffect(() => {
     if (isSaid || isFixed) saidNotAdded();
   }, [isSaid, isFixed, saidNotAdded]);
-  const stillThere = useAfter(said?.asks ? `${visit} ${waiting} ${said.status}` : null, STILL_THERE_MS, ready);
+  const isStillThere = useAfter(
+    said?.asks ? `${visit} ${waiting} ${said.status}` : null,
+    STILL_THERE_MS[full ? "full" : "open"],
+    ready,
+  );
+  const instead = said?.asks && isStillThere ? stillThere({ over: game!.turnClosed, darts, connected }) : null;
   return {
-    counting: said?.asks && stillThere ? boardEmpty({ over: game!.turnClosed, connected }) : said,
+    counting: instead ?? said,
     unsure,
   };
 }
