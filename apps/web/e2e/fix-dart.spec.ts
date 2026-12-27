@@ -193,8 +193,8 @@ test("says what busts and wins, asks before darts are lost, and looks for a dart
   const { remote } = g;
   await g.throws("T20", { x: 0, y: -158 });
   await slot(remote, 2).click();
-  await expect(answer(remote, "D20")).toHaveAccessibleName("D20, double 20. Wins");
-  await expect(answer(remote, "D20")).toHaveText("D20Wins");
+  await expect(answer(remote, "D20")).toHaveAccessibleName("D20 Wins, double 20");
+  await expect(answer(remote, "D20")).toHaveText("D20 Wins");
   await shot(remote, "wins-320x568");
   await noProblems(remote, "wins");
   await answer(remote, "D20").click();
@@ -208,15 +208,17 @@ test("says what busts and wins, asks before darts are lost, and looks for a dart
   await shot(remote, "another-320x568");
   await noProblems(remote, "another dart");
 
-  // With darts after it: the first tap only asks.
+  // With darts after it: the first tap only asks. On the board: the dart has no exact place any more, so D20 isn't one
+  // of the likely ones.
   await g.throws("S1");
+  await expect(slot(remote, 3)).toContainText("S1");
   await slot(remote, 2).click();
-  await answer(remote, "D20").click();
+  await tap(remote, "D20");
   await expect(hint(remote)).toHaveText("That's a win, and the darts after it go. Tap D20 again to do that.");
   expect(await g.turns()).toEqual(["T20 S20 S1"]);
   await shot(remote, "asks-320x568");
   await remote.waitForTimeout(600);
-  await answer(remote, "D20").click();
+  await tap(remote, "D20");
   await expect.poll(g.turns).toEqual(["T20 D20"]);
   await expect(status(remote)).toContainText("Dart 2 is D20 now.");
   await expect(remote.getByRole("button", { name: "Put back" })).toHaveCount(0);
@@ -401,7 +403,7 @@ for (const [name, viewport] of [
     await g.throws("T20", "S20", "S1");
     await expect(slot(p.camera, 3)).toContainText("S1");
     await slot(p.camera, 2).click();
-    await answer(p.camera, "D20").click();
+    await tap(p.camera, "D20");
     await says("Tap D20 again", "That's a win, and darts after it go.", "asks");
     expect(await g.turns()).toEqual(["T20 S20 S1"]);
 
