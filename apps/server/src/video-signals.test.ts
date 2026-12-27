@@ -313,8 +313,9 @@ describe("in a match between two homes", () => {
   ];
   /** Each home has a TV and a phone that shows its camera, first Ann's. */
   const match = () => {
+    let clients = 0;
     const s = setup({
-      video: true,
+      ...{ video: true, ids: { client: () => `c${clients++}`, game: () => "g" } },
       matches: { boards: () => boards, boardOf: (_room, key) => KEYS.findIndex((k) => k === key) + 1 || undefined },
     });
     const home = (key: string) => {
@@ -367,9 +368,29 @@ describe("in a match between two homes", () => {
     expect(JSON.stringify(homes.flatMap((h) => [...h.tv.inbox, ...h.phone.inbox]))).not.toContain("192.168");
   });
 
-  it("tells nothing about a picture to who only asks about the room", () => {
+  it("tells nothing about a camera to who only asks about the room", () => {
     const { hub, room } = match();
-    expect(hub.roomInfo(room)!.members.some((m) => m.camera?.video)).toBe(false);
+    expect(hub.roomInfo(room)!.members.some((m) => m.camera)).toBe(false);
+  });
+
+  it("the other home gets the same messages with and without a picture, and whatever else that camera says", () => {
+    const heard = (isUsed: boolean) => {
+      const { ann, bob, enter } = match();
+      const guest = enter("scoreboard");
+      const says = (more: object, status?: string) => void (isUsed && ann.phone.status(more, status));
+      says({});
+      says({ video: true });
+      if (isUsed) ann.phone.signal(ann.tv.id, offer);
+      says({ video: true, pictures: true });
+      says({ video: true, doubtsTwenty: true }, "no-board");
+      says({}, "off");
+      says({ video: true });
+      const config = { kind: "x01", players: ["Ann", "Bob"], startScore: 501 };
+      ann.phone.send({ type: "throw", dart: { segment: "S1" } });
+      bob.tv.send({ type: "game.start", config });
+      return [bob.tv, bob.phone, guest].map((d) => d.inbox.map((m) => (m.type === "welcome" ? "welcome" : m)));
+    };
+    expect(heard(true)).toEqual(heard(false));
   });
 });
 
