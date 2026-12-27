@@ -239,6 +239,21 @@ a {
   align-items: center;
   cursor: pointer;
 }
+.look-back {
+  min-height: var(--k-tap);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.look-back[aria-pressed="true"] {
+  color: var(--k-brass);
+}
+.look-back:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .remote-more .typed {
   margin-top: var(--k-space-2);
 }
@@ -505,7 +520,7 @@ a {
   .phone--fill .k-slot {
     min-height: var(--k-tap);
   }
-  .phone--fill .remote-more summary {
+  .phone--fill .remote-more :is(summary, .look-back) {
     min-height: 44px;
   }
 }
