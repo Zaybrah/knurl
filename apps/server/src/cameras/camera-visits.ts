@@ -342,6 +342,16 @@ export class CameraVisits {
     });
   }
 
+  /**
+   * Whether this dart, seen in a turn of the other board, can still be one of the last turn here: it is where one of
+   * those landed, and no camera saw them come out.
+   */
+  mayBeFromBefore(dart: Dart, state: GameState): boolean {
+    const turn = this.turnBefore(state, state.turnIndex);
+    const isOut = [...this.views.values()].some((v) => v.turn === turn && v.out !== undefined);
+    return !isOut && (this.merges.get(turn)?.knows({ ...dart, at: 0 }) ?? false);
+  }
+
   /** Whether what is in the board now belongs to no turn. */
   get areNobodys(): boolean {
     return this.nobodys || this.lost;

@@ -501,6 +501,17 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
      * between two homes, with the other board up next.
      */
     waitsForNext: z.number().int().nonnegative().optional(),
+    /**
+     * What came in for a turn that hasn't begun, in a match between two homes: it counts when that turn begins. `darts`: so
+     * many, and `complete`: with the Next, or a total. Never of the turn that is on.
+     */
+    held: z
+      .object({
+        turn: z.number().int().nonnegative(),
+        darts: z.number().int().nonnegative(),
+        complete: z.boolean().optional(),
+      })
+      .optional(),
     /** The boards where a camera still sees the darts of a turn that is over, in a match between two homes. */
     dartsLeft: z.array(BoardSchema).optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */

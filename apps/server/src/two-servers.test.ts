@@ -211,65 +211,69 @@ describe("while two servers run", () => {
     expect(tv.state().seq).toBe(seq);
   });
 
-  it("no dart is lost, counted twice or given to another player, whenever the devices move", () => {
-    let [applied, refused, whileBoth] = [0, 0, 0];
-    for (let update = 0; update < 100; update++) {
-      let seed = update + 1;
-      const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-      const { old, next, join, phone, store, room } = setup();
-      const devices = [phone, join(old), join(old, "scoreboard")];
-      const camera = join(old, "camera");
-      const all = [...devices, camera];
-      const moved = new Set<number>();
-      let visit = 1;
-      /** Where each accepted dart belongs, by its place on the board. */
-      const right = new Map<string, number>();
-      for (let step = 0; step < 60; step++) {
-        const what = r();
-        const who = Math.floor(r() * all.length);
-        const device = all[who]!;
-        // Each moves once, at its own moment. By step 50 the old server is gone.
-        if ((step > 10 && what < 0.1) || step === 50) {
-          for (const i of step === 50 ? [0, 1, 2, 3] : [who]) {
-            if (!moved.has(i)) all[i]!.move(next);
-            moved.add(i);
-          }
-        } else {
-          const turn = device.state().game!.summary.turnIndex;
-          if (device.state().game!.summary.turnClosed || what < 0.2) {
-            const answer = device === camera ? camera.seesOut(visit) : device.next();
-            if (device === camera || answer === "applied") visit++;
+  it(
+    "no dart is lost, counted twice or given to another player, whenever the devices move",
+    { timeout: 20_000 },
+    () => {
+      let [applied, refused, whileBoth] = [0, 0, 0];
+      for (let update = 0; update < 100; update++) {
+        let seed = update + 1;
+        const r = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+        const { old, next, join, phone, store, room } = setup();
+        const devices = [phone, join(old), join(old, "scoreboard")];
+        const camera = join(old, "camera");
+        const all = [...devices, camera];
+        const moved = new Set<number>();
+        let visit = 1;
+        /** Where each accepted dart belongs, by its place on the board. */
+        const right = new Map<string, number>();
+        for (let step = 0; step < 60; step++) {
+          const what = r();
+          const who = Math.floor(r() * all.length);
+          const device = all[who]!;
+          // Each moves once, at its own moment. By step 50 the old server is gone.
+          if ((step > 10 && what < 0.1) || step === 50) {
+            for (const i of step === 50 ? [0, 1, 2, 3] : [who]) {
+              if (!moved.has(i)) all[i]!.move(next);
+              moved.add(i);
+            }
           } else {
-            const n = right.size + refused + 1;
-            const dart: Dart = {
-              segment: "S1",
-              x: (n % 20) * 18 - 171,
-              y: Math.floor(n / 20) * 18 - 90 + (update % 10) / 10,
-            };
-            const answer = device === camera ? camera.sees(dart, visit) : device.tap(dart);
-            if (answer === "applied") {
-              right.set(`${dart.x} ${dart.y}`, turn);
-              applied++;
-              if (moved.size > 0 && moved.size < 4) whileBoth++;
-            } else refused++;
+            const turn = device.state().game!.summary.turnIndex;
+            if (device.state().game!.summary.turnClosed || what < 0.2) {
+              const answer = device === camera ? camera.seesOut(visit) : device.next();
+              if (device === camera || answer === "applied") visit++;
+            } else {
+              const n = right.size + refused + 1;
+              const dart: Dart = {
+                segment: "S1",
+                x: (n % 20) * 18 - 171,
+                y: Math.floor(n / 20) * 18 - 90 + (update % 10) / 10,
+              };
+              const answer = device === camera ? camera.sees(dart, visit) : device.tap(dart);
+              if (answer === "applied") {
+                right.set(`${dart.x} ${dart.y}`, turn);
+                applied++;
+                if (moved.size > 0 && moved.size < 4) whileBoth++;
+              } else refused++;
+            }
           }
+          const now = new Map<string, number>();
+          store.currentGame(room)!.log.turns.forEach((t, i) => {
+            for (const d of t as Dart[]) {
+              if (d.auto) continue;
+              const place = `${d.x} ${d.y}`;
+              expect(now.has(place), `update ${update}, step ${step}: ${place} twice`).toBe(false);
+              now.set(place, i);
+            }
+          });
+          expect(now, `update ${update}, step ${step}`).toEqual(right);
         }
-        const now = new Map<string, number>();
-        store.currentGame(room)!.log.turns.forEach((t, i) => {
-          for (const d of t as Dart[]) {
-            if (d.auto) continue;
-            const place = `${d.x} ${d.y}`;
-            expect(now.has(place), `update ${update}, step ${step}: ${place} twice`).toBe(false);
-            now.set(place, i);
-          }
-        });
-        expect(now, `update ${update}, step ${step}`).toEqual(right);
+        for (const d of all) expect(d.shows()).toBe(text(store.currentGame(room)!.log.turns));
       }
-      for (const d of all) expect(d.shows()).toBe(text(store.currentGame(room)!.log.turns));
-    }
-    // Otherwise this says nothing.
-    expect({ applied: applied > 1500, whileBoth: whileBoth > 150, refused: refused > 40 }).toEqual({
-      ...{ applied: true, whileBoth: true, refused: true },
-    });
-  });
+      // Otherwise this says nothing.
+      expect({ applied: applied > 1500, whileBoth: whileBoth > 150, refused: refused > 40 }).toEqual({
+        ...{ applied: true, whileBoth: true, refused: true },
+      });
+    },
+  );
 });

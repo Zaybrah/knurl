@@ -89,6 +89,14 @@ interface Room {
   toldTest: boolean;
   computer?: ComputerTurn | undefined;
   fullTurn?: FullTurn | undefined;
+  /** In the order in which they came. */
+  held: HeldCommand[];
+  /** The furthest that this game has been, and in which leg. Further than now when somebody took a turn back. */
+  reached?: { game: string; turn: number; leg: number };
+  /** Up to this turn there were turns in a leg that never was, because a correction took back the win before it. */
+  neverWas?: { game: string; turn: number };
+  /** What everyone was last told about the held ones. */
+  toldHeld?: string | undefined;
   /** The turn that everyone was told the computer hasn't begun, because a camera still sees darts. */
   toldWaits?: number | undefined;
   /** Which turn with a fourth dart everyone was told about. */
@@ -138,6 +146,28 @@ interface FullTurn {
 }
 
 export const FULL_TURN_MS = 2000;
+
+/**
+ * Something for a turn that hasn't begun, in a match between two homes: a dart just before the other home's turn is over,
+ * or while they took it back, or what a home sent that was offline then. It is for exactly that turn of that player, and is
+ * done when it begins, as if it came in then. Until then nobody gets an answer, so a phone keeps it and sends it again
+ * after a restart.
+ */
+interface HeldCommand {
+  by: string;
+  board: number;
+  game: string;
+  turn: number;
+  leg: number;
+  type: "throw" | "visit" | "takeout";
+  /** A camera saw it, and nobody tapped it. */
+  isSeen: boolean;
+  run: () => void;
+  /** `isOut`: the darts came out of the board. */
+  drop: (isOut?: boolean) => void;
+}
+/** Of one device: more than a turn has. */
+const MAX_HELD = 8;
 
 /** How long the computer takes, in ms. */
 export const COMPUTER_MS = {
@@ -389,12 +419,13 @@ export class Hub {
       return false;
     };
 
-    return {
+    const session = {
       get joined() {
         return joined !== null || legacy !== null;
       },
-      message: (raw) => {
-        if (!allow()) return;
+      /** `again`: it was held until now. `expect`: where it counts, when that isn't what it said itself. */
+      message: (raw: string, again?: { at: number; expect: { game: string; turn: number; darts: number } }) => {
+        if (!again && !allow()) return;
         if (legacy) return error("bad-message", RELOAD_NOTICE);
         if (!joined && helloProtocol(raw) === 0) {
           legacy = this.legacyHello(raw, conn, () => error("bad-message", RELOAD_NOTICE));
@@ -522,7 +553,32 @@ export class Hub {
         const op = isQueueable(msg) && msg.op !== undefined ? msg.op : null;
         // Sent again after a lost connection, but already applied: confirm it, change nothing.
         if (op !== null && this.opGames.get(op)?.room === room.code) return conn.send({ type: "ack", op });
-        if (!this.roomAllows(room, member.board)) return error("rate-limited", "This room is busy; slow down", msg.id);
+        if (!again && !this.roomAllows(room, member.board))
+          return error("rate-limited", "This room is busy; slow down", msg.id);
+        if (again && isQueueable(msg)) msg.expect = { ...msg.expect, ...again.expect };
+        const turnAhead = again || op === null ? null : this.turnAhead(room, member, msg);
+        if (turnAhead !== null && isQueueable(msg)) {
+          const { id: game, log } = room.game!;
+          const at = this.now();
+          const isSeen = msg.type !== "visit" && msg.view !== undefined && !isTap(msg);
+          // A dart from a moment too early says itself that it is for the turn before.
+          const expect = msg.expect!.turn === turnAhead ? msg.expect! : { game, turn: turnAhead, darts: 0 };
+          room.held.push({
+            ...{ by: member.clientId, board: member.board!, game, turn: turnAhead, leg: gameState(log).leg, isSeen },
+            type: msg.type,
+            run: () => session.message(raw, { at, expect }),
+            drop: (isOut = false) => {
+              if (!isSeen) return error("game-moved", "The game moved on before this was sent", msg.id);
+              if (isOut && msg.type === "throw" && msg.view) {
+                const s = gameState(room.game!.log);
+                this.partOf(room, member.board).cameras.threwEarly(msg.view, { ...msg.dart, at }, s, s.turnIndex);
+              }
+              this.rememberOp(room.code, game, op!, true);
+              conn.send({ type: "ack", op: op!, result: "late" });
+            },
+          });
+          return this.tellAsides(room);
+        }
         let cause: Cause | null = msg.type === "remove" ? null : msg;
         let noDart: Dart | undefined;
         try {
@@ -565,7 +621,10 @@ export class Hub {
             const isElsewhere = this.isElsewhere(room, member.board);
             if ((this.computerIsUp(room) || isElsewhere) && !isTap(msg)) {
               // Whatever it sees, the computer or the other home didn't throw it. That the board is empty is good to know.
-              if (msg.type === "takeout" && msg.view) cameras.sawOutLater(msg.view, this.now());
+              if (msg.type === "takeout" && msg.view) {
+                cameras.sawOutLater(msg.view, this.now());
+                this.dropSeen(room, member.board);
+              }
               const view = msg.view ?? { id: member.clientId, visit: 0 };
               const seen = msg.view?.seq;
               const queued = seen !== undefined && seen < room.members.get(member.clientId)!.joined;
@@ -582,7 +641,7 @@ export class Hub {
               this.letComputerPlay(room);
               return this.tellAsides(room);
             }
-            const report = this.applyReport(room, msg, member.clientId);
+            const report = this.applyReport(room, msg, member.clientId, again?.at);
             if (op !== null && room.game) {
               this.rememberOp(room.code, room.game.id, op, report.unsure ?? report.result === "late");
             }
@@ -639,6 +698,8 @@ export class Hub {
         this.wantsVideo(room, member.clientId, false);
         room.members.delete(member.clientId);
         room.parts.get(member.board)?.cameras.left(member.clientId);
+        // It still has them, and sends them again.
+        room.held = room.held.filter((c) => c.by !== member.clientId);
         if (room.members.size === 0) {
           // With nobody there it stops. Who comes back finds the game where it was.
           clearTimeout(room.computer?.timer);
@@ -650,6 +711,82 @@ export class Hub {
         this.letComputerPlay(room);
         this.tellAsides(room);
       },
+    };
+    return session;
+  }
+
+  /**
+   * The turn that this is for, when that is one at the sender's own board that hasn't begun: see HeldCommand. Null for
+   * everything else, also when it is for a leg that never was.
+   */
+  private turnAhead(room: Room, { board, clientId }: Member, msg: GameCommand): number | null {
+    const { game } = room;
+    if (!game || !this.boardsOf(room) || !isQueueable(msg) || msg.expect?.game !== game.id) return null;
+    const s = gameState(game.log);
+    const { players } = s.log.config;
+    if (room.held.filter((c) => c.by === clientId).length >= MAX_HELD) return null;
+    const ahead = msg.expect.turn - s.turnIndex;
+    const isHere = (turns: number) => boardOf(s.log.config, (s.currentPlayer + turns) % players.length) === board;
+    if (ahead > 0) {
+      const { neverWas } = room;
+      if (neverWas?.game === game.id && msg.expect.turn <= neverWas.turn) return null;
+      // These are darts of an earlier turn that come out, unless that camera saw some for the turn itself.
+      const { turn } = msg.expect;
+      const isOld = msg.type === "takeout" && msg.view && !isTap(msg);
+      if (isOld && !room.held.some((c) => c.by === clientId && c.turn === turn && c.type === "throw")) return null;
+      return ahead < players.length && isHere(ahead) ? turn : null;
+    }
+    // A camera saw a dart when the turn of the other home was as good as over, or after they took it back.
+    const wasOver = room.reached?.game === game.id && room.reached.turn > s.turnIndex;
+    if (msg.type !== "throw" || !msg.view || isTap(msg) || ahead < 0 || isHere(0) || !isHere(1)) return null;
+    if (!this.goesOver(room, s) && !wasOver) return null;
+    return this.partOf(room, board).cameras.mayBeFromBefore(msg.dart, s) ? null : s.turnIndex + 1;
+  }
+
+  /**
+   * A camera saw the darts at this board come out before their turn began. So those that only cameras saw don't count,
+   * unless their Next is there too: then it is a turn that was played.
+   */
+  private dropSeen(room: Room, board: number | undefined): void {
+    const isPlayed = (turn: number) =>
+      room.held.some((c) => c.board === board && c.turn === turn && c.type === "takeout");
+    const gone = room.held.filter((c) => c.board === board && c.isSeen && !isPlayed(c.turn));
+    room.held = room.held.filter((c) => !gone.includes(c));
+    for (const c of gone) c.drop(true);
+  }
+
+  /** What is for a turn that won't come any more. */
+  private dropGone(room: Room): void {
+    const s = room.game && gameState(room.game.log);
+    const isGone = (c: HeldCommand) =>
+      c.game !== room.game?.id || !s || s.legWinner !== null || c.leg !== s.leg || c.turn < s.turnIndex;
+    const gone = room.held.filter(isGone);
+    room.held = room.held.filter((c) => !gone.includes(c));
+    for (const c of gone) c.drop();
+  }
+
+  /** What is for the turn that is on now. */
+  private doHeld(room: Room): void {
+    const now = room.game && gameState(room.game.log).turnIndex;
+    const next = room.held.find((c) => c.turn === now);
+    if (!next) return;
+    room.held = room.held.filter((c) => c !== next);
+    next.run();
+    this.doHeld(room);
+  }
+
+  /** What is held for the next turn that has something, for the screens. Two cameras can have seen the same dart. */
+  private heldNow(room: Room): Extract<ServerMessage, { type: "state" }>["held"] {
+    const now = room.game && gameState(room.game.log).turnIndex;
+    const ahead = room.held.filter((c) => c.turn > now!);
+    if (ahead.length === 0) return undefined;
+    const turn = Math.min(...ahead.map((c) => c.turn));
+    const inIt = ahead.filter((c) => c.turn === turn);
+    const darts = (by: string) => inIt.filter((c) => c.by === by && c.type === "throw").length;
+    return {
+      turn,
+      darts: Math.max(...inIt.map((c) => darts(c.by))),
+      ...(inIt.some((c) => c.type !== "throw") && { complete: true }),
     };
   }
 
@@ -755,6 +892,7 @@ export class Hub {
         members: new Map(),
         game: g ? { id: g.id, log: g.log } : null,
         parts: new Map(),
+        held: [],
         seq: this.now(),
         visitSince: this.now(),
         toldTest: false,
@@ -762,6 +900,7 @@ export class Hub {
         toldVideos: new Map(),
       };
       this.rooms.set(code, room);
+      this.noteReached(room);
     }
     return room;
   }
@@ -798,14 +937,16 @@ export class Hub {
     if (!room.game) return;
     const s = gameState(room.game.log);
     const isOwn = (turn: number) => boardOf(s.log.config, s.turns[turn]?.player ?? -1) === board;
+    const othersThrow = (expect: { turn: number } | undefined) =>
+      expect && expect.turn !== s.turnIndex ? moved() : new GameError("turn-closed", OTHERS_THROW);
     switch (cmd.type) {
       case "takeout":
         if (s.legWinner !== null && !cmd.expect) throw moved();
-        if (s.legWinner === null && !isOwn(s.turnIndex)) throw new GameError("turn-closed", OTHERS_THROW);
+        if (s.legWinner === null && !isOwn(s.turnIndex)) throw othersThrow(cmd.expect);
         return;
       case "throw":
       case "visit":
-        if (!isOwn(s.turnIndex)) throw new GameError("turn-closed", OTHERS_THROW);
+        if (!isOwn(s.turnIndex)) throw othersThrow(cmd.expect);
         return;
       case "correct":
       case "remove":
@@ -1100,6 +1241,8 @@ export class Hub {
     room: Room,
     cmd: Report,
     member: string,
+    /** When it saw that. */
+    at = this.now(),
   ): { cause?: Cause; result?: "merged" | "held" | "late"; waits?: boolean; unsure?: boolean } {
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
@@ -1172,7 +1315,7 @@ export class Hub {
       cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
-    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
+    const sighting = { ...cmd.dart, at, ...(queued && { queued }) };
     // From a turn of the computer, or of the other board, that is over by now.
     const thrower = expect?.game === game.id ? s.turns[expect.turn]?.player : undefined;
     if (cmd.view && !isCurrent && thrower !== undefined && !throwsAt(game.log.config, thrower, board))
@@ -1276,6 +1419,8 @@ export class Hub {
 
   private gameChanged(room: Room, cause?: Caused): void {
     room.seq++;
+    this.noteReached(room);
+    this.dropGone(room);
     if (room.game) this.camerasUp(room).turnIs(gameState(room.game.log).turnIndex, this.now());
     const visit = room.game ? JSON.stringify(this.visitNow(room.game)) : "";
     if (visit !== room.visit) room.visitSince = room.seq;
@@ -1285,6 +1430,7 @@ export class Hub {
     this.letComputerPlay(room);
     this.letFullTurnEnd(room);
     room.toldWaits = this.waitsForDarts(room);
+    room.toldHeld = JSON.stringify(this.heldNow(room));
     this.broadcast(room, this.stateMessage(room, cause));
     if (room.game)
       this.onGame?.({
@@ -1293,6 +1439,17 @@ export class Hub {
         byPerson: cause !== undefined && isByPerson(cause),
       });
     this.tellTestEvening(room);
+    this.doHeld(room);
+  }
+
+  /** How far the game has been, for what comes in after somebody took a turn or a win back. */
+  private noteReached(room: Room): void {
+    if (!room.game) return;
+    const { id: game } = room.game;
+    const { turnIndex: turn, leg } = gameState(room.game.log);
+    const { reached } = room;
+    if (reached?.game === game && reached.leg > leg) room.neverWas = { game, turn: reached.turn };
+    if (reached?.game !== game || reached.leg !== leg || reached.turn < turn) room.reached = { game, turn, leg };
   }
 
   /**
@@ -1383,16 +1540,20 @@ export class Hub {
    */
   private tellAsides(room: Room): void {
     const [fourth, out, waits] = [this.fourthDart(room), this.dartsOut(room), this.waitsForDarts(room)];
-    if (fourth === room.toldFourth && out === room.toldOut && waits === room.toldWaits) return;
+    const held = JSON.stringify(this.heldNow(room));
+    if (fourth === room.toldFourth && out === room.toldOut && waits === room.toldWaits && held === room.toldHeld)
+      return;
     room.toldFourth = fourth;
     room.toldOut = out;
     room.toldWaits = waits;
+    room.toldHeld = held;
     room.seq++;
     this.broadcast(room, this.stateMessage(room));
   }
 
   private stateMessage(room: Room, cause?: Caused): ServerMessage {
     const waitsForNext = room.fullTurn && !room.fullTurn.timer;
+    const held = this.heldNow(room);
     return {
       type: "state",
       seq: room.seq,
@@ -1401,6 +1562,7 @@ export class Hub {
       ...(room.toldOut !== undefined && { dartsOut: room.toldOut }),
       ...(room.toldWaits !== undefined && { waitsForDarts: room.toldWaits }),
       ...(waitsForNext && { waitsForNext: gameState(room.game!.log).turnIndex }),
+      ...(held && { held }),
       ...(cause && { cause: { ...cause, command: asStored(cause.command) } }),
     };
   }

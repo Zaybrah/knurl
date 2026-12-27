@@ -52,8 +52,15 @@ export function twoHomes(config: Config, options: ConstructorParameters<typeof H
       const op = `op${ops++}`;
       const from = inbox.length;
       send({ ...m, id: op, op, expect });
-      const answer = inbox.slice(from).find((a) => a.type === "ack" || a.type === "error");
-      return answer?.type === "ack" ? (answer.result ?? "waits") : answer?.type === "error" ? answer.code : "changed";
+      const news = inbox.slice(from);
+      for (const m of news) {
+        if (m.type === "ack" && m.op === op) return m.result ?? "waits";
+        if (m.type === "error" && m.id === op) return m.code;
+        const cause = m.type === "state" ? m.cause?.command : undefined;
+        if (cause && "op" in cause && cause.op === op) return "changed";
+      }
+      // No answer yet: see HeldCommand.
+      return "waits for its turn";
     };
     const errors = () => inbox.filter((m) => m.type === "error");
     return {
@@ -87,14 +94,16 @@ export function twoHomes(config: Config, options: ConstructorParameters<typeof H
       watches: (more: object = {}) => c.send({ type: "camera.status", status: "watching", view: id, ...more }),
       /** `at`: the game when it saw that, when that isn't now. */
       sees: (x: number, y: number, at = c.expected()) => {
-        turn = at.turn;
-        return c.queue(
+        const answer = c.queue(
           {
             ...{ type: "throw", source: "m", dart: { segment: segmentAt(x, y), x, y } },
             view: { ...view(), dart: ++dart },
           },
           at,
         );
+        // The page knows from `held` for which turn it is.
+        turn = answer === "waits for its turn" ? c.state().held!.turn : at.turn;
+        return answer;
       },
       seesOut: (at = c.expected()) => {
         const answer = takeout(visit, at);
