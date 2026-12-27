@@ -369,7 +369,8 @@ describe("in a match between two homes", () => {
   });
 
   it("tells nothing about a camera to who only asks about the room", () => {
-    const { hub, room } = match();
+    const { hub, room, enter } = match();
+    enter("camera").status({ pictures: true });
     expect(hub.roomInfo(room)!.members.some((m) => m.camera)).toBe(false);
   });
 
