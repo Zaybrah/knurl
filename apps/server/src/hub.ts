@@ -86,9 +86,12 @@ interface Room {
   /** The visit as it was last told, and the `seq` since when it has been so. */
   visit?: string;
   visitSince: number;
-  /** The phone whose camera is for the TV, and the one everyone was last told about. */
-  video?: string | undefined;
-  toldVideo?: string | undefined;
+  /**
+   * The phone whose camera is for the TV, and the one everyone was last told about. For each board in a match between two
+   * homes, and otherwise only under undefined.
+   */
+  videos: Map<number | undefined, string>;
+  toldVideos: Map<number | undefined, string>;
   /** Room-wide budget for game commands, shared by all members. */
   tokens: number;
   refilledAt: number;
@@ -128,6 +131,14 @@ export interface TestEvenings {
   isTest(game: string): boolean;
 }
 
+/** What makes a room one for a match between two homes. */
+export interface MatchRooms {
+  /** Its boards, or null when the room is for one home. */
+  boards(room: string): { board: number; name: string }[] | null;
+  /** The board that this key is for, in this room. */
+  boardOf(room: string, key: string): number | undefined;
+}
+
 export interface HubOptions {
   /** A leg ends with an error once it has this many turns. The screens only know the usual ones (see computersTurn.ts). */
   maxTurns?: number;
@@ -154,6 +165,8 @@ export interface HubOptions {
   testEvenings?: TestEvenings;
   /** Whether a phone can show its camera on the TV. */
   video?: boolean;
+  /** The rooms of matches between two homes. Without it every room is for one home. */
+  matches?: MatchRooms;
   /** Told when the computer couldn't play. The room goes on, and it tries again when something happens there. */
   onComputerError?: (err: unknown) => void;
 }
@@ -222,6 +235,7 @@ export class Hub {
   private readonly tests: TestEvenings | undefined;
   private readonly onComputerError: (err: unknown) => void;
   private readonly video: boolean;
+  private readonly matches: MatchRooms | undefined;
   /** For rooms with a test evening: when a phone there last had saving on. Kept when everyone leaves for a moment. */
   private readonly savedAt = new Map<string, number>();
   private readonly ids: { client(): string; game(): string };
@@ -242,6 +256,7 @@ export class Hub {
     this.tests = options.testEvenings;
     this.onComputerError = options.onComputerError ?? (() => undefined);
     this.video = options.video ?? false;
+    this.matches = options.matches;
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
   }
 
@@ -382,7 +397,11 @@ export class Hub {
             if (room.members.size === 0) this.rooms.delete(room.code);
             return conn.close(CLOSE.roomFull, "room full");
           }
-          const member: Member = { clientId: this.ids.client(), role: msg.role, ...(msg.name && { name: msg.name }) };
+          const board = msg.key === undefined ? undefined : this.matches?.boardOf(room.code, msg.key);
+          const member: Member = {
+            ...{ clientId: this.ids.client(), role: msg.role, ...(msg.name && { name: msg.name }) },
+            ...(board !== undefined && { board }),
+          };
           // A new number, so what a camera made before this is always older.
           room.seq++;
           room.members.set(member.clientId, { conn, member, joined: room.seq });
@@ -396,6 +415,7 @@ export class Hub {
             clientId: member.clientId,
             role: member.role,
             ...(this.video && { video: true }),
+            ...(board !== undefined && { board }),
           });
           this.broadcastMembers(room);
           // In any game: the phone's last dart may have ended a game that has since been replaced.
@@ -432,7 +452,7 @@ export class Hub {
             (member.camera?.doubtsTwenty ?? false) !== doubtsTwenty ||
             member.camera?.leavesTurn !== leavesTurn ||
             member.camera?.missesDart !== missesDart ||
-            room.video !== room.toldVideo;
+            room.videos.get(member.board) !== room.toldVideos.get(member.board);
           if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
             if (status)
               member.camera = {
@@ -642,6 +662,8 @@ export class Hub {
         seq: this.now(),
         visitSince: this.now(),
         toldTest: false,
+        videos: new Map(),
+        toldVideos: new Map(),
         tokens: this.roomBurst,
         refilledAt: this.now(),
       };
@@ -1053,31 +1075,46 @@ export class Hub {
    */
   private wantsVideo(room: Room, phone: string, says: boolean): void {
     const device = room.members.get(phone)!;
-    const wants = says && this.video;
+    const { board } = device.member;
+    // Nobody knows in which home it is.
+    const isNowhere = board === undefined && this.boardsOf(room) !== null;
+    const wants = says && this.video && !isNowhere;
     const begins = wants && !device.wantsVideo;
     device.wantsVideo = wants;
-    if (begins) room.video = phone;
-    else if (!wants && room.video === phone) {
-      const { toldVideo: told } = room;
-      room.video = told !== undefined && room.members.get(told)?.wantsVideo ? told : undefined;
+    if (begins) room.videos.set(board, phone);
+    else if (!wants && room.videos.get(board) === phone) {
+      const told = room.toldVideos.get(board);
+      if (told !== undefined && room.members.get(told)?.wantsVideo) room.videos.set(board, told);
+      else room.videos.delete(board);
     }
   }
 
-  /** With `video` from the same place as what the server passes on, so the two can't differ. */
-  private membersOf(room: Room): Member[] {
+  /** Null when the room is for one home. */
+  private boardsOf(room: Room): ReturnType<MatchRooms["boards"]> {
+    return this.matches?.boards(room.code) ?? null;
+  }
+
+  /**
+   * With `video` from the same place as what the server passes on, so the two can't differ. `board`: of who gets it. In a
+   * match between two homes nobody hears of the picture of the other one.
+   */
+  private membersOf(room: Room, board?: number): Member[] {
+    const phone = room.videos.get(board);
     return [...room.members.values()].map(({ member: m }) =>
-      m.camera && m.clientId === room.video ? { ...m, camera: { ...m.camera, video: true } } : m,
+      m.camera && m.clientId === phone ? { ...m, camera: { ...m.camera, video: true } } : m,
     );
   }
 
   /**
-   * To the one device it is for: between the phone whose camera is for the TV and a screen in the same room. It holds
-   * addresses in someone's home, so it goes nowhere else: no other device, no log and no database.
+   * To the one device it is for: between the phone whose camera is for the TV and a screen in the same room, at the same
+   * board. It holds addresses in someone's home, so it goes nowhere else: no other device, no other home, no log and no
+   * database.
    */
   private passOn(room: Room, from: Member, { to, data }: Extract<ClientMessage, { type: "video.signal" }>): void {
     const target = room.members.get(to);
     const [phone, screen] = isFromCamera(data) ? [from, target?.member] : [target?.member, from];
-    if (!target || phone?.clientId !== room.video || screen?.role !== "scoreboard") return;
+    if (!target || !phone || screen?.role !== "scoreboard" || phone.board !== screen.board) return;
+    if (phone.clientId !== room.videos.get(phone.board)) return;
     // What waits for a device that doesn't read is in the memory of the server that runs all games.
     if ((target.conn.waiting?.() ?? 0) > VIDEO_WAITING_BYTES) return;
     target.conn.send({ type: "video.signal", from: from.clientId, data });
@@ -1135,12 +1172,16 @@ export class Hub {
 
   private broadcastMembers(room: Room): void {
     room.toldTest = this.isTestEvening(room);
-    room.toldVideo = room.video;
-    this.broadcast(room, {
+    room.toldVideos = new Map(room.videos);
+    const boards = this.boardsOf(room);
+    const about = (board?: number): ServerMessage => ({
       type: "members",
-      members: this.membersOf(room),
+      members: this.membersOf(room, board),
       ...(room.toldTest && { testEvening: true }),
+      ...(boards && { boards }),
     });
+    if (!boards) return this.broadcast(room, about());
+    for (const { conn, member } of room.members.values()) conn.send(about(member.board));
   }
 
   private broadcast(room: Room, message: ServerMessage): void {

@@ -204,7 +204,10 @@ export class OnTv {
         this.turn(false);
         this.set({ taken: true });
       }
-      this.update({ screens: m.members.filter((o) => o.role === "scoreboard").map((o) => o.clientId) });
+      // Never to the other home. The server doesn't pass it on either.
+      const board = m.members.find((o) => o.clientId === this.me)?.board;
+      const screens = m.members.filter((o) => o.role === "scoreboard" && o.board === board);
+      this.update({ screens: screens.map((o) => o.clientId) });
     } else if (m.type === "state") {
       this.game = m.game && !m.game.summary.finished ? m.game.id : null;
       this.update({ legOver: m.game !== null && m.game.summary.legWinner !== null });

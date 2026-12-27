@@ -39,8 +39,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A phone in a game with a screen in the room, whose camera sees the board. */
-function phone(backend: "webgpu" | "wasm", inFirefox = false) {
+/** A phone in a game with a screen in the room, whose camera sees the board. `boards`: of the phone and the screen. */
+function phone(backend: "webgpu" | "wasm", inFirefox = false, boards: [number, number] | [] = []) {
   const onTv = new OnTv("ROOM1");
   // A camera of 30 pictures a second.
   let frozen: number | null = null;
@@ -74,7 +74,7 @@ function phone(backend: "webgpu" | "wasm", inFirefox = false) {
   const members = [
     { clientId: "me", role: "camera", camera: { status: "watching", video: true } },
     { clientId: "tv", role: "scoreboard" },
-  ];
+  ].map((m, i) => ({ ...m, ...(boards[i] && { board: boards[i] }) }));
   received({ type: "members", members });
   const state = (legWinner: number | null, id = "g") =>
     received({ type: "state", seq: 1, game: { id, summary: { finished: false, legWinner } } });
@@ -111,6 +111,15 @@ it("draws one picture right after each look when the model keeps the page busy, 
     look();
     expect([drawImage.mock.calls.length, track.requestFrame.mock.calls.length]).toEqual([i + 1, i + 1]);
   }
+});
+
+it("in a match between two homes only calls a screen at its own board", () => {
+  const { look } = phone("wasm", false, [1, 2]);
+  look();
+  expect(captureStream).not.toHaveBeenCalled();
+  expect(drawImage).not.toHaveBeenCalled();
+  phone("wasm", false, [2, 2]);
+  expect(captureStream).toHaveBeenCalledOnce();
 });
 
 it("leaves it to the browser which pictures it takes when it can't be asked, as in Firefox", () => {
