@@ -39,6 +39,8 @@ interface TakenBack {
 interface Gone {
   id: string;
   copies: boolean;
+  /** Nobody deleted it: the server lost it. */
+  lost: boolean;
   takenBack: TakenBack[];
 }
 /** What an evening was like when it was fetched. `line`: for summary.txt. */
@@ -100,15 +102,18 @@ export async function fetchEvenings(o: Options): Promise<void> {
     return res;
   };
 
-  const { evenings, gone } = (await (await ask("")).json()) as {
+  const { evenings, gone, phones } = (await (await ask("")).json()) as {
     evenings: Listed[];
     gone: Gone[];
+    phones: { id: number; testOnly: boolean }[];
   };
   if (![...evenings, ...gone].every(({ id }) => typeof id === "string" && ID.test(id)))
     throw new Error("The server's list isn't right");
   // Also after someone went back a version. Then everything would go to the folder for training.
-  if (!evenings.every(({ testPhones }) => Array.isArray(testPhones)))
+  if (!evenings.every(({ testPhones }) => Array.isArray(testPhones)) || !Array.isArray(phones))
     throw new Error("The server's version is too old: it doesn't say what is only for testing. Nothing was fetched");
+  /** Of these nothing is for training, also not what is only here any more. */
+  const tests = phones.filter((p) => p.testOnly).map((p) => p.id);
   await mkdir(folder, { recursive: true });
   for (const left of (await readdir(folder)).filter((name) => LEFT.test(name)))
     await rm(join(folder, left), { recursive: true });
@@ -124,14 +129,15 @@ export async function fetchEvenings(o: Options): Promise<void> {
     // Fewer than there should be: the server lost something, and what is here is worth more.
     const keep = async (had: Fetched) => {
       const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
-      const left = await takeBack(folder, e.id, had, e.takenBack, say);
+      const rest = await takeBack(folder, e.id, had, e.takenBack, say);
+      const left = rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
       if (left) state[e.id] = { ...left, files, removed };
       else delete state[e.id];
       await save();
       if (!left) return;
       say(`The server has lost something of this evening, so the copy here stays: ${left.line}`);
-      if (MARKS.some((key) => String(had[key]) !== String(e[key])))
-        say("What is only for testing has changed there since, and not here. Look at it before you train on this");
+      if (left.phones.some((p) => isTest(left, p) && !e.testOnly && !tests.includes(p)))
+        say("Some of it may be used for training now, but not here: it stays in the folder for testing");
     };
     if (had && e.files < had.files - (e.removed - had.removed)) {
       await keep(had);
@@ -164,19 +170,24 @@ export async function fetchEvenings(o: Options): Promise<void> {
     const had = state[id]!;
     const { line } = had;
     const deleted = gone.find((g) => g.id === id);
-    if (!deleted) say(`Not on the server any more, but nobody deleted it there, so the copy stays: ${line}`);
-    else if (deleted.copies || deleteCopies) {
+    if (!deleted) say(`${LOST}: ${line}`);
+    else if (deleted.copies || (deleteCopies && !deleted.lost)) {
       await removeCopy(folder, id);
       delete state[id];
       await save();
       say(`Deleted on the server, and now here too: ${line}`);
     } else {
-      const left = await takeBack(folder, id, had, deleted.takenBack, say);
+      const rest = await takeBack(folder, id, had, deleted.takenBack, say);
+      const left = rest && (await toTestOnly(folder, id, rest, tests, say));
       if (left) state[id] = left;
       else delete state[id];
       await save();
       if (left)
-        say(`The owner deleted this evening on the server. The copy is still here (--delete-copies): ${left.line}`);
+        say(
+          deleted.lost
+            ? `${LOST}: ${left.line}`
+            : `The owner deleted this evening on the server. The copy is still here (--delete-copies): ${left.line}`,
+        );
     }
   }
   await writeWhole(
@@ -189,8 +200,12 @@ export async function fetchEvenings(o: Options): Promise<void> {
   say(fetched === 0 ? "Nothing new." : `${fetched} new or changed, in ${folder}`);
 }
 
+const LOST = "Not on the server any more, but nobody deleted it there, so the copy stays";
+
+const isTest = (e: Pick<Listed, "testOnly" | "testPhones">, phone: number) =>
+  e.testOnly || e.testPhones.includes(phone);
+
 /** When one of these is another, there is something new. A delete doesn't give an evening another version. */
-const MARKS = ["testOnly", "testPhones"] as const;
 const KEYS = ["version", "testOnly", "testPhones", "files", "removed"] as const;
 
 /** Whether all that is in the lists is in the download: a file can be gone from the server's disk. */
@@ -271,8 +286,7 @@ async function takeBack(
   // Files don't have the server's number of a picture, so this one can't be found here.
   if (since.some(({ phone }) => phone === 0))
     say(`One or more single pictures of this evening were deleted on the server, and are still here: ${had.line}`);
-  const isGone = (name: string) =>
-    gone.some((l) => new RegExp(`^(\\d+-game\\d+-turn\\d+-${l}-|log-game\\d+-${l}\\.)`).test(name));
+  const isGone = (name: string) => gone.some((l) => isOf(name, l));
   const left = new Map<string, Buffer>();
   for (const path of await copyOf(folder, id)) {
     for (const name of await readdir(join(folder, path))) {
@@ -299,6 +313,70 @@ async function takeBack(
   if (full.length === 0) return null;
   return { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
 }
+
+/**
+ * Moves what is only for testing by now out of the folder for training, when no new copy can take its place. `tests`: the
+ * phones for which that is so. Never the other way: that a copy may be trained on, only the server's own copy says.
+ */
+async function toTestOnly(
+  folder: string,
+  id: string,
+  had: Fetched,
+  tests: number[],
+  say: (line: string) => void,
+): Promise<Fetched> {
+  const now = had.phones.filter((p) => tests.includes(p) && !isTest(had, p));
+  if (now.length === 0) return had;
+  const from = (await copyOf(folder, id)).find((path) => path.startsWith("training/"));
+  if (from) {
+    const letters = now.map((p) => letter(had.phones.indexOf(p)));
+    const to = `test-only/${from.slice("training/".length)}`;
+    await mkdir(join(folder, to), { recursive: true });
+    const phoneIn = (line: string) => (JSON.parse(line) as { phone: string }).phone;
+    const read = async (path: string) =>
+      existsSync(join(folder, path)) ? (await readFile(join(folder, path), "utf8")).split("\n").filter(Boolean) : [];
+    const write = (path: string, lines: string[]) =>
+      writeWhole(join(folder, path), lines.map((l) => `${l}\n`).join(""));
+    // The files go first, and twice does no harm: this can be stopped halfway.
+    for (const name of await readdir(join(folder, from)))
+      if (letters.some((l) => isOf(name, l))) await rename(join(folder, from, name), join(folder, to, name));
+    for (const list of LISTS) {
+      const [here, there] = [await read(`${from}/${list}`), await read(`${to}/${list}`)];
+      const moved = here.filter((line) => letters.includes(phoneIn(line)) && !there.includes(line));
+      if (here.length + there.length === 0) continue;
+      await write(`${to}/${list}`, [...there, ...moved].sort());
+      await write(
+        `${from}/${list}`,
+        here.filter((line) => !letters.includes(phoneIn(line))),
+      );
+    }
+    await write(`${to}/visits.jsonl`, await read(`${from}/visits.jsonl`));
+    const rest = (await readdir(join(folder, from))).filter((name) => /\.jpg$|^log-/.test(name));
+    if (rest.length === 0) {
+      await rm(join(folder, from), { recursive: true });
+      await rm(join(folder, to, SPLIT_FILE), { force: true });
+    } else {
+      const where = [];
+      for (const path of [from, to])
+        for (const phone of new Set((await Promise.all(LISTS.map((l) => read(`${path}/${l}`)))).flat().map(phoneIn)))
+          where.push(JSON.stringify({ phone, folder: path.split("/")[0] }));
+      for (const path of [from, to]) await write(`${path}/${SPLIT_FILE}`, where.sort());
+    }
+    say(`Phone ${letters.join(" and ")} is only for testing now, and so is the copy here: ${had.line}`);
+  }
+  const files = new Map<string, Buffer>();
+  for (const path of await copyOf(folder, id))
+    for (const name of await readdir(join(folder, path)))
+      files.set(`${path}/${name}`, await readFile(join(folder, path, name)));
+  return {
+    ...had,
+    testPhones: had.phones.filter((p) => isTest(had, p) || now.includes(p)),
+    line: lineOf(had.line.split(" · ")[0]!, files),
+  };
+}
+
+/** Whether this picture or log is from the phone with that letter. */
+const isOf = (name: string, l: string) => new RegExp(`^(\\d+-game\\d+-turn\\d+-${l}-|log-game\\d+-${l}\\.)`).test(name);
 
 /** The folders of an evening here. */
 async function copyOf(folder: string, id: string): Promise<string[]> {

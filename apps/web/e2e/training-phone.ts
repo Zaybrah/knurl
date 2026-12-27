@@ -21,7 +21,18 @@ async function emptyRoom(page: Page): Promise<string> {
  */
 export async function trainingPhone(
   browser: Browser,
-  { saving = true, playing = true, viewport = { width: 390, height: 844 } } = {},
+  {
+    saving = true,
+    playing = true,
+    viewport = { width: 390, height: 844 },
+    logs,
+  }: {
+    saving?: boolean;
+    playing?: boolean;
+    viewport?: { width: number; height: number };
+    /** Whether its camera log goes along. Not given: it was turned on before that, and nobody answered yet. */
+    logs?: boolean;
+  } = {},
 ) {
   const ctx = await browser.newContext({
     viewport,
@@ -39,9 +50,9 @@ export async function trainingPhone(
   await helper.evaluate(
     ([key, on]) => {
       localStorage.setItem("knurl.cameraSource", "model");
-      localStorage.setItem("knurl.training", JSON.stringify({ ...key, saving: on }));
+      localStorage.setItem("knurl.training", JSON.stringify({ ...key, ...on }));
     },
-    [phone, saving] as const,
+    [phone, { saving, ...(logs !== undefined && { logs }) }] as const,
   );
   // Long enough for a picture of the empty board first.
   await dartsInScene(ctx, playing, 1500);
@@ -64,6 +75,8 @@ export async function trainingPhone(
         disc(outer, "#2a8a52");
         disc(inner, "#e8dcc0");
         disc(20, page.seesDart() ? "#fff" : "#111");
+        // The light on it trembles a little, too.
+        disc(500, `rgb(0 0 0 / ${0.04 * Math.random()})`);
       }
       // A live camera is never perfectly still, and never gives the same picture twice.
       c.fillStyle = `rgb(90 ${70 + Math.floor(Math.random() * 20)} 60)`;

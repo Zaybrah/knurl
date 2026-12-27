@@ -11,6 +11,8 @@ export interface TrainingOverview {
   /** Newest first. */
   evenings: TrainingEvening[];
   phones: TrainingPhone[];
+  /** A link for another phone that waits to be used. The link itself is only in the answer when it is made. */
+  link: { until: number } | null;
 }
 
 export interface TrainingEvening {
@@ -18,9 +20,15 @@ export interface TrainingEvening {
   from: number;
   to: number;
   pictures: number;
+  /** Of the pictures. */
   bytes: number;
+  /** How much each phone's camera log is, for the phones that sent one. */
+  logs: { phone: number; bytes: number }[];
   /** Their numbers, in the order in which they are called A, B and so on. */
   phones: number[];
+  /** Those that are only for testing, whatever `testOnly` says. */
+  testPhones: number[];
+  /** What the owner chose for the evening. */
   testOnly: boolean;
   /** People scored by hand here, so it stays test only. */
   test: boolean;
@@ -32,10 +40,28 @@ export interface TrainingEvening {
 export interface TrainingPhone {
   id: number;
   addedAt: number;
-  /** False once it was removed: it is only here for its pictures. */
+  /** False once it was removed: it is only here for its pictures and logs. */
   on: boolean;
   pictures: number;
   last: number | null;
+  /** When the last part of its camera log was made. */
+  lastLog: number | null;
+  /** Turned on with a link. Then its user says whether it may be trained on: `allows`. */
+  link: boolean;
+  allows: boolean;
+  /** The owner of this server wants it only for testing. */
+  strict: boolean;
+}
+
+/** What a phone hears about itself. */
+export interface OwnPhone {
+  id: number;
+  pictures: number;
+  lastLog: number | null;
+  deletes: number;
+  link: boolean;
+  allows: boolean;
+  storage: "ok" | "full" | "disk-full";
 }
 
 /** GET /api/training/evenings/:id: in the order they were made. */
@@ -45,6 +71,8 @@ export interface EveningPictures {
   testOnly: boolean;
   /** Their numbers, in the order in which they are called A, B and so on. */
   phones: number[];
+  /** Of these there is a camera log too. */
+  logs: number[];
   pictures: PictureInfo[];
 }
 
@@ -62,10 +90,10 @@ export interface PictureInfo {
 }
 
 /**
- * `code`: this code or key isn't right (any more). `offline`: no answer, so nobody knows whether the server did what
+ * `code`: this code or key isn't right (any more). `gone`: this link doesn't work any more. `offline`: no answer, so nobody knows whether the server did what
  * was asked.
  */
-export type TrainingProblem = "code" | "too-many" | "missing" | "too-large" | "offline" | "failed";
+export type TrainingProblem = "code" | "gone" | "too-many" | "missing" | "too-large" | "offline" | "failed";
 
 export class TrainingError extends Error {
   constructor(
@@ -78,14 +106,14 @@ export class TrainingError extends Error {
 }
 
 const PROBLEMS: Record<number, TrainingProblem> = {
-  ...{ 401: "code", 404: "missing", 413: "too-large", 429: "too-many" },
+  ...{ 401: "code", 404: "missing", 410: "gone", 413: "too-large", 429: "too-many" },
 };
 
 /** A server that takes the connection and never answers. Deleting a lot takes a while. */
 const GIVE_UP_MS = 30_000;
 
-/** Whoever asks: the owner with the private code, or a phone with its own key. */
-export type Asker = { code: string } | { key: string };
+/** Whoever asks: the owner with the private code, a phone with its own key, or one that isn't on yet with a link. */
+export type Asker = { code: string } | { key: string } | { link: string };
 
 export async function askTraining<T = void>(
   asker: Asker,
@@ -112,7 +140,8 @@ async function send(
   body?: object,
   signal?: AbortSignal,
 ): Promise<Response> {
-  const secret = "code" in asker ? asker.code : asker.key;
+  const [scheme, secret] =
+    "code" in asker ? ["Code", asker.code] : "key" in asker ? ["Bearer", asker.key] : ["Link", asker.link];
   // Anything else can't be right, and can't be sent in a header either.
   if (!/^[\x21-\x7e]+$/.test(secret)) throw new TrainingError("code");
   let res: Response;
@@ -122,7 +151,7 @@ async function send(
       cache: "no-store",
       ...(signal && { signal }),
       headers: {
-        authorization: `${"code" in asker ? "Code" : "Bearer"} ${secret}`,
+        authorization: `${scheme} ${secret}`,
         ...(body && { "content-type": "application/json" }),
       },
       ...(body && { body: JSON.stringify(body) }),
