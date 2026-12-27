@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   GameError,
+  computerStep,
   correctDart,
   dartsLostBy,
   enterVisit,
@@ -9,6 +10,7 @@ import {
   isComputer,
   legWindow,
   newGame,
+  removeDart,
   takeout,
   throwDart,
   undo,
@@ -57,6 +59,10 @@ describe("a game with the computer", () => {
       "no-such-dart: The computer's darts can't be changed",
     );
     expect(refusal(() => dartsLostBy(legWindow(log), 1, 0, { segment: "S5" }))).toMatch("no-such-dart");
+    // Nor take them out, in its turn and after it.
+    for (const at of [log, play(game({ startScore: 41, legs: 2 }), "S1 S1 S1 | T5 S3 | S1")])
+      expect(refusal(() => removeDart(at, 1, 0))).toMatch("The computer's darts can't be changed");
+    expect(shown(removeDart(log, 0, 1))).toEqual(["S1 MISS S1", "T5 S3"]);
     expect(shown(correctDart(log, 0, 1, { segment: "S5" }))).toEqual(["S1 S5 S1", "T5 S3"]);
     // Ann did win: what the computer threw after it was never thrown.
     expect(dartsLostBy(legWindow(log), 0, 1, { segment: "D20" })).toEqual({ darts: 3, leg: "won" });
@@ -64,6 +70,44 @@ describe("a game with the computer", () => {
     // Also when it won the last leg.
     const won = play(game({ startScore: 40, legs: 2 }), "S1 S1 S1 | D20 | S1");
     expect(refusal(() => dartsLostBy(legWindow(won), 1, 0, { segment: "S5" }))).toMatch("no-such-dart");
+  });
+});
+
+describe("what the computer does next", () => {
+  const step = (script: string, more: Partial<X01Config> = {}, id = "g_1") =>
+    computerStep(gameState(play(game(more), script)), id);
+
+  it("throws, dart by dart, and then ends its turn", () => {
+    expect(step("T20 S1 S1 |")).toMatchObject({ segment: expect.any(String) as string });
+    expect(step("T20 S1 S1 | S5 S5")).toMatchObject({ segment: expect.any(String) as string });
+    expect(step("T20 S1 S1 | S5 S5 S5")).toBe("next");
+    expect(step("S1 S1 S1 | T20", { startScore: 40 })).toBe("next");
+  });
+
+  it("does nothing when it isn't up, after a leg that it won, and after the game", () => {
+    expect(step("")).toBeNull();
+    expect(step("T20 S1 S1")).toBeNull();
+    expect(step("S1 S1 S1 | D20", { startScore: 40, legs: 2 })).toBeNull();
+    expect(step("S1 S1 S1 | D20", { startScore: 40 })).toBeNull();
+    expect(computerStep(gameState(play(x01(["Ann", "Computer 40"]), "T20 S1 S1 |")), "g_1")).toBeNull();
+    expect(computerStep(gameState(play(cricket(), "T20 S1 S1 |")), "g_1")).toBeNull();
+  });
+
+  it("is the same however often it's asked, whatever the person threw, and another one in another game", () => {
+    const dart = step("T20 S1 S1 |");
+    expect(step("T20 S1 S1 |")).toEqual(dart);
+    expect(step("S5 S5 S5 |")).toEqual(dart);
+    expect(step("T20 S1 S1 |", {}, "g_2")).not.toEqual(dart);
+    expect(step("T20 S1 S1 | S5")).not.toEqual(dart);
+    expect(step("T20 S1 S1 | S5 S5 S5 | S1 S1 S1 |")).not.toEqual(dart);
+  });
+
+  it("aims at what it has left, with the darts that it has left", () => {
+    // Level 100 hits most singles. 57 left with one dart: S17 leaves 40.
+    const hits = Array.from({ length: 50 }, (_, i) =>
+      step("S1 | S1 S1", { startScore: 59, computer: { player: 1, average: 100 } }, `g_${i}`),
+    );
+    expect(hits.filter((d) => d !== "next" && d?.segment === "S17").length).toBeGreaterThan(40);
   });
 });
 

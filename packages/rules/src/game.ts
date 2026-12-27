@@ -270,7 +270,7 @@ export function correctDart(log: GameLog, turn: number, index: number, dart: Dar
 
 /**
  * Takes out something that was never a dart. In the turn that is on, the darts after it move up and there is room for one
- * more. An earlier turn is over, so there it becomes a miss.
+ * more. An earlier turn is over, so there it becomes a miss. Not one of the computer.
  */
 export function removeDart(log: GameLog, turn: number, index: number): GameLog {
   return removed(gameState(log), turn, index, (turns) => gameState({ config: log.config, turns })).log;
@@ -280,6 +280,7 @@ function removed(s: GameState, turn: number, index: number, play: (turns: Turn[]
   if (turn !== s.turnIndex) return corrected(s, turn, index, { segment: "MISS" }, play);
   const last = s.log.turns.at(-1)!;
   if (!Array.isArray(last) || index < 0 || index >= last.length) throw noSuchDart(turn, index);
+  refuseComputers(s.turns.at(-1)!, s);
   return play([...s.log.turns.slice(0, -1), last.filter((_, i) => i !== index)]);
 }
 

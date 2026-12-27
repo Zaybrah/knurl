@@ -1,4 +1,4 @@
-import type { GameConfig, PlayerStats } from "@knurl/rules";
+import { isComputer, type GameConfig, type PlayerStats } from "@knurl/rules";
 import { Banner, Board, Button } from "@knurl/ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
@@ -74,22 +74,7 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
       </p>
       {game.stats.map((s) => (
         <section key={s.player} className="game-player" aria-label={s.name} data-testid={`game-player-${s.player}`}>
-          {/* The whole heading is the link to the player's stats: a full-width target. */}
-          <h2 className="game-player__head">
-            <Link href={statsPath(code, s.name)} className="game-player__link">
-              <span>
-                {s.name}
-                {game.tie?.players.includes(s.player) ? (
-                  <span className="brass"> · tied</span>
-                ) : (
-                  game.winner === s.player && <span className="brass"> · winner</span>
-                )}
-              </span>
-              <span className="game-player__more">
-                All stats <ChevronRight aria-hidden="true" />
-              </span>
-            </Link>
-          </h2>
+          <PlayerHead code={code} game={game} player={s.player} name={s.name} />
           <div className="stat-grid">
             {match && <Stat label="Legs" value={String(s.legsWon)} note={`first to ${game.config.legs}`} />}
             {x01 ? (
@@ -111,6 +96,34 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
         </section>
       ))}
     </>
+  );
+}
+
+/** The whole heading is the link to the player's stats: a full-width target. The computer has none. */
+function PlayerHead({ code, game, player, name }: { code: string; game: GameDetail; player: number; name: string }) {
+  const title = (
+    <span>
+      {name}
+      {game.tie?.players.includes(player) ? (
+        <span className="brass"> · tied</span>
+      ) : (
+        game.winner === player && <span className="brass"> · winner</span>
+      )}
+    </span>
+  );
+  return (
+    <h2 className="game-player__head">
+      {isComputer(game.config, player) ? (
+        <span className="game-player__link">{title}</span>
+      ) : (
+        <Link href={statsPath(code, name)} className="game-player__link">
+          {title}
+          <span className="game-player__more">
+            All stats <ChevronRight aria-hidden="true" />
+          </span>
+        </Link>
+      )}
+    </h2>
   );
 }
 

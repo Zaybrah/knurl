@@ -433,6 +433,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     fourthDart: z.number().int().nonnegative().optional(),
     /** The turn, always the current one, of which a camera asks whether its darts are out: it won't end by itself. */
     dartsOut: z.number().int().nonnegative().optional(),
+    /** The turn, always the current one, that the computer hasn't begun: a camera still sees the darts of the turn before. */
+    waitsForDarts: z.number().int().nonnegative().optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),

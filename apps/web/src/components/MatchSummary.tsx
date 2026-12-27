@@ -1,4 +1,4 @@
-import { gameTie, playerStats, type GameState, type HeatPoint, type PlayerStats } from "@knurl/rules";
+import { gameTie, isComputer, playerStats, type GameState, type HeatPoint, type PlayerStats } from "@knurl/rules";
 import { Board } from "@knurl/ui";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
@@ -60,7 +60,11 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
             {stats.map((s) => (
               <tr key={s.player} className={top.includes(s.player) ? "is-winner" : undefined}>
                 <td>
-                  <Link href={statsPath(code, s.name)}>{s.name}</Link>
+                  {isComputer(game.log.config, s.player) ? (
+                    s.name
+                  ) : (
+                    <Link href={statsPath(code, s.name)}>{s.name}</Link>
+                  )}
                 </td>
                 {match && <td data-testid={`legs-${s.player}`}>{s.legsWon}</td>}
                 <td>{s.darts}</td>
