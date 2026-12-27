@@ -47,7 +47,8 @@ test("a game's log arrives by itself, without a sign, and says nothing about who
   await p.go();
   await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
   // Only the pictures have a sign.
-  await expect(p.camera.locator(".camera-signs")).toHaveText("Saving pictures");
+  await expect(p.camera.getByTestId("saving-pictures")).toHaveText("Saving pictures");
+  await expect(p.camera.getByTestId("log-recording")).toHaveCount(0);
   await settings(p);
   await expect(panel(p).getByRole("switch", { name: "Save pictures and camera log" })).toBeChecked();
   await expect(panel(p).getByText("New: send the camera log too.")).toHaveCount(0);
@@ -103,7 +104,9 @@ test("a phone that was on before is asked once, and sends no log until someone s
   await p.remote({ type: "game.abandon" });
   await p.camera.waitForTimeout(3000);
   expect([asked, await logBytes()]).toEqual([0, 0]);
-  await also.check();
+  // It goes, and the switch above it says so.
+  await also.click();
+  await expect(also).toHaveCount(0);
   await expect(panel(p).getByRole("switch", { name: "Save pictures and camera log" })).toBeChecked();
   await expect(progress(p)).toHaveText("Log: nothing sent yet");
   await p.remote({ type: "game.start", config: { kind: "x01", players: ["Annemarie"], startScore: 501 } });
@@ -151,7 +154,7 @@ test("deletes the log that waits and the one on the server, and sends nothing fr
   // The two clocks are the same one here. The delete was done just before this.
   expect(Math.min(...all.map((l) => l.t))).toBeGreaterThan(at - 1500);
   // Off: what waits goes, and nothing more is sent.
-  await panel(p).getByRole("switch").uncheck();
+  await panel(p).getByRole("switch", { name: "Save pictures and camera log" }).click();
   await expect(p.camera.getByText("Off. Nothing is saved.")).toBeVisible();
   await expect(p.camera.getByTestId("camera-log")).toContainText(
     'While "Save pictures and camera log" is off, the log stays on this phone',

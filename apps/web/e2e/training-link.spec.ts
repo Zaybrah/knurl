@@ -93,6 +93,11 @@ test("the owner makes a link that is seen once, replaces it and cancels it", asy
   await expect(link).toContainText(/It works for one phone, until \w{3} \d+ \w+, \d\d:\d\d\./);
   await link.getByRole("button", { name: "Copy link" }).click();
   await expect(link.getByText("Link copied.")).toBeVisible();
+  // Side by side, and as wide as their text.
+  const [copy, cancel] = await Promise.all(
+    ["Copy link", "Cancel this link"].map((name) => link.getByRole("button", { name }).boundingBox()),
+  );
+  expect([cancel!.y, Math.round(cancel!.x - copy!.x - copy!.width)]).toEqual([copy!.y, 8]);
   const first = await copied(page);
   expect(first).toMatch(new RegExp(`^${TRAINING_URL}/training/phone#[\\w-]{43}$`));
   await noProblems(page, "a link");
@@ -274,9 +279,13 @@ test("a phone that the owner removed says so, on its page and on the camera page
   await f.page.evaluate(() => localStorage.setItem("knurl.cameraSource", "manual"));
   await f.page.goto(`${TRAINING_URL}/r/${f.at.room}/camera`);
   const panel = f.page.getByTestId("training-panel");
-  await expect(panel).toContainText(
-    "Stopped: the owner of this server turned this phone off. You can still delete what was saved.",
+  await expect(panel.getByRole("status")).toHaveText(
+    "This phone is off. The owner of this server turned it off, so nothing new is saved. You can still delete what was saved.",
   );
+  await expect(panel.getByRole("switch")).toHaveCount(0);
+  await expect(panel).not.toContainText(/While you score|waiting/);
+  const toPage = (await panel.getByRole("link", { name: "Go to the page of this phone" }).boundingBox())!;
+  expect(toPage.height).toBeGreaterThanOrEqual(48);
   await noProblems(f.page, "removed, on the camera page");
   await shot(f.page, "removed-camera-390");
   await panel.getByRole("link", { name: "Go to the page of this phone" }).click();
@@ -499,13 +508,16 @@ test("its user can also change his mind about training on the camera page", asyn
   await f.page.goto(`${TRAINING_URL}/r/${f.at.room}/camera`);
   const allow = f.page.getByLabel("Also use them to train the camera");
   await expect(allow).not.toBeChecked();
-  await allow.check();
+  // The box only changes once the server knows.
+  await allow.click();
   await expect(f.page.getByTestId("training-said")).toHaveText("Saved.");
+  await expect(allow).toBeChecked();
   expect(await phones()).toMatchObject([{ allows: true }]);
-  await allow.uncheck();
+  await allow.click();
   await expect(f.page.getByTestId("training-said")).toHaveText(
     /^Saved\. Your pictures and logs are now only for testing/,
   );
+  await expect(allow).not.toBeChecked();
   expect(await phones()).toMatchObject([{ allows: false }]);
   await noProblems(f.page, "his choice on the camera page");
   await shot(f.page, "camera-choice-320");

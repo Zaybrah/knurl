@@ -4,6 +4,11 @@
   padding-top: var(--k-space-3);
   border-top: 1px solid var(--k-line);
 }
+.training-panel__page {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+}
 .training-panel__test p:empty,
 .training-panel__said:empty {
   display: none;

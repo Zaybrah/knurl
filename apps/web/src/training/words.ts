@@ -94,7 +94,9 @@ export function phoneText(
     title: `Added ${added(p, now)}${p.link ? " · with a link" : ""}${own ? " · this phone" : p.on ? "" : " · removed"}`,
     pictures:
       (p.lastLog === null
-        ? pictures(p.pictures)
+        ? p.pictures === 0
+          ? "No pictures yet"
+          : pictures(p.pictures)
         : p.pictures === 0
           ? "No pictures, only its log"
           : `${pictures(p.pictures)} and its log`) + last,

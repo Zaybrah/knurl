@@ -280,7 +280,16 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
 }
 
 /** Copying uses nothing up. Where a page may not copy, the link itself is there to select. */
-export function CopyLink({ url, primary = false }: { url: string; primary?: boolean }) {
+export function CopyLink({
+  url,
+  primary = false,
+  beside,
+}: {
+  url: string;
+  primary?: boolean;
+  /** Another button in the same row: both are then as wide as their text. */
+  beside?: ReactNode;
+}) {
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const field = useRef<HTMLInputElement>(null);
   const copy = async () => {
@@ -294,11 +303,21 @@ export function CopyLink({ url, primary = false }: { url: string; primary?: bool
   useEffect(() => {
     if (copied === "failed") field.current?.select();
   }, [copied]);
+  const button = (
+    <Button variant={primary ? "primary" : "secondary"} onClick={() => void copy()}>
+      Copy link
+    </Button>
+  );
   return (
     <div className="stack training-copy">
-      <Button variant={primary ? "primary" : "secondary"} onClick={() => void copy()}>
-        Copy link
-      </Button>
+      {beside ? (
+        <div className="training-block__actions">
+          {button}
+          {beside}
+        </div>
+      ) : (
+        button
+      )}
       <p role="status">{copied === "yes" && "Link copied."}</p>
       {copied === "failed" && (
         <label className="stack">

@@ -534,14 +534,10 @@ describe("the words", () => {
     expect(said({ ...state, thrownAway: true })).toContain("There's no room for more, so some are thrown away.");
     for (const [trouble, text] of [
       ["no-room", "Stopped: the server has no room"],
-      ["removed", "Stopped: this phone may no longer send"],
       ["enough", "Stopped for today"],
       ["not-loaded", "Scoring goes on. Reload the page to try again."],
     ] as const)
       expect(progressText({ ...state, trouble })).toEqual(["", expect.stringContaining(text)]);
-    expect(said({ ...state, trouble: "removed", link: true })).toBe(
-      "Stopped: the owner of this server turned this phone off. You can still delete what was saved.",
-    );
     expect(deleteQuestion(212)).toBe(
       "Delete all pictures from this phone, also the 212 already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
     );
@@ -553,9 +549,6 @@ describe("the words", () => {
     expect(progressText(both)).toEqual(["Pictures: 1,212 sent · 38 waiting", ""]);
     expect(said({ ...both, sent: null })).toBe("Pictures: 38 waiting");
     expect(said({ ...both, trouble: "no-room" })).toContain("no room for more pictures and logs.");
-    expect(said({ ...both, trouble: "removed" })).toBe(
-      "Stopped: this phone may no longer send pictures and logs. Turn it on again at /training.",
-    );
     expect(deleteQuestion(212, true)).toBe(
       "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
     );
