@@ -2155,7 +2155,7 @@ a {
     font-size: 48px;
   }
   .who-counts {
-    gap: var(--k-space-4);
+    gap: var(--k-space-3);
   }
 }
 @media (min-height: 741px) and (min-width: 360px) {

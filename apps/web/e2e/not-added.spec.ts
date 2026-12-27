@@ -13,10 +13,10 @@ async function alone(browser: Browser, viewport: { width: number; height: number
   await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
   // This one keeps its connection.
   const elsewhere = await browser.newContext();
-  const tv = await elsewhere.newPage();
-  await tv.goto(`/r/${p.code}/scoreboard`);
-  await expectOpen(tv);
-  const g = await remoteOf({ tv, code: p.code });
+  const remote = await elsewhere.newPage();
+  await remote.goto(`/r/${p.code}/remote`);
+  await expectOpen(remote);
+  const g = await remoteOf({ tv: remote, code: p.code });
   await g.say({ type: "game.start", config: x01 });
   await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
   await p.camera.waitForTimeout(1500);
