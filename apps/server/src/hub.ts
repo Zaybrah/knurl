@@ -63,13 +63,21 @@ export interface Session {
 /** What changed the game, for a `state`. */
 type Caused = NonNullable<Extract<ServerMessage, { type: "state" }>["cause"]>;
 
+interface Device {
+  conn: Connection;
+  member: Member;
+  /** The `seq` of the state it got when it connected. */
+  joined: number;
+  /** It says that its camera is for the TV, but another phone may have taken its place. */
+  wantsVideo?: boolean;
+  /** The last `members` it got, in a match between two homes. */
+  toldMembers?: string;
+}
+
 interface Room {
   code: string;
-  /**
-   * `joined`: the `seq` of the state each got when it connected. `wantsVideo`: it says that its camera is for the TV, but
-   * another phone may have taken its place.
-   */
-  members: Map<string, { conn: Connection; member: Member; joined: number; wantsVideo?: boolean }>;
+  /** By `clientId`. */
+  members: Map<string, Device>;
   game: { id: string; log: GameLog } | null;
   /** What belongs to each board in a match between two homes, and otherwise only under undefined. */
   parts: Map<number | undefined, Part>;
@@ -1151,14 +1159,21 @@ export class Hub {
   }
 
   /**
-   * With `video` from the same place as what the server passes on, so the two can't differ. `board`: of who gets it. In a
-   * match between two homes nobody hears of the picture of the other one.
+   * With `video` from the same place as what the server passes on, so the two can't differ. `board`: of who gets it.
    */
   private membersOf(room: Room, board?: number): Member[] {
     const phone = room.videos.get(board);
     return [...room.members.values()].map(({ member: m }) =>
-      m.camera && m.clientId === phone ? { ...m, camera: { ...m.camera, video: true } } : m,
+      m.camera && m.clientId === phone
+        ? { ...m, camera: { ...m.camera, video: true } }
+        : this.asSeenFrom(room, board, m),
     );
+  }
+
+  /** In a match between two homes the other one only hears which kinds of devices are there, and nothing of a camera. */
+  private asSeenFrom(room: Room, board: number | undefined, m: Member): Member {
+    if (!this.boardsOf(room) || (board !== undefined && m.board === board)) return m;
+    return { clientId: m.clientId, role: m.role, ...(m.board !== undefined && { board: m.board }) };
   }
 
   /**
@@ -1237,11 +1252,24 @@ export class Hub {
       ...(boards && { boards }),
     });
     if (!boards) return this.broadcast(room, about());
-    for (const { conn, member } of room.members.values()) conn.send(about(member.board));
+    for (const device of room.members.values()) {
+      const message = about(device.member.board);
+      // Even without news in it, the moment would tell that something changed in the other home.
+      const told = JSON.stringify(message);
+      if (told === device.toldMembers) continue;
+      device.toldMembers = told;
+      device.conn.send(message);
+    }
   }
 
   private broadcast(room: Room, message: ServerMessage): void {
-    for (const { conn } of room.members.values()) conn.send(message);
+    for (const { conn, member } of room.members.values()) {
+      if (message.type !== "state" || !message.cause) conn.send(message);
+      else {
+        const by = this.asSeenFrom(room, member.board, message.cause.by);
+        conn.send(by === message.cause.by ? message : { ...message, cause: { ...message.cause, by } });
+      }
+    }
   }
 }
 
