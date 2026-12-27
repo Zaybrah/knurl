@@ -108,6 +108,20 @@ describe("withPending", () => {
     expect(at(won, seen)).toEqual({ game: "g6", turn: 1, darts: 1 });
   });
 
+  it("goes on with an unfinished turn when a camera saw the darts of an earlier one come out", () => {
+    const out = (over?: true): QueuedCommand => ({
+      ...{ type: "takeout", id: "out", op: "out", expect: { game: "g", turn: 0, darts: 2 } },
+      view: { id: "c", visit: 1, ...(over && { over }) },
+    });
+    const turn = (darts: number, over?: true) => {
+      let log = newGame(x01());
+      for (let i = 0; i < darts; i++) log = throwDart(log, { segment: "S5" });
+      return withPending(toSnapshot("g", log), [out(over)]).game.turnIndex;
+    };
+    expect([0, 1, 2, 3].map((n) => turn(n, true))).toEqual([0, 0, 0, 1]);
+    expect([1, 2, 3].map((n) => turn(n))).toEqual([1, 1, 1]);
+  });
+
   it("names and counts queued commands for the screen", () => {
     const q = queue("g").t("T20").t("S5").next().out;
     expect(listQueued(q)).toBe("T20, S5 and Next player");

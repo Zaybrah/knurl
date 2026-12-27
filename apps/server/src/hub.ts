@@ -930,19 +930,22 @@ export class Hub {
     const isCurrent = visit.turn === s.turnIndex;
     const outdated = isCurrent && room.cameras.isOutdated(cmd.view, s.turnIndex, joined, now);
     if (cmd.type === "takeout") {
+      // The darts of an earlier turn. Whoever is up may have darts in the score that the camera never saw.
+      const isEarlier = cmd.view!.over === true && !s.turnClosed;
       // Also when it comes too late to end anything: this camera no longer sees those darts.
       room.cameras.tookOut(cmd.view!, now, isCurrent && !unsure);
       // Not this player's darts, perhaps. The other camera sees the real takeout itself.
       if (unsure) return { result: "late", unsure };
       const due = room.cameras.takeoutDue(s, game.id, now);
-      if (due || !isCurrent || !othersWatching) room.cameras.boardIsEmpty(visit.turn);
+      if (due || !isCurrent || !othersWatching)
+        room.cameras.boardIsEmpty(isEarlier ? Math.min(visit.turn, s.turnIndex - 1) : visit.turn);
       if (outdated && !s.turnClosed && room.cameras.hasTurnedAway(visit.camera)) {
         // The dart that wasn't added would become a miss, and the next player would be up.
         room.cameras.leftToPerson(visit.camera, s.turnIndex);
         return { result: "late" };
       }
       // Without darts there is nothing to take out: they were undone, or the visit was ended by hand.
-      const nothing = s.finished || (!s.turnClosed && dartsIn(s.log.turns[s.turnIndex]!) === 0);
+      const nothing = s.finished || isEarlier || (!s.turnClosed && dartsIn(s.log.turns[s.turnIndex]!) === 0);
       if ((nothing || !isCurrent) && hasPeople(game.log)) room.cameras.earlyOut(cmd.view!, queued);
       if (nothing && isCurrent) room.cameras.nothingToEnd(cmd.view!);
       if (!isCurrent || nothing) return { result: "late" };

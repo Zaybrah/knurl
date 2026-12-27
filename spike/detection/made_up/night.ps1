@@ -19,6 +19,14 @@ param(
   [string]$RenderUntil = '01:15', [string]$TrainUntil = '06:15', [string]$KillAt = '06:40',
   [double]$StartGB = 6, [double]$FloorGB = 0.7,  # memory that has to be free to start the training, and to go on
   [switch]$GradCheckpoint,
+  [double]$WeighDarts = 0,                       # how many times a false tip on a made-up flight or barrel counts; 0: as anywhere
+  [switch]$Turned,                               # turn 4 in 10 pictures further than 10 degrees
+  [string]$BoardSets = '', [double]$BoardShare = 0.15,  # sets of real_boards/make.py, and their share of a round
+  [switch]$UprightBoards,                        # put the boards of -BoardSets upright first
+  [double]$MadeShare = 0.45,
+  [switch]$Steady,                               # choose the round with choose_steady.py: also by darts that drop out and by turned boards
+  [string]$ChooseAlso = '', [string]$ChooseTurns = '-30,-15,15,30',  # with -Steady: other sets to choose with, and how far they are turned
+  [switch]$NoChoose,                             # stop after the training, to choose the round on another PC
   [string]$Blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -54,6 +62,11 @@ function Train([string[]]$extra, $kill) {
     '--made', $s, '--made_sets', ((@($Also -split ',') + $Name | ? { $_ }) -join ','), '--made_check', 'choose', '--fixed_share', '--lr', '1e-3', '--d2_repeat', '6',
     '--epoch_size', $EpochSize, '--batch', $Batch, '--workers', $Workers, '--threads', '1', '--thread_loader', '--save_every', $SaveEvery, '--seed', $TrainSeed, '--out', $Run) + $extra
   if ($GradCheckpoint) { $a += '--grad_checkpoint' }
+  if ($WeighDarts) { $a += '--weigh_darts', $WeighDarts.ToString([cultureinfo]::InvariantCulture) }
+  $a += '--made_share', $MadeShare.ToString([cultureinfo]::InvariantCulture)
+  if ($Turned) { $a += '--turned' }
+  if ($BoardSets) { $a += '--board_sets', $BoardSets, '--board_share', $BoardShare.ToString([cultureinfo]::InvariantCulture) }
+  if ($UprightBoards) { $a += '--upright_boards' }
   Log ('train ({0:n1} GB free) {1}' -f $free, ($extra -join ' '))
   $p = Start-Process $Python -ArgumentList (Quoted $a) -WorkingDirectory (Split-Path $PSScriptRoot) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError ($so -replace 'txt$', 'err')
   $null = $p.Handle; $min = 999.0; $why = ''
@@ -69,6 +82,7 @@ function Train([string[]]$extra, $kill) {
 try {
   (Get-Process -Id $PID).PriorityClass = 'Normal'
   Log "start, priority $((Get-Process -Id $PID).PriorityClass)"
+  foreach ($b in "$BoardSets,$ChooseAlso" -split ',' | ? { $_ }) { if (-not (Test-Path "$s/$b.pkl")) { throw "missing: $s/$b.pkl" } }
   foreach ($f in $Init, "$s/choose.pkl", "$Work/data/labels.pkl") { if (-not (Test-Path $f)) { throw "missing: $f" } }
   if (-not (Test-Path "$Run/times.json")) {
     $next = { param($t) $d = [datetime]::ParseExact($t, 'HH:mm', $null); if ($d -lt (Get-Date)) { $d = $d.AddDays(1) }; $d.ToString('s') }
@@ -98,6 +112,8 @@ try {
     Set-Content "$Run/pictures.ok" $n
   }
 
+  if ($WeighDarts) { Py 'places' (@("$PSScriptRoot/on_darts.py") + @(@($Also -split ',') + $Name | ? { $_ })) | Out-Null }
+
   if (-not (Test-Path "$Run/rounds")) { Set-Content "$Run/rounds" ([math]::Max(1, [math]::Min($MaxRounds, [math]::Floor(($trainEnd - (Get-Date)).TotalMinutes / $MinutesPerRound)))) }
   $rounds = [int](Get-Content "$Run/rounds"); $stuck = 0
   while (-not ((Test-Path "$Run/log.txt") -and (Select-String -Path "$Run/log.txt" -Pattern "^EPOCH $($rounds - 1) " -Quiet))) {
@@ -111,7 +127,9 @@ try {
 
   $env:OMP_NUM_THREADS = '6'
   $darts = (& $Tools -c "import pandas as pd; print(sum(len(v) - 4 for v in pd.read_pickle('$s/choose.pkl').xy))").Trim()
-  Py 'choose' @("$PSScriptRoot/choose.py", $Run, $darts) | Set-Content "$Run/chosen.txt"
+  if ($NoChoose) { Py 'rounds' @("$PSScriptRoot/choose_steady.py", $Run, $darts, '--list') | Out-Null; Log 'trained; the round is chosen elsewhere'; return }
+  if ($Steady) { Py 'choose' @("$PSScriptRoot/choose_steady.py", $Run, $darts, '--set', ((@('choose') + ($ChooseAlso -split ',') | ? { $_ }) -join ','), "--turns=$ChooseTurns") | Set-Content "$Run/chosen.txt" }
+  else { Py 'choose' @("$PSScriptRoot/choose.py", $Run, $darts) | Set-Content "$Run/chosen.txt" }
   Py 'export' @("$(Split-Path $PSScriptRoot)/export_onnx.py", '--ckpt', "$Run/chosen.pt", '--out', "$Run/chosen.onnx") | Out-Null
   if ($judge) { Py 'judge' @("$PSScriptRoot/steady.py", 'judge', "$Run/chosen.onnx", '--out', "$Run/judge.json") | Out-Null }
   Set-Content "$Run/night.done" (Get-Date -Format s); Log 'done'

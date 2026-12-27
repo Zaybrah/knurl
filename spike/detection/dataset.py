@@ -38,9 +38,23 @@ def load_split(labels_path, dataset, split):
     return df[df.img_folder.isin(SPLITS[dataset][split])].reset_index(drop=True)
 
 
-def random_homography(size, rng):
+def random_turn(rng):
+    """How far a board is turned in the picture, in degrees: mostly a little, often up to 45, and sometimes any angle."""
+    kind = rng.uniform()
+    return rng.uniform(-10, 10) if kind < 0.6 else rng.uniform(-45, 45) if kind < 0.9 else rng.uniform(-180, 180)
+
+
+def upright(xy):
+    """Turns a picture around the bull so that the 20 is at the top. `xy`: its points in pixels, the four on the board first."""
+    from board import apply_h, calibration_points_mm, homography
+    (x, y), (a, b) = apply_h(homography(calibration_points_mm(), xy[:4]), [[0, 0], [0, -107]])
+    c, s = np.array([y - b, a - x]) / math.hypot(a - x, b - y)
+    return np.array([[c, s, x - c * x - s * y], [-s, c, y + s * x - c * y], [0, 0, 1]])
+
+
+def random_homography(size, rng, turned=False):
     c = size / 2.0
-    ang = math.radians(rng.uniform(-10, 10))
+    ang = math.radians(random_turn(rng) if turned else rng.uniform(-10, 10))
     s = math.exp(rng.uniform(math.log(0.75), math.log(1.15)))
     tx, ty = rng.uniform(-0.07, 0.07, 2) * size
     a = np.array([[s * math.cos(ang), -s * math.sin(ang), 0], [s * math.sin(ang), s * math.cos(ang), 0], [0, 0, 1]])
@@ -131,6 +145,28 @@ def draw_gaussian(heat, cx, cy, sigma):
     heat[y0:y1, x0:x1] = np.maximum(heat[y0:y1, x0:x1], g)
 
 
+SPOT = 2.0  # cells around a place on a dart where a false tip weighs more; a peak of the model is about as large
+KEEP_MM = 4.0  # not this close to a real tip: there a peak is a tip that is a little off
+
+
+def mark_places(places, tips, cal, hs, stride):
+    """A map with 1 at the places on the darts, all in input pixels. `cal`: the four points on the double ring."""
+    out = np.zeros((hs, hs), np.float32)
+    ys, xs = np.mgrid[0:hs, 0:hs]
+    # The middle of a cell is where its peak would put a tip, on average.
+    xs, ys = (xs + 0.5) * stride, (ys + 0.5) * stride
+    for x, y in places:
+        out[np.hypot(xs - x, ys - y) <= SPOT * stride] = 1
+    if len(tips) and out.any():
+        from board import apply_h, calibration_points_mm, homography
+        to_mm = homography(cal, calibration_points_mm())
+        at = np.argwhere(out > 0)
+        mm = apply_h(to_mm, (at[:, ::-1] + 0.5) * stride)
+        near = np.min(np.linalg.norm(mm[:, None] - apply_h(to_mm, tips)[None], axis=2), axis=1) < KEEP_MM
+        out[tuple(at[near].T)] = 0
+    return out
+
+
 class ThreadLoader:
     """Shuffled batches prepared by threads in this process. On Windows every DataLoader worker
     process loads its own torch (about 1.8 GB of commit each with the XPU build); threads share one.
@@ -170,8 +206,11 @@ class ThreadLoader:
 
 
 class DartsDataset(Dataset):
-    def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0, tiles=None):
+    def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0, tiles=None, turned=False):
         self.tiles = tiles
+        self.turned = turned
+        self.upright = False  # put every board upright first, also when it hangs turned in the photo
+        self.places = None  # {picture: places on its darts (0 to 1)}; {} for photos of which nobody knows them
         self.df = df
         self.img_root = img_root
         self.size = size
@@ -203,13 +242,18 @@ class DartsDataset(Dataset):
         m = np.diag([self.size / w, self.size / h, 1.0])
         if self.train and self.tiles and rng.uniform() < 0.5:
             img = paste_print(img, xy, self.tiles, rng)
+        if self.upright:
+            m = m @ upright(xy)
         if self.train:
-            m = random_homography(self.size, rng) @ m
+            m = random_homography(self.size, rng, self.turned) @ m
         border = tuple(int(v) for v in rng.integers(0, 256, 3)) if self.train else (0, 0, 0)
         img = cv2.warpPerspective(img, m, (self.size, self.size), flags=cv2.INTER_AREA if not self.train else cv2.INTER_LINEAR,
                                   borderMode=cv2.BORDER_CONSTANT, borderValue=border)
-        p = np.c_[xy, np.ones(len(xy))] @ m.T
-        pts = p[:, :2] / p[:, 2:3]
+        def warp(at):
+            p = np.c_[at, np.ones(len(at))] @ m.T
+            return p[:, :2] / p[:, 2:3]
+
+        pts = warp(xy)
         if self.train:
             img = photometric(img, rng)
         img = torch.from_numpy(np.ascontiguousarray(img.transpose(2, 0, 1))).float() / 255.0
@@ -234,7 +278,7 @@ class DartsDataset(Dataset):
                 k += 1
         gt_xy = np.full((MAX_POINTS, 2), -1, np.float32)
         gt_xy[: min(len(pts), MAX_POINTS)] = pts[:MAX_POINTS]
-        return img, {
+        tgt = {
             "heat": torch.from_numpy(heat),
             "ind": torch.from_numpy(ind),
             "off": torch.from_numpy(off),
@@ -242,3 +286,9 @@ class DartsDataset(Dataset):
             "xy": torch.from_numpy(gt_xy),
             "n": torch.tensor(len(pts)),
         }
+        if self.places is not None:
+            row = self.df.iloc[i]
+            on = self.places.get(f"{row.img_folder}/{row.img_name}")
+            on = np.zeros((0, 2)) if on is None else warp(np.asarray(on, np.float64) * [w, h])
+            tgt["on_darts"] = torch.from_numpy(mark_places(on, pts[4:], pts[:4], hs, self.stride))
+        return img, tgt
