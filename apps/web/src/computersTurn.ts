@@ -28,9 +28,10 @@ export function computersTurn(
 const MATCH_TURNS = MAX_TURNS_PER_GAME.toLocaleString("en");
 
 /** What the camera phone says in it. */
-export const COMPUTERS_TURN: Record<ComputersTurn, { status: string; line?: string }> = {
+export const COMPUTERS_TURN: Record<ComputersTurn, { status: string; line: string }> = {
   throws: { status: "Wait to throw", line: "The computer throws. Darts don't count now." },
-  waits: { status: "Take the darts out", line: "Then the computer throws." },
+  // One line at 320 px, below a status that takes two.
+  waits: { status: "Take the darts out", line: "The computer waits." },
   won: { status: "Leg over", line: "Press Next leg to go on." },
   "leg-full": { status: "Leg too long", line: `It has ${MAX_TURNS_PER_LEG} turns. End the game on a remote.` },
   "match-full": { status: "Match too long", line: `It has ${MATCH_TURNS} turns. End the game on a remote.` },

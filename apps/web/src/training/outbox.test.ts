@@ -1,21 +1,22 @@
 import { unpackPicture } from "@knurl/protocol/training";
+import { unpackLog } from "@knurl/protocol/training-log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Outbox, type OutboxOptions, type Shelf, type WaitingPicture } from "./outbox";
+import { Outbox, type OutboxOptions, type Shelf, type Waiting, type WaitingLog, type WaitingPicture } from "./outbox";
 
 beforeEach(() => void vi.useFakeTimers({ now: Date.UTC(2026, 11, 23, 20) }));
 afterEach(() => void vi.useRealTimers());
 
 function memory() {
-  const kept = new Map<number, { picture: WaitingPicture; about: Omit<Awaited<ReturnType<Shelf["add"]>>, "id"> }>();
+  const kept = new Map<number, { item: Waiting; about: Omit<Awaited<ReturnType<Shelf["add"]>>, "id"> }>();
   let next = 1;
   const label = (id: number) => ({ id, ...kept.get(id)!.about });
   const shelf: Shelf = {
-    add: (picture, about) => {
-      kept.set(next, { picture, about });
+    add: (item, about) => {
+      kept.set(next, { item, about });
       return Promise.resolve(label(next++));
     },
     list: () => Promise.resolve([...kept.keys()].map(label)),
-    read: (id) => Promise.resolve(kept.get(id)?.picture),
+    read: (id) => Promise.resolve(kept.get(id)?.item),
     remove: (ids) => {
       ids.forEach((id) => kept.delete(id));
       return Promise.resolve();
@@ -33,6 +34,14 @@ const picture = (turn: number, why: "dart" | "person" = "dart", bytes = 1000, de
   jpeg: new ArrayBuffer(bytes),
 });
 
+/** A part of the log. `nth` is in its text, to know it again. */
+const part = (nth: number, bytes = 1000, deletes = 0): WaitingLog => ({
+  log: { room: "ROOM22", game: "g1", deletes },
+  at: Date.now(),
+  text: String(nth).padEnd(bytes, "."),
+});
+const nthOf = (item: Waiting) => ("log" in item ? `log ${parseInt(item.text)}` : item.info.turn);
+
 type Answer =
   | number
   /** `text`: from something else than Knurl. `never`: the headers come, and the rest doesn't. */
@@ -41,16 +50,18 @@ type Answer =
 /** A server that answers so; after the last answer it keeps giving that one. */
 function outbox(answers: Answer[] = [201], more: Partial<OutboxOptions> = {}) {
   const { kept, shelf } = memory();
-  const asked: { turn: number; age: number; key: string; priority: string | undefined }[] = [];
+  const asked: { turn: number | string; age: number; key: string; priority: string | undefined }[] = [];
   let going = 0;
   let most = 0;
   const box = new Outbox({
     shelf,
     key: () => "k1",
-    fetch: async (_url, init) => {
-      const { info } = unpackPicture(init!.body as Uint8Array)!;
+    fetch: async (url, init) => {
+      const log = url === "/api/training/logs" ? unpackLog(init!.body as Uint8Array)! : null;
+      const info = log?.info ?? unpackPicture(init!.body as Uint8Array)!.info;
+      const turn = log ? `log ${parseInt(new TextDecoder().decode(log.lines))}` : (info as { turn: number }).turn;
       const key = (init!.headers as Record<string, string>).authorization!;
-      asked.push({ turn: info.turn, age: info.age, key, priority: init!.priority });
+      asked.push({ turn, age: info.age, key, priority: init!.priority });
       most = Math.max(most, ++going);
       const a = answers.length > 1 ? answers.shift()! : answers[0]!;
       const {
@@ -206,7 +217,7 @@ describe("sending", () => {
     // Gone at once, not only when it is its turn.
     await o.box.add(picture(1));
     await o.settle(100);
-    expect([...o.kept.values()].map((k) => k.picture.info.turn)).toEqual([1]);
+    expect([...o.kept.values()].map((k) => nthOf(k.item))).toEqual([1]);
     o.box.scoring(playing);
     await o.settle(100);
     expect(o.turns()).toEqual([1]);
@@ -246,7 +257,9 @@ describe("after a delete", () => {
     const later = memory();
     // Another number, also a higher one, is from another key.
     for (const [i, deletes] of [3, 4, 9].entries())
-      await later.shelf.add(picture(i, "dart", 1000, deletes), { size: 1000, person: false, at: Date.now(), deletes });
+      await later.shelf.add(picture(i, "dart", 1000, deletes), {
+        ...{ size: 1000, person: false, log: false, at: Date.now(), deletes },
+      });
     const again = outbox([{ status: 201, deletes: 4 }], { shelf: later.shelf, deletes: 4 });
     await again.settle(100);
     expect(again.turns()).toEqual([1]);
@@ -325,7 +338,7 @@ describe("keeping", () => {
   const offline = (maxBytes: number) => {
     const o = outbox(["offline"], { maxBytes });
     o.box.scoring({ dartsWait: true, playing: true });
-    return { ...o, turns: () => [...o.kept.values()].map((k) => k.picture.info.turn) };
+    return { ...o, turns: () => [...o.kept.values()].map((k) => nthOf(k.item)) };
   };
 
   it("throws away the oldest ordinary ones first when there is no more room", async () => {
@@ -395,5 +408,64 @@ describe("keeping", () => {
     await o.box.add(picture(1));
     await o.settle(100);
     expect(o.turns()).toEqual([1]);
+  });
+});
+
+describe("the camera log", () => {
+  it("goes in turn with the pictures, and says up to when the server has it", async () => {
+    const o = outbox([{ status: 201, after: 100 }]);
+    await o.box.add(picture(0));
+    await o.box.add(part(1));
+    await o.box.add(part(2));
+    await o.box.add(picture(3));
+    expect(o.box.current()).toMatchObject({ waiting: 2, logsWaiting: 2, logUntil: null });
+    const made = Date.now();
+    await o.settle(1000);
+    expect(o.turns()).toEqual([0, "log 1", "log 2", 3]);
+    expect(o.box.current()).toMatchObject({ sent: 2, waiting: 0, logsWaiting: 0, logUntil: made });
+  });
+
+  it("goes before a picture of a change by a person when there is no more room, and after an ordinary one", async () => {
+    const o = outbox(["offline"], { maxBytes: 4000 });
+    o.box.scoring({ dartsWait: true, playing: true });
+    const kept = () => [...o.kept.values()].map((k) => nthOf(k.item));
+    await o.box.add(part(0));
+    await o.box.add(picture(1));
+    await o.box.add(picture(2, "person"));
+    await o.box.add(part(3));
+    await o.box.add(part(4));
+    expect(kept()).toEqual(["log 0", 2, "log 3", "log 4"]);
+    // An ordinary picture never pushes out a part of the log, and a newer part pushes out the oldest.
+    await o.box.add(picture(5));
+    expect(kept()).toEqual(["log 0", 2, "log 3", "log 4"]);
+    await o.box.add(part(6));
+    expect(kept()).toEqual([2, "log 3", "log 4", "log 6"]);
+    for (const turn of [7, 8, 9]) await o.box.add(picture(turn, "person"));
+    expect(kept()).toEqual([2, 7, 8, 9]);
+    await o.box.add(part(10));
+    expect(kept()).toEqual([2, 7, 8, 9]);
+    expect(o.box.current()).toMatchObject({ waiting: 4, logsWaiting: 0, thrownAway: true });
+  });
+
+  it("isn't there any more after a delete, neither what waits nor what was sent", async () => {
+    const o = outbox([201, { status: 410, deletes: 2 }]);
+    await o.box.add(part(0));
+    await o.settle(100);
+    expect(o.box.current().logUntil).not.toBeNull();
+    o.box.scoring({ dartsWait: true, playing: true });
+    for (let i = 1; i < 4; i++) await o.box.add(part(i));
+    o.box.scoring(playing);
+    await o.settle(100);
+    expect(o.turns()).toEqual(["log 0", "log 1"]);
+    expect(o.kept.size).toBe(0);
+    expect(o.box.current()).toMatchObject({ logUntil: null, logsWaiting: 0, trouble: null });
+  });
+
+  it("is thrown away when the server says that it is enough of a game, and the pictures go on", async () => {
+    const o = outbox([413, 201]);
+    await o.box.add(part(0));
+    await o.box.add(picture(1));
+    await o.settle(100);
+    expect(o.box.current()).toMatchObject({ sent: 1, waiting: 0, logsWaiting: 0, logUntil: null, trouble: null });
   });
 });
