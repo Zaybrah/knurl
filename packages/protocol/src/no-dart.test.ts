@@ -44,6 +44,23 @@ describe("TurnTracker when a person says that something was never a dart", () =>
     expect(said(show(t, 5, logo, a, b, d))).toHaveLength(3);
   });
 
+  it("counts a dart that lands beside it, also when it is out of sight in that look", () => {
+    const t = new TurnTracker();
+    show(t, 5, logo, a);
+    t.noDart(at(logo));
+    expect(said(show(t, 5, logo, a))).toEqual([]);
+    expect(said(show(t, 10, logo))).toEqual(["takeout"]);
+    const beside = tip(35, 130, "S17");
+    show(t, 1, beside);
+    expect(said(show(t, 5, logo, beside))).toEqual(["S17"]);
+    // A dart of an ended visit can be pushed aside, and is no new one then.
+    const old = new TurnTracker();
+    show(old, 5, logo);
+    old.visitOver();
+    show(old, 1, beside);
+    expect(said(show(old, 5, beside))).toEqual([]);
+  });
+
   it("counts a dart that it had seen already when the visit was full of print", () => {
     const t = new TurnTracker();
     show(t, 12);
