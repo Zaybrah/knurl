@@ -38,6 +38,7 @@ import {
   undo,
   type Dart,
   type GameLog,
+  type GameState,
   type Turn,
 } from "@knurl/rules";
 import { CameraVisits, throwsAt, type Question } from "./cameras/camera-visits";
@@ -87,6 +88,7 @@ interface Room {
   /** Whether the room was last told that this is a test evening. */
   toldTest: boolean;
   computer?: ComputerTurn | undefined;
+  fullTurn?: FullTurn | undefined;
   /** The turn that everyone was told the computer hasn't begun, because a camera still sees darts. */
   toldWaits?: number | undefined;
   /** Which turn with a fourth dart everyone was told about. */
@@ -123,6 +125,19 @@ interface ComputerTurn {
   timerFor?: string;
   timer?: ReturnType<typeof setTimeout>;
 }
+
+/**
+ * A turn that is full, or a bust, with the other board up after it. Nobody there can see whether the darts are out, so it
+ * goes over by itself. In memory only: after a restart the time begins again.
+ */
+interface FullTurn {
+  /** The turn and its darts: with another dart in it the time begins again. */
+  is: string;
+  /** Not when an undo brought it back: then somebody is looking at it, and it waits for Next. */
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export const FULL_TURN_MS = 2000;
 
 /** How long the computer takes, in ms. */
 export const COMPUTER_MS = {
@@ -182,8 +197,11 @@ export interface HubOptions {
   video?: boolean;
   /** The rooms of matches between two homes. Without it every room is for one home. */
   matches?: MatchRooms;
-  /** Told when the computer couldn't play. The room goes on, and it tries again when something happens there. */
-  onComputerError?: (err: unknown) => void;
+  /**
+   * Told when the computer couldn't play, or a turn couldn't go over by itself. The room goes on: it tries again when
+   * something happens there, and for a turn there is Next.
+   */
+  onTimerError?: (err: unknown) => void;
 }
 
 /** Messages about the camera on the TV that one device may send in a minute. To connect takes one or two. */
@@ -252,7 +270,7 @@ export class Hub {
   private readonly now: () => number;
   private readonly onGame: HubOptions["onGame"];
   private readonly tests: TestEvenings | undefined;
-  private readonly onComputerError: (err: unknown) => void;
+  private readonly onTimerError: (err: unknown) => void;
   private readonly video: boolean;
   private readonly matches: MatchRooms | undefined;
   /** For rooms with a test evening: when a phone there last had saving on. Kept when everyone leaves for a moment. */
@@ -273,7 +291,7 @@ export class Hub {
     this.now = options.now ?? Date.now;
     this.onGame = options.onGame;
     this.tests = options.testEvenings;
-    this.onComputerError = options.onComputerError ?? (() => undefined);
+    this.onTimerError = options.onTimerError ?? (() => undefined);
     this.video = options.video ?? false;
     this.matches = options.matches;
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
@@ -441,6 +459,7 @@ export class Hub {
           const applied = msg.pending?.filter((op) => this.opGames.get(op)?.room === room.code);
           conn.send({ ...this.stateMessage(room), ...(applied && { applied }) });
           this.letComputerPlay(room);
+          this.letFullTurnEnd(room);
           return;
         }
         if (!joined) return error("not-joined", "Send hello first", msg.id);
@@ -509,6 +528,13 @@ export class Hub {
         let cause: Cause | null = msg.type === "remove" ? null : msg;
         let noDart: Dart | undefined;
         try {
+          if (msg.type === "takeout" && !msg.view && this.isOverAlready(room, member, msg)) {
+            if (op !== null) {
+              this.rememberOp(room.code, room.game!.id, op);
+              conn.send({ type: "ack", op });
+            }
+            return;
+          }
           if (!(member.role === "camera" && isReport(msg) && !isTap(msg))) this.refuseOtherBoard(room, member, msg);
           if (member.role === "camera" && isReport(msg) && !isTap(msg) && room.game && this.isTestEvening(room)) {
             if (op !== null) {
@@ -573,18 +599,24 @@ export class Hub {
             const before = room.game && gameState(room.game.log);
             // It may be over by now. The new game may be one of a test, but doesn't keep it going.
             const test = msg.type === "game.start" && this.isTestEvening(room, false);
+            const back = msg.type === "correct" || msg.type === "remove" ? this.givesBack(room, msg) : null;
             this.apply(room, msg);
             if (msg.type === "game.start") {
               for (const { cameras } of room.parts.values()) cameras.newGame(this.now());
               if (test) this.tests!.gameStarted(room.game!.id);
             } else if (before && room.game) {
               const after = gameState(room.game.log);
-              for (const { cameras } of room.parts.values())
-                cameras.changed(msg, before, after, room.seq + 1, this.now());
+              const { seq } = room;
+              for (const { cameras } of room.parts.values()) {
+                if (back) cameras.changed({ type: "undo" }, before, back.turn, seq + 1, this.now());
+                cameras.changed(msg, back?.turn ?? before, after, seq + 1, this.now());
+              }
+              // Somebody wants to look at it again.
+              if (msg.type === "undo") this.waitForNext(room);
             }
             if (msg.type === "remove") {
-              cause = asKnown(msg, before!.turnIndex);
-              if (cause.type === "undo") noDart = asDart(before!.turns.at(-1)!.darts[msg.index]!);
+              cause = asKnown(msg, (back?.turn ?? before!).turnIndex);
+              if (cause.type === "undo") noDart = asDart(before!.turns[msg.turn]!.darts[msg.index]!);
             }
             if (op !== null && room.game) this.rememberOp(room.code, room.game.id, op);
           }
@@ -612,6 +644,7 @@ export class Hub {
         if (room.members.size === 0) {
           // With nobody there it stops. Who comes back finds the game where it was.
           clearTimeout(room.computer?.timer);
+          clearTimeout(room.fullTurn?.timer);
           return void this.rooms.delete(room.code);
         }
         this.broadcastMembers(room);
@@ -788,9 +821,90 @@ export class Hub {
         const isEmpty = dartsIn(s.log.turns[s.turnIndex]!) === 0;
         const last = s.turns.findLast((t) => (t.turn < s.turnIndex || !isEmpty) && !isComputer(s.log.config, t.player));
         if (last && !isOwn(last.turn)) throw new GameError("nothing-to-undo", "The other home has thrown since");
+        // Meant for a dart of the other home, which that one took back itself just now.
+        if (cmd.seen && cmd.seen.darts > 0 && !isOwn(cmd.seen.turn)) throw moved();
         return;
       }
     }
+  }
+
+  /** Whether a Next is for a turn at this board that has gone over to the other one: it did so just before by itself. */
+  private isOverAlready(room: Room, { board }: Member, { expect }: Extract<GameCommand, { type: "takeout" }>): boolean {
+    if (!room.game || !this.boardsOf(room) || expect?.game !== room.game.id) return false;
+    const { log, turns, turnIndex } = gameState(room.game.log);
+    const at = (turn: number) => boardOf(log.config, turns[turn]?.player ?? -1);
+    return expect.turn < turnIndex && at(expect.turn) === board && at(expect.turn + 1) !== board;
+  }
+
+  /** Whether the other board is up after this turn, and the turn is full or a bust. After a leg somebody presses Next leg. */
+  private goesOver(room: Room, s: GameState): boolean {
+    if (!this.boardsOf(room) || !s.turnClosed || s.legWinner !== null) return false;
+    const { config } = s.log;
+    return boardOf(config, (s.currentPlayer + 1) % config.players.length) !== boardOf(config, s.currentPlayer);
+  }
+
+  /**
+   * The last turn went over by itself, and with this change it isn't full any more, or no bust. So it goes on, as long as
+   * nobody has thrown since. Null when the change does nothing like that.
+   */
+  private givesBack(
+    room: Room,
+    cmd: Extract<GameCommand, { type: "correct" | "remove" }>,
+  ): { turn: GameState; log: GameLog } | null {
+    const s = room.game && gameState(room.game.log);
+    if (!s || !this.boardsOf(room)) return null;
+    const turn = gameState(undo(s.log));
+    if (!this.goesOver(room, turn)) return null;
+    const log = changeDart(turn.log, cmd);
+    return gameState(log).turnClosed ? null : { turn, log };
+  }
+
+  /** The turn that is on, when it is one that would go over by itself. */
+  private fullTurn(room: Room): string | null {
+    const s = room.game && gameState(room.game.log);
+    if (!s || !this.goesOver(room, s)) return null;
+    const { turn, darts, entered } = s.turns.at(-1)!;
+    return JSON.stringify([room.game!.id, turn, entered ?? darts.map((d) => d.segment)]);
+  }
+
+  private waitForNext(room: Room): void {
+    const is = this.fullTurn(room);
+    clearTimeout(room.fullTurn?.timer);
+    room.fullTurn = is === null ? undefined : { is };
+  }
+
+  /** Sets the timer for a full turn, if it is one. Calling it once too often does no harm. */
+  private letFullTurnEnd(room: Room): void {
+    const is = this.fullTurn(room);
+    if (is === (room.fullTurn?.is ?? null)) return;
+    clearTimeout(room.fullTurn?.timer);
+    if (is === null) return void (room.fullTurn = undefined);
+    const fullTurn: FullTurn = { is };
+    room.fullTurn = fullTurn;
+    fullTurn.timer = setTimeout(() => {
+      try {
+        this.endFullTurn(room);
+      } catch (err) {
+        this.onTimerError(err);
+      }
+    }, FULL_TURN_MS);
+    fullTurn.timer.unref();
+  }
+
+  private endFullTurn(room: Room): void {
+    const game = room.game!;
+    const before = gameState(game.log);
+    try {
+      this.save(room, game, this.nextTurn(game.log));
+    } catch (e) {
+      // As for the computer: the game can't take another turn, or another server was first.
+      if (e instanceof HubError) return;
+      throw e;
+    }
+    // As with a Next: the darts can still be in the board.
+    for (const { cameras } of room.parts.values())
+      cameras.changed({ type: "takeout" }, before, gameState(game.log), room.seq + 1, this.now());
+    this.gameChanged(room);
   }
 
   /** Validates and saves a command, and only then changes the room, so memory never runs ahead of the database. */
@@ -858,10 +972,7 @@ export class Hub {
         if (!isStillThere(game, cmd)) throw changedJustNow();
         if (cmd.takesNone && takenBy(game, cmd) > 0) throw changedJustNow();
         if (cmd.takes !== undefined && takenBy(game, cmd) !== cmd.takes) throw changedJustNow();
-        log =
-          cmd.type === "remove"
-            ? removeDart(game.log, cmd.turn, cmd.index)
-            : correctDart(game.log, cmd.turn, cmd.index, cmd.dart);
+        log = this.givesBack(room, cmd)?.log ?? changeDart(game.log, cmd);
         break;
       case "undo":
         if (cmd.seen && wentOn(game, cmd.seen)) throw moved();
@@ -944,7 +1055,7 @@ export class Hub {
         if (waits) this.stopWaiting(room);
         else this.computerPlays(room);
       } catch (err) {
-        this.onComputerError(err);
+        this.onTimerError(err);
       }
     }, ms);
     computer.timer.unref();
@@ -1174,6 +1285,7 @@ export class Hub {
     room.toldFourth = this.fourthDart(room);
     room.toldOut = this.dartsOut(room);
     this.letComputerPlay(room);
+    this.letFullTurnEnd(room);
     room.toldWaits = this.waitsForDarts(room);
     this.broadcast(room, this.stateMessage(room, cause));
     if (room.game)
@@ -1282,6 +1394,7 @@ export class Hub {
   }
 
   private stateMessage(room: Room, cause?: Caused): ServerMessage {
+    const waitsForNext = room.fullTurn && !room.fullTurn.timer;
     return {
       type: "state",
       seq: room.seq,
@@ -1289,6 +1402,7 @@ export class Hub {
       ...(room.toldFourth !== undefined && { fourthDart: room.toldFourth }),
       ...(room.toldOut !== undefined && { dartsOut: room.toldOut }),
       ...(room.toldWaits !== undefined && { waitsForDarts: room.toldWaits }),
+      ...(waitsForNext && { waitsForNext: gameState(room.game!.log).turnIndex }),
       ...(cause && { cause: { ...cause, command: asStored(cause.command) } }),
     };
   }
@@ -1355,6 +1469,9 @@ function isStillThere(
   const now = gameState(log).log.turns[turn];
   return was.game === id && Array.isArray(now) && was.darts.every((segment, i) => now[i]?.segment === segment);
 }
+
+const changeDart = (log: GameLog, cmd: Extract<GameCommand, { type: "correct" | "remove" }>) =>
+  cmd.type === "remove" ? removeDart(log, cmd.turn, cmd.index) : correctDart(log, cmd.turn, cmd.index, cmd.dart);
 
 /** How many darts that were thrown after it this correction takes away. */
 const takenBy = (
