@@ -228,7 +228,8 @@ test("the picture shows the square the model starts from, and keeps its video wh
   const first = await camera.evaluate(() => (window as unknown as { crops: number[][] }).crops[0]);
   expect(first).toEqual([420, 0, 1080, 1080]);
   const large = (await camera.locator(".camera-picture").boundingBox())!;
-  expect(large.width).toBeCloseTo(358, 0);
+  // Not as wide as the page: "Camera settings" has to stay in view below it.
+  expect(large.width).toBeCloseTo(344, 0);
   const near = (a: number[], b: number[]) => a.every((n, i) => Math.abs(n - b[i]!) <= 6);
   expect(near(await visible(), first!), String(await visible())).toBe(true);
 
