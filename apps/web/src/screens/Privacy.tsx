@@ -65,10 +65,11 @@ export function Privacy() {
           itself during games. It holds the darts found in each frame, where the board is in the picture, how large the
           camera's picture is and can be, how light the board is in it, what the phone sent, and the score. It also
           holds what people entered or changed in the score and on which kind of screen, but not who did it; whose turn
-          it was, only as a number; how far the board is turned in the picture; how fast the camera model works on that
-          phone; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player names or
-          room code. It stays in the browser's storage on that phone until you delete it, and you save it as a file
-          yourself. Only a phone that was turned on for this sends its log to the server; see below.
+          it was, only as a number, and whether that was the computer; how far the board is turned in the picture; how
+          fast the camera model works on that phone; and the versions of Knurl and of the model. Each line has the exact
+          time. No pictures, player names or room code. It stays in the browser's storage on that phone until you delete
+          it, and you save it as a file yourself. Only a phone that was turned on for this sends its log to the server;
+          see below.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>
@@ -126,9 +127,9 @@ export function Privacy() {
           <b>The camera log:</b> during a game, which darts the camera saw and when, where the board was in the picture,
           how large that picture is, how light the board is in it, what the phone sent, and the score. It also holds
           what people entered or changed in the score and on which kind of screen, but not who did it; whose turn it
-          was, only as a number; how far the board is turned in the picture; how fast the camera model works on that
-          phone; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player names or
-          room code.
+          was, only as a number, and whether that was the computer; how far the board is turned in the picture; how fast
+          the camera model works on that phone; and the versions of Knurl and of the model. Each line has the exact
+          time. No pictures, player names or room code.
         </li>
         <li>
           {" "}

@@ -573,7 +573,7 @@ a {
 .tv-setup .computer-row__about {
   font-size: var(--k-tv-label);
 }
-.tv-setup .players:has(> :nth-child(5)) .computer-row__about {
+.tv-setup .players:has(> :nth-child(6)) .computer-row__about {
   display: none;
 }
 .player-row .input {

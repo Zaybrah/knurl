@@ -386,8 +386,7 @@ function ComputerRow({
         </button>
       </div>
       <p className="muted computer-row__about">
-        What it scores with three darts on average, over many legs. One leg can be better or worse. Professionals
-        average about 95.
+        Its average with three darts, over many legs. One leg can be better or worse. Professionals average about 95.
       </p>
     </div>
   );
