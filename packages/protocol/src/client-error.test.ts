@@ -7,6 +7,8 @@ describe("client error reports", () => {
     ["/join", "/join"],
     ["/privacy", "/privacy"],
     ["/training", "/training"],
+    ["/training/phone", "/training/phone"],
+    ["/training/phone/x", "other"],
     ["/r/K7QP2M", "/r/:code"],
     ["/r/K7QP2M/scoreboard", "/r/:code/scoreboard"],
     ["/r/k7qp2m/remote/", "/r/:code/remote"],

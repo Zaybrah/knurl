@@ -1,9 +1,19 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import { fetchEvenings, unzip } from "./fetch-evenings";
@@ -79,18 +89,160 @@ it("stops at a server from before the marks, and leaves what is here where it is
     body: { ...list, evenings: list.evenings.map(({ testPhones: _, ...e }) => ({ ...e, version: 99 })) },
   }));
   await expect(s.fetchAll({ server: address })).rejects.toThrow("version is too old");
+  const { address: without } = await other(() => ({ body: { ...list, phones: undefined } }));
+  await expect(s.fetchAll({ server: without })).rejects.toThrow("version is too old");
   expect(s.folders()).toEqual(before);
 });
 
-it("says that a mark didn't reach a copy that the server can't replace", async () => {
+it("follows a no in a copy that the server can't replace, and says that it doesn't follow a yes", async () => {
   const s = await ready();
   await s.fetchAll();
   const [file] = readdirSync(join(s.base, "training", "pictures"));
   rmSync(join(s.base, "training", "pictures", file!));
-  await s.owner("PATCH", `/phones/${s.b.id}`, { testOnly: true });
+  const strict = (testOnly: boolean) => s.owner("PATCH", `/phones/${s.b.id}`, { testOnly });
+  await strict(true);
   const said = await s.fetchAll();
-  expect(said[0]).toContain("has lost something");
-  expect(said[1]).toContain("only for testing has changed");
+  expect(said[0]).toMatch(/^Phone B is only for testing now, and so is the copy here/);
+  expect(said[1]).toMatch(/has lost something.*phone A: [^·]*, for training · phone B: [^·]*, only for testing · /);
+  expect(said).toHaveLength(3);
+  expect(await s.fetchAll()).toEqual([said[1], "Nothing new."]);
+  await strict(false);
+  expect((await s.fetchAll())[1]).toContain("stays in the folder for testing");
+  // The whole evening.
+  await s.owner("PATCH", `/evenings/${s.id}`, { testOnly: true });
+  expect((await s.fetchAll())[0]).toMatch(/^Phone A is only for testing now/);
+  expect(s.folders()).toEqual([`test-only/2026-12-23-${s.id}`]);
+});
+
+/** An evening that was fetched, with someone in it who allows training, and that the owner then deleted to make room. */
+async function madeRoom() {
+  const s = await ready();
+  const friend = await s.addPhoneByLink(true);
+  await s.send(friend.key, { age: 7 * HOUR });
+  await s.sendLog(friend.key, [frame(START, 95)], { age: 7 * HOUR });
+  await s.fetchAll();
+  await s.owner("DELETE", `/evenings/${s.id}`);
+  const names = (kind: string) => {
+    const dir = join(s.to, kind, `2026-12-23-${s.id}`);
+    return existsSync(dir) ? readdirSync(dir).filter((f) => /jpg$|^log-/.test(f)) : [];
+  };
+  const lines = (kind: string, file: string) =>
+    readFileSync(join(s.to, kind, `2026-12-23-${s.id}`, file), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => (JSON.parse(l) as { phone: string }).phone)
+      .join("");
+  const mine = (all: string[]) => all.filter((f) => /-C[-.]/.test(f)).length;
+  return { ...s, friend, names, lines, mine };
+}
+
+it.each([
+  ["at once", false],
+  ["after a run in between", true],
+])("deletes someone's part of a copy when the owner had made room first, %s", async (_, between) => {
+  const s = await madeRoom();
+  if (between) await s.fetchAll();
+  expect(s.mine(s.names("training"))).toBe(2);
+  // Also when the owner removed that phone, and long after.
+  await s.owner("DELETE", `/phones/${s.friend.id}`);
+  s.clock.now += 400 * 24 * HOUR;
+  await s.stop();
+  const other = await start({ dir: s.base, now: s.clock.now });
+  await other.app.listen({ port: 0, host: "127.0.0.1" });
+  const server = `http://127.0.0.1:${(other.app.server.address() as AddressInfo).port}`;
+  const res = await other.ask("DELETE", "/phone/pictures", `Bearer ${s.friend.key}`);
+  expect(res.json()).toMatchObject({ deleted: 0, downloaded: true });
+  const said = await s.fetchAll({ server });
+  expect(said[0]).toMatch(/^Phone C was deleted on the server, and now here too/);
+  expect(said[1]).not.toContain("phone C");
+  expect(s.names("training")).toHaveLength(4);
+  expect(s.mine(s.names("training"))).toBe(0);
+  expect(s.lines("training", "pictures.jsonl") + s.lines("training", "logs.jsonl")).toBe("AABA");
+  expect(await s.fetchAll({ server })).toEqual([said[1], "Nothing new."]);
+});
+
+it("moves someone's part of a copy when he says no after the owner had made room", async () => {
+  const s = await madeRoom();
+  await s.ask("PATCH", "/phone", `Bearer ${s.friend.key}`, { allows: false });
+  const said = await s.fetchAll();
+  expect(said[0]).toMatch(/^Phone C is only for testing now, and so is the copy here/);
+  expect(said[1]).toMatch(/phone C: 1 picture, 1 log [^·]*, only for testing · training and testing with the same/);
+  expect(s.mine(s.names("training"))).toBe(0);
+  expect(s.names("training")).toHaveLength(4);
+  expect(s.names("test-only")).toHaveLength(2);
+  expect(s.mine(s.names("test-only"))).toBe(2);
+  const all = (kind: string) => ["pictures.jsonl", "logs.jsonl", "split.jsonl"].map((f) => s.lines(kind, f)).join(" ");
+  expect([all("training"), all("test-only")]).toEqual(["AAB A ABC", "C C ABC"]);
+  const visits = (kind: string) => readFileSync(join(s.to, kind, `2026-12-23-${s.id}`, "visits.jsonl"), "utf8");
+  expect(visits("test-only")).toBe(visits("training"));
+  expect(await s.fetchAll()).toEqual([said[1], "Nothing new."]);
+  // A yes doesn't bring it back, and a delete still finds it.
+  await s.ask("PATCH", "/phone", `Bearer ${s.friend.key}`, { allows: true });
+  expect(await s.fetchAll()).toEqual([said[1], "Nothing new."]);
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${s.friend.key}`);
+  await s.fetchAll();
+  expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`]);
+  expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`))).not.toContain("split.jsonl");
+  // Everyone: then the folder for training is gone.
+  for (const { id } of [s.a, s.b]) await s.owner("PATCH", `/phones/${id}`, { testOnly: true });
+  expect((await s.fetchAll())[0]).toMatch(/^Phone A and B is only/);
+  expect(s.folders()).toEqual([`test-only/2026-12-23-${s.id}`]);
+});
+
+it("finishes a move that was stopped halfway", async () => {
+  const s = await madeRoom();
+  await s.ask("PATCH", "/phone", `Bearer ${s.friend.key}`, { allows: false });
+  const file = s.names("training").find((f) => /-C-/.test(f))!;
+  const evening = `2026-12-23-${s.id}`;
+  mkdirSync(join(s.to, "test-only", evening), { recursive: true });
+  renameSync(join(s.to, "training", evening, file), join(s.to, "test-only", evening, file));
+  expect((await s.fetchAll())[1]).toMatch(/phone C: 1 picture, 1 log [^·]*, only for testing/);
+  expect(s.lines("test-only", "pictures.jsonl")).toBe("C");
+});
+
+it("deletes someone's part of a copy of an evening that the server lost, and nothing else of it", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  await s.stop();
+  for (const f of ["pictures", "logs"]) rmSync(join(s.base, "training", f), { recursive: true });
+  const other = await start({ dir: s.base, now: s.clock.now });
+  await other.app.listen({ port: 0, host: "127.0.0.1" });
+  const server = `http://127.0.0.1:${(other.app.server.address() as AddressInfo).port}`;
+  expect(await s.fetchAll({ server, deleteCopies: true })).toEqual([
+    expect.stringContaining("nobody deleted it there"),
+    "Nothing new.",
+  ]);
+  const res = await other.ask("DELETE", "/phone/pictures", `Bearer ${s.b.key}`);
+  expect(res.json()).toMatchObject({ downloaded: true });
+  // It cleans up at each start.
+  await other.stop();
+  const later = await start({ dir: s.base, now: s.clock.now });
+  await later.app.listen({ port: 0, host: "127.0.0.1" });
+  const address = `http://127.0.0.1:${(later.app.server.address() as AddressInfo).port}`;
+  const said = await s.fetchAll({ server: address, deleteCopies: true });
+  expect(said[0]).toMatch(/^Phone B was deleted/);
+  expect(said[1]).toMatch(/nobody deleted it there.*phone A: 2 pictures, 1 log [^·]*$/);
+  expect(here(s)).toEqual(["AAA", "AAA"]);
+});
+
+it("keeps what the server lost of one phone when another one deletes the rest", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  const files = () =>
+    ["pictures", "logs"].flatMap((f) => readdirSync(join(s.base, "training", f)).map((n) => join(f, n)));
+  const all = files();
+  await s.owner("DELETE", "/phones/99/pictures");
+  const db = new DatabaseSync(join(s.base, "training", "training.db"));
+  const ofB = (db.prepare("SELECT id FROM pictures WHERE phone = ?").all(s.b.id) as { id: string }[]).map((p) => p.id);
+  db.close();
+  await s.stop();
+  for (const f of all) if (!ofB.some((id) => f.includes(id))) rmSync(join(s.base, "training", f));
+  const other = await start({ dir: s.base, now: s.clock.now });
+  await other.app.listen({ port: 0, host: "127.0.0.1" });
+  const server = `http://127.0.0.1:${(other.app.server.address() as AddressInfo).port}`;
+  await other.ask("DELETE", "/phone/pictures", `Bearer ${s.b.key}`);
+  expect((await s.fetchAll({ server }))[0]).toMatch(/^Phone B was deleted/);
+  expect(here(s)).toEqual(["AAA", "AAA"]);
 });
 
 it("takes the split away with the only phone for testing", async () => {
@@ -115,6 +267,8 @@ it("moves a phone's pictures when it is only for testing from now on, and says t
   );
   expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`, `test-only/2026-12-23-${s.id}`]);
   expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`)).filter((f) => f.includes("-B-"))).toEqual([]);
+  // Once is enough.
+  expect(await s.fetchAll()).toEqual(["Nothing new."]);
   await s.owner("PATCH", `/phones/${s.a.id}`, { testOnly: true });
   expect((await s.fetchAll())[0]).not.toContain("training");
   expect(s.folders()).toEqual([`test-only/2026-12-23-${s.id}`]);
