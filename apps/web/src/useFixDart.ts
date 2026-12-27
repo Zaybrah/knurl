@@ -6,6 +6,7 @@ import {
   beginsWith,
   canPutBack,
   changed,
+  commandFor,
   dartsOf,
   onCamera,
   outcome,
@@ -97,9 +98,7 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
       const asks = askFirst(snapshot, selected, to, asked, clock());
       setAsked(asks);
       if (asks) return false;
-      const { game: id, turn, index } = selected;
-      const at = { turn, index, was: { game: id, darts: [...chosen!.was] }, ...source };
-      room.send(to ? { type: "correct", ...at, dart: to } : { type: "remove", ...at });
+      room.send(commandFor(snapshot, chosen!, to, source));
       const result = outcome(snapshot, game, selected, to);
       if (result) setSent({ ref: selected, ...result, before: room });
       answeredAt.current = clock();

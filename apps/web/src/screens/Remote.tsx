@@ -31,7 +31,7 @@ import { removed, type DartRef, type Fixed, type PutBack } from "../fixDart";
 import { useFixDart } from "../useFixDart";
 import { useMedia } from "../useMedia";
 import { takenBack, type TakenBack } from "../undo";
-import { useRoom } from "../useRoom";
+import { UNDO, useRoom } from "../useRoom";
 import { GameResult } from "../components/GameResult";
 import { gamesPath } from "../routes";
 
@@ -184,6 +184,11 @@ export function Remote({ code }: { code: string }) {
     setTest({ on: room.testEvening, ended: test.on && !playing, game: snapshot?.id });
     if (test.on && playing) setToast({ text: testEnded(room.members), long: true });
   } else if (test.ended && snapshot && snapshot.id !== test.game) setTest({ ...test, ended: false });
+  const [seenUndos, setSeenUndos] = useState(room.undosRefused);
+  if (room.undosRefused !== seenUndos) {
+    setSeenUndos(room.undosRefused);
+    setToast({ text: "Not undone. The score changed just now.", long: true });
+  }
   // Commands the server refused (another device moved the game on first): say which, and why.
   const [seenDropped, setSeenDropped] = useState(room.dropped);
   if (room.dropped !== seenDropped) {
@@ -227,7 +232,7 @@ export function Remote({ code }: { code: string }) {
         if (fix.isSettling()) return;
         setToast(tookBack(snapshot!.id, game.log.config.players, back));
         fix.settle();
-        send({ type: "undo" });
+        send({ type: "undo", id: UNDO, seen: expectFrom(snapshot!.id, game) });
       },
     };
     return (
@@ -371,8 +376,9 @@ export function Remote({ code }: { code: string }) {
     const back = takenBack(game, totalMode, snapshot!.legs);
     if (back) setToast(tookBack(snapshot!.id, players, back));
     // An entered visit is followed at once by its Next: one press takes back both.
-    if (back?.what === "total" && back.withNext) send({ type: "undo" });
-    send({ type: "undo" });
+    const command = { type: "undo", id: UNDO, seen: at() } as const;
+    if (back?.what === "total" && back.withNext) send(command);
+    send(command);
   };
   const next = () => {
     if (fix.isSettling()) return;

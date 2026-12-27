@@ -18,6 +18,7 @@ import {
   answersFor,
   canPutBack,
   changed,
+  commandFor,
   dartsOf,
   onCamera,
   outcome,
@@ -255,5 +256,31 @@ describe("what became of it", () => {
     expect(outcome(g.snapshot, shown.game, at(0, 1), { segment: "S1" })).toBeNull();
     expect(answersFor(g.snapshot, shown.game, at(0, 1)).every((a) => a.result === null)).toBe(true);
     expect(dartsOf(null, 0)).toEqual([]);
+  });
+});
+
+describe("what an answer sends", () => {
+  const chosen = (g: Played, turn: number, index: number) => ({ ref: at(turn, index), was: dartsOf(g.game, turn) });
+
+  it("says so when nobody was asked, for every answer: a dart can be on its way", () => {
+    const g = play("S20 D20 |");
+    const won = chosen(g, 0, 1);
+    const same = { turn: 0, index: 1, was: { game: "g1", darts: ["S20", "D20"] }, takesNone: true };
+    expect(commandFor(g.snapshot, won, null)).toEqual({ type: "remove", ...same });
+    const dart = { segment: "S20" } as const;
+    expect(commandFor(g.snapshot, won, dart, { source: "manual" })).toEqual({
+      ...{ type: "correct", ...same, dart, source: "manual" },
+    });
+  });
+
+  it("doesn't after the question: then those darts may go", () => {
+    const g = play("S20 D20 | S5");
+    const won = chosen(g, 0, 1);
+    for (const to of [null, { segment: "S20" } as const]) {
+      expect(askFirst(g.snapshot, at(0, 1), to, null, 0)).not.toBeNull();
+      expect(commandFor(g.snapshot, won, to)).not.toHaveProperty("takesNone");
+    }
+    // One that takes nothing away isn't asked about.
+    expect(commandFor(g.snapshot, won, { segment: "D20" })).toHaveProperty("takesNone", true);
   });
 });

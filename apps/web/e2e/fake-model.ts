@@ -8,7 +8,7 @@
  * front. Opposite ones lie on lines through the bull, so the tip in the middle maps to the bull (DB) whatever the
  * camera shows.
  *
- * `confidence`: how sure it is of the tip. `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise, and `radius` as large as that part of what it looks at. With `blinded` it finds nothing in a picture that is mostly light,
+ * `confidence`: how sure it is of the tip. `dart: false` leaves out the tip, and with "drawn" it is only there when the middle of the picture is light (see drawn-dart.ts). `turned` finds the board that many degrees too far clockwise, and `radius` as large as that part of what it looks at. `oval`: how wide the board looks for its height, as from the side. With `blinded` it finds nothing in a picture that is mostly light,
  * such as a white wall. With `blinded: "bull"` it only finds a board with a blue or white bull in the middle of what it
  * looks at, so a board has a place in the picture. With `small` it finds one of `SMALL` times that size when the corner of
  * what it looks at is blue, so the scene can have a board that is far away (only with a drawn dart).
@@ -60,6 +60,7 @@ export function fakeModel({
   confidence = 0.9,
   // The detector fits its next look around a board of this size, so it stays where it is.
   radius = 0.377,
+  oval = 1,
   small = false,
 }: {
   dart?: boolean | "drawn";
@@ -67,6 +68,7 @@ export function fakeModel({
   turned?: number;
   confidence?: number;
   radius?: number;
+  oval?: number;
   small?: boolean;
 } = {}): Uint8Array {
   const g = 160;
@@ -76,7 +78,7 @@ export function fakeModel({
   const board = (r: number) =>
     [-9, 171, 261, 81].map((deg) => {
       const a = ((deg + turned) * Math.PI) / 180;
-      return { x: c + r * Math.sin(a), y: c - r * Math.cos(a) };
+      return { x: c + oval * r * Math.sin(a), y: c - r * Math.cos(a) };
     });
   const points = board(r);
   if (dart) points.push({ x: c, y: c });

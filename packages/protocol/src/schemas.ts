@@ -195,18 +195,28 @@ const inScore = {
   was: z.object({ game: z.string().max(64), darts: z.array(SegmentSchema).min(1).max(3) }).optional(),
   /** "manual": a person did it. A camera's page has to say so. */
   source: z.string().min(1).max(40).optional(),
+  /** Not when it takes away darts that were thrown after it: nobody was asked. */
+  takesNone: z.literal(true).optional(),
 };
 export const CorrectSchema = z.object({
   type: z.literal("correct"),
   ...id,
   ...inScore,
   dart: DartSchema,
-  /** Not when it takes away darts that were thrown after it: nobody was asked. */
-  takesNone: z.literal(true).optional(),
 });
 /** Takes out something that was never a dart. */
 export const RemoveSchema = z.object({ type: z.literal("remove"), ...id, ...inScore });
-export const UndoSchema = z.object({ type: z.literal("undo"), ...id });
+/**
+ * `seen`: how far the game was on the screen of who pressed it. When a person or a camera did something since, it would take
+ * that back, so it is refused.
+ */
+export const UndoSchema = z.object({
+  type: z.literal("undo"),
+  ...id,
+  seen: z
+    .object({ game: z.string().max(64), turn: z.number().int().min(0), darts: z.number().int().min(0).max(3) })
+    .optional(),
+});
 
 /**
  * What a `state` can say that changed the game. Never add one: pages that are open drop a message with a value they don't

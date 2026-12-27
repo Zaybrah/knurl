@@ -332,6 +332,44 @@ test("two people at the same dart change it once", async ({ browser }) => {
   await g.ctx.close();
 });
 
+test("No dart and Undo that cross a dart of the next player change nothing, and say so", async ({ browser }) => {
+  const g = await room(browser, undefined, x01(40, 2));
+  const { remote } = g;
+  await g.throws("D20");
+  await remote.getByRole("button", { name: "Next leg" }).click();
+  const other = await deafRemote(browser, g);
+  const { page } = other;
+  await page.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").first().click();
+  other.listen(false);
+  await g.throws("S5");
+  await answer(page, "No dart").click();
+  await page.waitForTimeout(300);
+  other.listen(true);
+  await expect(status(page)).toHaveText("The darts changed just now. Tap the wrong one again.");
+  expect(await g.turns()).toEqual(["S5"]);
+  // Now it knows, and asks.
+  await page.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").first().click();
+  await answer(page, "No dart").click();
+  await expect(hint(page)).toHaveText(
+    "Then it's no win any more, and the darts after it go. Tap No dart again to do that.",
+  );
+  expect(await g.turns()).toEqual(["S5"]);
+  await page.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").first().click();
+
+  other.listen(false);
+  await g.throws("S1");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForTimeout(300);
+  other.listen(true);
+  await expect(status(page)).toHaveText("Not undone. The score changed just now.");
+  await shot(page, "undo-refused-390x844");
+  expect(await g.turns()).toEqual(["S5 S1"]);
+  await page.getByRole("button", { name: "Undo", exact: true }).dblclick();
+  await expect.poll(g.turns).toEqual([""]);
+  await other.ctx.close();
+  await g.ctx.close();
+});
+
 /** Another device in the room of a camera phone, that says what the game is. */
 async function remoteOf(p: Awaited<ReturnType<typeof phone>>) {
   await p.tv.evaluate(

@@ -4,6 +4,9 @@ import { inPicture, type FrameSize } from "./cameraPicture";
 
 /** What would make the camera see the board better. */
 export type SpotHint = "cut-off" | "far" | "steep";
+/** How the phone stands, for each of them. */
+export type Spot = Readonly<Record<SpotHint, "good" | "better" | "unknown">>;
+const UNKNOWN: Spot = { "cut-off": "unknown", far: "unknown", steep: "unknown" };
 
 /** The room around the double ring in the picture on the page, as a part of its side. Below 0 the ring sticks out. */
 export const CUT_OFF = { below: -0.02, until: 0 };
@@ -15,23 +18,21 @@ export const TOO_STEEP = { below: 0.7, until: 0.74 };
 export const HINT_AFTER_MS = 2000;
 export const NO_HINT_AFTER_MS = 1000;
 
-/** Goes on after a while below its limit, and off after a while at or above a slightly higher one. */
+/** Can be better after a while below its limit, and good after a while at or above a slightly higher one. */
 class Limit {
-  on = false;
+  is: Spot[SpotHint] = "unknown";
+  private towards: "good" | "better" = "good";
   private since: number | null = null;
 
   constructor(private readonly limit: { below: number; until: number }) {}
 
   next(value: number, at: number): void {
-    const other = this.on ? value >= this.limit.until : value < this.limit.below;
-    if (!other) {
-      this.since = null;
-      return;
-    }
+    const says = value < (this.is === "better" ? this.limit.until : this.limit.below) ? "better" : "good";
+    if (says !== this.towards) this.since = null;
+    this.towards = says;
+    if (says === this.is) return;
     this.since ??= at;
-    if (at - this.since < (this.on ? NO_HINT_AFTER_MS : HINT_AFTER_MS)) return;
-    this.on = !this.on;
-    this.since = null;
+    if (at - this.since >= (says === "good" ? NO_HINT_AFTER_MS : HINT_AFTER_MS)) this.is = says;
   }
 }
 
@@ -47,6 +48,8 @@ function roomAround(points: Point[], frame: FrameSize): number {
   );
 }
 
+const ORDER = ["cut-off", "far", "steep"] as const;
+
 /**
  * Which hint to show, if any. Cut off goes first: moving closer would push the board further out of the picture. Then too
  * far away: a small board is the main reason to lose it.
@@ -56,6 +59,7 @@ export class SpotHints {
   private far = new Limit(TOO_FAR);
   private steep = new Limit(TOO_STEEP);
   private hint: SpotHint | null = null;
+  private all = UNKNOWN;
   private readonly listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -63,6 +67,8 @@ export class SpotHints {
     return () => this.listeners.delete(listener);
   };
   readonly current = (): SpotHint | null => this.hint;
+  /** Every point, also those that are good. */
+  readonly spot = (): Spot => this.all;
 
   seen(points: Point[], frame: FrameSize, at: number): void {
     const view = boardView(points, frame.width, frame.height);
@@ -70,7 +76,7 @@ export class SpotHints {
     this.cutOff.next(roomAround(points, frame), at);
     this.far.next(view.fill, at);
     this.steep.next(view.oval, at);
-    this.show(this.cutOff.on ? "cut-off" : this.far.on ? "far" : this.steep.on ? "steep" : null);
+    this.show({ "cut-off": this.cutOff.is, far: this.far.is, steep: this.steep.is });
   }
 
   /** No hint, and start counting again. */
@@ -78,12 +84,13 @@ export class SpotHints {
     this.cutOff = new Limit(CUT_OFF);
     this.far = new Limit(TOO_FAR);
     this.steep = new Limit(TOO_STEEP);
-    this.show(null);
+    this.show(UNKNOWN);
   }
 
-  private show(hint: SpotHint | null): void {
-    if (hint === this.hint) return;
-    this.hint = hint;
+  private show(spot: Spot): void {
+    if (ORDER.every((point) => spot[point] === this.all[point])) return;
+    this.all = spot;
+    this.hint = ORDER.find((point) => spot[point] === "better") ?? null;
     for (const listener of this.listeners) listener();
   }
 }

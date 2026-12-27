@@ -89,6 +89,7 @@ describe("how many darts a correction takes away", () => {
     const r = rng(11);
     let lost = 0;
     let previous = 0;
+    let byOther = 0;
     for (let n = 0; n < gamesOf(config); n++) {
       const log = randomGame(config, r);
       const s = gameState(log);
@@ -100,7 +101,7 @@ describe("how many darts a correction takes away", () => {
       const dart = { segment: r() < 0.5 && s.kind === "x01" ? (s.checkout?.[0] ?? "D20") : pick(ALL_SEGMENTS, r) };
       const isFill = turn.darts[index]!.auto ? 1 : 0;
       const real = thrown(s) + isFill - thrown(gameState(correctDart(log, turn.turn, index, dart)));
-      const { darts: said, leg } = dartsLostBy(window, turn.turn, index, dart);
+      const { darts: said, leg, winner } = dartsLostBy(window, turn.turn, index, dart);
       if (turn.turn === window.previous?.turn) previous++;
       // Only in X01 a page can know whether another dart still wins the last leg.
       if (config.kind === "x01" || turn.turn !== window.previous?.turn) expect(said).toBe(real);
@@ -109,6 +110,11 @@ describe("how many darts a correction takes away", () => {
       lost++;
       const now = gameState(correctDart(log, turn.turn, index, dart));
       const wins = (of: GameState) => of.turns.filter((t) => t.win).length;
+      // Another player can win, in a later turn.
+      if (turn.turn !== window.previous?.turn) expect(winner).toBe(leg === "won" ? now.legWinner : null);
+      // Somebody had won already: that says nothing about this dart.
+      if (leg === null && turn.turn !== window.previous?.turn) expect(now.legWinner).toBe(s.legWinner);
+      if (winner !== null && winner !== turn.player) byOther++;
       if (config.kind !== "x01") continue;
       // The last leg can also be won by an earlier dart of that visit: then the next one just goes on.
       if (leg === "won") expect(now.legWinner !== null || now.turns[turn.turn]!.win).toBe(true);
@@ -117,6 +123,7 @@ describe("how many darts a correction takes away", () => {
     }
     expect(lost).toBeGreaterThan(10);
     expect(previous).toBeGreaterThan(10);
+    if (config.kind === "x01") expect(byOther).toBe(0);
   });
 
   it("counts the darts of the next leg when the last one isn't won any more", () => {
@@ -219,9 +226,9 @@ describe("taking out something that was never a dart", () => {
 
   it("says what it does to the leg before", () => {
     const window = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "D20 | S1 S5"));
-    expect(dartsLostBy(window, 0, 0, null)).toEqual({ darts: 2, leg: "back" });
+    expect(dartsLostBy(window, 0, 0, null)).toEqual({ darts: 2, leg: "back", winner: null });
     const on = legWindow(play(x01(["A", "B"], { startScore: 40, legs: 2 }), "S10 D15"));
-    expect(dartsLostBy(on, 0, 0, null)).toEqual({ darts: 0, leg: "back" });
+    expect(dartsLostBy(on, 0, 0, null)).toEqual({ darts: 0, leg: "back", winner: null });
   });
 });
 
