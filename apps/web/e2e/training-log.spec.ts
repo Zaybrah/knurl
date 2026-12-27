@@ -68,7 +68,12 @@ test("a game's log arrives by itself, without a sign, and says nothing about who
   await expect.poll(async () => (await lines()).at(-1)?.type, { timeout: 15_000 }).toBe("stop");
   const types = (await lines()).map((l) => l.type);
   expect(types.slice(0, 4)).toEqual(["start", "state", "camera", "board"]);
-  for (const type of ["frame", "saw", "sent", "answer", "light"]) expect(types).toContain(type);
+  // Also of the first dart, which it saw soon after the page was opened in the middle of a game.
+  for (const type of ["frame", "saw", "sent", "light"]) expect(types).toContain(type);
+  // The score that has it is the answer to what the phone sent.
+  const log = (await lines()) as { type: string; op?: number; cause?: { op?: number } }[];
+  const { op } = log.find((l) => l.type === "sent")!;
+  expect(log.some((l) => l.type === "state" && l.cause?.op === op)).toBe(true);
   expect(JSON.stringify(await lines())).not.toMatch(new RegExp(`Annemarie|${p.room}|${p.game}`));
   // Between two games it records nothing.
   const after = await logBytes();
