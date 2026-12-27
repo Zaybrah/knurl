@@ -1,11 +1,13 @@
 import {
   CHECKOUT_ROUNDS,
   GAME_ERROR_CODES,
+  MAX_COMPUTER_AVERAGE,
   MAX_CHECKOUT_ROUNDS,
   MAX_LEGS,
   MAX_PLAYERS,
   MAX_START_SCORE,
   MAX_VISIT,
+  MIN_COMPUTER_AVERAGE,
   MIN_PLAYERS,
   MIN_START_SCORE,
   SEGMENT_PATTERN,
@@ -65,6 +67,17 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
     inMode: z.enum(["straight", "double"]).default("straight"),
     outMode: z.enum(["double", "master", "straight"]).default("double"),
     legs: LegsSchema,
+    /** One of the players is the computer. A page from before this leaves it out, and shows a usual player. */
+    computer: z
+      .object({
+        player: z
+          .number()
+          .int()
+          .min(0)
+          .max(MAX_PLAYERS - 1),
+        average: z.number().int().min(MIN_COMPUTER_AVERAGE).max(MAX_COMPUTER_AVERAGE),
+      })
+      .optional(),
   }),
   z.object({
     kind: z.literal("cricket"),
