@@ -40,7 +40,8 @@ it("puts the computer in the first free place, and never in that of the only per
   expect(withComputer([{ name: "Ann" }, its], 40)).toBeNull();
   const full = names(...Array.from({ length: MAX_PLAYERS }, (_, i) => `P${i}`));
   expect(withComputer(full, 40)).toBeNull();
-  expect(withComputer([...full.slice(1), { name: "" }], 40)).toHaveLength(MAX_PLAYERS);
+  expect(withComputer([...full.slice(1), { name: "" }], 40)).toBeNull();
+  expect(withComputer(full.slice(1), 40)).toHaveLength(MAX_PLAYERS);
 });
 
 it("adds people as before, and never in the place of the computer", () => {

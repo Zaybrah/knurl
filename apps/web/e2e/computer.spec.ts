@@ -120,6 +120,18 @@ test("the form with the extra button fits on a small TV, above the QR code", asy
   await button(tv, "Add the computer").click();
   await shot(tv, "setup-tv-1280-computer");
   await fits("one person and the computer");
+  // Everyone who can play, and what the level means as long as there is room.
+  const about = tv.getByText("Professionals average about 95.");
+  await button(tv, "Higher level").click({ clickCount: 6, delay: 50 });
+  await expect(tv.getByTestId("computer-level")).toHaveText("Level: average 100");
+  for (let players = 3; players <= 6; players++) {
+    await button(tv, "Add player").click();
+    await fits(`${players} players`);
+    await expect(about).toBeVisible({ visible: players <= 4 });
+    expect(await tv.getByTestId("computer-level").evaluate((el) => el.getClientRects().length)).toBe(1);
+    if (players === 4 || players === 6) await shot(tv, `setup-tv-1280-${players}`);
+  }
+  await expect(button(tv, "Add player")).toHaveCount(0);
   await ctx.close();
 });
 
