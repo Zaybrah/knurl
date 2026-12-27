@@ -8,11 +8,14 @@ export interface CameraView {
   dart?: number;
   /** The last state this phone had received when it saw this. */
   seq?: number;
+  /** For a takeout: these are the darts of an earlier turn, so it only ends the turn that is on when that is complete. */
+  over?: true;
 }
 
-/** The game an event is for, and the last state received. */
+/** The game and turn an event is for, and the last state received. */
 export interface Now {
   game: string;
+  turn: number;
   seq: number;
 }
 
@@ -52,6 +55,8 @@ export function cameraViews(newId: () => string) {
   let sawDarts = false;
   let darts = 0;
   let game: string | undefined;
+  /** The turn of the last dart of this visit. */
+  let turn: number | null = null;
   return {
     /** The view an event belongs to. Call it for every event, also without a game (`now` null). */
     of: (e: DetectorEvent, now: Now | null): CameraView => {
@@ -59,11 +64,13 @@ export function cameraViews(newId: () => string) {
       if (now && now.game !== game) {
         game = now.game;
         darts = 0;
+        turn = null;
       }
       if (e.type === "status" && e.status === "starting") {
         view = { id: newId(), visit: 0 };
         sawDarts = false;
         darts = 0;
+        turn = null;
       }
       if (e.type === "dart") {
         // A person ended the visit before, so there was no takeout.
@@ -72,10 +79,14 @@ export function cameraViews(newId: () => string) {
           darts = 0;
         }
         sawDarts = true;
+        turn = now && now.turn;
         return { ...view, ...(now && { dart: ++darts }), ...seq };
       }
-      const current = { ...view, ...seq };
+      let current: CameraView = { ...view, ...seq };
       if (e.type === "takeout") {
+        // Somebody pressed Next while this phone had no connection: then the detector doesn't know that it was over.
+        if (e.over || (now && turn !== null && turn < now.turn)) current = { ...current, over: true };
+        turn = null;
         view = { ...view, visit: view.visit + 1 };
         sawDarts = false;
         darts = 0;
