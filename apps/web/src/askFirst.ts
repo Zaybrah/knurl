@@ -18,10 +18,11 @@ const WHAT_ON_CAMERA = {
   bust: "That's a bust",
 };
 
-/** What a camera phone says beside its picture. With the phone on its side only `status` shows. */
+/** What a camera phone says beside its picture. With the phone on its side only `status` shows, unless it `asks`. */
 export interface PhoneText {
   status: string;
   line: string;
+  asks?: true;
 }
 
 export interface Question {
@@ -64,6 +65,7 @@ export function askFirst(
   // As it stands in the score, or on the button.
   const answer = !dart ? "No dart" : dart.segment === "MISS" ? "Miss" : dart.segment;
   const text = `${WHAT[what]}, and the darts after it go. Tap ${answer} again to do that.`;
-  const onCamera = { status: `Tap ${answer} again`, line: `${WHAT_ON_CAMERA[what]}, and darts after it go.` };
+  const line = `${WHAT_ON_CAMERA[what]}, and darts after it go.`;
+  const onCamera = { status: `Tap ${answer} again`, line, asks: true } as const;
   return { slot, text, onCamera, about, at: now };
 }

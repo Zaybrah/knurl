@@ -325,7 +325,9 @@ a {
   font-size: 13px;
   color: var(--k-ink-muted);
 }
+/* On two lines on a small phone: on one it nearly touches the sides. */
 .fix-row .fix-row__none {
+  padding-inline: 6px;
   font-size: 14px;
 }
 /* It gets the focus after an answer, because the row goes. */
@@ -335,6 +337,8 @@ a {
 .not-right {
   display: grid;
   gap: var(--k-space-2);
+  /* Some room below the answers when the page scrolls to them. */
+  scroll-margin-bottom: 8px;
 }
 /* Always two lines, or the darts move under the finger that taps one. */
 .not-right > p {
@@ -2181,9 +2185,13 @@ a {
   line-height: 34px;
 }
 @media (orientation: landscape) and (max-height: 500px) {
-  /* No room beside so small a picture. */
-  .camera-line {
+  /* No room beside so small a picture, but for what an answer would do: the buttons don't say that. */
+  .camera-line:not(.is-question) {
     display: none;
+  }
+  /* The points stay together beside the picture. */
+  .how-it-stands {
+    max-width: 320px;
   }
   .camera-model {
     --pic: 120px;

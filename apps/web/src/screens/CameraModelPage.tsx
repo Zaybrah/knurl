@@ -305,7 +305,11 @@ export function CameraModelPage({
                 )}
               </p>
               {playing && (
-                <p className="camera-line" role="status" data-testid="counting-line">
+                <p
+                  className={`camera-line${fixing?.asks ? " is-question" : ""}`}
+                  role="status"
+                  data-testid="counting-line"
+                >
                   {fixing ? fixing.line : doubtsTwenty && testEvening ? PRESS_HERE : counting?.line}
                 </p>
               )}
