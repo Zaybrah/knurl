@@ -161,10 +161,18 @@ export class Store {
     });
   }
 
-  updateGame(id: string, turns: Turn[], status: GameStatus, winner: number | null): void {
-    this.db
-      .prepare("UPDATE games SET turns = ?, status = ?, winner = ?, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(turns), status, winner, this.now(), id);
+  /**
+   * `from`: the turns that this server knows. False, and nothing saved, when the game has other ones by now or the room has another game:
+   * while an update is going on, the old server and the new one can both have it in memory.
+   */
+  updateGame(id: string, from: Turn[], turns: Turn[], status: GameStatus, winner: number | null): boolean {
+    const r = this.db
+      .prepare(
+        `UPDATE games SET turns = ?, status = ?, winner = ?, updated_at = ?
+         WHERE id = ? AND turns = ? AND EXISTS (SELECT 1 FROM rooms WHERE code = games.room AND current_game = games.id)`,
+      )
+      .run(JSON.stringify(turns), status, winner, this.now(), id, JSON.stringify(from));
+    return r.changes === 1;
   }
 
   getGame(id: string): GameRecord | undefined {

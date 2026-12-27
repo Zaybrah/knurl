@@ -1,5 +1,5 @@
 import type { CameraStatus, GameCommand } from "@knurl/protocol";
-import type { Dart, GameState } from "@knurl/rules";
+import { dartsIn, type Dart, type GameState } from "@knurl/rules";
 import { RULES } from "./rules";
 import type { Sighting } from "./sighting";
 import { VisitMerge } from "./visit-merge";
@@ -20,6 +20,8 @@ interface View {
   waits?: boolean;
   /** These are the darts of the turn before, still in the board: it thought that it was empty. */
   seenAgain?: boolean;
+  /** These can be the darts of a turn that a correction took away: they are nobody's. */
+  dropped?: boolean;
   /** A dart of this visit wasn't added, because a person had changed the visit since. */
   turnedAway?: boolean;
   /** The turn whose darts it saw come out, without ending it: what it sees next is for the turn after that. */
@@ -80,6 +82,15 @@ export class CameraVisits {
     { status: CameraStatus | "off"; at: number; asks?: Question | null; doubts?: boolean }
   >();
   private turn = { index: -1, since: 0 };
+  /**
+   * A correction took away the turn whose darts are in the board, and the turn before it goes on. Until the board has been
+   * empty, nothing that a camera sees there is for that turn.
+   */
+  private nobodys = false;
+  /** The turn that a correction went back to, the one that was on before it, and the state that it led to. */
+  private reopened: { turn: number; from: number; seq: number } | null = null;
+  /** Nobody knows whose darts the cameras see (see wasAway). Until somebody ends the turn, they count for no one. */
+  private lost = false;
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
 
@@ -98,12 +109,17 @@ export class CameraVisits {
       return { camera: member, visit: 0, turn: current, isNew: false };
     }
     const { id: camera, visit } = cmd.view;
+    if (this.nobodys || this.lost) {
+      // Also for a camera that starts now, or that sees one of those darts later than another one did.
+      this.remember(camera, { member, game, visit, turn: -1, dropped: true });
+      return { camera, visit, turn: -1, isNew: false };
+    }
     // Without `expect` a camera means now; made for another game, it is too late.
     let expected = cmd.expect === undefined ? current : cmd.expect.game === game ? cmd.expect.turn : -1;
     const last = this.views.get(camera);
     // In a new game it starts afresh, also when darts of the old one are still in the board.
     const known = last?.game === game || expected === -1 ? last : undefined;
-    if (known && visit <= known.visit && (!alone || known.seenAgain)) {
+    if (known && visit <= known.visit && (!alone || known.seenAgain || known.dropped)) {
       known.member = member;
       // A visit from before the one we know is over, and so is one made for a game that has since been replaced.
       const isOver = visit !== known.visit || expected === -1;
@@ -222,6 +238,24 @@ export class CameraVisits {
   tookOut(view: { id: string; visit: number }, now: number, waits: boolean): void {
     const known = this.views.get(view.id);
     if (known?.visit === view.visit) Object.assign(known, { out: now, waits });
+  }
+
+  /** Whether what is in the board now belongs to no turn. */
+  get areNobodys(): boolean {
+    return this.nobodys || this.lost;
+  }
+
+  /**
+   * The only camera was away after a correction went back to this turn, and saw the darts of a later one come out. For the
+   * game that later turn never began, because the camera couldn't say that the one before it was over. So people are
+   * further than the score, and the next dart can be anybody's. `seen`: the last state that the camera had. When that is
+   * from before the correction, the turns that it took away did begin.
+   */
+  wasAway(tookOut: number, current: number, seen: number): void {
+    const back = this.reopened;
+    if (back?.turn !== current) return;
+    const last = seen < back.seq ? back.from : current;
+    if (tookOut > last) this.lost = true;
   }
 
   /** The takeout just seen was for a turn without darts, so it must not end that turn once it has some. */
@@ -346,6 +380,7 @@ export class CameraVisits {
 
   /** The board is empty after this turn's darts: a camera says so, and none that is watching still sees them. */
   boardIsEmpty(turn: number): void {
+    this.nobodys = false;
     for (const [t, merge] of this.merges) if (t <= turn) merge.boardIsEmpty();
   }
 
@@ -387,11 +422,15 @@ export class CameraVisits {
     this.before = last ? { merge: last[1], at: now } : null;
     this.merges.clear();
     this.touches = [];
+    this.nobodys = false;
+    this.reopened = null;
     this.turn = { index: -1, since: 0 };
   }
 
   /** The game changed: notes when a turn begins. */
   turnIs(index: number, now: number): void {
+    // Somebody ended the turn that goes on.
+    if (index > this.turn.index) this.nobodys = this.lost = false;
     if (index !== this.turn.index) this.turn = { index, since: now };
   }
 
@@ -415,8 +454,25 @@ export class CameraVisits {
       // The game can be back where a camera asked: it has to ask again.
       for (const s of this.statuses.values()) if (s.asks) s.asks = null;
       if (after.turnIndex === before.turnIndex) this.merges.get(before.turnIndex)?.undoLast();
-      // Someone wants to go on with this visit: a takeout from before that no longer ends it.
+    }
+    // Someone wants to go on with this visit: a takeout from before that no longer ends it.
+    if (cmd.type === "undo" || after.turnIndex < before.turnIndex)
       for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;
+    if (
+      cmd.type === "correct" &&
+      after.turnIndex < before.turnIndex &&
+      dartsIn(before.log.turns[before.turnIndex]!) > 0
+    ) {
+      this.nobodys = true;
+      for (const v of this.views.values()) Object.assign(v, { turn: -1, dropped: true });
+    }
+    if (cmd.type === "correct" && after.turnIndex < before.turnIndex)
+      this.reopened = { turn: after.turnIndex, from: before.turnIndex, seq };
+    // Nothing can be added to a complete turn. So then the darts that come out end it, whoever they were.
+    if (this.nobodys && after.turnClosed) {
+      this.nobodys = false;
+      for (const v of this.views.values())
+        if (v.dropped && v.out === undefined) Object.assign(v, { turn: after.turnIndex, dropped: false });
     }
     // A turn that was undone doesn't exist any more: what the cameras see now belongs to the one that is back.
     for (const v of this.views.values()) if (v.turn > after.turnIndex) v.turn = after.turnIndex;
