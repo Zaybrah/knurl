@@ -1,6 +1,8 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { Cause, GameCommand, ServerMessage } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
+import type { LogLine } from "@knurl/protocol/training-log";
+import { isComputer, type Segment } from "@knurl/rules";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
 import type { PictureSize } from "./cameraSize";
@@ -18,6 +20,9 @@ export interface Pieces {
   /** Oldest first. */
   read(): Promise<string[]>;
 }
+
+/** What it says about this app when it begins. */
+export type About = Pick<Extract<LogLine, { type: "start" }>, "version" | "model">;
 
 /** What a camera log is made of. */
 export type LogEvents = Pick<CameraLog, "frame" | "twenty" | "saw" | "light" | "sent" | "received">;
@@ -68,16 +73,28 @@ const inTime = <T>(work: Promise<T>): Promise<T> =>
     work.then(resolve, reject).finally(() => clearTimeout(late));
   });
 
+/** One kind of line, as the server keeps it. */
+type LineOf<Type extends LogLine["type"]> = Extract<LogLine, { type: Type }>;
+/**
+ * A line without any field that the server doesn't know: it would throw that away, and nobody would notice. This also sees
+ * a field that comes in with a condition. What is inside a field has its own type below.
+ */
+type Listed<Line extends { type: LogLine["type"] }> = Omit<LineOf<Line["type"]>, "t"> &
+  Record<Exclude<keyof Line, keyof LineOf<Line["type"]>>, never>;
+type LoggedCause = NonNullable<LineOf<"state">["cause"]>;
+type LoggedDart = NonNullable<LineOf<"sent">["dart"]>;
+type LoggedTip = LineOf<"frame">["tips"][number];
+
 const round = (n: number, digits: number) => Number(n.toFixed(digits));
 
 type Dart = Extract<GameCommand, { type: "throw" }>["dart"];
-const dartOf = ({ segment, x, y, confidence }: Dart) => ({ segment, x, y, confidence });
+const dartOf = ({ segment, x, y, confidence }: Dart): LoggedDart => ({ segment, x, y, confidence });
 /** Other detectors choose their own name, so it can be anything. */
 const sourceOf = (source: string | undefined) =>
   source === undefined || source === "manual" || source === MODEL_SOURCE ? source : "other";
 
-const visitOf = (v: Extract<GameCommand, { type: "visit" }>["visit"] | undefined) =>
-  v && { total: v.total, darts: v.darts, bust: v.bust };
+type Visit = Extract<GameCommand, { type: "visit" }>["visit"];
+const visitOf = ({ total, darts, bust }: Visit): Visit => ({ total, darts, bust });
 /** The same number for the same id, counting from 1. */
 const numberOf = (numbers: Map<string, number>, id: string): number => {
   if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
@@ -104,7 +121,7 @@ export class CameraLog {
   private board: { x: number; y: number }[] = [];
   /** How much was written since then. */
   private sinceCamera = 0;
-  private about: Record<string, unknown> = {};
+  private about: About = {};
   /** Recording stopped only because the storage didn't answer. */
   private goOn = false;
   /** The games and the commands of this phone since recording started, which the log calls 1, 2, 3 and so on. */
@@ -135,7 +152,7 @@ export class CameraLog {
   };
   readonly current = (): LogState => this.state;
 
-  start(about: Record<string, unknown>, quiet = false): void {
+  start(about: About, quiet = false): void {
     if (this.state.recording) return;
     this.about = about;
     this.goOn = false;
@@ -161,7 +178,8 @@ export class CameraLog {
     sizes: () => { now: PictureSize | null; most: PictureSize | null } = () => ({ now: null, most: null }),
   ): void {
     if (!this.state.recording) return;
-    const { backend } = r;
+    // The model has no other ones.
+    const backend = r.backend as LineOf<"camera">["backend"];
     const camera = `${width}x${height} ${backend}`;
     if (camera !== this.camera || this.sinceCamera >= SAY_AGAIN_BYTES) {
       const { now, most } = sizes();
@@ -177,10 +195,13 @@ export class CameraLog {
     };
     if (r.boardFound && r.calibration.some(moved)) {
       this.board = r.calibration.map(({ x, y }) => ({ x, y }));
-      this.write({ type: "board", points: this.board.map((p) => [Math.round(p.x), Math.round(p.y)]) });
+      this.write({
+        type: "board",
+        points: this.board.map((p): [number, number] => [Math.round(p.x), Math.round(p.y)]),
+      });
     }
     const tips = (darts: DetectionResult["darts"]) =>
-      darts.map((d) => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
+      darts.map((d): LoggedTip => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
     this.write({
       type: "frame",
       ms: Math.round(r.totalMs),
@@ -209,7 +230,11 @@ export class CameraLog {
     this.write({
       type: "saw",
       what: e.type,
-      ...(e.type === "dart" && { segment: e.dart.segment, confidence: e.dart.confidence, newVisit: e.newVisit }),
+      ...(e.type === "dart" && {
+        segment: e.dart.segment as Segment,
+        confidence: e.dart.confidence,
+        newVisit: e.newVisit,
+      }),
       ...(e.type === "takeout" && { covered: e.covered }),
       ...(e.type === "unsure" && { unsure: e.unsure, goneFor: e.goneFor }),
       ...(e.type === "aside" && { aside: e.aside }),
@@ -244,7 +269,9 @@ export class CameraLog {
           game: numberOf(this.games, m.game.id),
           turn: m.game.summary.turnIndex,
           player: m.game.summary.currentPlayer,
-          darts: Array.isArray(turn) ? turn.map((d) => d.segment) : visitOf(turn),
+          darts: Array.isArray(turn) ? turn.map((d) => d.segment) : turn && visitOf(turn),
+          // Whoever reads this would take its darts for some that the camera missed.
+          ...(isComputer(m.game.config, m.game.summary.currentPlayer) && { computer: true }),
         }),
         fourthDart: m.fourthDart,
         dartsOut: m.dartsOut,
@@ -255,9 +282,11 @@ export class CameraLog {
     }
   }
 
-  private cause(c: Cause): Record<string, unknown> {
+  private cause(c: Cause): LoggedCause {
     // Another phone's command has no number here.
-    const queued = (q: Extract<GameCommand, { type: "throw" | "visit" | "takeout" }>) => ({
+    const queued = (
+      q: Extract<GameCommand, { type: "throw" | "visit" | "takeout" }>,
+    ): Pick<Extract<LoggedCause, { type: "takeout" }>, "op" | "expect"> => ({
       op: this.ops.get(q.op ?? ""),
       expect: q.expect && { turn: q.expect.turn, darts: q.expect.darts },
     });
@@ -345,7 +374,7 @@ export class CameraLog {
     );
   }
 
-  private write(entry: Record<string, unknown>): void {
+  private write<Line extends { type: LogLine["type"] }>(entry: Line & Listed<Line>): void {
     if (!this.state.recording) return;
     const t = this.now();
     const line = JSON.stringify({ t, ...entry }) + "\n";

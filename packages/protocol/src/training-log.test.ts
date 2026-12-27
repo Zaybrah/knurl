@@ -52,6 +52,21 @@ const LINES = [
     by: "remote",
   },
   { t: 1010, type: "state", seq: 6, game: 1, turn: 1, player: 1, darts: { total: 60, darts: 3 } },
+  { t: 1010, type: "state", seq: 7, game: 1, turn: 2, player: 2, darts: ["S5"], computer: true },
+  {
+    ...{
+      t: 1010,
+      type: "state",
+      seq: 8,
+      game: 1,
+      turn: 2,
+      player: 2,
+      darts: [],
+      cause: { type: "undo" },
+      by: "camera",
+    },
+    noDart: { segment: "S11", x: -129, y: 1.2 },
+  },
   { t: 1011, type: "stop" },
   { t: 1012, type: "light", light: 171.5, dark: 32.1, noise: 2.4 },
 ];

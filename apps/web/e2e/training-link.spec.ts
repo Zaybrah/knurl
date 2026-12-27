@@ -510,15 +510,24 @@ test("its user can also change his mind about training on the camera page", asyn
   await expect(allow).not.toBeChecked();
   // The box only changes once the server knows.
   await allow.click();
-  await expect(f.page.getByTestId("training-said")).toHaveText("Saved.");
+  await expect(f.page.getByTestId("training-said-about-training")).toHaveText("Saved.");
   await expect(allow).toBeChecked();
   expect(await phones()).toMatchObject([{ allows: true }]);
   await allow.click();
-  await expect(f.page.getByTestId("training-said")).toHaveText(
+  await expect(f.page.getByTestId("training-said-about-training")).toHaveText(
     /^Saved\. Your pictures and logs are now only for testing/,
   );
   await expect(allow).not.toBeChecked();
   expect(await phones()).toMatchObject([{ allows: false }]);
+  // Right under the box, and not below everything else.
+  const tops = await Promise.all(
+    [
+      allow,
+      f.page.getByTestId("training-said-about-training"),
+      f.page.getByRole("button", { name: /^Delete this phone/ }),
+    ].map(async (e) => (await e.boundingBox())!.y),
+  );
+  expect(tops).toEqual([...tops].sort((a, b) => a - b));
   await noProblems(f.page, "his choice on the camera page");
   await shot(f.page, "camera-choice-320");
   await f.ctx.close();
