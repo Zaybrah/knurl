@@ -201,7 +201,10 @@ describe("a dart that wasn't one gives the turn back", () => {
     const g = over(9999, "S1", "S5", "S20");
     g.ann.send({ type: "remove", turn: 0, index: 1 });
     expect([g.up(), g.turns()]).toEqual(["Ann", ["S1 S20"]]);
-    expect(g.bob.state().cause).toMatchObject({ command: { type: "undo" }, noDart: { segment: "S5" } });
+    expect(g.ann.state().cause).toMatchObject({ command: { type: "undo" }, noDart: { segment: "S5" } });
+    // On Bob's board there can be a real dart in that place.
+    expect(g.bob.state().cause).toMatchObject({ command: { type: "undo" } });
+    expect(g.bob.state().cause).not.toHaveProperty("noDart");
     g.clock.now += 60_000;
     expect(g.up()).toBe("Ann");
   });

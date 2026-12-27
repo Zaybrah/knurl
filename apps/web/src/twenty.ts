@@ -93,6 +93,8 @@ export class Twenty {
   /** Since when no look with a board has counted. */
   private waitingSince: number | null = null;
   private goes: GoesOn = "on";
+  /** The board is in another place in the picture, and that wasn't told yet. */
+  private wentElsewhere = false;
 
   /**
    * `happened`: something else after each thing that happens in the game, also when the score is the same again. Null while
@@ -237,6 +239,13 @@ export class Twenty {
     return goes;
   }
 
+  /** Whether the board is in another place in the picture since the last look that counted. Asked once for each. */
+  hasMoved(): boolean {
+    const { wentElsewhere } = this;
+    this.wentElsewhere = false;
+    return wentElsewhere;
+  }
+
   private counts(at: number): "counts" {
     if (this.waitingSince !== null && at - this.waitingSince > LONG_MS && this.goes === "on") this.goes = "gap";
     this.waitingSince = null;
@@ -249,6 +258,7 @@ export class Twenty {
       const nothing = this.before !== null && this.before === this.happened();
       this.goes = nothing && this.sure !== null && isIn(place, this.sure) ? "gap" : "again";
     }
+    if (this.sure && !isIn(place, this.sure)) this.wentElsewhere = true;
     this.sure = place;
     this.chosen = null;
     this.spun = false;

@@ -1741,8 +1741,12 @@ export class Hub {
     for (const { conn, member } of room.members.values()) {
       if (message.type !== "state" || !message.cause) conn.send(message);
       else {
+        const { command, noDart } = message.cause;
         const by = this.asSeenFrom(room, member.board, message.cause.by);
-        conn.send(by === message.cause.by ? message : { ...message, cause: { ...message.cause, by } });
+        // That place is on the board of who is up. A camera at the other one can see a real dart there.
+        const isTheirs = noDart !== undefined && this.isElsewhere(room, member.board);
+        const cause = { command, by, ...(noDart && !isTheirs && { noDart }) };
+        conn.send(by === message.cause.by && !isTheirs ? message : { ...message, cause });
       }
     }
   }

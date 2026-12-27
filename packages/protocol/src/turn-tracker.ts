@@ -21,6 +21,15 @@ const HIDDEN_MS = 3000;
 const UNSEEN_MS = 10_000;
 /** A person points at a dart in the score, and another camera can have measured that one: so far apart are two of them. */
 const SAME_DART_MM = 15;
+/**
+ * So close to a place that a person marked (see noDart), a tip is what was there. On four boards with nine such places, 95%
+ * of the looks were within this for seven of them, and a dart further away has to count.
+ */
+const MARKED_MM = 5;
+/** Only a trace so close keeps the place, also one that is too weak to count. After this long without one it is forgotten. */
+const MARKED_MS = 60_000;
+/** A tip that is so much surer than what was there is a dart. */
+const SURER = 0.1;
 /** For a host that doesn't say when a frame was: 10 frames a second. */
 const FRAME_MS = 100;
 
@@ -67,14 +76,20 @@ interface Known extends Point {
   untold?: DetectedDart;
 }
 
-/** A tip that was in the board when a person ended the visit, or that a person said was never a dart. */
+/** A tip that was in the board when a person ended the visit. */
 interface Old extends Point {
   /** When it was last seen. */
   seenAt: number;
   /** Frames in a row without it. */
   unseen: number;
-  /** It was never a dart, so nobody can push it aside. */
-  stays: boolean;
+}
+
+/** A place where a person said that something was never a dart. */
+interface Marked extends Point {
+  /** The surest that the model was of it. When the light changes that can go up slowly, and then this goes along. */
+  confidence: number;
+  /** When there was last a trace of it. */
+  seenAt: number;
 }
 
 /**
@@ -102,6 +117,8 @@ export class TurnTracker {
   /** A person ended the visit of the known darts, and no dart has been counted since. */
   private over = false;
   private old: Old[] = [];
+  /** They outlive the visit: nobody should have to say it each turn. */
+  private marked: Marked[] = [];
   /** What was old before that, for when it is undone. */
   private oldBefore: Old[] = [];
   /** Somebody was in front of the board since one of the known darts was last seen. */
@@ -224,16 +241,16 @@ export class TurnTracker {
     return tips.filter((t) => !this.flickers(t)).map((t) => ({ x: t.boardX, y: t.boardY }));
   }
 
-  private makeOld(seen: Point[][], stays = false): void {
+  private makeOld(seen: Point[][]): void {
     this.candidates = [];
     const old = [...this.old];
     for (const points of seen) {
       const tips = points.map(({ x, y }) => ({ boardX: x, boardY: y, segment: "", confidence: 1 }));
       matchTips(tips, old, old.length, this.o.matchRadiusMm).forEach((j, i) => {
-        if (j < 0) old.push({ ...points[i]!, seenAt: this.at, unseen: 0, stays });
+        if (j < 0) old.push({ ...points[i]!, seenAt: this.at, unseen: 0 });
       });
     }
-    this.old = old.map(({ x, y, seenAt, unseen, stays }) => ({ x, y, seenAt, unseen, stays }));
+    this.old = old.map(({ x, y, seenAt, unseen }) => ({ x, y, seenAt, unseen }));
   }
 
   /** The visit goes on after all, unless something was counted or taken out in the meantime. */
@@ -246,19 +263,70 @@ export class TurnTracker {
   }
 
   /**
-   * A person says that this dart of the visit was never one. What is there is old from now on, and there is room for one
-   * more: also for one that was seen already, when the visit was full.
+   * A person says that this dart of the visit was never one. What is there doesn't count from now on, and there is room for
+   * one more: also for one that was seen already, when the visit was full. When another camera counted it, this one only
+   * marks the place if it sees something there too: what it doesn't see can't be in its way.
    */
-  noDart({ x, y }: DetectedDart): void {
-    if (this.over || x === undefined || y === undefined) return;
-    const away = this.known.map((k) => apart(k, { x, y }));
+  noDart({ x, y, confidence }: DetectedDart): void {
+    if (x === undefined || y === undefined) return;
+    const known = this.over ? [] : this.known;
+    const away = known.map((k) => apart(k, { x, y }));
     const i = away.indexOf(Math.min(...away));
     if (i >= 0 && away[i]! <= SAME_DART_MM) {
       const [dart] = this.known.splice(i, 1);
-      this.makeOld([[dart!]], true);
+      this.mark(dart!, confidence);
       if (!dart!.untold) this.reported--;
-      // Otherwise it can be one that turned out to be print (see missesWerePrint).
-    } else if (this.reported > this.known.filter((k) => !k.untold).length) this.reported--;
+      return;
+    }
+    const darts = [...known, ...this.candidates];
+    const [tip] = this.recent
+      .flatMap((r) => r.tips)
+      .filter((t) => dist({ x, y }, t) <= this.o.matchRadiusMm)
+      .filter((t) => !darts.some((d) => dist(d, t) <= MARKED_MM))
+      .sort((a, b) => dist({ x, y }, a) - dist({ x, y }, b));
+    if (tip) this.mark({ x: tip.boardX, y: tip.boardY }, confidence);
+    // It can be one that turned out to be print (see missesWerePrint).
+    if (!this.over && this.reported > known.filter((k) => !k.untold).length) this.reported--;
+  }
+
+  /** `sure`: how sure the camera was that counted it, which can be another one that sees it better. */
+  private mark(place: Point, sure = 0): void {
+    const isThere = (t: FrameDart) => dist(place, t) <= MARKED_MM;
+    const tips = this.recent.flatMap((r) => r.tips).filter(isThere);
+    const mean = (of: (t: FrameDart) => number) => tips.reduce((sum, t) => sum + of(t), 0) / tips.length;
+    const { x, y } = tips.length ? { x: mean((t) => t.boardX), y: mean((t) => t.boardY) } : place;
+    const confidence = Math.max(this.o.minConfidence, sure, ...tips.map((t) => t.confidence));
+    this.marked.push({ x, y, confidence, seenAt: this.at });
+    // It isn't something that has to come out.
+    this.recent = this.recent.map((r) => ({ ...r, tips: r.tips.filter((t) => !isThere(t)) }));
+  }
+
+  /** The phone or the board stands elsewhere now: what looked like a dart from there needn't do so any more. */
+  moved(): void {
+    this.marked = [];
+  }
+
+  /**
+   * What is in the frame, without the tips in marked places: one for each, as weak as what was there. A dart that was
+   * counted beside it keeps its own.
+   */
+  private withoutMarked({ darts, others = [] }: FrameResult): { darts: FrameDart[]; others: FrameDart[] } {
+    const all = [...darts, ...others];
+    this.marked = this.marked.filter((m) => {
+      if (all.some((t) => dist(m, t) <= MARKED_MM)) m.seenAt = this.at;
+      return this.at - m.seenAt < MARKED_MS;
+    });
+    const out = new Set<FrameDart>();
+    for (const m of this.marked) {
+      const isIt = (t: FrameDart) =>
+        dist(m, t) <= MARKED_MM &&
+        t.confidence < m.confidence + SURER &&
+        !this.known.some((k) => dist(k, t) <= Math.min(dist(m, t), this.o.matchRadiusMm));
+      const [nearest] = darts.filter(isIt).sort((a, b) => dist(m, a) - dist(m, b));
+      if (nearest) m.confidence = Math.max(m.confidence, nearest.confidence);
+      for (const t of [...(nearest ? [nearest] : []), ...others.filter(isIt)]) out.add(t);
+    }
+    return { darts: darts.filter((t) => !out.has(t)), others: others.filter((t) => !out.has(t)) };
   }
 
   /** The host gets what didn't fit before, now that there is room. */
@@ -302,11 +370,12 @@ export class TurnTracker {
     const nobodyLooked = away >= UNSEEN_MS && this.foundAt !== null && (this.over || this.known.length === 0);
     this.foundAt = at;
 
-    const everything = [...frame.darts, ...(frame.others ?? [])];
+    const { darts, others } = this.withoutMarked(frame);
+    const everything = [...darts, ...others];
     this.recent = [...this.recent, { at: this.at, tips: everything }].filter(
       (r, i, all) => this.at - r.at < OLD_GONE_MS || i >= all.length - this.o.emptyFramesForTakeout,
     );
-    const seen = frame.darts.filter((d) => d.confidence >= this.o.minConfidence);
+    const seen = darts.filter((d) => d.confidence >= this.o.minConfidence);
     this.news = this.news.map((n) => ({
       ...n,
       seen: seen.some((t) => dist(n, t) <= this.o.matchRadiusMm) ? n.seen + 1 : 0,
@@ -474,7 +543,7 @@ export class TurnTracker {
   private followOld(tips: FrameDart[]): void {
     const { matchRadiusMm, minConfidence, emptyFramesForTakeout } = this.o;
     const pairs = matchTips(tips, this.old, this.old.length, matchRadiusMm);
-    const hidden = this.old.filter((o, i) => !pairs.includes(i) && !o.stays);
+    const hidden = this.old.filter((_, i) => !pairs.includes(i));
     // Someone who takes a dart out can push the one beside it aside. Before the first dart of the next visit, a tip too
     // many close to an old dart that is out of sight is that dart. Until the darts are out, print can hide one as well.
     const hiding = this.over && this.known.length > 0 ? [...this.printed, ...this.faint] : [];
@@ -493,7 +562,7 @@ export class TurnTracker {
           ? { ...o, seenAt: this.at, unseen: 0 }
           : { ...o, unseen: o.unseen + 1 },
       ),
-      ...moved.map((t) => ({ x: t.boardX, y: t.boardY, seenAt: this.at, unseen: 0, stays: false })),
+      ...moved.map((t) => ({ x: t.boardX, y: t.boardY, seenAt: this.at, unseen: 0 })),
     ].filter((o) => o.unseen < emptyFramesForTakeout || this.at - o.seenAt < OLD_GONE_MS);
   }
 
