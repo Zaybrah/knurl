@@ -1,12 +1,11 @@
 import { polar, segmentAt, segmentCenter, type Point } from "./board";
 import { suggestCheckout } from "./checkout";
 import { cricketTarget } from "./computer-cricket";
+import { cricketSpread } from "./cricket-level";
+import { atLevel } from "./level";
 import { baseNumber, segmentValue, type Segment } from "./segment";
 import { generatorFor } from "./random";
 import { computerOf, DARTS_PER_TURN, dartsIn, type Dart, type GameState, type X01Config } from "./types";
-
-export const MIN_COMPUTER_AVERAGE = 20;
-export const MAX_COMPUTER_AVERAGE = 100;
 
 /** What the computer has in front of it when it throws a dart. */
 export interface ComputerSituation {
@@ -28,15 +27,8 @@ const SPREAD_MM: readonly number[] = [
   60.68, 47.81, 38.43, 31.11, 25.97, 22.38, 19.69, 17.64, 15.98, 14.61, 13.45, 12.42, 11.48, 10.62, 9.8, 9.08, 8.4,
 ];
 
-/**
- * The spread that belongs to an average. In another game than 501 double out it is the same hand, not the same average. In
- * Cricket that is about 1.8 marks per round for 40, 2.9 for 60, 4 for 80 and 5.1 for 100.
- */
-export function computerSpread(average: number): number {
-  const at = (Math.min(MAX_COMPUTER_AVERAGE, Math.max(MIN_COMPUTER_AVERAGE, average)) - MIN_COMPUTER_AVERAGE) / 5;
-  const i = Math.min(SPREAD_MM.length - 2, Math.floor(at));
-  return SPREAD_MM[i]! + (at - i) * (SPREAD_MM[i + 1]! - SPREAD_MM[i]!);
-}
+/** The spread that belongs to an average. In 301 or with double in it is the same hand, so the average is another one. */
+export const computerSpread = (average: number): number => atLevel(SPREAD_MM, average);
 
 /** What people like to have left, best first: doubles that leave another double when a dart lands just inside. */
 const GOOD_LEAVES = [40, 32, 36, 24, 20, 16, 28, 12, 8, 4, 50, 38, 34, 30, 26, 22, 18, 14, 10, 6, 2];
@@ -110,7 +102,8 @@ export function computerStep(s: GameState, game: string): Dart | "next" | null {
   if (s.turnClosed) return "next";
   const thrown = dartsIn(turns.at(-1)!);
   const target = targetOf(s, player, DARTS_PER_TURN - thrown);
-  return target && dartAt(target, computerSpread(average), generatorFor(`${game} ${s.turnIndex} ${thrown}`));
+  const spread = config.kind === "cricket" ? cricketSpread(average) : computerSpread(average);
+  return target && dartAt(target, spread, generatorFor(`${game} ${s.turnIndex} ${thrown}`));
 }
 
 function targetOf(s: GameState, player: number, dartsLeft: number): Segment | null {

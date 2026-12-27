@@ -3,16 +3,10 @@ export * from "./segment";
 export * from "./board";
 export * from "./types";
 export { isOneDartFinish, isValidFinish, suggestCheckout } from "./checkout";
-export {
-  MAX_COMPUTER_AVERAGE,
-  MIN_COMPUTER_AVERAGE,
-  computerDart,
-  computerSpread,
-  computerStep,
-  computerTarget,
-  type ComputerSituation,
-} from "./computer";
+export { computerDart, computerSpread, computerStep, computerTarget, type ComputerSituation } from "./computer";
 export { cricketTarget } from "./computer-cricket";
+export { cricketSpread } from "./cricket-level";
+export { MAX_COMPUTER_AVERAGE, MIN_COMPUTER_AVERAGE } from "./level";
 export { engineStats } from "./engine";
 export { bobs27Target } from "./bobs27";
 export { hitsClockTarget } from "./clock";

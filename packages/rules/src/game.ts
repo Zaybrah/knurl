@@ -1,7 +1,7 @@
 import { bobs27Scorer } from "./bobs27";
 import { CHECKOUT_RANGES, MAX_CHECKOUT_ROUNDS, checkoutScorer } from "./checkout-practice";
 import { clockScorer } from "./clock";
-import { MAX_COMPUTER_AVERAGE, MIN_COMPUTER_AVERAGE } from "./computer";
+import { MAX_COMPUTER_AVERAGE, MIN_COMPUTER_AVERAGE } from "./level";
 import { cricketScorer } from "./cricket";
 import { replay, type Replay } from "./engine";
 import { visitProblem } from "./visit";

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { dartAt } from "./computer";
 import { cricketScorer } from "./cricket";
 import {
-  computerSpread,
   computerStep,
   correctDart,
   CRICKET_TARGETS,
+  cricketSpread,
   cricketTarget,
   gameState,
   generatorFor,
@@ -79,7 +79,7 @@ describe("what the computer aims at in Cricket", () => {
 /** One leg with the game's own scoring, between players of these levels. */
 function playLeg(mode: Mode, levels: readonly number[], name: string, first = 0) {
   const { scorer, marks, points } = cricketScorer({ kind: "cricket", players: levels.map(String), mode });
-  const spreads = levels.map(computerSpread);
+  const spreads = levels.map(cricketSpread);
   for (let turn = 0; turn < 5000; turn++) {
     const p = (first + turn) % levels.length;
     scorer.startTurn(p);
@@ -115,9 +115,9 @@ describe.each(MODES)("the level in Cricket, %s", (mode) => {
     }
   });
 
-  it("makes ten more win at least three of five, and twenty more four of five", { timeout: 20_000 }, () => {
+  it("makes ten more win at least three of five, and twenty more three of four", { timeout: 20_000 }, () => {
     for (const level of [20, 40, 60, 90]) expect(winsOf(mode, level + 10, level), `${level}`).toBeGreaterThan(0.6);
-    for (const level of [20, 50, 80]) expect(winsOf(mode, level + 20, level), `${level}`).toBeGreaterThan(0.78);
+    for (const level of [20, 50, 80]) expect(winsOf(mode, level + 20, level), `${level}`).toBeGreaterThan(0.76);
   });
 
   it("ends every leg of two before the server stops it, also at the lowest level", { timeout: 20_000 }, () => {
@@ -164,11 +164,11 @@ describe("a game of Cricket with the computer", () => {
       Array.from({ length: 60 }, (_, i) => step(script, `g_${i}`, 100)).filter(
         (d) => d !== "next" && d?.segment.slice(1) === number,
       ).length;
-    expect(often("S1 S1 S1 | T20 T19", "18")).toBeGreaterThan(45);
-    expect(often("T18 T18 S1 | T20 T19", "20")).toBeGreaterThan(45);
+    expect(often("S1 S1 S1 | T20 T19", "18")).toBeGreaterThan(40);
+    expect(often("T18 T18 S1 | T20 T19", "20")).toBeGreaterThan(40);
   });
 
-  it("plays a whole match with one that throws for a person, and the statistics call it 1.8 marks per round", () => {
+  it("plays a whole match with one that throws for a person, and the statistics call it 1.4 marks per round", () => {
     let [marks, darts] = [0, 0];
     for (let n = 0; n < 60; n++) {
       const computer = { player: n % 2, average: 40 };
@@ -182,7 +182,7 @@ describe("a game of Cricket with the computer", () => {
         else if (s.turnClosed) log = takeout(log);
         else {
           const target = cricketTarget(s, s.currentPlayer, "standard");
-          log = throwDart(log, dartAt(target, computerSpread(40), generatorFor(`ann ${n} ${i}`)));
+          log = throwDart(log, dartAt(target, cricketSpread(40), generatorFor(`ann ${n} ${i}`)));
         }
       }
       expect(gameState(log).finished).toBe(true);
@@ -190,8 +190,8 @@ describe("a game of Cricket with the computer", () => {
       marks += stats.marks;
       darts += stats.darts;
     }
-    expect((3 * marks) / darts).toBeGreaterThan(1.7);
-    expect((3 * marks) / darts).toBeLessThan(1.95);
+    expect((3 * marks) / darts).toBeGreaterThan(1.3);
+    expect((3 * marks) / darts).toBeLessThan(1.5);
   });
 
   it("goes back past its turn with Undo, and nobody can change its darts", () => {

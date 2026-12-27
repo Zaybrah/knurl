@@ -28,7 +28,10 @@ export interface X01Config {
 export interface ComputerPlayer {
   /** Its index in `players`. */
   player: number;
-  /** What it scores with three darts on average in 501 (see computerSpread). In Cricket it is the same hand. */
+  /**
+   * What it scores with three darts on average in 501 (see computerSpread). In Cricket it is about as good as a person with
+   * that average (see cricket-level.ts).
+   */
   average: number;
 }
 
