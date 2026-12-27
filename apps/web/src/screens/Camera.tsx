@@ -116,7 +116,9 @@ export function Camera({ code }: { code: string }) {
       clearTimeout(timer);
     };
   }, []);
-  const useModel = source === "model" && installed === true;
+  /** The model was there when the page opened, but Knurl was updated since, and has another one now. */
+  const [modelGone, setModelGone] = useState(false);
+  const useModel = source === "model" && installed === true && !modelGone;
   const chooseSource = (next: Source) => {
     setSource(next);
     try {
@@ -307,6 +309,15 @@ export function Camera({ code }: { code: string }) {
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);
+  const hasFailed = useModel && modelState.status === "error";
+  useEffect(() => {
+    if (!hasFailed) return;
+    let live = true;
+    void modelInstalled().then((answer) => live && answer === false && setModelGone(true));
+    return () => {
+      live = false;
+    };
+  }, [hasFailed]);
   const { doubts, answered } = useSyncExternalStore(twenty.subscribe, twenty.current);
   // The game can be further already than the camera's last look.
   const leavesTurn = looking && snapshot && game && left === `${snapshot.id} ${game.turnIndex}` ? game.turnIndex : null;
@@ -364,7 +375,7 @@ export function Camera({ code }: { code: string }) {
   const connected = room.status === "open";
 
   // Not `useModel`: a phone that scores with the model doesn't show the tapping page first while it checks for it.
-  const modelPage = source === "model" && (installed === true || installed === null);
+  const modelPage = source === "model" && (installed === true || installed === null) && !modelGone;
   const sourceChoice = (
     <label className="pill source-choice">
       <span className="k-sr">Scoring source</span>
@@ -480,7 +491,9 @@ export function Camera({ code }: { code: string }) {
               ? "not-secure"
               : installed === "unknown"
                 ? "unchecked"
-                : null
+                : modelGone
+                  ? "updated"
+                  : null
         }
         playing={game !== null && !game.finished}
         onCamera={installed === true ? () => chooseSource("model") : undefined}

@@ -1,6 +1,7 @@
 import { Button } from "@knurl/ui";
 import type { ReactNode } from "react";
 import { TURNS_WRONG } from "../howGood";
+import { reloadToLatest } from "../reload";
 
 /** Who enters the darts on this phone: a person who taps them in, or the camera model. */
 export type Source = "manual" | "model";
@@ -50,7 +51,7 @@ export function WhoCounts({ onChoose }: { onChoose: (source: Source) => void }) 
 }
 
 /** Why this phone's camera can't count, if it can't. */
-export type NoCamera = "no-model" | "unchecked" | "not-secure" | null;
+export type NoCamera = "no-model" | "unchecked" | "not-secure" | "updated" | null;
 
 const PANEL: Record<NonNullable<NoCamera>, { title: string; why: string }> = {
   "no-model": { title: "The camera can't count on this server", why: "Its model isn't installed." },
@@ -59,6 +60,8 @@ const PANEL: Record<NonNullable<NoCamera>, { title: string; why: string }> = {
     why: "Couldn't check for the camera model. Reload the page to try again.",
   },
   "not-secure": { title: "The camera can't count here", why: "It needs a secure (HTTPS) connection." },
+  // Its model is the one from before the update, and that file is gone.
+  updated: { title: "Knurl was updated", why: "Reload this page to use the camera." },
 };
 
 /** While someone taps: that the camera isn't counting, and how to let it. `children`: the signs above it. */
@@ -84,6 +87,11 @@ export function TappingPanel({
         {!why && (
           <Button block onClick={onCamera} disabled={!onCamera}>
             {TRY_CAMERA}
+          </Button>
+        )}
+        {why === "updated" && (
+          <Button block onClick={() => void reloadToLatest()}>
+            Reload
           </Button>
         )}
       </section>
