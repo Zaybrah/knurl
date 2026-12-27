@@ -1996,6 +1996,36 @@ a {
     padding-inline: 6px;
   }
 }
+.how-it-stands {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--k-ink-muted);
+}
+.how-it-stands li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.how-it-stands svg {
+  width: 14px;
+  height: 14px;
+}
+.how-it-stands .is-good svg {
+  color: var(--k-ok);
+}
+.how-it-stands .is-unknown svg {
+  color: var(--k-ink-dim);
+}
+.how-it-stands .is-better {
+  font-weight: var(--k-weight-medium);
+  color: var(--k-ink);
+}
 .camera-hint {
   font-size: var(--k-text-sm);
 }
@@ -2130,7 +2160,7 @@ a {
 }
 /* No game to score: the same picture, large enough to aim the phone. */
 .camera-model[data-state="aiming"] {
-  --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 276px));
+  --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 320px));
 }
 /* Smaller while it asks for the number between the blue lines, so that the answers are in view. In landscape there is
    room beside it, and what is there goes first. */

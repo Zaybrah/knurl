@@ -23,12 +23,14 @@ interface Options {
   game?: "501" | "Cricket";
   /** Put a dart in the bull. */
   dart?: boolean;
+  /** See fakeModel. */
+  oval?: number;
 }
 
 /** A camera page that scores with the model, with a drawn board for a camera. The game hasn't started yet. */
 async function open(
   browser: Browser,
-  { width, height, names = ["Sanne", "Bob"], game = "501", dart = false }: Options,
+  { width, height, names = ["Sanne", "Bob"], game = "501", dart = false, oval = 1 }: Options,
 ) {
   const ctx = await browser.newContext({
     viewport: { width, height },
@@ -37,7 +39,7 @@ async function open(
     // A test can change the app's own files on their way.
     serviceWorkers: "block",
   });
-  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, small: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, small: true, oval }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
@@ -226,7 +228,8 @@ test("the picture shows the square the model starts from, and keeps its video wh
   const first = await camera.evaluate(() => (window as unknown as { crops: number[][] }).crops[0]);
   expect(first).toEqual([420, 0, 1080, 1080]);
   const large = (await camera.locator(".camera-picture").boundingBox())!;
-  expect(large.width).toBeCloseTo(358, 0);
+  // Not as wide as the page: "Camera settings" has to stay in view below it.
+  expect(large.width).toBeCloseTo(344, 0);
   const near = (a: number[], b: number[]) => a.every((n, i) => Math.abs(n - b[i]!) <= 6);
   expect(near(await visible(), first!), String(await visible())).toBe(true);
 
@@ -403,21 +406,35 @@ test("a board that is small in the picture gives a hint, only while waiting for 
   const { ctx, camera, start, away } = await open(browser, { width: 320, height: 568 });
   const hint = camera.getByTestId("camera-hint");
   const instruction = camera.getByText("The real 20 must be between the long lines", { exact: false });
+  const points = camera.getByRole("list", { name: "How the phone stands" }).getByRole("listitem");
+  await expect(points).toHaveText(["In view: good", "Distance: good", "Angle: good"], { timeout: 6000 });
+  const row = await points.first().locator("..").boundingBox();
+  const picture = await camera.locator(".camera-picture").boundingBox();
   await camera.waitForTimeout(2500);
   await expect(hint).toBeEmpty();
   await expect(instruction).toBeVisible();
+  // Its text, also below the longest instruction: people have to see that there is more.
+  const below = (await camera.getByText("Camera settings", { exact: true }).boundingBox())!;
+  expect(below.y + below.height / 2 + 10).toBeLessThanOrEqual(568);
+  await shot(camera, "stands-well-320x568");
   await camera.evaluate(() => void Object.assign(window, { small: true }));
   await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
   await expect(instruction).toHaveCount(0);
+  await expect(points).toHaveText(["In view: good", "Distance: can be better", "Angle: good"]);
+  expect(await points.first().locator("..").boundingBox()).toEqual(row);
+  expect(await camera.locator(".camera-picture").boundingBox()).toEqual(picture);
   await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
   await shot(camera, "hint-320x568");
   // The board is gone: one thing to say at a time.
   await away(true);
   await expect(camera.getByTestId("detector-status")).toHaveText("Board not in view", { timeout: 6000 });
   await expect(hint).toBeEmpty();
+  await expect(points).toHaveCount(0);
   await away(false);
+  await expect(points).toHaveCount(3, { timeout: 6000 });
   await start();
   await expect(hint).toHaveCount(0);
+  await expect(points).toHaveCount(0);
   await ctx.close();
 });
 
@@ -647,3 +664,37 @@ test("screenshots of every state", async ({ browser }) => {
   await shot(camera, "aiming-844x390");
   await ctx.close();
 });
+
+for (const [width, height] of [
+  [320, 568],
+  [390, 844],
+  [568, 320],
+  [844, 390],
+] as const)
+  test(`says of each point how the phone stands: ${width}×${height}`, async ({ browser }) => {
+    const { ctx, camera } = await open(browser, { width, height, oval: 0.62 });
+    const row = camera.getByRole("list", { name: "How the phone stands" });
+    const points = row.getByRole("listitem");
+    const hint = camera.getByTestId("camera-hint");
+    const settles = async (distance: string, says: string) => {
+      await expect(points).toHaveText(["In view: good", `Distance: ${distance}`, "Angle: can be better"], {
+        timeout: 8000,
+      });
+      await expect(hint).toContainText(says);
+      // All on one line, and inside the page.
+      const boxes = await points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+      expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+      expect(boxes.at(-1)!.right).toBeLessThanOrEqual(width);
+      expect(await camera.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
+      expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
+    };
+    await settles("good", "The phone sees the board at a steep angle");
+    await shot(camera, `stands-1-${width}x${height}`);
+    const before = await row.boundingBox();
+    await camera.evaluate(() => void Object.assign(window, { small: true }));
+    await settles("can be better", "The board is small in the picture");
+    expect(await row.boundingBox()).toEqual(before);
+    await shot(camera, `stands-2-${width}x${height}`);
+    await ctx.close();
+  });

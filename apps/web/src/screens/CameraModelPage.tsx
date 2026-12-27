@@ -11,6 +11,7 @@ import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { GameResult } from "../components/GameResult";
+import { HowItStands } from "../components/HowItStands";
 import { IsThisThe20 } from "../components/IsThisThe20";
 import { MeasurePanel, wantsToMeasure } from "../components/MeasurePanel";
 import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
@@ -528,10 +529,12 @@ function Aim({ status, hints }: Aiming) {
 /** What would help the camera to see the board better: moving the phone comes first then. */
 function Hint({ status, hints, otherwise }: Aiming & { otherwise: ReactNode }) {
   const found = useSyncExternalStore(hints.subscribe, hints.current);
+  const spot = useSyncExternalStore(hints.subscribe, hints.spot);
   const hint = status === "ready" ? found : null;
   useEffect(() => hints.restart(), [hints, status]);
   return (
     <>
+      {status === "ready" && <HowItStands spot={spot} />}
       <p className="camera-hint" role="status" data-testid="camera-hint">
         {hint && HINT_TEXT[hint]}
       </p>
