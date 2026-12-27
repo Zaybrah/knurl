@@ -16,6 +16,7 @@ import { FixRow } from "../components/FixRow";
 import { NotRight } from "../components/NotRight";
 import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
+import { LastVisit, lastVisitOf } from "../components/LastVisit";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
@@ -289,7 +290,7 @@ export function Remote({ code }: { code: string }) {
 
   const players = game.log.config.players;
   const current = currentTurn(game);
-  const previous = game.previousTurn ?? undefined;
+  const previous = lastVisitOf(game);
   const lastDart = current.darts.at(-1);
   // On a test evening every dart counts: a total doesn't say where they landed. The choice itself is kept for later.
   const totalMode = game.kind === "x01" && input === "total" && !room.testEvening;
@@ -505,22 +506,14 @@ export function Remote({ code }: { code: string }) {
           />
         )}
         {/* Always the same height, so the board never moves under a thumb between darts. */}
-        <div className="last-visit">
-          {previous ? (
-            <>
-              <span className="label">Last visit · {players[previous.player]}</span>
-              <DartSlots
-                darts={marked(previous, true)}
-                total={markedTotal(previous)}
-                selected={selected?.turn === previous.turn ? selected.index : undefined}
-                onSlotClick={connected ? select(previous.turn) : undefined}
-                label={`Last visit, ${players[previous.player]}`}
-              />
-            </>
-          ) : (
-            <span className="label">First visit of the game</span>
-          )}
-        </div>
+        <LastVisit
+          game={game}
+          visit={previous}
+          darts={previous ? marked(previous, true) : []}
+          total={previous && markedTotal(previous)}
+          selected={previous && selected?.turn === previous.turn ? selected.index : undefined}
+          onSlotClick={previous && connected ? select(previous.turn) : undefined}
+        />
         {/* One fixed slot for the hint or the undo toast: neither ever covers the board or the actions. */}
         <div className="remote-status" role="status" aria-live="polite" id="remote-status" tabIndex={-1}>
           {totalMode && totalProblem ? (

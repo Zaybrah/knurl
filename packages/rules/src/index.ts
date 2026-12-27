@@ -3,6 +3,14 @@ export * from "./segment";
 export * from "./board";
 export * from "./types";
 export { isOneDartFinish, isValidFinish, suggestCheckout } from "./checkout";
+export {
+  MAX_COMPUTER_AVERAGE,
+  MIN_COMPUTER_AVERAGE,
+  computerDart,
+  computerSpread,
+  computerTarget,
+  type ComputerSituation,
+} from "./computer";
 export { engineStats } from "./engine";
 export { bobs27Target } from "./bobs27";
 export { hitsClockTarget } from "./clock";
@@ -25,5 +33,6 @@ export {
   validateConfig,
   windowState,
 } from "./game";
+export { generatorFor } from "./random";
 export { MAX_VISIT, canCheckOut, visitProblem } from "./visit";
 export { addTotals, legWindow, playerStats, playerTotals, type HeatPoint, type PlayerStats } from "./stats";

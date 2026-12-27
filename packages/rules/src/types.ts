@@ -18,6 +18,15 @@ export interface X01Config {
   outMode: "double" | "master" | "straight";
   /** First to this many legs wins; default 1 (a single leg). */
   legs?: number;
+  /** One of the players is the computer. Its name says nothing: a person can have any name. */
+  computer?: ComputerPlayer | undefined;
+}
+
+export interface ComputerPlayer {
+  /** Its index in `players`. */
+  player: number;
+  /** What it scores with three darts on average (see computerSpread). */
+  average: number;
 }
 
 export interface CricketConfig {
@@ -65,6 +74,10 @@ export interface CheckoutConfig {
 }
 
 export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config | CheckoutConfig;
+
+/** Whether this player (an index in `players`) is the computer. */
+export const isComputer = (config: GameConfig, player: number): boolean =>
+  config.kind === "x01" && config.computer?.player === player;
 
 /** Around the Clock's targets in order: 1 to 20, then the bull. */
 export const CLOCK_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25] as const;
