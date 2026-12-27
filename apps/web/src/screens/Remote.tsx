@@ -223,6 +223,8 @@ export function Remote({ code }: { code: string }) {
     const undoLast = back && {
       back,
       press: () => {
+        // It takes the place of the answers.
+        if (fix.isSettling()) return;
         setToast(tookBack(snapshot!.id, game.log.config.players, back));
         fix.settle();
         send({ type: "undo" });
