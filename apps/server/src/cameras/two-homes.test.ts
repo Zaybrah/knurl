@@ -351,6 +351,16 @@ describe("the cameras at two boards", () => {
     expect(g.ann.state().fourthDart).toBeUndefined();
   });
 
+  it("the other home hears who threw, and nothing about the camera", () => {
+    const g = setup(x01([1, 2]));
+    const a = g.camera(1, "a");
+    a.watches({ pictures: true });
+    a.sees(0, -103);
+    expect(g.ann.state().cause!.by).toMatchObject({ role: "camera", board: 1, camera: { pictures: true } });
+    const { by } = g.bob.state().cause!;
+    expect(by).toEqual({ clientId: by.clientId, role: "camera", board: 1 });
+  });
+
   it("each home has room for its own devices", () => {
     const g = setup(x01([1, 2]));
     for (let i = 0; i < 15; i++) g.join("scoreboard", 1);
