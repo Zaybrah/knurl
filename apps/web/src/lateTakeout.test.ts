@@ -477,7 +477,7 @@ function evening(seed: number, cameras: number) {
       look(r.some(8, 30), isHidden);
       check();
       const seen = g.cameras.map(() =>
-        isHidden || r.chance(0.12) ? 0 : r.between(...(r.chance(0.15) ? [0.32, 0.48] : [0.6, 0.95])),
+        isHidden || r.chance(0.12) ? 0 : r.chance(0.15) ? r.between(0.32, 0.48) : r.between(0.6, 0.95),
       );
       const dart = { x: r.between(-110, 110), y: r.between(-110, 110), seen };
       board.push(dart);
