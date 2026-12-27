@@ -179,6 +179,8 @@ export interface TrainingOptions {
   now?: () => number;
   /** A game's turns as they are now, or null when it isn't a game of this room, or no longer. */
   turnsOf: (room: string, game: string) => readonly Turn[] | null;
+  /** Whether the computer played this turn: none of its darts is in the board. */
+  isComputers?: (game: string, turn: number) => boolean;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
 }
 
@@ -560,6 +562,7 @@ export class TrainingStore {
     /** When the phone started sending it. */
     from: number,
   ): Promise<Saved> {
+    if (this.o.isComputers?.(info.game, info.turn)) return "gone";
     const { room: _, game: __, turn, dart, why, age: ___, deletes: ____, ...seen } = info;
     const print = createHash("sha256").update(jpeg.data).digest("base64url");
     const taken = from - info.age;

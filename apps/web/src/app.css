@@ -586,6 +586,21 @@ a {
   border-radius: var(--k-radius-md);
   background: var(--k-surface);
 }
+/* The level has a line of its own, without the column for the number: at 320 px it fits beside its two buttons. */
+.computer-row__level {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+}
+.computer-row__about {
+  grid-column: 1 / -1;
+  padding: 0 var(--k-space-4) var(--k-space-3) 0;
+  font-size: var(--k-text-sm);
+}
+.tv-setup .computer-row__about {
+  font-size: var(--k-tv-label);
+}
 .player-row .input {
   border: 0;
   background: transparent;
@@ -715,6 +730,13 @@ a {
 }
 .tv-state.is-bad {
   color: var(--k-bad);
+}
+/* Who is next, with the thrower's own name beside it: a long name is cut short. */
+.tv-state.is-next {
+  max-width: calc(var(--k-u) * 520);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Buttons on a TV are read from across the room. */
 .tv .k-btn.tv-btn {

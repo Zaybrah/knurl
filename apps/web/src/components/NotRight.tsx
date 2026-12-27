@@ -1,7 +1,8 @@
-import type { Dart, GameState } from "@knurl/rules";
+import { isComputer, type Dart, type GameState } from "@knurl/rules";
 import { Button, DartSlots } from "@knurl/ui";
 import { useEffect, useRef } from "react";
 import { currentTurn, slotsFor } from "../format";
+import type { TakenBack } from "../undo";
 import type { useFixDart } from "../useFixDart";
 import { FixRow } from "./FixRow";
 
@@ -12,27 +13,29 @@ export function NotRight({
   says,
   connected,
   onChoose,
-  onUndo,
+  undo = null,
 }: {
   game: GameState;
   fix: Pick<ReturnType<typeof useFixDart>, "selected" | "question" | "answers" | "answer">;
   says: string | null;
   connected: boolean;
   onChoose: (index: number) => void;
-  /** Takes back the last dart, or the last visit when that was entered as a total. Not on a camera phone. */
-  onUndo?: () => void;
+  /** What Undo takes back. Not on a camera phone. */
+  undo?: { back: TakenBack; press: () => void } | null;
 }) {
   const text = useRef<HTMLParagraphElement>(null);
   const block = useRef<HTMLElement>(null);
   const { selected } = fix;
   // On a camera phone there is a large picture above it, and nothing where the answers come.
-  const makesRoom = selected !== null && !onUndo;
+  const makesRoom = selected !== null && !undo;
   useEffect(() => {
     if (makesRoom) block.current?.scrollIntoView({ block: "nearest" });
   }, [makesRoom]);
   const last = currentTurn(game);
-  const hasDarts = last.darts.length > 0;
-  if (!hasDarts && !onUndo) return null;
+  const { config } = game.log;
+  // Those of the computer can't be wrong.
+  const hasDarts = last.darts.length > 0 && !isComputer(config, last.player);
+  if (!hasDarts && !undo) return null;
   const answer = (dart: Dart | null) => {
     // The row that had the focus goes.
     if (fix.answer(dart)) text.current?.focus({ preventScroll: true });
@@ -55,15 +58,19 @@ export function NotRight({
           darts={slotsFor(last, game.kind)}
           selected={selected?.index}
           onSlotClick={connected ? onChoose : undefined}
-          label={`Last visit, ${game.log.config.players[last.player]}`}
+          label={`Last visit, ${config.players[last.player]}`}
         />
       )}
       {selected ? (
         <FixRow answers={fix.answers} disabled={!connected} onAnswer={answer} />
       ) : (
-        onUndo && (
-          <Button block disabled={!connected} onClick={onUndo}>
-            {last.entered ? "Undo last visit" : "Undo last dart"}
+        undo && (
+          <Button block disabled={!connected} onClick={undo.press}>
+            {undo.back.what === "next"
+              ? `Back to ${config.players[undo.back.player]}'s turn`
+              : undo.back.what === "total"
+                ? "Undo last visit"
+                : "Undo last dart"}
           </Button>
         )
       )}

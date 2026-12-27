@@ -38,6 +38,9 @@ interface Summary {
 
 type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "done"; data: Summary };
 
+/** Games against the computer aren't in `games`, but their darts are in the rest. */
+export const hasStats = (s: { games: number; x01: { games: number } | null }) => s.games > 0 || (s.x01?.games ?? 0) > 0;
+
 /** One player's stats in a room. */
 export function Stats({ code, name }: { code: string; name: string }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
@@ -93,7 +96,7 @@ export function Stats({ code, name }: { code: string; name: string }) {
           </Button>
         </>
       )}
-      {load.kind === "done" && load.data.games === 0 && (
+      {load.kind === "done" && !hasStats(load.data) && (
         <section className="stack" data-testid="stats-empty">
           <h2 className="remote-name">No stats yet</h2>
           <p className="muted">Stats appear here after {name} has thrown darts in a game in this room.</p>
@@ -102,7 +105,7 @@ export function Stats({ code, name }: { code: string; name: string }) {
           </Link>
         </section>
       )}
-      {load.kind === "done" && load.data.games > 0 && <Filled data={load.data} />}
+      {load.kind === "done" && hasStats(load.data) && <Filled data={load.data} />}
     </main>
   );
 }
@@ -111,9 +114,11 @@ function Filled({ data }: { data: Summary }) {
   const x = data.x01;
   return (
     <>
-      <p className="muted">
-        {data.games} {data.games === 1 ? "game" : "games"}, {data.wins} won
-      </p>
+      {data.games > 0 && (
+        <p className="muted">
+          {data.games} {data.games === 1 ? "game" : "games"}, {data.wins} won
+        </p>
+      )}
       <div className="stat-grid">
         {x.games > 0 && (
           <>

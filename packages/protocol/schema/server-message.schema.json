@@ -1381,6 +1381,10 @@
                         "segment"
                       ],
                       "additionalProperties": false
+                    },
+                    "takesNone": {
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [
@@ -1473,6 +1477,27 @@
                 "role"
               ],
               "additionalProperties": false
+            },
+            "noDart": {
+              "type": "object",
+              "properties": {
+                "segment": {},
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "segment"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -1487,6 +1512,11 @@
           "maximum": 9007199254740991
         },
         "dartsOut": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "waitsForDarts": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991

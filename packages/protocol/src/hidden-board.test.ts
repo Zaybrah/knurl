@@ -183,3 +183,42 @@ describe("a new dart that it doesn't count", () => {
     expect(c.sees(1, T20, D3)).toEqual(["aside"]);
   });
 });
+
+describe("a visit in which nothing counted", () => {
+  it("sets aside the darts that were thrown in it, once", () => {
+    const c = camera();
+    expect(c.sees(4, T20)).toEqual(["T20"]);
+    c.tracker.visitOver(true);
+    expect(c.sees(1, T20)).toEqual(["aside"]);
+    expect(c.sees(20, T20)).toEqual([]);
+    c.tracker.visitOver(true);
+    expect(c.sees(20, T20)).toEqual([]);
+    expect(c.sees(5, T20, S6)).toEqual(["S6"]);
+  });
+
+  it("also one that it hadn't counted yet, and only when it is still there", () => {
+    for (const looks of [1, 2]) {
+      const c = camera();
+      c.sees(looks, T20);
+      c.tracker.visitOver(true);
+      expect(c.sees(3 - looks, T20)).toEqual(["aside"]);
+      const gone = camera();
+      gone.sees(looks, T20);
+      gone.tracker.visitOver(true);
+      expect(gone.sees(20)).toEqual([]);
+    }
+    const out = camera();
+    out.sees(4, T20);
+    out.tracker.visitOver(true);
+    expect(out.sees(20)).toEqual(["out"]);
+  });
+
+  it("not the darts of the visit before, which a person had ended", () => {
+    const c = camera();
+    c.sees(4, T20);
+    c.tracker.visitOver();
+    c.sees(4, T20);
+    c.tracker.visitOver(true);
+    expect(c.sees(20, T20)).toEqual([]);
+  });
+});

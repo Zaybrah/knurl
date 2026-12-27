@@ -20,15 +20,17 @@ import { LastVisit, lastVisitOf } from "../components/LastVisit";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
+import { computersTurn, REMOTE_HINT } from "../computersTurn";
 import { dartMissing, peopleFinish } from "../counting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
 import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
-import { removed, type DartRef, type PutBack } from "../fixDart";
+import { removed, type DartRef, type Fixed, type PutBack } from "../fixDart";
 import { useFixDart } from "../useFixDart";
 import { useMedia } from "../useMedia";
+import { takenBack, type TakenBack } from "../undo";
 import { useRoom } from "../useRoom";
 import { GameResult } from "../components/GameResult";
 import { gamesPath } from "../routes";
@@ -114,9 +116,13 @@ interface SlotRef extends DartRef {
   stays: boolean;
 }
 
-const removedVisit = (players: readonly string[], { player, bust, entered }: TurnSummary) => ({
-  text: `Removed ${players[player]}'s ${bust ? "bust" : entered!.total}`,
-});
+/** What to say about it. */
+function tookBack(game: string, players: readonly string[], back: TakenBack): Fixed {
+  if (back.what === "next") return { text: `Back to ${players[back.player]}'s turn` };
+  if (back.what === "dart") return removed(game, back.turn);
+  const { player, bust, entered } = back.turn;
+  return { text: `Removed ${players[player]}'s ${bust ? "bust" : entered!.total}` };
+}
 
 export function Remote({ code }: { code: string }) {
   const room = useRoom(code, "remote");
@@ -213,11 +219,14 @@ export function Remote({ code }: { code: string }) {
   );
 
   if (!game || game.finished) {
-    const undoLast = () => {
-      const last = currentTurn(game!);
-      setToast(last.entered ? removedVisit(game!.log.config.players, last) : removed(snapshot!.id, last));
-      fix.settle();
-      send({ type: "undo" });
+    const back = game && takenBack(game, false, snapshot!.legs);
+    const undoLast = back && {
+      back,
+      press: () => {
+        setToast(tookBack(snapshot!.id, game.log.config.players, back));
+        fix.settle();
+        send({ type: "undo" });
+      },
     };
     return (
       <>
@@ -268,7 +277,7 @@ export function Remote({ code }: { code: string }) {
                   setToast(null);
                   fix.choose({ turn: game.turnIndex, index, game: snapshot!.id, stays: false });
                 }}
-                onUndo={undoLast}
+                undo={undoLast}
               />
             </section>
           )}
@@ -292,12 +301,15 @@ export function Remote({ code }: { code: string }) {
   const current = currentTurn(game);
   const previous = lastVisitOf(game);
   const lastDart = current.darts.at(-1);
+  const computer = computersTurn(game, room.waitsForDarts);
   // On a test evening every dart counts: a total doesn't say where they landed. The choice itself is kept for later.
   const totalMode = game.kind === "x01" && input === "total" && !room.testEvening;
 
   // Until the next visit has a dart: the last one is right above, and a tap on a dart corrects it.
   const lastHadFourth =
-    previous !== undefined && room.fourthDart === previous.turn && !lastDart && !current.entered && !game.turnClosed;
+    previous !== undefined &&
+    room.fourthDart === previous.turn &&
+    (computer !== null || (!lastDart && !current.entered && !game.turnClosed));
   // Not once something was tapped here that is still on its way: that answers it.
   const asksOut = room.dartsOut === game.turnIndex && room.pending.length === 0;
   const finish =
@@ -313,14 +325,14 @@ export function Remote({ code }: { code: string }) {
   // Where the row with the last visit is hidden, its darts stand in the slots that the next player doesn't need yet, or
   // when somebody asks for them.
   const picked = selected?.stays ? turnAt(game, selected.turn) : undefined;
-  const moment = `${snapshot!.id} ${game.turnIndex} ${current.darts.length} ${current.entered !== undefined}`;
+  // The computer's darts come by themselves, one after the other.
+  const thrown = computer ? "computer" : `${current.darts.length} ${current.entered !== undefined}`;
+  const moment = `${snapshot!.id} ${game.turnIndex} ${thrown}`;
   // After a fourth dart it is there by itself, and the board goes on for the next player.
   const looksBack = lookedBack === moment && connected && lastVisitHidden && !totalMode && !lastHadFourth;
   const inSlots =
     (lastVisitHidden && !totalMode && (picked ?? (lastHadFourth || looksBack ? previous : null))) || current;
   const lastIsShown = inSlots.turn !== game.turnIndex;
-  // With somebody else's darts in the slots, a tap on the board looks like one for those.
-  const canThrow = canScore && (selected !== null || !looksBack);
 
   const at = () => expectFrom(snapshot!.id, game);
   /** False when it asks something first, or does nothing. Null: it was never a dart. */
@@ -341,13 +353,6 @@ export function Remote({ code }: { code: string }) {
     return true;
   };
   const onBoard = (s: BoardSelection) => enter({ segment: s.segment, x: s.x, y: s.y });
-  // An entered visit is followed at once by its Next: in Total mode, one Undo takes back both.
-  const enteredBefore =
-    totalMode &&
-    !lastDart &&
-    !current.entered &&
-    previous?.entered !== undefined &&
-    previous.turn === game.turnIndex - 1;
   const undo = () => {
     if (fix.isSettling()) return;
     fix.cancel();
@@ -361,16 +366,10 @@ export function Remote({ code }: { code: string }) {
       if (taken) setToast({ text: `Took back ${listQueued(visit ? [visit, taken] : [taken])} (not sent yet)` });
       return;
     }
-    if (current.entered) {
-      setToast(removedVisit(players, current));
-    } else if (enteredBefore) {
-      setToast(removedVisit(players, previous));
-      send({ type: "undo" });
-    } else if (lastDart) {
-      setToast(removed(snapshot!.id, current));
-    } else if (previous) {
-      setToast({ text: `Back to ${players[previous.player]}'s turn` });
-    }
+    const back = takenBack(game, totalMode, snapshot!.legs);
+    if (back) setToast(tookBack(snapshot!.id, players, back));
+    // An entered visit is followed at once by its Next: one press takes back both.
+    if (back?.what === "total" && back.withNext) send({ type: "undo" });
     send({ type: "undo" });
   };
   const next = () => {
@@ -402,7 +401,11 @@ export function Remote({ code }: { code: string }) {
   };
 
   // The board takes taps while a dart can go in: during a visit (also offline), or to correct a dart.
-  const boardActive = canThrow && (!game.turnClosed || (selected !== null && connected));
+  const corrects = selected !== null && connected;
+  // Nobody throws for the computer. And with somebody else's darts in the slots, a tap on the board looks like one for
+  // those. But a dart of the last visit can be corrected.
+  const canEnter = canScore && ((!computer && !looksBack) || corrects);
+  const boardActive = canEnter && (!game.turnClosed || corrects);
   const lastQueued = room.pending.at(-1);
   const canUndo = connected || (lastQueued !== undefined && !lastQueued.sent);
   const waitingCount = room.pending.length;
@@ -418,7 +421,8 @@ export function Remote({ code }: { code: string }) {
   const canPutBack = fix.canPutBack(back);
   // While the pad shows, it holds Undo, and the next player comes by itself after Enter: no Next button
   // to tap by mistake (it would record no score). "No score" is a 0.
-  const padShown = totalMode && !game.turnClosed && !lastDart && !selected;
+  // Off while the computer throws, unless people have to press something.
+  const padShown = totalMode && !selected && (computer ? computer === "throws" : !game.turnClosed && !lastDart);
 
   return (
     <>
@@ -497,14 +501,14 @@ export function Remote({ code }: { code: string }) {
           />
         )}
         {/* In Total mode the visit's slots only matter once it has darts or a total. */}
-        {(!totalMode || lastDart || current.entered) && (
+        {(!totalMode || lastDart || current.entered || computer) && (
           <TurnSlots
             last={lastIsShown}
             darts={marked(inSlots)}
             total={markedTotal(inSlots)}
             current={game.turnClosed || lastIsShown ? undefined : current.darts.length}
             selected={selected?.turn === inSlots.turn ? selected.index : undefined}
-            onSlotClick={connected ? select(inSlots.turn) : undefined}
+            onSlotClick={connected && !(computer && inSlots === current) ? select(inSlots.turn) : undefined}
             label={lastIsShown ? `Last visit, ${players[inSlots.player]}` : "This visit"}
           />
         )}
@@ -556,7 +560,9 @@ export function Remote({ code }: { code: string }) {
                 ? `Too many darts waiting (${countQueued(room.pending.map((e) => e.command))}). Reconnect to send them, then carry on`
                 : offline
                   ? // The bar says "Offline" and how many are waiting, so one short line here.
-                    "Kept, and sent once you're back online"
+                    computer
+                    ? "The computer's darts show once you're back online"
+                    : "Kept, and sent once you're back online"
                   : !connected
                     ? "Tapping is paused until the connection is back"
                     : selected
@@ -572,21 +578,23 @@ export function Remote({ code }: { code: string }) {
                               ? "The camera may have missed a dart. Not in the score? Tap where it landed."
                               : hadFourth
                                 ? `${lastHadFourth ? `${players[previous.player]}'s darts: the cameras saw a 4th.` : "The cameras saw a 4th dart."} Tap a wrong one to fix it.`
-                                : game.legWinner !== null
-                                  ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
-                                  : current.bust
-                                    ? "Bust. Darts out, then Next player"
-                                    : game.turnClosed
-                                      ? game.kind === "checkout" && current.darts.at(-1)?.marks
-                                        ? "Checked out. Darts out, then Next player"
-                                        : "Visit done. Darts out, then Next player"
-                                      : totalMode
-                                        ? lastDart
-                                          ? "This visit has darts: finish it on the board (Darts)"
-                                          : "Enter the visit's score"
-                                        : room.testEvening
-                                          ? remoteTestText(room.members).hint
-                                          : "Tap where the dart landed"}
+                                : computer && computer !== "won"
+                                  ? REMOTE_HINT[computer]
+                                  : game.legWinner !== null
+                                    ? `${players[game.legWinner]} wins leg ${game.leg + 1}. Start the next leg when ready`
+                                    : current.bust
+                                      ? "Bust. Darts out, then Next player"
+                                      : game.turnClosed
+                                        ? game.kind === "checkout" && current.darts.at(-1)?.marks
+                                          ? "Checked out. Darts out, then Next player"
+                                          : "Visit done. Darts out, then Next player"
+                                        : totalMode
+                                          ? lastDart
+                                            ? "This visit has darts: finish it on the board (Darts)"
+                                            : "Enter the visit's score"
+                                          : room.testEvening
+                                            ? remoteTestText(room.members).hint
+                                            : "Tap where the dart landed"}
             </p>
           )}
         </div>
@@ -595,7 +603,7 @@ export function Remote({ code }: { code: string }) {
             {padShown && game.kind === "x01" && (
               <TotalPad
                 game={game}
-                disabled={!canScore}
+                disabled={!canEnter}
                 onVisit={enterTotal}
                 onProblem={setTotalProblem}
                 onUndo={undo}
@@ -627,11 +635,15 @@ export function Remote({ code }: { code: string }) {
               <Undo2 aria-hidden="true" /> Undo
             </Button>
             {!totalMode && (
-              <Button onClick={() => enter({ segment: "MISS" })} disabled={!canThrow}>
+              <Button onClick={() => enter({ segment: "MISS" })} disabled={!canEnter}>
                 Miss
               </Button>
             )}
-            <Button variant="primary" onClick={next} disabled={!canScore}>
+            <Button
+              variant="primary"
+              onClick={next}
+              disabled={!canScore || (computer !== null && computer !== "waits" && computer !== "won")}
+            >
               {game.legWinner !== null ? "Next leg" : "Next player"}
             </Button>
           </div>
@@ -653,9 +665,9 @@ export function Remote({ code }: { code: string }) {
                   setTyped(e.target.value);
                   setTypedError(false);
                 }}
-                disabled={!canThrow}
+                disabled={!canEnter}
               />
-              <Button type="submit" disabled={!canThrow}>
+              <Button type="submit" disabled={!canEnter}>
                 Enter
               </Button>
             </form>

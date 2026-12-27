@@ -13,6 +13,14 @@ describe("past games", () => {
     expect(recentPlayers([])).toEqual([]);
   });
 
+  it("doesn't offer the computer as a person, but does offer a person with such a name", () => {
+    const x01 = { kind: "x01", startScore: 501, inMode: "straight", outMode: "double" } as const;
+    const players = ["Ann", "Computer 40"];
+    const against = { players, config: { ...x01, players, computer: { player: 1, average: 40 } } };
+    expect(recentPlayers([against])).toEqual(["Ann"]);
+    expect(recentPlayers([against, { players, config: { ...x01, players } }])).toEqual(["Ann", "Computer 40"]);
+  });
+
   it("says how a game ended", () => {
     const base = { players: ["Ann", "Bob"], legsWon: [1, 0], config: { legs: 1 } } as const;
     expect(resultText({ ...base, status: "finished", winner: 0 } as never)).toBe("Ann won");
