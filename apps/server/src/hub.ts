@@ -728,6 +728,8 @@ export class Hub {
         if (again && isQueueable(msg)) msg.expect = { ...msg.expect, ...again.expect };
         // Sent again on the same connection, as a page does after "slow down": it is still waiting.
         if (!again && room.held.some((c) => c.by === member.clientId && c.op === op)) return;
+        if (!again && isQueueable(msg) && this.isForTheNext(room, member, msg))
+          msg.expect = { ...msg.expect!, turn: msg.expect!.turn + 1, darts: 0 };
         const turnAhead = again || op === null ? null : this.turnAhead(room, member, msg);
         if (turnAhead !== null && isQueueable(msg)) {
           const { id: game, log } = room.game!;
@@ -931,6 +933,21 @@ export class Hub {
     const isFirst = !room.held.some((c) => c.board === board && c.turn === s.turnIndex + 1);
     if (!this.goesOver(room, s) && !wasOver && isFirst) return null;
     return this.partOf(room, board).cameras.mayBeFromBefore(msg.dart, s) ? null : s.turnIndex + 1;
+  }
+
+  /**
+   * Whether a camera saw this dart in the last moment of a full turn at the other board, and it only comes in now that the
+   * one here has begun. A moment sooner it would have waited for this turn.
+   */
+  private isForTheNext(room: Room, { board }: Member, msg: GameCommand): boolean {
+    const { game } = room;
+    if (msg.type !== "throw" || !msg.view || isTap(msg) || !game || msg.expect?.game !== game.id) return false;
+    const { turnIndex, log } = gameState(game.log);
+    if (msg.expect.turn !== turnIndex - 1) return false;
+    const before = gameState({ ...log, turns: log.turns.slice(0, -1) });
+    // With fewer darts that phone didn't know yet that the turn was full: then it was thrown in the middle of it.
+    const isFull = this.goesOver(room, before) && msg.expect.darts === dartsIn(before.log.turns.at(-1)!);
+    return isFull && !this.partOf(room, board).cameras.mayBeFromBefore(msg.dart, before);
   }
 
   /**

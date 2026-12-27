@@ -372,7 +372,10 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
       c.inIt++;
       c.isOld = false;
       c.sawIn = gameState(g.log()).turnIndex;
-      const answer = c.sees(at.x, at.y);
+      // On its way to the server while a full turn goes over.
+      const seen = c.expected();
+      if (mayBe !== undefined && chance(0.3)) g.clock.now += 2000;
+      const answer = c.sees(at.x, at.y, seen);
       if (answer === "late" && turn >= 0) refused++;
       if (answer === "waits for its turn") c.sawIn++;
       if (home.cameras.length > 1) g.clock.now += 100;
