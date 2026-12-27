@@ -8,7 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./detector": "./src/detector.ts",
-    "./training": "./src/training.ts"
+    "./training": "./src/training.ts",
+    "./training-log": "./src/training-log.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
