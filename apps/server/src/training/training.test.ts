@@ -216,6 +216,16 @@ describe("what is stored", () => {
     expect([res.statusCode, res.json()]).toEqual([500, { error: "The server couldn't do that" }]);
   });
 
+  it("takes none of a turn of the computer, because its darts aren't in the board, but does take a log of that game", async () => {
+    const s = await start();
+    const { key } = await s.addPhone();
+    const code = async (turn: number) => (await s.send(key, { game: "g_computer", turn })).statusCode;
+    expect([await code(0), await code(1), await code(2)]).toEqual([201, 410, 201]);
+    expect(s.files()).toHaveLength(2);
+    const line = { t: START, type: "frame", ms: 90, board: true, tips: [] };
+    expect((await s.sendLog(key, [line], { game: "g_computer" })).statusCode).toBe(201);
+  });
+
   it("takes only a whole picture that belongs to a game of that room, and nothing extra", async () => {
     const s = await start();
     const { key } = await s.addPhone();

@@ -193,7 +193,14 @@ const inScore = {
   /** "manual": a person did it. A camera's page has to say so. */
   source: z.string().min(1).max(40).optional(),
 };
-export const CorrectSchema = z.object({ type: z.literal("correct"), ...id, ...inScore, dart: DartSchema });
+export const CorrectSchema = z.object({
+  type: z.literal("correct"),
+  ...id,
+  ...inScore,
+  dart: DartSchema,
+  /** Not when it takes away darts that were thrown after it: nobody was asked. */
+  takesNone: z.literal(true).optional(),
+});
 /** Takes out something that was never a dart. */
 export const RemoveSchema = z.object({ type: z.literal("remove"), ...id, ...inScore });
 export const UndoSchema = z.object({ type: z.literal("undo"), ...id });
@@ -417,8 +424,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     /** Increases with every change in the room. */
     seq: z.number().int(),
     game: GameSnapshotSchema.nullable(),
-    /** The command that produced this state, and who sent it; absent on join. */
-    cause: z.object({ command: CauseSchema, by: MemberSchema }).optional(),
+    /**
+     * The command that produced this state, and who sent it; absent on join. `noDart`: somebody took this one out of the turn
+     * that is on, because it was never a dart. The command is an "undo" then.
+     */
+    cause: z.object({ command: CauseSchema, by: MemberSchema, noDart: DartSchema.optional() }).optional(),
     /**
      * The turn with three darts in which the cameras saw a fourth: one of the three is probably wrong. Absent once a
      * person has changed that turn, and from the first dart of the next turn on.
@@ -426,6 +436,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     fourthDart: z.number().int().nonnegative().optional(),
     /** The turn, always the current one, of which a camera asks whether its darts are out: it won't end by itself. */
     dartsOut: z.number().int().nonnegative().optional(),
+    /** The turn, always the current one, that the computer hasn't begun: a camera still sees the darts of the turn before. */
+    waitsForDarts: z.number().int().nonnegative().optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),

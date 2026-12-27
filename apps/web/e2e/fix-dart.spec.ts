@@ -236,6 +236,25 @@ test("says what busts and wins, asks before darts are lost, and looks for a dart
   await g.ctx.close();
 });
 
+test("nothing is put back once that would take somebody's dart away", async ({ browser }) => {
+  const g = await room(browser, { width: 390, height: 844 }, x01(100, 2));
+  const { remote } = g;
+  await g.throws("T20", "D20");
+  await g.say({ type: "takeout" });
+  await expect(remote.getByTestId("remote-player")).toContainText("Bob");
+  await last(remote, 2).click();
+  await answer(remote, "S20").click();
+  await expect(status(remote)).toContainText("Dart 2 is S20 now.");
+  const back = remote.getByRole("button", { name: "Put back" });
+  await expect(back).toBeVisible();
+  // Ann is up again, and her next dart counts while the button is there.
+  await g.throws("S3");
+  await expect(back).toHaveCount(0, { timeout: 2000 });
+  await expect(status(remote)).toContainText("Dart 2 is S20 now.");
+  await expect.poll(g.turns).toEqual(["T20 S20 S3"]);
+  await g.ctx.close();
+});
+
 test("in Total mode the row takes the place of the pad", async ({ browser }) => {
   const g = await room(browser, { width: 320, height: 720 });
   const { remote } = g;
@@ -401,6 +420,35 @@ for (const [name, viewport] of [
     await p.camera.waitForTimeout(800);
     await tap(p.camera, "S7");
     await expect.poll(g.turns).toEqual(["T19 S5 S1", "S7"]);
+    await p.ctx.close();
+  });
+
+for (const model of [true, false])
+  test(`the computer's darts can't be tapped on the phone, with the camera: ${model}`, async ({ browser }) => {
+    const p = await phone(browser, {
+      viewport: { width: 320, height: 568 },
+      chose: model ? "model" : "",
+      model,
+      dart: false,
+    });
+    if (model) await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    const g = await remoteOf(p);
+    const players = ["Ann", "Computer 40"];
+    await g.say({ type: "game.start", config: { ...x01(), players, computer: { player: 1, average: 40 } } });
+    await g.throws("S1", "S1", "S1");
+    await expect(slot(p.camera, 1)).toBeEnabled();
+    await g.say({ type: "takeout" });
+    // Its first dart is in the score, and its turn goes on.
+    await expect.poll(async () => (await g.turns())[1]!.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(p.camera.getByRole("button", { name: "Miss", exact: true })).toBeDisabled();
+    await expect(slot(p.camera, 1)).toBeDisabled();
+    await expect(row(p.camera)).toHaveCount(0);
+    // Ann's own can be, once she is up again.
+    await expect.poll(async () => (await g.turns()).length, { timeout: 20_000 }).toBe(3);
+    await g.throws("S5");
+    await expect(slot(p.camera, 1)).toBeEnabled();
+    await slot(p.camera, 1).click();
+    await expect(row(p.camera)).toBeVisible();
     await p.ctx.close();
   });
 

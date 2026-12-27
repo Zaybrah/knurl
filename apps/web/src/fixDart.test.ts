@@ -122,8 +122,11 @@ describe("after a match", () => {
       ...at(0, 1),
       ...{ dart: { segment: "D20", ...segmentCenter("D20") }, now: ["T20"], again: true },
     });
-    expect(canPutBack(putBack!, play("T20", match).game, "g1")).toBe(true);
-    expect(canPutBack(putBack!, play("T20 S1", match).game, "g1")).toBe(false);
+    const can = (script: string) => {
+      const { snapshot, game } = play(script, match);
+      return canPutBack(putBack!, snapshot, game);
+    };
+    expect([can("T20"), can("T20 S1")]).toEqual([true, false]);
   });
 });
 
@@ -135,6 +138,13 @@ describe("on a camera phone", () => {
     expect(is("S5")).toBe("changed");
     expect(is("T20 |")).toBe("gone");
     expect(stillChosen(chosen, play("T20 |", high).game, "g1")).toBe("there");
+  });
+
+  it("is never for a dart of the computer", () => {
+    const { game } = play("T20 | T5", { ...high, computer: { player: 1, average: 40 } } as GameConfig);
+    const at1 = { ref: at(1, 0), was: ["T5"] as Segment[] };
+    expect(stillChosen(at1, game, "g1", true)).toBe("gone");
+    expect(stillChosen(at1, play("T20 | T5", high).game, "g1", true)).toBe("there");
   });
 
   it("says what to do beside the picture", () => {
@@ -204,8 +214,11 @@ describe("what became of it", () => {
 
   it("can only be put back while the visit is as it was left", () => {
     const { putBack, game } = after("S20 S5", 0, 0, "T20", high) as { putBack: PutBack; game: Played["game"] };
-    const can = (script: string, back = putBack, id = "g1") => canPutBack(back, play(script, high).game, id);
-    expect(canPutBack(putBack, game, "g1")).toBe(true);
+    const can = (script: string, back = putBack, id = "g1") => {
+      const { snapshot, game } = play(script, high);
+      return canPutBack(back, { ...snapshot, id }, game);
+    };
+    expect(canPutBack(putBack, play("T20 S5", high).snapshot, game)).toBe(true);
     // Later darts, and the next turn, don't matter for a correction.
     expect([can("T20 S5 S1"), can("T20 S5 S1 | S20")]).toEqual([true, true]);
     expect([can("T20"), can("S20 S5"), can("T20 S5", putBack, "g2")]).toEqual([false, false, false]);
@@ -215,6 +228,25 @@ describe("what became of it", () => {
     for (const script of ["S5 S1", "S5 |", "S5 S1 S1"]) expect(can(script, gone), script).toBe(false);
     const full = { ...gone, now: ["S5", "S1", "S1"] as Segment[] };
     expect(can("S5 S1 S1", full)).toBe(false);
+  });
+
+  it("is not put back once that would take away a dart that was thrown since", () => {
+    const can = (back: PutBack, script: string, config = x01()) => {
+      const { snapshot, game } = play(script, config);
+      return canPutBack(back, snapshot, game);
+    };
+    // The D20 had won the leg, and the next one had begun. Then it goes on, and Ann throws.
+    const won = after("S20 D20 |", 0, 1, "S20").putBack!;
+    expect(can(won, "S20 S20")).toBe(true);
+    expect(can(won, "S20 S20 S3")).toBe(false);
+    expect(can(won, "S20 S20 S3 | S1")).toBe(false);
+    // The same for a bust.
+    const bust = after("S20 T20 |", 0, 1, "S1").putBack!;
+    expect(can(bust, "S20 S1 |")).toBe(true);
+    expect(can(bust, "S20 S1 S1 |")).toBe(false);
+    // One that ends nothing takes nothing.
+    const usual = after("S20 S5", 0, 1, "S1", high).putBack!;
+    expect(can(usual, "S20 S1 S3 | S20", high)).toBe(true);
   });
 
   it("says nothing about a dart that the server doesn't have yet", () => {

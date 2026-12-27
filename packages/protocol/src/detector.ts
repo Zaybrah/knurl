@@ -92,6 +92,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
    * only be in the first picture after it. The darts can't be out and a new one thrown by then.
    */
   let ended = 0;
+  let endedEarly = false;
   return {
     id: o.id,
     label: o.label,
@@ -203,7 +204,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
             const events = tracker.update(frame, last);
             if (frame.after === "gap") tracker.newIsOld();
             // What is in this picture was there before, also when nobody had seen it yet.
-            if (ended > 0) tracker.wasThere();
+            if (ended > 0) tracker.wasThere(endedEarly);
             if (endedBefore === ended && frame.boardFound) ended = 0;
             if (replaced) {
               replaced = null;
@@ -228,13 +229,16 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       stopCurrent?.();
       return Promise.resolve();
     },
-    visitOver: () => {
-      current?.visitOver();
+    visitOver: (early = false) => {
+      current?.visitOver(early);
+      // Without a picture since the end before, what the next one shows can be from before that.
+      endedEarly = early && (ended === 0 || endedEarly);
       ended++;
     },
     visitBack: () => {
       current?.visitBack();
       ended = 0;
     },
+    noDart: (dart) => current?.noDart(dart),
   };
 }

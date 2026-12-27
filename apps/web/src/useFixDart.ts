@@ -112,11 +112,18 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
     /** What to say, after the server has done it or refused it. */
     fixed,
     canPutBack: (back: PutBack | undefined): back is PutBack =>
-      back !== undefined && game !== null && room.status === "open" && canPutBack(back, game, snapshot?.id),
+      back !== undefined &&
+      room.status === "open" &&
+      snapshot !== null &&
+      game !== null &&
+      // One that was just thrown here isn't in the snapshot yet.
+      (back.again || room.pending.length === 0) &&
+      canPutBack(back, snapshot, game),
     /** Not one with `again`: the page throws that itself, as any dart. */
     putBack: ({ game: id, turn, index, dart }: PutBack) => {
       const was = { game: id, darts: dartsOf(game, turn) };
-      room.send({ type: "correct", turn, index, dart, was, ...source });
+      // A dart can be on its way here.
+      room.send({ type: "correct", turn, index, dart, was, takesNone: true, ...source });
     },
     /** For another button that brings other ones under the finger. */
     settle: () => {

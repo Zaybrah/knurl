@@ -1,7 +1,8 @@
 import { polar, segmentAt, segmentCenter, type Point } from "./board";
 import { suggestCheckout } from "./checkout";
 import { baseNumber, segmentValue, type Segment } from "./segment";
-import type { Dart, X01Config } from "./types";
+import { generatorFor } from "./random";
+import { DARTS_PER_TURN, dartsIn, type Dart, type GameState, type X01Config } from "./types";
 
 export const MIN_COMPUTER_AVERAGE = 20;
 export const MAX_COMPUTER_AVERAGE = 100;
@@ -86,4 +87,25 @@ export function landing(aim: Point, spreadMm: number, random: () => number): Poi
 export function computerDart(at: ComputerSituation, spreadMm: number, random: () => number): Dart {
   const { x, y } = landing(segmentCenter(computerTarget(at)), spreadMm, random);
   return { segment: segmentAt(x, y), x, y };
+}
+
+/**
+ * What the computer does now in this game: throw this dart, or end its turn ("next"). Null when it isn't up, or when its
+ * turn won the leg: a person starts the next one. `game`: the game's id. The same dart of the same game is always the
+ * same, so asking twice, a restart or an undo can't give another one.
+ */
+export function computerStep(s: GameState, game: string): Dart | "next" | null {
+  const { config, turns } = s.log;
+  if (s.kind !== "x01" || config.kind !== "x01" || !config.computer) return null;
+  const { player, average } = config.computer;
+  if (s.finished || s.legWinner !== null || s.currentPlayer !== player) return null;
+  if (s.turnClosed) return "next";
+  const thrown = dartsIn(turns.at(-1)!);
+  const at = {
+    remaining: s.remaining[player]!,
+    opened: s.opened[player]!,
+    dartsLeft: DARTS_PER_TURN - thrown,
+    outMode: config.outMode,
+  };
+  return computerDart(at, computerSpread(average), generatorFor(`${game} ${s.turnIndex} ${thrown}`));
 }
