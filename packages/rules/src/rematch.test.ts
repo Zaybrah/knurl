@@ -22,6 +22,13 @@ describe("rematch", () => {
     expect(rematchConfig(rematchConfig(next))).toEqual(config);
   });
 
+  it("keeps everyone at his own board", () => {
+    const config = x01(["Ann", "Bob", "Cas"], { boards: [1, 2, 1] });
+    const next = rematchConfig(config);
+    expect(next).toEqual({ ...config, players: ["Bob", "Cas", "Ann"], boards: [2, 1, 1] });
+    expect(rematchConfig(rematchConfig(next))).toEqual(config);
+  });
+
   it("leaves a solo game as it is, and works for Cricket", () => {
     expect(rematchConfig(x01(["Ann"])).players).toEqual(["Ann"]);
     const c = { ...cricket(["Ann", "Bob"], "cutthroat"), legs: 2 };

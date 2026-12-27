@@ -441,6 +441,18 @@ If a message fails validation, the error still echoes its `id` when it had one (
 
 Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too-long`, `rate-limited`, `game-moved` (a queued command whose game moved on, see [Queued commands](#queued-commands-op-and-expect)), `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`, `invalid-visit`.
 
+## Two boards
+
+**Not in use yet:** the fields are in the schemas, and the server refuses a game with `boards`. In a match between two homes each home throws at its own board, in a room of its own. All of this is optional, and a room for one home never has it.
+
+- **`key`** in `hello` is the secret of one board, 16 to 64 characters. The server answers with `"board": 1` or `2` in `welcome`. **Send no scores when you sent a `key` and got no `board`:** then the server doesn't know for which board they are. A device without a `key` only watches.
+- **`members`** has `"boards": [{ "board": 1, "name": "Ann's board" }, …]`, and `board` for each device that has one.
+- **`"boards": [1, 2]`** in the config of a game says at which board each player throws. A rematch keeps everyone at his own board. Two different boards only go in X01 and Cricket, without the computer.
+- **`follows`** in `game.start` is the id of the game on the screen, or `null`. With another game by now it is refused: both homes can press Rematch.
+- **`takes`** in `correct` and `remove` is how many later darts people were asked about. When it would take away another number, it is refused with `no-such-dart`.
+- **`"dartsLeft": [1]`** in `state` are the boards where a camera still sees the darts of a turn that is over.
+- **`{ "type": "match", "room": "Q4XN8T", "key": "…" }`** from the server means that this room plays a match with another home. Join that room, with this key.
+
 ## Limits and connection behaviour
 
 - Messages are at most 16 KiB. Each connection may send about 10 messages per second, with bursts of up to 30; messages over the limit are dropped with a `rate-limited` error (sent at most once per second).

@@ -68,6 +68,18 @@ function capLog(earlierLegs = 2) {
 }
 
 const bytes = (m: unknown) => new TextEncoder().encode(JSON.stringify(m)).length;
+it("has no boards in a room for one home", () => {
+  const { join } = setup();
+  const c = join();
+  const config = { kind: "x01" as const, players: ["Ann", "Bob"], startScore: 501 };
+  c.send({ type: "game.start", config: { ...config, boards: [1, 2] } });
+  c.send({ type: "game.start", config: { ...config, boards: [1, 1] } });
+  expect(c.errors()).toMatchObject([{ code: "invalid-config" }, { code: "invalid-config" }]);
+  expect(c.lastState().game).toBeNull();
+  c.send({ type: "game.start", config });
+  expect(c.lastState().game!.config).not.toHaveProperty("boards");
+});
+
 describe("Hub limits", () => {
   it("caps the number of turns in a game", () => {
     const { join } = setup({ maxTurns: 5, maxGameTurns: 1000, roomBurst: 1e9 });

@@ -268,8 +268,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             synced.current = true;
             flush();
           }
-        } else if (m.type === "pong" || m.type === "video.signal") {
-          // A pong is only a sign of life. The other isn't about the game.
+        } else if (m.type === "pong" || m.type === "video.signal" || m.type === "match") {
+          // A pong is only a sign of life. The second isn't about the game, and no server sends the last one yet.
         } else if (m.type === "ack") {
           commit(pendingRef.current.filter((x) => x.command.op !== m.op));
         } else {

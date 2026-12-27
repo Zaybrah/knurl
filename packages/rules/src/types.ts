@@ -2,6 +2,8 @@ import type { Segment } from "./segment";
 
 export const MIN_PLAYERS = 1;
 export const MAX_PLAYERS = 6;
+/** One match can be played from two homes, each at its own board. */
+export const MAX_BOARDS = 2;
 export const DARTS_PER_TURN = 3;
 export const MIN_START_SCORE = 2;
 export const MAX_START_SCORE = 9999;
@@ -18,6 +20,8 @@ export const MAX_TURNS_PER_GAME = 1500;
 export interface X01Config {
   kind: "x01";
   players: string[];
+  /** At which board each of them throws: see boardOf. */
+  boards?: number[] | undefined;
   /** Usually 301 or 501. */
   startScore: number;
   inMode: "straight" | "double";
@@ -42,6 +46,8 @@ export interface ComputerPlayer {
 export interface CricketConfig {
   kind: "cricket";
   players: string[];
+  /** At which board each of them throws: see boardOf. */
+  boards?: number[] | undefined;
   /** "standard": extra marks score for you. "cutthroat": they score for opponents who have not closed. */
   mode: "standard" | "cutthroat";
   /** First to this many legs wins; default 1 (a single leg). */
@@ -54,6 +60,8 @@ export interface CricketConfig {
 export interface ClockConfig {
   kind: "clock";
   players: string[];
+  /** At which board each of them throws: see boardOf. */
+  boards?: number[] | undefined;
   /** Which hits count: any segment of the number, only its double, or only its treble (the bull: double bull). */
   mode: "any" | "doubles" | "trebles";
   /** First to this many legs wins; default 1 (a single leg). */
@@ -64,6 +72,8 @@ export interface ClockConfig {
 export interface Bobs27Config {
   kind: "bobs27";
   players: string[];
+  /** At which board each of them throws: see boardOf. */
+  boards?: number[] | undefined;
   /** Always 1: validateConfig refuses anything else. */
   legs?: number;
 }
@@ -75,6 +85,8 @@ export interface Bobs27Config {
 export interface CheckoutConfig {
   kind: "checkout";
   players: string[];
+  /** At which board each of them throws: see boardOf. */
+  boards?: number[] | undefined;
   /** Which finishes: up to 60, 61 to 100, or 101 to 170 (see CHECKOUT_RANGES). */
   range: "low" | "mid" | "high";
   /** How many finishes each player gets (the protocol's default is CHECKOUT_ROUNDS, 10). */
@@ -93,6 +105,9 @@ export const computerOf = (config: GameConfig): ComputerPlayer | undefined =>
 
 /** Whether this player (an index in `players`) is the computer. */
 export const isComputer = (config: GameConfig, player: number): boolean => computerOf(config)?.player === player;
+
+/** The board where this player (an index in `players`) throws, 1 or 2. Without `boards` there is only one. */
+export const boardOf = (config: GameConfig, player: number): number => config.boards?.[player] ?? 1;
 
 /** Around the Clock's targets in order: 1 to 20, then the bull. */
 export const CLOCK_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25] as const;
