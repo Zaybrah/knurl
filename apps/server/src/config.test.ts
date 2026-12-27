@@ -36,6 +36,8 @@ describe("loadConfig", () => {
     expect(loadConfig({ LOG_CLIENT_ADDRESS: "None" }).logClientAddress).toBe("none");
     expect(loadConfig({ LOG_CLIENT_ADDRESS: "full" }).logClientAddress).toBe("full");
     expect(() => loadConfig({ LOG_CLIENT_ADDRESS: "hashed" })).toThrow("LOG_CLIENT_ADDRESS");
+    // Nobody gets matches between two homes by accident.
+    expect(["", "off", "on"].map((TWO_HOMES) => loadConfig({ TWO_HOMES }).twoHomes)).toEqual([false, false, true]);
   });
 
   it("has training pictures only with a long code, beside the database", () => {

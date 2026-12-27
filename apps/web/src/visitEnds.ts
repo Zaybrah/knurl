@@ -6,6 +6,8 @@ type Count = Required<Pick<Detector, "visitOver" | "visitBack">> & {
   newGame?(): void;
   /** `left`: how many darts the visit still has in the score. */
   noDart?(dart: DetectedDart, left: number): void;
+  /** The server counts what it saw in the turn of the other home in this one, which has begun. */
+  goesOn?(turn: number): void;
   /** What it sees can be from before it started. */
   isWaiting?(): boolean;
 };
@@ -15,6 +17,8 @@ interface Turn {
   turn: number;
   /** The computer is up: nothing counts. */
   isComputers: boolean;
+  /** Where its player throws, in a match between two homes. */
+  board: number | undefined;
   /** Somebody can start the next leg. */
   isLegOver: boolean;
 }
@@ -23,6 +27,7 @@ const turnOf = ({ id, config, summary }: GameSnapshot): Turn => ({
   game: id,
   turn: summary.turnIndex,
   isComputers: !summary.finished && isComputer(config, summary.currentPlayer),
+  board: config.boards?.[summary.currentPlayer],
   isLegOver: summary.legWinner !== null,
 });
 
@@ -36,7 +41,9 @@ const turnOf = ({ id, config, summary }: GameSnapshot): Turn => ({
  * is old, and may never see one. Another one at this board did, just now. Until then this one counted nothing, so it can't
  * lose a dart by it.
  *
- * The end of the computer's turn is like a Next: what is in the board then was never for the next turn.
+ * The end of the computer's turn is like a Next: what is in the board then was never for the next turn. So is the end of a
+ * turn at the other board, in a match between two homes, unless the server holds a dart for the turn that begins. And a turn
+ * at this board that is full goes over by itself there: nobody did that, so the state has no cause.
  */
 export function visitEnds() {
   let counts: readonly Count[] = [];
@@ -47,6 +54,11 @@ export function visitEnds() {
   /** The visit that another camera ended, while the count may still hold darts of it. */
   let past: number | null = null;
   let me: string | undefined;
+  let myBoard: number | undefined;
+  /** The turn at this board for which the server holds something. */
+  let held: number | undefined;
+  /** The turn that has just begun after one of the other home, with nothing that waited for it. */
+  let began: number | null = null;
   let heard = false;
   /** `early`: nobody has thrown in the turn that begins, so a dart that this one counted since the visit before is missing. */
   const end = (turn: number, early = false) => {
@@ -58,6 +70,8 @@ export function visitEnds() {
     over ??= turn;
     for (const c of counts) c.visitOver(sets);
   };
+  /** Nobody at this board can throw in it. */
+  const isAway = ({ isComputers, board }: Turn) => isComputers || board !== myBoard;
   return {
     /** Who has to know. */
     follow: (...all: readonly Count[]) => {
@@ -74,30 +88,57 @@ export function visitEnds() {
     /** A person says that the board is empty: what the camera sees there is old. No undo brings that back. */
     boardIsEmpty: () => end(-1),
     received: (m: ServerMessage) => {
-      if (m.type === "welcome") me = m.clientId;
+      if (m.type === "welcome") [me, myBoard] = [m.clientId, m.board];
       if (m.type !== "state") return;
-      const before = now;
+      const [before, wasHeld] = [now, held];
       now = m.game && turnOf(m.game);
+      held = m.held?.turn;
+      const [justBegan, isNext] = [began, before !== null && now?.turn === before.turn + 1];
+      began = null;
       if (now?.game !== before?.game) over = past = null;
       // A dart that was thrown just before it isn't for this game, also when the camera needs one more look to count it.
       if (heard && now && now.game !== before?.game) for (const c of counts) c.newGame?.();
       heard = true;
       if (!now || !before || now.game !== before.game) return;
-      if (before.isComputers && m.cause?.command.type !== "undo") {
+      if (isAway(before) && m.cause?.command.type !== "undo") {
         // When it is up again, still nothing counts. The state after its turn has no cause.
-        if (now.turn > before.turn && !now.isComputers) end(before.turn, now.turn === before.turn + 1);
+        if (now.turn <= before.turn || isAway(now)) return;
+        if (wasHeld === now.turn) {
+          for (const c of counts) c.goesOn?.(now.turn);
+        } else {
+          began = now.turn;
+          end(before.turn, isNext);
+        }
         return;
       }
-      if (!m.cause) return;
+      if (!m.cause) {
+        if (before.board !== undefined && now.turn > before.turn) end(before.turn);
+        return;
+      }
       const { command, by, noDart } = m.cause;
-      if (noDart) {
-        const visit = m.game!.turns.at(-1);
-        for (const c of counts) c.noDart?.(noDart, Array.isArray(visit) ? visit.length : 0);
-      } else if (command.type === "undo") {
-        if (past !== null && now.turn <= past) past = null;
-        if (over === null || now.turn > over) return;
+      // It was on its way when the turn of the other home was over, and the server counts it after all.
+      if (
+        command.type === "throw" &&
+        command.source !== "manual" &&
+        by.clientId === me &&
+        justBegan === now.turn &&
+        over === before.turn - 1
+      ) {
         over = null;
         for (const c of counts) c.visitBack();
+        for (const c of counts) c.goesOn?.(now.turn);
+        return;
+      }
+      if (command.type === "undo") {
+        if (past !== null && now.turn <= past) past = null;
+        if (over !== null && now.turn <= over) {
+          over = null;
+          for (const c of counts) c.visitBack();
+        }
+        // A dart in the same place in the other board is another one.
+        if (!noDart || by.board !== myBoard) return;
+        const visit = m.game!.turns.at(-1);
+        for (const c of counts) c.noDart?.(noDart, Array.isArray(visit) ? visit.length : 0);
       } else if (now.turn > before.turn) {
         // Of a camera at another board the server says nothing.
         const sawEmpty = by.clientId !== me && by.camera !== undefined && counts.some((c) => c.isWaiting?.());

@@ -15,6 +15,8 @@ export class GameLog implements LogEvents {
   /** The game that is being played, and what the server last said about it. */
   private playing: { game: string; state: ServerMessage } | null = null;
   private allowed = false;
+  /** Where this phone is, for a match between two homes. */
+  private welcome: Extract<ServerMessage, { type: "welcome" }> | null = null;
   /** Everything from before this is thrown away: someone deleted it. */
   private since = -Infinity;
 
@@ -34,6 +36,7 @@ export class GameLog implements LogEvents {
   }
 
   received(m: ServerMessage): void {
+    if (m.type === "welcome") this.welcome = m;
     if (m.type !== "state") return this.log?.of.received(m);
     const game = m.game && !m.game.summary.finished ? m.game.id : null;
     // The last dart of a game is in the state that says that it is over.
@@ -83,13 +86,18 @@ export class GameLog implements LogEvents {
   }
 
   private begin({ game, state }: { game: string; state: ServerMessage }): void {
+    const atBoard = this.welcome?.board;
     const pieces = {
       add: async (text: string) => {
         // Stored by the log just before someone deleted everything, and only here now.
         const { t } = JSON.parse(text.slice(0, text.indexOf("\n"))) as { t: number };
         if (t > this.since) {
           const deletes = this.outbox.deletes();
-          await this.outbox.add({ log: { room: this.room, game, deletes }, at: this.now(), text });
+          await this.outbox.add({
+            log: { room: this.room, ...(atBoard && { atBoard }), game, deletes },
+            at: this.now(),
+            text,
+          });
         }
         return 0;
       },
@@ -101,6 +109,7 @@ export class GameLog implements LogEvents {
     const of = new CameraLog(pieces, this.now, Infinity, PART);
     this.log = { of, game };
     of.start(this.about(), true);
+    if (this.welcome) of.received(this.welcome);
     // How the game stands. It can have begun long before this.
     of.received(state);
     this.changed(true);

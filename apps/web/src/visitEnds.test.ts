@@ -300,3 +300,140 @@ it("leaves the count alone at Next leg, until a person is up", () => {
   ends.received(played(3, 0));
   expect(calls()).toBe("early");
 });
+
+/** Ann throws at board 1, where this camera is, and Bob at board 2. No `type`: a turn went over by itself. */
+function withBob(boards = [1, 2]) {
+  const calls: string[] = [];
+  const ends = visitEnds();
+  ends.follow({
+    visitOver: (early) => calls.push(early ? "early" : "over"),
+    visitBack: () => calls.push("back"),
+    noDart: (d) => calls.push(`no ${d.segment}`),
+  });
+  const now = (
+    turn: number,
+    type?: string,
+    more: { by?: number; role?: string; clientId?: string; source?: string; noDart?: object; held?: object } = {},
+  ) => {
+    const { by = 1, role = "remote", clientId = "c", source, noDart, ...rest } = more;
+    const m = state(turn, type ?? "", role, "g1", clientId) as Extract<ServerMessage, { type: "state" }>;
+    const summary = { turnIndex: turn, currentPlayer: turn % boards.length, legWinner: null, finished: false };
+    const game = { id: "g1", config: { kind: "x01", boards }, summary, turns: [[], []] };
+    const cause = {
+      command: { ...m.cause!.command, source },
+      by: { ...m.cause!.by, board: by },
+      ...(noDart && { noDart }),
+    };
+    ends.received({ ...m, game, cause: type && cause, ...rest } as unknown as ServerMessage);
+  };
+  ends.received({ type: "welcome", clientId: "me", board: 1 } as unknown as ServerMessage);
+  now(0, "game.start");
+  return { ends, now, calls: () => calls.splice(0).join() };
+}
+
+it("ends the count when the own turn goes over by itself, and a takeout after that brings nothing back", () => {
+  const { ends, now, calls } = withBob();
+  ends.event(dart);
+  now(0);
+  expect(calls()).toBe("");
+  now(1);
+  expect(calls()).toBe("over");
+  // Ann looks at her turn again.
+  now(0, "undo");
+  expect(calls()).toBe("back");
+  now(1);
+  ends.event({ type: "takeout" });
+  now(0, "undo");
+  expect(calls()).toBe("over");
+});
+
+it("begins again when the turn of the other home is over, whoever ended it, and says that those darts were early", () => {
+  const { ends, now, calls } = withBob();
+  now(1);
+  ends.event({ type: "takeout" });
+  expect(calls()).toBe("over");
+  now(1, "throw", { by: 2, role: "camera" });
+  expect(calls()).toBe("");
+  now(2);
+  expect(calls()).toBe("early");
+  now(3);
+  ends.event({ type: "takeout" });
+  calls();
+  now(4, "takeout", { by: 2, role: "camera" });
+  expect(calls()).toBe("early");
+});
+
+it("goes on when the server holds a dart for the turn that begins, and only for that one", () => {
+  const { ends, now, calls } = withBob();
+  now(1);
+  ends.event({ type: "takeout" });
+  calls();
+  ends.event(dart);
+  now(1, undefined, { held: { turn: 2, darts: 1 } });
+  now(2);
+  expect(calls()).toBe("");
+  // Its answer, and the end of that turn.
+  now(2, "throw", { role: "camera" });
+  now(3);
+  expect(calls()).toBe("over");
+  ends.event({ type: "takeout" });
+  now(3, undefined, { held: { turn: 6, darts: 1 } });
+  now(4);
+  expect(calls()).toBe("early");
+});
+
+it("does nothing between two people at the other board, or two at this one when nobody knows who ended it", () => {
+  const away = withBob([1, 2, 2]);
+  away.now(1);
+  away.ends.event({ type: "takeout" });
+  away.calls();
+  away.now(2);
+  expect(away.calls()).toBe("");
+  away.now(3);
+  // More turns than one: those darts can be of any of them.
+  expect(away.calls()).toBe("early");
+});
+
+it("hears of no dart that wasn't one at the other board, and gives the turn back first at its own", () => {
+  const { ends, now, calls } = withBob();
+  ends.event(dart);
+  now(1);
+  calls();
+  now(1, "undo", { by: 2, noDart: { segment: "T20", x: 1, y: 2 } });
+  expect(calls()).toBe("");
+  now(0, "undo", { noDart: { segment: "T20", x: 1, y: 2 } });
+  expect(calls()).toBe("back,no T20");
+});
+
+it("takes the darts back that it called early, only for one of its own that the server counts at once", () => {
+  const begun = () => {
+    const s = withBob();
+    s.now(1);
+    s.ends.event({ type: "takeout" });
+    s.ends.event(dart);
+    s.now(2);
+    expect(s.calls()).toBe("over,early");
+    return s;
+  };
+  const mine = { role: "camera", clientId: "me" };
+  const own = begun();
+  own.now(2, "throw", mine);
+  expect(own.calls()).toBe("back");
+  own.now(2, "throw", mine);
+  expect(own.calls()).toBe("");
+  // Of another device, or tapped on this one.
+  for (const more of [{}, { ...mine, source: "manual" }]) {
+    const other = begun();
+    other.now(2, "throw", more);
+    expect(other.calls()).toBe("");
+  }
+  // Something else came first, or it has counted a new one since.
+  const later = begun();
+  later.now(2, "throw");
+  later.now(2, "throw", mine);
+  expect(later.calls()).toBe("");
+  const next = begun();
+  next.ends.event(dart);
+  next.now(2, "throw", mine);
+  expect(next.calls()).toBe("");
+});

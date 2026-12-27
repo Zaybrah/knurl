@@ -29,6 +29,7 @@ export function PhoneBar({
   /** Given, the bar itself shows this while the connection is gone ("Offline · 2 waiting"), in place of the room. */
   offlineLine?: string | undefined;
 }) {
+  const board = room.boards?.find((b) => b.board === room.board);
   const c = CONNECTION[room.status];
   const down = room.status === "reconnecting" && offlineLine !== undefined;
   return (
@@ -39,7 +40,7 @@ export function PhoneBar({
             offlineLine
           ) : (
             <>
-              Room {code}
+              {board?.name ?? `Room ${code}`}
               {context ? ` · ${context}` : ""}
             </>
           )}

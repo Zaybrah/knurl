@@ -162,3 +162,28 @@ it("also throws away a part that was being stored at that moment", async () => {
   p.log.discard();
   expect(await p.parts()).toEqual([]);
 });
+
+it("says at which board it is in a match between two homes, and leaves out what the other home throws", async () => {
+  const p = phone();
+  const m = game("g1", 1, { darts: ["T19"] }) as Extract<ServerMessage, { type: "state" }>;
+  const match = { ...m, game: { ...m.game!, config: { ...m.game!.config, boards: [1, 2] } } } as ServerMessage;
+  p.log.received({ type: "welcome", clientId: "c", board: 1 } as unknown as ServerMessage);
+  p.log.received(match);
+  p.frame();
+  p.log.received(game("g2", 2));
+  await p.parts();
+  expect(p.sent[0]!.log).toEqual({ room: "ROOM22", atBoard: 1, game: "g1", deletes: 7 });
+  expect(p.sent[0]!.text).toContain('"elsewhere":true');
+  expect(p.sent[0]!.text).not.toContain("T19");
+
+  // In a turn at its own board they are there.
+  const own = phone();
+  const ours = { ...m, game: { ...m.game!, config: { ...m.game!.config, boards: [2, 1] } } } as ServerMessage;
+  own.log.received({ type: "welcome", clientId: "c", board: 1 } as unknown as ServerMessage);
+  own.log.received(ours);
+  own.frame();
+  own.log.received(game("g2", 2));
+  await own.parts();
+  expect(own.sent[0]!.text).toContain("T19");
+  expect(own.sent[0]!.text).not.toContain("elsewhere");
+});

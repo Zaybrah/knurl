@@ -11,34 +11,40 @@ const PORT = Number(process.env.E2E_PORT ?? 18732) + 1;
 export const TRAINING_URL = `http://127.0.0.1:${PORT}`;
 
 /** A Knurl of its own that collects training pictures: the usual test server has no code, like most servers. */
-export async function trainingServer(maxMb = 2000) {
-  const dir = mkdtempSync(join(tmpdir(), "knurl-e2e-training-"));
+export const trainingServer = (maxMb = 2000) =>
+  ownServer(PORT, {
+    TRAINING_CODE,
+    TRAINING_MAX_MB: String(maxMb),
+    // The computer that runs the tests may have a fuller disk.
+    TRAINING_MIN_FREE_GB: "1",
+  });
+
+/** A Knurl beside the usual test server, with other settings. */
+export async function ownServer(port: number, settings: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), "knurl-e2e-own-"));
   const server = spawn(process.execPath, ["../server/dist/main.js"], {
     env: {
       ...process.env,
-      PORT: String(PORT),
+      PORT: String(port),
       HOST: "127.0.0.1",
       DATABASE_PATH: join(dir, "knurl.db"),
       PUBLIC_DIR: "dist",
       LOG_LEVEL: "warn",
       ROOMS_PER_MINUTE: "1000",
       READS_PER_MINUTE: "100000",
-      TRAINING_CODE,
-      TRAINING_MAX_MB: String(maxMb),
-      // The computer that runs the tests may have a fuller disk.
-      TRAINING_MIN_FREE_GB: "1",
+      ...settings,
     },
     stdio: "ignore",
   });
   for (let i = 0; ; i++) {
     if (
-      await fetch(`${TRAINING_URL}/healthz`).then(
+      await fetch(`http://127.0.0.1:${port}/healthz`).then(
         (r) => r.ok,
         () => false,
       )
     )
       break;
-    if (i > 100) throw new Error("The server for training pictures didn't start");
+    if (i > 100) throw new Error(`The server on port ${port} didn't start`);
     await new Promise((r) => setTimeout(r, 100));
   }
   return {

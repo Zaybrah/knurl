@@ -3,7 +3,6 @@ import { turnDarts, type GameState } from "@knurl/rules";
 import { Button, cx } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { CameraLog } from "../cameraLog";
-import type { ComputersTurn } from "../computersTurn";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { isIdle, othersCountText, PhoneBar } from "../components/Bars";
 import { BoardLines } from "../components/BoardLines";
@@ -18,6 +17,7 @@ import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
+  type Away,
   BEGIN_TOO,
   CHECK_THE_20,
   type Counted,
@@ -117,7 +117,7 @@ export function CameraModelPage({
   missesDart,
   fixing,
   notRight,
-  computer,
+  away,
   onUnavailable,
   onAsksDartsOut,
   onAsksEmpty,
@@ -153,8 +153,8 @@ export function CameraModelPage({
   fixing: PhoneText | null;
   /** For fixing a dart after the game. */
   notRight: ReactNode;
-  /** What the computer does, when it is up. */
-  computer: ComputersTurn | null;
+  /** What to say while the computer or the other home is up. */
+  away: Away | null;
   onUnavailable: (unavailable: boolean) => void;
   /** Whether this camera hasn't known for a few seconds now if the darts are out. */
   onAsksDartsOut: (asks: boolean) => void;
@@ -210,7 +210,7 @@ export function CameraModelPage({
     seesBoard: status === "ready" && !lost,
     waiting,
     leftToPeople,
-    computer,
+    away,
     counted,
     hints: drawn.hints,
   });
@@ -467,7 +467,7 @@ function useCounting({
   seesBoard,
   waiting,
   leftToPeople,
-  computer,
+  away,
   counted,
   hints,
 }: {
@@ -494,7 +494,7 @@ function useCounting({
   seesBoard: boolean;
   waiting: number | null;
   leftToPeople: boolean;
-  computer: ComputersTurn | null;
+  away: Away | null;
   counted: Counted;
   hints: DrawnBoard["hints"];
 }): { counting: CountingText | null; unsure: boolean } {
@@ -506,8 +506,8 @@ function useCounting({
   const without = waiting === null && counted.game !== id;
   const longWithout = useAfter(place && place.game, NOTHING_SEEN_MS, ready && without);
   const hint = useSyncExternalStore(hints.subscribe, hints.current);
-  // Those of the computer aren't in the board.
-  const darts = game && !computer ? turnDarts(currentTurn(game)) : 0;
+  // Those of the computer or the other home aren't in this board.
+  const darts = game && !away ? turnDarts(currentTurn(game)) : 0;
   const full = darts >= 3 || game?.turnClosed;
   // Not after an undo of the only dart: Darts out would fill the turn with misses.
   const outOfSight = darts > 0 && counted.unsure === true && waiting === null && connected;
@@ -529,8 +529,7 @@ function useCounting({
             status,
             doubtsTwenty,
             leftToPeople,
-            computer,
-            players: game.log.config.players.length,
+            away,
             anotherCounts,
             missing,
             notAdded: refused,

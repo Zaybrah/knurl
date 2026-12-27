@@ -30,9 +30,15 @@ const clock = () => performance.now();
 
 /**
  * Fixing a dart in the score: which one somebody chose, what it probably was, and what became of it. `game`: what the
- * page shows. `isCamera`: on a camera's page. There it is only for the turn that is on, and a choice doesn't last.
+ * page shows. `isCamera`: on a camera's page. There it is only for the turn that is on, or for `check` (see stillChosen),
+ * and a choice doesn't last.
  */
-export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: GameState | null, isCamera = false) {
+export function useFixDart<Ref extends DartRef>(
+  room: RoomConnection,
+  game: GameState | null,
+  isCamera = false,
+  check: number | null = null,
+) {
   const { snapshot } = room;
   // Without it, the server takes a camera's command for something that the camera saw.
   const source = isCamera ? ({ source: "manual" } as const) : {};
@@ -49,7 +55,7 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
   const [fixed, setFixed] = useState<Fixed | null>(null);
   const answeredAt = useRef(-Infinity);
 
-  const is = chosen && stillChosen(chosen, game, snapshot?.id, isCamera);
+  const is = chosen && stillChosen(chosen, game, snapshot?.id, isCamera, check);
   const selected = is === "there" ? chosen!.ref : null;
   if (chosen && !selected) {
     setChosen(null);

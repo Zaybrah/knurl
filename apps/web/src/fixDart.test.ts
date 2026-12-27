@@ -146,6 +146,12 @@ describe("on a camera phone", () => {
     const at1 = { ref: at(1, 0), was: ["T5"] as Segment[] };
     expect(stillChosen(at1, game, "g1", true)).toBe("gone");
     expect(stillChosen(at1, play("T20 | T5", high).game, "g1", true)).toBe("there");
+    // The cameras saw a fourth dart in the turn that is over, and the other home is up.
+    const before = { ref: at(0, 0), was: ["T20"] } as const;
+    const { game: later } = play("T20 | T5", high);
+    expect(stillChosen(before, later, "g1", true)).toBe("gone");
+    expect(stillChosen(before, later, "g1", true, 0)).toBe("there");
+    expect(stillChosen(before, later, "g1", true, 1)).toBe("gone");
   });
 
   it("says what to do beside the picture", () => {
