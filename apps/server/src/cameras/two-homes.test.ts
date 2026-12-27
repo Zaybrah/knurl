@@ -4,96 +4,13 @@
  *
  *   EVENINGS=150 pnpm --filter @knurl/server exec vitest run two-homes --testTimeout=300000
  */
-import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { boardOf, dartsIn, gameState, segmentAt, type Dart } from "@knurl/rules";
+import { boardOf, dartsIn, gameState, type Dart } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
-import { Hub } from "../hub";
-import { Store } from "../store";
-
-type State = Extract<ServerMessage, { type: "state" }>;
-type Config = Extract<ClientMessageInput, { type: "game.start" }>["config"];
-const KEYS = ["", "key-of-board-one-1", "key-of-board-two-2"] as const;
-const BOARDS = [
-  { board: 1, name: "Ann's board" },
-  { board: 2, name: "Bob's board" },
-];
-const x01 = (boards: number[], startScore = 9999): Config => ({
-  ...{ kind: "x01", players: ["Ann", "Bob", "Cas", "Dan"].slice(0, boards.length), startScore, boards },
-});
-
-function setup(config: Config, options: ConstructorParameters<typeof Hub>[1] = {}) {
-  const clock = { now: 1_000_000 };
-  const store = new Store(":memory:");
-  const matches = {
-    boards: () => BOARDS,
-    boardOf: (_room: string, key: string) => (key === KEYS[1] ? 1 : key === KEYS[2] ? 2 : undefined),
-  };
-  const hub = new Hub(store, { now: () => clock.now, burst: 1e9, roomBurst: 1e9, matches, ...options });
-  const room = hub.createRoom();
-  let ops = 0;
-  const join = (role: "remote" | "camera" | "scoreboard", board?: 1 | 2) => {
-    const inbox: ServerMessage[] = [];
-    const s = hub.open({ send: (m) => inbox.push(m as ServerMessage), close: () => {} });
-    const send = (m: object) => s.message(JSON.stringify(m));
-    send({ type: "hello", protocol: PROTOCOL_VERSION, room, role, ...(board && { key: KEYS[board] }) });
-    const state = () => inbox.filter((m): m is State => m.type === "state").at(-1)!;
-    const expected = () => {
-      const { id, summary, turns } = state().game!;
-      return { game: id, turn: summary.turnIndex, darts: dartsIn(turns.at(-1)!) };
-    };
-    /** As the web app sends it. Returns the answer. */
-    const queue = (m: object, expect = expected()) => {
-      const op = `op${ops++}`;
-      const from = inbox.length;
-      send({ ...m, id: op, op, expect });
-      const answer = inbox.slice(from).find((a) => a.type === "ack" || a.type === "error");
-      return answer?.type === "ack" ? (answer.result ?? "waits") : answer?.type === "error" ? answer.code : "changed";
-    };
-    const errors = () => inbox.filter((m) => m.type === "error");
-    return { inbox, send, state, expected, queue, errors, next: () => queue({ type: "takeout" }) };
-  };
-  const [ann, bob] = [join("remote", 1), join("remote", 2)];
-  ann.send({ type: "game.start", config });
-  const camera = (board: 1 | 2 | undefined, id: string) => {
-    const c = join("camera", board);
-    c.send({ type: "camera.status", status: "watching", view: id });
-    let [visit, dart] = [1, 0];
-    const view = () => ({ id, visit, seq: c.state().seq });
-    return {
-      ...c,
-      watches: (more: object = {}) => c.send({ type: "camera.status", status: "watching", view: id, ...more }),
-      /** `at`: the game when it saw that, when that isn't now. */
-      sees: (x: number, y: number, at = c.expected()) =>
-        c.queue(
-          {
-            ...{ type: "throw", source: "m", dart: { segment: segmentAt(x, y), x, y } },
-            view: { ...view(), dart: ++dart },
-          },
-          at,
-        ),
-      seesOut: (at = c.expected()) => {
-        const answer = c.queue({ type: "takeout", view: view() }, at);
-        [visit, dart] = [visit + 1, 0];
-        return answer;
-      },
-      /** Its next dart is of a new visit: what is in the board is old. */
-      newVisit: () => void ([visit, dart] = [visit + 1, 0]),
-      /** Only the old darts come out, of the visit before. */
-      seesOldOut: () => c.queue({ type: "takeout", view: { ...view(), visit: visit - 1 } }),
-    };
-  };
-  const log = () => store.currentGame(room)!.log;
-  return {
-    ...{ clock, hub, room, ann, bob, join, camera, log },
-    turns: () =>
-      log().turns.map((t) => (Array.isArray(t) ? t.flatMap((d) => (d.auto ? [] : [d.segment])).join(" ") : "total")),
-    up: () => log().config.players[gameState(log()).currentPlayer],
-  };
-}
+import { twoHomes, x01 } from "./two-homes-setup";
 
 describe("the cameras at two boards", () => {
   it("count for who throws there, and nothing in the turn of the other home", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [a, b] = [g.camera(1, "a"), g.camera(2, "b")];
     expect(b.sees(0, -100)).toBe("late");
     expect(a.sees(0, -103)).toBe("changed");
@@ -131,7 +48,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("a camera at one board doesn't wait for one at the other", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [a, b] = [g.camera(1, "a"), g.camera(2, "b")];
     b.sees(0, 100);
     a.sees(0, -100);
@@ -142,7 +59,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("two cameras at the same board still count one dart once", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [a, a2, b] = [g.camera(1, "a"), g.camera(1, "a2"), g.camera(2, "b")];
     expect(a.sees(0, -103)).toBe("changed");
     g.clock.now += 200;
@@ -156,7 +73,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("says why to a simple detector, and takes nothing from one that hasn't got a board", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [simple, nowhere] = [g.join("camera", 2), g.join("camera")];
     for (const c of [simple, nowhere]) {
       c.send({ type: "throw", source: "x", dart: { segment: "T20" } });
@@ -170,7 +87,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("old darts that only come out in the player's own next turn end nothing", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const a = g.camera(1, "a");
     for (const y of [-100, -130, 100]) {
       a.sees(0, y);
@@ -191,7 +108,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("nor do those that were thrown while the other home was up", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const a = g.camera(1, "a");
     g.ann.next();
     expect(a.sees(0, 100)).toBe("late");
@@ -204,7 +121,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("the camera sees the darts come out in Bob's turn, and counts again in Ann's next one", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [a, b] = [g.camera(1, "a"), g.camera(2, "b")];
     a.sees(0, -100);
     g.ann.next();
@@ -217,7 +134,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("a win that is taken back stops the cameras only where those darts are", () => {
-    const g = setup({ ...x01([1, 2], 40), legs: 2 });
+    const g = twoHomes({ ...x01([1, 2], 40), legs: 2 });
     const [a, b] = [g.camera(1, "a"), g.camera(2, "b")];
     a.sees(0, -166);
     expect(g.turns()).toEqual(["D20"]);
@@ -225,7 +142,7 @@ describe("the cameras at two boards", () => {
     expect(g.up()).toBe("Bob");
     b.sees(0, 100);
     // It was a single: Ann goes on, and Bob's dart is still in his board.
-    g.ann.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S20" } });
+    g.ann.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S20" }, takes: 1 });
     expect([g.up(), g.turns()]).toEqual(["Ann", ["S20"]]);
     g.clock.now += 4000;
     expect(a.sees(0, 130)).toBe("changed");
@@ -237,7 +154,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("a camera that thought the darts were out ends nothing when it sees a new one: the next player is elsewhere", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [a, a2] = [g.camera(1, "a"), g.camera(1, "a2")];
     a.sees(0, -103);
     a2.sees(0, -103);
@@ -248,7 +165,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("a camera at the other board is no reason to doubt what an offline one saw", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     g.camera(2, "b");
     const a = g.camera(1, "a");
     const dart = { type: "throw", source: "m", dart: { segment: "T20", x: 0, y: -103 } };
@@ -258,7 +175,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("sees a dart again that never left, also when the other home has thrown since", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [a, a2] = [g.camera(1, "a"), g.camera(1, "a2")];
     a.sees(0, -103);
     a2.sees(0, -103);
@@ -275,7 +192,7 @@ describe("the cameras at two boards", () => {
 
   it("what the other home does in its turn says nothing about old darts here", () => {
     // Ann and Bob at one board, Cas and Dan at the other.
-    const g = setup(x01([1, 1, 2, 2]));
+    const g = twoHomes(x01([1, 1, 2, 2]));
     const [a, a2] = [g.camera(1, "a"), g.camera(1, "a2")];
     g.ann.next();
     const darts: [number, number][] = [
@@ -299,7 +216,7 @@ describe("the cameras at two boards", () => {
   });
 
   it.each([true, false])("a win taken back later on, with the other home's darts out: %s", (isOut) => {
-    const g = setup({ ...x01([1, 2], 40), legs: 2 });
+    const g = twoHomes({ ...x01([1, 2], 40), legs: 2 });
     const b = g.camera(2, "b");
     for (const segment of ["S1", "S1", "D19"]) g.ann.queue({ type: "throw", dart: { segment } });
     g.ann.next();
@@ -308,7 +225,7 @@ describe("the cameras at two boards", () => {
     if (isOut) b.seesOut();
     g.ann.queue({ type: "throw", dart: { segment: "S5" } });
     // Her first turn is complete without that win, and Bob's and her own later one are gone.
-    g.ann.send({ type: "correct", turn: 0, index: 2, dart: { segment: "S19" } });
+    g.ann.send({ type: "correct", turn: 0, index: 2, dart: { segment: "S19" }, takes: 2 });
     expect(g.turns()).toEqual(["S1 S1 S19"]);
     g.ann.next();
     expect(g.up()).toBe("Bob");
@@ -319,7 +236,7 @@ describe("the cameras at two boards", () => {
 
   it("a whole visit in the other home's turn leaves no doubt where only one person throws", () => {
     const seesVisit = (boards: number[], isLate: boolean) => {
-      const g = setup(x01(boards));
+      const g = twoHomes(x01(boards));
       const a = g.camera(1, "a");
       g.ann.next();
       const then = a.expected();
@@ -340,13 +257,13 @@ describe("the cameras at two boards", () => {
   });
 
   it("doesn't take a dart for one of the other home in the same place", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [b, b2] = [g.camera(2, "b"), g.camera(2, "b2")];
     g.ann.queue({ type: "throw", dart: { segment: "T20", x: 0, y: -103 } });
     g.ann.next();
     for (const c of [b, b2]) c.sees(50, 50);
     // Back to Ann's turn, and on again.
-    for (let i = 0; i < 2; i++) g.ann.send({ type: "undo" });
+    for (const home of [g.bob, g.ann]) home.send({ type: "undo" });
     expect(g.up()).toBe("Ann");
     g.ann.next();
     b.seesOut();
@@ -355,7 +272,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("remembers a fourth dart until the next one there, whatever the other home does", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const [a, a2] = [g.camera(1, "a"), g.camera(1, "a2")];
     for (const at of [-120, -60, 0]) {
       for (const c of [a, a2]) c.watches();
@@ -373,7 +290,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("the other home hears who threw, and nothing about the camera", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const a = g.camera(1, "a");
     a.watches({ pictures: true });
     a.sees(0, -103);
@@ -383,7 +300,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("each home has room for its own devices", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     for (let i = 0; i < 15; i++) g.join("scoreboard", 1);
     expect(g.join("scoreboard", 2).state().game).not.toBeNull();
     const oneMore = () => g.join("scoreboard", 1);
@@ -391,16 +308,16 @@ describe("the cameras at two boards", () => {
   });
 
   it("no board uses up the messages of the other", () => {
-    const g = setup(x01([1, 2]), { roomBurst: 5, roomCommandsPerSecond: 1 });
+    const g = twoHomes(x01([1, 2]), { roomBurst: 5, roomCommandsPerSecond: 1 });
     for (let i = 0; i < 9; i++) g.bob.send({ type: "undo" });
     expect(g.bob.errors().at(-1)).toMatchObject({ code: "rate-limited" });
     expect(g.ann.queue({ type: "throw", dart: { segment: "T20" } })).toBe("changed");
   });
 
   it("starts no game that doesn't say who throws where", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const { boards: _, ...without } = x01([1, 2]);
-    g.bob.send({ type: "game.start", config: without });
+    g.bob.send({ type: "game.start", config: without, follows: g.bob.state().game!.id });
     expect(g.bob.errors()).toMatchObject([{ code: "invalid-config", message: "Reload this page to start a game" }]);
     expect(g.log().config.boards).toEqual([1, 2]);
   });
@@ -418,7 +335,7 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
   let a = seed * 7919;
   const random = () => (a = (a * 48271) % 2147483647) / 2147483647;
   const chance = (p: number) => random() < p;
-  const g = setup(x01(boards));
+  const g = twoHomes(x01(boards));
   type Camera = ReturnType<typeof g.camera> & { inIt: number; isOld: boolean };
   const homes = ([1, 2] as const).map((board, i) => ({
     board,

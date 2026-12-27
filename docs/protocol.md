@@ -451,8 +451,9 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 - **The camera on the TV** only goes to a screen at the same board. Each board has a picture of its own: `"video": true` in `members` is about your own board, and what is meant for the other one is dropped. A device without a board shows and sees none.
 - **`members`** has `"boards": [{ "board": 1, "name": "Ann's board" }, …]`, and `board` for each device that has one.
 - **`"boards": [1, 2]`** in the config of a game says at which board each player throws. A rematch keeps everyone at his own board. Two different boards only go in X01 and Cricket, without the computer.
-- **`follows`** in `game.start` is the id of the game on the screen, or `null`. With another game by now it is refused: both homes can press Rematch.
-- **`takes`** in `correct` and `remove` is how many later darts people were asked about. When it would take away another number, it is refused with `no-such-dart`.
+- **Each home only scores for its own board.** A `throw`, `visit` or `takeout` while the other one is up is refused with `turn-closed`, and a correction of a dart of the other home with `no-such-dart`. An `undo` only takes back what is of the own board: as long as the other home has no dart in the score, that can also be the end of the own turn. A device without a board may do nothing: `forbidden`.
+- **`follows`** in `game.start` and `game.abandon` is the id of the game on the screen, or `null`. With another game by now it is refused with `game-moved`: both homes can press Rematch. The `takeout` that starts the next leg needs an `expect` for the same reason.
+- **`takes`** in `correct` and `remove` is how many later darts people were asked about. When it would take away another number, it is refused with `no-such-dart`, and so is one without `takes` that would take away any.
 - **`"dartsLeft": [1]`** in `state` are the boards where a camera still sees the darts of a turn that is over.
 - **`{ "type": "match", "room": "Q4XN8T", "key": "…" }`** from the server means that this room plays a match with another home. Join that room, with this key.
 
