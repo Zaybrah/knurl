@@ -1381,6 +1381,10 @@
                         "segment"
                       ],
                       "additionalProperties": false
+                    },
+                    "takesNone": {
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [
@@ -1508,6 +1512,11 @@
           "maximum": 9007199254740991
         },
         "dartsOut": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "waitsForDarts": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991

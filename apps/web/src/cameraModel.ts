@@ -63,7 +63,7 @@ function reportModelError(step: string, on: string, e: unknown): void {
 }
 
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
-  visitOver: () => void;
+  visitOver: (early?: boolean) => void;
   visitBack: () => void;
   noDart: (dart: DetectedDart) => void;
   /** A new game began: what is in the board is from before it. */
@@ -195,7 +195,7 @@ export function cameraModelDetector(
       await inner.start(ctx);
     },
     stop: () => inner?.stop() ?? Promise.resolve(),
-    visitOver: () => inner?.visitOver?.(),
+    visitOver: (early) => inner?.visitOver?.(early),
     visitBack: () => inner?.visitBack?.(),
     noDart: (dart) => inner?.noDart?.(dart),
     newGame: () => inner?.visitOver?.(),

@@ -7,6 +7,9 @@ export const MIN_START_SCORE = 2;
 export const MAX_START_SCORE = 9999;
 /** A match is "first to N legs", N from 1 to MAX_LEGS. */
 export const MAX_LEGS = 11;
+/** So many turns the server allows in a leg, and in a whole match. A long 4-player match of first to 5 needs about 1,300. */
+export const MAX_TURNS_PER_LEG = 300;
+export const MAX_TURNS_PER_GAME = 1500;
 
 export interface X01Config {
   kind: "x01";

@@ -1,11 +1,30 @@
-import type { ServerMessage } from "@knurl/protocol";
+import type { GameSnapshot, ServerMessage } from "@knurl/protocol";
 import type { DetectedDart, Detector, DetectorEvent } from "@knurl/protocol/detector";
+import { isComputer } from "@knurl/rules";
 
 type Count = Required<Pick<Detector, "visitOver" | "visitBack">> & {
   newGame?(): void;
   /** `left`: how many darts the visit still has in the score. */
   noDart?(dart: DetectedDart, left: number): void;
+  /** What it sees can be from before it started. */
+  isWaiting?(): boolean;
 };
+
+interface Turn {
+  game: string;
+  turn: number;
+  /** The computer is up: nothing counts. */
+  isComputers: boolean;
+  /** Somebody can start the next leg. */
+  isLegOver: boolean;
+}
+
+const turnOf = ({ id, config, summary }: GameSnapshot): Turn => ({
+  game: id,
+  turn: summary.turnIndex,
+  isComputers: !summary.finished && isComputer(config, summary.currentPlayer),
+  isLegOver: summary.legWinner !== null,
+});
 
 /**
  * Tells the camera's own count when a person ended the visit, with Darts out here or Next on another device, and when
@@ -14,10 +33,12 @@ type Count = Required<Pick<Detector, "visitOver" | "visitBack">> & {
  * Unless this one doesn't know whether the darts are out: then the other one is the answer, also when that came first.
  * Otherwise the next player's darts would go to the visit that it still holds. Also when somebody says that it counted
  * something that was never a dart.
+ *
+ * The end of the computer's turn is like a Next: what is in the board then was never for the next turn.
  */
 export function visitEnds() {
   let counts: readonly Count[] = [];
-  let now: { game: string; turn: number } | null = null;
+  let now: Turn | null = null;
   /** The visit that the count still holds, since a person ended it. */
   let over: number | null = null;
   let unsure = false;
@@ -25,20 +46,25 @@ export function visitEnds() {
   let past: number | null = null;
   let me: string | undefined;
   let heard = false;
-  const end = (turn: number) => {
+  /** `early`: nobody has thrown in the turn that begins, so a dart that this one counted since the visit before is missing. */
+  const end = (turn: number, early = false) => {
+    // Darts that can be of an earlier turn are nobody's question.
+    const sets = early && past === null && !counts.some((c) => c.isWaiting?.());
     unsure = false;
     past = null;
     // The first one: after two Nexts in a row, one undo doesn't bring the darts of this visit back.
     over ??= turn;
-    for (const c of counts) c.visitOver();
+    for (const c of counts) c.visitOver(sets);
   };
   return {
     /** Who has to know. */
     follow: (...all: readonly Count[]) => {
       counts = all;
     },
-    /** Darts out on this phone's own page, in this turn. */
-    clear: end,
+    /** Darts out on this phone's own page, in this turn. Next leg after the computer won says nothing about the darts. */
+    clear: (turn: number) => {
+      if (!now?.isComputers || !now.isLegOver) end(turn);
+    },
     /** The camera counts again after a turn that was left to people: what is in the board is old. */
     countsAgain: () => {
       for (const c of counts) c.visitOver();
@@ -49,12 +75,18 @@ export function visitEnds() {
       if (m.type === "welcome") me = m.clientId;
       if (m.type !== "state") return;
       const before = now;
-      now = m.game && { game: m.game.id, turn: m.game.summary.turnIndex };
+      now = m.game && turnOf(m.game);
       if (now?.game !== before?.game) over = past = null;
       // A dart that was thrown just before it isn't for this game, also when the camera needs one more look to count it.
       if (heard && now && now.game !== before?.game) for (const c of counts) c.newGame?.();
       heard = true;
-      if (!now || !before || now.game !== before.game || !m.cause) return;
+      if (!now || !before || now.game !== before.game) return;
+      if (before.isComputers && m.cause?.command.type !== "undo") {
+        // When it is up again, still nothing counts. The state after its turn has no cause.
+        if (now.turn > before.turn && !now.isComputers) end(before.turn, now.turn === before.turn + 1);
+        return;
+      }
+      if (!m.cause) return;
       const { command, by, noDart } = m.cause;
       if (noDart) {
         const visit = m.game!.turns.at(-1);

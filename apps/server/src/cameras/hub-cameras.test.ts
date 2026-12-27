@@ -3263,6 +3263,30 @@ describe("a person fixes a dart on a camera's page or a remote", () => {
     expect([g.turn(), changes.at(-1)]).toEqual(["T1", false]);
   });
 
+  it("refuses to put a dart back that would take away one that was thrown since", () => {
+    const g = setup({ kind: "x01", players: ["Ann", "Bob"], startScore: 32, legs: 2 });
+    const D16 = { segment: "D16" as const };
+    g.phone.send({ type: "throw", dart: D16 });
+    g.next();
+    g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "S16" } });
+    const back = () => ({ type: "correct", turn: 0, index: 0, dart: D16, was: was(g), takesNone: true }) as const;
+    const before = back();
+    g.phone.send({ type: "throw", dart: { segment: "S3" } });
+    // It came in just before the tap.
+    g.phone.send(before);
+    expect([code(g.phone), g.turn(0)]).toEqual(["no-such-dart", "S16 S3"]);
+    // By hand people can still do it: the page asks first then.
+    g.phone.send({ type: "correct", turn: 0, index: 0, dart: D16 });
+    expect(g.turn(0)).toBe("D16");
+  });
+
+  it("puts it back when nothing was thrown since", () => {
+    const g = setup({ kind: "x01", players: ["Ann", "Bob"], startScore: 32, legs: 2 });
+    g.phone.send({ type: "throw", dart: { segment: "S16" } });
+    g.phone.send({ type: "correct", turn: 0, index: 0, dart: { segment: "D16" }, was: was(g), takesNone: true });
+    expect(g.turn(0)).toBe("D16");
+  });
+
   describe("no dart", () => {
     it("moves the others up, makes room for one more, and tells pages in words that they know", () => {
       const g = setup();

@@ -6,7 +6,7 @@ const state = (turn: number, type: string, role = "remote", game = "g1", clientI
   ({
     type: "state",
     seq: 1,
-    game: { id: game, summary: { turnIndex: turn } },
+    game: { id: game, config: { kind: "x01" }, summary: { turnIndex: turn, currentPlayer: 0 } },
     cause: { command: { type }, by: { clientId, role } },
   }) as unknown as ServerMessage;
 const dart = { type: "dart", dart: { segment: "T20" } } as const;
@@ -192,4 +192,80 @@ it("tells which one was never a dart, and how many the visit has left", () => {
   ends.received(state(1, "takeout"));
   ends.received(without(1, [{ segment: "S20" }, { segment: "S5" }]));
   expect(calls).toEqual(["over", [logo, 2]]);
+});
+
+/** Ann and the computer, which is player 1. No `type`: the server did it. */
+const played = (turn: number, currentPlayer: number, type?: string, legWinner: number | null = null, role = "remote") =>
+  ({
+    ...(state(turn, type ?? "", role) as object),
+    game: {
+      ...{ id: "g1", config: { kind: "x01", computer: { player: 1, average: 40 } } },
+      summary: { turnIndex: turn, currentPlayer, legWinner, finished: false },
+    },
+    ...(!type && { cause: undefined }),
+  }) as unknown as ServerMessage;
+
+/** `starts`: the camera may see what was there before it started. */
+function withComputer(starts = () => false) {
+  const calls: string[] = [];
+  const ends = visitEnds();
+  ends.follow({
+    visitOver: (early) => calls.push(early ? "early" : "over"),
+    visitBack: () => calls.push("back"),
+    isWaiting: starts,
+  });
+  ends.received(played(0, 0, "game.start"));
+  ends.received(played(1, 1, "takeout", null, "camera"));
+  return { ends, calls: () => calls.splice(0).join() };
+}
+
+it("clears the count when the computer's turn is over, although nobody did that, and says that those darts were early", () => {
+  const { ends, calls } = withComputer();
+  ends.event({ type: "takeout" });
+  ends.received(played(1, 1));
+  expect(calls()).toBe("");
+  ends.received(played(2, 0));
+  expect(calls()).toBe("early");
+  // An undo goes back past the whole turn.
+  ends.received(played(0, 0, "undo"));
+  expect(calls()).toBe("back");
+});
+
+it("doesn't call them early when they can be of the turn before, or after more turns than that one", () => {
+  const { ends, calls } = withComputer();
+  // Another camera ended Ann's turn, and this one hasn't seen the darts come out.
+  ends.received(played(2, 0));
+  expect(calls()).toBe("over");
+  const starts = withComputer(() => true);
+  starts.ends.event({ type: "takeout" });
+  starts.ends.received(played(2, 0));
+  expect(starts.calls()).toBe("over");
+  const away = withComputer();
+  away.ends.event({ type: "takeout" });
+  away.ends.received(played(4, 0));
+  expect(away.calls()).toBe("over");
+});
+
+it("gives the darts of a Next back when that is undone in the computer's turn", () => {
+  const { ends, calls } = withComputer();
+  ends.received(played(0, 0, "undo"));
+  ends.event(dart);
+  ends.received(played(1, 1, "takeout"));
+  ends.received(played(1, 1));
+  ends.received(played(0, 0, "undo"));
+  expect(calls()).toBe("over,back");
+});
+
+it("leaves the count alone at Next leg, until a person is up", () => {
+  const { ends, calls } = withComputer();
+  ends.event({ type: "takeout" });
+  ends.received(played(1, 1, undefined, 1));
+  ends.clear(1);
+  ends.received(played(2, 1, "takeout", null, "camera"));
+  expect(calls()).toBe("");
+  // Darts out, while it waits for them.
+  ends.clear(2);
+  expect(calls()).toBe("over");
+  ends.received(played(3, 0));
+  expect(calls()).toBe("early");
 });

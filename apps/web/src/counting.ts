@@ -1,7 +1,8 @@
 import type { CameraStatus, Member } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
-import type { GameState } from "@knurl/rules";
+import { isComputer, type GameState } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
+import { COMPUTERS_TURN, type ComputersTurn } from "./computersTurn";
 import { CHECK_DARTS } from "./format";
 import type { ShownStatus } from "./shownStatus";
 import type { SpotHint } from "./spotHints";
@@ -68,13 +69,17 @@ export function withoutOne(before: Counted, { game, turn }: Place, left: number)
 
 /**
  * Whether people entered the darts of a visit that is over, while the camera counted nothing in it and nothing since. Not
- * for a visit that someone skipped: its misses were filled in.
+ * for a visit that someone skipped: its misses were filled in. Nor for one of the computer.
  */
 export function missedVisit(id: string, game: GameState, { upTo }: Counted): boolean {
   if (upTo?.game !== id) return false;
   return [game.previousTurn, ...game.turns].some(
     (t) =>
-      t && t.turn > upTo.turn && t.turn < game.turnIndex && (t.entered !== undefined || t.darts.some((d) => !d.auto)),
+      t &&
+      !isComputer(game.log.config, t.player) &&
+      t.turn > upTo.turn &&
+      t.turn < game.turnIndex &&
+      (t.entered !== undefined || t.darts.some((d) => !d.auto)),
   );
 }
 
@@ -181,7 +186,7 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
  * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts. `leftToPeople`: it
  * counts nothing in this turn (see EmptyFirst). `anotherCounts`: another camera does (see countsTurn). `missing`: it left out
- * a dart (see dartMissing).
+ * a dart (see dartMissing). `computer`: what the computer does, when it is up.
  */
 function text({
   status,
@@ -202,6 +207,7 @@ function text({
   hint,
   maybeOut,
   missing,
+  computer,
 }: {
   status: ShownStatus;
   doubtsTwenty: boolean;
@@ -221,8 +227,16 @@ function text({
   hint: SpotHint | null;
   maybeOut: boolean;
   missing: boolean;
+  computer: ComputersTurn | null;
 }): CountingText {
-  if (doubtsTwenty) return { status: CHECK_THE_20, line: `${PRESS_HERE}${over ? "" : " Until then, tap your darts."}` };
+  if (doubtsTwenty)
+    return { status: CHECK_THE_20, line: `${PRESS_HERE}${over || computer ? "" : " Until then, tap your darts."}` };
+  if (computer) {
+    const { status: says, line } = COMPUTERS_TURN[computer];
+    // Without a view of the board that comes first.
+    if (status !== "ready" && status !== "starting") return line === undefined ? {} : { line };
+    return { status: status === "ready" ? says : "Starting", line, unsure: true };
+  }
   if (status === "starting" || (status === "ready" && waiting && settling))
     return { status: "Starting", line: `Darts don't count yet.${over ? "" : " Tap them below."}`, unsure: true };
   if (status !== "ready") return over ? {} : { line: "Tap darts below." };

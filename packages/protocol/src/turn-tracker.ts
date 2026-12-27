@@ -160,19 +160,29 @@ export class TurnTracker {
    * A person ended the visit, with or without darts still in the board. What was seen in the last frames is old: it
    * doesn't count as long as it stays, nor for a while after that. When in doubt it is old: a dart that has to be tapped
    * in is better than one for the wrong player. The next new dart starts a new visit. An empty board is still a takeout.
+   * `early`: nothing counted in it, so what was thrown since the visit before is set aside: people have to look for it.
    */
-  visitOver(): void {
+  visitOver(early = false): void {
+    const thrown = [
+      ...(this.over ? [] : this.known.map((k) => ({ ...k, seen: this.o.stableFrames - 1 }))),
+      ...this.candidates,
+    ];
     if (!this.over) this.oldBefore = this.old;
     this.over = true;
     // The empty looks from before it may have been a dart out of sight.
     if (this.unsure) this.emptyFrames = 0;
     this.unsure = this.toldAside = false;
-    this.news = [];
+    this.news = early ? thrown.map(({ x, y, seen }) => ({ x, y, seen })) : [];
     this.makeOld([this.known, ...this.recent.map((r) => this.steady(r.tips))]);
   }
 
-  /** What is in the last picture was there before the visit ended, also when this only saw it now. */
-  wasThere(): void {
+  /** What is in the last picture was there before the visit ended, also when this only saw it now. `early`: see visitOver. */
+  wasThere(early = false): void {
+    if (early) {
+      const { news } = this;
+      this.newIsOld();
+      this.news.push(...news);
+    }
     this.makeOld(this.recent.slice(-1).map((r) => this.steady(r.tips)));
   }
 

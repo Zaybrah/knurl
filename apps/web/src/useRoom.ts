@@ -42,6 +42,8 @@ export interface RoomConnection {
   fourthDart: number | null;
   /** The turn of which a camera asks whether its darts are out: it won't end by itself. */
   dartsOut: number | null;
+  /** The computer's turn, when it hasn't begun because a camera still sees the darts of the turn before. */
+  waitsForDarts: number | null;
   /** The game as the server last sent it (without queued commands). */
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
@@ -66,6 +68,8 @@ export interface RoomConnection {
   /** Takes back the last queued command if it was never sent (undo while offline). */
   unqueueLast: () => QueuedCommand | null;
   dropped: Dropped | null;
+  /** How often the server refused a correction, because it was another dart by then. */
+  dartsChanged: number;
   /** `quiet`: no message when it can't be sent, for something the user didn't do. */
   send: (command: ClientMessageInput, quiet?: boolean) => void;
 }
@@ -119,6 +123,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
   const [dartsOut, setDartsOut] = useState<number | null>(null);
+  const [waitsForDarts, setWaitsForDarts] = useState<number | null>(null);
   const testRef = useRef(false);
   const [clientId, setClientId] = useState<string | null>(null);
   const [snapshot, setSnapshotState] = useState<GameSnapshot | null>(null);
@@ -134,6 +139,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [kept] = useState<readonly PendingEntry[]>(() => (valid ? keptQueue(code) : []));
   const [pending, setPending] = useState<readonly PendingEntry[]>(kept);
   const [dropped, setDropped] = useState<Dropped | null>(null);
+  const [dartsChanged, setDartsChanged] = useState(0);
   const ws = useRef<WebSocket | null>(null);
   // The socket handlers need the queue as it is now, not as it was when they were created.
   const pendingRef = useRef<readonly PendingEntry[]>(kept);
@@ -251,6 +257,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           setSnapshot(m.game);
           setFourthDart(m.fourthDart ?? null);
           setDartsOut(m.dartsOut ?? null);
+          setWaitsForDarts(m.waitsForDarts ?? null);
           if (!synced.current) {
             synced.current = true;
             flush();
@@ -271,6 +278,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           }
           // A reply about a queued command while holding is part of the burst being resent: no news yet.
           if (i >= 0 && holding.current) return;
+          // The page says it where the dart is.
+          if (m.code === "no-such-dart") return setDartsChanged((n) => n + 1);
           setError({ message: m.message, at: Date.now() });
           if (i >= 0) {
             // Everything queued after a refused command was made on top of it, so it goes too.
@@ -395,6 +404,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     snapshot,
     fourthDart,
     dartsOut,
+    waitsForDarts,
     game,
     error: error?.message ?? null,
     pending,
@@ -404,6 +414,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     turn,
     unqueueLast,
     dropped,
+    dartsChanged,
     send,
   };
 }

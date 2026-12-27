@@ -29,6 +29,18 @@ describe("a correction that takes darts away", () => {
       "Then it's no win any more, and the darts after it go. Tap Miss again to do that.",
     );
   });
+  it("names the button of something that was never a dart", () => {
+    expect(askFirst(game("S20 D20 | S19 S7"), at(0, 1), null, null, 1000)?.text).toBe(
+      "Then it's no win any more, and the darts after it go. Tap No dart again to do that.",
+    );
+    // The turn that is on: nothing after it goes.
+    expect(askFirst(game("S20 S5 S1"), at(0, 1), null, null, 1000)).toBeNull();
+    // Not the same question as about a miss.
+    const s = game("S20 D20 | S19 S7");
+    const first = askFirst(s, at(0, 1), { segment: "MISS" }, null, 1000);
+    expect(askFirst(s, at(0, 1), null, first, 5000)).toMatchObject({ at: 5000 });
+  });
+
   it("isn't asked about when no dart goes", () => {
     expect(ask("S20 S5 S1 | S19 S7", 0, 1, "S1")).toBeUndefined();
     expect(ask("S20 D20 |", 0, 1, "S5")).toBeUndefined();

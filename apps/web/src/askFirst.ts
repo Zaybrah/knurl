@@ -29,7 +29,8 @@ export const slotKey = (game: string, turn: number, index: number) => `${game} $
 export function askFirst(
   snapshot: GameSnapshot,
   { turn, index }: { turn: number; index: number },
-  dart: Dart,
+  /** Null: it was never a dart. */
+  dart: Dart | null,
   asked: Question | null,
   now: number,
 ): Question | null {
@@ -44,10 +45,10 @@ export function askFirst(
   if (lost.darts === 0) return null;
   const what = lost.leg ?? "bust";
   const slot = slotKey(snapshot.id, turn, index);
-  const about = `${slot} ${dart.segment} ${what}`;
+  const about = `${slot} ${dart?.segment ?? "none"} ${what}`;
   if (asked?.about === about) return now - asked.at < READ_MS ? asked : null;
   // As it stands in the score, or on the button.
-  const answer = dart.segment === "MISS" ? "Miss" : dart.segment;
+  const answer = !dart ? "No dart" : dart.segment === "MISS" ? "Miss" : dart.segment;
   const text = `${WHAT[what]}, and the darts after it go. Tap ${answer} again to do that.`;
   return { slot, text, about, at: now };
 }

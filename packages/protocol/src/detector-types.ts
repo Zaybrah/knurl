@@ -21,7 +21,8 @@ export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "err
  * sight without anybody in front of the board. So the visit goes on until it sees more, or a person ends it. False when
  * that is over; after `visitOver` it isn't said. `goneFor`: for how long it hasn't seen them, in ms. `again`: it begins
  * again in the middle of a visit, after it couldn't count for a while.
- * `aside`: there is a new dart that it doesn't count, because nobody saw the board for a while and it can be anyone's. When
+ * `aside`: there is a new dart that it doesn't count, because nobody saw the board for a while and it can be anyone's, or
+ * because it was thrown before the turn began. When
  * that ended the visit, it comes after the takeout. Said for each time. False once the board is empty; after `visitOver`
  * that isn't said.
  */
@@ -55,8 +56,11 @@ export interface Detector<Video = unknown> {
   readonly needsCamera: boolean;
   start(ctx: DetectorContext<Video>): Promise<void>;
   stop(): Promise<void>;
-  /** A person ended the visit. What is in the board now is old: it isn't counted again while it stays there. */
-  visitOver?(): void;
+  /**
+   * A person ended the visit. What is in the board now is old: it isn't counted again while it stays there. `early`: it was
+   * a turn in which nothing counts, and a dart that was thrown in it is set aside (see `aside`).
+   */
+  visitOver?(early?: boolean): void;
   /** That was undone: the darts are those of the visit again. */
   visitBack?(): void;
   /** A person says that this dart of the visit was never one. It isn't counted again, and the visit has room for one more. */
