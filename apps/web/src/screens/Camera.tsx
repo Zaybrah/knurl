@@ -402,8 +402,13 @@ export function Camera({ code }: { code: string }) {
       <div className="remote-board" aria-disabled={!canTap}>
         <Board
           onSelect={canTap ? (s) => tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
-          hit={current?.darts.at(-1) ? [current.darts.at(-1)!.segment] : []}
-          label="Dartboard. Tap where the dart landed."
+          // Not while somebody fixes a dart: that can be another one.
+          hit={current?.darts.at(-1) && !fix.selected ? [current.darts.at(-1)!.segment] : []}
+          label={
+            fix.selected
+              ? `Dartboard. Tap where dart ${fix.selected.index + 1} landed.`
+              : "Dartboard. Tap where the dart landed."
+          }
         />
       </div>
       {fix.selected ? (

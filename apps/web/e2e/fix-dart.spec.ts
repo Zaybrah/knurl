@@ -405,6 +405,17 @@ for (const [name, viewport] of [
       await noProblems(p.camera, what);
       await shot(p.camera, `camera-${what}-${name}`);
     };
+    // The last dart is marked, but not while another one is being fixed.
+    const board = (which: string) => p.camera.getByLabel(`Dartboard. Tap where ${which} landed.`);
+    const marked = p.camera.locator(".k-board .is-hit");
+    await expect(board("the dart")).toBeVisible();
+    await expect(marked.first()).toHaveAttribute("data-segment", "S1");
+    await slot(p.camera, 1).click();
+    await expect(board("dart 1")).toBeVisible();
+    await expect(marked).toHaveCount(0);
+    await slot(p.camera, 1).click();
+    await expect(board("the dart")).toBeVisible();
+    await expect(marked.first()).toHaveAttribute("data-segment", "S1");
     await slot(p.camera, 2).click();
     await says("Fix dart 2", "Press what it was, or tap the board.", "answers");
     // A double tap on where Darts out comes back.
