@@ -27,7 +27,7 @@ describe("the cameras at two boards", () => {
   });
 
   it("only its own home hears that a camera keeps seeing something in the board", () => {
-    const g = setup(x01([1, 2]));
+    const g = twoHomes(x01([1, 2]));
     const a = g.camera(1, "a");
     const [annsTv, bobsTv, nowhere] = [g.join("scoreboard", 1), g.join("scoreboard", 2), g.join("scoreboard")];
     const lists = ({ inbox }: typeof annsTv) => inbox.flatMap((m) => (m.type === "members" ? [m.members] : []));
