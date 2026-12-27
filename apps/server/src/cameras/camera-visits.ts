@@ -1,5 +1,5 @@
 import type { CameraStatus, GameCommand } from "@knurl/protocol";
-import { DARTS_PER_TURN, dartsIn, isComputer, type Dart, type GameState } from "@knurl/rules";
+import { boardOf, DARTS_PER_TURN, dartsIn, isComputer, type Dart, type GameConfig, type GameState } from "@knurl/rules";
 import { RULES } from "./rules";
 import type { Sighting } from "./sighting";
 import { VisitMerge } from "./visit-merge";
@@ -77,10 +77,17 @@ const dartsOf = (s: GameState): readonly Dart[] => {
   return Array.isArray(turn) ? turn : [];
 };
 
+/** Whether somebody throws his darts in this board. `board`: undefined when there is only one. Nobody throws for the computer. */
+export const throwsAt = (config: GameConfig, player: number, board: number | undefined): boolean =>
+  !isComputer(config, player) && (board === undefined || boardOf(config, player) === board);
+
 /**
- * What a room's cameras have reported in the current and the previous turn, which turn each camera is looking at
+ * What the cameras at one board have reported in the current and the previous turn, which turn each camera is looking at
  * and whether it can see the board. In memory only: after a restart a camera's earlier darts are matched by
  * position alone.
+ *
+ * In a match between two homes there is one for each board, and it only hears of its own turns. In a turn at the other
+ * board nothing that these cameras see counts, as in one of the computer.
  */
 export class CameraVisits {
   private readonly merges = new Map<number, VisitMerge>();
@@ -105,6 +112,21 @@ export class CameraVisits {
   private readonly early = new Map<string, Early>();
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
+
+  /** `board`: which one in a match between two homes. Undefined when there is only one. */
+  constructor(private readonly board?: number) {}
+
+  /** Whether this turn is played at this board. With one board every turn is, also one of the computer. */
+  private isOwn({ log, turns }: GameState, turn: number): boolean {
+    return this.board === undefined || boardOf(log.config, turns[turn]?.player ?? -1) === this.board;
+  }
+
+  /** The turn at this board before this one, or -1. */
+  private turnBefore(state: GameState, turn: number): number {
+    let before = turn - 1;
+    while (before >= 0 && !this.isOwn(state, before)) before--;
+    return before;
+  }
 
   /**
    * The camera's visit this command belongs to, and its turn (-1 when that is over for good). With several
@@ -131,6 +153,14 @@ export class CameraVisits {
     const last = this.views.get(camera);
     // In a new game it starts afresh, also when darts of the old one are still in the board.
     const known = last?.game === game || expected === -1 ? last : undefined;
+    // Between two homes darts often stay in the board during the other one's turn. When they come out after that, in the
+    // next turn here, they are still of the turn that they were thrown in.
+    if (this.board !== undefined && cmd.type === "takeout") {
+      if (known?.visit === visit && known.turn < expected) return { camera, visit, turn: known.turn, isNew: false };
+      // Or they were thrown while the other home was up.
+      if (known?.visit !== visit && this.early.get(camera)?.visit === visit)
+        return { camera, visit, turn: -1, isNew: false };
+    }
     if (known && visit <= known.visit && (!alone || known.seenAgain || known.dropped)) {
       known.member = member;
       // A visit from before the one we know is over, and so is one made for a game that has since been replaced.
@@ -253,28 +283,28 @@ export class CameraVisits {
     if (known?.visit === view.visit) Object.assign(known, { out: now, waits });
   }
 
-  /** A camera saw this dart in this turn of the computer. */
-  threwEarly({ id, visit }: { id: string; visit: number }, sighting: Sighting, turn: number): void {
+  /** A camera saw this dart in this turn of the computer, or of the other board. */
+  threwEarly({ id, visit }: { id: string; visit: number }, sighting: Sighting, state: GameState, turn: number): void {
     const known = this.early.get(id);
     const before = known?.visit === visit ? known : { darts: [], queued: false };
     // One more than a visit has says enough.
     const darts = [...before.darts, sighting].slice(0, DARTS_PER_TURN + 1);
-    const areOld = this.areFromBefore({ id, visit }, darts, turn, sighting.at);
+    const areOld = this.areFromBefore({ id, visit }, darts, this.turnBefore(state, turn), sighting.at);
     this.early.delete(id);
     this.early.set(id, { visit, darts, queued: before.queued || sighting.queued === true, areOld });
     if (this.early.size > MAX_VIEWS) this.early.delete(this.early.keys().next().value!);
   }
 
   /**
-   * Whether these are the darts of the turn before this one, which people tapped or another camera saw, and this one
+   * Whether these are the darts of `turn`, the one before this one, which people tapped or another camera saw, and this one
    * sees only now. All of them: with one that differs it can be a new visit. And not once another camera saw them come
    * out, apart from a report on its way.
    */
   private areFromBefore(view: { id: string; visit: number }, darts: Sighting[], turn: number, now: number): boolean {
     const isOut = [...this.views].some(
-      ([id, v]) => id !== view.id && v.turn === turn - 1 && v.out !== undefined && now - v.out > CROSSED_MS,
+      ([id, v]) => id !== view.id && v.turn === turn && v.out !== undefined && now - v.out > CROSSED_MS,
     );
-    return !isOut && (this.merges.get(turn - 1)?.hasAll(view.id, view.visit, darts) ?? false);
+    return !isOut && (this.merges.get(turn)?.hasAll(view.id, view.visit, darts) ?? false);
   }
 
   /**
@@ -449,10 +479,10 @@ export class CameraVisits {
     if (state.finished) return undefined;
     const now = state.log.turns[state.turnIndex];
     const turns = [state.turnIndex];
-    const isPersons = (t: { player: number }) => !isComputer(state.log.config, t.player);
-    const before = state.turns.slice(0, -1).findLast(isPersons);
+    const isHere = (t: { player: number }) => throwsAt(state.log.config, t.player, this.board);
+    const before = state.turns.slice(0, -1).findLast(isHere);
     const isEmpty = Array.isArray(now) && now.length === 0;
-    if (before && (isEmpty || !isPersons(state.turns.at(-1)!))) turns.push(before.turn);
+    if (before && (isEmpty || !isHere(state.turns.at(-1)!))) turns.push(before.turn);
     return turns.find((t) => this.merges.get(t)?.hasFourthDart);
   }
 
@@ -491,12 +521,11 @@ export class CameraVisits {
     if (view) Object.assign(view, { sawOut: turn, waits: false });
   }
 
-  /** Not when the computer's turn ends: that says nothing about who throws. */
+  /** Not when the computer's turn ends, or one at the other board: that says nothing about who throws here. */
   turnEnded(turn: number): void {
     this.lost = false;
     for (const v of this.views.values()) if (v.sawOut === turn && v.turn === turn) v.turn = turn + 1;
   }
-
   newGame(now: number): void {
     const last = [...this.merges].sort(([a], [b]) => b - a).find(([, merge]) => merge.darts.length > 0);
     this.before = last ? { merge: last[1], at: now } : null;
@@ -508,7 +537,7 @@ export class CameraVisits {
     this.turn = { index: -1, since: 0 };
   }
 
-  /** The game changed: notes when a turn begins. */
+  /** The game changed: notes when a turn begins. Only for one at this board. */
   turnIs(index: number, now: number): void {
     // Somebody ended the turn that goes on.
     if (index > this.turn.index) this.nobodys = false;
@@ -527,8 +556,17 @@ export class CameraVisits {
           ? { ...cmd, dart: { segment: "MISS" as const } }
           : null;
     const takenOut = cmd.type === "remove" && !fixed;
-    if (fixed || takenOut || cmd.type === "throw" || cmd.type === "visit" || (cmd.type === "undo" && sameTurn)) {
-      const turn = fixed?.turn ?? before.turnIndex;
+    const isBack = after.turnIndex < before.turnIndex;
+    const turn = fixed?.turn ?? before.turnIndex;
+    // Only about a turn at the other board.
+    if (!isBack && !this.isOwn(before, turn)) return;
+    /** Whether the turn that is on now is played here. */
+    const isOn = this.isOwn(after, after.turnIndex);
+    /** Darts of a turn that is gone, that can still be in the board. Before the cameras are told of the change. */
+    const left = fixed && isBack ? this.leftIn(before, after.turnIndex) : 0;
+    const touches =
+      fixed || takenOut || cmd.type === "throw" || cmd.type === "visit" || (cmd.type === "undo" && sameTurn);
+    if (touches) {
       this.touches.push({ turn, seq, at, camera: cmd.type === "throw" ? cmd.view?.id : undefined });
       this.touches = this.touches.slice(-MAX_TOUCHES);
     }
@@ -544,20 +582,14 @@ export class CameraVisits {
     if (cmd.type === "undo" && sameTurn) this.merges.get(before.turnIndex)?.undoLast();
     if (takenOut) this.current(before).takenOut(cmd.index);
     // Someone wants to go on with this visit: a takeout from before that no longer ends it.
-    if (cmd.type === "undo" || after.turnIndex < before.turnIndex)
-      for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;
-    // The computer's darts are only in the score.
-    const inBoard = isComputer(before.log.config, before.currentPlayer)
-      ? 0
-      : dartsIn(before.log.turns[before.turnIndex]!);
-    if (fixed && after.turnIndex < before.turnIndex && inBoard > 0) {
+    if (cmd.type === "undo" || isBack) for (const v of this.views.values()) if (v.out !== undefined) v.turn = -1;
+    if (left > 0) {
       this.nobodys = true;
       for (const v of this.views.values()) Object.assign(v, { turn: -1, dropped: true });
     }
-    if (fixed && after.turnIndex < before.turnIndex)
-      this.reopened = { turn: after.turnIndex, from: before.turnIndex, seq };
+    if (fixed && isBack) this.reopened = { turn: after.turnIndex, from: before.turnIndex, seq };
     // Nothing can be added to a complete turn. So then the darts that come out end it, whoever they were.
-    if (this.nobodys && after.turnClosed) {
+    if (this.nobodys && after.turnClosed && isOn) {
       this.nobodys = false;
       for (const v of this.views.values())
         if (v.dropped && v.out === undefined) Object.assign(v, { turn: after.turnIndex, dropped: false });
@@ -565,7 +597,21 @@ export class CameraVisits {
     // A turn that was undone doesn't exist any more: what the cameras see now belongs to the one that is back.
     for (const v of this.views.values()) if (v.turn > after.turnIndex) v.turn = after.turnIndex;
     for (const turn of this.merges.keys()) if (turn > after.turnIndex) this.merges.delete(turn);
-    if (after.turnIndex < before.turnIndex) this.current(after, true);
+    if (isBack && isOn) this.current(after, true);
     this.merges.get(after.turnIndex)?.align(dartsOf(after));
+  }
+
+  /**
+   * How many darts can still be in this board, of the turns after `turn` that a correction took away. With one board those
+   * are the ones of the turn that was on. With two it can also be a turn before that, until a camera saw them come out.
+   */
+  private leftIn(before: GameState, turn: number): number {
+    // The computer's darts are only in the score.
+    const isHere = (i: number) => throwsAt(before.log.config, before.turns[i]?.player ?? -1, this.board);
+    if (this.board === undefined) return isHere(before.turnIndex) ? dartsIn(before.log.turns[before.turnIndex]!) : 0;
+    let last = before.turnIndex;
+    while (last > turn && !isHere(last)) last--;
+    const isOut = [...this.views.values()].some((v) => v.turn === last && v.out !== undefined);
+    return last > turn && !isOut ? dartsIn(before.log.turns[last]!) : 0;
   }
 }

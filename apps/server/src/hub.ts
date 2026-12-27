@@ -22,6 +22,7 @@ import {
   GameError,
   MAX_TURNS_PER_GAME,
   maxTurnsPerLeg,
+  boardOf,
   computerStep,
   correctDart,
   removeDart,
@@ -39,7 +40,7 @@ import {
   type GameLog,
   type Turn,
 } from "@knurl/rules";
-import { CameraVisits, type Question } from "./cameras/camera-visits";
+import { CameraVisits, throwsAt, type Question } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
 import type { JoinGate } from "./join-limit";
 import { MinuteLimit } from "./minute-limit";
@@ -70,7 +71,8 @@ interface Room {
    */
   members: Map<string, { conn: Connection; member: Member; joined: number; wantsVideo?: boolean }>;
   game: { id: string; log: GameLog } | null;
-  cameras: CameraVisits;
+  /** What belongs to each board in a match between two homes, and otherwise only under undefined. */
+  parts: Map<number | undefined, Part>;
   /** Set while a takeout waits, for when it no longer has to. */
   waiting?: ReturnType<typeof setTimeout>;
   seq: number;
@@ -92,7 +94,12 @@ interface Room {
    */
   videos: Map<number | undefined, string>;
   toldVideos: Map<number | undefined, string>;
-  /** Room-wide budget for game commands, shared by all members. */
+}
+
+/** One home doesn't hold up the other: each has its own cameras and its own budget. */
+interface Part {
+  cameras: CameraVisits;
+  /** For game commands, shared by all members at this board. */
   tokens: number;
   refilledAt: number;
 }
@@ -194,6 +201,7 @@ export const CLOSE = { ...CLOSE_CODES, later: 1013 } as const;
 
 const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
 const COMPUTER_THROWS = "The computer is throwing";
+const OTHERS_THROW = "The other board is up";
 /** Ops remembered per game (far more than a phone queues while offline), and games remembered. */
 const OPS_PER_GAME = 128;
 const GAMES_WITH_OPS = 1000;
@@ -392,12 +400,12 @@ export class Hub {
           // The device can come from another server, where the game went on.
           if (known) this.refresh(known);
           const room = this.room(msg.room);
-          if (room.members.size >= MAX_MEMBERS_PER_ROOM) {
+          const board = msg.key === undefined ? undefined : this.matches?.boardOf(room.code, msg.key);
+          if ([...room.members.values()].filter((d) => d.member.board === board).length >= MAX_MEMBERS_PER_ROOM) {
             error("forbidden", "This room is full", msg.id);
             if (room.members.size === 0) this.rooms.delete(room.code);
             return conn.close(CLOSE.roomFull, "room full");
           }
-          const board = msg.key === undefined ? undefined : this.matches?.boardOf(room.code, msg.key);
           const member: Member = {
             ...{ clientId: this.ids.client(), role: msg.role, ...(msg.name && { name: msg.name }) },
             ...(board !== undefined && { board }),
@@ -434,7 +442,8 @@ export class Hub {
         if (msg.type === "camera.status") {
           if (member.role !== "camera") return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
           const doubts = msg.doubtsDartsOut === true || msg.asksDartsOut === true;
-          room.cameras.setStatus(member.clientId, msg.status, msg.view, this.now(), this.question(room, msg), doubts);
+          const { cameras } = this.partOf(room, member.board);
+          cameras.setStatus(member.clientId, msg.status, msg.view, this.now(), this.question(room, msg), doubts);
           // Telling the room is a message to everyone, so it draws on the room's budget, but never on the half that is
           // left for darts. If it has to wait, the camera's next status tells it.
           const status = msg.status === "off" ? undefined : msg.status;
@@ -453,7 +462,7 @@ export class Hub {
             member.camera?.leavesTurn !== leavesTurn ||
             member.camera?.missesDart !== missesDart ||
             room.videos.get(member.board) !== room.toldVideos.get(member.board);
-          if (isNews && this.roomAllows(room, this.roomBurst / 2)) {
+          if (isNews && this.roomAllows(room, member.board, this.roomBurst / 2)) {
             if (status)
               member.camera = {
                 ...{ status, ...(pictures && { pictures }) },
@@ -471,7 +480,8 @@ export class Hub {
           this.endWaitingVisit(room);
           this.letComputerPlay(room);
           if (this.waitsForDarts(room) !== room.toldWaits) this.tellAsides(room);
-          if (this.dartsOut(room) !== room.toldOut && this.roomAllows(room, this.roomBurst / 2)) this.tellAsides(room);
+          if (this.dartsOut(room) !== room.toldOut && this.roomAllows(room, member.board, this.roomBurst / 2))
+            this.tellAsides(room);
           return;
         }
         const isOwnCorrection =
@@ -482,7 +492,7 @@ export class Hub {
         const op = isQueueable(msg) && msg.op !== undefined ? msg.op : null;
         // Sent again after a lost connection, but already applied: confirm it, change nothing.
         if (op !== null && this.opGames.get(op)?.room === room.code) return conn.send({ type: "ack", op });
-        if (!this.roomAllows(room)) return error("rate-limited", "This room is busy; slow down", msg.id);
+        if (!this.roomAllows(room, member.board)) return error("rate-limited", "This room is busy; slow down", msg.id);
         let cause: Cause | null = msg.type === "remove" ? null : msg;
         let noDart: Dart | undefined;
         try {
@@ -506,26 +516,31 @@ export class Hub {
           if (member.role === "camera" && isReport(msg)) {
             // First what was due by now, so this dart never lands on a visit that should be over.
             this.endWaitingVisit(room);
-            // The camera whose takeout waits sees a dart that isn't from that visit: the takeout was real.
-            if (msg.type === "throw" && room.game) {
+            const { cameras } = this.partOf(room, member.board);
+            // The camera whose takeout waits sees a dart that isn't from that visit: the takeout was real. Not when the next
+            // player is at the other board: then the dart is still of this one.
+            if (msg.type === "throw" && room.game && this.isUpNext(room, member.board)) {
               const s = gameState(room.game.log);
               const sighting = { ...msg.dart, at: this.now() };
-              if (room.cameras.isNextPlayers(msg.view, sighting, s, room.game.id)) this.endVisit(room, member);
+              if (cameras.isNextPlayers(msg.view, sighting, s, room.game.id)) this.endVisit(room, member);
             }
-            if (this.computerIsUp(room) && !isTap(msg)) {
-              // Whatever it sees, the computer didn't throw it. That the board is empty is good to know.
-              if (msg.type === "takeout" && msg.view) room.cameras.sawOutLater(msg.view, this.now());
+            const isElsewhere = this.isElsewhere(room, member.board);
+            if ((this.computerIsUp(room) || isElsewhere) && !isTap(msg)) {
+              // Whatever it sees, the computer or the other home didn't throw it. That the board is empty is good to know.
+              if (msg.type === "takeout" && msg.view) cameras.sawOutLater(msg.view, this.now());
               const view = msg.view ?? { id: member.clientId, visit: 0 };
               const seen = msg.view?.seq;
               const queued = seen !== undefined && seen < room.members.get(member.clientId)!.joined;
               if (msg.type === "throw") {
                 const sighting = { ...msg.dart, at: this.now(), ...(queued && { queued }) };
-                room.cameras.threwEarly(view, sighting, gameState(room.game!.log).turnIndex);
-              } else if (hasPeople(room.game!.log)) room.cameras.earlyOut(view, queued);
+                const s = gameState(room.game!.log);
+                cameras.threwEarly(view, sighting, s, s.turnIndex);
+              } else if (hasPeople(room.game!.log, member.board)) cameras.earlyOut(view, queued);
               if (op !== null) {
                 this.rememberOp(room.code, room.game!.id, op, true);
                 conn.send({ type: "ack", op, result: "late" });
-              } else if (msg.type === "throw") error("turn-closed", COMPUTER_THROWS, msg.id);
+              } else if (msg.type === "throw")
+                error("turn-closed", isElsewhere ? OTHERS_THROW : COMPUTER_THROWS, msg.id);
               this.letComputerPlay(room);
               return this.tellAsides(room);
             }
@@ -546,10 +561,12 @@ export class Hub {
             const test = msg.type === "game.start" && this.isTestEvening(room, false);
             this.apply(room, msg);
             if (msg.type === "game.start") {
-              room.cameras.newGame(this.now());
+              for (const { cameras } of room.parts.values()) cameras.newGame(this.now());
               if (test) this.tests!.gameStarted(room.game!.id);
             } else if (before && room.game) {
-              room.cameras.changed(msg, before, gameState(room.game.log), room.seq + 1, this.now());
+              const after = gameState(room.game.log);
+              for (const { cameras } of room.parts.values())
+                cameras.changed(msg, before, after, room.seq + 1, this.now());
             }
             if (msg.type === "remove") {
               cause = asKnown(msg, before!.turnIndex);
@@ -577,7 +594,7 @@ export class Hub {
         gate?.wasIn(room.code);
         this.wantsVideo(room, member.clientId, false);
         room.members.delete(member.clientId);
-        room.cameras.left(member.clientId);
+        room.parts.get(member.board)?.cameras.left(member.clientId);
         if (room.members.size === 0) {
           // With nobody there it stops. Who comes back finds the game where it was.
           clearTimeout(room.computer?.timer);
@@ -637,16 +654,50 @@ export class Hub {
   }
 
   /**
-   * Every member's commands draw on one budget per room, so a full room cannot flood the server. `keep`: how much of
-   * it has to be left.
+   * Every member's commands draw on one budget per room, so a full room cannot flood the server. In a match between two
+   * homes each board has its own. `keep`: how much of it has to be left.
    */
-  private roomAllows(room: Room, keep = 0): boolean {
+  private roomAllows(room: Room, board: number | undefined, keep = 0): boolean {
     const t = this.now();
-    room.tokens = Math.min(this.roomBurst, room.tokens + ((t - room.refilledAt) / 1000) * this.roomPerSecond);
-    room.refilledAt = t;
-    if (room.tokens < 1 + keep) return false;
-    room.tokens -= 1;
+    const part = this.partOf(room, board);
+    part.tokens = Math.min(this.roomBurst, part.tokens + ((t - part.refilledAt) / 1000) * this.roomPerSecond);
+    part.refilledAt = t;
+    if (part.tokens < 1 + keep) return false;
+    part.tokens -= 1;
     return true;
+  }
+
+  private partOf(room: Room, board: number | undefined): Part {
+    let part = room.parts.get(board);
+    if (!part) {
+      part = { cameras: new CameraVisits(board), tokens: this.roomBurst, refilledAt: this.now() };
+      room.parts.set(board, part);
+    }
+    return part;
+  }
+
+  /** The board where the player throws who is up, or undefined when there is only one. */
+  private boardUp(room: Room): number | undefined {
+    if (!room.game || !this.boardsOf(room)) return undefined;
+    const { log, currentPlayer } = gameState(room.game.log);
+    return boardOf(log.config, currentPlayer);
+  }
+
+  /** The cameras at that board. */
+  private camerasUp(room: Room): CameraVisits {
+    return this.partOf(room, this.boardUp(room)).cameras;
+  }
+
+  /** Whether the other board is up. A device without a board is always elsewhere in a match between two homes. */
+  private isElsewhere(room: Room, board: number | undefined): boolean {
+    return room.game !== null && this.boardUp(room) !== board;
+  }
+
+  /** Whether the player after this one throws at this board. */
+  private isUpNext(room: Room, board: number | undefined): boolean {
+    if (!room.game || !this.boardsOf(room)) return true;
+    const { log, currentPlayer } = gameState(room.game.log);
+    return boardOf(log.config, (currentPlayer + 1) % log.config.players.length) === board;
   }
 
   private room(code: string): Room {
@@ -658,14 +709,12 @@ export class Hub {
         code,
         members: new Map(),
         game: g ? { id: g.id, log: g.log } : null,
-        cameras: new CameraVisits(),
+        parts: new Map(),
         seq: this.now(),
         visitSince: this.now(),
         toldTest: false,
         videos: new Map(),
         toldVideos: new Map(),
-        tokens: this.roomBurst,
-        refilledAt: this.now(),
       };
       this.rooms.set(code, room);
     }
@@ -684,7 +733,7 @@ export class Hub {
     if (same) return false;
     room.game = saved ? { id: saved.id, log: saved.log } : null;
     // As after a restart: what the cameras saw was about the game as this server knew it.
-    room.cameras = new CameraVisits();
+    for (const [board, part] of room.parts) part.cameras = new CameraVisits(board);
     this.gameChanged(room);
     return true;
   }
@@ -695,7 +744,10 @@ export class Hub {
     // Both leave the game that is on: only when that is the one on the screen of who asks.
     if ((cmd.type === "game.start" || cmd.type === "game.abandon") && this.refresh(room)) throw moved();
     if (cmd.type === "game.start") {
-      if (cmd.config.boards) throw new GameError("invalid-config", "This room has one board");
+      const isMatch = this.boardsOf(room) !== null;
+      if (cmd.config.boards && !isMatch) throw new GameError("invalid-config", "This room has one board");
+      // A page that doesn't know about boards: nobody can say who throws where.
+      if (!cmd.config.boards && isMatch) throw new GameError("invalid-config", "Reload this page to start a game");
       const log = newGame(cmd.config);
       const abandon = room.game && !gameState(room.game.log).finished ? room.game.id : null;
       const id = this.ids.game();
@@ -791,7 +843,7 @@ export class Hub {
       return undefined;
     const now = this.now();
     if (now - computer.since >= COMPUTER_MS.dartsOut) return undefined;
-    return room.cameras.dartsLeftIn(turnIndex - 1, game.id, now) ? turnIndex : undefined;
+    return this.camerasUp(room).dartsLeftIn(turnIndex - 1, game.id, now) ? turnIndex : undefined;
   }
 
   /** Whether a person's Next says that the darts are out for which the computer waits. */
@@ -885,34 +937,37 @@ export class Hub {
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
     const s = gameState(game.log);
+    const { board } = room.members.get(member)!.member;
+    const { cameras } = this.partOf(room, board);
     const connected = (id: string) => room.members.has(id);
     if (cmd.type === "takeout" && !cmd.view) {
-      if (room.cameras.alreadyEnded(member, s, game.id, connected)) return { result: "late" };
-      if (room.cameras.areNobodys && !isTap(cmd)) {
-        room.cameras.boardIsEmpty(s.turnIndex);
+      if (cameras.alreadyEnded(member, s, game.id, connected)) return { result: "late" };
+      if (cameras.areNobodys && !isTap(cmd)) {
+        cameras.boardIsEmpty(s.turnIndex);
         return { result: "late" };
       }
       // Also "Darts out" tapped on a camera page: it doesn't make that phone a camera that is watching, and as a
       // person's choice it never waits for one that is.
-      room.cameras.boardIsEmpty(s.turnIndex);
+      cameras.boardIsEmpty(s.turnIndex);
       this.apply(room, cmd);
-      room.cameras.turnEnded(s.turnIndex);
+      cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
     const now = this.now();
-    const othersWatching = room.cameras.othersWatching(member, game.id, now, connected);
+    const othersWatching = cameras.othersWatching(member, game.id, now, connected);
     const { expect } = cmd;
     const joined = room.members.get(member)?.joined ?? 0;
     const seen = cmd.view?.seq;
     const queued = seen !== undefined && seen < joined;
-    if (cmd.type === "takeout" && queued && !othersWatching && expect?.game === game.id && hasPeople(game.log)) {
-      room.cameras.wasAway(expect.turn, s.turnIndex, seen);
+    if (cmd.type === "takeout" && queued && !othersWatching && expect?.game === game.id && hasPeople(game.log, board)) {
+      cameras.wasAway(expect.turn, s.turnIndex, seen);
     }
-    const visit = room.cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
+    const visit = cameras.visitOf(member, cmd, game.id, s.turnIndex, !othersWatching);
     // Behind a report that was refused. For a camera that was offline that may be a takeout that didn't happen, and
     // then this is about an earlier player's darts. Another camera knows better; without one, this is all there is.
     const others = [...room.members.values()].some(
-      ({ member: m }) => m.role === "camera" && m.clientId !== member && !room.cameras.isOff(m.clientId),
+      ({ member: m }) =>
+        m.role === "camera" && m.board === board && m.clientId !== member && !cameras.isOff(m.clientId),
     );
     const afterMissing =
       (seen === undefined || (queued && others)) &&
@@ -920,23 +975,23 @@ export class Hub {
       !this.opApplied(game.id, expect.after);
     const unsure = queued && afterMissing;
     const isCurrent = visit.turn === s.turnIndex;
-    const outdated = isCurrent && room.cameras.isOutdated(cmd.view, s.turnIndex, joined, now);
+    const outdated = isCurrent && cameras.isOutdated(cmd.view, s.turnIndex, joined, now);
     if (cmd.type === "takeout") {
       // Also when it comes too late to end anything: this camera no longer sees those darts.
-      room.cameras.tookOut(cmd.view!, now, isCurrent && !unsure);
+      cameras.tookOut(cmd.view!, now, isCurrent && !unsure);
       // Not this player's darts, perhaps. The other camera sees the real takeout itself.
       if (unsure) return { result: "late", unsure };
-      const due = room.cameras.takeoutDue(s, game.id, now);
-      if (due || !isCurrent || !othersWatching) room.cameras.boardIsEmpty(visit.turn);
-      if (outdated && !s.turnClosed && room.cameras.hasTurnedAway(visit.camera)) {
+      const due = cameras.takeoutDue(s, game.id, now);
+      if (due || !isCurrent || !othersWatching) cameras.boardIsEmpty(visit.turn);
+      if (outdated && !s.turnClosed && cameras.hasTurnedAway(visit.camera)) {
         // The dart that wasn't added would become a miss, and the next player would be up.
-        room.cameras.leftToPerson(visit.camera, s.turnIndex);
+        cameras.leftToPerson(visit.camera, s.turnIndex);
         return { result: "late" };
       }
       // Without darts there is nothing to take out: they were undone, or the visit was ended by hand.
       const nothing = s.finished || (!s.turnClosed && dartsIn(s.log.turns[s.turnIndex]!) === 0);
-      if ((nothing || !isCurrent) && hasPeople(game.log)) room.cameras.earlyOut(cmd.view!, queued);
-      if (nothing && isCurrent) room.cameras.nothingToEnd(cmd.view!);
+      if ((nothing || !isCurrent) && hasPeople(game.log, board)) cameras.earlyOut(cmd.view!, queued);
+      if (nothing && isCurrent) cameras.nothingToEnd(cmd.view!);
       if (!isCurrent || nothing) return { result: "late" };
       if (!due) {
         this.lookAgainLater(room);
@@ -944,28 +999,28 @@ export class Hub {
       }
       // The darts it saw are gone however many the game has by now, so `expect.darts` doesn't matter.
       this.apply(room, { type: "takeout" });
-      room.cameras.turnEnded(s.turnIndex);
+      cameras.turnEnded(s.turnIndex);
       return { cause: cmd };
     }
     const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
-    // From a turn of the computer that is over by now.
+    // From a turn of the computer, or of the other board, that is over by now.
     const thrower = expect?.game === game.id ? s.turns[expect.turn]?.player : undefined;
-    if (cmd.view && !isCurrent && thrower !== undefined && isComputer(game.log.config, thrower))
-      room.cameras.threwEarly(cmd.view, sighting, expect!.turn);
+    if (cmd.view && !isCurrent && thrower !== undefined && !throwsAt(game.log.config, thrower, board))
+      cameras.threwEarly(cmd.view, sighting, s, expect!.turn);
     // Made for the last game, so this camera knows that dart: what it sees beside it from now on is a new one.
-    if (expect && expect.game !== game.id) room.cameras.isFromLastGame(visit.camera, visit.visit, sighting);
+    if (expect && expect.game !== game.id) cameras.isFromLastGame(visit.camera, visit.visit, sighting);
     if (cmd.view && !isCurrent) return { result: "late" };
 
     const moved = () => new HubError("game-moved", "The game moved on before this was sent");
     if (!cmd.view && expect && (afterMissing || expect.game !== game.id || expect.turn !== s.turnIndex)) throw moved();
-    if (!cmd.view && room.cameras.areNobodys) throw moved();
+    if (!cmd.view && cameras.areNobodys) throw moved();
     // Made without knowing the darts that are there now: it can be one of them, but not a new one.
     const crossed = !cmd.view && expect !== undefined && expect.darts !== dartsIn(s.log.turns[s.turnIndex]!);
-    if (cmd.view && visit.isNew && room.cameras.isFromLastTurn(cmd.view.id, sighting, s, game.id)) {
+    if (cmd.view && visit.isNew && cameras.isFromLastTurn(cmd.view.id, sighting, s, game.id)) {
       return { result: "late" };
     }
-    if (room.cameras.isFromLastGame(visit.camera, visit.visit, sighting)) return { result: "late" };
-    const merge = room.cameras.current(s);
+    if (cameras.isFromLastGame(visit.camera, visit.visit, sighting)) return { result: "late" };
+    const merge = cameras.current(s);
     const open = !s.finished && !s.turnClosed;
     const { changes, outcome } = merge.report(visit.camera, sighting, {
       open,
@@ -977,7 +1032,7 @@ export class Hub {
       ...(cmd.view?.dart !== undefined && { dart: cmd.view.dart }),
     });
     if (outdated && !unsure && outcome === "late") {
-      if (open) room.cameras.turnAway(visit.camera);
+      if (open) cameras.turnAway(visit.camera);
       return { result: "late", unsure: false };
     }
     if (changes.length === 0) {
@@ -1001,7 +1056,7 @@ export class Hub {
   /** Saves what the cameras made of the current turn, and returns that. It can be nothing: see applyChanges. */
   private saveChanges(room: Room, game: { id: string; log: GameLog }, changes: readonly Change[]): Change[] {
     const s = gameState(game.log);
-    const merge = room.cameras.current(s);
+    const merge = this.camerasUp(room).current(s);
     try {
       const { log, applied } = applyChanges(game.log, s.turnIndex, changes, (i) => merge.isByPerson(i));
       if (applied.length > 0) this.save(room, game, log);
@@ -1015,7 +1070,7 @@ export class Hub {
   /** Every message is a moment to look again, but none may come: then the turn still passes on time. */
   private lookAgainLater(room: Room): void {
     clearTimeout(room.waiting);
-    const until = room.game && room.cameras.waitsUntil(gameState(room.game.log), room.game.id);
+    const until = room.game && this.camerasUp(room).waitsUntil(gameState(room.game.log), room.game.id);
     const left = (until ?? 0) - this.now();
     if (left <= 0) return;
     room.waiting = setTimeout(() => {
@@ -1029,7 +1084,7 @@ export class Hub {
   /** Ends an unfinished visit whose takeout was waiting for another camera, once that one no longer sees darts. */
   private endWaitingVisit(room: Room): void {
     const game = room.game;
-    const due = game && room.cameras.takeoutDue(gameState(game.log), game.id, this.now());
+    const due = game && this.camerasUp(room).takeoutDue(gameState(game.log), game.id, this.now());
     if (due) this.endVisit(room, room.members.get(due.member)?.member);
   }
 
@@ -1038,9 +1093,10 @@ export class Hub {
     if (!room.game) return;
     try {
       const { turnIndex } = gameState(room.game.log);
+      const cameras = this.camerasUp(room);
       this.apply(room, { type: "takeout" });
-      room.cameras.boardIsEmpty(turnIndex);
-      room.cameras.turnEnded(turnIndex);
+      cameras.boardIsEmpty(turnIndex);
+      cameras.turnEnded(turnIndex);
     } catch (e) {
       // The game can't take another turn (see maxTurns); someone gets that error at Next.
       if (e instanceof GameError || e instanceof HubError) return;
@@ -1051,7 +1107,7 @@ export class Hub {
 
   private gameChanged(room: Room, cause?: Caused): void {
     room.seq++;
-    if (room.game) room.cameras.turnIs(gameState(room.game.log).turnIndex, this.now());
+    if (room.game) this.camerasUp(room).turnIs(gameState(room.game.log).turnIndex, this.now());
     const visit = room.game ? JSON.stringify(this.visitNow(room.game)) : "";
     if (visit !== room.visit) room.visitSince = room.seq;
     room.visit = visit;
@@ -1123,7 +1179,7 @@ export class Hub {
   /** Not on a test evening: people score then. */
   private fourthDart(room: Room): number | undefined {
     if (!room.game || this.isTestEvening(room)) return undefined;
-    return room.cameras.fourthDart(gameState(room.game.log));
+    return this.camerasUp(room).fourthDart(gameState(room.game.log));
   }
 
   /** What a camera asks about: the visit as it is now, or null when it began to ask before that. */
@@ -1141,7 +1197,7 @@ export class Hub {
   private dartsOut(room: Room): number | undefined {
     // The darts in the score of the computer's turn aren't in the board.
     if (!room.game || this.isTestEvening(room) || this.computerIsUp(room)) return undefined;
-    return room.cameras.dartsOut(gameState(room.game.log), room.game.id, this.now());
+    return this.camerasUp(room).dartsOut(gameState(room.game.log), room.game.id, this.now());
   }
 
   /**
@@ -1189,8 +1245,9 @@ export class Hub {
   }
 }
 
-/** Whether more than one person plays. Otherwise there is no doubt who threw a dart. */
-const hasPeople = ({ config }: GameLog) => config.players.filter((_, player) => !isComputer(config, player)).length > 1;
+/** Whether more than one person throws at this board. Otherwise there is no doubt who threw a dart. */
+const hasPeople = ({ config }: GameLog, board: number | undefined) =>
+  config.players.filter((_, player) => throwsAt(config, player, board)).length > 1;
 
 /** Commands a phone can queue while offline: they carry an op, and may carry the position they expect. */
 function isQueueable(c: GameCommand): c is Extract<GameCommand, { type: "throw" | "visit" | "takeout" }> {

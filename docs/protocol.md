@@ -444,6 +444,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 
 **Not in use yet:** the fields are in the schemas, and the server refuses a game with `boards`. In a match between two homes each home throws at its own board, in a room of its own. All of this is optional, and a room for one home never has it.
 
+- **Each board has its own cameras and limits.** What a camera reports only counts in a turn at its own board. In a turn at the other one it gets an `ack` with `late`, or without an `op` a `turn-closed` for a dart, as in a turn of the computer. Each board has room for 16 connections and its own budget for commands.
 - **`key`** in `hello` is the secret of one board, 16 to 64 characters. The server answers with `"board": 1` or `2` in `welcome`. **Send no scores when you sent a `key` and got no `board`:** then the server doesn't know for which board they are. A device without a `key` only watches.
 - **The camera on the TV** only goes to a screen at the same board. Each board has a picture of its own: `"video": true` in `members` is about your own board, and what is meant for the other one is dropped. A device without a board shows and sees none.
 - **`members`** has `"boards": [{ "board": 1, "name": "Ann's board" }, …]`, and `board` for each device that has one.
