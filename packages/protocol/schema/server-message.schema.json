@@ -1218,6 +1218,17 @@
                     "id": {
                       "type": "string",
                       "maxLength": 64
+                    },
+                    "follows": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 64
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [

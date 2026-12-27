@@ -197,7 +197,7 @@ export const ROOM_COMMANDS_PER_SECOND = 10;
 
 class HubError extends Error {
   constructor(
-    readonly code: Extract<ErrorCode, "no-game" | "game-too-long" | "game-moved">,
+    readonly code: Extract<ErrorCode, "no-game" | "game-too-long" | "game-moved" | "forbidden">,
     message: string,
   ) {
     super(message);
@@ -206,6 +206,9 @@ class HubError extends Error {
 
 /** WebSocket close codes the hub uses. `later` is a standard one: a page tries again by itself. */
 export const CLOSE = { ...CLOSE_CODES, later: 1013 } as const;
+
+const moved = () => new HubError("game-moved", "The game moved on before this was sent");
+const changedJustNow = () => new GameError("no-such-dart", "That dart changed just now");
 
 const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
 const COMPUTER_THROWS = "The computer is throwing";
@@ -506,6 +509,7 @@ export class Hub {
         let cause: Cause | null = msg.type === "remove" ? null : msg;
         let noDart: Dart | undefined;
         try {
+          if (!(member.role === "camera" && isReport(msg) && !isTap(msg))) this.refuseOtherBoard(room, member, msg);
           if (member.role === "camera" && isReport(msg) && !isTap(msg) && room.game && this.isTestEvening(room)) {
             if (op !== null) {
               this.rememberOp(room.code, room.game.id, op, true);
@@ -748,11 +752,54 @@ export class Hub {
     return true;
   }
 
+  /**
+   * In a match between two homes people only score for their own board, and only take back what is theirs. Throws when this
+   * isn't. Both homes can start and end a game, and start the next leg, but have to say after which game or turn: they can
+   * press at the same moment.
+   */
+  private refuseOtherBoard(room: Room, { board }: Member, cmd: GameCommand): void {
+    if (!this.boardsOf(room)) return;
+    if (board === undefined) throw new HubError("forbidden", "This device isn't at a board yet");
+    if (cmd.type === "game.start" || cmd.type === "game.abandon") {
+      if (cmd.follows === undefined) throw moved();
+      return;
+    }
+    if (!room.game) return;
+    const s = gameState(room.game.log);
+    const isOwn = (turn: number) => boardOf(s.log.config, s.turns[turn]?.player ?? -1) === board;
+    switch (cmd.type) {
+      case "takeout":
+        if (s.legWinner !== null && !cmd.expect) throw moved();
+        if (s.legWinner === null && !isOwn(s.turnIndex)) throw new GameError("turn-closed", OTHERS_THROW);
+        return;
+      case "throw":
+      case "visit":
+        if (!isOwn(s.turnIndex)) throw new GameError("turn-closed", OTHERS_THROW);
+        return;
+      case "correct":
+      case "remove":
+        if (s.turns[cmd.turn] && !isOwn(cmd.turn))
+          throw new GameError("no-such-dart", "Only the other home can change that dart");
+        if (cmd.takes === undefined && takenBy(room.game, cmd) > 0) throw changedJustNow();
+        return;
+      case "undo": {
+        if (cmd.seen && wentOn(room.game, cmd.seen)) throw moved();
+        // Without a dart in the turn that is on, it takes back the end of the one before.
+        const isEmpty = dartsIn(s.log.turns[s.turnIndex]!) === 0;
+        const last = s.turns.findLast((t) => (t.turn < s.turnIndex || !isEmpty) && !isComputer(s.log.config, t.player));
+        if (last && !isOwn(last.turn)) throw new GameError("nothing-to-undo", "The other home has thrown since");
+        return;
+      }
+    }
+  }
+
   /** Validates and saves a command, and only then changes the room, so memory never runs ahead of the database. */
   private apply(room: Room, cmd: GameCommand): void {
-    const moved = () => new HubError("game-moved", "The game moved on before this was sent");
     // Both leave the game that is on: only when that is the one on the screen of who asks.
-    if ((cmd.type === "game.start" || cmd.type === "game.abandon") && this.refresh(room)) throw moved();
+    if (cmd.type === "game.start" || cmd.type === "game.abandon") {
+      if (this.refresh(room)) throw moved();
+      if (cmd.follows !== undefined && cmd.follows !== (room.game?.id ?? null)) throw moved();
+    }
     if (cmd.type === "game.start") {
       const isMatch = this.boardsOf(room) !== null;
       if (cmd.config.boards && !isMatch) throw new GameError("invalid-config", "This room has one board");
@@ -808,8 +855,9 @@ export class Hub {
         break;
       case "correct":
       case "remove":
-        if (!isStillThere(game, cmd) || (cmd.takesNone && takesDarts(game, cmd)))
-          throw new GameError("no-such-dart", "That dart changed just now");
+        if (!isStillThere(game, cmd)) throw changedJustNow();
+        if (cmd.takesNone && takenBy(game, cmd) > 0) throw changedJustNow();
+        if (cmd.takes !== undefined && takenBy(game, cmd) !== cmd.takes) throw changedJustNow();
         log =
           cmd.type === "remove"
             ? removeDart(game.log, cmd.turn, cmd.index)
@@ -928,7 +976,7 @@ export class Hub {
     const s = gameState(log);
     if (!this.store.updateGame(game.id, game.log.turns, log.turns, s.finished ? "finished" : "active", s.winner)) {
       this.refresh(room);
-      throw new HubError("game-moved", "The game moved on before this was sent");
+      throw moved();
     }
     game.log = log;
   }
@@ -1024,7 +1072,6 @@ export class Hub {
     if (expect && expect.game !== game.id) cameras.isFromLastGame(visit.camera, visit.visit, sighting);
     if (cmd.view && !isCurrent) return { result: "late" };
 
-    const moved = () => new HubError("game-moved", "The game moved on before this was sent");
     if (!cmd.view && expect && (afterMissing || expect.game !== game.id || expect.turn !== s.turnIndex)) throw moved();
     if (!cmd.view && cameras.areNobodys) throw moved();
     // Made without knowing the darts that are there now: it can be one of them, but not a new one.
@@ -1309,13 +1356,11 @@ function isStillThere(
   return was.game === id && Array.isArray(now) && was.darts.every((segment, i) => now[i]?.segment === segment);
 }
 
-/** Whether this correction takes away darts that were thrown after it. */
-const takesDarts = (
+/** How many darts that were thrown after it this correction takes away. */
+const takenBy = (
   { id, log }: { id: string; log: GameLog },
   cmd: Extract<GameCommand, { type: "correct" | "remove" }>,
-) =>
-  dartsLostBy(fromSnapshot(toSnapshot(id, log)), cmd.turn, cmd.index, cmd.type === "remove" ? null : cmd.dart).darts >
-  0;
+) => dartsLostBy(fromSnapshot(toSnapshot(id, log)), cmd.turn, cmd.index, cmd.type === "remove" ? null : cmd.dart).darts;
 
 /**
  * Whether somebody threw or ended a turn after what the sender of an undo had seen. Not when the game went back: that can be
@@ -1395,6 +1440,14 @@ function asStored(c: Cause): Cause {
   if ("seen" in c) {
     const { seen: _, ...rest } = c;
     return rest;
+  }
+  if ("follows" in c) {
+    const { follows: _, ...rest } = c;
+    return rest;
+  }
+  if ("takes" in c) {
+    const { takes: _, ...rest } = c;
+    return asStored(rest);
   }
   if ((c.type === "throw" || c.type === "correct") && c.dart.x !== undefined && c.dart.y !== undefined) {
     return { ...c, dart: { ...c.dart, x: roundPosition(c.dart.x), y: roundPosition(c.dart.y) } };
