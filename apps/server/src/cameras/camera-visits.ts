@@ -110,6 +110,8 @@ export class CameraVisits {
   private lost = false;
   /** What each camera last saw in a turn of the computer. */
   private readonly early = new Map<string, Early>();
+  /** In a match between two homes: a dart too many, seen after a full turn here, and in which turn that was. */
+  private fourth: { turn: number; dart: Dart } | null = null;
   /** The last darts of the game before this one, and when this one started. */
   private before: { merge: VisitMerge; at: number } | null = null;
 
@@ -496,6 +498,39 @@ export class CameraVisits {
     return turns.find((t) => this.merges.get(t)?.hasFourthDart);
   }
 
+  /**
+   * A camera saw this dart here after the last full turn, and it hasn't seen the darts of that turn come out. Then one of
+   * the three was probably none, and that ended the turn too early. For one camera as well: between two homes the turn is
+   * over before anybody has looked. Not once a person has changed that turn.
+   */
+  sawFourth(view: { id: string }, dart: Dart, state: GameState): void {
+    const turn = this.lastFull(state);
+    const known = this.views.get(view.id);
+    const merge = this.merges.get(turn);
+    if (known?.turn !== turn || known.out !== undefined) return;
+    if (merge?.isFullByCameras && !merge.knows({ ...dart, at: 0 })) this.fourth ??= { turn, dart };
+  }
+
+  /** The turn here that is on, or the last one while the other home is up. */
+  private lastFull(state: GameState): number {
+    return this.isOwn(state, state.turnIndex) ? state.turnIndex : this.turnBefore(state, state.turnIndex);
+  }
+
+  /** The turn here in which there was a dart too many, and that dart. Until the next turn here begins. */
+  fourthHere(state: GameState): { turn: number; dart: Dart } | undefined {
+    if (state.finished) return undefined;
+    const turn = this.lastFull(state);
+    const merge = this.merges.get(turn);
+    if (merge?.hasFourthDart) return { turn, dart: merge.heldDarts.find((h) => h.reason === "full")!.dart };
+    if (this.fourth?.turn !== turn) this.fourth = null;
+    return merge?.isFullByCameras && this.fourth ? this.fourth : undefined;
+  }
+
+  /** Whether a camera still sees the darts of the last turn here that is over. */
+  seesDartsLeft(state: GameState, game: string, now: number): boolean {
+    return this.dartsLeftIn(this.turnBefore(state, state.turnIndex), game, now);
+  }
+
   /** The board is empty after this turn's darts: a camera says so, and none that is watching still sees them. */
   boardIsEmpty(turn: number): void {
     this.nobodys = false;
@@ -543,7 +578,7 @@ export class CameraVisits {
     this.touches = [];
     this.nobodys = this.lost = false;
     this.early.clear();
-    this.reopened = null;
+    this.reopened = this.fourth = null;
     this.turn = { index: -1, since: 0 };
   }
 

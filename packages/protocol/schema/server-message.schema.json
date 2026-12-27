@@ -1751,6 +1751,45 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
+        "fourthDarts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "turn": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "dart": {
+                "type": "object",
+                "properties": {
+                  "segment": {},
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": [
+                  "segment"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "turn",
+              "dart"
+            ],
+            "additionalProperties": false
+          }
+        },
         "dartsOut": {
           "type": "integer",
           "minimum": 0,

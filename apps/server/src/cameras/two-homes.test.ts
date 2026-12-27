@@ -271,7 +271,7 @@ describe("the cameras at two boards", () => {
     expect(g.turns()).toEqual(["T20", "T20"]);
   });
 
-  it("remembers a fourth dart until the next one there, whatever the other home does", () => {
+  it("remembers a fourth dart until the next turn there, whatever the other home does", () => {
     const g = twoHomes(x01([1, 2]));
     const [a, a2] = [g.camera(1, "a"), g.camera(1, "a2")];
     for (const at of [-120, -60, 0]) {
@@ -280,13 +280,14 @@ describe("the cameras at two boards", () => {
       g.clock.now += 3000;
     }
     a.sees(60, 60);
-    expect(g.ann.state().fourthDart).toBe(0);
-    g.ann.next();
-    g.bob.next();
-    expect(g.ann.state().fourthDart).toBe(0);
-    a.newVisit();
-    a.sees(0, -103);
+    const fourth = [{ turn: 0, dart: { x: 60, y: 60 } }];
+    expect(g.ann.state()).toMatchObject({ fourthDarts: fourth });
     expect(g.ann.state().fourthDart).toBeUndefined();
+    g.ann.next();
+    g.bob.queue({ type: "throw", dart: { segment: "S1" } });
+    expect(g.ann.state()).toMatchObject({ fourthDarts: fourth });
+    g.bob.next();
+    expect(g.ann.state().fourthDarts).toBeUndefined();
   });
 
   it("the other home hears who threw, and nothing about the camera", () => {

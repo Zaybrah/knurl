@@ -134,10 +134,18 @@ export class VisitMerge {
     return this.counted[index]?.byHand ?? false;
   }
 
+  /** Whether these are three darts that cameras counted, and no person has changed any of them. */
+  get isFullByCameras(): boolean {
+    return this.counted.length === DARTS_PER_TURN && this.isByCameras;
+  }
+
+  private get isByCameras(): boolean {
+    return !this.undone && this.counted.every((c) => !c.byHand && c.by.size > 0);
+  }
+
   /** Whether the cameras saw more darts than the three they counted, and no person has changed any of those. */
   get hasFourthDart(): boolean {
-    const byCameras = !this.undone && this.counted.every((c) => !c.byHand && c.by.size > 0);
-    return byCameras && this.held.some((h) => h.reason === "full" && !h.settled);
+    return this.isByCameras && this.held.some((h) => h.reason === "full" && !h.settled);
   }
 
   /** Whether this fits any dart that was seen in this visit. */
