@@ -11,7 +11,7 @@ import {
   type TrainingPhone,
 } from "../training/trainingApi";
 import { savedKey, turnedOff, type TrainingKey } from "../training/phone";
-import { LinkError, linkProblem, showsLinks, stopPhone, turnOnByCode } from "../training/link";
+import { LinkError, linkProblem, stopPhone, turnOnByCode } from "../training/link";
 import { TrainingLink } from "./TrainingLink";
 import { TrainingPictures } from "./TrainingPictures";
 import {
@@ -246,9 +246,7 @@ function ThisPhone({
   const turnOn = () => change(() => turnOnByCode(code!));
   const turnOff = () => {
     if (
-      !confirm(
-        "Turn off for this phone? Pictures that haven't been sent are deleted. Pictures already sent stay on the server.",
-      )
+      !confirm("Turn off for this phone? What hasn't been sent is deleted. What was already sent stays on the server.")
     )
       return;
     void change(async () => {
@@ -271,7 +269,7 @@ function ThisPhone({
         <>
           <p>
             {phone.saving
-              ? "This phone is on. It saves pictures during games."
+              ? `This phone is on. It saves pictures${phone.logs ? " and its camera log" : ""} during games.`
               : "This phone is set up, but saving is off under Camera settings."}
           </p>
           <Button onClick={turnOff} disabled={busy}>
@@ -280,18 +278,15 @@ function ThisPhone({
         </>
       ) : (
         <>
-          <p>
-            While this is on, this phone saves pictures of the board during games, for example after each dart, together
-            with the score.
-          </p>
+          <p>While this is on, this phone saves pictures of the board and its camera log during games.</p>
           <ul>
             <li>
               <b>People can get in a picture:</b> an arm, a hand or a face. If the phone can't find the board, it may
               save the whole middle of its view, with more of the room in it: at most 5 times an hour.
             </li>
             <li>
-              <b>The pictures go to this server.</b> They are only for training and testing the camera model, and aren't
-              published.
+              <b>The pictures and logs go to this server.</b> They are only for training and testing the camera model,
+              and aren't published.
             </li>
             <li>
               <b>They stay until you delete them.</b> You can stop and delete at any time, under Camera settings or on
@@ -357,7 +352,7 @@ function Overview({
   }, [from]);
   useEffect(() => {
     if (!focus) return;
-    const heads = page.current!.querySelectorAll<HTMLElement>(`[data-list="${focus.list}"] h3`);
+    const heads = page.current!.querySelectorAll<HTMLElement>(`[data-list="${focus.list}"] article h3`);
     const next = heads[Math.min(focus.index, heads.length - 1)];
     (next ?? page.current!.querySelector<HTMLElement>(`[data-list="${focus.list}"] h2`))?.focus();
   }, [focus]);
@@ -571,75 +566,71 @@ function Overview({
         )}
         {overview.evenings.map(evening)}
       </List>
-      {(listed(overview).length > 0 || showsLinks()) && (
-        <List name="phones" title="Phones">
-          {showsLinks() && (
-            <TrainingLink
-              code={code}
-              waits={overview.link}
-              added={Math.max(0, ...overview.phones.filter((p) => p.link).map((p) => p.addedAt))}
-              now={now}
-              busy={busy}
-              act={(work, done) => act(work, done, "changed")}
-              refresh={refresh}
-              say={say}
-            />
-          )}
-          {listed(overview).map((p) => {
-            const about = { now, own: p.id === phone?.id, evenings: overview.evenings, phones: overview.phones };
-            const text = phoneText(p, about);
-            return (
-              <article key={p.id} className="training-block" data-testid="training-phone">
-                <div className="training-block__text">
-                  <h3 tabIndex={-1}>{text.title}</h3>
-                  <p>{text.pictures}</p>
-                  {text.letter && <p className="muted">{text.letter}</p>}
-                  <label className="training-check">
-                    <input
-                      type="checkbox"
-                      checked={p.strict !== (marking === p.id)}
-                      disabled={busy}
-                      onChange={() => markPhone(p)}
-                    />
-                    <span>
-                      Only for testing: never train on these
-                      <span className="k-sr"> ({phoneName(p, about)})</span>
-                    </span>
-                  </label>
-                  {p.link && (
-                    <p className="muted">
-                      {p.allows
-                        ? "Its user also allows training."
-                        : "Its user only allows testing, so nothing from it is used for training now."}
-                    </p>
-                  )}
-                </div>
-                <div className="training-block__actions">
-                  {p.on && (
-                    <Button
-                      disabled={busy}
-                      aria-label={`Remove phone: ${phoneName(p, about)}`}
-                      onClick={() => void removeOfPhone(p.id, "phone")}
-                    >
-                      Remove phone
-                    </Button>
-                  )}
-                  {has(p) && (
-                    <Button
-                      variant="danger"
-                      disabled={busy}
-                      aria-label={`Delete its ${has(p)}: ${phoneName(p, about)}`}
-                      onClick={() => void removeOfPhone(p.id, "pictures")}
-                    >
-                      Delete its {has(p)}
-                    </Button>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </List>
-      )}
+      <List name="phones" title="Phones">
+        <TrainingLink
+          code={code}
+          waits={overview.link}
+          added={Math.max(0, ...overview.phones.filter((p) => p.link).map((p) => p.addedAt))}
+          now={now}
+          busy={busy}
+          act={(work, done) => act(work, done, "changed")}
+          refresh={refresh}
+          say={say}
+        />
+        {listed(overview).map((p) => {
+          const about = { now, own: p.id === phone?.id, evenings: overview.evenings, phones: overview.phones };
+          const text = phoneText(p, about);
+          return (
+            <article key={p.id} className="training-block" data-testid="training-phone">
+              <div className="training-block__text">
+                <h3 tabIndex={-1}>{text.title}</h3>
+                <p>{text.pictures}</p>
+                {text.letter && <p className="muted">{text.letter}</p>}
+                <label className="training-check">
+                  <input
+                    type="checkbox"
+                    checked={p.strict !== (marking === p.id)}
+                    disabled={busy}
+                    onChange={() => markPhone(p)}
+                  />
+                  <span>
+                    Only for testing: never train on these
+                    <span className="k-sr"> ({phoneName(p, about)})</span>
+                  </span>
+                </label>
+                {p.link && (
+                  <p className="muted">
+                    {p.allows
+                      ? "Its user also allows training."
+                      : "Its user only allows testing, so nothing from it is used for training now."}
+                  </p>
+                )}
+              </div>
+              <div className="training-block__actions">
+                {p.on && (
+                  <Button
+                    disabled={busy}
+                    aria-label={`Remove phone: ${phoneName(p, about)}`}
+                    onClick={() => void removeOfPhone(p.id, "phone")}
+                  >
+                    Remove phone
+                  </Button>
+                )}
+                {has(p) && (
+                  <Button
+                    variant="danger"
+                    disabled={busy}
+                    aria-label={`Delete its ${has(p)}: ${phoneName(p, about)}`}
+                    onClick={() => void removeOfPhone(p.id, "pictures")}
+                  >
+                    Delete its {has(p)}
+                  </Button>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </List>
       {overview.evenings.length > 0 && (
         <List name="everything" title="Everything">
           <div>{downloadButton("all", "Download everything")}</div>

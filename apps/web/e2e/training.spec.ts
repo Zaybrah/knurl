@@ -135,7 +135,7 @@ test.describe("on a server with a code", () => {
     await expect(page.getByText("No pictures yet.")).toBeVisible();
     await shot(page, "empty-390");
     await page.getByRole("button", { name: "Turn on for this phone" }).click();
-    await expect(page.getByText("This phone is on. It saves pictures during games.")).toBeVisible();
+    await expect(page.getByText("This phone is on. It saves pictures and its camera log during games.")).toBeVisible();
     await expect(page.getByTestId("training-phone").getByRole("heading")).toHaveText(/^Added .+ · this phone$/);
     const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("knurl.training") ?? "null") as unknown);
     expect(await kept()).toMatchObject({ saving: true });
@@ -154,7 +154,9 @@ test.describe("on a server with a code", () => {
     await expect(page.getByText("This phone is on.")).toBeVisible();
     question = answer(page);
     await page.getByRole("button", { name: "Turn off for this phone" }).click();
-    expect(await question).toContain("Pictures already sent stay on the server.");
+    expect(await question).toBe(
+      "Turn off for this phone? What hasn't been sent is deleted. What was already sent stays on the server.",
+    );
     await expect(page.getByText("This phone is on.")).toHaveCount(0);
     expect(await kept()).toBeNull();
     const { phones } = (await (await asOwner("GET")).json()) as { phones: unknown[] };

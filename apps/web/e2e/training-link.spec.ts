@@ -69,10 +69,9 @@ async function open(browser: Browser, path: string, viewport = PHONE, more: { us
   await page.goto(`${TRAINING_URL}${path}`);
   return { ctx, page, asked };
 }
-/** The owner's page, with the code in it. Links are only there once phones send their log. */
-async function owner(browser: Browser, viewport = PC, links = true) {
+/** The owner's page, with the code in it. */
+async function owner(browser: Browser, viewport = PC) {
   const o = await open(browser, "/privacy", viewport);
-  if (links) await o.ctx.addInitScript(() => void Object.assign(window, { knurlLinks: true }));
   await o.ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
   const enter = async () => {
     await o.page.goto(`${TRAINING_URL}/training`);
@@ -84,12 +83,6 @@ async function owner(browser: Browser, viewport = PC, links = true) {
   return { ...o, enter, link: o.page.getByTestId("training-link"), said: o.page.getByTestId("training-said") };
 }
 const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
-
-test("shows no way to make a link as long as phones don't send their log", async ({ browser }) => {
-  const { ctx, link } = await owner(browser, PC, false);
-  await expect(link).toHaveCount(0);
-  await ctx.close();
-});
 
 test("the owner makes a link that is seen once, replaces it and cancels it", async ({ browser }) => {
   const o = await owner(browser);
@@ -506,4 +499,27 @@ test("marks a phone as only for testing, and names the logs with the pictures", 
   expect(await question).toMatch(/^Delete all 2 pictures and the logs from the phone added /);
   await f.ctx.close();
   await o.ctx.close();
+});
+
+test("its user can also change his mind about training on the camera page", async ({ browser }) => {
+  const f = await turnedOn(browser);
+  await f.page.evaluate(() => localStorage.setItem("knurl.cameraSource", "manual"));
+  await f.page.setViewportSize(NARROW);
+  await f.page.goto(`${TRAINING_URL}/r/${f.at.room}/camera`);
+  const allow = f.page.getByLabel("Also use them to train the camera");
+  await expect(allow).not.toBeChecked();
+  // The box only changes once the server knows.
+  await allow.click();
+  await expect(f.page.getByTestId("training-said")).toHaveText("Saved.");
+  await expect(allow).toBeChecked();
+  expect(await phones()).toMatchObject([{ allows: true }]);
+  await allow.click();
+  await expect(f.page.getByTestId("training-said")).toHaveText(
+    /^Saved\. Your pictures and logs are now only for testing/,
+  );
+  await expect(allow).not.toBeChecked();
+  expect(await phones()).toMatchObject([{ allows: false }]);
+  await noProblems(f.page, "his choice on the camera page");
+  await shot(f.page, "camera-choice-320");
+  await f.ctx.close();
 });

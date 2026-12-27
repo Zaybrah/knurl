@@ -77,7 +77,7 @@ it("knows the browser inside some other apps, and not the browsers that people p
 it("turns the phone on with a key that it made itself, and keeps nothing of the link", async () => {
   answers = () => [201, { id: 7, deletes: 3 }];
   const mine = await turnOnByLink(TOKEN, false);
-  expect(mine).toEqual({ id: 7, key: keyOf(0), saving: true, deletes: 3, link: true });
+  expect(mine).toEqual({ id: 7, key: keyOf(0), saving: true, logs: true, deletes: 3, link: true });
   expect(keyOf(0)).toMatch(/^[\w-]{43}$/);
   expect(asked).toEqual([{ what: "POST /phones/link", auth: `Link ${TOKEN}`, body: { key: keyOf(0), allows: false } }]);
   expect(savedKey()).toEqual(mine);
@@ -197,15 +197,16 @@ const what = () => asked.map((a) => `${a.what} ${a.auth}`);
 
 it("keeps the key of a phone that was stopped, and is the same phone again with a new link or the code", async () => {
   for (const on of [() => turnOnByLink(TOKEN, false), () => turnOnByCode("the-code")]) {
+    // From before the log went along: whoever turns it on now reads that it does.
     saveKey(LINKED);
     answers = () => [204];
     await stopPhone();
     expect([savedKey(), offKey()]).toEqual([null, { key: "my-key", link: true }]);
     asked = [];
     answers = () => [201, { id: 7, key: "my-key", deletes: 4, link: true }];
-    expect(await on()).toEqual({ ...LINKED, deletes: 4 });
+    expect(await on()).toEqual({ ...LINKED, logs: true, deletes: 4 });
     expect(keyOf(0)).toBe("my-key");
-    expect([savedKey(), offKey()]).toEqual([{ ...LINKED, deletes: 4 }, null]);
+    expect([savedKey(), offKey()]).toEqual([{ ...LINKED, logs: true, deletes: 4 }, null]);
   }
   // Without an answer it still has it.
   await stopPhone();
@@ -217,7 +218,13 @@ it("keeps the key of a phone that was stopped, and is the same phone again with 
 
 it("asks for a new key with the code when this phone was never on, and takes what a server from before gives", async () => {
   answers = () => [201, { id: 8, key: "from-the-server", deletes: 4 }];
-  expect(await turnOnByCode("the-code")).toEqual({ id: 8, key: "from-the-server", saving: true, deletes: 4 });
+  expect(await turnOnByCode("the-code")).toEqual({
+    id: 8,
+    key: "from-the-server",
+    saving: true,
+    logs: true,
+    deletes: 4,
+  });
   expect(asked).toEqual([{ what: "POST /phones", auth: "Code the-code", body: undefined }]);
 });
 

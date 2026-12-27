@@ -120,7 +120,7 @@ describe("the words on the page", () => {
       letter: null,
     });
     const without = phoneText({ ...phone, pictures: 0, last: null }, { now: NOW, own: false, evenings: [] });
-    expect(without).toMatchObject({ title: "Added 23 December, 19:42", pictures: "No pictures yet" });
+    expect(without).toMatchObject({ title: "Added 23 December, 19:42", pictures: "No pictures" });
   });
 
   it("asks before deleting, with the time, the phone, and whether there is a copy", () => {

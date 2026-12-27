@@ -95,7 +95,7 @@ export function phoneText(
     pictures:
       (p.lastLog === null
         ? p.pictures === 0
-          ? "No pictures yet"
+          ? "No pictures"
           : pictures(p.pictures)
         : p.pictures === 0
           ? "No pictures, only its log"

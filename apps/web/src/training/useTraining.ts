@@ -6,6 +6,8 @@ import { reportError } from "../errors";
 import type { Look, Score } from "./chooser";
 import type { Trouble } from "./outbox";
 import { emptyWaiting, KEY, saveDeletes, savedKey, saveKey } from "./phone";
+import type { OwnPhone } from "./trainingApi";
+import type { LogEvents } from "../cameraLog";
 import type { TrainingSession } from "./trainingSession";
 import type { RoomConnection } from "../useRoom";
 
@@ -24,6 +26,16 @@ export interface TrainingState {
   link: boolean;
   /** The switch. */
   saving: boolean;
+  /** Whether the camera log goes along. Null: this phone was turned on before that, and nobody answered yet. */
+  logs: boolean | null;
+  /** The log records now. */
+  logging: boolean;
+  /** Parts of the log that wait. */
+  logsWaiting: number;
+  /** When the last part of the log was made that the server has, as far as it is known. */
+  logUntil: number | null;
+  /** Whether what it sends may be trained on. Null when that isn't for this phone's user to say, or isn't known. */
+  allows: boolean | null;
   /** How many of this phone's pictures the server has, or null when that isn't known. */
   sent: number | null;
   waiting: number;
@@ -38,11 +50,7 @@ export interface TrainingState {
   late: boolean;
 }
 
-interface PhoneAnswer {
-  pictures: number;
-  deletes: number;
-  storage: "ok" | "full" | "disk-full";
-}
+type PhoneAnswer = Omit<OwnPhone, "id">;
 
 /** Whether pictures are being made: then everyone who can get in one is told. */
 export const isSaving = (s: TrainingState): boolean =>
@@ -68,11 +76,14 @@ export class Training {
   private open = false;
   private told = false;
   private key = savedKey()?.key;
+  /** How the game stood when the server last said so: a log that starts later has to know that. */
+  private game: ServerMessage | null = null;
 
   constructor(
     private readonly room: string,
-    private readonly load: () => Promise<{ trainingSession: (room: string) => TrainingSession }> = () =>
-      import("./trainingSession"),
+    private readonly load: () => Promise<{
+      trainingSession: (room: string, logging: (on: boolean) => void) => TrainingSession;
+    }> = () => import("./trainingSession"),
     private readonly failed: (e: unknown) => void = reportError,
     private readonly empty: () => Promise<void> = emptyWaiting,
   ) {
@@ -81,6 +92,11 @@ export class Training {
       known: true,
       link,
       saving,
+      logs: savedKey()?.logs ?? null,
+      logging: false,
+      logsWaiting: 0,
+      logUntil: null,
+      allows: null,
       sent: null,
       waiting: 0,
       thrownAway: false,
@@ -97,6 +113,38 @@ export class Training {
   };
   readonly current = (): TrainingState => this.state;
 
+  /** What the camera log is made of, for the log that goes to the server. */
+  readonly log: LogEvents = {
+    frame: (...a) => this.session?.log.frame(...a),
+    twenty: (...a) => this.session?.log.twenty(...a),
+    saw: (...a) => this.session?.log.saw(...a),
+    light: (...a) => this.session?.log.light(...a),
+    sent: (...a) => this.session?.log.sent(...a),
+    received: (m) => {
+      if (m.type === "state") this.game = m;
+      this.session?.log.received(m);
+    },
+  };
+
+  /** Someone says whether the camera log may go along. */
+  answerLogs(logs: boolean): void {
+    this.keep({ logs });
+    this.update({ logs });
+    this.allow();
+  }
+
+  /** The user of a phone with a link says whether what it sends may be trained on. Fails without an answer. */
+  async mayTrain(allows: boolean): Promise<void> {
+    const { askTraining } = await api();
+    await askTraining({ key: savedKey()?.key ?? "" }, "PATCH", "/phone", { allows });
+    this.update({ allows });
+  }
+
+  /** The page may close: what is still in memory is stored. */
+  store(): void {
+    this.session?.log.store();
+  }
+
   async start(): Promise<void> {
     this.open = true;
     // It says off as soon as someone turns it off. A page that closes right then hasn't deleted what waited yet.
@@ -108,14 +156,14 @@ export class Training {
   stop(): void {
     this.open = false;
     clearInterval(this.asking);
-    this.session?.outbox.stop();
     this.release();
+    this.session?.outbox.stop();
   }
 
   async turn(on: boolean): Promise<void> {
     this.update({ saving: on });
     if (!on) {
-      this.keep(false);
+      this.keep({ saving: false });
       // Also when the code that makes and sends them isn't there, or couldn't delete them.
       await Promise.all([this.end(), this.sweep()]);
       return;
@@ -130,7 +178,7 @@ export class Training {
       return this.update({ trouble: "not-loaded" });
     }
     if (!this.state.saving) return;
-    this.keep(true);
+    this.keep({ saving: true });
     return this.begin();
   }
 
@@ -139,23 +187,25 @@ export class Training {
     return (this.closing = this.closing.then(this.empty).catch((e: unknown) => this.failed(e)));
   }
 
-  private keep(saving: boolean): void {
+  private keep(next: { saving: boolean } | { logs: boolean }): void {
     const mine = savedKey();
-    if (mine) saveKey({ ...mine, saving });
+    if (mine) saveKey({ ...mine, ...next });
   }
 
   /** Another tab changed what this phone keeps: this one follows. */
   async changed(): Promise<void> {
     const now = savedKey();
     const other = now?.key !== this.key;
+    if (!other && (now?.logs ?? null) !== this.state.logs) {
+      this.update({ logs: now?.logs ?? null });
+      this.allow();
+    }
     if (!other && now?.saving === this.state.saving) return;
     this.key = now?.key;
     if (other) this.before = null;
     this.update({
-      known: now !== null,
-      link: now?.link ?? false,
-      saving: now?.saving ?? false,
-      ...(other && { sent: null, trouble: null }),
+      ...{ known: now !== null, link: now?.link ?? false, saving: now?.saving ?? false, logs: now?.logs ?? null },
+      ...(other && { sent: null, logUntil: null, allows: null, trouble: null }),
     });
     await this.end();
     if (now) await this.start();
@@ -172,10 +222,12 @@ export class Training {
     if (session) {
       this.before = this.state.sent;
       session.camera.discard();
+      session.log.discard();
       this.closing = session.outbox.turnOff();
     }
     this.update({
       waiting: 0,
+      logsWaiting: 0,
       thrownAway: false,
       late: false,
       trouble: this.state.trouble === "removed" ? "removed" : null,
@@ -200,6 +252,7 @@ export class Training {
     }
     this.hear(phone.deletes);
     this.before = phone.pictures - (this.session?.outbox.current().sent ?? 0);
+    this.update({ logUntil: phone.lastLog, allows: phone.link ? phone.allows : null });
     this.noRoom = phone.storage !== "ok";
     if (this.noRoom) this.session?.outbox.full();
     this.follow();
@@ -209,6 +262,7 @@ export class Training {
   /** Those that wait, and those on the server. False when the server still has them. */
   async deleteAll(): Promise<boolean> {
     this.session?.camera.discard();
+    this.session?.log.discard();
     await this.session?.outbox.clear();
     try {
       const { askTraining } = await api();
@@ -218,7 +272,8 @@ export class Training {
       return true;
     } catch {
       // The answer can get lost after it was done.
-      return (await this.count().catch(() => null)) === 0;
+      const pictures = await this.count().catch(() => null);
+      return pictures === 0 && this.state.logUntil === null;
     }
   }
 
@@ -248,7 +303,10 @@ export class Training {
   }
 
   private allow(): void {
-    this.session?.camera.allow(this.told && this.state.control === "shown");
+    const shown = this.state.control === "shown";
+    this.session?.camera.allow(this.told && shown);
+    // Nobody can be seen in a log, so it doesn't have to wait until everyone is told.
+    this.session?.log.allow(shown && this.state.logs === true);
   }
 
   look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
@@ -263,9 +321,10 @@ export class Training {
     this.session?.camera.received(m);
   }
 
-  /** The camera stopped: keep no picture. */
+  /** The camera stopped: keep no picture, and end the log. */
   release(): void {
     this.session?.camera.release();
+    this.session?.log.end();
   }
 
   online(): void {
@@ -296,8 +355,9 @@ export class Training {
       }
       if (!wanted()) return;
       if (!this.session) {
-        this.session = make(this.room);
+        this.session = make(this.room, (logging) => this.update({ logging }));
         this.forget = this.session.outbox.subscribe(() => this.follow());
+        if (this.game) this.session.log.received(this.game);
         if (this.noRoom) this.session.outbox.full();
         if (this.state.trouble === "removed") void this.session.outbox.out();
       }
@@ -316,12 +376,13 @@ export class Training {
   private follow(): void {
     const { session, before } = this;
     if (!session) return this.update({ sent: before });
-    const { sent, waiting, thrownAway, trouble, failingSince } = session.outbox.current();
+    const { sent, waiting, logsWaiting, logUntil, thrownAway, trouble, failingSince } = session.outbox.current();
     clearTimeout(this.late);
     const left = failingSince === null ? null : failingSince + LATE_MS - Date.now();
     if (left !== null && left > 0) this.late = setTimeout(() => this.follow(), left);
     this.update({
-      ...{ waiting, thrownAway, trouble, late: left !== null && left <= 0 },
+      ...{ waiting, logsWaiting, thrownAway, trouble, late: left !== null && left <= 0 },
+      ...(logUntil !== null && { logUntil: Math.max(logUntil, this.state.logUntil ?? 0) }),
       sent: before === null ? null : before + sent,
     });
   }
@@ -343,10 +404,15 @@ export function useTraining(room: string): Training | null {
     const stored = (e: StorageEvent) => {
       if (e.key === KEY || e.key === null) void training.changed();
     };
+    const store = () => training.store();
     window.addEventListener("online", online);
+    window.addEventListener("pagehide", store);
+    document.addEventListener("visibilitychange", store);
     window.addEventListener("storage", stored);
     return () => {
       window.removeEventListener("online", online);
+      window.removeEventListener("pagehide", store);
+      document.removeEventListener("visibilitychange", store);
       window.removeEventListener("storage", stored);
       training.stop();
     };

@@ -7,14 +7,6 @@ export const PHONE_PAGE = "/training/phone";
 export const linkUrl = (token: string) => `${location.origin}${PHONE_PAGE}#${token}`;
 export const tokenIn = (hash: string): string | null => (/^#[\w-]{20,100}$/.test(hash) ? hash.slice(1) : null);
 
-/**
- * Phones don't send their camera log yet, and the page of a phone with a link says that they do. So until then nobody can
- * make one on the page. A test sets it in the page before that loads. No address or setting does that.
- */
-const LINKS_ARE_READY = false;
-export const showsLinks = (): boolean =>
-  LINKS_ARE_READY || (globalThis as { knurlLinks?: boolean }).knurlLinks === true;
-
 /** The browser inside another app, as far as it says so. What is kept there isn't in the browser that people play in. */
 export const isInsideApp = (browser: string): boolean =>
   /WhatsApp|FBAN|FBAV|FB_IAB|Instagram|Snapchat|Telegram|LinkedInApp|Twitter|; wv\)|GSA\//.test(browser);
@@ -65,7 +57,7 @@ export async function turnOnByCode(code: string): Promise<TrainingKey> {
     ...([{ code }, "POST", "/phones"] as const),
     before === null ? undefined : { key: before },
   );
-  const next = { id, key, saving: true, ...(deletes !== undefined && { deletes }), ...(link && { link }) };
+  const next = { id, key, saving: true, logs: true, ...(deletes !== undefined && { deletes }), ...(link && { link }) };
   if (!saveKey(next)) {
     await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
     throw new LinkError("nothing-kept");
@@ -103,7 +95,7 @@ export async function turnOnByLink(token: string, allows: boolean): Promise<Trai
       problem === "gone" || problem === "too-many" ? problem : problem === "offline" ? "no-answer" : "failed",
     );
   }
-  const next: TrainingKey = { id: answer.id, key, saving: true, deletes: answer.deletes, link: true };
+  const next: TrainingKey = { id: answer.id, key, saving: true, logs: true, deletes: answer.deletes, link: true };
   if (!saveKey(next)) throw new LinkError("nothing-kept");
   localStorage.removeItem(ASKED);
   saveOff(null);

@@ -16,6 +16,7 @@ import {
   tokenIn,
   turnOnByLink,
 } from "../training/link";
+import { ONLY_TESTS } from "../training/onlyTests";
 import { offKey, savedKey, turnedOff, type OffKey } from "../training/phone";
 import { askTraining, TrainingError, trainingExists, type OwnPhone } from "../training/trainingApi";
 import { outcome } from "../training/words";
@@ -218,7 +219,8 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
             If the phone can't find the board, a picture can show more of the room, at most 5 times an hour.
           </li>
           <li>
-            <b>A log of what the camera did:</b> which darts it saw and when, where the board was, and the score.
+            <b>A log of what the camera did:</b> which darts it saw and when, where the board was, the score and what
+            people changed in it, and how fast the camera works on this phone.
           </li>
           <li>
             <b>Not saved:</b> video, sound, names and the room code.
@@ -327,9 +329,6 @@ export function CopyLink({
   );
 }
 
-const ONLY_TESTS =
-  "Saved. Your pictures and logs are now only for testing, also the earlier ones. In copies on the owner's computer that changes when they are fetched again. What the camera has already learned stays.";
-
 function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State) => void }) {
   const [allows, setAllows] = useState(phone?.allows ?? false);
   const [busy, setBusy] = useState(false);
@@ -368,7 +367,7 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
       <p>
         {savedKey()?.saving === false
           ? "This phone saves nothing now. You can turn it on again under Camera settings, on the camera page."
-          : "It saves pictures and its camera log during games, when its camera counts. You don't have to do anything else."}
+          : `It saves pictures${savedKey()?.logs ? " and its camera log" : ""} during games, when its camera counts. You don't have to do anything else.`}
       </p>
       <ul>
         <li>
