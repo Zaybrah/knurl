@@ -24,6 +24,26 @@ it("doesn't exist on a server without a code", async () => {
   expect(existsSync(join(s.base, "training"))).toBe(false);
 });
 
+it("has a page for a phone with a link, only on a server that collects pictures", async () => {
+  const publicDir = mkdtempSync(join(tmpdir(), "knurl-public-"));
+  cleanup.push(() => rmSync(publicDir, { recursive: true, force: true }));
+  writeFileSync(join(publicDir, "index.html"), "<html></html>");
+  const store = new Store(":memory:");
+  const dir = mkdtempSync(join(tmpdir(), "knurl-training-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const training = { dir, code: CODE, maxBytes: 1e6 };
+  const [with_, without] = [await buildApp({ store, publicDir, training }), await buildApp({ store, publicDir })];
+  cleanup.push(async () => {
+    await Promise.all([with_.close(), without.close()]);
+    store.close();
+  });
+  for (const url of ["/training", "/training/phone"]) {
+    expect((await with_.inject({ url })).statusCode, url).toBe(200);
+    expect((await without.inject({ url })).statusCode, url).toBe(404);
+  }
+  expect((await with_.inject({ url: "/training/other" })).statusCode).toBe(404);
+});
+
 it("doesn't keep the server from starting when its folder can't be used", async () => {
   const base = mkdtempSync(join(tmpdir(), "knurl-training-"));
   cleanup.push(() => rmSync(base, { recursive: true, force: true }));
@@ -1022,7 +1042,7 @@ describe("a test evening", () => {
       db.prepare("SELECT * FROM test_games").all(),
     ]);
     db.close();
-    expect(kept).not.toMatch(/ROOM22|g_/);
+    for (const known of ["ROOM22", test, next]) expect(kept).not.toContain(known);
   });
 
   it("takes a total as a score, but says that it can't be tested with", async () => {
