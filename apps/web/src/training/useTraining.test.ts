@@ -83,7 +83,8 @@ function start({
       },
       log: {
         frame: say("log frame"),
-        received: say("log received"),
+        received: ({ type, seq }: { type: string; seq?: number }) =>
+          void said.push(`log ${type}${seq === undefined ? "" : ` ${seq}`}`),
         end: say("log end"),
         store: say("log store"),
         discard: say("log discard"),
@@ -629,6 +630,24 @@ describe("the camera log", () => {
     }
   });
 
+  it("knows the game that went on before its code was loaded, or before it was turned on", async () => {
+    const t = start();
+    const { log } = t.training;
+    const state = (seq: number) => ({ type: "state", seq, game: null }) as const;
+    const heard = () => t.said.splice(0).filter((s) => s.startsWith("log state"));
+    log.received(state(1));
+    log.received(state(2));
+    log.received({ type: "pong" });
+    await t.training.start();
+    expect(heard()).toEqual(["log state 2"]);
+    log.received(state(3));
+    await t.training.turn(false);
+    log.received(state(4));
+    expect(heard()).toEqual(["log state 3"]);
+    await t.training.turn(true);
+    expect(heard()).toEqual(["log state 4"]);
+  });
+
   it("follows the answer that someone gives in another tab, and keeps the session", async () => {
     const t = start();
     await t.training.start();
@@ -650,7 +669,7 @@ describe("the camera log", () => {
     t.training.log.received({ type: "ack", op: "o" });
     t.training.store();
     t.training.release();
-    expect(t.said.filter((x) => x.startsWith("log"))).toEqual(["log frame", "log received", "log store", "log end"]);
+    expect(t.said.filter((x) => x.startsWith("log"))).toEqual(["log frame", "log ack", "log store", "log end"]);
     t.logging()(true);
     expect(t.training.current().logging).toBe(true);
     // Before the outbox stops: the last part is still stored.

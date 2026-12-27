@@ -76,6 +76,8 @@ export class Training {
   private open = false;
   private told = false;
   private key = savedKey()?.key;
+  /** How the game stood when the server last said so: a log that starts later has to know that. */
+  private game: ServerMessage | null = null;
 
   constructor(
     private readonly room: string,
@@ -118,7 +120,10 @@ export class Training {
     saw: (...a) => this.session?.log.saw(...a),
     light: (...a) => this.session?.log.light(...a),
     sent: (...a) => this.session?.log.sent(...a),
-    received: (m) => this.session?.log.received(m),
+    received: (m) => {
+      if (m.type === "state") this.game = m;
+      this.session?.log.received(m);
+    },
   };
 
   /** Someone says whether the camera log may go along. */
@@ -352,6 +357,7 @@ export class Training {
       if (!this.session) {
         this.session = make(this.room, (logging) => this.update({ logging }));
         this.forget = this.session.outbox.subscribe(() => this.follow());
+        if (this.game) this.session.log.received(this.game);
         if (this.noRoom) this.session.outbox.full();
         if (this.state.trouble === "removed") void this.session.outbox.out();
       }
