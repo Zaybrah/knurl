@@ -3,6 +3,7 @@ import {
   GAME_ERROR_CODES,
   MAX_COMPUTER_AVERAGE,
   MAX_CHECKOUT_ROUNDS,
+  MAX_BOARDS,
   MAX_LEGS,
   MAX_PLAYERS,
   MAX_START_SCORE,
@@ -59,6 +60,13 @@ const LegsSchema = z.number().int().min(1).max(MAX_LEGS).default(1);
 
 const PlayersSchema = z.array(z.string().trim().min(1).max(24)).min(MIN_PLAYERS).max(MAX_PLAYERS);
 
+/** 1, or 2 for the home that joined. */
+const BoardSchema = z.number().int().min(1).max(MAX_BOARDS);
+/** At which board each player throws. Only in the room of a match between two homes. */
+const BoardsSchema = z.array(BoardSchema).min(MIN_PLAYERS).max(MAX_PLAYERS).optional();
+/** The secret of one board in such a room: a device that has it is at that board. */
+const BoardKeySchema = z.string().regex(/^[\w-]{16,64}$/);
+
 /** One of the players is the computer. A page from before this leaves it out, and shows a usual player. */
 const ComputerSchema = z
   .object({
@@ -75,6 +83,7 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("x01"),
     players: PlayersSchema,
+    boards: BoardsSchema,
     startScore: z.number().int().min(MIN_START_SCORE).max(MAX_START_SCORE),
     inMode: z.enum(["straight", "double"]).default("straight"),
     outMode: z.enum(["double", "master", "straight"]).default("double"),
@@ -84,6 +93,7 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("cricket"),
     players: PlayersSchema,
+    boards: BoardsSchema,
     mode: z.enum(["standard", "cutthroat"]).default("standard"),
     legs: LegsSchema,
     computer: ComputerSchema,
@@ -91,15 +101,22 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("clock"),
     players: PlayersSchema,
+    boards: BoardsSchema,
     mode: z.enum(["any", "doubles", "trebles"]).default("any"),
     legs: LegsSchema,
   }),
   // Always a single leg.
-  z.object({ kind: z.literal("bobs27"), players: PlayersSchema, legs: z.number().int().min(1).max(1).default(1) }),
+  z.object({
+    kind: z.literal("bobs27"),
+    players: PlayersSchema,
+    boards: BoardsSchema,
+    legs: z.number().int().min(1).max(1).default(1),
+  }),
   // Always a single leg. The seed deals the finishes (checkoutTargets in @knurl/rules).
   z.object({
     kind: z.literal("checkout"),
     players: PlayersSchema,
+    boards: BoardsSchema,
     range: z.enum(["low", "mid", "high"]).default("low"),
     rounds: z.number().int().min(1).max(MAX_CHECKOUT_ROUNDS).default(CHECKOUT_ROUNDS),
     seed: z.number().int().min(0).max(0xffffffff),
@@ -152,6 +169,8 @@ export const HelloSchema = z.object({
   room: RoomCodeSchema,
   role: RoleSchema,
   name: z.string().trim().max(40).optional(),
+  /** Of the board where this device is, in the room of a match between two homes. `welcome` says which one that is. */
+  key: BoardKeySchema.optional(),
   /**
    * Ops this client sent without seeing them applied; the join state says which were. Only the last 64
    * are checked (older ones are acked when sent again), and a longer list is trimmed, not refused, so a
@@ -163,7 +182,13 @@ export const HelloSchema = z.object({
     .optional(),
 });
 
-export const StartGameSchema = z.object({ type: z.literal("game.start"), ...id, config: GameConfigSchema });
+/** `follows`: the game on the screen of who starts this one, or null without one. Refused when that is another one by now. */
+export const StartGameSchema = z.object({
+  type: z.literal("game.start"),
+  ...id,
+  config: GameConfigSchema,
+  follows: z.string().max(64).nullable().optional(),
+});
 export const AbandonGameSchema = z.object({ type: z.literal("game.abandon"), ...id });
 export const ThrowSchema = z.object({
   type: z.literal("throw"),
@@ -197,6 +222,8 @@ const inScore = {
   source: z.string().min(1).max(40).optional(),
   /** Not when it takes away darts that were thrown after it: nobody was asked. */
   takesNone: z.literal(true).optional(),
+  /** People were asked, about so many darts that were thrown after it. Not when it takes away another number. */
+  takes: z.number().int().min(1).optional(),
 };
 export const CorrectSchema = z.object({
   type: z.literal("correct"),
@@ -388,6 +415,8 @@ export const MemberSchema = z.object({
   clientId: z.string(),
   role: RoleSchema,
   name: z.string().optional(),
+  /** Where it is, in the room of a match between two homes. Without one it only watches there. */
+  board: BoardSchema.optional(),
   /** For a camera that scores by itself and says what it sees (`camera.status`). */
   camera: z
     .object({
@@ -429,9 +458,19 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     role: RoleSchema,
     /** This server passes on what a phone and a screen need to show the camera on the TV. */
     video: z.boolean().optional(),
+    /** The board of the `key` in the hello. A page that sent one and doesn't get this may not score: nobody knows for whom. */
+    board: BoardSchema.optional(),
   }),
-  /** `testEvening`: people score by hand here, and what a camera sees doesn't count. */
-  z.object({ type: z.literal("members"), members: z.array(MemberSchema), testEvening: z.boolean().optional() }),
+  /**
+   * `testEvening`: people score by hand here, and what a camera sees doesn't count. `boards`: this is the room of a match
+   * between two homes, and these are its boards.
+   */
+  z.object({
+    type: z.literal("members"),
+    members: z.array(MemberSchema),
+    testEvening: z.boolean().optional(),
+    boards: z.array(z.object({ board: BoardSchema, name: z.string() })).optional(),
+  }),
   z.object({
     type: z.literal("state"),
     /** Increases with every change in the room. */
@@ -451,6 +490,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     dartsOut: z.number().int().nonnegative().optional(),
     /** The turn, always the current one, that the computer hasn't begun: a camera still sees the darts of the turn before. */
     waitsForDarts: z.number().int().nonnegative().optional(),
+    /** The boards where a camera still sees the darts of a turn that is over, in a match between two homes. */
+    dartsLeft: z.array(BoardSchema).optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),
@@ -458,6 +499,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("video.signal"), from: z.string().min(1).max(64), data: VideoSignalSchema }),
   /** The answer to a ping. */
   z.object({ type: z.literal("pong") }),
+  /** This room plays a match with another home: go on in that room, with this key. A page from before this ignores it. */
+  z.object({ type: z.literal("match"), room: RoomCodeSchema, key: BoardKeySchema }),
   /**
    * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's
    * report with a `result`. merged: that dart is already counted. held: not counted, unless another camera

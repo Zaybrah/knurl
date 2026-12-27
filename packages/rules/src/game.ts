@@ -10,6 +10,7 @@ import {
   DARTS_PER_TURN,
   GameError,
   MAX_LEGS,
+  MAX_BOARDS,
   MAX_PLAYERS,
   MAX_START_SCORE,
   MIN_START_SCORE,
@@ -62,6 +63,14 @@ export function validateConfig(config: GameConfig): void {
     );
   }
   const computer = computerOf(config);
+  const { boards } = config;
+  if (boards) {
+    if (boards.length !== players.length) throw new GameError("invalid-config", "Each player needs a board");
+    if (boards.some((b) => !Number.isInteger(b) || b < 1 || b > MAX_BOARDS))
+      throw new GameError("invalid-config", `A board is 1 to ${MAX_BOARDS}`);
+    if (new Set(boards).size > 1 && ((config.kind !== "x01" && config.kind !== "cricket") || computer))
+      throw new GameError("invalid-config", "Only people in X01 and Cricket can play at two boards");
+  }
   if (computer) {
     const { player, average } = computer;
     if (players.length < 2) throw new GameError("invalid-config", "The computer needs somebody to play against");
@@ -79,9 +88,11 @@ export function validateConfig(config: GameConfig): void {
  * The same game again with the next player throwing first: everyone moves along one place. Checkout
  * practice deals new finishes (the next seed), so a rematch isn't a replay of the same numbers.
  */
-export function rematchConfig(config: GameConfig): GameConfig {
-  const [first, ...rest] = config.players;
-  const players = first === undefined ? [] : [...rest, first];
+export function rematchConfig(last: GameConfig): GameConfig {
+  const next = <T>([first, ...rest]: readonly T[]): T[] => (first === undefined ? [] : [...rest, first]);
+  const players = next(last.players);
+  // Everyone stays at his own board.
+  const config = last.boards ? { ...last, boards: next(last.boards) } : last;
   if (config.kind === "checkout")
     return { ...config, players, seed: (Math.imul(config.seed, 1103515245) + 12345) >>> 0 };
   if ((config.kind === "x01" || config.kind === "cricket") && config.computer) {

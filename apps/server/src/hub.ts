@@ -673,6 +673,7 @@ export class Hub {
     // Both leave the game that is on: only when that is the one on the screen of who asks.
     if ((cmd.type === "game.start" || cmd.type === "game.abandon") && this.refresh(room)) throw moved();
     if (cmd.type === "game.start") {
+      if (cmd.config.boards) throw new GameError("invalid-config", "This room has one board");
       const log = newGame(cmd.config);
       const abandon = room.game && !gameState(room.game.log).finished ? room.game.id : null;
       const id = this.ids.game();

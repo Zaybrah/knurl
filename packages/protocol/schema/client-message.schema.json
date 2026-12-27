@@ -35,6 +35,10 @@
           "type": "string",
           "maxLength": 40
         },
+        "key": {
+          "type": "string",
+          "pattern": "^[\\w-]{16,64}$"
+        },
         "pending": {
           "type": "array",
           "items": {
@@ -318,6 +322,16 @@
                     "maxLength": 24
                   }
                 },
+                "boards": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  }
+                },
                 "startScore": {
                   "type": "integer",
                   "minimum": 2,
@@ -389,6 +403,16 @@
                     "maxLength": 24
                   }
                 },
+                "boards": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  }
+                },
                 "mode": {
                   "default": "standard",
                   "type": "string",
@@ -445,6 +469,16 @@
                     "maxLength": 24
                   }
                 },
+                "boards": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  }
+                },
                 "mode": {
                   "default": "any",
                   "type": "string",
@@ -483,6 +517,16 @@
                     "maxLength": 24
                   }
                 },
+                "boards": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  }
+                },
                 "legs": {
                   "default": 1,
                   "type": "integer",
@@ -510,6 +554,16 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 24
+                  }
+                },
+                "boards": {
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
                   }
                 },
                 "range": {
@@ -544,6 +598,17 @@
                 "players",
                 "seed"
               ]
+            }
+          ]
+        },
+        "follows": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
             }
           ]
         }
@@ -888,6 +953,11 @@
           "type": "boolean",
           "const": true
         },
+        "takes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "dart": {
           "type": "object",
           "properties": {
@@ -1010,6 +1080,11 @@
         "takesNone": {
           "type": "boolean",
           "const": true
+        },
+        "takes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
         }
       },
       "required": [
