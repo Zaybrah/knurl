@@ -1,5 +1,13 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
-import { dartsLostBy, GameError, visitAfter, type Dart, type GameState, type Segment } from "@knurl/rules";
+import {
+  dartsLostBy,
+  GameError,
+  visitAfter,
+  type Dart,
+  type GameState,
+  type Segment,
+  type TurnSummary,
+} from "@knurl/rules";
 import type { PhoneText, Question } from "./askFirst";
 import { isComputersTurn } from "./computersTurn";
 import { turnAt } from "./format";
@@ -46,6 +54,20 @@ export const changed = (): Fixed => ({
   text: "The darts changed just now. Tap the wrong one again.",
   long: true,
   changed: true,
+});
+
+/** What to say when an undo takes the last dart out of the turn that is on. */
+export function removed(game: string, { turn, darts }: Pick<TurnSummary, "turn" | "darts">): Fixed {
+  const index = darts.length - 1;
+  const dart = placed(darts[index]!);
+  const now = darts.slice(0, index).map((d) => d.segment);
+  return { text: `Removed ${dart.segment}`, putBack: { game, turn, index, dart, now, again: true } };
+}
+
+/** Only what somebody threw, without what the game made of it. */
+const placed = ({ segment, x, y }: Dart): Dart => ({
+  segment,
+  ...(x !== undefined && y !== undefined && { x, y }),
 });
 
 /** What a camera phone says about it, or null for what it says otherwise. The score itself shows what was fixed. */
@@ -126,9 +148,7 @@ export function outcome(
     return { now, fixed: { text: `${text} Is there another dart in the board? Tap it.`, long: true } };
   // Nothing brings back what went with it.
   if (lost.darts > 0) return { now, fixed: { text } };
-  const { segment, x, y } = before.darts[index]!;
-  const dart = { segment, ...(x !== undefined && y !== undefined && { x, y }) };
-  return { now, fixed: { text, putBack: { ...ref, dart, now, again: !to && isOn } } };
+  return { now, fixed: { text, putBack: { ...ref, dart: placed(before.darts[index]!), now, again: !to && isOn } } };
 }
 
 /** `game`: what the page shows of it. */

@@ -473,3 +473,89 @@ test("on a phone that people tap, and a choice that nobody finishes goes", async
   await expect.poll(g.turns).toEqual(["T20 S20 S5"]);
   await p.ctx.close();
 });
+
+for (const [name, viewport] of [
+  ["390x844", { width: 390, height: 844 }],
+  ["320x568", { width: 320, height: 568 }],
+] as const)
+  test(`a match that a wrong dart won goes on: ${name}`, async ({ browser }) => {
+    const g = await room(browser, viewport, x01(100));
+    const { remote } = g;
+    await g.throws("T20", "D20");
+    const says = remote.getByTestId("not-right");
+    await expect(says).toHaveText("Not right? Tap the wrong dart.");
+    const rematch = remote.getByRole("button", { name: "Rematch" });
+    await last(remote, 2).scrollIntoViewIfNeeded();
+    const boxes = () => Promise.all([rematch, last(remote, 2)].map((l) => l.boundingBox()));
+    const before = await boxes();
+    await shot(remote, `won-${name}`);
+    await noProblems(remote, "won");
+    await last(remote, 2).click();
+    await expect(says).toHaveText("What was dart 2? Press it below. Tap the dart again to cancel.");
+    // Nothing that people press moves away under their finger.
+    expect(await boxes()).toEqual(before);
+    await shot(remote, `won-answers-${name}`);
+    await noProblems(remote, "won, with the answers");
+    await answer(remote, "S20").dblclick();
+    await expect(status(remote)).toHaveText("Dart 2 is S20 now. Is there another dart in the board? Tap it.");
+    await remote.waitForTimeout(900);
+    expect(await g.turns()).toEqual(["T20 S20"]);
+
+    // Won by hand, and taken back. The second half of the double tap throws nothing.
+    await g.throws("D10");
+    await expect(says).toBeVisible();
+    await remote.getByRole("button", { name: "Undo last dart" }).dblclick();
+    await expect(status(remote)).toContainText("Removed D10");
+    await remote.waitForTimeout(900);
+    expect(await g.turns()).toEqual(["T20 S20"]);
+    await remote.getByRole("button", { name: "Put back" }).click();
+    await expect(rematch).toBeVisible();
+
+    // A total has no darts to tap.
+    await g.say({ type: "game.start", config: x01(100) });
+    await g.say({ type: "visit", visit: { total: 100, darts: 2 } });
+    await expect(says).toHaveText("Not right?");
+    await remote.getByRole("button", { name: "Undo last visit" }).click();
+    await expect(status(remote)).toContainText("Removed Ann's 100");
+    await g.ctx.close();
+  });
+
+for (const [name, viewport] of [
+  ["320x568", { width: 320, height: 568 }],
+  ["568x320", { width: 568, height: 320 }],
+] as const)
+  test(`and also on the camera phone: ${name}`, async ({ browser }) => {
+    const p = await phone(browser, { viewport, chose: "model", dart: false });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    const g = await remoteOf(p);
+    await g.say({ type: "game.start", config: x01(100) });
+    await g.throws("T20", "D20");
+    const says = p.camera.getByTestId("not-right");
+    await expect(says).toHaveText("Not right? Tap the wrong dart.");
+    await last(p.camera, 2).scrollIntoViewIfNeeded();
+    await noProblems(p.camera, "won");
+    await shot(p.camera, `camera-won-${name}`);
+    await last(p.camera, 2).click();
+    // It scrolls by itself, so that all of the answers can be seen.
+    await expect(answer(p.camera, "No dart")).toBeInViewport({ ratio: 1 });
+    await expect(says).toBeInViewport({ ratio: 1 });
+    // Below each other, as wide as the text, and each button with room for what stands on it.
+    const block = p.camera.locator(".not-right");
+    const lefts = await block
+      .locator(":scope > *")
+      .evaluateAll((all) => all.map((e) => e.getBoundingClientRect().left));
+    expect(new Set(lefts).size).toBe(1);
+    for (const b of await block.getByRole("button").all()) {
+      expect(await b.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+      const { width, height } = (await b.boundingBox())!;
+      expect(height).toBeGreaterThanOrEqual(48);
+      // Beside the large picture on the smallest phone there are 248 px for five.
+      expect(width).toBeGreaterThanOrEqual(43);
+    }
+    await shot(p.camera, `camera-won-answers-${name}`);
+    await noProblems(p.camera, "won, with the answers");
+    await answer(p.camera, "S20").click();
+    await expect.poll(g.turns).toEqual(["T20 S20"]);
+    await expect(p.camera.getByRole("button", { name: "Darts out" })).toBeVisible();
+    await p.ctx.close();
+  });

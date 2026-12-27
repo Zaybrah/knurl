@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import { Link } from "wouter";
 import { PhoneBar, remoteTestText } from "../components/Bars";
 import { FixRow } from "../components/FixRow";
+import { NotRight } from "../components/NotRight";
 import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
 import { LastVisit, lastVisitOf } from "../components/LastVisit";
@@ -26,10 +27,10 @@ import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTot
 import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
-import type { DartRef, PutBack } from "../fixDart";
+import { removed, type DartRef, type Fixed, type PutBack } from "../fixDart";
 import { useFixDart } from "../useFixDart";
 import { useMedia } from "../useMedia";
-import { takenBack } from "../undo";
+import { takenBack, type TakenBack } from "../undo";
 import { useRoom } from "../useRoom";
 import { GameResult } from "../components/GameResult";
 import { gamesPath } from "../routes";
@@ -113,6 +114,14 @@ function TurnSlots({ last, onSlotClick, ...slots }: { last: boolean } & Componen
 interface SlotRef extends DartRef {
   /** Picked because the cameras saw a fourth dart: its turn stays in view until it is corrected. */
   fourth: boolean;
+}
+
+/** What to say about it. */
+function tookBack(game: string, players: readonly string[], back: TakenBack): Fixed {
+  if (back.what === "next") return { text: `Back to ${players[back.player]}'s turn` };
+  if (back.what === "dart") return removed(game, back.turn);
+  const { player, bust, entered } = back.turn;
+  return { text: `Removed ${players[player]}'s ${bust ? "bust" : entered!.total}` };
 }
 
 export function Remote({ code }: { code: string }) {
@@ -208,6 +217,17 @@ export function Remote({ code }: { code: string }) {
   );
 
   if (!game || game.finished) {
+    const back = game && takenBack(game, false, snapshot!.legs);
+    const undoLast = back && {
+      back,
+      press: () => {
+        // It takes the place of the answers.
+        if (fix.isSettling()) return;
+        setToast(tookBack(snapshot!.id, game.log.config.players, back));
+        fix.settle();
+        send({ type: "undo" });
+      },
+    };
     return (
       <>
         {region}
@@ -248,6 +268,17 @@ export function Remote({ code }: { code: string }) {
                   Or set up a new one below.
                 </p>
               )}
+              <NotRight
+                game={game}
+                fix={fix}
+                says={toast && toast === fix.fixed ? toast.text : null}
+                connected={connected}
+                onChoose={(index) => {
+                  setToast(null);
+                  fix.choose({ turn: game.turnIndex, index, game: snapshot!.id, fourth: false });
+                }}
+                undo={undoLast}
+              />
             </section>
           )}
           <GameSetup
@@ -327,24 +358,9 @@ export function Remote({ code }: { code: string }) {
       return;
     }
     const back = takenBack(game, totalMode, snapshot!.legs);
-    if (back?.what === "total") {
-      const { turn } = back;
-      setToast({ text: `Removed ${players[turn.player]}'s ${turn.bust ? "bust" : turn.entered!.total}` });
-      // An entered visit is followed at once by its Next: one press takes back both.
-      if (back.withNext) send({ type: "undo" });
-    } else if (back?.what === "dart") {
-      const { segment, x, y } = back.turn.darts.at(-1)!;
-      const now = current.darts.slice(0, -1).map((d) => d.segment);
-      setToast({
-        text: `Removed ${segment}`,
-        putBack: {
-          dart: { segment, ...(x !== undefined && y !== undefined && { x, y }) },
-          ...{ game: snapshot!.id, turn: game.turnIndex, index: now.length, now, again: true },
-        },
-      });
-    } else if (back) {
-      setToast({ text: `Back to ${players[back.player]}'s turn` });
-    }
+    if (back) setToast(tookBack(snapshot!.id, players, back));
+    // An entered visit is followed at once by its Next: one press takes back both.
+    if (back?.what === "total" && back.withNext) send({ type: "undo" });
     send({ type: "undo" });
   };
   const next = () => {

@@ -12,6 +12,7 @@ import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { FixRow } from "../components/FixRow";
+import { NotRight } from "../components/NotRight";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
@@ -116,7 +117,7 @@ export function Camera({ code }: { code: string }) {
     };
   }, []);
   const useModel = source === "model" && installed === true;
-  const choose = (next: Source) => {
+  const chooseSource = (next: Source) => {
     setSource(next);
     try {
       localStorage.setItem(SOURCE_KEY, next);
@@ -370,7 +371,7 @@ export function Camera({ code }: { code: string }) {
       <select
         aria-label="Scoring source"
         value="model"
-        onChange={(e) => choose(e.target.value === "model" ? "model" : "manual")}
+        onChange={(e) => chooseSource(e.target.value === "model" ? "model" : "manual")}
         className="input"
       >
         {SOURCES.map(({ source: value, name }) => (
@@ -381,6 +382,10 @@ export function Camera({ code }: { code: string }) {
       </select>
     </label>
   );
+  const choose = (index: number) => fix.choose({ game: snapshot!.id, turn: game!.turnIndex, index });
+  const notRight = game?.finished && (
+    <NotRight game={game} fix={fix} says={fix.fixed?.text ?? null} connected={connected} onChoose={choose} />
+  );
   const canTap = connected && computer === null;
   const scoring = game && !game.finished && (
     <>
@@ -390,7 +395,7 @@ export function Camera({ code }: { code: string }) {
           total={visitTotal(current)}
           current={game.turnClosed ? undefined : current?.darts.length}
           selected={fix.selected?.index}
-          onSlotClick={canTap ? (index) => fix.choose({ game: snapshot!.id, turn: game.turnIndex, index }) : undefined}
+          onSlotClick={canTap ? choose : undefined}
           label="This visit"
         />
       </div>
@@ -439,6 +444,7 @@ export function Camera({ code }: { code: string }) {
         leftToPeople={leavesTurn !== null}
         missesDart={missesDart !== null}
         fixing={current && !computer ? fix.onCamera : null}
+        notRight={notRight}
         computer={computer}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
@@ -454,7 +460,7 @@ export function Camera({ code }: { code: string }) {
     return (
       <main className="phone">
         <PhoneBar code={code} room={room} context="Camera" />
-        {installed && <WhoCounts onChoose={choose} />}
+        {installed && <WhoCounts onChoose={chooseSource} />}
       </main>
     );
 
@@ -472,7 +478,7 @@ export function Camera({ code }: { code: string }) {
                 : null
         }
         playing={game !== null && !game.finished}
-        onCamera={installed === true ? () => choose("model") : undefined}
+        onCamera={installed === true ? () => chooseSource("model") : undefined}
       >
         {/* No pictures while someone taps: only what the model sees is saved. */}
         <CameraSigns log={log} training={null} />
@@ -482,6 +488,7 @@ export function Camera({ code }: { code: string }) {
       ) : game.finished ? (
         <>
           <GameResult game={game} as="h2" className="phone-title" />
+          {notRight}
           <p className="does-it-count">{noGameText(game, room.testEvening)}</p>
         </>
       ) : (

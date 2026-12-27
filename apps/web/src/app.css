@@ -314,8 +314,16 @@ a {
   font-size: 14px;
 }
 /* It gets the focus after an answer, because the row goes. */
-:is(.remote-status, #camera-says):focus:not(:focus-visible) {
+:is(.remote-status, #camera-says, .not-right > p):focus:not(:focus-visible) {
   outline: none;
+}
+.not-right {
+  display: grid;
+  gap: var(--k-space-2);
+}
+/* Always two lines, or the darts move under the finger that taps one. */
+.not-right > p {
+  min-height: calc(2em * var(--k-leading-body));
 }
 /* Total mode: the visit's score as one number instead of the board. */
 .phone--total {
@@ -2207,7 +2215,8 @@ a {
     grid-area: board;
     height: var(--rest);
   }
-  .camera-model .remote-actions {
+  /* Not the one under the result of a game, which isn't in this grid. */
+  .camera-model[data-state="playing"] .remote-actions {
     grid-area: actions;
     align-self: end;
   }

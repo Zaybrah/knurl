@@ -114,6 +114,7 @@ export function CameraModelPage({
   leftToPeople,
   missesDart,
   fixing,
+  notRight,
   computer,
   onUnavailable,
   onAsksDartsOut,
@@ -147,6 +148,8 @@ export function CameraModelPage({
   missesDart: boolean;
   /** Somebody is fixing a dart in the score: that comes before what the camera says. */
   fixing: PhoneText | null;
+  /** For fixing a dart after the game. */
+  notRight: ReactNode;
   /** What the computer does, when it is up. */
   computer: ComputersTurn | null;
   onUnavailable: (unavailable: boolean) => void;
@@ -318,6 +321,7 @@ export function CameraModelPage({
             ) : (
               <>
                 {game && <GameResult game={game} as="h2" className="phone-title" />}
+                {notRight}
                 {the20 || (
                   <p className="does-it-count" role="status" data-testid="does-it-count">
                     {withoutGame > 0 && !testEvening ? seenWithoutGame(withoutGame) : noGameText(game, testEvening)}

@@ -125,6 +125,11 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
       // A dart can be on its way here.
       room.send({ type: "correct", turn, index, dart, was, takesNone: true, ...source });
     },
+    /** For another button that brings other ones under the finger. */
+    settle: () => {
+      answeredAt.current = clock();
+      setChosen(null);
+    },
     /** Whether a tap now can be the second half of a double tap on an answer. */
     isSettling: () => clock() - answeredAt.current < SETTLE_MS,
   };

@@ -14,7 +14,17 @@ import {
 } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import { askFirst } from "./askFirst";
-import { answersFor, canPutBack, changed, dartsOf, onCamera, outcome, stillChosen, type PutBack } from "./fixDart";
+import {
+  answersFor,
+  canPutBack,
+  changed,
+  dartsOf,
+  onCamera,
+  outcome,
+  removed,
+  stillChosen,
+  type PutBack,
+} from "./fixDart";
 
 const x01 = (startScore = 60): GameConfig => ({
   ...{ kind: "x01", players: ["Ann", "Bob"], startScore, inMode: "straight", outMode: "double", legs: 2 },
@@ -88,6 +98,35 @@ describe("whether it is still the dart that somebody chose", () => {
     expect(is("T20 S5 S5", "g2")).toBe("gone");
     expect(stillChosen(chosen, null, undefined)).toBe("gone");
     expect(stillChosen({ ref: at(4, 0), was: ["T20"] }, play("T20", high).game, "g1")).toBe("gone");
+  });
+});
+
+describe("after a match", () => {
+  const match = { ...x01(100), legs: 1 } as GameConfig;
+
+  it("can be fixed, and then it goes on", () => {
+    const g = play("T20 D20", match);
+    expect(g.game.finished).toBe(true);
+    expect(names(g, 0, 1).slice(-2)).toEqual(["MISS", "none"]);
+    const { now, fixed } = outcome(g.snapshot, g.game, at(0, 1), { segment: "S20" })!;
+    expect(now).toEqual(["T20", "S20"]);
+    expect(fixed).toEqual({ text: "Dart 2 is S20 now. Is there another dart in the board? Tap it.", long: true });
+  });
+
+  it("can be undone, and that dart put back", () => {
+    const g = play("T20 D20", match);
+    const { text, putBack } = removed("g1", g.game.turns[0]!);
+    expect(text).toBe("Removed D20");
+    // As it was thrown, without what the game made of it.
+    expect(putBack).toEqual({
+      ...at(0, 1),
+      ...{ dart: { segment: "D20", ...segmentCenter("D20") }, now: ["T20"], again: true },
+    });
+    const can = (script: string) => {
+      const { snapshot, game } = play(script, match);
+      return canPutBack(putBack!, snapshot, game);
+    };
+    expect([can("T20"), can("T20 S1")]).toEqual([true, false]);
   });
 });
 
