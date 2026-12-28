@@ -2,10 +2,11 @@ import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { joinUrl } from "../api";
 
-/** The room's QR code, with the join URL as its label. */
-export function JoinQr({ code, className }: { code: string; className?: string }) {
-  const url = joinUrl(code);
-  return <QrCode url={url} label={`QR code for ${url}`} {...(className && { className })} />;
+/** The room's QR code, with the join URL as its label. `matchKey`: of a board, so who scans it is there too. */
+export function JoinQr({ code, matchKey, className }: { code: string; matchKey?: string; className?: string }) {
+  return (
+    <QrCode url={joinUrl(code, matchKey)} label={`QR code for ${joinUrl(code)}`} {...(className && { className })} />
+  );
 }
 
 /** Dark on white with a quiet zone. */

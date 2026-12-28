@@ -21,6 +21,7 @@ import {
   keepHome,
   keepLink,
   keepMatchKey,
+  keepOwnMatch,
   keptLink,
   matchKey,
   offeredKey,
@@ -64,6 +65,7 @@ function Begin({ code, role }: { code: string; role: Role }) {
         keepMatchKey(room, key);
         keepBoard(room, 1);
         keepLink(room, link);
+        keepOwnMatch(room);
         navigate(twoHomesPath(room, role), { replace: true });
       },
       (err: unknown) => setState({ problem: refusal(err) }),
@@ -114,6 +116,8 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
         (now) => {
           if (stopped) return;
           setAt(now);
+          // Somebody has joined with it.
+          if (now.names[1] !== null) keepLink(code, null);
           setProblem(null);
           timer = setTimeout(() => void look(), LOOK_EVERY_MS);
         },

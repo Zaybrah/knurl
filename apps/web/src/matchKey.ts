@@ -1,3 +1,5 @@
+import { BoardKeySchema } from "@knurl/protocol";
+
 /**
  * What this browser knows about the rooms of matches between two homes. The key of a board: whoever has it scores for that
  * board, and each device has its own. Without storage it is only known as long as the page is open.
@@ -45,9 +47,22 @@ export const keepHome = (room: string, home: string) => write("home", room, home
 
 /** The link for the other home, for as long as nobody has joined. The server shows it once. */
 export const keptLink = (room: string) => read("link", room);
-export const keepLink = (room: string, link: string) => write("link", room, link);
+export const keepLink = (room: string, link: string | null) => write("link", room, link);
+
+/** The match that somebody made here last. Another link can be joined while nobody has joined this one. */
+export const ownMatch = () => read("own", "match");
+export const keepOwnMatch = (room: string) => write("own", "match", room);
+
+/** The key that somebody scanned at a board: it stands behind the #, so no server or log ever sees it. */
+export function takeKeyFrom({ pathname, hash }: Pick<Location, "pathname" | "hash">): boolean {
+  const room = /^\/r\/([A-Za-z0-9]{4,12})\/?$/.exec(pathname)?.[1];
+  const key = BoardKeySchema.safeParse(hash.slice(1));
+  if (!room || !key.success) return false;
+  keepMatchKey(room, key.data);
+  return true;
+}
 
 /** The match is over. The way back stays, for a screen that sleeps until tomorrow. */
 export function forgetMatch(room: string): void {
-  for (const what of ["key", "offer", "board", "link"]) write(what, room, null);
+  for (const what of ["key", "offer", "link"]) write(what, room, null);
 }

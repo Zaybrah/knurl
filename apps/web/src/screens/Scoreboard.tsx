@@ -37,6 +37,7 @@ import {
   type TvState,
 } from "../homes";
 import { useHomesNews } from "../homesNews";
+import { matchKey } from "../matchKey";
 import { expectFrom } from "../pending";
 import { dartMissing, peopleFinish, useAfter } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, turnAt, visitTotal } from "../format";
@@ -266,6 +267,9 @@ function Lobby({
 }) {
   const other = otherHome(room);
   const by = letInBy(room);
+  // Who scans it is at this board, and nobody is asked anything.
+  const key = room.board !== undefined && by === null ? matchKey(code) : undefined;
+  const ownKey = key ? { matchKey: key } : {};
   const others = room.members.filter((m) => m.clientId !== room.clientId && (!other || m.board === room.board));
   const { entries, more } = lobbyEntries(others, useShownCameras(others), room.testEvening);
   if (setup) {
@@ -286,7 +290,7 @@ function Lobby({
             code={code}
             aside={
               <div className="setup-join">
-                <JoinQr code={code} />
+                <JoinQr code={code} {...ownKey} />
                 <span className="tv-label">
                   Scan to join room <b data-testid="setup-room-code">{code}</b>
                 </span>
@@ -308,7 +312,7 @@ function Lobby({
           {by === null ? (
             <>
               <h1>Scan to join</h1>
-              <JoinQr code={code} />
+              <JoinQr code={code} {...ownKey} />
             </>
           ) : (
             <>

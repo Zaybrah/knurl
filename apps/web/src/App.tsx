@@ -7,6 +7,7 @@ import { GameRecordScreen } from "./screens/GameRecord";
 import { History } from "./screens/History";
 import { Home } from "./screens/Home";
 import { Join } from "./screens/Join";
+import { JoinMatch } from "./screens/JoinMatch";
 import { Privacy } from "./screens/Privacy";
 import { Remote } from "./screens/Remote";
 import { RoomHome } from "./screens/RoomHome";
@@ -25,6 +26,7 @@ export function App() {
       <Route path="/" component={Home} />
       <Route path="/join" component={Join} />
       <Route path="/privacy" component={Privacy} />
+      <Route path="/m/:room">{(p) => <JoinMatch key={p.room} room={p.room.toUpperCase()} />}</Route>
       <Route path="/training">
         {() => (
           <Suspense fallback={<main className="phone" aria-busy="true" />}>

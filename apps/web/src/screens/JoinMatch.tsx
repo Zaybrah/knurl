@@ -1,0 +1,135 @@
+import { Banner, Button } from "@knurl/ui";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useLocation } from "wouter";
+import { MAX_BOARD_NAME } from "../boardName";
+import { joinMatch, lookAtMatch, MatchError, refusal, type LookedAt } from "../matchApi";
+import { keepBoard, keepMatchKey, keptLink, matchKey, ownMatch } from "../matchKey";
+import { gamesPath } from "../routes";
+
+type Found = { is: "looking" } | { is: "gone" } | { is: "problem"; text: string } | { is: "match"; match: LookedAt };
+
+/** /m/:room#link: what the other home opens. The link stays the way in, and to the games once it is over. */
+export function JoinMatch({ room }: { room: string }) {
+  const [, navigate] = useLocation();
+  const [link] = useState(() => location.hash.slice(1));
+  const [found, setFound] = useState<Found>({ is: "looking" });
+  const [state, setState] = useState<"idle" | "joining" | { problem: string }>("idle");
+  useEffect(() => {
+    let stopped = false;
+    const is = (f: Found) => !stopped && setFound(f);
+    lookAtMatch(room, link).then(
+      (match) => {
+        // This device is in it already, or somebody at a board has to say that it may.
+        if (!stopped && !match.closed && (match.joined || matchKey(room))) navigate(`/r/${room}`, { replace: true });
+        else is({ is: "match", match });
+      },
+      (e: unknown) =>
+        is(e instanceof MatchError && e.why === "gone" ? { is: "gone" } : { is: "problem", text: refusal(e) }),
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [room, link, navigate]);
+
+  const own = ownMatch();
+  const ownKey = own && own !== room && keptLink(own) ? matchKey(own) : undefined;
+  const leaves = own && ownKey ? { room: own, key: ownKey } : undefined;
+  return (
+    <JoinMatchView
+      {...{ room, found, state, leavesOwn: leaves !== undefined }}
+      onJoin={(name) => {
+        setState("joining");
+        joinMatch(room, link, name, leaves).then(
+          ({ key }) => {
+            keepMatchKey(room, key);
+            keepBoard(room, 2);
+            navigate(`/r/${room}`);
+          },
+          (e: unknown) => setState({ problem: refusal(e) }),
+        );
+      }}
+    />
+  );
+}
+
+export function JoinMatchView({
+  room,
+  found,
+  state,
+  leavesOwn,
+  onJoin,
+}: {
+  room: string;
+  found: Found;
+  state: "idle" | "joining" | { problem: string };
+  /** This home has made a link itself, and nobody has joined that one. */
+  leavesOwn: boolean;
+  onJoin: (name: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const page = (title: string, more: ReactNode) => (
+    <main className="phone">
+      <h1 className="phone-title">{title}</h1>
+      {more}
+    </main>
+  );
+  if (found.is === "looking") return page("Play from two homes", <p className="muted">Loading…</p>);
+  if (found.is === "problem") return page("Play from two homes", <Banner tone="bad">{found.text}</Banner>);
+  if (found.is === "gone") return page("This link doesn't work any more", <p>Ask for a new one.</p>);
+  if (found.match.closed) return <MatchOver room={room} />;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    onJoin(name.trim());
+  };
+  return page(
+    `Play with ${found.match.name}`,
+    <form className="stack-lg" onSubmit={submit}>
+      <p>You play one match, each at your own board. You enter your own darts, and you see theirs on your screen.</p>
+      <div className="stack">
+        <label className="label" htmlFor="board-name">
+          Name of your board
+        </label>
+        <input
+          id="board-name"
+          className="input"
+          value={name}
+          maxLength={MAX_BOARD_NAME}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <p className="muted">
+        They can see your names, every score, and whether your devices are connected. These games also show in their own
+        room. No video or sound.
+      </p>
+      <p>
+        <b>Keep this link.</b> It&apos;s the only way for you to find these games again later.
+      </p>
+      {typeof state === "object" && <Banner tone="bad">{state.problem}</Banner>}
+      <div className="stack">
+        {leavesOwn && <p>Your own link stops working when you join.</p>}
+        <Button type="submit" variant="primary" size="lg" block disabled={state === "joining" || name.trim() === ""}>
+          Join
+        </Button>
+        <Link href="/" className="k-btn k-btn--block">
+          No, thanks
+        </Link>
+      </div>
+    </form>,
+  );
+}
+
+/** For the home that joined, once somebody has stopped the match. */
+export function MatchOver({ room }: { room: string }) {
+  return (
+    <main className="phone" data-testid="room-unavailable" data-reason="match-over">
+      <h1 className="phone-title">The match room is closed.</h1>
+      <p>To play together again, ask for a new link. With the old link you can still see the games.</p>
+      <Link href={gamesPath(room)} className="k-btn k-btn--primary k-btn--block">
+        See the games
+      </Link>
+      <Link href="/" className="k-btn k-btn--block">
+        Go to Knurl
+      </Link>
+    </main>
+  );
+}

@@ -1,0 +1,168 @@
+/** Two homes begin a match with a link, and go home again. SHOTS=<folder> */
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { noProblems } from "./camera-phone";
+import { ownServer } from "./training-server";
+
+const PORT = Number(process.env.E2E_PORT ?? 18732) + 5;
+const URL = `http://127.0.0.1:${PORT}`;
+let server: Awaited<ReturnType<typeof ownServer>>;
+test.beforeAll(async () => {
+  server = await ownServer(PORT, { TWO_HOMES: "on" });
+});
+test.afterAll(() => server.stop());
+
+const PHONE = { width: 390, height: 844 };
+const TV = { width: 1280, height: 720 };
+const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/start-${name}.png` });
+};
+/** Each device is a browser of its own. */
+const device = async (browser: Browser, path: string, viewport = PHONE) => {
+  const page = await (await browser.newContext({ viewport, baseURL: URL })).newPage();
+  await page.goto(path);
+  return page;
+};
+const newRoom = async () => {
+  const res = await fetch(`${URL}/api/rooms`, { method: "POST" });
+  return ((await res.json()) as { code: string }).code;
+};
+const roomOf = (page: Page) => /\/r\/([A-Z0-9]+)/.exec(page.url())![1]!;
+const connected = (page: Page) => expect(page.getByTestId("connection")).toHaveAttribute("data-status", "open");
+
+/** All of the lobby is on the screen, and its links are on one line each. */
+const lobbyFits = async (tv: Page) => {
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await tv.setViewportSize({ width, height });
+    const at = await tv.locator(".tv-lobby").evaluate((e) => ({
+      over: [e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth],
+      lines: [...e.querySelectorAll(".link-more")].map((l) => {
+        const text = document.createRange();
+        text.selectNodeContents(l);
+        return text.getClientRects().length;
+      }),
+    }));
+    expect(at, `${width}`).toEqual({ over: [0, 0], lines: [1, 1] });
+  }
+};
+
+/** Ann has a TV and a remote in her own room, and has made a link. */
+async function begin(browser: Browser) {
+  const home = await newRoom();
+  const tv = await device(browser, `/r/${home}/scoreboard`, TV);
+  await expect(tv.getByTestId("room-code")).toHaveText(home);
+  await lobbyFits(tv);
+  await shot(tv, "lobby");
+  const ann = await device(browser, `/r/${home}/remote`);
+  await connected(ann);
+  await ann.getByRole("link", { name: "Play from two homes" }).click();
+  await expect(ann.getByLabel("Name of your board")).toHaveValue("Our board");
+  await ann.getByLabel("Name of your board").fill("Ann's board");
+  await noProblems(ann, "begin");
+  await shot(ann, "begin");
+  await ann.getByRole("button", { name: "Make a link" }).click();
+  const field = ann.getByLabel("Link for the other home");
+  await expect(field).toHaveValue(/\/m\/[A-Z0-9]+#[\w-]{43}$/);
+  const match = roomOf(ann);
+  return { home, match, tv, ann, link: await field.inputValue() };
+}
+const close = (...pages: Page[]) => Promise.all(pages.map((p) => p.context().close()));
+
+test("a home makes a link, its TV moves along, and the other home joins with it", async ({ browser }) => {
+  const g = await begin(browser);
+  await expect(g.tv.getByRole("status")).toHaveText("Going to the match room…");
+  await shot(g.tv, "going");
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.match);
+  await noProblems(g.ann, "the link");
+  await shot(g.ann, "link");
+
+  const bob = await device(browser, g.link);
+  await expect(bob.getByRole("heading", { name: "Play with Ann's board" })).toBeVisible();
+  await expect(bob.getByRole("button", { name: "Join" })).toBeDisabled();
+  await noProblems(bob, "joining");
+  await shot(bob, "join");
+  await bob.getByLabel("Name of your board").fill("ann's board");
+  await bob.getByRole("button", { name: "Join" }).click();
+  await expect(bob.getByText("The other board has that name already.")).toBeVisible();
+  await bob.getByLabel("Name of your board").fill("Bob's board");
+  await bob.getByRole("button", { name: "Join" }).click();
+  await expect(bob.getByText(`Match room ${g.match} · Bob's board`)).toBeVisible();
+  await expect(bob.getByText("Another device at your home?")).toBeVisible();
+  await noProblems(bob, "the roles");
+  await shot(bob, "roles");
+  // Nothing of the first home's own room.
+  expect(await bob.content()).not.toContain(g.home);
+
+  await expect(g.ann.getByText("Bob's board is in.")).toBeVisible({ timeout: 10_000 });
+  await shot(g.ann, "in");
+  await bob.getByRole("link", { name: /^Remote/ }).click();
+  await expect(bob.getByTestId("phone-bar")).toContainText("Bob's board");
+  await close(g.tv, g.ann, bob);
+});
+
+test("the first home goes home and comes back, and stopping closes the room for both", async ({ browser }) => {
+  const g = await begin(browser);
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.match);
+  const bob = await device(browser, g.link);
+  await bob.getByLabel("Name of your board").fill("Bob's board");
+  await bob.getByRole("button", { name: "Join" }).click();
+  await bob.getByRole("link", { name: /^Remote/ }).click();
+  await connected(bob);
+  await expect(g.ann.getByText("Bob's board is in.")).toBeVisible({ timeout: 10_000 });
+
+  await g.ann.getByRole("button", { name: "Play at home again" }).click();
+  await expect(g.tv.getByRole("status")).toHaveText("Back to your own room…");
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.home);
+  for (const page of [g.tv, g.ann]) await expect(page.getByText("You're back in your own room.")).toBeVisible();
+  await lobbyFits(g.tv);
+  await shot(g.tv, "back");
+  const again = g.tv.getByRole("button", { name: "Play with Bob's board" });
+  await again.click();
+  for (const page of [g.tv, g.ann]) await expect.poll(() => roomOf(page), { timeout: 10_000 }).toBe(g.match);
+
+  await bob.getByRole("link", { name: "Play from two homes" }).click();
+  await expect(bob.getByRole("button", { name: "Play at home again" })).toHaveCount(0);
+  const asked = new Promise<string>((r) =>
+    bob.once("dialog", (d) => {
+      r(d.message());
+      void d.accept();
+    }),
+  );
+  await bob.getByRole("button", { name: "Stop playing from two homes" }).click();
+  expect(await asked).toContain("To play again you need a new link.");
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.home, { timeout: 10_000 });
+  await expect(g.tv.getByText("The match room is closed. You're back in your own room.")).toBeVisible();
+  await expect(bob.getByRole("heading", { name: "The match room is closed." })).toBeVisible();
+  await noProblems(bob, "over");
+  await shot(bob, "over");
+  await bob.getByRole("link", { name: "See the games" }).click();
+  await expect(bob).toHaveURL(new RegExp(`/r/${g.match}/games`));
+  // The link leads to the games from now on.
+  await bob.goto(g.link);
+  await expect(bob.getByRole("link", { name: "See the games" })).toBeVisible();
+  await close(g.tv, g.ann, bob);
+});
+
+test("without matches between two homes there is no link, and a wrong one says so", async ({ browser }) => {
+  const usual = await browser.newContext({ viewport: PHONE });
+  const page = await usual.newPage();
+  await page.goto("/");
+  const code = await page.evaluate(async () => {
+    const res = await fetch("/api/rooms", { method: "POST" });
+    return ((await res.json()) as { code: string }).code;
+  });
+  await page.goto(`/r/${code}/remote`);
+  await connected(page);
+  await expect(page.getByRole("link", { name: "Past games in this room" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Play from two homes" })).toHaveCount(0);
+  await usual.close();
+
+  const home = await newRoom();
+  const wrong = await device(browser, `/m/${home}#${"w".repeat(43)}`);
+  await expect(wrong.getByRole("heading", { name: "This link doesn't work any more" })).toBeVisible();
+  await noProblems(wrong, "a wrong link");
+  await wrong.context().close();
+});
