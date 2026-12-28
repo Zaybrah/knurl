@@ -1,0 +1,10 @@
+# Pictures, what was made from them, and results stay outside the repository. See README.md.
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+*.zip
+*.jsonl
+data/
+results/

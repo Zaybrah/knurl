@@ -2,6 +2,7 @@ packages:
   - packages/*
   - apps/*
   - spike/web
+  - lab
 allowBuilds:
   esbuild: false
   # protobufjs (via onnxruntime-web) only prints a notice in its install script
