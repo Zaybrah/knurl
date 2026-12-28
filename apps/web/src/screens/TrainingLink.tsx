@@ -4,7 +4,7 @@ import { QrCode } from "../components/JoinQr";
 import { linkUrl } from "../training/link";
 import { askTraining } from "../training/trainingApi";
 import { linkUntil } from "../training/words";
-import { CopyLink } from "./TrainingPhone";
+import { CopyLink } from "../components/CopyLink";
 
 /** How often the page looks whether the link that it shows was used. */
 const LOOK_EVERY_MS = 5000;

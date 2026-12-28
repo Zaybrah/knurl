@@ -585,6 +585,12 @@ export class Hub {
     if (key) conn.send({ type: "match", room: match, key });
   }
 
+  /** The first home is in its match again. Its devices that couldn't go home stop saying that the others are there. */
+  isBack(match: string): void {
+    for (const { conn, member, moves } of this.rooms.get(match)?.members.values() ?? [])
+      if (moves && member.board === 1) conn.send({ type: "match", room: match });
+  }
+
   /** The devices in this room belong in another one now. */
   moveDevices(code: string): void {
     const room = this.rooms.get(code);

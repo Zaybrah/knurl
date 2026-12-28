@@ -45,9 +45,6 @@
   align-items: flex-start;
   padding: var(--k-space-2) 0;
 }
-.training-copy p:empty {
-  display: none;
-}
 .training-link {
   padding-top: var(--k-space-3);
   border-top: 1px solid var(--k-line);

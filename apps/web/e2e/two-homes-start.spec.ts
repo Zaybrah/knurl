@@ -309,6 +309,84 @@ test("the link waits while the first home plays, and it hears when the other hom
   await close(g.tv, g.ann, bob);
 });
 
+test("a phone that came in with the QR code of the match hears where to go", async ({ browser }) => {
+  const g = await begin(browser);
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.match);
+  // What the QR code on Ann's TV has.
+  const key = await g.tv.evaluate((room) => localStorage.getItem(`knurl.key.${room}`), g.match);
+  const phone = await device(browser, `/r/${g.match}#${key}`);
+  await phone.getByRole("link", { name: /^Remote/ }).click();
+  await connected(phone);
+  const screen = await device(browser, `/r/${g.match}#${key}`, TV);
+  await screen.getByRole("link", { name: /^Scoreboard/ }).click();
+  await expect(screen.getByTestId("room-code")).toHaveText(g.match);
+  await g.ann.getByRole("button", { name: "Play at home again" }).click();
+  const behind = phone.getByText("Your other devices went back to your own room. Scan the QR code on your TV");
+  await expect(behind).toBeVisible();
+  await noProblems(phone, "stays behind");
+  await shot(phone, "behind");
+  const typeIt = screen.getByText("To go there too, type the code that's on them.");
+  await expect(typeIt).toBeVisible();
+  await lobbyFits(screen);
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await screen.setViewportSize({ width, height });
+    const lines = await screen.locator(".tv-bar .k-banner > :not(.k-banner__dot)").evaluateAll((parts) =>
+      parts.map((e) => {
+        const text = document.createRange();
+        text.selectNodeContents(e);
+        return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size;
+      }),
+    );
+    expect(lines, `${width}: the message and the link`).toEqual([1, 1]);
+  }
+  await noProblems(screen, "a TV stays behind");
+  await shot(screen, "tv-behind");
+  await connected(g.ann);
+  await g.ann.getByRole("link", { name: "Your link for the other home" }).click();
+  await g.ann.getByRole("button", { name: "Go to the match room" }).click();
+  await expect.poll(() => roomOf(g.ann), { timeout: 10_000 }).toBe(g.match);
+  await expect(behind).toHaveCount(0);
+  await expect(typeIt).toHaveCount(0);
+
+  g.ann.on("dialog", (d) => void d.accept());
+  await g.ann.getByRole("link", { name: "Play from two homes" }).click();
+  await g.ann.getByRole("button", { name: "Stop playing from two homes" }).click();
+  await expect(phone.getByText("This phone came in with the QR code of the match")).toBeVisible();
+  await noProblems(phone, "closed, for a phone with the QR code");
+  await shot(phone, "closed-scanned");
+  await expect(screen.getByText("Type the code of your own room. It's on your other devices.")).toBeVisible();
+  await shot(screen, "tv-closed-scanned");
+  await phone.getByRole("button", { name: "Type a code" }).click();
+  await expect(phone).toHaveURL(/\/join$/);
+  await close(g.tv, g.ann, phone, screen);
+});
+
+test("inside another app the page asks to open the link in the browser", async ({ browser }) => {
+  const g = await begin(browser);
+  const context = await browser.newContext({
+    viewport: PHONE,
+    baseURL: URL,
+    permissions: ["clipboard-read", "clipboard-write"],
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 19_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 WhatsApp/2.25.1",
+  });
+  const bob = await context.newPage();
+  await bob.goto(g.link);
+  await expect(bob.getByText("This page is open inside another app, such as WhatsApp.")).toBeVisible();
+  await noProblems(bob, "inside another app");
+  await bob.setViewportSize({ width: 320, height: 568 });
+  await bob.getByRole("button", { name: "Join" }).scrollIntoViewIfNeeded();
+  await shot(bob, "in-app-320");
+  await bob.getByRole("button", { name: "Copy link" }).click();
+  await expect(bob.getByText("Link copied.")).toBeVisible();
+  expect(await bob.evaluate(() => navigator.clipboard.readText())).toBe(g.link);
+  await close(g.tv, g.ann, bob);
+});
+
 test("without matches between two homes there is no link, and a wrong one says so", async ({ browser }) => {
   const usual = await browser.newContext({ viewport: PHONE });
   const page = await usual.newPage();

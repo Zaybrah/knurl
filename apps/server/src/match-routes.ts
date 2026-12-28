@@ -76,6 +76,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
       if (!stays) matches.goThere(home);
       hub.boardsChanged(open.room);
       hub.moveDevices(home);
+      if (!stays) hub.isBack(open.room);
       return reply.code(201).send({ room: open.room, key, link });
     }
     for (;;) {
@@ -173,8 +174,10 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     const body = bodyOf(OwnMatchSchema, req, reply);
     if (!body) return reply;
     if (isPlaying(body.home)) return refuse(reply, 409, PLAYING, "playing");
-    if (!matches.goThere(body.home)) return refuse(reply, 404, "No such match");
+    const match = matches.goThere(body.home);
+    if (!match) return refuse(reply, 404, "No such match");
     hub.moveDevices(body.home);
+    hub.isBack(match);
     return reply.code(204).send();
   });
 

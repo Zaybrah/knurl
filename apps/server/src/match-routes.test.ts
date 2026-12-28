@@ -317,6 +317,33 @@ describe("playing at home again", () => {
     expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
   });
 
+  it("tells a device of the first home that stayed in the match when the others are back, without a key", async () => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    const [phone, bob] = [
+      await g.device(room, { key, moves: true }),
+      await g.device(room, { key: bobsKey, moves: true }),
+    ];
+    const [nobody, old] = [await g.device(room), await g.device(room, { key })];
+    await g.ask("/home", { room, key });
+    expect(await phone.sentTo()).toEqual([{ type: "match" }]);
+    await g.ask("/back", { home: "HOME" });
+    expect(await phone.sentTo()).toEqual([{ type: "match" }, { type: "match", room }]);
+    // Nobody at the other board hears that the first home went or came. One without a board can be from there.
+    expect(await bob.sentTo()).toEqual([]);
+    expect(await nobody.sentTo()).toEqual([{ type: "match" }]);
+    // A page that doesn't know about it.
+    expect(await old.sentTo()).toEqual([]);
+
+    // Also when they go there with a new link.
+    const next = await setup();
+    const made = await next.make("HOME");
+    const tv = await next.device(made.room, { key: made.key, moves: true });
+    await next.ask("/home", { room: made.room, key: made.key });
+    await next.make("HOME");
+    expect(await tv.sentTo()).toEqual([{ type: "match" }, { type: "match", room: made.room }]);
+  });
+
   it("by itself when nobody of the other home was there for 12 hours", async () => {
     const g = await setup();
     const { room, bobsKey, link } = await g.both();
