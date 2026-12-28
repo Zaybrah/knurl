@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { buildApp } from "./app";
 import { CameraVisits } from "./cameras/camera-visits";
-import { COMPUTER_MS, FULL_TURN_MS, Hub, NOBODY_THERE_MS, TRY_AGAIN_MS } from "./hub";
+import { COMPUTER_MS, FULL_TURN_MS, Hub, OTHER_HOME_SAYS_MS, TRY_AGAIN_MS } from "./hub";
 import { matchRoutes } from "./match-routes";
 import { WAITS_MS } from "./matches";
 import { Store } from "./store";
@@ -262,9 +262,10 @@ describe("in a room", () => {
     const boards = vi.spyOn(g.store.matches, "boards").mockImplementation(() => {
       throw new Error("disk I/O error");
     });
-    expect(() => vi.advanceTimersByTime(NOBODY_THERE_MS)).not.toThrow();
+    expect(() => vi.advanceTimersByTime(OTHER_HOME_SAYS_MS)).not.toThrow();
     boards.mockRestore();
-    expect(g.errors).toHaveLength(1);
+    // After 5 seconds, and after 2 minutes.
+    expect(g.errors).toHaveLength(2);
 
     const { clientId: to } = phone.members().find((m) => m.asks)!;
     const yes = { type: "board.answer", to, board: 2, yes: true };

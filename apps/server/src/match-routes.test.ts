@@ -290,6 +290,18 @@ describe("playing at home again", () => {
 });
 
 describe("stopping", () => {
+  it("not by a device that the first home let in at the other board", async () => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    const guest = g.store.matches.letIn(room, "remote")!;
+    for (const path of ["/stop", "/home"]) expect((await g.ask(path, { room, key: guest.key })).status).toBe(403);
+    expect(g.store.matches.isClosed(room)).toBe(false);
+    // As soon as they say that it is theirs it can.
+    g.store.matches.accept(room, guest.id);
+    expect((await g.ask("/stop", { room, key: guest.key })).status).toBe(204);
+    expect([key, bobsKey].map((k) => g.store.matches.boardOf(room, k))).toEqual([undefined, undefined]);
+  });
+
   it.each(["ann", "bob"])("closes the room for both homes, whoever does it: %s", async (who) => {
     const g = await setup();
     const { room, key, bobsKey } = await g.both();
