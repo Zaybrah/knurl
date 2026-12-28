@@ -144,6 +144,8 @@ export function App({ lab }: { lab: LabInfo }) {
             />
             <Made loaded={loaded} models={models} again={(m) => start(m, set.name, true)} isBusy={job !== null} />
           </>
+        ) : isDone || hashes.some((m) => !progress(set.name, m)) ? (
+          <p role="status">Working out the figures. With thousands of photos that can take a few seconds.</p>
         ) : (
           models.map((m) => {
             const p = progress(set.name, m.sha256);
