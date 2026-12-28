@@ -12,7 +12,7 @@ Another model has learned to read the numbers on turned boards. As a dart counte
 ## Decision
 
 - **0.4.0 counts the darts. The second model only checks the 20:** [check of the 20, model 0.1.0](https://github.com/Zaybrah/knurl/releases/tag/check-20-v0.1.0). It looks six times: with the found 20 at the top and 35 degrees to each side, and the same upside down. The rules are in `packages/detector-onnx/src/second-opinion.ts`. On the same ten boards it let no wrong 20 through.
-- **Without its answer nothing is approved.** When the server doesn't have it, when it can't be loaded or when it takes longer than 10 seconds, the page asks which number is the 20. What a person says is never overruled: after "Another number" only a phone or a board that moved can take the question away.
+- **Without its answer nothing is approved.** When the server doesn't have it, when it can't be loaded or when it takes longer than 10 seconds, the page asks which number is the 20. What a person says is never overruled: after "Another number" only a phone or a board that moved can take the question away. One of the four points of the board has to be more than 30 mm from where it was then, which is also a turn of 10 degrees. A bump isn't enough, and neither is a check that was still running.
 - **It runs in the ONNX Runtime that the first model already uses,** as a second session, and is released after the check.
 - **A note in the browser's storage** says that the check is going on. A browser that runs out of memory closes the page without a word, and may open it again. When the note is still there at the next start, the check is off on that phone until somebody tries it again. So that can happen once, and not again and again.
 

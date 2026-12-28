@@ -32,6 +32,8 @@ function setup(...agrees: boolean[]) {
   );
   let at = 0;
   let checks = 0;
+  /** What happens while the check with that number runs. */
+  let during: [number, () => void] | null = null;
   /** Whether it counts now, and how it goes on. */
   const step = (seen: Seen) => {
     at += 200;
@@ -40,6 +42,7 @@ function setup(...agrees: boolean[]) {
     if (says === "check" && without !== "nothing") counts = twenty.unchecked(at, without);
     else if (says === "check") {
       checks++;
+      if (during?.[0] === checks) during[1]();
       const right = agrees.length > 1 ? agrees.shift()! : agrees[0]!;
       counts = twenty.checked({ slant: slantOf(seen.calibration)!, turned: [], sure: [], agrees: right }, at);
     }
@@ -60,6 +63,7 @@ function setup(...agrees: boolean[]) {
     now: (next: boolean) => void (agrees = [next]),
     happens: (what: string | null) => void (happened = what),
     touches: (on: boolean) => void (busy = on),
+    during: (check: number, what: () => void) => void (during = [check, what]),
     can: (why: NoCheck | null | "nothing") => void (without = why),
   };
 }
@@ -296,6 +300,25 @@ describe("someone who says that this is the 20", () => {
     expect(s.checks()).toBe(2);
   });
 
+  it("isn't forgotten because of a check that was running at the press", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.during(3, () => s.twenty.answer());
+    s.look(board(), 20);
+    expect(s.checks()).toBe(3);
+    s.twenty.cameraStarts();
+    expect(s.look(board(), 5)).toBe("ccccc");
+  });
+
+  it("is over when the phone was put on its side since then, also with the board in the same place", () => {
+    const s = answered();
+    s.look(board(), 3);
+    for (const slant of [12, 12, 17, -14, -7]) s.look(board(slant, 9));
+    s.look(board(1), 12);
+    s.twenty.cameraStarts();
+    expect(s.look(board(1), 5)).not.toMatch(/c/i);
+  });
+
   it("said it of the board in that place, not only at that angle", () => {
     const s = answered();
     s.look(board(), 3);
@@ -478,6 +501,89 @@ describe("someone who reads another number", () => {
     s.twenty.isAnother();
     s.touches(false);
     expect(s.look(board(), 100)).not.toMatch(/c/i);
+  });
+
+  it("isn't overruled by a check that was running at the press, also when the one before it agreed", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.now(true);
+    s.during(4, () => s.twenty.isAnother());
+    expect(s.look(board(), 100)).not.toMatch(/c/i);
+    expect([s.checks(), s.twenty.current().doubts]).toEqual([4, true]);
+    expect(s.notes.slice(-2)).toMatchObject([{ said: "another" }, { agrees: true, counts: false }]);
+    // Also when one would be enough.
+    const again = setup(false);
+    again.look(board(), 3);
+    again.now(true);
+    again.twenty.checkAgain();
+    again.during(3, () => again.twenty.isAnother());
+    expect(again.look(board(), 100)).not.toMatch(/c/i);
+    expect(again.twenty.current().doubts).toBe(true);
+  });
+
+  it("isn't overruled by where it was sure before, when the board trembles back to that", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.now(false);
+    s.look(board(0, 11), 9);
+    expect(s.twenty.current().doubts).toBe(true);
+    s.twenty.isAnother();
+    s.now(true);
+    expect(Array.from({ length: 50 }, (_, i) => s.look(board(0, 9 + 2 * (i % 2)))).join("")).not.toMatch(/c/i);
+  });
+
+  it("goes before what somebody said there earlier, also when the camera starts again", () => {
+    const s = setup(true);
+    s.can("missing");
+    s.look(board());
+    s.twenty.answer();
+    s.look(board(0, 11), 9);
+    s.twenty.isAnother();
+    s.twenty.cameraStarts();
+    expect(s.look(board(), 10)).not.toMatch(/c/i);
+    expect(s.twenty.current().doubts).toBe(true);
+  });
+
+  it("is heard as well when the question was gone just before the press", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.twenty.isAnother();
+    expect(s.twenty.isSure()).toBe(false);
+    expect(s.look(board(), 10)).toBe("..........");
+    expect(s.twenty.current().doubts).toBe(true);
+  });
+
+  it.each([
+    ["29 mm", board(0, 29), false],
+    ["31 mm", board(0, 31), true],
+    ["9.5 degrees", board(9.5), false],
+    ["10.5 degrees", board(10.5), true],
+  ])("isn't asked any more when the checks agree %s further: that has to be 30 mm or 10 degrees", (_, there, goes) => {
+    const s = denied();
+    expect(/C/.test(s.look(there, 100))).toBe(goes);
+    expect(s.twenty.current().doubts).toBe(!goes);
+  });
+
+  it("isn't asked again and again when the board trembles at that edge", () => {
+    const s = denied();
+    s.look(board(0, 32), 10);
+    expect(Array.from({ length: 20 }, (_, i) => s.look(board(0, 28 + 4 * (i % 2)))).join("")).toBe("c".repeat(20));
+  });
+
+  it("needs two checks in another place: one that agreed before the press says nothing", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.now(true);
+    while (s.checks() < 3) s.look(board());
+    s.twenty.isAnother();
+    expect(s.look(board(0, 60), 10)).toMatch(/^\.+X!Cc+$/);
+  });
+
+  it("can say that it is the 20 after a bump", () => {
+    const s = denied();
+    s.look(board(0, 20), 5);
+    s.twenty.answer();
+    expect(s.look(board(0, 20), 5)).toBe("!ccccc");
   });
 
   it("said it of our board: another one is checked", () => {

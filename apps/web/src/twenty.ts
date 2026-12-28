@@ -5,6 +5,11 @@ import type { CheckProblem } from "./extraCheck";
 
 /** The board has moved in the picture when a point is this far from where it was, in mm on the board. */
 const MOVED_MM = 10;
+/**
+ * What a person read stays true until a point is this far from where it was: a bump doesn't change a number. It is a bit
+ * more than half a number at the double ring, or 10 degrees. With another number at the top the points jump further.
+ */
+const DENIED_MM = 30;
 /** It stands still when it moved less than this between two looks. The points tremble by less. */
 const STILL_MM = 5;
 /** So many looks in a row somewhere else: one is a mistake. */
@@ -96,7 +101,7 @@ export class Twenty {
   private spun = false;
   /** Where a person said that it is the 20. */
   private said: BoardPlace | null = null;
-  /** Where a person read another number. No check changes that. */
+  /** Where a person read another number. No check changes that, and it goes before what was sure around there. */
   private denied: BoardPlace | null = null;
   /** The checks agree, but somebody is busy on the page: the question would go from under a finger. */
   private agreed = false;
@@ -200,16 +205,17 @@ export class Twenty {
       // From now on its old place says nothing any more.
       this.sure = null;
     }
-    if (this.sure) {
+    const sure = this.sureOf();
+    if (sure) {
       // Not when the board turned meanwhile: a phone on its side can see it in the same place, with other numbers.
-      if (!this.spun && isIn(now, this.sure)) {
+      if (!this.spun && isIn(now, sure)) {
         if (this.state.doubts && this.busy(at)) return "waits";
-        if (this.state.doubts || this.movingSince !== null) this.becomeSure(this.sure);
+        if (this.state.doubts || this.movingSince !== null) this.becomeSure(sure);
         this.moved = 0;
         return this.counts(at);
       }
       if (++this.moved >= MOVED_LOOKS || this.state.doubts)
-        this.spun ||= Math.abs(turn(slant - this.sure.slant)) > HALF_NUMBER;
+        this.spun ||= Math.abs(turn(slant - sure.slant)) > HALF_NUMBER;
     }
     if (!this.chosen) this.update({ whose: false });
     if (this.agreed) {
@@ -221,8 +227,8 @@ export class Twenty {
       this.agreed = false;
     }
     if (!this.wantsCheck(now, rests, at)) return "waits";
-    if (this.denied && isIn(now, this.denied)) {
-      // Somebody read the number there. Only another place in the picture can change what they saw.
+    if (this.isDenied(now)) {
+      // Only another place in the picture can change what they saw.
       this.asks();
       return "waits";
     }
@@ -238,7 +244,7 @@ export class Twenty {
       return soon || at - this.checkedAt >= (isLong ? AGAIN_LATER_MS : AGAIN_MS);
     }
     // At the start: nobody waits for a phone that stands still already.
-    if (!this.sure) return true;
+    if (!this.sureOf()) return true;
     if (this.moved < MOVED_LOOKS) return false;
     if (this.movingSince === null) this.rounds = [];
     this.movingSince ??= at;
@@ -268,8 +274,13 @@ export class Twenty {
   checked(check: TwentyCheck & Partial<TwentyTimes>, at: number): boolean {
     this.checkedAt = at;
     this.checkedPlace = this.last;
-    // The board is somewhere else now, so what someone said is over.
-    this.said = null;
+    // The board is somewhere else now, so what someone said is over. Unless they said it while this ran.
+    if (this.said && (this.spun || !isIn(this.last!, this.said))) this.said = null;
+    // Somebody read the number while it ran.
+    if (this.isDenied(this.last!)) {
+      this.note({ ...check, counts: false });
+      return false;
+    }
     this.rounds.push(check.agrees);
     const { rounds } = this;
     // One odd look stops nobody: then it takes two of three. After a doubt it takes two in a row.
@@ -289,7 +300,7 @@ export class Twenty {
   answer(place: BoardPlace | null = this.last): void {
     if (!place) return;
     this.note({ slant: place.slant, said: "20" });
-    if (this.denied && isIn(place, this.denied)) this.denied = null;
+    if (this.isDenied(place)) this.denied = null;
     this.becomeSure(place);
     this.said = place;
   }
@@ -300,6 +311,19 @@ export class Twenty {
     this.note({ slant: place.slant, said: "another" });
     this.denied = place;
     this.agreed = false;
+    this.rounds = [];
+  }
+
+  private isDenied(place: BoardPlace): boolean {
+    return this.denied !== null && shift(place, this.denied) <= DENIED_MM;
+  }
+
+  /**
+   * Where it counts without a check. It is about the place that was approved and not the look of now: a board that
+   * trembles at the edge of what somebody denied would give the question again and again.
+   */
+  private sureOf(): BoardPlace | null {
+    return this.sure && !this.isDenied(this.sure) ? this.sure : null;
   }
 
   /** Someone wants the check once more, while the page asks. */
@@ -325,7 +349,10 @@ export class Twenty {
   }
 
   /** Whether it is sure of the board that it saw last, in the place where it saw it. */
-  isSure = (): boolean => !this.state.doubts && this.sure !== null && this.last !== null && isIn(this.last, this.sure);
+  isSure = (): boolean => {
+    const sure = this.sureOf();
+    return !this.state.doubts && sure !== null && this.last !== null && isIn(this.last, sure);
+  };
 
   /** How the counting goes on with a look that counts. Asked once for each. */
   goesOn(): GoesOn {
