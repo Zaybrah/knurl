@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Picture, Seen, Turn } from "./format";
 import { judge } from "./judge";
 import { BOARD_POINTS, inPicture, NOTHING, sees, thrown, tip, turn } from "./made-up";
-import { boardCrop, boardIn, closeUp, isInside, isWrong, marksOf, rowsOf, wiresOf } from "./places";
+import { boardCrop, boardIn, closeUp, guessedBy, isInside, isWrong, marksOf, rowsOf, wiresOf } from "./places";
 import type { SavedTurn } from "./result";
 
 const saved = (t: Turn, seen: Seen, board: Picture["board"] = null): SavedTurn => ({
@@ -19,6 +19,14 @@ describe("the board in a photo", () => {
     expect(boardIn([saved(one, NOTHING), saved(one, sees(tip("T20")))])).toBe(BOARD_POINTS);
     expect(boardIn([saved(one, NOTHING)])).toBeNull();
     expect(boardCrop([saved(one, NOTHING)])).toBeNull();
+  });
+
+  it("is told apart when it is only what a model found", () => {
+    const seen = saved(one, sees(tip("T20")));
+    expect(guessedBy([seen, seen])).toBe(0);
+    expect(guessedBy([saved(one, NOTHING), seen])).toBe(1);
+    expect(guessedBy([saved(one, NOTHING)])).toBeNull();
+    expect(guessedBy([saved(one, sees(), BOARD_POINTS)])).toBeNull();
   });
 
   it("fills the crop but for a fifth", () => {

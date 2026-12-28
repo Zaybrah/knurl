@@ -1,4 +1,5 @@
 /** What the screens show, in the order in which they show it. */
+import type { Segment } from "@knurl/rules";
 import type { JudgedDart, SawTip } from "./judge";
 import type { Result, SavedTurn, Totals } from "./result";
 
@@ -96,46 +97,65 @@ function byCause(results: Result[], pairs: TurnPair[]): Group[] {
 
 /** With fewer mistakes than this, one more can change the answer. */
 const ENOUGH_MISTAKES = 5;
-const MOSTLY: Record<Mistake, string> = {
-  missed: "mostly misses darts",
-  "wrong-segment": "mostly takes darts for another segment",
-  hidden: "mostly goes wrong when the tip is hidden",
-  "no-board": "mostly doesn't find the board",
-  extra: "mostly sees darts that aren't there",
+/** Not "mostly": the most frequent one can be less than half of them. */
+const MOST_OFTEN: Record<Mistake, string> = {
+  missed: "misses darts most often",
+  "wrong-segment": "takes darts for another segment most often",
+  hidden: "goes wrong most often when the tip is hidden",
+  "no-board": "fails to find the board most often",
+  extra: "sees darts that aren't there most often",
 };
+const HOW_MANY = ["", "", "Two", "Three", "Four", "Five"];
 
-export function mostlyWrong(name: string, { causes, extra }: Totals): string {
+export function mostOften(name: string, { causes, extra }: Totals): string {
   const counts = [...CAUSES.map((c) => [c, causes[c]] as const), ["extra", extra] as const].toSorted(
     (a, b) => b[1] - a[1],
   );
   const all = counts.reduce((n, [, count]) => n + count, 0);
-  const [[most, n], [, next]] = counts as [(typeof counts)[0], (typeof counts)[0]];
-  if (all < ENOUGH_MISTAKES || n === next) return "Too few mistakes to say what goes wrong most.";
-  return `${name} ${MOSTLY[most]}: ${n} of its ${all} mistakes.`;
+  const [most, n] = counts[0]!;
+  const same = counts.filter(([, count]) => count === n).length;
+  if (all < ENOUGH_MISTAKES) return "Too few mistakes to say what goes wrong most.";
+  if (same > 1) return `${HOW_MANY[same]} causes are just as frequent.`;
+  return `${name} ${MOST_OFTEN[most]}: ${n} of its ${all} mistakes.`;
 }
 
 /** "Photo 7" for a number, and otherwise the name of the file. */
 export const turnName = (id: string): string => (/^\d+$/.test(id) ? `Photo ${Number(id)}` : id.replace(/\.\w+$/, ""));
 
+/** "Miss" as people write it. */
+export const segmentName = (s: Segment): string => (s === "MISS" ? "Miss" : s);
+
 /** What went wrong in a turn, the model with a mistake first. */
 export function turnSays(turns: SavedTurn[], names: string[]): string {
-  if (turns.length === 2 && turns.every((t) => t.right)) return "Both models got this turn right.";
-  const says = turns.map((t, i) => ({ right: t.right, text: oneSays(t, names[i]!) }));
-  return [...new Set(says.toSorted((a, b) => Number(a.right) - Number(b.right)).map((s) => s.text))].join(" ");
+  const did = turns.map(whatItDid);
+  const [first, second] = did;
+  if (second !== undefined && first === second) {
+    if (first === NO_BOARD) return "Neither model found the board.";
+    return first.startsWith(HIDDEN) ? `${first}.` : `Both models ${first}.`;
+  }
+  return turns
+    .map((t, i) => ({ right: t.right, text: did[i]!.startsWith(HIDDEN) ? `${did[i]}.` : `${names[i]} ${did[i]}.` }))
+    .toSorted((x, y) => Number(x.right) - Number(y.right))
+    .map((s) => s.text)
+    .join(" ");
 }
 
-function oneSays(turn: SavedTurn, name: string): string {
+const NO_BOARD = "didn't find the board";
+/** Not something that a model did. */
+const HIDDEN = "The tip of dart";
+
+function whatItDid(turn: SavedTurn): string {
   const { right, darts, extra, seen } = turn;
-  if (right) return `${name} got this turn right.`;
-  if (!seen.boardFound) return `${name} didn't find the board.`;
+  if (right) return "got this turn right";
+  if (!seen.boardFound) return NO_BOARD;
   const wrong = darts.flatMap((d, i) => (d.cause ? [{ ...d, nth: i + 1 }] : []));
-  if (wrong.length + extra.length > 1) return `${name} got ${wrong.length + extra.length} darts wrong.`;
+  if (wrong.length + extra.length > 1) return `got ${wrong.length + extra.length} darts wrong`;
   const [dart] = wrong;
-  if (!dart) return `${name} saw a dart that isn't there.`;
-  if (dart.cause === "hidden") return `The tip of dart ${dart.nth} can't be seen.`;
-  return dart.cause === "missed"
-    ? `${name} missed dart ${dart.nth}.`
-    : `${name} took dart ${dart.nth} for ${tipOf(turn, dart.saw!).segment}.`;
+  if (!dart) return "saw a dart that isn't there";
+  if (dart.cause === "hidden") return `${HIDDEN} ${dart.nth} can't be seen`;
+  if (dart.cause === "missed") return `missed dart ${dart.nth}`;
+  const { segment } = tipOf(turn, dart.saw!);
+  return `took dart ${dart.nth} for ${segment === "MISS" ? "a miss" : segment}`;
 }
 
 const tipOf = ({ seen }: SavedTurn, { tip }: SawTip) => seen.tips[tip]!;
@@ -152,11 +172,13 @@ export function cellOf(turn: SavedTurn, dart: number): Cell {
   if (cause === null)
     return {
       right: true,
-      text: exact ? thrown.segment : `${counted!.segment}, or ${thrown.segment}: too close to tell`,
+      text: exact
+        ? segmentName(thrown.segment)
+        : `${segmentName(counted!.segment)}, or ${segmentName(thrown.segment)}: too close to tell`,
     };
   if (cause === "no-board") return { right: false, text: CAUSE_NAMES["no-board"] };
   const what = counted
-    ? `${counted.segment} instead of ${thrown.segment}, ${Math.round(saw!.off)} mm off`
+    ? `${segmentName(counted.segment)} instead of ${segmentName(thrown.segment)}, ${Math.round(saw!.off)} mm off`
     : !other
       ? "Saw nothing there"
       : other.isDart
@@ -166,17 +188,26 @@ export function cellOf(turn: SavedTurn, dart: number): Cell {
   return { right: false, text: first + what };
 }
 
+/** A dart that isn't there, in the table of one turn. */
+export const extraCell = (segment: Segment): Cell => ({
+  right: false,
+  text: segment === "MISS" ? "Miss, outside the board. There is no dart" : `${segment}, but there is no dart`,
+});
+
 /** The darts of a turn in one line of the list. */
 export function briefly(turn: SavedTurn): Cell[] {
   if (turn.right) return [{ right: true, text: "Right" }];
   if (!turn.seen.boardFound) return [{ right: false, text: CAUSE_NAMES["no-board"] }];
   return [
     ...turn.darts.map(({ thrown, cause, saw }): Cell => {
-      const segment = saw && tipOf(turn, saw).segment;
+      const segment = saw && segmentName(tipOf(turn, saw).segment);
       if (cause === null) return { right: true, text: segment! };
       if (cause === "hidden") return { right: false, text: CAUSE_NAMES.hidden };
-      return { right: false, text: segment ? `${segment} for ${thrown.segment}` : CAUSE_NAMES.missed };
+      return { right: false, text: segment ? `${segment} for ${segmentName(thrown.segment)}` : CAUSE_NAMES.missed };
     }),
-    ...turn.extra.map((tip) => ({ right: false, text: `${CAUSE_NAMES.extra}: ${turn.seen.tips[tip]!.segment}` })),
+    ...turn.extra.map((tip) => ({
+      right: false,
+      text: `${CAUSE_NAMES.extra}: ${segmentName(turn.seen.tips[tip]!.segment)}`,
+    })),
   ];
 }

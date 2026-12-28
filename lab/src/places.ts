@@ -26,7 +26,13 @@ const RINGS = [
 
 /** The real board, or else the one that a model found. Null when nobody knows where it is. */
 export function boardIn(turns: SavedTurn[]): Point[] | null {
-  return turns[0]?.board ?? turns.find((t) => t.seen.boardFound)?.seen.calibration ?? null;
+  return turns[0]?.board ?? turns[guessedBy(turns) ?? -1]?.seen.calibration ?? null;
+}
+
+/** Which model's wires are taken for the board, because nobody marked it. Null when somebody did, or no model found it. */
+export function guessedBy(turns: SavedTurn[]): number | null {
+  const by = turns[0]?.board ? -1 : turns.findIndex((t) => t.seen.boardFound);
+  return by < 0 ? null : by;
 }
 
 const toPhoto = (board: Point[]) => {

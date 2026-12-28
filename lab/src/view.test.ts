@@ -9,7 +9,8 @@ import {
   cellOf,
   countOf,
   groupsOf,
-  mostlyWrong,
+  extraCell,
+  mostOften,
   pairsOf,
   partName,
   turnName,
@@ -87,14 +88,16 @@ describe("the causes", () => {
 
   it("are only called most with enough of them", () => {
     const says = (missed: number, wrong: number, extra = 0) =>
-      mostlyWrong("new", {
+      mostOften("new", {
         ...two[0]!.totals,
         causes: { missed, "wrong-segment": wrong, hidden: 0, "no-board": 0 },
         extra,
       });
-    expect(says(3, 1, 2)).toBe("new mostly misses darts: 3 of its 6 mistakes.");
-    expect(says(1, 1, 4)).toBe("new mostly sees darts that aren't there: 4 of its 6 mistakes.");
-    for (const few of [says(4, 0), says(3, 3), says(0, 0)]) expect(few).toMatch(/^Too few mistakes/);
+    expect(says(3, 1, 2)).toBe("new misses darts most often: 3 of its 6 mistakes.");
+    expect(says(1, 1, 4)).toBe("new sees darts that aren't there most often: 4 of its 6 mistakes.");
+    for (const few of [says(4, 0), says(2, 2), says(0, 0)]) expect(few).toMatch(/^Too few mistakes/);
+    expect(says(3, 3)).toBe("Two causes are just as frequent.");
+    expect(says(2, 2, 2)).toBe("Three causes are just as frequent.");
   });
 });
 
@@ -120,6 +123,14 @@ describe("one turn", () => {
     // The same for both is said once.
     const hidden = saved(three, sees(tip("T20"), tip("S5")));
     expect(turnSays([hidden, hidden], NAMES)).toBe("The tip of dart 3 can't be seen.");
+    const both = (...tips: Parameters<typeof sees>) =>
+      turnSays([saved(three, sees(...tips)), saved(three, sees(...tips))], NAMES);
+    expect(both(tip("T20", 0.9, 0, 12), tip("S5"), tip("S1"))).toBe("Both models took dart 1 for S20.");
+    expect(both(tip("T20"), tip("S1"))).toBe("Both models missed dart 2.");
+    expect(both(tip("T20"))).toBe("Both models got 2 darts wrong.");
+    expect(turnSays([saved(three, NOTHING), saved(three, NOTHING)], NAMES)).toBe("Neither model found the board.");
+    const edge = turn("1", thrown("D20"));
+    expect(turnSays([saved(edge, sees(tip("D20", 0.9, 0, -8)))], NAMES)).toBe("new took dart 1 for a miss.");
   });
 
   it("has a text for each dart in the table", () => {
@@ -136,6 +147,14 @@ describe("one turn", () => {
     // The page leaves out a weak one beside a surer one.
     const beside = turn("1", thrown("S6"), thrown("S6"));
     expect(cellOf(saved(beside, sees(tip("S6"), tip("S6", 0.6, 0, 8))), 1).text).toBe("Missed. The page left it out");
+  });
+
+  it("calls a miss a miss", () => {
+    const miss = turn("1", thrown("MISS"));
+    expect(cellOf(saved(miss, sees(tip("MISS"))), 0).text).toBe("Miss");
+    expect(briefly(saved(miss, sees(tip("MISS"), tip("S3")))).map((c) => c.text)).toEqual(["Miss", "Isn't there: S3"]);
+    expect(extraCell("MISS").text).toBe("Miss, outside the board. There is no dart");
+    expect(extraCell("S3").text).toBe("S3, but there is no dart");
   });
 
   it("is one line in the list", () => {

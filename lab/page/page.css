@@ -242,8 +242,25 @@ nav a[aria-current] {
   height: 4px;
   background: var(--who);
 }
+/* Its ends, also when it is so narrow that the sign covers it. */
+.figure__range::before,
+.figure__range::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: -6px;
+  width: 2px;
+  height: 16px;
+  background: var(--who);
+}
+.figure__range::before {
+  left: 0;
+}
+.figure__range::after {
+  right: 0;
+}
 .is-known .figure__range {
-  opacity: 0.45;
+  background: color-mix(in srgb, var(--who) 45%, var(--k-bg));
 }
 .figure__at {
   position: absolute;

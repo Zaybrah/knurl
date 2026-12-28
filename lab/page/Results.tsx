@@ -13,11 +13,12 @@ import {
   countOf,
   type Filter,
   groupsOf,
-  mostlyWrong,
+  mostOften,
   pairsOf,
   type Part,
   partName,
   PARTS,
+  segmentName,
   turnName,
   type TurnPair,
 } from "../src/view";
@@ -289,7 +290,7 @@ function Causes({
   return (
     <section className="causes">
       <h2>What goes wrong most</h2>
-      <p>{mostlyWrong(names[0]!, results[0]!.totals)}</p>
+      <p>{mostOften(names[0]!, results[0]!.totals)}</p>
       <table>
         <thead>
           <Heads names={names} first={<th scope="col">Cause</th>} />
@@ -429,7 +430,7 @@ function TurnLine({ set, pair: { id, turns }, isLast }: { set: SetInfo; pair: Tu
           {turnName(id)}
         </a>
       </td>
-      <td>{turns[0]!.darts.map((d) => d.thrown.segment).join(" ") || "Nothing"}</td>
+      <td>{turns[0]!.darts.map((d) => segmentName(d.thrown.segment)).join(" ") || "Nothing"}</td>
       {turns.map((turn, i) => (
         <td key={i}>
           <Briefly cells={briefly(turn)} />

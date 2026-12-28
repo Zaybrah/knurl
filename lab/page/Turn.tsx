@@ -1,8 +1,8 @@
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, CircleX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { boardCrop, closeUp, isInside, isWrong, marksOf, rowsOf, wiresOf } from "../src/places";
+import { boardCrop, closeUp, guessedBy, isInside, isWrong, marksOf, rowsOf, wiresOf } from "../src/places";
 import type { SetInfo } from "../src/server";
-import { type Cell, cellOf, CAUSE_NAMES, turnName, turnSays, type TurnPair } from "../src/view";
+import { type Cell, cellOf, CAUSE_NAMES, extraCell, segmentName, turnName, turnSays, type TurnPair } from "../src/view";
 import { photoUrl } from "./api";
 import { DrawnBoard } from "./DrawnBoard";
 import { hrefOf } from "./hooks";
@@ -109,7 +109,7 @@ export function Turn({
   const row = rows[chosen];
   const isOff = row && "dart" in row && turns.some((t) => t.darts[row.dart]!.cause === "wrong-segment");
   const says = turnSays(turns, names);
-  const thrown = turn.darts.map((d) => d.thrown.segment).join(", ") || "nothing";
+  const thrown = turn.darts.map((d) => segmentName(d.thrown.segment)).join(", ") || "nothing";
   return (
     <main className="one-turn">
       <header>
@@ -223,6 +223,7 @@ function Table({
   truth: string;
 }) {
   const darts = turns[0]!.darts.length;
+  const guessed = guessedBy(turns);
   return (
     <div className="one-turn__table">
       <table>
@@ -244,20 +245,25 @@ function Table({
             <tr key={r} className={r === chosen ? "is-chosen" : ""} onClick={() => onChoose(r)}>
               <th scope="row">
                 <button type="button" aria-pressed={r === chosen}>
-                  <span className="k-sr">Show dart </span>
-                  {r + 1}
+                  {"dart" in row ? (
+                    <>
+                      <span className="k-sr">Show dart </span>
+                      {r + 1}
+                    </>
+                  ) : (
+                    <>
+                      <span className="k-sr">Show a dart that isn't there</span>
+                      <span aria-hidden="true">–</span>
+                    </>
+                  )}
                 </button>
               </th>
-              <td>{"dart" in row ? turns[0]!.darts[row.dart]!.thrown.segment : "Nothing"}</td>
+              <td>{"dart" in row ? segmentName(turns[0]!.darts[row.dart]!.thrown.segment) : "Nothing"}</td>
               {turns.map((turn, i) => {
                 if ("extra" in row) {
                   const tip = row.extra[i];
                   const segment = typeof tip === "number" && turn.seen.tips[tip]!.segment;
-                  return (
-                    <td key={i}>
-                      {segment && <Says cell={{ right: false, text: `${segment}, but there is no dart` }} />}
-                    </td>
-                  );
+                  return <td key={i}>{segment && <Says cell={extraCell(segment)} />}</td>;
                 }
                 // Over all of its darts.
                 if (!turn.seen.boardFound)
@@ -279,6 +285,12 @@ function Table({
       <p className="muted">
         {truth}. {turns[0]!.file}
       </p>
+      {guessed !== null && (
+        <p className="muted">
+          Nobody marked the board in this photo. On the drawn board the cross stands where {names[guessed]}'s wires put
+          it. The photo and the table are right.
+        </p>
+      )}
     </div>
   );
 }

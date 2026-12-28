@@ -88,6 +88,7 @@ test("one turn shows what went wrong, and the keys go through them", async ({ pa
   const table = page.locator(".one-turn__table");
   await expect(table.locator("tr.is-chosen")).toContainText("S20 instead of S5, 6 mm off");
   await expect(table).toContainText("Marked by eye. photos/07.jpeg");
+  await expect(table).toContainText("On the drawn board the cross stands where 0.4.0's wires put it.");
   // The wires show by themselves only where they say why.
   await expect(photo.locator(".wires polyline")).toHaveCount(0);
   await expect(page.getByRole("img", { name: "Close-up of the chosen dart" }).locator(".wires polyline")).toHaveCount(
@@ -150,11 +151,11 @@ test("three signs on one spot, and a dart on the wall", async ({ page }) => {
   await expect(page.locator(".one-turn__table tr.is-chosen")).toContainText("S20 instead of T20, 3 mm off");
   await shot(page, "three-on-one-spot");
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("status")).toHaveText(
-    "0.4.0 saw a dart that isn't there. 0.3.0 saw a dart that isn't there.",
-  );
+  await expect(page.getByRole("status")).toHaveText("Both models saw a dart that isn't there.");
   // Both see it, so it's one line. It lies outside the crop, so the photo opens whole.
   await expect(page.locator(".one-turn__table tbody tr")).toHaveCount(3);
+  await expect(page.locator(".one-turn__table tbody tr").last()).toContainText("–");
+  await expect(page.locator(".one-turn__table")).toContainText("Miss, outside the board. There is no dart");
   await expect(page.getByRole("button", { name: "Whole photo" })).toHaveAttribute("aria-pressed", "true");
   await shot(page, "on-the-wall");
   await page.keyboard.press("ArrowRight");
@@ -171,12 +172,15 @@ test("the list is where it was after a turn", async ({ page }) => {
   await expect(page.locator("nav")).toContainText("300 turns. Too high");
   await noProblems(page);
   await shot(page, "boards-they-know");
+  await expect(page.locator(".causes")).toContainText("most often: ");
   const line = lines(page).nth(40);
   await line.scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => scrollY);
   expect(before).toBeGreaterThan(500);
   await line.click();
   await expect(page.getByRole("status")).not.toBeEmpty();
+  // The board is in the labels of these.
+  await expect(page.getByText("Nobody marked the board")).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await page.goBack();
   await expect(line).toBeVisible();
