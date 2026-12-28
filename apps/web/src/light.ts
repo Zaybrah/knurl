@@ -14,7 +14,7 @@ export interface Light {
 const SIDE = 640;
 const EVERY_MS = 10_000;
 /** Before a game people are still putting the phone in its place. */
-export const TIP_EVERY_MS = 1000;
+const TIP_EVERY_MS = 1000;
 /** When it didn't work: the board moved, or somebody was in front of it. */
 const AGAIN_MS = 1000;
 /** Two pictures further apart than this don't belong together. */
@@ -110,9 +110,9 @@ function drawing(): Draw {
 type Seen = Pick<DetectionResult, "boardFound" | "calibration" | "crop" | "frame">;
 
 /**
- * Measures the light on the board about every ten seconds, or as often as `every` says, from two pictures that the model
- * looked at anyway. For the camera log, to find out later when it is too dark for the camera, and for the tip about a lamp
- * that shines into the lens.
+ * Measures the light on the board about every ten seconds, from two pictures that the model looked at anyway. For the
+ * camera log, to find out later when it is too dark for the camera. With `forTip` about every second, for the tip about a
+ * lamp that shines into the lens.
  */
 export class LightMeter {
   private before: { data: Uint8ClampedArray; look: Seen; at: number } | null = null;
@@ -122,7 +122,7 @@ export class LightMeter {
   constructor(
     private readonly draw: Draw = drawing(),
     private readonly failed: (e: unknown) => void = () => undefined,
-    private readonly every = EVERY_MS,
+    private readonly forTip = false,
   ) {}
 
   /** Someone changed a dart: something went wrong, so how the light is now says more than usual. */
@@ -154,7 +154,7 @@ export class LightMeter {
       return null;
     }
     const measured = this.measure(before, look, frame, at);
-    this.nextAt = at + (measured ? this.every : AGAIN_MS);
+    this.nextAt = at + (!measured ? AGAIN_MS : this.forTip ? TIP_EVERY_MS : EVERY_MS);
     return measured;
   }
 
@@ -180,7 +180,7 @@ export class LightMeter {
       return { x: (x - crop.x) * scale, y: (y - crop.y) * scale };
     };
     const light = lightOf(now, before.data, SIDE, toPixel);
-    // Without any noise it was the same picture twice.
-    return light && light.noise > 0 ? light : null;
+    // Without any noise it was the same picture twice, or the phone smooths it all away. The tip doesn't need the noise.
+    return light && (light.noise > 0 || this.forTip) ? light : null;
   }
 }

@@ -95,8 +95,9 @@ it("compares two looks after each other about every ten seconds, and draws nothi
   expect(drawn()).toBe(6);
 });
 
-it("measures as often as it is told", () => {
-  const often = new LightMeter(() => board({ shift: ++nth % 2 ? 2 : -2 }), undefined, 1000);
+it("measures every second for a tip, also when the phone smooths all of the noise away", () => {
+  const still = board();
+  const often = new LightMeter(() => still, undefined, true);
   const measured: number[] = [];
   for (let t = 0; t <= 3500; t += 100) if (often.look(look(), FRAME, true, t)) measured.push(t);
   expect(measured).toEqual([100, 1200, 2300, 3400]);

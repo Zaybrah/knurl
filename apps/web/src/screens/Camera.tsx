@@ -22,7 +22,7 @@ import { elsewhereSays, isElsewhere, LEG_OVER } from "../elsewhere";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
 import { CHECK_DARTS, currentTurn, slotsFor, turnAt, visitTotal } from "../format";
-import { LightMeter, TIP_EVERY_MS } from "../light";
+import { LightMeter } from "../light";
 import { logAbout } from "../logAbout";
 import { whatHappened } from "../happened";
 import { withPending, type QueuedCommand } from "../pending";
@@ -68,7 +68,7 @@ export function Camera({ code }: { code: string }) {
   const training = useTraining(code);
   const logs = useMemo(() => bothLogs(log, training?.log), [log, training]);
   const meter = useMemo(() => new LightMeter(undefined, reportError), []);
-  const tipMeter = useMemo(() => new LightMeter(undefined, reportError, TIP_EVERY_MS), []);
+  const tipMeter = useMemo(() => new LightMeter(undefined, reportError, true), []);
   const happened = useMemo(() => whatHappened(), []);
   const ends = useMemo(() => visitEnds(), []);
   const aside = useMemo(() => new AsideDart(), []);
