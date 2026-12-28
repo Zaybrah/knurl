@@ -34,6 +34,14 @@ a {
   justify-content: space-between;
   gap: var(--k-space-3);
 }
+.moving {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--k-space-4);
+  font-size: clamp(20px, 2.5vw, 48px);
+  text-align: center;
+}
 .muted {
   color: var(--k-ink-muted);
 }
@@ -937,6 +945,10 @@ a {
   font-size: calc(var(--k-u) * 76);
   font-weight: var(--k-weight-bold);
   margin-bottom: calc(var(--k-u) * 32);
+}
+/* Room below it for "Play from two homes". */
+.tv-lobby.has-homes .k-qr {
+  width: calc(var(--k-u) * 480);
 }
 .tv-code {
   font-size: var(--k-tv-score-m);
@@ -2349,6 +2361,13 @@ a {
   opacity: 0.5;
   cursor: default;
 }
+button.link-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
 .link-more {
   display: inline-flex;
   align-items: center;
@@ -2356,6 +2375,9 @@ a {
   color: var(--k-ink-muted);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+.tv-start .link-more {
+  white-space: nowrap;
 }
 
 /* A past game: per player, the heading links to their stats; the heatmap sits beside the stats when there's room. */

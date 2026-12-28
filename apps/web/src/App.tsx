@@ -1,3 +1,4 @@
+import { RoleSchema } from "@knurl/protocol";
 import { lazy, Suspense } from "react";
 import { Route, Switch } from "wouter";
 import { NotFound } from "./components/NotFound";
@@ -11,6 +12,7 @@ import { Remote } from "./screens/Remote";
 import { RoomHome } from "./screens/RoomHome";
 import { Scoreboard } from "./screens/Scoreboard";
 import { StatsRoute } from "./screens/StatsRoute";
+import { TwoHomes } from "./screens/TwoHomes";
 
 /** Only the owner of a server opens it, so nobody else has to load it. */
 const Training = lazy(() => import("./screens/Training"));
@@ -38,9 +40,16 @@ export function App() {
         )}
       </Route>
       <Route path="/r/:code">{(p) => <RoomHome code={p.code.toUpperCase()} />}</Route>
-      <Route path="/r/:code/scoreboard">{(p) => <Scoreboard code={p.code.toUpperCase()} />}</Route>
-      <Route path="/r/:code/remote">{(p) => <Remote code={p.code.toUpperCase()} />}</Route>
-      <Route path="/r/:code/camera">{(p) => <Camera code={p.code.toUpperCase()} />}</Route>
+      {/* With a key: a device can go from one room to another, and then nothing of the first one may stay. */}
+      <Route path="/r/:code/scoreboard">{(p) => <Scoreboard key={p.code} code={p.code.toUpperCase()} />}</Route>
+      <Route path="/r/:code/remote">{(p) => <Remote key={p.code} code={p.code.toUpperCase()} />}</Route>
+      <Route path="/r/:code/camera">{(p) => <Camera key={p.code} code={p.code.toUpperCase()} />}</Route>
+      <Route path="/r/:code/two-homes/:role">
+        {(p) => {
+          const role = RoleSchema.safeParse(p.role);
+          return role.success ? <TwoHomes key={p.code} code={p.code.toUpperCase()} role={role.data} /> : <NotFound />;
+        }}
+      </Route>
       <Route path="/r/:code/stats/:id">{(p) => <StatsRoute code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/games">{(p) => <History code={p.code.toUpperCase()} />}</Route>
       <Route path="/r/:code/games/:id">{(p) => <GameRecordScreen code={p.code.toUpperCase()} rawId={p.id} />}</Route>

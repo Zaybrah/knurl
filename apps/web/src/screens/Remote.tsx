@@ -19,9 +19,10 @@ import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
 import { LastVisit, lastVisitOf } from "../components/LastVisit";
 import { OnlyThrows } from "../components/OnlyThrows";
-import { RoomUnavailable } from "../components/RoomUnavailable";
+import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TotalPad } from "../components/TotalPad";
+import { TwoHomesLink } from "../components/TwoHomesLink";
 import { computersTurn, remoteSays } from "../computersTurn";
 import { cut } from "../askFirst";
 import { dartMissing, peopleFinish, useAfter } from "../counting";
@@ -239,9 +240,9 @@ export function Remote({ code }: { code: string }) {
     return () => clearTimeout(t);
   }, [toast, toastHeld]);
 
-  if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated") {
+  if (isFinal(room.status)) {
     const waiting = room.pending.length > 0 ? countQueued(room.pending.map((e) => e.command)) : undefined;
-    return <RoomUnavailable code={code} status={room.status} waiting={waiting} />;
+    return <RoomUnavailable code={code} status={room.status} move={room.move} role="remote" waiting={waiting} />;
   }
   const connected = room.status === "open";
   // Offline after having joined: taps are kept and sent once the connection is back.
@@ -350,6 +351,7 @@ export function Remote({ code }: { code: string }) {
           <Link href={gamesPath(code)} className="link-more">
             Past games in this room
           </Link>
+          <TwoHomesLink code={code} role="remote" room={room} />
         </main>
       </>
     );

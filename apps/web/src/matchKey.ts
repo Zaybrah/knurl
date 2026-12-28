@@ -1,13 +1,53 @@
 /**
- * The key of a board in a match between two homes: whoever has it scores for that board. Each device has its own, and it
- * stays in the browser. Without storage the page has none, and can only watch.
+ * What this browser knows about the rooms of matches between two homes. The key of a board: whoever has it scores for that
+ * board, and each device has its own. Without storage it is only known as long as the page is open.
  */
-const name = (room: string) => `knurl.key.${room.toUpperCase()}`;
+const memory = new Map<string, string>();
 
-export function matchKey(room: string): string | undefined {
+function read(what: string, room: string): string | undefined {
+  const name = `knurl.${what}.${room.toUpperCase()}`;
   try {
-    return localStorage.getItem(name(room)) ?? undefined;
+    return localStorage.getItem(name) ?? memory.get(name);
   } catch {
-    return undefined;
+    return memory.get(name);
   }
+}
+
+function write(what: string, room: string, value: string | null): void {
+  const name = `knurl.${what}.${room.toUpperCase()}`;
+  if (value === null) memory.delete(name);
+  else memory.set(name, value);
+  try {
+    if (value === null) localStorage.removeItem(name);
+    else localStorage.setItem(name, value);
+  } catch {
+    // Private mode, or full.
+  }
+}
+
+export const matchKey = (room: string) => read("key", room);
+export function keepMatchKey(room: string, key: string): void {
+  write("key", room, key);
+  write("offer", room, null);
+}
+
+/** A key for the board of its own home, for a phone that moved along. It can stand at the other board, so somebody says first. */
+export const offeredKey = (room: string) => read("offer", room);
+export const offerKey = (room: string, key: string) => write("offer", room, key);
+
+/** Where the server said that this device is with its key. */
+export const knownBoard = (room: string) => Number(read("board", room) ?? 0) || undefined;
+export const keepBoard = (room: string, board: number) => write("board", room, `${board}`);
+
+/** The own room of this home, for the way back. The server never says which one it is. */
+export const homeOf = (room: string) => read("home", room);
+export const keepHome = (room: string, home: string) => write("home", room, home);
+
+/** The link for the other home, for as long as nobody has joined. The server shows it once. */
+export const keptLink = (room: string) => read("link", room);
+export const keepLink = (room: string, link: string) => write("link", room, link);
+
+/** The match is over. The way back stays, for a screen that sleeps until tomorrow. */
+export function forgetMatch(room: string): void {
+  for (const what of ["key", "offer", "board", "link"]) write(what, room, null);
 }

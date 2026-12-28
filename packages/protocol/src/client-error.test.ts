@@ -16,6 +16,8 @@ describe("client error reports", () => {
     ["/r/K7QP2M/stats/QW5u", "/r/:code/stats/:id"],
     ["/r/K7QP2M/games", "/r/:code/games"],
     ["/r/K7QP2M/games/g_0123456789ab", "/r/:code/games/:id"],
+    ["/r/K7QP2M/two-homes/remote", "/r/:code/two-homes/:role"],
+    ["/r/K7QP2M/two-homes/Ann", "other"],
     ["/somewhere/else", "other"],
   ])("maps %s to the route pattern %s", (path, pattern) => {
     expect(routePattern(path)).toBe(pattern);

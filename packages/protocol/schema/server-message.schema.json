@@ -32,6 +32,15 @@
         "video": {
           "type": "boolean"
         },
+        "twoHomes": {
+          "type": "object",
+          "properties": {
+            "waits": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
         "board": {
           "type": "integer",
           "minimum": 1,

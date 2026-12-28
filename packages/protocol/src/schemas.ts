@@ -525,6 +525,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     role: RoleSchema,
     /** This server passes on what a phone and a screen need to show the camera on the TV. */
     video: z.boolean().optional(),
+    /**
+     * This server has matches between two homes. `waits`: the name of the other home's board, in the own room of the first
+     * home, when it has such a match and plays at home meanwhile.
+     */
+    twoHomes: z.object({ waits: z.string().optional() }).optional(),
     /** The board of the `key` in the hello. A page that sent one and doesn't get this may not score: nobody knows for whom. */
     board: BoardSchema.optional(),
   }),

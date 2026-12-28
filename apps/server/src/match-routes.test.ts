@@ -289,6 +289,43 @@ describe("playing at home again", () => {
   });
 });
 
+describe("what a page hears about the match", () => {
+  it("at a board: who plays, whether a game is on, and whether it may only throw", async () => {
+    const g = await setup();
+    const { room, key, link } = await g.make("HOME");
+    const at = async (k: string) => (await g.ask("/at", { room, key: k })).body;
+    expect(await at(key)).toEqual({ board: 1, names: ["Ann's board", null], playing: false });
+    expect((await g.ask("/look", { room, link })).body).not.toHaveProperty("other");
+    const { body } = await g.ask("/join", { room, link, name: "Bob's board" });
+    const names = ["Ann's board", "Bob's board"];
+    expect((await g.ask("/look", { room, link })).body).toMatchObject({ name: names[0], other: names[1] });
+    const ann = await g.device(room, { key, moves: true });
+    ann.send({ type: "game.start", config: { ...x01, boards: [1, 2] }, follows: null });
+    await ann.all();
+    expect(await at((body as { key: string }).key)).toEqual({ board: 2, names, playing: true });
+    const guest = g.store.matches.letIn(room, "remote")!;
+    expect(await at(guest.key)).toEqual({ board: 2, names, playing: true, guest: true });
+    expect((await g.ask("/at", { room, key: "w".repeat(43) })).status).toBe(404);
+  });
+
+  it("in the own room: with whom a match waits, only while this home plays there", async () => {
+    const g = await setup();
+    const { room, key } = await g.both();
+    const hears = async (code: string) => {
+      const [welcome] = (await g.device(code)).inbox;
+      return welcome?.type === "welcome" && welcome.twoHomes;
+    };
+    expect(await hears("HOME")).toEqual({});
+    await g.ask("/home", { room, key });
+    expect(await hears("HOME")).toEqual({ waits: "Bob's board" });
+    // Nobody at the other home hears what goes on there.
+    expect(await hears(room)).toEqual({});
+    await g.ask("/stop", { room, key });
+    expect(await hears("HOME")).toEqual({});
+    expect((await (await setup({ twoHomes: false })).device("HOME")).inbox[0]).not.toHaveProperty("twoHomes");
+  });
+});
+
 describe("stopping", () => {
   it("not by a device that the first home let in at the other board", async () => {
     const g = await setup();

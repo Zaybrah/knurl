@@ -1,0 +1,66 @@
+/** What the server says about a match between two homes. Keys and links only go in the body, never in an address. */
+export type Refusal =
+  "playing" | "joined" | "same-name" | "not-here" | "closed" | "gone" | "busy" | "offline" | "failed";
+export class MatchError extends Error {
+  constructor(readonly why: Refusal) {
+    super(why);
+  }
+}
+
+export interface AtMatch {
+  board: number;
+  names: [string, string | null];
+  playing: boolean;
+  /** It may only throw. */
+  guest?: true;
+}
+
+const REASONS: readonly string[] = ["playing", "joined", "same-name", "not-here", "closed"] satisfies Refusal[];
+
+async function ask<T>(path: string, body: object): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/matches${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new MatchError("offline");
+  }
+  if (res.status === 204) return undefined as T;
+  if (res.ok) return (await res.json()) as T;
+  const { reason } = (await res.json().catch(() => ({}))) as { reason?: string };
+  if (reason && REASONS.includes(reason)) throw new MatchError(reason as Refusal);
+  throw new MatchError(res.status === 404 ? "gone" : res.status === 429 ? "busy" : "failed");
+}
+
+export const makeMatch = (home: string, name: string) =>
+  ask<{ room: string; key: string; link: string }>("", { home, name });
+export const atMatch = (room: string, key: string) => ask<AtMatch>("/at", { room, key });
+export const playAtHome = (room: string, key: string) => ask<void>("/home", { room, key });
+export const backToMatch = (home: string) => ask<void>("/back", { home });
+export const stopMatch = (room: string, key: string) => ask<void>("/stop", { room, key });
+
+export const BETWEEN_GAMES = "You can do this between games.";
+/** What a page says when it didn't work. */
+export const refusal = (e: unknown): string => {
+  switch (e instanceof MatchError ? e.why : "failed") {
+    case "playing":
+      return BETWEEN_GAMES;
+    case "joined":
+      return "Somebody has joined already.";
+    case "same-name":
+      return "The other board has that name already.";
+    case "closed":
+      return "The match room is closed.";
+    case "busy":
+      return "Too many tries from this network. Try again in a minute.";
+    case "offline":
+      return "Cannot reach the Knurl server. Check your connection and try again.";
+    case "gone":
+      return "This device isn't at a board of this match any more.";
+    default:
+      return "That didn't work. Try again.";
+  }
+};
