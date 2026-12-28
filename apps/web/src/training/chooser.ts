@@ -297,7 +297,7 @@ export class PictureChooser {
   private without(look: Look, at: number): void {
     this.last = null;
     this.still = false;
-    this.withoutDarts = this.withoutScore = 0;
+    this.withoutDarts = 0;
     if (!this.place || !this.makes) {
       this.gone = null;
       return;

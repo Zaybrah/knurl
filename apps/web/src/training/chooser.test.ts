@@ -201,7 +201,7 @@ describe("when saving begins in the middle of a visit", () => {
       ["dart", 0],
       ["dart", 0],
     ]);
-    look(15, 3);
+    look(30, 3);
     takeout();
     // It has seen those come out, so it knows the next visit from its beginning.
     dart(1);
@@ -268,6 +268,14 @@ describe("with print on the board that the model takes for a dart", () => {
   it("isn't misled when the darts of one visit come out, and one of another stays", () => {
     lost();
     look(5, 1);
+    chooser.event({ type: "takeout" }, now);
+    next();
+    dart(2);
+    expect(shown()).toEqual([]);
+  });
+
+  it("isn't misled either when they come out while it doesn't look", () => {
+    lost();
     chooser.event({ type: "takeout" }, now);
     next();
     dart(2);

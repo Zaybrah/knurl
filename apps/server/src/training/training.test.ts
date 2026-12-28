@@ -1,5 +1,6 @@
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import type { TrainingPicture } from "@knurl/protocol/training";
+import type { Segment } from "@knurl/rules";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -861,7 +862,7 @@ describe("the score beside the pictures", () => {
 
   it("marks a visit in which a phone began to save, also when every change of the score is known", async () => {
     const g = await game();
-    const seen = (...segments: string[]) => segments.map((segment) => ({ x: 500, y: 300, segment, confidence: 0.9 }));
+    const seen = (...segments: Segment[]) => segments.map((segment) => ({ x: 500, y: 300, segment, confidence: 0.9 }));
     await g.camera({ type: "takeout" });
     // Saving was off for the first dart, and on again for the second.
     await g.seen("T20", 0, -102);
