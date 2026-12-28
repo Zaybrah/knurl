@@ -586,6 +586,22 @@ describe("a dart that comes in just after the turn of the other home", () => {
     expect(g.turns()).toEqual(["S1 S1 S1", "S2", "S1 S1 S1", "T3 T20"]);
   });
 
+  it("waits too where one of the last visit was, when that came out and the other home takes its turn back", () => {
+    const g = twoHomes(x01([1, 2]));
+    const a = g.camera(1, "a");
+    const s1 = { type: "throw", dart: { segment: "S1" } };
+    a.sees(0, 0);
+    for (let i = 0; i < 2; i++) g.ann.queue(s1);
+    g.clock.now += FULL_TURN_MS;
+    a.seesOut();
+    for (let i = 0; i < 3; i++) g.bob.queue(s1);
+    g.clock.now += FULL_TURN_MS;
+    g.bob.send({ type: "undo" });
+    expect([g.up(), a.sees(0, 0)]).toEqual(["Bob", "waits for its turn"]);
+    g.bob.next();
+    expect(g.turns().at(-1)).toBe("DB");
+  });
+
   it("counts once when two cameras saw it, and one of them was in time", () => {
     const g = start();
     const c = g.camera(2, "c");
