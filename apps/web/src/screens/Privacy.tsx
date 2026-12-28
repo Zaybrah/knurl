@@ -50,10 +50,11 @@ export function Privacy() {
       <h2>What stays on your device</h2>
       <ul>
         <li>
-          The camera image is processed on the phone, also by the camera model, which the phone downloads from the same
-          Knurl server. <b>Video is never sent to the server,</b> only the darts it scores. It can go straight to the TV
-          if someone turns that on, and a phone that was turned on for this also sends still pictures and its camera
-          log; see below.
+          The camera image is processed on the phone, also by the camera model that counts the darts and by the one that
+          checks which number is the 20. The phone downloads both from the same Knurl server.{" "}
+          <b>Video is never sent to the server,</b> only the darts it scores. It can go straight to the TV if someone
+          turns that on, and a phone that was turned on for this also sends still pictures and its camera log; see
+          below.
         </li>
         <li>
           The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so
@@ -67,8 +68,9 @@ export function Privacy() {
           it still has to send, and when it last saved pictures of the whole view. It keeps the key after it was turned
           off, too, until everything it sent is deleted: only to ask whether something is left, and to delete that.
           While its page is open, a camera phone remembers whether "Show on the TV" is on, and can keep the result of a
-          speed measurement that someone started on it. The app's own files are cached, so it starts quickly and keeps
-          working offline.
+          speed measurement that someone started on it. During the check of the 20 it keeps a note that this is going
+          on. If the browser closes the page then, the note stays, and the phone doesn't do that check any more until
+          someone tries it again. The app's own files are cached, so it starts quickly and keeps working offline.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
