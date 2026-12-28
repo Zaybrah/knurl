@@ -147,8 +147,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     if (at.isGuest) return refuse(reply, 403, ONLY_THROWS);
     const body = bodyOf(TakeOutSchema, req, reply);
     if (!body) return reply;
-    hub.takeGuestOut(at.room, at.board, body.guest);
-    return reply.code(204).send();
+    return { is: hub.takeGuestOut(at.room, at.board, body.guest) };
   });
 
   app.post("/home", (req, reply) => {

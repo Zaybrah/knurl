@@ -53,7 +53,8 @@ export const lookAtMatch = (room: string, link: string) => ask<LookedAt>("/look"
 export const joinMatch = (room: string, link: string, name: string, leaves?: { room: string; key: string }) =>
   ask<{ key: string }>("/join", { room, link, name, ...(leaves && { leaves }) });
 export const atMatch = (room: string, key: string) => ask<AtMatch>("/at", { room, key });
-export const takeGuestOut = (room: string, key: string, guest: string) => ask<void>("/out", { room, key, guest });
+export const takeGuestOut = (room: string, key: string, guest: string) =>
+  ask<{ is: "out" | "theirs" | "answered" }>("/out", { room, key, guest });
 export const playAtHome = (room: string, key: string) => ask<void>("/home", { room, key });
 export const backToMatch = (home: string) => ask<void>("/back", { home });
 export const stopMatch = (room: string, key: string) => ask<void>("/stop", { room, key });

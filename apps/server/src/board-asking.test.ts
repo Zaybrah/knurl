@@ -246,7 +246,8 @@ describe("after a no", () => {
     const bob = g.enter(2);
     for (const times of [1, 2, 3]) {
       const phone = g.enter(undefined, "remote", undefined, at);
-      if (times > 1) expect(phone.me().denied).toMatchObject({ by: 2, times: times - 1, wait: 0 });
+      // The minute is over, so there's nothing to say any more. The count stays.
+      expect(phone.me().denied).toBeUndefined();
       phone.asks(2);
       bob.says(phone.id, 2, false);
       phone.leave();
@@ -485,8 +486,12 @@ describe("a device that the first home let in while nobody was there", () => {
     bob.owns(g.id, true);
     expect([bob, tv, g.ann].map((d) => d.guest())).toEqual([undefined, undefined, undefined]);
     expect([g.guest.me().guest, g.guest.closed, g.matches.isWhose(keyId(g.key))]).toEqual([undefined, [], "theirs"]);
+    expect(bob.inbox.filter((m) => m.type === "board.kept")).toEqual([]);
     // Somebody else pressed at the same moment, and now the first home has nothing to say about it any more.
-    for (const d of [tv, g.ann]) d.owns(g.id, false);
+    for (const d of [tv, g.ann]) {
+      d.owns(g.id, false);
+      expect(d.inbox.filter((m) => m.type === "board.kept")).toEqual([{ type: "board.kept", theirs: true }]);
+    }
     expect([g.guest.board(), g.guest.closed, tv.errors(), g.ann.errors()]).toEqual([2, [], [], []]);
     const phone = g.enter();
     phone.asks(2);
@@ -506,9 +511,12 @@ describe("a device that the first home let in while nobody was there", () => {
     // What it still sends counts for nothing.
     g.guest.send({ type: "undo" });
     expect(g.guest.errors()).toEqual(["Send hello first"]);
-    // Only the other home hears it: whoever pressed knows.
+    // The other home hears it, and whoever pressed: once, and only because it is so.
     const heard = (d: Entered) => d.inbox.filter((m) => m.type === "board.out");
-    expect([heard(other), heard(taker), heard(annsCamera)]).toEqual([[{ type: "board.out", role: "remote" }], [], []]);
+    const told = { type: "board.out", role: "remote", by };
+    expect([heard(other), heard(taker), heard(annsCamera)]).toEqual([[told], [told], []]);
+    taker.owns(g.id, false);
+    expect(taker.inbox.at(-1)).toEqual({ type: "board.kept", theirs: false });
     // That is a no as well: it can't ask at once.
     const back = g.enter(undefined, "remote", undefined, g.guest.address);
     back.asks(2);

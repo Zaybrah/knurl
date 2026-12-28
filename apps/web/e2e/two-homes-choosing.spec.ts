@@ -46,6 +46,13 @@ async function match(browser: Browser) {
   const close = (...more: Page[]) => Promise.all([ann, bob, ...more].map((p) => p.context().close()));
   return { room, key, ann, bob, open, close };
 }
+/** Somebody has read the question: before that no tap counts. */
+const answer = async (page: Page, name: string) => {
+  const button = page.locator(".board-question").getByRole("button", { name, exact: true });
+  await expect(button).toBeVisible();
+  await page.waitForTimeout(800);
+  await button.click();
+};
 const row = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
 
 test("a remote that moved along says where it is, once", async ({ browser }) => {
@@ -74,7 +81,20 @@ test("a phone with the code asks, and somebody at that board says no and yes", a
   await expect(question).toBeVisible();
   await noProblems(g.bob, "somebody asks");
   await shot(g.bob, "asked");
-  await g.bob.getByRole("button", { name: "No", exact: true }).click();
+  // A tap that was meant for what stood there before is no answer.
+  await phone.getByRole("button", { name: "Choose again" }).click();
+  await expect(question).toHaveCount(0);
+  await g.bob.clock.install();
+  await row(phone, "Bob's board").click();
+  await expect(question).toBeVisible();
+  const yes = g.bob.getByRole("button", { name: "Yes", exact: true });
+  await yes.dblclick();
+  await g.bob.clock.runFor(600);
+  await yes.click();
+  await expect(question).toBeVisible();
+  await expect(phone.getByRole("heading", { name: "Waiting for Bob's board." })).toBeVisible();
+  await g.bob.clock.resume();
+  await answer(g.bob, "No");
   await expect(phone.getByRole("heading", { name: "Bob's board said no." })).toBeVisible();
   await expect(phone.getByText("You can ask again in a minute.")).toBeVisible();
   await expect(phone.getByRole("button", { name: "Choose a board" })).toHaveCount(0);
@@ -85,7 +105,7 @@ test("a phone with the code asks, and somebody at that board says no and yes", a
   const tv = await g.open(`/r/${g.room}/scoreboard`, { width: 1280, height: 720 });
   await row(tv, "Bob's board").click();
   await expect(g.bob.getByText("A TV wants to join Bob's board.")).toBeVisible();
-  await g.bob.getByRole("button", { name: "Yes", exact: true }).click();
+  await answer(g.bob, "Yes");
   await expect(tv.getByRole("heading", { name: "Scan to join" })).toBeVisible();
   // From now on that TV can say it too, in the place of its bar.
   const third = await g.open(`/r/${g.room}/remote`);
@@ -93,7 +113,7 @@ test("a phone with the code asks, and somebody at that board says no and yes", a
   await expect(tv.getByText("A phone wants to join Bob's board.")).toBeVisible();
   await noProblems(tv, "somebody asks");
   await shot(tv, "tv-asked");
-  await tv.getByRole("button", { name: "Yes", exact: true }).click();
+  await answer(tv, "Yes");
   await expect(third.getByTestId("phone-bar")).toContainText("Bob's board");
   await third.context().close();
   await g.close(phone, tv);
@@ -113,7 +133,7 @@ test("both homes can take out what the first one let in, and the other one can k
   const phone = await g.open(`/r/${g.room}/remote`);
   const letIn = async () => {
     await row(phone, "Bob's board").click();
-    await g.bob.getByRole("button", { name: "Yes", exact: true }).click();
+    await answer(g.bob, "Yes");
     await expect(phone.getByTestId("phone-bar")).toContainText("Bob's board");
     // Ann can only do it when nobody is there for 2 minutes. The server looks in its database at every message.
     const last = "(SELECT max(rowid) FROM match_keys WHERE board = 2 AND room = ?)";
@@ -171,7 +191,7 @@ test("both homes can take out what the first one let in, and the other one can k
   await g.bob.getByRole("button", { name: "End game" }).click();
   await expect(tv.getByRole("heading", { name: "Scan to join" })).toBeVisible();
   await tv.context().close();
-  await g.bob.getByRole("button", { name: "It's ours" }).click();
+  await answer(g.bob, "It's ours");
   await expect(question).toHaveCount(0);
   await expect(phone.getByRole("button", { name: "Start game" })).toBeVisible();
 

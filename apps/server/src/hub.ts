@@ -17,6 +17,7 @@ import {
   type Member,
   type ServerMessage,
   type ServerMessageV0,
+  type Role,
 } from "@knurl/protocol";
 import {
   GameError,
@@ -113,6 +114,8 @@ interface Room {
   openedAt: number;
   /** For when a question goes to the other board. */
   asking?: ReturnType<typeof setTimeout>;
+  /** The device that the first home had let in, and of which the other one said last that it is theirs. */
+  kept?: string;
   computer?: ComputerTurn | undefined;
   fullTurn?: FullTurn | undefined;
   /** In the order in which they came. */
@@ -221,6 +224,9 @@ export interface TestEvenings {
   /** Whether this game started on a test evening. */
   isTest(game: string): boolean;
 }
+
+/** What came of an answer about the device that the first home let in. "answered": somebody was first. */
+type GuestAnswer = { is: "out"; role: Role } | { is: "theirs" | "answered" };
 
 /** What makes a room one for a match between two homes. */
 export interface MatchRooms {
@@ -473,8 +479,10 @@ export class Hub {
   /** What a device hears that comes in from this address. Nothing about a no for another one that is still there beside it. */
   private deniedAt(room: Room, address: string): Denied | undefined {
     const no = this.asks.denied(room.code, address);
+    // After the third one nobody there can ask any more. The others are over after a minute.
+    if (!no || no.times >= MAX_NOES) return no;
     const isAbout = (d: Device) => d.address === address && d.denied?.isSaid === true;
-    return no && no.times < MAX_NOES && [...room.members.values()].some(isAbout) ? undefined : no;
+    return this.now() >= no.until || [...room.members.values()].some(isAbout) ? undefined : no;
   }
 
   /** Whether this device can ask for a board now: see AskLimit. */
@@ -507,28 +515,39 @@ export class Hub {
   }
 
   /** Board `by` says that this device is theirs, or takes it out. Nothing when somebody has answered already. */
-  private answerAboutGuest(room: Room, by: number, id: string, ours: boolean): void {
+  private answerAboutGuest(room: Room, by: number, id: string, ours: boolean): GuestAnswer {
     const guest = this.matches!.guest(room.code);
     const theirs = [...room.members.values()].filter((d) => d.isGuest);
-    if (guest?.id !== id) return this.broadcastMembers(room);
+    if (guest?.id !== id) {
+      this.broadcastMembers(room);
+      return { is: room.kept === id ? "theirs" : "answered" };
+    }
+    let out = false;
     if (ours) {
-      if (this.matches!.accept(room.code, id)) for (const d of theirs) d.isGuest = false;
+      if (this.matches!.accept(room.code, id)) {
+        room.kept = id;
+        for (const d of theirs) d.isGuest = false;
+      }
     } else if (this.matches!.takeOut(room.code, id)) {
+      out = true;
       this.asks.tookOut(room.code, id, by);
       theirs.forEach(goAway);
       for (const d of room.members.values())
-        if (canAnswer(d) && d.member.board !== by) d.conn.send({ type: "board.out", role: guest.role });
+        if (canAnswer(d) && d.member.board !== by) d.conn.send({ type: "board.out", role: guest.role, by });
     }
     this.lookWhoAnswersLater(room);
     this.broadcastMembers(room);
     this.tellAsides(room);
+    return out ? { is: "out", role: guest.role } : { is: "answered" };
   }
 
   /** Board `by` takes that device out, on a page that isn't connected to the room. */
-  takeGuestOut(code: string, by: number, id: string): void {
+  takeGuestOut(code: string, by: number, id: string): GuestAnswer["is"] {
     const room = this.rooms.get(code);
-    if (room) this.answerAboutGuest(room, by, id, false);
-    else if (this.matches!.takeOut(code, id)) this.asks.tookOut(code, id, by);
+    if (room) return this.answerAboutGuest(room, by, id, false).is;
+    if (!this.matches!.takeOut(code, id)) return "answered";
+    this.asks.tookOut(code, id, by);
+    return "out";
   }
 
   /** Where the devices of this home play now: in the room of a match, or null when that is here. */
@@ -806,7 +825,11 @@ export class Hub {
           // Whoever let it in can take it out again, but only the other home can say that it is theirs.
           if (!this.boardsOf(room) || !canAnswer(me) || (msg.ours && member.board !== OTHER_HOME))
             return error("forbidden", "Somebody at that board has to say it", msg.id);
-          return this.answerAboutGuest(room, me.member.board, msg.guest, msg.ours);
+          const what = this.answerAboutGuest(room, me.member.board, msg.guest, msg.ours);
+          if (msg.ours) return;
+          if (what.is === "out") conn.send({ type: "board.out", role: what.role, by: me.member.board });
+          else conn.send({ type: "board.kept", theirs: what.is === "theirs" });
+          return;
         }
         if (msg.type === "camera.status") {
           if (member.role !== "camera") return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);

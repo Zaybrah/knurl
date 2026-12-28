@@ -27,7 +27,7 @@ import {
   matchKey,
   offeredKey,
 } from "../matchKey";
-import { tookOutText } from "../boardTexts";
+import { keptText, tookOutText } from "../boardTexts";
 import { TakeOut } from "../components/TakeOut";
 import { arrives, moveFor, wayBack, type Move } from "../moving";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
@@ -158,12 +158,19 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
         )
       }
       onSetUp={() => navigate(`/r/${code}/${role === "scoreboard" ? "scoreboard" : "remote"}`)}
-      onOut={() =>
-        run(takeGuestOut(code, key, at.letIn!.id), () => {
-          setSaid(tookOutText(at.letIn!.role, [{ board: 2, name: at.names[1]! }], at.board));
-          setAt({ ...at, letIn: undefined });
-        })
-      }
+      onOut={() => {
+        const boards = [{ board: 2, name: at.names[1]! }];
+        const { id, role: itsRole } = at.letIn!;
+        const { letIn: _, ...rest } = at;
+        run(
+          takeGuestOut(code, key, id).then(({ is }) =>
+            setSaid(
+              is === "out" ? tookOutText(itsRole, boards, at.board) : keptText(is === "theirs", boards, at.board),
+            ),
+          ),
+          () => setAt(rest),
+        );
+      }}
       said={said}
       onHome={() => run(playAtHome(code, key), () => leave(moveFor({}, code, role, false)))}
       onStop={() => {

@@ -1,5 +1,6 @@
 import { Button } from "@knurl/ui";
-import { questionFor, tookOutText, type BoardQuestion } from "../boardTexts";
+import { useEffect, useMemo } from "react";
+import { answering, questionFor, type BoardQuestion } from "../boardTexts";
 import type { RoomConnection } from "../useRoom";
 
 type Answer = "yes" | "no";
@@ -8,16 +9,14 @@ type Answer = "yes" | "no";
 export function boardQuestion(room: RoomConnection, onTv = false) {
   const question = questionFor(room);
   if (!question) return null;
-  const { guest, board } = room;
-  const takeOut = (id: string) => {
-    room.send({ type: "board.guest", guest: id, ours: false });
-    if (guest) room.tell(tookOutText(guest.role, room.boards, board!));
-  };
+  // The server says whether it did: somebody else can have been first.
+  const takeOut = (id: string) => room.send({ type: "board.guest", guest: id, ours: false });
   return {
     question,
     box: (
       <BoardQuestionBox
         {...{ question, onTv }}
+        connected={room.status === "open"}
         onAnswer={(answer) => {
           if (question.is === "ours") {
             if (answer === "yes") room.send({ type: "board.guest", guest: question.id, ours: true });
@@ -42,14 +41,21 @@ const LABELS: Record<BoardQuestion["is"], [string, string]> = {
 export function BoardQuestionBox({
   question,
   onTv,
+  connected,
   onAnswer,
 }: {
   question: BoardQuestion;
   onTv: boolean;
+  connected: boolean;
   onAnswer: (answer: Answer) => void;
 }) {
   const [yes, no] = LABELS[question.is];
   const size = onTv ? { className: "tv-btn" } : {};
+  const answers = useMemo(() => answering(), []);
+  useEffect(() => answers.shows(question), [answers, question]);
+  const press = (answer: Answer) => {
+    if (answers.isOver()) onAnswer(answer);
+  };
   const isUnsure = question.is === "first" || (question.is === "join" && question.more?.includes("theirs"));
   const unsure =
     isUnsure && `Not sure? Ask them first.${question.is === "join" ? " They'll see that you let it in." : ""}`;
@@ -61,10 +67,10 @@ export function BoardQuestionBox({
       </p>
       {/* People have to read it, so neither of them stands out. */}
       <div className={question.is === "first" ? "stack" : "row"}>
-        <Button {...size} onClick={() => onAnswer("yes")}>
+        <Button {...size} disabled={!connected} onClick={() => press("yes")}>
           {yes}
         </Button>
-        <Button {...size} onClick={() => onAnswer("no")}>
+        <Button {...size} disabled={!connected} onClick={() => press("no")}>
           {no}
         </Button>
       </div>

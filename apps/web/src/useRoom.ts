@@ -14,7 +14,7 @@ import { windowState, type GameState, type Segment } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
-import { outText } from "./boardTexts";
+import { keptText, outText, tookOutText } from "./boardTexts";
 import { dropMatchKey, forgetMatch, homeOf, keepBoard, keepMatchKey, knownBoard, matchKey } from "./matchKey";
 import { ARRIVED_MS, arrivedIn, moveFor, wayBack, type Move } from "./moving";
 import { notAddedAfter, type NotAdded } from "./notAdded";
@@ -412,8 +412,14 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             rejoin();
           } else goesTo = moveFor(m, code, role, Date.now() - cameAt < JUST_CAME_MS);
         } else if (m.type === "board.out") {
-          const text = outText(m.role, boardsRef.current, boardRef.current);
+          const here = boardRef.current;
+          const text =
+            here !== undefined && m.by === here
+              ? tookOutText(m.role, boardsRef.current, here)
+              : outText(m.role, boardsRef.current, here);
           if (text) tell(text);
+        } else if (m.type === "board.kept") {
+          if (boardRef.current !== undefined) tell(keptText(m.theirs, boardsRef.current, boardRef.current));
         } else if (m.type === "pong" || m.type === "video.signal") {
           // A pong is only a sign of life, and the other one isn't about the game.
         } else if (m.type === "ack") {

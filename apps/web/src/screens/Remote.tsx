@@ -28,7 +28,7 @@ import { TotalPad } from "../components/TotalPad";
 import { TwoHomesLink } from "../components/TwoHomesLink";
 import { computersTurn, remoteSays } from "../computersTurn";
 import { cut } from "../askFirst";
-import { canShow, tookOutText } from "../boardTexts";
+import { canShow } from "../boardTexts";
 import { dartMissing, peopleFinish, useAfter } from "../counting";
 import { isElsewhere } from "../elsewhere";
 import {
@@ -826,10 +826,7 @@ export function Remote({ code }: { code: string }) {
               <TakeOut
                 role={room.guest.role}
                 name={other.name}
-                onOut={() => {
-                  room.send({ type: "board.guest", guest: room.guest!.id, ours: false });
-                  room.tell(tookOutText(room.guest!.role, room.boards, 1));
-                }}
+                onOut={() => room.send({ type: "board.guest", guest: room.guest!.id, ours: false })}
               />
             )}
             {by === null ? (

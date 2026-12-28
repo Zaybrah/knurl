@@ -603,8 +603,13 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
    * room again, so go back there. The server doesn't say which one that is, only a device that came from there knows.
    */
   z.object({ type: z.literal("match"), room: RoomCodeSchema.optional(), key: BoardKeySchema.optional() }),
-  /** The other home took out the `guest`. For the remotes and screens at the board that didn't do it. */
-  z.object({ type: z.literal("board.out"), role: RoleSchema }),
+  /** Board `by` took out the `guest`. For the remotes and screens at the other board, and for who did it. */
+  z.object({ type: z.literal("board.out"), role: RoleSchema, by: BoardSchema.optional() }),
+  /**
+   * The answer to a `board.guest` that changed nothing, because somebody had answered already. `theirs`: that it belongs to
+   * the other home, so it stays.
+   */
+  z.object({ type: z.literal("board.kept"), theirs: z.boolean() }),
   /**
    * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's
    * report with a `result`. merged: that dart is already counted. held: not counted, unless another camera

@@ -4,7 +4,18 @@ import { newGame, takeout, throwDart, gameState, type GameConfig, type Segment }
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Router } from "wouter";
-import { askingText, atBoard, canShow, deniedText, outText, questionFor, tookOutText } from "./boardTexts";
+import {
+  answering,
+  askingText,
+  atBoard,
+  canShow,
+  deniedText,
+  keptText,
+  outText,
+  questionFor,
+  tookOutText,
+} from "./boardTexts";
+import { DOUBLE_TAP_MS } from "./computersTurn";
 import { BoardChoiceView } from "./components/BoardChoice";
 import { BoardQuestionBox } from "./components/BoardQuestionBox";
 
@@ -133,12 +144,40 @@ describe("the question at a board", () => {
   });
 
   it("has two buttons, and says when to ask them first", () => {
-    const html = (q: Parameters<typeof BoardQuestionBox>[0]["question"]) =>
-      renderToStaticMarkup(<BoardQuestionBox question={q} onTv={false} onAnswer={() => undefined} />);
+    const html = (q: Parameters<typeof BoardQuestionBox>[0]["question"], connected = true) =>
+      renderToStaticMarkup(
+        <BoardQuestionBox question={q} onTv={false} connected={connected} onAnswer={() => undefined} />,
+      );
     expect(html(ask(1, [phone(2, 1)])!)).toContain("Not sure? Ask them first.");
     expect(html(ask(2, [phone(2, 2)])!)).not.toContain("Not sure?");
     const first = html(ask(1, [phone(2, 1)], guest)!);
     expect(first).toMatch(/Take the first one out.*Keep the first one/);
+    // Without a connection nobody would hear the answer.
+    const off = (h: string) => [...h.matchAll(/<button[^>]*disabled/g)].length;
+    expect([off(first), off(html(ask(1, [phone(2, 1)], guest)!, false))]).toEqual([0, 2]);
+  });
+
+  it("takes no answer in the first moment of each new question, and a busy room doesn't begin that again", () => {
+    let at = 0;
+    const answers = answering(() => at);
+    const [one, two] = [phone(2, 1), phone(2, 1)];
+    const first = ask(1, [one], guest)!;
+    answers.shows(first);
+    expect(answers.isOver()).toBe(false);
+    at = DOUBLE_TAP_MS - 1;
+    // The same one again, with another list of devices, and the other one connected or not.
+    answers.shows(ask(1, [one, member("remote", 1)], { ...guest, connected: true })!);
+    expect(answers.isOver()).toBe(false);
+    at = DOUBLE_TAP_MS;
+    expect(answers.isOver()).toBe(true);
+    // The first one is out, and now it's about whether the same phone may come in.
+    answers.shows(ask(1, [one])!);
+    expect(answers.isOver()).toBe(false);
+    at += DOUBLE_TAP_MS;
+    expect(answers.isOver()).toBe(true);
+    // Another phone in the place of that one.
+    answers.shows(ask(1, [two])!);
+    expect(answers.isOver()).toBe(false);
   });
 
   it("waits on a remote while somebody is tapping a turn there", () => {
@@ -166,4 +205,8 @@ it("says what happened to a device that was taken out, on both sides", () => {
   expect(tookOutText("camera", boards, 1)).toBe("The phone is out at Bob's board.");
   expect(tookOutText("scoreboard", boards, 2)).toBe("The TV is out.");
   expect(tookOutText("remote", boards, 2)).toContain("check your last visit");
+  // Somebody was first.
+  expect(keptText(true, boards, 1)).toBe("Bob's board has said that it's theirs, so it stays.");
+  expect(keptText(true, boards, 2)).toBe("Somebody at your board has said that it's yours, so it stays.");
+  expect(keptText(false, boards, 1)).toBe("Somebody answered just before you, so nothing changed.");
 });

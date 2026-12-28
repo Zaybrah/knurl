@@ -374,12 +374,12 @@ describe("taking out the device that the first home let in", () => {
       const phone = await g.device(room, { key: guest.key, moves: true });
       const there = await g.device(room, { key: other, moves: true });
       expect((await g.ask("/out", { room, key: by })).status).toBe(400);
-      expect((await g.ask("/out", { room, key: by, guest: "another" })).status).toBe(204);
+      const out = (id: string) => g.ask("/out", { room, key: by, guest: id });
+      expect(await out("another")).toEqual({ status: 200, body: { is: "answered" } });
       expect(g.store.matches.boardOf(room, guest.key)).toBe(2);
-      expect((await g.ask("/out", { room, key: by, guest: guest.id })).status).toBe(204);
-      expect((await there.all()).filter((m) => m.type === "board.out")).toEqual([
-        { type: "board.out", role: "remote" },
-      ]);
+      expect(await out(guest.id)).toEqual({ status: 200, body: { is: "out" } });
+      const told = { type: "board.out", role: "remote", by: by === key ? 1 : 2 };
+      expect((await there.all()).filter((m) => m.type === "board.out")).toEqual([told]);
       await phone.all();
       expect([phone.closed(), await at(key)]).toEqual([CLOSE.later, expect.not.objectContaining({ letIn })]);
       there.leave();
@@ -390,8 +390,21 @@ describe("taking out the device that the first home let in", () => {
     const g = await setup();
     const { room, key } = await g.both();
     const guest = g.store.matches.letIn(room, "camera")!;
-    expect((await g.ask("/out", { room, key, guest: guest.id })).status).toBe(204);
+    const out = () => g.ask("/out", { room, key, guest: guest.id });
+    expect((await out()).body).toEqual({ is: "out" });
     expect(g.store.matches.guest(room)).toBeUndefined();
+    expect((await out()).body).toEqual({ is: "answered" });
+  });
+
+  it("says that the other home has kept it, when that one was just first", async () => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    const guest = g.store.matches.letIn(room, "remote")!;
+    const bob = await g.device(room, { key: bobsKey, moves: true });
+    bob.send({ type: "board.guest", guest: guest.id, ours: true });
+    await bob.all();
+    expect((await g.ask("/out", { room, key, guest: guest.id })).body).toEqual({ is: "theirs" });
+    expect(g.store.matches.boardOf(room, guest.key)).toBe(2);
   });
 });
 

@@ -1,5 +1,6 @@
 import type { Member, Role } from "@knurl/protocol";
 import { turnDarts, type GameState } from "@knurl/rules";
+import { doubleTap } from "./computersTurn";
 import { isElsewhere } from "./elsewhere";
 import { currentTurn } from "./format";
 import type { Denied, RoomConnection } from "./useRoom";
@@ -26,6 +27,14 @@ export function tookOutText(role: Role, boards: Boards, board: number): string {
   return role === "scoreboard"
     ? "The TV is out."
     : "The phone is out. What it entered is still in the score, so check your last visit.";
+}
+
+/** It didn't: somebody was first. `theirs`: the other home said that it belongs to them. */
+export function keptText(theirs: boolean, boards: Boards, board: number): string {
+  if (!theirs) return "Somebody answered just before you, so nothing changed.";
+  return board === 1
+    ? `${nameOf(boards, 2)} has said that it's theirs, so it stays.`
+    : "Somebody at your board has said that it's yours, so it stays.";
 }
 
 /** Before the first home takes out what it let in: it can be the only device that the other home has. */
@@ -136,6 +145,23 @@ export function questionFor({
     ...{ is: "join", to, board: at },
     text: `A ${what} wants to join ${nameOf(boards, at)}.`,
     more: "Nobody is connected there. Is it theirs?",
+  };
+}
+
+/**
+ * A question can come up where somebody was just tapping, or in the place of the one that they answered. So for a moment
+ * nothing counts as an answer, for each new question. The same one can come again with every message about the room.
+ */
+export function answering(now?: () => number) {
+  const tap = doubleTap(now);
+  let last: string | null = null;
+  return {
+    shows: (q: BoardQuestion) => {
+      const key = `${q.is} ${q.is === "ours" ? q.id : q.to}`;
+      if (key !== last) tap.begins();
+      last = key;
+    },
+    isOver: tap.isOver,
   };
 }
 
