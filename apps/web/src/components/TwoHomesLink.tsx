@@ -20,7 +20,6 @@ function usePlayWith(code: string, name: string): { text: string; go: () => void
 function useNewPlayWith(code: string, name: string): { text: string; go: () => void } {
   const { text, go } = usePlayWith(code, name);
   const tap = useMemo(() => doubleTap(), []);
-  // Before it's drawn: an ordinary effect comes after that, and a tap in between would count.
   useLayoutEffect(() => tap.begins(), [tap]);
   return { text, go: () => tap.isOver() && go() };
 }

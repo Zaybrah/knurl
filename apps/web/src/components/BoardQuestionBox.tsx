@@ -1,5 +1,5 @@
 import { Button } from "@knurl/ui";
-import { useEffect, useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import { answering, questionFor, type BoardQuestion } from "../boardTexts";
 import type { RoomConnection } from "../useRoom";
 
@@ -52,7 +52,7 @@ export function BoardQuestionBox({
   const [yes, no] = LABELS[question.is];
   const size = onTv ? { className: "tv-btn" } : {};
   const answers = useMemo(() => answering(), []);
-  useEffect(() => answers.shows(question), [answers, question]);
+  useLayoutEffect(() => answers.shows(question), [answers, question]);
   const press = (answer: Answer) => {
     if (!answers.canAnswer()) return;
     answers.answered();
