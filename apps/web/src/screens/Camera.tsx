@@ -6,11 +6,7 @@ import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
 import { cameraSays, computersTurn, doubleTap } from "../computersTurn";
-<<<<<<< HEAD
-import { type CameraModelDetector, cameraModelDetector, extraCheck, modelInstalled } from "../cameraModel";
-=======
-import { cameraModelDetector, extraCheck, MODEL_URL, modelInstalled } from "../cameraModel";
->>>>>>> origin/main
+import { type CameraModelDetector, cameraModelDetector, extraCheck, MODEL_URL, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
