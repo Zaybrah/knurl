@@ -5,7 +5,7 @@ import { noProblems, SIZES } from "./camera-phone";
 import { expectOpen, handled } from "./helpers";
 import { ownServer } from "./training-server";
 
-const PORT = Number(process.env.E2E_PORT ?? 18732) + 3;
+const PORT = Number(process.env.E2E_PORT ?? 18732) + 7;
 const URL = `http://127.0.0.1:${PORT}`;
 let server: Awaited<ReturnType<typeof ownServer>>;
 test.beforeAll(async () => {
