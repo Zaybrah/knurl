@@ -190,7 +190,7 @@ const comesBack = (
   const { boards } = game.log.config;
   return (
     boards !== undefined &&
-    darts.every((d) => !d.auto) &&
+    !darts.at(-1)?.auto &&
     !after.bust &&
     !after.win &&
     left < 3 &&
@@ -213,8 +213,9 @@ export function outcome(
   const lost = known(() => dartsLostBy(window, turn, index, to));
   if (!after || !lost) return null;
   const before = turnAt(game, turn)!;
-  // A turn that is over is filled up with misses.
-  const left = to ? after.darts.filter((d) => !d.auto) : before.darts.filter((_, i) => i !== index);
+  // A turn that is over is filled up with misses, and somebody can have given the last one of those a score.
+  const thrown = after.darts.slice(0, after.darts.findLastIndex((d) => !d.auto) + 1);
+  const left = to ? thrown : before.darts.filter((_, i) => i !== index);
   if (comesBack(game, before, after, left.length)) {
     const is = to ? `${to.segment === "MISS" ? "a miss" : to.segment} now` : "gone";
     return { now: left.map((d) => d.segment), fixed: { text: `Dart ${index + 1} is ${is}. You're up again.` } };
