@@ -1,14 +1,17 @@
-import type { GameCommandInput } from "@knurl/protocol";
+import type { GameCommandInput, Member } from "@knurl/protocol";
 import { MAX_LEGS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { CHECKOUT_RANGE_LABELS } from "../format";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import {
   averageFrom,
+  boardsFor,
   computerIn,
   isPerson,
+  isSplit,
+  lastBoards,
   nextAverage,
   playersOf,
   rowsFrom,
@@ -24,6 +27,13 @@ type Game = number | "cricket";
 type Drill = "clock" | "bobs27" | "checkout";
 type Range = "low" | "mid" | "high";
 
+/** In the room of a match between two homes. `here`: the board of this device. */
+export interface SetupHomes {
+  boards: readonly { board: number; name: string }[];
+  here: number;
+  members: readonly Member[];
+}
+
 /** A new seed for checkout practice's finishes. */
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
@@ -37,6 +47,7 @@ export function GameSetup({
   code,
   aside,
   primary = true,
+  homes,
 }: {
   previous?: GameConfig | undefined;
   onStart: (c: GameCommandInput) => void;
@@ -49,6 +60,7 @@ export function GameSetup({
   aside?: ReactNode;
   /** false when the screen already has its main action (Rematch): Start game is then a plain button. */
   primary?: boolean;
+  homes?: SetupHomes | undefined;
 }) {
   const [play, setPlay] = useState<Play>(
     previous?.kind === "clock" || previous?.kind === "bobs27" || previous?.kind === "checkout" ? "practice" : "match",
@@ -78,7 +90,16 @@ export function GameSetup({
   const offered = load.kind === "done" ? recentPlayers(load.data.games).filter((n) => !taken.has(key(n))) : [];
   const canAddRecent = withRecent(rows, "") !== null;
   const morePlayers = withPlayer(rows);
-  const withIt = isMatch ? withComputer(rows, average) : null;
+  const last = useMemo(() => lastBoards(load.kind === "done" ? load.data.games : []), [load]);
+  // In practice everybody is where it's set up.
+  const boards = homes && (isMatch ? boardsFor(rows, homes.here, last) : rows.map(() => homes.here));
+  const split = boards !== undefined && isSplit(rows, boards);
+  const withIt = isMatch && !split ? withComputer(rows, average) : null;
+  const other = homes?.boards.find((b) => b.board !== homes.here && b.name !== "");
+  const isThere = (board: number) => homes?.members.some((m) => m.board === board);
+  /** Nobody at this board can enter anything. When nobody is there at all, that is said below. */
+  const cantEnter = (board: number) =>
+    isThere(board) && !homes?.members.some((m) => m.board === board && m.role !== "scoreboard");
   const remove = (row: Row) => setRows(rows.filter((r) => r !== row));
   const setLevel = (row: Row, next: number) => {
     setAverage(next);
@@ -88,18 +109,19 @@ export function GameSetup({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (disabled) return;
-    const who = playersOf(rows, isMatch);
+    const who = playersOf(rows, isMatch, boards);
     if (!who) return;
     const names = who.players;
+    const at = who.boards && { boards: who.boards };
     onStart({
       type: "game.start",
       config:
         play === "practice"
           ? drill === "bobs27"
-            ? { kind: "bobs27", players: names, legs: 1 }
+            ? { kind: "bobs27", players: names, legs: 1, ...at }
             : drill === "checkout"
-              ? { kind: "checkout", players: names, range, rounds: 10, seed: newSeed(), legs: 1 }
-              : { kind: "clock", players: names, mode: clockMode, legs }
+              ? { kind: "checkout", players: names, range, rounds: 10, seed: newSeed(), legs: 1, ...at }
+              : { kind: "clock", players: names, mode: clockMode, legs, ...at }
           : game === "cricket"
             ? { kind: "cricket", ...who, mode, legs }
             : { kind: "x01", ...who, startScore: game, outMode, inMode, legs },
@@ -279,13 +301,13 @@ export function GameSetup({
                     aria-label={`Player ${i + 1} name`}
                     value={row.name}
                     maxLength={24}
-                    onChange={(e) => setRows(rows.map((r) => (r === row ? { name: e.target.value } : r)))}
+                    onChange={(e) => setRows(rows.map((r) => (r === row ? { ...row, name: e.target.value } : r)))}
                   />
                   {people.length > 1 ? (
                     <button
                       type="button"
                       className="icon-btn"
-                      aria-label={`Remove player ${i + 1}`}
+                      aria-label={`Remove player ${i + 1}${isMatch && other && boards ? `, ${homes.boards.find((b) => b.board === boards[i])?.name}` : ""}`}
                       onClick={() => remove(row)}
                     >
                       <X aria-hidden="true" />
@@ -293,7 +315,20 @@ export function GameSetup({
                   ) : (
                     <span />
                   )}
+                  {isMatch && homes && other && boards && (
+                    <PlayersBoard
+                      name={row.name.trim() || `player ${i + 1}`}
+                      board={boards[i]!}
+                      homes={homes}
+                      cantEnter={row.name.trim() !== "" && cantEnter(boards[i]!) === true}
+                      onChange={(board) => setRows(rows.map((r) => (r === row ? { ...row, board } : r)))}
+                    />
+                  )}
                 </div>
+              ) : split ? (
+                <p key={i} className="muted">
+                  The computer can&apos;t play from two homes yet.
+                </p>
               ) : (
                 <ComputerRow
                   key={i}
@@ -325,6 +360,12 @@ export function GameSetup({
         {aside}
       </div>
       <div className="setup-part setup-actions">
+        {isMatch && other && split && !isThere(other.board) && (
+          <p className="setup-note">
+            {other.name} isn&apos;t connected.
+            {homes?.here === 1 && " To play without them, choose Play at home again first."}
+          </p>
+        )}
         <Button type="submit" variant={primary ? "primary" : "secondary"} size="lg" block disabled={disabled}>
           {disabled ? (
             <>
@@ -341,6 +382,41 @@ export function GameSetup({
         )}
       </div>
     </form>
+  );
+}
+
+function PlayersBoard({
+  name,
+  board,
+  homes: { boards },
+  cantEnter,
+  onChange,
+}: {
+  name: string;
+  board: number;
+  homes: SetupHomes;
+  cantEnter: boolean;
+  onChange: (board: number) => void;
+}) {
+  return (
+    <>
+      <label className="player-board">
+        <span className="muted">At</span>
+        <select aria-label={`Board of ${name}`} value={board} onChange={(e) => onChange(Number(e.target.value))}>
+          {boards.map((b) => (
+            <option key={b.board} value={b.board}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {cantEnter && (
+        <p className="setup-note player-board__note">
+          Nobody can enter scores at {boards.find((b) => b.board === board)?.name} yet. They need a remote or a camera
+          phone.
+        </p>
+      )}
+    </>
   );
 }
 

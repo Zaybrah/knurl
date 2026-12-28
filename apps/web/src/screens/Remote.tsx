@@ -362,6 +362,11 @@ export function Remote({ code }: { code: string }) {
               disabled={!connected}
               code={code}
               primary={!game?.finished}
+              homes={
+                room.boards && room.board !== undefined
+                  ? { boards: room.boards, here: room.board, members: room.members }
+                  : undefined
+              }
             />
           ) : (
             <OnlyThrows by={by} setup />

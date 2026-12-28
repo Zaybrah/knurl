@@ -1,6 +1,6 @@
 import type { GameConfig } from "@knurl/rules";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { GameSetup } from "./GameSetup";
 import { LegWon } from "./LegWon";
 import { newGame, gameState, takeout, throwDart } from "@knurl/rules";
@@ -42,6 +42,58 @@ it("doesn't offer it in practice", () => {
   const practice = html({ kind: "clock", players: ["Ann"], mode: "any", legs: 1 });
   expect(practice).toContain("Add player");
   expect(practice).not.toContain("Add the computer");
+});
+
+describe("in the room of a match between two homes", () => {
+  const boards = [
+    { board: 1, name: "Ann's board" },
+    { board: 2, name: "Bob's board" },
+  ];
+  const at = (role: "remote" | "scoreboard", board: number) => ({ clientId: `${role}${board}`, role, board });
+  const setup = (
+    members: ReturnType<typeof at>[],
+    { here = 1, previous }: { here?: number; previous?: GameConfig } = {},
+  ) =>
+    renderToStaticMarkup(
+      <GameSetup previous={previous} onStart={() => {}} homes={{ boards, here, members }} />,
+    ).replaceAll("&#x27;", "'");
+  const all = [at("remote", 1), at("remote", 2)];
+  const chosen = (html: string) => [...html.matchAll(/<option value="(\d)" selected="">/g)].map(([, b]) => Number(b));
+
+  it("gives each player a board, and none in practice or in a room for one home", () => {
+    expect(chosen(setup(all))).toEqual([1, 2]);
+    expect(chosen(setup(all, { here: 2 }))).toEqual([2, 1]);
+    expect(setup(all)).toContain('aria-label="Board of Player 1"');
+    expect(html()).not.toContain("<select");
+    const clock = { kind: "clock", players: ["Ann", "Bob"], mode: "any", legs: 1 } as const;
+    expect(setup(all, { previous: { ...clock, players: [...clock.players] } })).not.toContain("<select");
+  });
+
+  it("says when the other home isn't there, or can't enter anything, and still starts", () => {
+    expect(setup(all)).not.toContain("setup-note");
+    const alone = setup([at("remote", 1)]);
+    expect(alone).toContain("Bob's board isn't connected. To play without them, choose Play at home again first.");
+    expect(alone).not.toContain("Nobody can enter scores");
+    expect(setup([at("remote", 2)], { here: 2 })).toMatch(/Ann's board isn't connected\.<\/p>/);
+    expect(setup([at("remote", 1), at("scoreboard", 2)])).toContain("Nobody can enter scores at Bob's board yet.");
+    expect(alone).not.toMatch(/<button type="submit"[^>]*disabled/);
+    // Nobody has to wait for them when everybody plays here.
+    const here: GameConfig = {
+      ...{ kind: "x01", players: ["Ann", "Cas"], startScore: 501, inMode: "straight", outMode: "double" },
+      ...{ legs: 1, boards: [1, 1] },
+    };
+    expect(setup([at("remote", 1)], { previous: here })).not.toContain("isn't connected");
+  });
+
+  it("has the computer only when everybody is at one board", () => {
+    const withIt = (at: number[]): GameConfig => ({
+      ...x01,
+      ...{ players: ["Ann", "Computer 100", "Bob"], boards: at },
+    });
+    expect(setup(all, { previous: withIt([1, 1, 2]) })).toContain("The computer can't play from two homes yet.");
+    expect(setup(all, { previous: withIt([1, 1, 1]) })).toContain("Level: average 100");
+    expect(setup(all)).not.toContain("Add the computer");
+  });
 });
 
 it("says after a leg that there is a button on the phone, when that is the only one within reach", () => {

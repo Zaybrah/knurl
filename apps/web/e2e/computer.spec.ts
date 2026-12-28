@@ -107,6 +107,18 @@ test("the form offers the computer, with a level, in X01 and Cricket", async ({ 
   await ctx.close();
 });
 
+test("a practice game starts without the computer that is still in the form", async ({ browser }) => {
+  const { ctx, remote, tv } = await screens(browser);
+  const page = remote!;
+  await page.getByLabel("Player 1 name").fill("Ann");
+  await button(page, "Add the computer").click();
+  await page.getByRole("radio", { name: "Practice" }).click();
+  await page.getByRole("button", { name: "Start game" }).click();
+  await expect(tv.getByTestId("current-player")).toHaveText("Ann");
+  await expect(tv.getByText(/^Computer/)).toHaveCount(0);
+  await ctx.close();
+});
+
 test("the form with the extra button fits on a small TV, above the QR code", async ({ browser }) => {
   const { ctx, tv } = await screens(browser, { remote: false });
   await button(tv, "or set one up here").click();

@@ -55,7 +55,9 @@ const answer = async (page: Page, name: string) => {
 };
 const row = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
 
-test("a remote that moved along says where it is, once", async ({ browser }) => {
+test("a remote that moved along says where it is, and sets up a game with a board for each player", async ({
+  browser,
+}) => {
   const g = await match(browser);
   await expect(g.ann.getByRole("heading", { name: "Which board are you at?" })).toBeVisible({ timeout: 10_000 });
   await expect(g.ann.locator(".board-row").first()).toContainText("Ann's board");
@@ -67,6 +69,40 @@ test("a remote that moved along says where it is, once", async ({ browser }) => 
   await g.ann.reload();
   await expect(g.ann.getByTestId("phone-bar")).toContainText("Ann's board");
 
+  await expect(g.ann.getByLabel("Board of Player 1")).toHaveValue("1");
+  await expect(g.ann.getByLabel("Board of Player 2")).toHaveValue("2");
+  await noProblems(g.ann, "the setup");
+  await g.ann.getByLabel("Board of Player 2").scrollIntoViewIfNeeded();
+  await shot(g.ann, "setup");
+  const tv = await g.open(`/r/${g.room}#${g.key}`, { width: 1280, height: 720 });
+  await tv.getByRole("link", { name: /^Scoreboard/ }).click();
+  await tv.getByRole("button", { name: "or set one up here" }).click();
+  // Bob sets it up, so he is the first one.
+  await expect(tv.getByLabel("Board of Player 1")).toHaveValue("2");
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await tv.setViewportSize({ width, height });
+    const at = await tv.locator(".players .player-row").evaluateAll((rows) =>
+      rows.map((r) => {
+        const [name, board, remove] = ["input", "select", "button"].map((s) =>
+          r.querySelector(s)!.getBoundingClientRect(),
+        );
+        return (
+          name!.right <= board!.left + 1 && board!.right <= remove!.left + 1 && Math.abs(name!.top - board!.top) < 30
+        );
+      }),
+    );
+    expect(at, `${width}`).toEqual([true, true]);
+  }
+  await noProblems(tv, "the setup on a TV");
+  await shot(tv, "tv-setup");
+  await tv.context().close();
+  await g.ann.getByRole("button", { name: "Start game" }).click();
+  await expect(g.bob.getByTestId("remote-hint")).toHaveText("Player 1 is throwing at Ann's board.");
+  await expect(g.ann.getByRole("button", { name: "Miss", exact: true })).toBeEnabled();
   await g.close();
 });
 

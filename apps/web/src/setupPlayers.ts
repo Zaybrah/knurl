@@ -8,21 +8,54 @@ import {
   type GameConfig,
 } from "@knurl/rules";
 
-/** A row in the form for a new game. */
-export type Row = { name: string } | { /** The computer, with this average. */ average: number };
+/** A row in the form for a new game. `board`: chosen by hand, or that of the last game, in a match between two homes. */
+export type Row =
+  { name: string; board?: number | undefined } | { /** The computer, with this average. */ average: number };
 
 const FIRST_AVERAGE = 40;
 const STEP = 10;
 
-export const isPerson = (row: Row): row is { name: string } => "name" in row;
+export const isPerson = (row: Row): row is Extract<Row, { name: string }> => "name" in row;
 export const computerIn = (rows: readonly Row[]) => rows.find((r) => !isPerson(r));
 
 /** The rows for the next game: as in the last one, or for two people. */
 export function rowsFrom(previous: GameConfig | undefined): Row[] {
   if (!previous) return [{ name: "Player 1" }, { name: "Player 2" }];
   const average = computerOf(previous)?.average;
-  return previous.players.map((name, i) => (average !== undefined && isComputer(previous, i) ? { average } : { name }));
+  return previous.players.map((name, i) =>
+    average !== undefined && isComputer(previous, i)
+      ? { average }
+      : { name, ...(previous.boards && { board: previous.boards[i] }) },
+  );
 }
+
+const nameKey = (name: string) => name.trim().toLocaleLowerCase("en");
+/** Where each name played last. `games`: of this room, the newest first. */
+export function lastBoards(games: readonly { players: readonly string[]; config: GameConfig }[]): Map<string, number> {
+  const boards = new Map<string, number>();
+  for (const { players, config } of games)
+    for (const [i, name] of players.entries()) {
+      const board = config.boards?.[i];
+      if (board !== undefined && !boards.has(nameKey(name))) boards.set(nameKey(name), board);
+    }
+  return boards;
+}
+
+/**
+ * The board of each row in a match between two homes: as somebody chose it, or where that name played last. Otherwise the
+ * second person is at the other board, and the rest where the game is set up (`here`). The computer throws at none, so it
+ * goes with them.
+ */
+export function boardsFor(rows: readonly Row[], here: number, last: ReadonlyMap<string, number>): number[] {
+  const people = rows.filter(isPerson);
+  return rows.map((row) =>
+    isPerson(row) ? (row.board ?? last.get(nameKey(row.name)) ?? (people.indexOf(row) === 1 ? 3 - here : here)) : here,
+  );
+}
+
+/** Whether people with a name are at both boards. Then the computer can't play. */
+export const isSplit = (rows: readonly Row[], boards: readonly number[]) =>
+  new Set(boards.filter((_, i) => isPerson(rows[i]!) && rows[i].name.trim() !== "")).size > 1;
 
 /** The level that the computer begins with. */
 export const averageFrom = (previous: GameConfig | undefined): number =>
@@ -55,15 +88,28 @@ export function nextAverage(average: number, up: boolean): number | null {
   return next === average ? null : next;
 }
 
-/** Who plays, for the game's config. Practice has no computer. Null when no person has a name. */
+/**
+ * Who plays, for the game's config. Practice has no computer, nor does a game at two boards. Null when no person has a
+ * name. `boards`: of each row, in a match between two homes.
+ */
 export function playersOf(
   rows: readonly Row[],
   hasComputer: boolean,
-): { players: string[]; computer?: ComputerPlayer } | null {
-  const named = rows.filter((r) => (isPerson(r) ? r.name.trim() !== "" : hasComputer));
+  boards?: readonly number[],
+): { players: string[]; computer?: ComputerPlayer; boards?: number[] } | null {
+  const withIt = hasComputer && !(boards && isSplit(rows, boards));
+  const plays = (r: Row) => (isPerson(r) ? r.name.trim() !== "" : withIt);
+  const named = rows.filter(plays);
   if (!named.some(isPerson)) return null;
   const players = named.map((r) => (isPerson(r) ? r.name.trim() : `Computer ${r.average}`));
   const player = named.findIndex((r) => !isPerson(r));
   const its = named[player];
-  return { players, ...(its && !isPerson(its) && { computer: { player, average: its.average } }) };
+  // With everybody at one board the computer is there too.
+  const people = rows.findIndex((r) => isPerson(r) && plays(r));
+  const at = boards?.flatMap((b, i) => (plays(rows[i]!) ? [isPerson(rows[i]!) ? b : boards[people]!] : []));
+  return {
+    players,
+    ...(its && !isPerson(its) && { computer: { player, average: its.average } }),
+    ...(at && { boards: at }),
+  };
 }
