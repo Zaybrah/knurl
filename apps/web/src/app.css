@@ -59,6 +59,18 @@ button.board-row {
 .copy-link p:empty {
   display: none;
 }
+/* The button below the text: beside it, a long name would break it over a few lines. */
+.k-banner.with-button {
+  align-items: flex-start;
+}
+.with-button > .k-banner__dot {
+  margin-top: 0.35em;
+}
+.with-button > span:last-child {
+  flex: 1;
+  display: grid;
+  gap: var(--k-space-3);
+}
 /* In the place of the bar. */
 .board-question.is-tv {
   flex: 1;

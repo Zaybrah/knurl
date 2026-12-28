@@ -1,4 +1,5 @@
 /** Two homes begin a match with a link, and go home again. SHOTS=<folder> */
+import { PROTOCOL_VERSION } from "@knurl/protocol";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { noProblems } from "./camera-phone";
 import { ownServer } from "./training-server";
@@ -203,7 +204,8 @@ test("the link waits while the first home plays, and it hears when the other hom
   await noProblems(bob, "nobody here yet");
   await shot(bob, "not-here-yet");
   const isIn = "Bob's board is in and waits for you.";
-  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible();
+  // The TV first says for 10 seconds that it's back in its own room.
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible({ timeout: 15_000 });
   await lobbyFits(g.tv);
   await noProblems(g.ann, "the other home is in");
   await noProblems(g.tv, "the other home is in, on a TV");
@@ -218,6 +220,40 @@ test("the link waits while the first home plays, and it hears when the other hom
   await g.ann.getByText("Game options", { exact: true }).click();
   await g.ann.getByRole("button", { name: "End game" }).click();
   for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible();
+  await g.ann.evaluate(
+    async ([room, protocol]) => {
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      await new Promise((r) => (ws.onopen = r));
+      const joined = new Promise((r) => (ws.onmessage = r));
+      ws.send(JSON.stringify({ type: "hello", protocol, room, role: "remote" }));
+      await joined;
+      const config = { kind: "x01", players: ["Ann", "Cas"], startScore: 40 };
+      ws.send(JSON.stringify({ type: "game.start", config }));
+      ws.send(JSON.stringify({ type: "throw", dart: { segment: "D20" } }));
+      await new Promise((r) => setTimeout(r, 300));
+      ws.close();
+    },
+    [g.home, PROTOCOL_VERSION] as const,
+  );
+  await expect(g.ann.getByRole("button", { name: "Rematch" })).toBeVisible();
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible();
+  const buttons = ["Rematch", "New game on this screen", "Play with Bob's board"].map((name) =>
+    g.tv.getByRole("button", { name }),
+  );
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await g.tv.setViewportSize({ width, height });
+    const at = await Promise.all(buttons.map(async (b) => (await b.boundingBox())!));
+    expect(new Set(at.map((b) => Math.round(b.y))).size, `${width}: in one row`).toBe(1);
+    expect(at[2]!.x + at[2]!.width, `${width}: on the screen`).toBeLessThanOrEqual(width);
+    expect(at[2]!.y + at[2]!.height, `${width}: on the screen`).toBeLessThanOrEqual(height);
+  }
+  await noProblems(g.tv, "the result, with the other home in");
+  await shot(g.tv, "tv-is-in-result");
+  await shot(g.ann, "is-in-result");
 
   await g.ann.getByRole("status").getByRole("button", { name: "Play with Bob's board" }).click();
   for (const page of [g.tv, g.ann]) await expect.poll(() => roomOf(page), { timeout: 10_000 }).toBe(g.match);
