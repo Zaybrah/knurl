@@ -163,8 +163,7 @@ export class Twenty {
   readonly current = (): TwentyState => this.state;
 
   /** When somebody said that this is the 20, for as long as it counts because of that. */
-  readonly saidAt = (): number | null =>
-    this.said && this.sure && !this.state.doubts && isIn(this.sure, this.said) ? this.saidTime : null;
+  readonly saidAt = (): number | null => (this.said && !this.state.doubts ? this.saidTime : null);
 
   /** Where the board is now, for what people see of it. */
   place(): BoardPlace | null {
@@ -330,9 +329,9 @@ export class Twenty {
     this.note({ slant: place.slant, said: "20" });
     if (this.isDenied(place)) this.denied = null;
     const { found } = this;
-    this.saidTime = this.now();
+    // Before the page hears of it.
+    [this.said, this.saidTime] = [place, this.now()];
     this.becomeSure(place);
-    this.said = place;
     this.kept = found && isIn(place, found.place) ? keepable(found.check, found.place, this.saidTime) : null;
     if (this.kept) this.keeps.save(this.kept);
     else this.keeps.forget();

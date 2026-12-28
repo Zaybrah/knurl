@@ -64,9 +64,7 @@ describe("what is kept", () => {
     const { why: _, ...agrees } = unsure({ agrees: true });
     expect(keepable(agrees, board(), 0)).toBeNull();
     // On average, and not the least sure look of each, as the check itself does.
-    expect(
-      keepable(unsure({ sure: [0.9, 0.9, 0.5, 0.7, 0.7, 0.7], why: "surer" }), board(), 0),
-    ).not.toBeNull();
+    expect(keepable(unsure({ sure: [0.9, 0.9, 0.5, 0.7, 0.7, 0.7], why: "surer" }), board(), 0)).not.toBeNull();
   });
 });
 
@@ -103,6 +101,7 @@ describe("whether it still holds", () => {
     expect([holds({}, board(0, 9.9)), holds({}, board(0, 10.1))]).toEqual([true, false]);
     expect(holds({}, board(0, 0, { width: 1080, height: 1920 }))).toBe(false);
     expect(holds({}, board(0, 0, { width: 1920, height: 1081 }))).toBe(false);
+    expect(holds({}, board(0, 0, { width: 1921, height: 1080 }))).toBe(false);
   });
 
   it("does for 12 hours, and not when the clock was set back", () => {
@@ -195,10 +194,7 @@ describe("the page", () => {
       const look = (place = board(), times = 1) =>
         Array.from({ length: times }, () => {
           at += 200;
-          const says = twenty.look(
-            { boardFound: true, calibration: place.points, frame: place.frame },
-            at,
-          );
+          const says = twenty.look({ boardFound: true, calibration: place.points, frame: place.frame }, at);
           if (says !== "check") return says === "counts" ? "c" : ".";
           checks++;
           return twenty.checked(is.finds, at) ? "C" : "X";
@@ -212,7 +208,10 @@ describe("the page", () => {
     const p = phone();
     const page = p.open();
     expect(page.look(board(), 5)).toBe("XX...");
+    const told: (number | null)[] = [];
+    page.twenty.subscribe(() => void told.push(page.twenty.saidAt()));
     page.twenty.answer();
+    expect(told).toEqual([20 * HOUR]);
     expect(page.look(board(), 3)).toBe("ccc");
     expect(p.store.now).not.toBeNull();
     return p;
@@ -223,7 +222,7 @@ describe("the page", () => {
     p.clock.now += 2 * HOUR;
     const page = p.open();
     const doubts = vi.fn();
-    page.twenty.subscribe(() => doubts(page.twenty.current().doubts));
+    page.twenty.subscribe(() => void doubts(page.twenty.current().doubts));
     expect(page.look(board(0, 3), 10)).toBe("C" + "c".repeat(9));
     expect(doubts).not.toHaveBeenCalledWith(true);
     expect(page.twenty.saidAt()).toBe(20 * HOUR);
@@ -285,12 +284,37 @@ describe("the page", () => {
       other.look(board(), 5);
       other.twenty.answer();
       expect([other.look(), before.store.now]).toEqual(["c", null]);
-      const without = before.open();
-      without.twenty.look({ boardFound: true, calibration: board().points, frame: FRAME }, 0);
-      without.twenty.unchecked(0, "missing");
-      without.twenty.answer();
-      expect(before.store.now).toBeNull();
     }
+    // Then what was kept before is gone too.
+    const p = pressed();
+    const page = p.open();
+    page.twenty.look({ boardFound: true, calibration: board().points, frame: FRAME }, 0);
+    page.twenty.unchecked(0, "missing");
+    page.twenty.answer();
+    expect(p.store.now).toBeNull();
+  });
+
+  it("keeps nothing that was found before the camera was off: the phone can have been turned since", () => {
+    const p = phone();
+    const page = p.open();
+    page.look(board(), 5);
+    page.twenty.cameraStarts();
+    page.twenty.look({ boardFound: true, calibration: board().points, frame: FRAME }, 9000);
+    page.twenty.unchecked(9000, "missing");
+    page.twenty.answer();
+    expect(p.store.now).toBeNull();
+  });
+
+  it("doesn't say so while the page asks whose board it is, nor once the board is somewhere else", () => {
+    const page = pressed().open();
+    page.look();
+    expect(page.twenty.saidAt()).not.toBeNull();
+    page.twenty.look({ boardFound: true, calibration: board().points, frame: FRAME, elsewhere: true }, 400);
+    expect([page.twenty.current().whose, page.twenty.saidAt()]).toEqual([true, null]);
+    const moved = pressed().open();
+    moved.look();
+    moved.is.finds = unsure({ agrees: true });
+    expect([moved.look(board(0, 40), 10), moved.twenty.saidAt()]).toEqual([expect.stringMatching(/Cc+$/), null]);
   });
 
   it("keeps nothing when the board had moved between the check and the press", () => {

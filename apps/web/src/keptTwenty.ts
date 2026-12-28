@@ -38,7 +38,7 @@ const isUnsure = ({ why }: TwentyCheck) => why === "steady" || why === "surer";
 /** What to remember of a "20" that somebody pressed, or null when it couldn't be trusted later. */
 export function keepable(check: TwentyCheck, place: BoardPlace, at: number): KeptTwenty | null {
   const looks = looksOf(check);
-  if (!isUnsure(check) || looks.length !== 6 || surer(looks) <= 0) return null;
+  if (!isUnsure(check) || surer(looks) <= 0) return null;
   return { points: place.points, frame: place.frame, slant: check.slant, looks, at };
 }
 
