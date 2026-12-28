@@ -51,7 +51,7 @@ async function open(
     [canvas.width, canvas.height] = [1920, 1080];
     const c = canvas.getContext("2d")!;
     const page = Object.assign(window as unknown as { seesDart: () => boolean }, {
-      ...{ away: false, small: false, lamp: false, cameras: 0, crops: [] as number[][] },
+      ...{ away: false, small: false, lamp: false, pale: false, cameras: 0, crops: [] as number[][] },
     });
     const colours = ["#1b1b1b", "#e8dcc0", "#b8332a", "#2a8a52"];
     const draw = () => {
@@ -83,9 +83,10 @@ async function open(
       ring(500, 0, "#111", "#111");
       // As large as the stand-in model finds it.
       ring(407, 383, colours[2]!, colours[3]!);
-      ring(383, 257, colours[0]!, colours[1]!);
+      const dark = page.pale ? "#8c98a8" : colours[0]!;
+      ring(383, 257, dark, colours[1]!);
       ring(257, 233, colours[2]!, colours[3]!);
-      ring(233, 38, colours[0]!, colours[1]!);
+      ring(233, 38, dark, colours[1]!);
       ring(38, 0, colours[3]!, colours[3]!);
       ring(15, 0, colours[2]!, colours[2]!);
       if (page.seesDart()) ring(15, 0, "#fff", "#fff");
@@ -686,6 +687,11 @@ test("a lamp that shines into the lens gives a tip, only while waiting for a gam
   // Long enough for the light to be known as well: nothing is said about it.
   await camera.waitForTimeout(5000);
   await expect(points).toHaveText(good);
+  // Neither about a board with blue and grey segments: the ring around them is still black.
+  await camera.evaluate(() => void Object.assign(window, { pale: true }));
+  await camera.waitForTimeout(6000);
+  await expect(points).toHaveText(good);
+  await camera.evaluate(() => void Object.assign(window, { pale: false }));
   const boxes = () => points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
   const before = [await row.boundingBox(), ...(await boxes())];
   await lamp(true);

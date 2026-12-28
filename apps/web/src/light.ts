@@ -6,6 +6,8 @@ export interface Light {
   light: number;
   dark: number;
   noise: number;
+  /** The darkest part of the number ring, between the numbers. Null when too little of it is in the picture. */
+  black: number | null;
 }
 
 /** The size of the picture that the model gets. The figures belong to it: another size gives another noise. */
@@ -35,6 +37,16 @@ const PLACES = [40, 60, 80, 120, 135, 150].flatMap((r) =>
   ).flat(),
 );
 
+/** Between the numbers, where most boards are black. */
+const RING = [180, 190, 200].flatMap((r) =>
+  Array.from({ length: 20 }, (_, k) => {
+    const a = ((18 * k + 9) * Math.PI) / 180;
+    return { x: r * Math.sin(a), y: -r * Math.cos(a) };
+  }),
+);
+/** With fewer of the 60 places in the ring in the picture it says too little. */
+const ENOUGH_RING = 20;
+
 /** Not the average: then a few darts, a shadow or a logo don't matter. */
 function middle(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -50,18 +62,31 @@ export function lightOf(
   toPixel: (mm: Point) => Point,
 ): Light | null {
   const grey = (p: Uint8ClampedArray, i: number) => 0.299 * p[i]! + 0.587 * p[i + 1]! + 0.114 * p[i + 2]!;
-  const [light, dark, change]: number[][] = [[], [], []];
-  for (const place of PLACES) {
+  const indexOf = (place: Point): number | null => {
     const at = toPixel(place);
     const [x, y] = [Math.round(at.x), Math.round(at.y)];
-    if (x < 0 || y < 0 || x >= side || y >= side) continue;
-    const i = 4 * (y * side + x);
+    return x < 0 || y < 0 || x >= side || y >= side ? null : 4 * (y * side + x);
+  };
+  const [light, dark, change]: number[][] = [[], [], []];
+  for (const place of PLACES) {
+    const i = indexOf(place);
+    if (i === null) continue;
     const value = grey(now, i);
     (place.isLight ? light! : dark!).push(value);
     change!.push(Math.abs(value - grey(before, i)));
   }
   if (light!.length < ENOUGH || dark!.length < ENOUGH) return null;
-  return { light: middle(light!), dark: middle(dark!), noise: middle(change!) / SPREAD };
+  const ring = RING.flatMap((place) => {
+    const i = indexOf(place);
+    return i === null ? [] : [grey(now, i)];
+  }).sort((a, b) => a - b);
+  return {
+    light: middle(light!),
+    dark: middle(dark!),
+    noise: middle(change!) / SPREAD,
+    // Not the very darkest: that can be one bad pixel.
+    black: ring.length < ENOUGH_RING ? null : ring[Math.floor(ring.length / 10)]!,
+  };
 }
 
 type Draw = (frame: CanvasImageSource, crop: Crop) => Uint8ClampedArray | null;
@@ -150,6 +175,8 @@ export class LightMeter {
     if (!h || !now) return null;
     const toPixel = (mm: Point) => {
       const { x, y } = applyHomography(h, mm);
+      // What is outside the camera's picture is black in what the model gets.
+      if (x < 0 || y < 0 || x >= look.frame.width || y >= look.frame.height) return { x: -1, y: -1 };
       return { x: (x - crop.x) * scale, y: (y - crop.y) * scale };
     };
     const light = lightOf(now, before.data, SIDE, toPixel);

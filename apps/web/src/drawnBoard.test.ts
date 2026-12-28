@@ -364,8 +364,8 @@ describe("a light that shines into the lens", () => {
   const lamp = () => {
     const h = new SpotHints();
     let at = 0;
-    const measured = (light: number, dark: number, times: number) => {
-      for (let i = 0; i < times; i++) h.lit({ light, dark, noise: 1 }, (at += 1100));
+    const measured = (light: number, dark: number, times: number, black: number | null = dark) => {
+      for (let i = 0; i < times; i++) h.lit({ light, dark, noise: 1, black }, (at += 1100));
       return h.spot().glare;
     };
     return { h, measured };
@@ -405,6 +405,14 @@ describe("a light that shines into the lens", () => {
     expect(measured(200, 109, 4)).toBe("good");
   });
 
+  it("isn't a board with pale segments: the ring around them is still black", () => {
+    expect(lamp().measured(200, 150, 9, 30)).toBe("good");
+    expect(lamp().measured(200, 150, 9, 100)).toBe("good");
+    expect(lamp().measured(200, 150, 9, 101)).toBe("better");
+    // Without the ring in the picture nobody can tell.
+    expect(lamp().measured(200, 150, 9, null)).toBe("good");
+  });
+
   it("isn't a reason to move the phone during a game, and starts again with the others", () => {
     const { h, measured } = lamp();
     let told = 0;
@@ -419,7 +427,7 @@ describe("a light that shines into the lens", () => {
   it("isn't told after something went wrong with the drawing", () => {
     const board = new DrawnBoard();
     const measured = () => {
-      for (let at = 0; at < 5000; at += 1100) board.lit({ light: 200, dark: 130, noise: 1 }, at);
+      for (let at = 0; at < 5000; at += 1100) board.lit({ light: 200, dark: 130, noise: 1, black: 130 }, at);
       return board.hints.spot().glare;
     };
     expect(measured()).toBe("better");

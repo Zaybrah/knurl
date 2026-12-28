@@ -7,14 +7,18 @@ const SIDE = 640;
 const SCALE = 1.5;
 const at = (mm: { x: number; y: number }, dx = 0) => ({ x: 320 + dx + mm.x * SCALE, y: 320 + mm.y * SCALE });
 
-/** A board of which the light segments have one value and the dark ones another; `shift` goes up and down by pixel. */
-function board({ light = 170, dark = 30, shift = 0, wires = 0 } = {}): Uint8ClampedArray {
+/**
+ * A board of which the light segments have one value, the dark ones another, and what is outside them a third; `shift` goes
+ * up and down by pixel.
+ */
+function board({ light = 170, dark = 30, ring = 12, shift = 0, wires = 0 } = {}): Uint8ClampedArray {
   const data = new Uint8ClampedArray(4 * SIDE * SIDE);
   for (let y = 0; y < SIDE; y++)
     for (let x = 0; x < SIDE; x++) {
       const [dx, dy] = [x - 320, y - 320];
       const k = Math.floor(((Math.atan2(dx, -dy) * 180) / Math.PI + 369) / 18) % 20;
-      const value = (k % 2 === 1 ? light : dark) + ((x + y) % 2 ? shift : -shift);
+      const value =
+        (Math.hypot(dx, dy) > 170 * SCALE ? ring : k % 2 === 1 ? light : dark) + ((x + y) % 2 ? shift : -shift);
       data.set([value, value, value, 255], 4 * (y * SIDE + x));
     }
   // A few darts and a logo: 5% of the picture.
@@ -29,6 +33,7 @@ it("measures the light and the dark segments, and how much the picture trembles"
     light: expect.closeTo(170, -1) as number,
     dark: expect.closeTo(30, -1) as number,
     noise: expect.closeTo(4 / 0.954, 5) as number,
+    black: expect.closeTo(12, -1) as number,
   });
   // A few darts and a logo don't matter.
   const { light, dark } = lightOf(board({ wires: 0.05 }), board({ wires: 0.05 }), SIDE, at)!;
@@ -42,6 +47,22 @@ it("knows a dark board from a light one, and says nothing when half of it is out
   });
   const out = (mm: { x: number; y: number }) => ({ x: at(mm).x + 400, y: at(mm).y });
   expect(lightOf(dim, dim, SIDE, out)).toBeNull();
+});
+
+it("finds the black between the numbers, also when some of it isn't black", () => {
+  const black = (data: Uint8ClampedArray, to = at) => lightOf(data, data, SIDE, to)!.black;
+  expect(black(board({ dark: 140, ring: 25 }))).toBeCloseTo(25, 5);
+  // A white label over most of the ring.
+  const label = board({ ring: 25 });
+  label.fill(240, 0, 4 * SIDE * 480);
+  expect(black(label)).toBeCloseTo(25, 5);
+  // One black pixel isn't black.
+  const lamp = board({ ring: 140 });
+  const { x, y } = at({ x: 190 * Math.sin(Math.PI / 20), y: -190 * Math.cos(Math.PI / 20) });
+  lamp.fill(0, 4 * (Math.round(y) * SIDE + Math.round(x)), 4 * (Math.round(y) * SIDE + Math.round(x)) + 3);
+  expect(black(lamp)).toBeCloseTo(140, 5);
+  // So close that the ring isn't in the picture, but the segments are.
+  expect(black(board(), (mm) => ({ x: 320 + 2.4 * mm.x, y: 320 + 2.4 * mm.y }))).toBeNull();
 });
 
 type Look = Pick<DetectionResult, "boardFound" | "calibration" | "crop" | "frame">;
@@ -144,6 +165,26 @@ it("measures where the model looked, in the size that the model gets", () => {
   m.look(large, FRAME, true, 0);
   const { light, dark } = m.look(large, FRAME, true, 100)!;
   expect([light, dark].map((v) => Math.round(v / 10))).toEqual([17, 3]);
+});
+
+it("doesn't take what is outside the camera's picture for black", () => {
+  // The model gets a square that is wider than the picture: what is beside it is filled with black.
+  const lamp = board({ light: 200, dark: 140, ring: 140 });
+  const side = 175 * SCALE;
+  for (let y = 0; y < SIDE; y++)
+    for (let x = 0; x < SIDE; x++)
+      if (Math.abs(x - 320) >= side) lamp.fill(0, 4 * (y * SIDE + x), 4 * (y * SIDE + x) + 3);
+  const narrow = look({
+    calibration: look().calibration.map((p) => ({ ...p, x: p.x - 320 + side })),
+    crop: { x: side - 320, y: 0, size: 640 },
+    frame: { width: 2 * side, height: 640 },
+  });
+  const m = new LightMeter(() => {
+    nth++;
+    return lamp.map((v, i) => (i % 4 === 3 || v === 0 ? v : v + (nth % 2)));
+  });
+  m.look(narrow, FRAME, true, 0);
+  expect(m.look(narrow, FRAME, true, 100)!.black).toBeGreaterThanOrEqual(140);
 });
 
 it("stops when it fails, says so once, and never holds up the camera", () => {

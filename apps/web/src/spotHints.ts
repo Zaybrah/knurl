@@ -22,7 +22,10 @@ export const TOO_STEEP = { below: 0.7, until: 0.74 };
  * good again from a little higher, a judgement.
  */
 export const GLARE = { below: 0.4, until: 0.45 };
-/** Dark segments that aren't brighter than this, from 0 to 255, aren't pale: the board has little contrast by itself. */
+/**
+ * What is black isn't brighter than this, from 0 to 255. Light in the lens makes all of the picture pale, also the black
+ * between the numbers. A board with blue or grey segments has that black still, so it isn't told of a lamp.
+ */
 const PALE_ABOVE = 100;
 export const HINT_AFTER_MS = 2000;
 export const NO_HINT_AFTER_MS = 1000;
@@ -96,8 +99,9 @@ export class SpotHints {
   }
 
   /** The light on the board, measured now and then. */
-  lit({ light, dark }: Light, at: number): void {
-    this.glare.next(dark > PALE_ABOVE ? 1 - dark / light : 1, at);
+  lit({ light, dark, black }: Light, at: number): void {
+    const isPale = dark > PALE_ABOVE && black !== null && black > PALE_ABOVE;
+    this.glare.next(isPale ? 1 - dark / light : 1, at);
     this.show();
   }
 
