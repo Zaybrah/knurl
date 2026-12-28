@@ -8,6 +8,7 @@ import {
   changed,
   commandFor,
   dartsOf,
+  missingDart,
   onCamera,
   outcome,
   stillChosen,
@@ -30,9 +31,15 @@ const clock = () => performance.now();
 
 /**
  * Fixing a dart in the score: which one somebody chose, what it probably was, and what became of it. `game`: what the
- * page shows. `isCamera`: on a camera's page. There it is only for the turn that is on, and a choice doesn't last.
+ * page shows. `isCamera`: on a camera's page. There it is only for the turn that is on, or for `check` (see stillChosen),
+ * and a choice doesn't last.
  */
-export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: GameState | null, isCamera = false) {
+export function useFixDart<Ref extends DartRef>(
+  room: RoomConnection,
+  game: GameState | null,
+  isCamera = false,
+  check: number | null = null,
+) {
   const { snapshot } = room;
   // Without it, the server takes a camera's command for something that the camera saw.
   const source = isCamera ? ({ source: "manual" } as const) : {};
@@ -49,7 +56,7 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
   const [fixed, setFixed] = useState<Fixed | null>(null);
   const answeredAt = useRef(-Infinity);
 
-  const is = chosen && stillChosen(chosen, game, snapshot?.id, isCamera);
+  const is = chosen && stillChosen(chosen, game, snapshot?.id, isCamera, check);
   const selected = is === "there" ? chosen!.ref : null;
   if (chosen && !selected) {
     setChosen(null);
@@ -80,6 +87,7 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
     }
   }
 
+  const missing = selected?.turn === check ? missingDart(game, check, room.fourthHit) : null;
   const question = selected && asked?.slot === slotKey(selected.game, selected.turn, selected.index) ? asked : null;
   return {
     selected,
@@ -91,7 +99,7 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
       setChosen(isThis ? null : { ref, was: dartsOf(game, ref.turn) });
     },
     cancel: () => setChosen(null),
-    answers: selected && snapshot && game ? answersFor(snapshot, game, selected) : [],
+    answers: selected && snapshot && game ? answersFor(snapshot, game, selected, missing) : [],
     /** False when it asks something first. */
     answer: (to: Dart | null): boolean => {
       if (!selected || !snapshot || !game) return false;
@@ -107,7 +115,7 @@ export function useFixDart<Ref extends DartRef>(room: RoomConnection, game: Game
     },
     question: question?.text ?? null,
     /** What a camera phone says about it. */
-    onCamera: onCamera(selected, question, fixed),
+    onCamera: onCamera(selected, question, fixed, missing),
     /** What to say, after the server has done it or refused it. */
     fixed,
     canPutBack: (back: PutBack | undefined): back is PutBack =>

@@ -11,7 +11,7 @@ import {
   scrubPaths,
   toSnapshot,
 } from "@knurl/protocol";
-import { gameState, isComputer } from "@knurl/rules";
+import { boardOf, gameState, isComputer } from "@knurl/rules";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import type { WebSocket } from "ws";
 import { addressKey, truncateAddress } from "./address";
@@ -24,7 +24,7 @@ import { summarisePlayer } from "./stats";
 import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
 import { trainingRoutes } from "./training/routes";
-import { hasTraining, TrainingStore, type TrainingOptions } from "./training/training-store";
+import { hasTraining, inPlace, TrainingStore, type TrainingOptions } from "./training/training-store";
 
 export interface AppOptions {
   store: Store;
@@ -32,7 +32,7 @@ export interface AppOptions {
    * Pictures for training the camera model, from phones let in with this code. Without a code nobody can send, see or
    * delete any; those of before still lose what links them to a room.
    */
-  training?: Omit<TrainingOptions, "now" | "turnsOf" | "isComputers"> | undefined;
+  training?: Omit<TrainingOptions, "now" | "turnsOf" | "isComputers" | "isElsewhere"> | undefined;
   /** Passes on what a phone and a screen in one room need to show the camera on the TV. */
   cameraOnTv?: boolean;
   /** Matches between two homes. Off until the pages can do it: a room that has a match can't start a game itself. */
@@ -162,9 +162,18 @@ export async function buildApp(o: AppOptions) {
   const created = new Map<string, { count: number; since: number }>();
   // Requests about rooms, past games and stats per IP: each can replay many games, or be a guess at a room's code.
   const reads = new Map<string, { count: number; since: number }>();
-  const turnsOf = (room: string, id: string) => {
+  const turnsOf = (place: string, id: string) => {
+    const { room, board } = inPlace(place);
     const game = store.getGame(id);
-    return game?.room === room ? game.log.turns : null;
+    if (game?.room !== room || (game.log.config.boards === undefined) !== (board === undefined)) return null;
+    if (board === undefined) return game.log.turns;
+    const { log, turns } = gameState(game.log);
+    return log.turns.map((turn, i) => (boardOf(log.config, turns[i]!.player) === board ? turn : []));
+  };
+  const isElsewhere = (id: string, turn: number, board: number | undefined) => {
+    const log = store.getGame(id)?.log;
+    const player = log?.config.boards && gameState(log).turns[turn]?.player;
+    return player !== undefined && boardOf(log!.config, player) !== board;
   };
   const isComputers = (id: string, turn: number) => {
     const log = store.getGame(id)?.log;
@@ -176,7 +185,7 @@ export async function buildApp(o: AppOptions) {
     if (!fromPublic.startsWith("..") && !isAbsolute(fromPublic))
       throw new Error("The training pictures can't be in the public folder");
     try {
-      return new TrainingStore({ ...options, now, turnsOf, isComputers });
+      return new TrainingStore({ ...options, now, turnsOf, isComputers, isElsewhere });
     } catch (err) {
       // Games come first: they don't need it.
       app.log.error({ err }, "training pictures are off: their folder can't be used");
@@ -332,8 +341,8 @@ export async function buildApp(o: AppOptions) {
 
   const facts = new GameFactsCache();
 
-  /** What a list of past games shows about one: its settings, result and size, without the darts. */
-  const gameItem = (g: GameRecord) => {
+  /** What a list of past games of a room shows about one: its settings, result and size, without the darts. */
+  const gameItem = (g: GameRecord, room: string) => {
     const f = facts.get(g);
     return {
       id: g.id,
@@ -348,6 +357,8 @@ export async function buildApp(o: AppOptions) {
       darts: f.darts,
       createdAt: g.createdAt,
       updatedAt: g.updatedAt,
+      // It was played in the room of a match.
+      ...(g.room !== room && { twoHomes: true }),
     };
   };
 
@@ -355,7 +366,7 @@ export async function buildApp(o: AppOptions) {
     if (!readAllowed(req, reply)) return reply;
     const code = RoomCodeSchema.safeParse(req.params.code);
     if (!code.success || !store.roomExists(code.data)) return reply.code(404).send({ error: "Room not found" });
-    return { games: store.roomGames(code.data).map(gameItem) };
+    return { games: store.roomGames(code.data).map((g) => gameItem(g, code.data)) };
   });
 
   // A room's game, with each player's stats over the whole match (heatmap included). Only through its
@@ -363,9 +374,9 @@ export async function buildApp(o: AppOptions) {
   app.get<{ Params: { code: string; id: string } }>("/api/rooms/:code/games/:id", (req, reply) => {
     if (!readAllowed(req, reply)) return reply;
     const code = RoomCodeSchema.safeParse(req.params.code);
-    const g = code.success ? store.getGame(req.params.id) : undefined;
-    if (!code.success || !g || g.room !== code.data) return reply.code(404).send({ error: "Game not found" });
-    return { ...gameItem(g), stats: facts.get(g).stats };
+    const g = code.success ? store.roomGame(code.data, req.params.id) : undefined;
+    if (!code.success || !g) return reply.code(404).send({ error: "Game not found" });
+    return { ...gameItem(g, code.data), stats: facts.get(g).stats };
   });
 
   // Stats are per room: names are not accounts, so one "Ann" must not see another room's "Ann".

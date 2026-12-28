@@ -559,3 +559,99 @@ describe("random evenings with homes that are offline and turns that are taken b
     },
   );
 });
+
+describe("a dart that comes in just after the turn of the other home", () => {
+  /** Ann has thrown her second turn. `darts`: how many. Bob has had one turn, and his camera saw his dart. */
+  const start = (darts = 3, boards = [1, 2]) => {
+    const g = twoHomes(x01(boards));
+    const b = g.camera(2, "b");
+    const anns = (n: number) => {
+      for (let i = 0; i < n; i++) g.ann.queue({ type: "throw", dart: { segment: "S1" } });
+    };
+    anns(3);
+    g.clock.now += FULL_TURN_MS;
+    b.sees(40, 40);
+    g.bob.next();
+    b.newVisit();
+    if (boards[2] === 2) g.bob.next();
+    anns(darts);
+    return { ...g, b };
+  };
+
+  it("counts in the turn that has begun, and so do the ones after it", () => {
+    const g = start();
+    const then = g.b.expected();
+    g.clock.now += FULL_TURN_MS;
+    expect([g.up(), g.b.sees(0, 100, then), g.b.sees(0, -100)]).toEqual(["Bob", "changed", "changed"]);
+    expect(g.turns()).toEqual(["S1 S1 S1", "S2", "S1 S1 S1", "T3 T20"]);
+  });
+
+  it("waits too where one of the last visit was, when that came out and the other home takes its turn back", () => {
+    const g = twoHomes(x01([1, 2]));
+    const a = g.camera(1, "a");
+    const s1 = { type: "throw", dart: { segment: "S1" } };
+    a.sees(0, 0);
+    for (let i = 0; i < 2; i++) g.ann.queue(s1);
+    g.clock.now += FULL_TURN_MS;
+    a.seesOut();
+    for (let i = 0; i < 3; i++) g.bob.queue(s1);
+    g.clock.now += FULL_TURN_MS;
+    g.bob.send({ type: "undo" });
+    expect([g.up(), a.sees(0, 0)]).toEqual(["Bob", "waits for its turn"]);
+    g.bob.next();
+    expect(g.turns().at(-1)).toBe("DB");
+  });
+
+  it("counts once when two cameras saw it, and one of them was in time", () => {
+    const g = start();
+    const c = g.camera(2, "c");
+    const then = c.expected();
+    expect(g.b.sees(0, 100)).toBe("waits for its turn");
+    g.clock.now += FULL_TURN_MS;
+    expect(c.sees(0.5, 100, then)).toBe("merged");
+    expect(g.turns().at(-1)).toBe("T3");
+  });
+
+  it("but not when it was thrown in the middle of that turn, or more than one turn ago", () => {
+    const g = start(2);
+    const then = g.b.expected();
+    g.ann.queue({ type: "throw", dart: { segment: "S1" } });
+    g.clock.now += FULL_TURN_MS;
+    expect([g.b.sees(0, 100, then), g.turns().at(-1)]).toEqual(["late", ""]);
+
+    const next = start(1);
+    const early = next.b.expected();
+    next.ann.next();
+    expect([next.b.sees(0, 100, early), next.turns().at(-1)]).toEqual(["late", ""]);
+
+    const long = start(3, [1, 2, 2]);
+    const ago = long.b.expected();
+    long.clock.now += FULL_TURN_MS;
+    long.bob.next();
+    expect([long.up(), long.b.sees(0, 100, ago), long.turns().at(-1)]).toEqual(["Cas", "late", ""]);
+  });
+
+  it("nor after a dart that won the leg: somebody starts the next one", () => {
+    const g = twoHomes({ ...x01([1, 2], 40), legs: 2 });
+    const b = g.camera(2, "b");
+    for (const segment of ["S1", "S1", "D19"]) g.ann.queue({ type: "throw", dart: { segment } });
+    const then = b.expected();
+    expect([then.darts, g.ann.next(), g.up()]).toEqual([3, "changed", "Bob"]);
+    expect([b.sees(0, 100, then), g.turns().at(-1)]).toEqual(["late", ""]);
+  });
+
+  it("nor an old one that is still in the board, one of the board that was up, or one that somebody taps", () => {
+    const old = start();
+    const then = old.b.expected();
+    old.clock.now += FULL_TURN_MS;
+    expect([old.b.sees(40, 40, then), old.turns().at(-1)]).toEqual(["late", ""]);
+
+    const g = start();
+    const a = g.camera(1, "a");
+    const was = a.expected();
+    g.clock.now += FULL_TURN_MS;
+    expect([a.sees(0, 100, was), g.turns().at(-1)]).toEqual(["late", ""]);
+    const tap = { type: "throw", dart: { segment: "S5" }, source: "manual" };
+    expect([g.b.queue(tap, was), g.bob.queue(tap, was), g.turns().at(-1)]).toEqual(["game-moved", "game-moved", ""]);
+  });
+});

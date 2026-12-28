@@ -78,6 +78,25 @@
                 "minimum": 1,
                 "maximum": 2
               },
+              "asks": {
+                "type": "object",
+                "properties": {
+                  "board": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  },
+                  "from": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  }
+                },
+                "required": [
+                  "board"
+                ],
+                "additionalProperties": false
+              },
               "camera": {
                 "type": "object",
                 "properties": {
@@ -1667,6 +1686,25 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 2
+                },
+                "asks": {
+                  "type": "object",
+                  "properties": {
+                    "board": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2
+                    },
+                    "from": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2
+                    }
+                  },
+                  "required": [
+                    "board"
+                  ],
+                  "additionalProperties": false
                 },
                 "camera": {
                   "type": "object",

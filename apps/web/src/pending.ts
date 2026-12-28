@@ -1,6 +1,6 @@
 import { fromSnapshot, type GameSnapshot } from "@knurl/protocol";
 import type { CameraView } from "./cameraView";
-import { isComputersTurn } from "./computersTurn";
+import { isAway } from "./elsewhere";
 import {
   computerOf,
   dartsIn,
@@ -36,18 +36,18 @@ export type QueuedCommand = QueueInput & { id: string; op: string; expect: Expec
 /**
  * The game as it will be once the queued commands are applied in order, as the server will apply them,
  * and which darts in it are still waiting. Commands for another game are left out, and so is what changes nothing because
- * the computer is up: only a person starts the next leg after it won one. And so is a camera's takeout of darts from an
+ * the computer or the other home is up: only a person starts the next leg after they won one. `board`: where this device is. And so is a camera's takeout of darts from an
  * earlier turn, which doesn't end an unfinished one.
  */
-export function withPending(snapshot: GameSnapshot, pending: readonly QueuedCommand[]) {
+export function withPending(snapshot: GameSnapshot, pending: readonly QueuedCommand[], board?: number) {
   const window = fromSnapshot(snapshot);
   const mine = pending.filter((c) => c.expect.game === snapshot.id);
   if (mine.length === 0) return { game: windowState(window), waiting: () => false };
   const turns = [...window.turns];
-  const hasComputer = computerOf(snapshot.config) !== undefined;
+  const hasOthers = computerOf(snapshot.config) !== undefined || snapshot.config.boards !== undefined;
   for (const c of mine) {
-    const now = hasComputer && windowState({ ...window, turns });
-    if (now && isComputersTurn(now) && (c.type !== "takeout" || c.view || now.legWinner === null)) continue;
+    const now = hasOthers && windowState({ ...window, turns });
+    if (now && isAway(now, board) && (c.type !== "takeout" || c.view || now.legWinner === null)) continue;
     if (c.type === "takeout" && c.view?.over && !windowState({ ...window, turns }).turnClosed) continue;
     const last = turns.length - 1;
     const current = turns[last]!;

@@ -350,10 +350,12 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
     darts: 0,
     /** The turn that began with a dart in it that was thrown a moment too early. Nobody takes that one out as an old one. */
     began: -1,
+    inBoard: [] as { x: number; y: number }[],
+    free: [] as { x: number; y: number }[],
   }));
   const thrown = new Map<string, Thrown>();
   const place = ({ x, y }: { x: number; y: number }) => `${x} ${y}`;
-  /** Never within 25 mm of the ones before it. */
+  /** Never within 25 mm of the ones before it, or where one was that every camera there saw come out. */
   const spots = Array.from({ length: 60 }, (_, i) => (i * 7) % 60).map((i) => ({
     x: (i % 10) * 26 - 117,
     y: Math.floor(i / 10) * 26 - 65,
@@ -362,17 +364,24 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
   /** Darts of who was up that didn't count: the turn had ended, or nobody knew any more whose they were. */
   let refused = 0;
   const throwAt = (home: (typeof homes)[number], player: number, turn: number, mayBe?: number) => {
+    const old = chance(0.15) && home.free.pop();
     const spot = spots[n % spots.length]!;
-    const at = { x: spot.x + Math.floor(n / spots.length) / 10, y: spot.y };
+    const at = old
+      ? { x: old.x, y: Math.round(old.y * 10 - 1) / 10 }
+      : { x: spot.x + Math.floor(n / spots.length) / 10, y: spot.y };
     n++;
     home.darts++;
+    home.inBoard.push(at);
     thrown.set(place(at), { player, turn, mayBe, board: home.board });
     for (const c of home.cameras) {
       if (!chance(0.96)) continue;
       c.inIt++;
       c.isOld = false;
       c.sawIn = gameState(g.log()).turnIndex;
-      const answer = c.sees(at.x, at.y);
+      // On its way to the server while a full turn goes over.
+      const seen = c.expected();
+      if (mayBe !== undefined && chance(0.3)) g.clock.now += 2000;
+      const answer = c.sees(at.x, at.y, seen);
       if (answer === "late" && turn >= 0) refused++;
       if (answer === "waits for its turn") c.sawIn++;
       if (home.cameras.length > 1) g.clock.now += 100;
@@ -380,6 +389,8 @@ function evening(seed: number, boards: number[], camerasAt: [number, number]) {
   };
   const takesOut = (home: (typeof homes)[number]) => {
     home.darts = 0;
+    const sawAll = home.cameras.every((c) => c.inIt === home.inBoard.length);
+    [home.free, home.inBoard] = [sawAll ? home.inBoard : [], []];
     for (const c of home.cameras) {
       // Only when it still holds them: its own page ends an old visit without a word.
       if (c.inIt > 0 && !c.isOld) c.seesOut();

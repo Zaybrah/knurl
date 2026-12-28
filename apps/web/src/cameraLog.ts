@@ -126,6 +126,8 @@ export class CameraLog {
   private goOn = false;
   /** The games and the commands of this phone since recording started, which the log calls 1, 2, 3 and so on. */
   private games = new Map<string, number>();
+  /** Where this phone is, in a match between two homes. */
+  private myBoard: number | undefined;
   private ops = new Map<string, number>();
   /** Everything that touches the pieces, one after another. */
   private work: Promise<void>;
@@ -257,11 +259,17 @@ export class CameraLog {
   }
 
   received(m: ServerMessage): void {
+    // Also when it doesn't record: that can begin at any moment.
+    if (m.type === "welcome") this.myBoard = m.board;
     if (!this.state.recording) return;
     if (m.type === "ack") this.write({ type: "answer", op: this.ops.get(m.op), result: m.result });
     else if (m.type === "error") this.write({ type: "refused", op: this.ops.get(m.id ?? ""), code: m.code });
     else if (m.type === "state") {
       const turn = m.game?.turns.at(-1);
+      const upAt = m.game?.config.boards?.[m.game.summary.currentPlayer];
+      // Nobody at the other home agreed to anything: not to its darts in here, nor to what people do there.
+      const isElsewhere = upAt !== undefined && upAt !== this.myBoard;
+      const cause = m.game?.config.boards && m.cause?.by.board !== this.myBoard ? undefined : m.cause;
       this.write({
         type: "state",
         seq: m.seq,
@@ -269,15 +277,17 @@ export class CameraLog {
           game: numberOf(this.games, m.game.id),
           turn: m.game.summary.turnIndex,
           player: m.game.summary.currentPlayer,
-          darts: Array.isArray(turn) ? turn.map((d) => d.segment) : turn && visitOf(turn),
+          ...(isElsewhere
+            ? { elsewhere: true }
+            : { darts: Array.isArray(turn) ? turn.map((d) => d.segment) : turn && visitOf(turn) }),
           // Whoever reads this would take its darts for some that the camera missed.
           ...(isComputer(m.game.config, m.game.summary.currentPlayer) && { computer: true }),
         }),
         fourthDart: m.fourthDart,
         dartsOut: m.dartsOut,
-        cause: m.cause && this.cause(m.cause.command),
-        noDart: m.cause?.noDart && dartOf(m.cause.noDart),
-        by: m.cause?.by.role,
+        cause: cause && this.cause(cause.command),
+        noDart: cause?.noDart && dartOf(cause.noDart),
+        by: cause?.by.role,
       });
     }
   }

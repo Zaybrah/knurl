@@ -1,9 +1,11 @@
 import type { CameraStatus, Member } from "@knurl/protocol";
 import { expect, it } from "vitest";
 import type { DetectorEvent } from "@knurl/protocol/detector";
+import { cameraSays } from "./computersTurn";
 import { gameState, newGame, takeout as endVisit, throwDart, type GameLog, type Segment } from "@knurl/rules";
 import {
   countedAfter,
+  countedIn,
   withoutOne,
   countingText,
   countsTurn,
@@ -34,8 +36,7 @@ const says = (o: Partial<Parameters<typeof countingText>[0]> = {}) =>
     ...{ counted: NOTHING_COUNTED, place: at(3), pulling: false, longWithout: false, missed: false, hint: null },
     ...{ maybeOut: false, doubtsTwenty: false, leftToPeople: false, anotherCounts: false, missing: false },
     notAdded: null,
-    computer: null,
-    players: 2,
+    away: null,
     ...o,
   });
 const STARTING = { status: "Starting", line: "Darts don't count yet. Tap them below.", unsure: true };
@@ -392,6 +393,12 @@ it("knows whether people have to look for a dart, unless another camera can have
   expect(missing(1, camera("a", { asksEmpty: true, status: "starting" }))).toBe(false);
 });
 
+it("moves what it counted to the turn that begins, when that dart was thrown a moment too early", () => {
+  const early = after([dart, { game: "g", turn: 1 }]);
+  expect(countedIn(early, 2)).toEqual({ ...early, darts: [{ game: "g", turn: 2 }], upTo: { game: "g", turn: 2 } });
+  expect(countedIn(after([dart]), 2).darts).toEqual([null]);
+});
+
 it("forgets what was never a dart, unless another camera counted that one", () => {
   const place = (turn: number, game = "g") => ({ game, turn });
   const counted: Counted = { ...NOTHING_COUNTED, darts: [null, place(1), place(2), place(2, "f"), place(2), place(2)] };
@@ -404,28 +411,34 @@ it("forgets what was never a dart, unless another camera counted that one", () =
 it("says to wait while the computer throws, and what to do after a leg that it won", () => {
   const throws = { status: "Wait to throw", line: "The computer throws. Darts don't count now.", unsure: true };
   const won = { status: "Leg over", line: "Press Next leg to go on.", unsure: true };
-  expect(says({ computer: "throws" })).toEqual(throws);
-  expect(says({ computer: "won", over: true })).toEqual(won);
-  expect(says({ computer: "waits" })).toEqual({
+  expect(says({ away: cameraSays("throws", 2) })).toEqual(throws);
+  expect(says({ away: cameraSays("won", 2), over: true })).toEqual(won);
+  expect(says({ away: cameraSays("waits", 2) })).toEqual({
     ...{ status: "Take the darts out", line: "The computer waits.", unsure: true },
   });
   // No other question about darts goes before it, also with its own three darts in the score.
   const all = { waiting: true, leftToPeople: true, maybeOut: true, fourth: true, missing: true, missed: true };
   const old = { counted: after([dart, at(1)]), longWithout: true, anotherCounts: true, darts: 3, over: true };
-  expect(says({ computer: "throws", ...all, ...old })).toEqual(throws);
-  expect(says({ computer: "throws", waiting: true, settling: true })).toEqual(throws);
+  expect(says({ away: cameraSays("throws", 2), ...all, ...old })).toEqual(throws);
+  expect(says({ away: cameraSays("throws", 2), waiting: true, settling: true })).toEqual(throws);
   // There is nothing to tap now.
-  expect(says({ computer: "throws", connected: false })).toEqual({ ...throws, line: undefined });
+  expect(says({ away: cameraSays("throws", 2), connected: false })).toEqual({ ...throws, line: undefined });
 });
 
 it("lets a question about the board and a problem with the camera go before the computer's turn", () => {
-  expect(says({ computer: "throws", doubtsTwenty: true })).toEqual({ status: "Check the 20", line: "Press here." });
-  expect(says({ computer: "won", status: "no-board" })).toEqual({ line: "Press Next leg to go on." });
-  expect(says({ computer: "throws", status: "paused" })).toEqual({
+  expect(says({ away: cameraSays("throws", 2), doubtsTwenty: true })).toEqual({
+    status: "Check the 20",
+    line: "Press here.",
+  });
+  expect(says({ away: cameraSays("won", 2), status: "no-board" })).toEqual({ line: "Press Next leg to go on." });
+  expect(says({ away: cameraSays("throws", 2), status: "paused" })).toEqual({
     line: "The computer throws. Darts don't count now.",
   });
-  expect(says({ computer: "waits", status: "error" })).toEqual({ line: "The computer waits." });
-  expect(says({ computer: "throws", status: "starting" })).toMatchObject({ status: "Starting", unsure: true });
+  expect(says({ away: cameraSays("waits", 2), status: "error" })).toEqual({ line: "The computer waits." });
+  expect(says({ away: cameraSays("throws", 2), status: "starting" })).toMatchObject({
+    status: "Starting",
+    unsure: true,
+  });
 });
 
 it("doesn't take the computer's darts for some that the camera missed", () => {

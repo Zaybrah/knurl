@@ -190,12 +190,28 @@ export interface TrainingOptions {
   /** How much must stay free on the disk; 5 GB or a tenth of it, whichever is more, unless this says otherwise. */
   minFreeBytes?: number;
   now?: () => number;
-  /** A game's turns as they are now, or null when it isn't a game of this room, or no longer. */
+  /**
+   * A game's turns as they are now, or null when it isn't a game of this room, or no longer. In a match between two homes
+   * `room` also says which board (see placeOf), and the turns of the other one are empty.
+   */
   turnsOf: (room: string, game: string) => readonly Turn[] | null;
+  /** Whether this turn was played at another board than this one. */
+  isElsewhere?: (game: string, turn: number, board: number | undefined) => boolean;
   /** Whether the computer played this turn: none of its darts is in the board. */
   isComputers?: (game: string, turn: number) => boolean;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
 }
+
+/**
+ * Where a phone is: its room, and in a match between two homes the board as well. What belongs to a room here belongs to a
+ * place, so each board has evenings of its own.
+ */
+export const placeOf = ({ room, atBoard }: { room: string; atBoard?: number | undefined }) =>
+  atBoard === undefined ? room : `${room}/${atBoard}`;
+export const inPlace = (place: string): { room: string; board: number | undefined } => {
+  const [room, board] = place.split("/");
+  return { room: room!, board: board === undefined ? undefined : Number(board) };
+};
 
 export type Storage = "ok" | "full" | "disk-full";
 /** `enough`: the most log of a game. */
@@ -626,7 +642,8 @@ export class TrainingStore {
     from: number,
   ): Promise<Saved> {
     if (this.o.isComputers?.(info.game, info.turn)) return "gone";
-    const { room: _, game: __, turn, dart, why, age: ___, deletes: ____, ...seen } = info;
+    if (this.o.isElsewhere?.(info.game, info.turn, info.atBoard)) return "gone";
+    const { room: _, game: __, atBoard: _____, turn, dart, why, age: ___, deletes: ____, ...seen } = info;
     const print = createHash("sha256").update(jpeg.data).digest("base64url");
     const taken = from - info.age;
     return this.keep(
@@ -670,10 +687,11 @@ export class TrainingStore {
    */
   private async keep(
     phone: number,
-    info: Pick<TrainingPicture, "room" | "game" | "deletes">,
+    { game, deletes, ...where }: Pick<TrainingPicture, "room" | "game" | "deletes" | "atBoard">,
     { data, kind, print, ...span }: { data: Buffer; kind: Kind; print: string; first: number; taken: number },
     insert: (row: { id: string; evening: string; game: number; taken: number }) => void,
   ): Promise<Saved> {
+    const info = { room: placeOf(where), game, deletes };
     const turnsNow = () => this.o.turnsOf(info.room, info.game);
     if (!turnsNow()) return "gone";
     const bytes = onDisk(data.length);
@@ -825,14 +843,19 @@ export class TrainingStore {
   /** The score of a game changed. Does nothing for a game without pictures or logs. */
   scoreChanged({ game, turns, byPerson }: { game: string; turns: readonly Turn[]; byPerson: boolean }): void {
     try {
-      const at = this.all<{ evening: string; number: number }>(
-        "SELECT evening, number FROM evening_games WHERE game = ?",
+      // The room is forgotten together with its games.
+      const at = this.all<{ evening: string; number: number; room: string }>(
+        "SELECT g.evening, g.number, e.room FROM evening_games g JOIN evenings e ON e.id = g.evening WHERE g.game = ?",
         game,
       );
       if (at.length === 0) return;
       const followed = !this.missed.has(game);
       this.transaction(() => {
-        for (const { evening, number } of at) this.updateVisits(evening, number, turns, { byPerson, followed });
+        for (const { evening, number, room } of at) {
+          // An evening at one of two boards doesn't hear of the darts at the other one.
+          const its = inPlace(room).board === undefined ? turns : this.o.turnsOf(room, game);
+          if (its) this.updateVisits(evening, number, its, { byPerson, followed });
+        }
       });
       this.missed.delete(game);
     } catch (e) {
