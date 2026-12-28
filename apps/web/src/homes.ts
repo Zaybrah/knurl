@@ -20,10 +20,10 @@ export interface OtherHome {
   canEnter: boolean;
 }
 
-/** Null in a room for one home, and on a device that isn't at a board. */
+/** Null in a room for one home, on a device that isn't at a board, and before anybody has joined: it has no name then. */
 export function otherHome({ board, boards, members }: Pick<RoomConnection, "board" | "boards" | "members">) {
   const other = board === undefined ? undefined : boards?.find((b) => b.board !== board);
-  if (!other) return null;
+  if (!other?.name) return null;
   const theirs = members.filter((m: Member) => m.board === other.board);
   return {
     ...other,
@@ -116,13 +116,13 @@ export const whoWaits = (
  * What the home that joined reads between games, while the first one isn't there. `seen`: it was there before. Then it can
  * have dropped out for a moment, so only after a while (`gone`).
  */
-export const notHereYet = (
+export const notHere = (
   other: OtherHome | null,
   board: number | undefined,
   { gone, seen }: { gone: boolean; seen: boolean },
 ): string | null =>
   board === 2 && other && !other.isThere && (gone || !seen)
-    ? `${other.name} isn't here yet. They get a message that you're in.`
+    ? `${other.name} isn't here now. They'll see in Knurl that you're in.`
     : null;
 
 /** What a start or an end of a game goes with: both homes can press it at the same moment, and then only one counts. */

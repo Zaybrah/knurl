@@ -229,6 +229,8 @@ it("says what happened to a device that was taken out, on both sides", () => {
   expect(outText("scoreboard", boards, 2)).toBe("Ann's board took out the TV that it let in at your board.");
   expect([outText("remote", null, 1), outText("remote", boards, undefined)]).toEqual([null, null]);
   expect(tookOutText("camera", boards, 1)).toBe("The phone is out at Bob's board.");
+  // Without a name yet.
+  expect(tookOutText("camera", [{ board: 2, name: "" }], 1)).toBe("The phone is out at The other board.");
   expect(tookOutText("scoreboard", boards, 2)).toBe("The TV is out.");
   expect(tookOutText("remote", boards, 2)).toContain("check your last visit");
   // Somebody was first.
