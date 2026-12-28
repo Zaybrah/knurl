@@ -46,6 +46,8 @@ export interface Result {
 }
 
 export interface SavedTurn extends JudgedTurn {
+  /** The SHA-256 of the photo. */
+  picture: string;
   /** The real points of the board, when somebody marked them. */
   board: Point[] | null;
   /** With the points of the board that the model found. */
@@ -68,7 +70,7 @@ export function resultOf(
     }
     const saw = seen.get(picture.sha256);
     if (!saw) throw new Error(`${picture.file}: the model didn't look at this picture`);
-    return [{ ...judge(turn, picture, saw), board: picture.board, seen: saw }];
+    return [{ ...judge(turn, picture, saw), picture: picture.sha256, board: picture.board, seen: saw }];
   });
   const { name, boardIsKnown, fingerprint } = source;
   return {
