@@ -12,7 +12,7 @@ import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
 import { Looks } from "./looks";
-import { loadRuntime } from "./onnxRuntime";
+import { keptFile, loadRuntime } from "./onnxRuntime";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -214,8 +214,9 @@ export function cameraModelDetector(
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
       try {
+        const file = await keptFile(MODEL_URL, (f) => f.arrayBuffer());
         const other = await loadRuntime(true);
-        await loaded.restart({ model: MODEL_URL, ort: other, ...(onlyProcessor && ONLY_PROCESSOR) });
+        await loaded.restart({ model: file, ort: other, ...(onlyProcessor && ONLY_PROCESSOR) });
         runtime = other;
         isAnew = true;
         extra?.runtimeIsAnew();

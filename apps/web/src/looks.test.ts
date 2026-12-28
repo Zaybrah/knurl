@@ -1,6 +1,7 @@
 import { ModelFailed } from "@knurl/detector-onnx";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Looks } from "./looks";
+import { NoFile } from "./onnxRuntime";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -85,8 +86,24 @@ it("does nothing for a camera that stopped, and still can for the next one", asy
   expect(await take([fails, works])).toBe("seen");
 });
 
-it("says that the look failed when it can't be loaded, and tries once more with the next look", async () => {
-  const { loads, take } = start(() => Promise.reject(new Error("no connection")));
+it("tries again every 5 seconds without a connection, and that doesn't count", async () => {
+  let isThere = false;
+  const { loads, take } = start(() => (isThere ? Promise.resolve() : Promise.reject(new NoFile("Failed to fetch"))));
+  for (let s = 0; s < 60; s++) {
+    expect(await take([fails])).toBe("failed: memory access out of bounds");
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+  expect(loads).toHaveLength(12);
+  isThere = true;
+  expect(await take([fails, works])).toBe("seen");
+  // Still the graphics card.
+  expect(loads.at(-1)).toBe("memory access out of bounds");
+  expect(await take([fails, works])).toBe("seen");
+  expect(loads.at(-1)).toContain("only the processor");
+});
+
+it("says that the look failed when it can't be started, and tries once more with the next look", async () => {
+  const { loads, take } = start(() => Promise.reject(new Error("out of memory")));
   for (let i = 0; i < 4; i++) expect(await take([fails])).toBe("failed: memory access out of bounds");
   expect(loads).toHaveLength(2);
 });

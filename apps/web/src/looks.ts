@@ -1,9 +1,12 @@
 import { ModelFailed } from "@knurl/detector-onnx";
+import { NoFile } from "./onnxRuntime";
 
 /** So long a look may take. Counted in seconds that the page really ran: a phone that slept meanwhile isn't slow. */
 const LOOK_SECONDS = 30;
 /** So often everything is loaded anew: each time costs the memory of one more ONNX Runtime (see onnxRuntime.ts). */
 export const MOST_ANEW = 2;
+/** Without a connection it tries again after this long. That doesn't count: nothing was loaded. */
+const AGAIN_MS = 5000;
 
 class TooLate extends Error {}
 
@@ -13,6 +16,8 @@ class TooLate extends Error {}
  * failed twice then. After that nothing looks any more (see runOf), and people can still tap.
  */
 export class Looks {
+  private triedAt = -Infinity;
+
   /** `broke`: how often, for as long as the page is open. */
   constructor(
     private readonly loadAnew: (why: Error, onlyProcessor: boolean) => Promise<void>,
@@ -27,10 +32,15 @@ export class Looks {
       } catch (e) {
         const isBroken = e instanceof ModelFailed || e instanceof TooLate;
         if (!isBroken || stopped() || this.broke.times >= MOST_ANEW) throw e;
+        if (performance.now() - this.triedAt < AGAIN_MS) throw e;
         this.broke.times++;
         try {
           await this.loadAnew(e, this.broke.times > 1);
-        } catch {
+        } catch (why) {
+          if (why instanceof NoFile) {
+            this.broke.times--;
+            this.triedAt = performance.now();
+          }
           throw e;
         }
       }
