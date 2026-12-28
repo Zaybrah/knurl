@@ -49,7 +49,10 @@ export function pictureOf(turn: Turn): Picture | null {
 export function judge(turn: Turn, picture: Picture, seen: Seen): JudgedTurn {
   const counted = countedByPage(seen);
   const away = seen.boardFound ? distances(picture, seen) : () => Infinity;
-  const pairs = pair(turn.thrown.map((t) => counted.map((tip) => away(t, tip))));
+  const pairs = pair(
+    turn.thrown.map((t) => counted.map((tip) => ({ off: away(t, tip), right: isRight(t, tip) }))),
+    counted.length,
+  );
   const darts = turn.thrown.map((thrown, i): JudgedDart => {
     const tip = counted[pairs[i]!];
     const all = seen.tips.map((t, i) => ({ tip: i, off: away(thrown, t) }));
@@ -57,7 +60,7 @@ export function judge(turn: Turn, picture: Picture, seen: Seen): JudgedTurn {
       .filter((t) => t.off <= SAME_DART_MM && !counted.includes(seen.tips[t.tip]!))
       .sort((a, b) => a.off - b.off);
     const exact = tip?.segment === thrown.segment;
-    const right = exact || (tip !== undefined && thrown.or.includes(tip.segment));
+    const right = tip !== undefined && isRight(thrown, tip);
     const cause = !seen.boardFound ? "no-board" : thrown.hidden ? "hidden" : tip ? "wrong-segment" : "missed";
     return {
       thrown,
@@ -72,6 +75,8 @@ export function judge(turn: Turn, picture: Picture, seen: Seen): JudgedTurn {
   const right = seen.boardFound && extra.length === 0 && darts.every((d) => d.cause === null);
   return { id: turn.id, file: picture.file, right, exact: right && darts.every((d) => d.exact), darts, extra };
 }
+
+const isRight = (thrown: Thrown, tip: Tip) => [thrown.segment, ...thrown.or].includes(tip.segment);
 
 /**
  * In mm on the real board where somebody marked it, and otherwise on the one that the model found. With the real one, a tip
@@ -89,21 +94,25 @@ function distances(picture: Picture, seen: Seen): (thrown: Thrown, tip: Tip) => 
 
 /**
  * Which counted dart goes with which thrown one, or -1. As many pairs as possible, and then the smallest distance in total.
- * It tries them all: there are three of each at most.
+ * But when all darts can be right, they are: two that are close together can each be measured in the segment of the other.
+ * The score is right then, so nobody has to correct it. It tries every way: there are three of each at most.
  */
-function pair(away: number[][]): number[] {
-  let best = { pairs: away.map(() => -1), count: 0, total: 0 };
-  const go = (pairs: number[], count: number, total: number) => {
-    const row = away[pairs.length];
+function pair(options: { off: number; right: boolean }[][], counted: number): number[] {
+  let best = { pairs: options.map(() => -1), count: 0, total: 0, whole: false };
+  const go = (pairs: number[], count: number, total: number, right: boolean) => {
+    const row = options[pairs.length];
     if (!row) {
-      if (count > best.count || (count === best.count && total < best.total)) best = { pairs, count, total };
+      const whole = right && count === options.length && count === counted;
+      const isBetter =
+        whole !== best.whole ? whole : count > best.count || (count === best.count && total < best.total);
+      if (isBetter) best = { pairs, count, total, whole };
       return;
     }
-    row.forEach((d, j) => {
-      if (d <= SAME_DART_MM && !pairs.includes(j)) go([...pairs, j], count + 1, total + d);
+    row.forEach((o, j) => {
+      if (o.off <= SAME_DART_MM && !pairs.includes(j)) go([...pairs, j], count + 1, total + o.off, right && o.right);
     });
-    go([...pairs, -1], count, total);
+    go([...pairs, -1], count, total, right);
   };
-  go([], 0, 0);
+  go([], 0, 0, true);
   return best.pairs;
 }

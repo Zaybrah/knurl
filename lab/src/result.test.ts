@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Seen } from "./format";
+import type { Seen, Source } from "./format";
 import { NOTHING, picture, sees, source, thrown, tip, turn } from "./made-up";
-import { compare, resultOf, textOf } from "./result";
-import { inWords } from "./words";
+import { compare, resultOf as made, textOf, type Versions } from "./result";
+import { asKnown, inWords } from "./words";
+
+const resultOf = (s: Source, model: string, seen: Map<string, Seen>, versions: Versions = V) =>
+  made(s, model, seen, versions);
 
 const all = source(
   turn("1", thrown("T20"), thrown("S5")),
@@ -10,6 +13,7 @@ const all = source(
   turn("3", thrown("S3")),
   turn("4", thrown("S7", { hidden: true }), thrown("S9")),
 );
+const V = { detector: "d1", rules: "r1" };
 const saw = (...seen: Seen[]) => new Map(seen.map((s, i) => [`hash of ${i + 1}`, s]));
 const MIXED = saw(
   sees(tip("T20"), tip("S5")),
@@ -76,6 +80,17 @@ describe("two models", () => {
     expect(() => compare(mixed, other)).toThrow("same photos");
   });
 
+  it("aren't compared when the code changed in between", () => {
+    for (const versions of [
+      { ...V, detector: "d2" },
+      { ...V, rules: "r2" },
+    ]) {
+      const later = resultOf(all, "b", right, versions);
+      expect(later.versions).toEqual(versions);
+      expect(() => compare(mixed, later)).toThrow("different versions");
+    }
+  });
+
   it("differ for certain from 6 turns against 0", () => {
     const against = (n: number) => {
       const photos = source(...Array.from({ length: n }, (_, i) => turn(String(i + 1), thrown("T20"))));
@@ -84,6 +99,18 @@ describe("two models", () => {
     };
     expect([5, 6].map(against)).toEqual([true, false]);
   });
+});
+
+it("says whether a model still gives the known figures", () => {
+  const { totals } = resultOf(all, "a", MIXED);
+  const known = { darts: 4, extra: 1, turns: 2 };
+  expect(asKnown(totals, known)).toBe("Yes");
+  expect(asKnown(totals, undefined)).toBe("Not known");
+  expect(asKnown(totals, { ...known, darts: 5 })).toBe(
+    "No. It was 5 darts right, 1 that isn't there, and 2 turns right.",
+  );
+  expect(asKnown(totals, { ...known, extra: 2 })).toContain("2 that aren't there");
+  expect(asKnown(totals, { ...known, turns: 1 })).toContain("1 turn right");
 });
 
 describe("in words", () => {

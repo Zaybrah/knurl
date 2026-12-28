@@ -92,8 +92,8 @@ describe("the DeepDarts photos", () => {
 
   it("are two sources, on boards that the models know", () => {
     write("labels.json", [photo, { ...photo, file: "a.JPG" }, { ...photo, file: "c.JPG", set: "d2" }]);
-    const d1 = deepDarts(root, "d1", LOCK);
-    expect(d1.name).toBe("deepdarts-d1");
+    const d1 = deepDarts(root, "From the front", "d1", LOCK);
+    expect(d1.name).toBe("From the front");
     expect(d1.boardIsKnown).toBe(true);
     expect(d1.turns.map((t) => t.id)).toEqual(["a.JPG", "b.JPG"]);
     expect(d1.turns[1]!.thrown[1]).toEqual({ segment: "S5", or: [], place: { px: { x: 350, y: 300 } }, hidden: false });
@@ -101,17 +101,17 @@ describe("the DeepDarts photos", () => {
       shows: 2,
       board: [{ x: 350, y: 160 }, {}, {}, { x: 640, y: 350 }],
     });
-    expect(deepDarts(root, "d2", LOCK).turns.map((t) => t.id)).toEqual(["c.JPG"]);
+    expect(deepDarts(root, "", "d2", LOCK).turns.map((t) => t.id)).toEqual(["c.JPG"]);
   });
 
   it("need a point for each dart", () => {
     write("labels.json", [{ ...photo, points: [[400, 260]] }]);
-    expect(() => deepDarts(root, "d1", LOCK)).toThrow("each dart needs a point");
+    expect(() => deepDarts(root, "", "d1", LOCK)).toThrow("each dart needs a point");
   });
 
   it("don't open when one of them is locked", () => {
     write("labels.json", [photo]);
     write("b.JPG", "a locked photo");
-    expect(() => deepDarts(root, "d1", LOCK)).toThrow("locked");
+    expect(() => deepDarts(root, "", "d1", LOCK)).toThrow("locked");
   });
 });

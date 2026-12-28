@@ -9,6 +9,14 @@ export interface Share {
   margin: Margin;
 }
 
+/** Of the code, not of the model. Another version can give other figures for the same model and photos. */
+export interface Versions {
+  /** The detector, with the ONNX Runtime: what a model sees in a photo. */
+  detector: string;
+  /** The rules of the page for what counts as a dart, and those of the Lab for which one it is. */
+  rules: string;
+}
+
 export interface Totals {
   turns: Share;
   /** Without the segments that a doubtful dart can be as well. */
@@ -22,14 +30,15 @@ export interface Totals {
 }
 
 /**
- * What one model makes of one source. The same photos and model give the same file, so there is no date, path or computer in
- * it. What the model saw is in it as well, so a figure can be worked out again later.
+ * What one model makes of one source. The same photos, model and versions give the same file, so there is no date, path or
+ * computer in it. What the model saw is in it as well, so a figure can be worked out again later.
  */
 export interface Result {
   format: 1;
   source: { name: string; boardIsKnown: boolean; fingerprint: string };
   /** The SHA-256 of the model file: a name can be given to another file. */
   model: string;
+  versions: Versions;
   totals: Totals;
   /** Without a picture that has all their darts in it. They don't count as right or wrong. */
   withoutPicture: string[];
@@ -44,7 +53,12 @@ export interface SavedTurn extends JudgedTurn {
 }
 
 /** `seen`: what the model saw, by the SHA-256 of the picture. */
-export function resultOf(source: Source, model: string, seen: ReadonlyMap<string, Seen>): Result {
+export function resultOf(
+  source: Source,
+  model: string,
+  seen: ReadonlyMap<string, Seen>,
+  { detector, rules }: Versions,
+): Result {
   const withoutPicture: string[] = [];
   const turns = source.turns.flatMap((turn) => {
     const picture = pictureOf(turn);
@@ -61,6 +75,7 @@ export function resultOf(source: Source, model: string, seen: ReadonlyMap<string
     format: 1,
     source: { name, boardIsKnown, fingerprint },
     model,
+    versions: { detector, rules },
     totals: totalsOf(turns),
     withoutPicture,
     turns,
@@ -105,6 +120,10 @@ const RARE = 0.05;
 export function compare(first: Result, second: Result): Comparison {
   if (first.source.fingerprint !== second.source.fingerprint)
     throw new Error("These results aren't about the same photos, so they can't be compared.");
+  if (first.versions.detector !== second.versions.detector || first.versions.rules !== second.versions.rules)
+    throw new Error(
+      "These results were made with different versions of Knurl, so the difference isn't only the model's.",
+    );
   const rightIn = (r: Result) => new Set(r.turns.filter((t) => t.right).map((t) => t.id));
   const [a, b] = [rightIn(first), rightIn(second)];
   const turns = (inA: boolean, inB: boolean) =>

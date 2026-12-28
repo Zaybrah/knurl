@@ -7,12 +7,18 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build": "node build.mjs",
+    "start": "node build.mjs && node dist/main.mjs"
   },
   "dependencies": {
     "@knurl/detector-onnx": "workspace:*",
     "@knurl/protocol": "workspace:*",
     "@knurl/rules": "workspace:*",
+    "onnxruntime-web": "^1.31.1",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

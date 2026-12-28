@@ -23,9 +23,12 @@ export function tip(s: Segment, confidence = 0.9, right = 0, down = 0): Tip {
   };
 }
 
-export const sees = (...tips: Tip[]): Seen => ({ boardFound: true, calibration: BOARD_POINTS, tips });
+export const sees = (...tips: Tip[]): Seen => ({
+  ...{ backend: "webgpu", boardFound: true },
+  ...{ calibration: BOARD_POINTS, tips },
+});
 
-export const NOTHING: Seen = { boardFound: false, calibration: BOARD_POINTS, tips: [] };
+export const NOTHING: Seen = { ...sees(), boardFound: false };
 
 export const thrown = (s: Segment, more: Partial<Thrown> = {}): Thrown => ({
   ...{ segment: s, or: [], hidden: false },

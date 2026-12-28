@@ -6,5 +6,9 @@
 *.heic
 *.zip
 *.jsonl
+*.sha256
+labels.json
+settings.json
 data/
 results/
+seen/
