@@ -103,6 +103,8 @@ test("without a game it asks which number it is, and goes on by itself or after 
   await p.another.click();
   await expect(p.advice).toBeFocused();
   await expect(p.advice).toBeInViewport({ ratio: 1 });
+  await expect(p.advice).toContainText("Is it 20 now? Press 20.");
+  if (process.env.SHOTS) await p.camera.screenshot({ path: `${process.env.SHOTS}/the-20-another-320.png` });
   await p.camera.waitForTimeout(1500);
   await expect(p.status).toHaveText("Check the 20");
   await expect(p.question).toBeVisible();
@@ -444,6 +446,7 @@ test("asks nothing that nobody can read when the numbers aren't in the picture",
   );
   for (const part of [p.twenty, p.another, p.camera.getByText("Look closely")]) await expect(part).toBeHidden();
   await expect(p.advice).toBeVisible();
+  await expect(p.advice).not.toContainText("Press 20");
   await noProblems(p.camera, "numbers out of the picture");
   await p.shot("no-numbers-320");
   await p.ctx.close();

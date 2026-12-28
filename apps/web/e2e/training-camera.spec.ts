@@ -1,5 +1,6 @@
 /** A phone that makes training pictures while the camera model scores, and sends them to a server that takes them. */
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
+import { unpackPicture } from "@knurl/protocol/training";
 import { expect, test, type Page } from "@playwright/test";
 import { PICTURES, trainingPhone as open } from "./training-phone";
 import { asOwner, TRAINING_URL, trainingServer } from "./training-server";
@@ -80,6 +81,43 @@ test.describe("training pictures on the camera page", () => {
     expect(p.sent).toHaveLength(4);
     await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(5);
     expect((await p.stored())[4]).toEqual(["no-board", 0, true]);
+    await p.ctx.close();
+  });
+
+  test("makes no picture until everyone is told, and then still one of the dart that is in the board", async ({
+    browser,
+  }) => {
+    const p = await open(browser);
+    /** The server's news that this phone saves pictures, for as long as it is held back. */
+    let held: (() => void)[] | null = [];
+    await p.camera.routeWebSocket(/\/ws$/, (page) => {
+      const server = page.connectToServer();
+      server.onMessage((m) => {
+        const isNews = String(m).includes('"type":"members"') && String(m).includes('"pictures":true');
+        if (held && isNews) held.push(() => page.send(m));
+        else page.send(m);
+      });
+    });
+    /** When each picture was made. */
+    const made: number[] = [];
+    p.camera.on("request", (r) => {
+      if (r.url().endsWith("/api/training/pictures"))
+        made.push(Date.now() - unpackPicture(r.postDataBuffer()!)!.info.age);
+    });
+    await p.go();
+    await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
+    expect(held.length).toBeGreaterThan(0);
+    await p.camera.waitForTimeout(3000);
+    expect(p.sent).toEqual([]);
+    const told = Date.now();
+    held.forEach((tell) => tell());
+    held = null;
+    await expect.poll(p.stored, { timeout: 10_000 }).toEqual([["dart", 0, false]]);
+    expect(p.sent[0]!.info).toMatchObject({ dart: 1, tips: [{ segment: "DB" }] });
+    expect(made[0]).toBeGreaterThanOrEqual(told);
+    // And what someone changes after it.
+    await p.remote({ type: "throw", dart: { segment: "T20" } });
+    await expect.poll(async () => (await p.stored()).slice(1)).toEqual([["person", 0, false]]);
     await p.ctx.close();
   });
 

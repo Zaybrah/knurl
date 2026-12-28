@@ -30,6 +30,8 @@ Peak of the page during twenty checks in a row, with counting between them, on a
 
 After about ten checks the page keeps 170 to 180 MB more than before, and after 60 it is still that. **None of this was measured on a phone.**
 
+These figures are from a small test page. **The whole app needs more:** on a PC without the graphics card the camera page went up to 1,182 MB at later checks, and up to 921 MB without the second model.
+
 ## Consequences
 
 - A camera phone downloads about 12.5 MB more, once.
