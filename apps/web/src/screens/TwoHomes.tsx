@@ -7,6 +7,7 @@ import { boardNameFor, MAX_BOARD_NAME } from "../boardName";
 import {
   atMatch,
   BETWEEN_GAMES,
+  LOOK_EVERY_MS,
   makeMatch,
   MatchError,
   playAtHome,
@@ -32,9 +33,6 @@ import { TakeOut } from "../components/TakeOut";
 import { arrives, moveFor, wayBack, type Move } from "../moving";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { twoHomesPath } from "../routes";
-
-/** Slow enough for the server's limit, and nobody waits for it at the board. */
-const LOOK_EVERY_MS = 4000;
 
 /** What the other home opens. The secret is behind the #, so it never goes to a server or into a log. */
 export const matchLink = (room: string, link: string) => `${location.origin}/m/${room}#${link}`;
@@ -295,7 +293,7 @@ export function InMatchView({
       )}
       {problem && <Banner tone="bad">{problem}</Banner>}
       {said && <Banner tone="info">{said}</Banner>}
-      {letIn && board === 1 && other && <TakeOut role={letIn.role} name={other} onOut={onOut} />}
+      {letIn && board === 1 && other && <TakeOut key={letIn.id} role={letIn.role} name={other} onOut={onOut} />}
       <section className="stack">
         {board === 1 && (
           <>

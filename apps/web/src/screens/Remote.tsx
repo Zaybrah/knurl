@@ -41,6 +41,7 @@ import {
   remoteElsewhere,
   upNextElsewhere,
 } from "../homes";
+import { useSetupHomes } from "../useSetupHomes";
 import { NEWS_WAITS_MS, useHomesNews } from "../homesNews";
 import { tapOnRemote, useNoneCounts } from "../notCounting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
@@ -168,6 +169,7 @@ export function Remote({ code }: { code: string }) {
   const by = letInBy(room);
   const gone = other !== null && !other.isThere ? `${other.board}` : null;
   const offlineFor = [useAfter(gone, OFFLINE_MS), useAfter(gone, LONG_OFFLINE_MS)];
+  const homes = useSetupHomes(room, offlineFor[0]!);
   /** The last turn here has a dart that is probably wrong, and the other home is up already. */
   const check = elsewhere && room.fourthDart !== null && turnAt(game, room.fourthDart) ? room.fourthDart : null;
   const shownCameras = useShownCameras(room.members, LOST_IN_GAME_MS);
@@ -362,11 +364,7 @@ export function Remote({ code }: { code: string }) {
               disabled={!connected}
               code={code}
               primary={!game?.finished}
-              homes={
-                room.boards && room.board !== undefined
-                  ? { boards: room.boards, here: room.board, members: room.members }
-                  : undefined
-              }
+              homes={homes}
             />
           ) : (
             <OnlyThrows by={by} setup />
@@ -829,6 +827,7 @@ export function Remote({ code }: { code: string }) {
             <summary className="label">Game options</summary>
             {other && room.guest && room.board === 1 && (
               <TakeOut
+                key={room.guest.id}
                 role={room.guest.role}
                 name={other.name}
                 onOut={() => room.send({ type: "board.guest", guest: room.guest!.id, ours: false })}

@@ -160,6 +160,20 @@ test("the first home goes home and comes back, and stopping closes the room for 
   await close(g.tv, g.ann, bob);
 });
 
+test("the page behind the link tries again when the server can't be reached", async ({ browser }) => {
+  const g = await begin(browser);
+  const context = await browser.newContext({ viewport: PHONE, baseURL: URL });
+  await context.route("**/api/matches/look", (route) => route.abort());
+  const bob = await context.newPage();
+  await bob.goto(g.link);
+  await expect(bob.getByText("This page also tries again by itself.")).toBeVisible();
+  await noProblems(bob, "no server");
+  await shot(bob, "no-server");
+  await context.unroute("**/api/matches/look");
+  await expect(bob.getByRole("heading", { name: "Play with Ann's board" })).toBeVisible({ timeout: 10_000 });
+  await close(g.tv, g.ann, bob);
+});
+
 test("without matches between two homes there is no link, and a wrong one says so", async ({ browser }) => {
   const usual = await browser.newContext({ viewport: PHONE });
   const page = await usual.newPage();

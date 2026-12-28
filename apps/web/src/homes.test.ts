@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { lastVisitOf } from "./components/LastVisit";
 import { commandFor, outcome } from "./fixDart";
 import {
+  onlyScreens,
   connectedLine,
   follows,
   isOwn,
@@ -250,4 +251,16 @@ describe("the TV", () => {
     expect(connectedLine(all, 2)).toBe("TV, remote and camera connected");
     expect(connectedLine(all.slice(0, 2), 2)).toBe("Remote and camera connected");
   });
+});
+
+it("knows a board where only screens are, so that nobody can enter scores there", () => {
+  const at = (role: "remote" | "camera" | "scoreboard", board?: number) => ({
+    ...{ clientId: `${role}${board}`, role },
+    ...(board !== undefined && { board }),
+  });
+  expect(onlyScreens([at("scoreboard", 2), at("remote", 1)], 2)).toBe(true);
+  expect(onlyScreens([at("scoreboard", 2), at("camera", 2)], 2)).toBe(false);
+  // Nobody at all is something else, and a phone without a board doesn't help them.
+  expect(onlyScreens([at("remote", 1)], 2)).toBe(false);
+  expect(onlyScreens([at("scoreboard", 2), at("remote")], 2)).toBe(true);
 });

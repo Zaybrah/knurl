@@ -1,6 +1,7 @@
 import type { GameConfig } from "@knurl/rules";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { onlyScreens } from "../homes";
 import { GameSetup } from "./GameSetup";
 import { LegWon } from "./LegWon";
 import { newGame, gameState, takeout, throwDart } from "@knurl/rules";
@@ -52,13 +53,23 @@ describe("in the room of a match between two homes", () => {
   const at = (role: "remote" | "scoreboard", board: number) => ({ clientId: `${role}${board}`, role, board });
   const setup = (
     members: ReturnType<typeof at>[],
-    { here = 1, previous, joined = true }: { here?: number; previous?: GameConfig; joined?: boolean } = {},
+    {
+      here = 1,
+      previous,
+      joined = true,
+      isOffline,
+      cantEnter,
+    }: { here?: number; previous?: GameConfig; joined?: boolean; isOffline?: boolean; cantEnter?: number[] } = {},
   ) =>
     renderToStaticMarkup(
       <GameSetup
         previous={previous}
         onStart={() => {}}
-        homes={{ boards: joined ? boards : [boards[0]!, { board: 2, name: "" }], here, members }}
+        homes={{
+          ...{ boards: joined ? boards : [boards[0]!, { board: 2, name: "" }], here },
+          isOffline: isOffline ?? !members.some((m) => m.board !== here),
+          cantEnter: cantEnter ?? [1, 2].filter((b) => onlyScreens(members, b)),
+        }}
       />,
     ).replaceAll("&#x27;", "'");
   const all = [at("remote", 1), at("remote", 2)];
@@ -94,8 +105,11 @@ describe("in the room of a match between two homes", () => {
     const alone = setup([at("remote", 1)]);
     expect(alone).toContain("Bob's board isn't connected. To play without them, choose Play at home again first.");
     expect(alone).not.toContain("Nobody can enter scores");
+    // Not when it only just dropped out.
+    expect(setup([at("remote", 1)], { isOffline: false })).not.toContain("setup-note");
     expect(setup([at("remote", 2)], { here: 2 })).toMatch(/Ann's board isn't connected\.<\/p>/);
     expect(setup([at("remote", 1), at("scoreboard", 2)])).toContain("Nobody can enter scores at Bob's board yet.");
+    expect(setup([at("remote", 1), at("scoreboard", 2)], { cantEnter: [] })).not.toContain("setup-note");
     expect(alone).not.toMatch(/<button type="submit"[^>]*disabled/);
     // Nobody has to wait for them when everybody plays here.
     const here: GameConfig = {

@@ -690,6 +690,8 @@ button.board-row {
   display: flex;
   align-items: center;
   gap: var(--k-space-2);
+  /* So that the arrow is below the cross. */
+  padding-right: var(--k-space-3);
 }
 .player-board select {
   flex: 1;
@@ -1213,6 +1215,7 @@ button.board-row {
 }
 .tv-setup .player-board {
   grid-area: 1 / 3;
+  padding-right: 0;
 }
 .tv-setup .player-row:has(.player-board) > .icon-btn,
 .tv-setup .player-row:has(.player-board) > span:empty {

@@ -54,7 +54,9 @@ export function BoardQuestionBox({
   const answers = useMemo(() => answering(), []);
   useEffect(() => answers.shows(question), [answers, question]);
   const press = (answer: Answer) => {
-    if (answers.isOver()) onAnswer(answer);
+    if (!answers.canAnswer()) return;
+    answers.answered();
+    onAnswer(answer);
   };
   const isUnsure = question.is === "first" || (question.is === "join" && question.more?.includes("theirs"));
   const unsure =

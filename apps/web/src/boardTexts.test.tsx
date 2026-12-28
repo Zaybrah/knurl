@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Router } from "wouter";
 import {
+  ANSWER_MS,
   answering,
   askingText,
   atBoard,
@@ -163,21 +164,46 @@ describe("the question at a board", () => {
     const [one, two] = [phone(2, 1), phone(2, 1)];
     const first = ask(1, [one], guest)!;
     answers.shows(first);
-    expect(answers.isOver()).toBe(false);
+    expect(answers.canAnswer()).toBe(false);
     at = DOUBLE_TAP_MS - 1;
     // The same one again, with another list of devices, and the other one connected or not.
     answers.shows(ask(1, [one, member("remote", 1)], { ...guest, connected: true })!);
-    expect(answers.isOver()).toBe(false);
+    expect(answers.canAnswer()).toBe(false);
     at = DOUBLE_TAP_MS;
-    expect(answers.isOver()).toBe(true);
+    expect(answers.canAnswer()).toBe(true);
     // The first one is out, and now it's about whether the same phone may come in.
     answers.shows(ask(1, [one])!);
-    expect(answers.isOver()).toBe(false);
+    expect(answers.canAnswer()).toBe(false);
     at += DOUBLE_TAP_MS;
-    expect(answers.isOver()).toBe(true);
+    expect(answers.canAnswer()).toBe(true);
     // Another phone in the place of that one.
     answers.shows(ask(1, [two])!);
-    expect(answers.isOver()).toBe(false);
+    expect(answers.canAnswer()).toBe(false);
+    // The same phone asks for the other board: "Is it yours?" instead of "Is it theirs?".
+    at += DOUBLE_TAP_MS;
+    answers.shows(ask(1, [{ ...two, asks: { board: 1, from: 1 } }])!);
+    expect(answers.canAnswer()).toBe(false);
+  });
+
+  it("takes one answer to a question while that is on its way", () => {
+    let at = 0;
+    const answers = answering(() => at);
+    const first = ask(1, [phone(2, 1)], guest)!;
+    answers.shows(first);
+    at = DOUBLE_TAP_MS;
+    answers.answered();
+    at += ANSWER_MS - 1;
+    // The room says something else in between.
+    answers.shows({ ...first });
+    expect(answers.canAnswer()).toBe(false);
+    // It was lost.
+    at += 1;
+    expect(answers.canAnswer()).toBe(true);
+    // The next question has nothing to do with that answer.
+    answers.answered();
+    answers.shows(ask(1, [phone(2, 1)])!);
+    at += DOUBLE_TAP_MS;
+    expect(answers.canAnswer()).toBe(true);
   });
 
   it("waits on a remote while somebody is tapping a turn there", () => {
@@ -208,5 +234,5 @@ it("says what happened to a device that was taken out, on both sides", () => {
   // Somebody was first.
   expect(keptText(true, boards, 1)).toBe("Bob's board has said that it's theirs, so it stays.");
   expect(keptText(true, boards, 2)).toBe("Somebody at your board has said that it's yours, so it stays.");
-  expect(keptText(false, boards, 1)).toBe("Somebody answered just before you, so nothing changed.");
+  expect(keptText(false, boards, 1)).toBe("Somebody else answered just before you.");
 });

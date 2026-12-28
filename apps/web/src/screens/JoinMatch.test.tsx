@@ -3,7 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { joinUrl } from "../api";
-import { forgetMatch, keepBoard, knownBoard, matchKey, takeKeyFrom } from "../matchKey";
+import {
+  dropMatchKey,
+  forgetMatch,
+  keepBoard,
+  keepMatchKey,
+  knownBoard,
+  matchKey,
+  matchKeyWorks,
+  takeKeyFrom,
+} from "../matchKey";
 import { JoinMatchView, MatchOver } from "./JoinMatch";
 import { RoomHomeView } from "./RoomHome";
 
@@ -73,6 +82,34 @@ describe("the key of a board in an address", () => {
       ["/m/MATCH", `#${KEY}`],
     ])
       expect(takeKeyFrom({ pathname: pathname!, hash: hash! }), pathname! + hash!).toBe(false);
+    expect(matchKey("MATCH")).toBeUndefined();
+  });
+
+  it("doesn't replace a key that works before the server knows it", () => {
+    const [good, other] = ["g".repeat(43), "o".repeat(43)];
+    const scan = (key: string) => takeKeyFrom({ pathname: "/r/MATCH", hash: `#${key}` });
+    keepMatchKey("MATCH", good);
+    // Somebody made these up. The good one is still there after the last of them.
+    scan(KEY);
+    scan(other);
+    expect(matchKey("MATCH")).toBe(other);
+    dropMatchKey("MATCH");
+    expect(matchKey("MATCH")).toBe(good);
+    // The same one again is no other one, and one that doesn't work any more doesn't come back.
+    scan(good);
+    dropMatchKey("MATCH");
+    expect(matchKey("MATCH")).toBeUndefined();
+
+    keepMatchKey("MATCH", good);
+    scan(KEY);
+    matchKeyWorks("MATCH");
+    dropMatchKey("MATCH");
+    expect(matchKey("MATCH")).toBeUndefined();
+
+    keepMatchKey("MATCH", good);
+    scan(KEY);
+    forgetMatch("MATCH");
+    dropMatchKey("MATCH");
     expect(matchKey("MATCH")).toBeUndefined();
   });
 
