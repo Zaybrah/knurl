@@ -88,6 +88,11 @@ it("loads its model once, looks, and gives it back when it is closed", async () 
 });
 
 it("closes by itself when nobody uses it, but not while it looks", async () => {
+  const unused = await ready();
+  await after(9999);
+  expect(unused.extra.ready).toBe(true);
+  await after(1);
+  expect([unused.extra.ready, unused.extra.current()]).toEqual([false, null]);
   const s = await ready();
   await after(9000);
   const look = s.extra.run(input);
@@ -193,12 +198,17 @@ describe("when it doesn't work", () => {
     expect([s.extra.ready, s.released.length, s.extra.current()]).toEqual([false, 1, "failed"]);
   });
 
-  it("hears nothing of a load that failed after it was closed", async () => {
+  it("hears nothing of a load or a look that failed after it was closed", async () => {
     const s = start();
     s.extra.prepare("wasm");
     s.extra.close();
     await s.loads[0]!.no();
     expect([s.extra.current(), s.failures]).toEqual([null, []]);
+    const looking = await ready();
+    looking.extra.run(input).catch(() => undefined);
+    looking.extra.close();
+    await looking.looks[0]!.no();
+    expect([looking.extra.current(), looking.failures, looking.released.length]).toEqual([null, [], 1]);
   });
 
   it("doesn't try again on a server without the model, and that is no error", async () => {

@@ -129,7 +129,6 @@ export class ExtraCheck {
       this.within(LOOK_MS, () => this.fails(new Error("it doesn't answer")));
       round.work = round.model.run(input).then(
         (out) => {
-          if (round.over) return;
           round.stop = null;
           this.within(IDLE_MS, () => this.close());
           resolve(out);
