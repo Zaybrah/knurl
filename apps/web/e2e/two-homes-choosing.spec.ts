@@ -142,6 +142,17 @@ test("a remote that moved along says where it is, and sets up a game with a boar
   await g.close();
 });
 
+test("an address with a made-up code doesn't take a phone's place at its board", async ({ browser }) => {
+  const g = await match(browser);
+  await g.bob.goto(`/r/${g.room}#${"w".repeat(43)}`);
+  await g.bob.getByRole("link", { name: /^Remote/ }).click();
+  await connected(g.bob);
+  await expect(g.bob.getByTestId("phone-bar")).toContainText("Bob's board");
+  await expect(g.bob.getByRole("button", { name: "Start game" })).toBeVisible();
+  expect(await g.bob.evaluate((room) => localStorage.getItem(`knurl.key.${room}`), g.room)).toBe(g.key);
+  await g.close();
+});
+
 test("a phone with the code asks, and somebody at that board says no and yes", async ({ browser }) => {
   const g = await match(browser);
   const phone = await g.open(`/r/${g.room}/remote`);
@@ -273,8 +284,14 @@ test("both homes can take out what the first one let in, and the other one can k
   await expect(g.ann.getByText("You let a phone in at Bob's board.")).toBeVisible();
   await noProblems(g.ann, "take it out");
   await shot(g.ann, "take-out");
+  // With a slow connection a second press isn't sent.
+  await g.ann.route("**/api/matches/out", async (route) => {
+    await new Promise((r) => setTimeout(r, 1000));
+    await route.continue();
+  });
   g.ann.once("dialog", (d) => void d.accept());
   await g.ann.getByRole("button", { name: "Take it out" }).click();
+  await expect(g.ann.getByRole("button", { name: "Take it out" })).toBeDisabled();
   await expect(g.ann.getByText("The phone is out at Bob's board.")).toBeVisible();
   // It can say again where it is. (The server knows no address of a device that only the database let in, so no "no".)
   await expect(phone.getByRole("heading", { name: "Which board are you at?" })).toBeVisible({ timeout: 15_000 });

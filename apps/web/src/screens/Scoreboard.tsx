@@ -139,6 +139,7 @@ export function Scoreboard({ code }: { code: string }) {
   if (!game || setupOpen) {
     return (
       <Lobby
+        isOffline={gone}
         code={code}
         room={room}
         setup={setupOpen}
@@ -278,9 +279,12 @@ function Lobby({
   previous,
   question,
   onChoose,
+  isOffline,
 }: {
   code: string;
   room: RoomConnection;
+  /** The other home, for more than a moment. */
+  isOffline: boolean;
   setup: boolean;
   onSetup: () => void;
   onCancel: () => void;
@@ -317,7 +321,7 @@ function Lobby({
             code={code}
             homes={
               room.boards && room.board !== undefined
-                ? { boards: room.boards, here: room.board, members: room.members }
+                ? { boards: room.boards, here: room.board, members: room.members, isOffline }
                 : undefined
             }
             aside={

@@ -35,6 +35,8 @@ export interface SetupHomes {
   boards: readonly { board: number; name: string }[];
   here: number;
   members: readonly Member[];
+  /** The other home has been away for a while: a phone that drops out for a moment may not move the buttons. */
+  isOffline: boolean;
 }
 
 /** A new seed for checkout practice's finishes. */
@@ -377,10 +379,10 @@ export function GameSetup({
         {aside}
       </div>
       <div className="setup-part setup-actions">
-        {isMatch && other && split && !isThere(other.board) && (
+        {isMatch && other && split && homes?.isOffline && (
           <p className="setup-note">
             {other.name} isn&apos;t connected.
-            {homes?.here === 1 && " To play without them, choose Play at home again first."}
+            {homes.here === 1 && " To play without them, choose Play at home again first."}
           </p>
         )}
         <Button type="submit" variant={primary ? "primary" : "secondary"} size="lg" block disabled={disabled}>

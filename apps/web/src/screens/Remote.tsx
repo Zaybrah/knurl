@@ -364,7 +364,7 @@ export function Remote({ code }: { code: string }) {
               primary={!game?.finished}
               homes={
                 room.boards && room.board !== undefined
-                  ? { boards: room.boards, here: room.board, members: room.members }
+                  ? { boards: room.boards, here: room.board, members: room.members, isOffline: offlineFor[0]! }
                   : undefined
               }
             />
@@ -829,6 +829,7 @@ export function Remote({ code }: { code: string }) {
             <summary className="label">Game options</summary>
             {other && room.guest && room.board === 1 && (
               <TakeOut
+                key={room.guest.id}
                 role={room.guest.role}
                 name={other.name}
                 onOut={() => room.send({ type: "board.guest", guest: room.guest!.id, ours: false })}

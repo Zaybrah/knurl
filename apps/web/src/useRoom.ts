@@ -15,7 +15,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
 import { keptText, outText, tookOutText } from "./boardTexts";
-import { dropMatchKey, forgetMatch, homeOf, keepBoard, keepMatchKey, knownBoard, matchKey } from "./matchKey";
+import {
+  dropMatchKey,
+  forgetMatch,
+  homeOf,
+  keepBoard,
+  keepMatchKey,
+  knownBoard,
+  matchKey,
+  matchKeyWorks,
+} from "./matchKey";
 import { ARRIVED_MS, arrivedIn, moveFor, wayBack, type Move } from "./moving";
 import { notAddedAfter, type NotAdded } from "./notAdded";
 import { expectFrom, withPending, type Expect, type QueueInput, type QueuedCommand } from "./pending";
@@ -359,9 +368,12 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           me = m.clientId;
           setClientId(m.clientId);
           boardRef.current = m.board;
-          if (m.board !== undefined) keepBoard(code, m.board);
-          else if (key && m.twoHomes) {
+          if (m.board !== undefined) {
+            keepBoard(code, m.board);
+            matchKeyWorks(code);
+          } else if (key && m.twoHomes) {
             dropMatchKey(code);
+            if (matchKey(code)) return rejoin();
             const home = homeOf(code);
             // At its own board the first home always gets another one, in its own room.
             if (home && knownBoard(code) === 1) goesTo = { room: home, text: "Going to the match room…" };

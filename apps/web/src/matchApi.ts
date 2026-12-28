@@ -49,6 +49,30 @@ export interface LookedAt {
   closed: boolean;
 }
 export const lookAtMatch = (room: string, link: string) => ask<LookedAt>("/look", { room, link });
+
+/** Slow enough for the server's limit, and nobody waits for it at the board. */
+export const LOOK_EVERY_MS = 4000;
+/** Asks until there is an answer: also when the server can't be reached for a while. Gives back how to stop. */
+export function lookUntil<T>(look: () => Promise<T>, found: (t: T) => void, failed: (e: unknown) => void): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const next = () =>
+    look().then(
+      (t) => {
+        if (!stopped) found(t);
+      },
+      (e: unknown) => {
+        if (stopped) return;
+        failed(e);
+        if (!(e instanceof MatchError && e.why === "gone")) timer = setTimeout(() => void next(), LOOK_EVERY_MS);
+      },
+    );
+  void next();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
 /** `leaves`: the match that this home made itself, and that nobody has joined. */
 export const joinMatch = (room: string, link: string, name: string, leaves?: { room: string; key: string }) =>
   ask<{ key: string }>("/join", { room, link, name, ...(leaves && { leaves }) });

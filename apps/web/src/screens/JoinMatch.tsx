@@ -2,7 +2,7 @@ import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { MAX_BOARD_NAME } from "../boardName";
-import { joinMatch, lookAtMatch, MatchError, refusal, type LookedAt } from "../matchApi";
+import { joinMatch, lookAtMatch, lookUntil, MatchError, refusal, type LookedAt } from "../matchApi";
 import { keepBoard, keepMatchKey, keptLink, matchKey, ownMatch } from "../matchKey";
 import { gamesPath } from "../routes";
 
@@ -14,22 +14,20 @@ export function JoinMatch({ room }: { room: string }) {
   const [link] = useState(() => location.hash.slice(1));
   const [found, setFound] = useState<Found>({ is: "looking" });
   const [state, setState] = useState<"idle" | "joining" | { problem: string }>("idle");
-  useEffect(() => {
-    let stopped = false;
-    const is = (f: Found) => !stopped && setFound(f);
-    lookAtMatch(room, link).then(
-      (match) => {
-        // This device is in it already, or somebody at a board has to say that it may.
-        if (!stopped && !match.closed && (match.joined || matchKey(room))) navigate(`/r/${room}`, { replace: true });
-        else is({ is: "match", match });
-      },
-      (e: unknown) =>
-        is(e instanceof MatchError && e.why === "gone" ? { is: "gone" } : { is: "problem", text: refusal(e) }),
-    );
-    return () => {
-      stopped = true;
-    };
-  }, [room, link, navigate]);
+  useEffect(
+    () =>
+      lookUntil(
+        () => lookAtMatch(room, link),
+        (match) => {
+          // This device is in it already, or somebody at a board has to say that it may.
+          if (!match.closed && (match.joined || matchKey(room))) navigate(`/r/${room}`, { replace: true });
+          else setFound({ is: "match", match });
+        },
+        (e) =>
+          setFound(e instanceof MatchError && e.why === "gone" ? { is: "gone" } : { is: "problem", text: refusal(e) }),
+      ),
+    [room, link, navigate],
+  );
 
   /** The match that this home made itself, as long as nobody has joined that one. */
   const [leaves, setLeaves] = useState<{ room: string; key: string } | undefined>();
@@ -86,7 +84,14 @@ export function JoinMatchView({
     </main>
   );
   if (found.is === "looking") return page("Play from two homes", <p className="muted">Loading…</p>);
-  if (found.is === "problem") return page("Play from two homes", <Banner tone="bad">{found.text}</Banner>);
+  if (found.is === "problem")
+    return page(
+      "Play from two homes",
+      <>
+        <Banner tone="bad">{found.text}</Banner>
+        <p className="muted">This page also tries again by itself.</p>
+      </>,
+    );
   if (found.is === "gone") return page("This link doesn't work any more", <p>Ask for a new one.</p>);
   if (found.match.closed) return <MatchOver room={room} />;
   const submit = (e: FormEvent) => {
