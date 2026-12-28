@@ -1,6 +1,6 @@
 import type { Role } from "@knurl/protocol";
 import { Banner, Button } from "@knurl/ui";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { doubleTap } from "../computersTurn";
 import { backToMatch, refusal } from "../matchApi";
@@ -20,7 +20,8 @@ function usePlayWith(code: string, name: string): { text: string; go: () => void
 function useNewPlayWith(code: string, name: string): { text: string; go: () => void } {
   const { text, go } = usePlayWith(code, name);
   const tap = useMemo(() => doubleTap(), []);
-  useEffect(() => tap.begins(), [tap]);
+  // Before it's drawn: an ordinary effect comes after that, and a tap in between would count.
+  useLayoutEffect(() => tap.begins(), [tap]);
   return { text, go: () => tap.isOver() && go() };
 }
 
