@@ -718,16 +718,16 @@ test("a lamp that shines into the lens gives a tip, only while waiting for a gam
   });
   expect(new Set(all.map((b) => b.height)).size).toBe(1);
   expect(all.at(-1)!.right).toBeLessThanOrEqual(room.x + room.width);
-  // Moving the phone goes first.
-  await camera.evaluate(() => void Object.assign(window, { small: true }));
-  await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
-  await camera.evaluate(() => void Object.assign(window, { small: false }));
   await lamp(false);
   await expect(points).toHaveText(good, { timeout: 10_000 });
   await expect(instruction).toBeVisible();
-  // It never stops a game.
   await lamp(true);
   await expect(points).toHaveCount(4, { timeout: 10_000 });
+  // Moving the phone goes first.
+  await camera.evaluate(() => void Object.assign(window, { small: true }));
+  await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
+  await expect(points).toHaveCount(4);
+  // It never stops a game.
   await start();
   await expect(points).toHaveCount(0);
   await expect(hint).toHaveCount(0);
