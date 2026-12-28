@@ -56,8 +56,12 @@ const isCause = (dart: JudgedDart, cause: CauseFilter): boolean => {
   return dart.cause === cause;
 };
 
-export const has = ({ darts, extra }: SavedTurn, cause: CauseFilter): boolean =>
-  cause === "extra" ? extra.length > 0 : darts.some((d) => isCause(d, cause));
+export function has({ darts, extra, seen }: SavedTurn, cause: CauseFilter): boolean {
+  if (cause === "extra") return extra.length > 0;
+  // Also when nothing was thrown: then there is no dart that has this cause, and the turn is still wrong.
+  if (cause === "no-board") return !seen.boardFound;
+  return darts.some((d) => isCause(d, cause));
+}
 
 export const countOf = ({ turns }: Result, cause: CauseFilter): number =>
   turns.reduce((n, t) => n + (cause === "extra" ? t.extra.length : t.darts.filter((d) => isCause(d, cause)).length), 0);

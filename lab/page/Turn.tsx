@@ -158,7 +158,11 @@ export function Turn({
               />
             ) : (
               <div className="photo photo--gone">
-                <p>Nobody knows where the board is in this photo, so there is no close-up.</p>
+                <p>
+                  {middle
+                    ? "Nobody knows where the board is in this photo, so there is no close-up."
+                    : "There is no dart here to look at from close by."}
+                </p>
               </div>
             )}
           </div>

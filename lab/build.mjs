@@ -31,7 +31,7 @@ cpSync("page/index.html", "dist/page/index.html");
 const define = {
   __DETECTOR__: JSON.stringify(
     await versionOf(
-      "page/look.ts",
+      "page/see.ts",
       ORT.map((f) => readFileSync(ortFile(f))),
     ),
   ),
@@ -44,7 +44,7 @@ await build({
   target: "es2023",
   jsx: "automatic",
   minify: true,
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: { ...define, "process.env.NODE_ENV": '"production"' },
   loader: { ".woff2": "file" },
 });
 await build({

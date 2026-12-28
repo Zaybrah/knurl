@@ -111,6 +111,9 @@ export async function startServer(
       return param(name);
     };
     if (asked === "PUT /api/seen") {
+      // A page that was open before an update, or the other way round. The first look stays, so it has to be the right one.
+      if (param("detector") !== store.versions.detector)
+        throw new Refused(409, "Close this page and start the Failure Explorer again.");
       const picture = param("picture");
       if (!lab.pictures.has(picture)) throw new Refused(404, "There is no such photo");
       const seen = SeenSchema.safeParse(parsed(await bodyOf(req)));

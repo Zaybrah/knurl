@@ -46,6 +46,28 @@ describe("photos that a person marked", () => {
     ]);
   });
 
+  it("have a hidden tip only when the note says that of the tip", () => {
+    const hidden = (why: string) => {
+      write("labels.json", { photos: { "02": [{ ...dart, why }] } });
+      return read().turns[0]!.thrown[0]!.hidden;
+    };
+    for (const why of [
+      "tip hidden",
+      "seen along the dart, tip hidden",
+      "Tip is hidden",
+      "hidden behind another dart, near two wires",
+    ])
+      expect(hidden(why), why).toBe(true);
+    for (const why of [
+      "flight hidden, tip clear",
+      "tip not hidden",
+      "barrel hidden behind a flight",
+      "on the wire",
+      "",
+    ])
+      expect(hidden(why), why).toBe(false);
+  });
+
   it("have another fingerprint when a photo or a mark changes, and not for a new order", () => {
     const { fingerprint } = read();
     write("labels.json", { photos: { "10": photos["10"], "02": photos["02"] } });

@@ -10,6 +10,15 @@ if (!folder || !existsSync(join(folder, "settings.json"))) {
   console.error("Say which folder has the Lab's settings.json: node shortcut.mjs <folder>");
   process.exit(1);
 }
+// While it is on, its page and its server would be of two versions.
+const isOn = await fetch(`http://127.0.0.1:${process.env.PORT ?? 8450}/`).then(
+  () => true,
+  () => false,
+);
+if (isOn) {
+  console.error("The Failure Explorer is on. Close its window and its tabs first.");
+  process.exit(1);
+}
 execFileSync(process.execPath, ["build.mjs"], { cwd: import.meta.dirname, stdio: "inherit" });
 const app = join(resolve(folder), "app");
 rmSync(app, { recursive: true, force: true });

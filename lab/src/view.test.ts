@@ -72,6 +72,38 @@ describe("the list", () => {
     ]);
     expect(partName("both", ["new"])).toBe("Right");
   });
+
+  it("has every wrong turn once, also an empty board that the model didn't find", () => {
+    const empty = source(turn("1"), turn("2"), turn("3", thrown("T20")));
+    const looks = [NOTHING, sees(), sees(tip("T20"), tip("S3"))];
+    const result = resultOf(empty, "m", new Map(looks.map((s, i) => [`hash of ${i + 1}`, s])), V);
+    const inList = (results: (typeof result)[]) =>
+      groupsOf(results, NAMES.slice(0, results.length), { part: null, cause: null })
+        .flatMap((g) => g.pairs.map((p) => p.id))
+        .sort();
+    expect(inList([result])).toEqual(["1", "3"]);
+    expect(inList([result, result])).toEqual(["1", "3"]);
+    expect(turnSays([result.turns[0]!], ["new"])).toBe("new didn't find the board.");
+    // Whatever goes wrong, and however it is combined.
+    const seen = [
+      NOTHING,
+      sees(),
+      sees(tip("T20")),
+      sees(tip("T20", 0.2)),
+      sees(tip("S3")),
+      sees(tip("T20", 0.9, 0, 12)),
+    ];
+    const thrownIn = [[], [thrown("T20")], [thrown("T20", { hidden: true })], [thrown("T20"), thrown("S5")]];
+    const all = source(...thrownIn.flatMap((t, i) => seen.map((_, j) => turn(`${i}-${j}`, ...t))));
+    const each = new Map(all.turns.map((t) => [`hash of ${t.id}`, seen[Number(t.id.at(-1))]!]));
+    const whole = resultOf(all, "m", each, V);
+    expect(inList([whole])).toEqual(
+      whole.turns
+        .filter((t) => !t.right)
+        .map((t) => t.id)
+        .sort(),
+    );
+  });
 });
 
 describe("the causes", () => {

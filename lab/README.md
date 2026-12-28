@@ -60,9 +60,9 @@ It opens the page, at `http://127.0.0.1:8450/` (`PORT` changes the number). Choo
 
 The same photos and model give the same result file, as long as the model sees exactly the same in them. A graphics card and a processor can differ a little, so the result says which one it was. The model is known by the SHA-256 of its file, and the photos by that of all of them together with what was thrown. Results about other photos can't be compared.
 
-A result also says which version of the detector and of the rules made it. Results of different versions can't be compared either: the difference wouldn't only be the model's. After a change in the detector or the ONNX Runtime a model has to look again. After a change in the rules it doesn't, because the figures are worked out from what it saw.
+A result also says which version of the detector and of the rules made it. Results of different versions can't be compared either: the difference wouldn't only be the model's. After a change in the detector or the ONNX Runtime a model has to look again. A page that was open during an update can't save what it sees: close it and start again. After a change in the rules it doesn't, because the figures are worked out from what it saw.
 
 ## Photos that it reads
 
-- **Photos that a person marked:** a folder with `labels.json` and `photos/<id>.jpeg`. See `src/sources/marked-photos.ts`.
+- **Photos that a person marked:** a folder with `labels.json` and `photos/<id>.jpeg`. See `src/sources/marked-photos.ts`. A note such as "tip hidden" makes that the cause when a model has the dart wrong. It has to say that of the tip: "flight hidden, tip clear" doesn't.
 - **The test photos of [DeepDarts](https://dx.doi.org/10.21227/05e7-xs69)** (William McNally, CC BY 4.0), exported with `python make_samples.py --n_d1 2000 --n_d2 150 --out <folder outside the repository>` in `spike/detection`. Many of them show the same turn with one dart more, so they say less than so many separate turns would.

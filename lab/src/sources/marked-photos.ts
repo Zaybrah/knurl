@@ -11,6 +11,12 @@ const Dart = z.object({
   or: z.array(segment).default([]),
   why: z.string().default(""),
 });
+/**
+ * "tip hidden", also after something else, or a note that begins with "hidden behind". Not "flight hidden, tip clear": of a
+ * dart with its tip in sight a model can be asked to see it.
+ */
+const TIP_HIDDEN = /\btip (is )?hidden\b|^hidden behind\b/i;
+
 const Labels = z.object({ photos: z.record(z.string(), z.array(Dart).max(3)) });
 
 /**
@@ -28,7 +34,7 @@ export function markedPhotos(path: string, name: string, lock: Lock): Source {
       thrown: darts.map(({ segment, or, x, y, why }) => ({
         ...{ segment, or },
         place: { px: { x, y } },
-        hidden: /\bhidden\b/i.test(why),
+        hidden: TIP_HIDDEN.test(why),
       })),
     };
   });

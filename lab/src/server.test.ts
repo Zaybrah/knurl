@@ -34,8 +34,8 @@ const ask = (path: string, { method = "GET", headers = {}, body = "" } = {}) =>
     req.on("error", reject).end(body);
   });
 const get = async (path: string) => JSON.parse((await ask(path)).text) as unknown;
-const put = (model: string, picture: string, seen: Seen | string) =>
-  ask(`/api/seen?model=${model}&picture=${picture}`, {
+const put = (model: string, picture: string, seen: Seen | string, detector = "d1") =>
+  ask(`/api/seen?model=${model}&picture=${picture}&detector=${detector}`, {
     method: "PUT",
     body: typeof seen === "string" ? seen : JSON.stringify(seen),
   });
@@ -165,6 +165,17 @@ describe("a model that looks", () => {
       onlyFirst: ["1", "2"],
       title: "new got more turns right, but that can be chance",
     });
+  });
+
+  it("can't save what another version of the detector saw", async () => {
+    for (const other of ["d2", ""]) {
+      const { status, text } = await put(NEW, ONE, NOTHING, other);
+      expect([status, text]).toEqual([409, "Close this page and start the Failure Explorer again."]);
+    }
+    // As a page from before this check would.
+    const old = await ask(`/api/seen?model=${NEW}&picture=${ONE}`, { method: "PUT", body: JSON.stringify(NOTHING) });
+    expect(old.status).toBe(409);
+    expect(await get(`/api/pictures?set=May&model=${NEW}`)).toMatchObject({ left: [ONE, TWO] });
   });
 
   it("can only save a real look, of a photo and a model that are there", async () => {
