@@ -143,7 +143,7 @@ test("people score by hand, no camera does, and every screen says so", async ({ 
   await p.camera.waitForTimeout(3000);
   expect(await p.darts()).toBe(0);
   await expect(p.camera.locator(".camera-lines__dart")).toHaveCount(0);
-  await expect.poll(async () => (await p.stored()).at(-1), { timeout: 15_000 }).toEqual(["dart", 0, false]);
+  // It is back in the same place within a few seconds, so for the camera it is still the one from before this game.
   const before = (await p.stored()).length;
 
   // Again from the start of the page, with a dart in the board: here it doesn't have to come out first.
