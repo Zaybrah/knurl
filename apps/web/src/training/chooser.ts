@@ -4,6 +4,7 @@ import type { TrainingReason } from "@knurl/protocol/training";
 import { DARTS_PER_TURN } from "@knurl/rules";
 import { boardShift } from "../boardShift";
 import type { FrameSize } from "../cameraPicture";
+import { looksEmpty } from "../emptyFirst";
 
 /** Between two looks the board may seem to move this much, and still be still. */
 export const STILL_MM = 3;
@@ -48,7 +49,7 @@ export interface Score extends Place {
 
 export interface Choice extends Place {
   why: TrainingReason;
-  /** For a dart the camera counted: which one of the visit. */
+  /** For a dart the camera counted: which one of the visit. Not when that isn't known: see `begun`. */
   dart?: number;
   /** The board wasn't found: the whole middle of the view, without points. */
   whole: boolean;
@@ -99,7 +100,14 @@ export class PictureChooser {
   private kept: Choice | null = null;
   private wanted: Wanted | null = null;
   private saved: Choice | null = null;
+  /** Looks in a row without any dart, and those with nothing but spots outside the double ring. */
   private withoutDarts = 0;
+  private withoutScore = 0;
+  /**
+   * It has seen the board empty since saving or the detector began. Until then that can have been in the middle of a
+   * visit, with darts that it never saw, or with darts of the visit before in the board.
+   */
+  private begun = false;
   /** The last picture of the empty board. */
   private empty: Choice | null = null;
   /**
@@ -141,7 +149,8 @@ export class PictureChooser {
     this.last = look;
     this.still = before !== null && boardShift(look.calibration, before.calibration) <= STILL_MM;
     this.withoutDarts = look.darts.length === 0 ? this.withoutDarts + 1 : 0;
-    if (this.withoutDarts >= EMPTY_LOOKS) this.unsure = false;
+    this.withoutScore = looksEmpty(look) ? this.withoutScore + 1 : 0;
+    if (this.withoutDarts >= EMPTY_LOOKS) this.isEmpty();
     if (!makes || !place || !this.still || this.unsure) return;
     if (this.wanted) this.takeWanted(at);
     else if (this.counted > 0) this.keep(at);
@@ -164,9 +173,13 @@ export class PictureChooser {
       if (!this.place || this.wanted?.why === "person") return;
       const late = !this.makes;
       const wait = late ? TOLD_WAIT_MS : DART_WAIT_MS;
-      this.wanted = { why: "dart", place: this.place, dart: this.counted, late, since: at, wait };
+      const nth = this.begun ? { dart: this.counted } : {};
+      this.wanted = { why: "dart", place: this.place, ...nth, late, since: at, wait };
       if (this.makes && this.still) this.takeWanted(at);
     } else if (e.type === "takeout") {
+      // Print on the board can look like a dart in every look. The detector knows it from a real one there, which would
+      // have to come out first.
+      if (this.withoutScore >= EMPTY_LOOKS) this.isEmpty();
       const kept = this.kept;
       const already = this.saved && same(this.saved, kept) && kept!.at - this.saved.at < SAME_MS;
       this.clear = this.place !== null && same(this.dartsOf, this.place) && this.sawAll(this.place);
@@ -179,7 +192,7 @@ export class PictureChooser {
     } else if (e.status === "starting") {
       this.dartsAreOut();
       this.last = this.gone = null;
-      this.still = false;
+      this.still = this.begun = false;
     }
   }
 
@@ -193,7 +206,13 @@ export class PictureChooser {
     this.dartsAreOut();
     this.last = this.gone = this.place = null;
     this.still = this.clear = this.tookOut = false;
-    this.withoutDarts = 0;
+    this.withoutDarts = this.withoutScore = 0;
+  }
+
+  /** From here on it knows whose darts are in the board. */
+  private isEmpty(): void {
+    this.unsure = false;
+    this.begun = true;
   }
 
   /**

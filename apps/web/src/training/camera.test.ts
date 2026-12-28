@@ -62,7 +62,8 @@ const change = {
   cause: { command: { type: "undo" }, by: { role: "remote", clientId: "c" } },
 } as unknown as ServerMessage;
 
-function start(can = true) {
+/** `sawEmpty`: it has seen the board without darts, so it knows which dart is the first. */
+function start(can = true, sawEmpty = true) {
   const takes = { now: can };
   const added: WaitingPicture[] = [];
   const failures: unknown[] = [];
@@ -79,6 +80,7 @@ function start(can = true) {
       camera.look(l, f, place);
     }
   };
+  if (sawEmpty) looks(3, look());
   /** The pictures are ready, and the server says something. */
   const finish = async (heard = true) => {
     if (heard) camera.received(pong);
@@ -359,7 +361,7 @@ describe("making a picture", () => {
   });
 
   it("keeps an error to itself", async () => {
-    const s = start();
+    const s = start(true, false);
     const broken = { ...look(), calibration: null as unknown as Look["calibration"] };
     expect(() => s.looks(3, broken)).not.toThrow();
     // The first look has nothing to be compared with.

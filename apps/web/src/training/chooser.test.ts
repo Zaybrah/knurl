@@ -19,8 +19,10 @@ let board: Point[] | null;
 let chooser: PictureChooser;
 /** Everyone in the room is told, so pictures may be made. */
 let makes: boolean;
+/** The model takes something on the edge of the board for a dart, in every look. */
+let print: boolean;
 beforeEach(() => {
-  [taken, kept, still, now, makes] = [[], [], true, 0, true];
+  [taken, kept, still, now, makes, print] = [[], [], true, 0, true, false];
   place = { game: "g1", turn: 0, darts: 0, segments: [] };
   board = seenAt();
   const saved = new Map<string, string>();
@@ -48,9 +50,12 @@ function look(times: number, darts = 0) {
     const result: Look = {
       boardFound: board !== null,
       calibration: (board ?? seenAt()).map((p) => ({ ...p, confidence: board ? 0.9 : 0.01 })),
-      darts: Array.from({ length: board ? darts : 0 }, (_, n) => ({
-        ...{ x: 900 + 20 * n, y: 500, segment: "S20" as const, confidence: 0.9 },
-      })),
+      darts: [
+        ...Array.from({ length: board ? darts : 0 }, (_, n) => ({
+          ...{ x: 900 + 20 * n, y: 500, segment: "S20" as const, confidence: 0.9 },
+        })),
+        ...(board && print ? [{ x: 960, y: 250, segment: "MISS" as const, confidence: 0.7 }] : []),
+      ],
       frame: FRAME,
     };
     chooser.look(result, place, now, makes);
@@ -186,8 +191,108 @@ describe("which moments", () => {
   });
 });
 
+describe("when saving begins in the middle of a visit", () => {
+  it("doesn't say which dart it is, because it never saw the ones before", () => {
+    tap("T19");
+    look(5, 1);
+    dart(2);
+    dart(3);
+    expect(shown()).toEqual([
+      ["dart", 0],
+      ["dart", 0],
+    ]);
+    look(30, 3);
+    takeout();
+    // It has seen those come out, so it knows the next visit from its beginning.
+    dart(1);
+    expect(shown().slice(2)).toEqual([
+      ["out", 0],
+      ["dart", 1, 1],
+    ]);
+  });
+
+  it("doesn't say it with nothing in the score either: it can be a dart of the visit before", () => {
+    dart(1);
+    expect(shown()).toEqual([["dart", 0]]);
+  });
+
+  it("says it once it has seen the board empty, also when somebody entered the dart before the camera counts it", () => {
+    look(5);
+    tap();
+    look(3, 1);
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    expect(shown().at(-1)).toEqual(["dart", 0, 1]);
+  });
+
+  it("doesn't say it either when the detector started again during the visit", () => {
+    look(5);
+    dart(1);
+    chooser.event({ type: "status", status: "starting" }, now);
+    // The first can have been taken out meanwhile.
+    dart(1);
+    expect(shown()).toEqual([
+      ["empty", 0],
+      ["dart", 0, 1],
+      ["dart", 0],
+    ]);
+  });
+});
+
+describe("with print on the board that the model takes for a dart", () => {
+  beforeEach(() => void (print = true));
+  /** The phone counted a dart while nothing was made, so it doesn't know whose that is. */
+  const lost = () => {
+    look(5);
+    chooser.pause();
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    tap();
+  };
+
+  it("begins again once the darts are out, and not only after a reload", () => {
+    lost();
+    look(20, 1);
+    expect(shown()).toEqual([]);
+    takeout();
+    dart(1);
+    expect(shown()).toEqual([["dart", 1, 1]]);
+  });
+
+  it("waits until the detector says that they are out: it can be a real dart in that place", () => {
+    lost();
+    next();
+    look(50);
+    dart(1);
+    expect(shown()).toEqual([]);
+  });
+
+  it("isn't misled when the darts of one visit come out, and one of another stays", () => {
+    lost();
+    look(5, 1);
+    chooser.event({ type: "takeout" }, now);
+    next();
+    dart(2);
+    expect(shown()).toEqual([]);
+  });
+
+  it("isn't misled either when they come out while it doesn't look", () => {
+    lost();
+    chooser.event({ type: "takeout" }, now);
+    next();
+    dart(2);
+    expect(shown()).toEqual([]);
+  });
+
+  it("makes no picture of an empty board: it can be a dart", () => {
+    look(50);
+    expect(shown()).toEqual([]);
+  });
+});
+
 describe("before everyone is told", () => {
-  beforeEach(() => void (makes = false));
+  beforeEach(() => {
+    makes = false;
+    look(5);
+  });
 
   it("makes and keeps nothing, and then still takes the dart that is in the board, but not of the first look", () => {
     dart(1);
@@ -292,7 +397,6 @@ describe("before everyone is told", () => {
   });
 
   it("doesn't look whether the picture is still, and counts the ten seconds without a board from then on", () => {
-    look(5);
     board = null;
     const asked = vi.fn(() => true);
     chooser = new PictureChooser({

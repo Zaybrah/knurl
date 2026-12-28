@@ -49,7 +49,10 @@ export const TrainingPictureSchema = z.strictObject({
   atBoard: BoardSchema.optional(),
   /** Whose darts are in it: the turn's number in the game. */
   turn: z.number().int().min(0).max(10_000),
-  /** For a dart the camera counted: which one of the visit. */
+  /**
+   * For a dart the camera counted: which one of the visit. Not when the phone can't know that, because it
+   * hasn't seen the board empty since saving or the camera began.
+   */
   dart: z.number().int().min(1).max(9).optional(),
   why: TrainingReasonSchema,
   /** How long ago it was made, in ms: a phone that was offline sends it later. */
