@@ -17,6 +17,7 @@ import { JoinMatchView, MatchOver } from "./JoinMatch";
 import { RoomHomeView } from "./RoomHome";
 
 const KEY = "a-key-of-bob-0123456789";
+const LINK = "https://knurl.example/m/MATCH#secret";
 beforeEach(() => void vi.stubGlobal("location", { origin: "https://knurl.example" }));
 afterEach(() => void vi.unstubAllGlobals());
 const html = (node: React.ReactNode) =>
@@ -26,7 +27,7 @@ const page = (more: Partial<Parameters<typeof JoinMatchView>[0]> = {}) =>
     <JoinMatchView
       room="MATCH"
       found={{ is: "match", match: { name: "Ann's board", joined: false, closed: false } }}
-      {...{ state: "idle", leavesOwn: false, onJoin: () => undefined, ...more }}
+      {...{ state: "idle", leavesOwn: false, link: LINK, isInApp: false, onJoin: () => undefined, ...more }}
     />,
   );
 
@@ -37,6 +38,18 @@ describe("the page behind the link", () => {
     expect(page()).not.toContain("Your own link");
     expect(page({ leavesOwn: true })).toContain("Your own link stops working when you join.");
     expect(page({ state: { problem: "The other board has that name already." } })).toContain("has that name already");
+  });
+
+  it("asks for the browser that people play in, and more so inside another app", () => {
+    const first = (view: string) => /<button[^>]*k-btn--primary[^>]*>(.*?)</.exec(view)?.[1];
+    expect(page()).toContain("Use the browser you play in,");
+    expect([first(page()), page().includes("Copy link")]).toEqual(["Join", true]);
+    const inApp = page({ isInApp: true });
+    expect(inApp).toContain("This page is open inside another app, such as WhatsApp.");
+    expect(inApp).not.toContain("Use the browser you play in,");
+    expect(inApp.match(/k-btn--primary/g)).toHaveLength(1);
+    // Joining there stays possible.
+    expect([first(inApp), inApp.includes(">Join<")]).toEqual(["Copy link", true]);
   });
 
   it("says when the link was replaced, or the match is over", () => {

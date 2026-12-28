@@ -56,6 +56,9 @@ button.board-row {
 .board-question p {
   margin: 0;
 }
+.copy-link p:empty {
+  display: none;
+}
 /* In the place of the bar. */
 .board-question.is-tv {
   flex: 1;

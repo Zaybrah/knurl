@@ -1,7 +1,7 @@
 /** Ann's own room is HOME, and her match with Bob is in MATCH. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetMatch, homeOf, keepBoard, keepMatchKey, matchKey, offeredKey } from "./matchKey";
-import { ARRIVED_MS, arrivedIn, arrives, moveFor, wayBack } from "./moving";
+import { forgetMatch, homeOf, keepHome, keepBoard, keepMatchKey, matchKey, offeredKey } from "./matchKey";
+import { ARRIVED_MS, arrivedIn, arrives, moveFor, staysBehind, wayBack } from "./moving";
 
 let kept: Map<string, string>;
 beforeEach(() => {
@@ -66,6 +66,15 @@ describe("back", () => {
       arrived: "You're back in your own room.",
     });
     expect([moveFor({}, "NEXT", "remote", false), wayBack("NEXT")]).toEqual([null, null]);
+  });
+
+  it("isn't known to a device of the first home that came in with the QR code, until that home comes back", () => {
+    expect(staysBehind({}, "SCAN", 1)).toBe(true);
+    // The other home has no other room, and a device without a board can be from there.
+    expect([staysBehind({}, "SCAN", 2), staysBehind({}, "SCAN", undefined)]).toEqual([false, false]);
+    expect(staysBehind({ room: "SCAN" }, "SCAN", 1)).toBe(false);
+    keepHome("SCAN", "HOME");
+    expect(staysBehind({}, "SCAN", 1)).toBe(false);
   });
 
   it("also when the match is over, and then nothing is left of its key", () => {
