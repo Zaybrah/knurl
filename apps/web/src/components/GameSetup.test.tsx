@@ -52,10 +52,14 @@ describe("in the room of a match between two homes", () => {
   const at = (role: "remote" | "scoreboard", board: number) => ({ clientId: `${role}${board}`, role, board });
   const setup = (
     members: ReturnType<typeof at>[],
-    { here = 1, previous }: { here?: number; previous?: GameConfig } = {},
+    { here = 1, previous, joined = true }: { here?: number; previous?: GameConfig; joined?: boolean } = {},
   ) =>
     renderToStaticMarkup(
-      <GameSetup previous={previous} onStart={() => {}} homes={{ boards, here, members }} />,
+      <GameSetup
+        previous={previous}
+        onStart={() => {}}
+        homes={{ boards: joined ? boards : [boards[0]!, { board: 2, name: "" }], here, members }}
+      />,
     ).replaceAll("&#x27;", "'");
   const all = [at("remote", 1), at("remote", 2)];
   const chosen = (html: string) => [...html.matchAll(/<option value="(\d)" selected="">/g)].map(([, b]) => Number(b));
@@ -67,6 +71,22 @@ describe("in the room of a match between two homes", () => {
     expect(html()).not.toContain("<select");
     const clock = { kind: "clock", players: ["Ann", "Bob"], mode: "any", legs: 1 } as const;
     expect(setup(all, { previous: { ...clock, players: [...clock.players] } })).not.toContain("<select");
+  });
+
+  it("is as at home as long as nobody has joined", () => {
+    const alone = setup([at("remote", 1)], { joined: false });
+    expect(alone).not.toContain("<select");
+    expect(alone).not.toContain("setup-note");
+    // It can only play when everybody is at one board.
+    expect(alone).toContain("Add the computer");
+  });
+
+  it("fills in the boards of the last match, before the list of games is there", () => {
+    const previous: GameConfig = {
+      ...{ kind: "x01", players: ["Cas", "Eve"], startScore: 501, inMode: "straight", outMode: "double" },
+      ...{ legs: 1, boards: [2, 1] },
+    };
+    expect(chosen(setup(all, { previous }))).toEqual([2, 1]);
   });
 
   it("says when the other home isn't there, or can't enter anything, and still starts", () => {

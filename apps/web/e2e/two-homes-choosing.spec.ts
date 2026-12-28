@@ -97,12 +97,48 @@ test("a remote that moved along says where it is, and sets up a game with a boar
     );
     expect(at, `${width}`).toEqual([true, true]);
   }
+  // Whoever sets it up, and in whatever order: the name of the board says whose it is.
+  const setUp = async (page: Page, one: string, two: string) => {
+    await page.getByLabel("Player 1 name").fill(one);
+    await page.getByLabel("Player 2 name").fill(two);
+  };
+  const boards = async (page: Page, one: string, two: string, at: [string, string]) => {
+    await expect(page.getByLabel(`Board of ${one}`)).toHaveValue(at[0]);
+    await expect(page.getByLabel(`Board of ${two}`)).toHaveValue(at[1]);
+  };
+  await setUp(tv, "Ann", "Bob");
+  await boards(tv, "Ann", "Bob", ["1", "2"]);
   await noProblems(tv, "the setup on a TV");
   await shot(tv, "tv-setup");
   await tv.context().close();
+
+  // A board that somebody picked stays with that name, and goes along with the first name in an empty row.
+  await g.ann.getByLabel("Board of Player 2").selectOption("1");
+  await setUp(g.ann, "Eve", "Cas");
+  await boards(g.ann, "Eve", "Cas", ["1", "1"]);
+  await setUp(g.ann, "Eve", "Dan");
+  await boards(g.ann, "Eve", "Dan", ["1", "2"]);
   await g.ann.getByRole("button", { name: "Start game" }).click();
-  await expect(g.bob.getByTestId("remote-hint")).toHaveText("Player 1 is throwing at Ann's board.");
+  await expect(g.bob.getByTestId("remote-hint")).toHaveText("Eve is throwing at Ann's board.");
   await expect(g.ann.getByRole("button", { name: "Miss", exact: true })).toBeEnabled();
+
+  // The next game: the names the other way round, and a practice game in between.
+  g.ann.on("dialog", (d) => void d.accept());
+  const end = async () => {
+    await g.ann.getByText("Game options", { exact: true }).click();
+    await g.ann.getByRole("button", { name: "End game" }).click();
+    await expect(g.ann.getByLabel("Player 1 name")).toBeVisible();
+  };
+  await end();
+  await setUp(g.ann, "Dan", "Eve");
+  await boards(g.ann, "Dan", "Eve", ["2", "1"]);
+  await g.ann.getByRole("radio", { name: "Practice" }).click();
+  await g.ann.getByRole("button", { name: "Start game" }).click();
+  await expect(g.bob.getByTestId("remote-hint")).toHaveText("Dan is throwing at Ann's board.");
+  await end();
+  await g.ann.getByRole("radio", { name: "Match" }).click();
+  await setUp(g.ann, "Eve", "Dan");
+  await boards(g.ann, "Eve", "Dan", ["1", "2"]);
   await g.close();
 });
 

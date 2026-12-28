@@ -1439,8 +1439,11 @@ export class Hub {
     if (cmd.type === "game.start") {
       // A page that doesn't know about matches stays here. The other ones are in the room of the match.
       if (this.awayAt(room)) throw new HubError("forbidden", "This room is playing from two homes. Reload this page.");
-      const isMatch = this.boardsOf(room) !== null;
+      const boards = this.boardsOf(room);
+      const isMatch = boards !== null;
       if (cmd.config.boards && !isMatch) throw new GameError("invalid-config", "This room has one board");
+      if (cmd.config.boards?.some((at) => boards?.find((b) => b.board === at)?.name === ""))
+        throw new GameError("invalid-config", "Nobody has joined at the other board yet");
       // A page that doesn't know about boards: nobody can say who throws where.
       if (!cmd.config.boards && isMatch) throw new GameError("invalid-config", "Reload this page to start a game");
       const log = newGame(cmd.config);

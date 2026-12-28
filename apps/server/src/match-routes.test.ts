@@ -187,6 +187,25 @@ describe("joining", () => {
     expect(await stranger.sentTo()).toEqual([]);
   });
 
+  it("before that, nobody can play at the other board, and the first home can play at its own", async () => {
+    const g = await setup();
+    const { room, key, link } = await g.make("HOME");
+    const ann = await g.device(room, { key, moves: true });
+    const start = (boards: number[]) => ann.send({ type: "game.start", config: { ...x01, boards }, follows: null });
+    start([1, 2]);
+    expect(await ann.errors()).toEqual(["Nobody has joined at the other board yet"]);
+    expect(g.store.currentGame(room)).toBeFalsy();
+    await g.ask("/join", { room, link, name: "Bob's board" });
+    start([1, 2]);
+    expect(await ann.errors()).toHaveLength(1);
+
+    const alone = await setup();
+    const own = await alone.make("HOME");
+    const phone = await alone.device(own.room, { key: own.key, moves: true });
+    phone.send({ type: "game.start", config: { ...x01, boards: [1, 1] }, follows: null });
+    expect(await phone.errors()).toEqual([]);
+  });
+
   it("not with the name of the other board, a wrong link, or after it was stopped", async () => {
     const g = await setup();
     const { room, key, link } = await g.make("HOME");
