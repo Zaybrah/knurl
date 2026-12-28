@@ -70,24 +70,24 @@ describe("the signs", () => {
 
   it("are quiet for a dart that both have right", () => {
     expect(marks(sees(tip("T20")), sees(tip("T20"))).map((m) => [m.who, m.quiet, m.dashed])).toEqual([
-      ["thrown", true, false],
       [0, true, false],
       [1, true, false],
+      ["thrown", true, false],
     ]);
   });
 
   it("are loud for what is wrong, dashed for what wasn't counted, and nothing for what wasn't seen", () => {
     expect(marks(sees(tip("T20")), sees(tip("T20", 0.2))).map((m) => [m.who, m.quiet, m.dashed])).toEqual([
-      ["thrown", false, false],
       [0, true, false],
       [1, false, true],
+      ["thrown", false, false],
     ]);
     expect(marks(sees(), NOTHING).map((m) => m.who)).toEqual(["thrown"]);
-    expect(marks(sees(tip("T20"), tip("S3"))).at(-1)).toMatchObject({ who: 0, row: 1, quiet: false, dashed: false });
+    expect(marks(sees(tip("T20"), tip("S3")))[1]).toMatchObject({ who: 0, row: 1, quiet: false, dashed: false });
   });
 
   it("stand in the photo and on the board", () => {
-    const [mark] = marks(sees(tip("T20")));
+    const mark = marks(sees(tip("T20"))).at(-1);
     expect(mark!.photo).toEqual(inPicture({ x: tip("T20").boardX, y: tip("T20").boardY }));
     expect(mark!.board.y).toBeCloseTo(tip("T20").boardY, 5);
     // With the place in mm, it stands in the photo where the board is.

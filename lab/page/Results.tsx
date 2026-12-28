@@ -275,7 +275,11 @@ function Causes({
         const count = countOf(r, cause);
         return (
           <td key={i}>
-            <span className={`bar is-${i}`} style={{ width: `${(100 * count) / most}%` }} aria-hidden="true" />
+            <span
+              className={`bar is-${i}`}
+              style={{ "--part": count / most } as React.CSSProperties}
+              aria-hidden="true"
+            />
             {thousands(count)}
           </td>
         );
@@ -404,9 +408,8 @@ function TurnList({
 }
 
 const Chosen = ({ name, onRemove }: { name: string; onRemove: () => void }) => (
-  <button type="button" className="chosen" onClick={onRemove}>
+  <button type="button" className="chosen" aria-label={`${name}: remove this filter`} onClick={onRemove}>
     {name} <X aria-hidden="true" />
-    <span className="k-sr">: remove this filter</span>
   </button>
 );
 

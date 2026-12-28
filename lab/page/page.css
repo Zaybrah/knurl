@@ -67,7 +67,6 @@ svg.lucide {
   vertical-align: -3px;
   fill: none;
   stroke: var(--who);
-  stroke-width: 6;
 }
 .mark {
   fill: none;
@@ -198,7 +197,11 @@ nav a[aria-current] {
 }
 .figure,
 .scale {
-  --columns: 110px 190px minmax(160px, 1fr) minmax(300px, auto);
+  --says: 300px;
+  --columns: 110px 190px minmax(160px, 1fr) var(--says);
+}
+.is-known :is(.figure, .scale) {
+  --says: 350px;
 }
 .figure {
   display: grid;
@@ -217,9 +220,15 @@ nav a[aria-current] {
 .scale {
   display: flex;
   justify-content: space-between;
-  margin: 0 calc(300px + var(--k-space-4)) 0 calc(300px + 2 * var(--k-space-4));
+  margin: 0 calc(var(--says) + var(--k-space-4)) 0 calc(300px + 2 * var(--k-space-4));
   color: var(--k-ink-muted);
   font-size: var(--k-text-sm);
+}
+/* Each in the middle above its line. */
+.scale span {
+  display: flex;
+  justify-content: center;
+  width: 0;
 }
 .figure__scale {
   position: relative;
@@ -249,10 +258,7 @@ nav a[aria-current] {
   width: 24px;
   height: 24px;
   background: var(--k-bg);
-  border-radius: 50%;
-}
-.figure__says {
-  width: 300px;
+  border-radius: 4px;
 }
 
 /* Where they differ */
@@ -286,8 +292,8 @@ nav a[aria-current] {
   cursor: default;
 }
 .swatch {
-  width: 20px;
-  height: 20px;
+  width: 30px;
+  height: 16px;
 }
 .difference__bar {
   display: flex;
@@ -367,9 +373,10 @@ tr.is-chosen {
 }
 .bar {
   display: inline-block;
-  max-width: calc(100% - 64px);
+  /* Room for the number behind the longest one. */
+  width: calc((100% - 64px) * var(--part));
   height: 12px;
-  margin-right: var(--k-space-2);
+  margin-right: calc(var(--k-space-2) * sign(var(--part)));
   background: var(--who);
 }
 .more {
@@ -536,13 +543,17 @@ progress {
   text-align: center;
 }
 .one-turn__side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--k-space-4);
+  height: var(--photo);
+}
+.one-turn__pictures {
   /* Never so high that fewer than four lines of the table are in view. */
   --side: min(calc(50% - 8px), calc(var(--photo) - 270px));
   display: grid;
-  grid-template: auto minmax(0, 1fr) / var(--side) var(--side);
+  grid-template-columns: var(--side) var(--side);
   gap: var(--k-space-4);
-  align-content: start;
-  height: var(--photo);
 }
 .drawn-board {
   position: relative;
@@ -555,7 +566,6 @@ progress {
   height: 100%;
 }
 .one-turn__table {
-  grid-column: 1 / -1;
   overflow: auto;
 }
 .one-turn__table table {

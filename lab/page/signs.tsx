@@ -31,7 +31,12 @@ export function MarkSign({ who, quiet, dashed, label }: Pick<Mark, "who" | "quie
 
 /** Beside a name or in a figure. */
 export const Sign = ({ who }: { who: Who }) => (
-  <svg className={`sign is-${who}`} viewBox="-22 -22 44 44" aria-hidden="true">
+  <svg
+    className={`sign is-${who}`}
+    viewBox={who === "thrown" ? "-12 -12 24 24" : "-22 -22 44 44"}
+    strokeWidth={who === "thrown" ? 3 : 6}
+    aria-hidden="true"
+  >
     <Shape who={who} />
   </svg>
 );

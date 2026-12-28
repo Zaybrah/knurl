@@ -34,7 +34,7 @@ const toPhoto = (board: Point[]) => {
   return h && ((mm: Point) => applyHomography(h, mm));
 };
 
-const circle = (r: number, points = 72) => Array.from({ length: points }, (_, i) => polar((360 / points) * i, r));
+const circle = (r: number, points = 180) => Array.from({ length: points }, (_, i) => polar((360 / points) * i, r));
 
 export function boardCrop(turns: SavedTurn[]): Crop | null {
   const board = boardIn(turns);
@@ -118,13 +118,14 @@ export function marksOf(turns: SavedTurn[], rows: Row[]): Mark[] {
   const at = board && toPhoto(board);
   const back = board && homography(board, CALIBRATION_MM);
   const marks: Mark[] = [];
+  const thrown: Mark[] = [];
   rows.forEach((row, r) => {
     if ("dart" in row) {
       const { place, segment } = turns[0]!.darts[row.dart]!.thrown;
       const photo = "px" in place ? place.px : at && at(place.mm);
       const mm = "mm" in place ? place.mm : back && applyHomography(back, place.px);
       const quiet = !isWrong(turns, row);
-      marks.push({ who: "thrown", row: r, photo, board: mm ?? segmentCenter(segment), quiet, dashed: !mm });
+      thrown.push({ who: "thrown", row: r, photo, board: mm ?? segmentCenter(segment), quiet, dashed: !mm });
     }
     turns.forEach((turn, m) => {
       const dart = "dart" in row ? turn.darts[row.dart]! : null;
@@ -137,5 +138,6 @@ export function marksOf(turns: SavedTurn[], rows: Row[]): Mark[] {
       });
     });
   });
-  return marks;
+  // On top: it is the smallest sign, and has the number.
+  return [...marks, ...thrown];
 }

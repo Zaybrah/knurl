@@ -145,21 +145,23 @@ export function Turn({
           onChoose={choose}
         />
         <div className="one-turn__side">
-          <DrawnBoard marks={marks} onChoose={choose} />
-          {close ? (
-            <Photo
-              sha256={turn.picture}
-              file={turn.file}
-              label="Close-up of the chosen dart"
-              crop={close}
-              marks={marks}
-              wires={seenWires(shows.wires || isOff === true)}
-            />
-          ) : (
-            <div className="photo photo--gone">
-              <p>Nobody knows where the board is in this photo, so there is no close-up.</p>
-            </div>
-          )}
+          <div className="one-turn__pictures">
+            <DrawnBoard marks={marks} onChoose={choose} />
+            {close ? (
+              <Photo
+                sha256={turn.picture}
+                file={turn.file}
+                label="Close-up of the chosen dart"
+                crop={close}
+                marks={marks}
+                wires={seenWires(shows.wires || isOff === true)}
+              />
+            ) : (
+              <div className="photo photo--gone">
+                <p>Nobody knows where the board is in this photo, so there is no close-up.</p>
+              </div>
+            )}
+          </div>
           <Table names={names} pair={pair} rows={rows} chosen={chosen} onChoose={choose} truth={set.truth} />
         </div>
       </div>

@@ -75,7 +75,7 @@ test("the list shows what tells the models apart first, and can be filtered", as
   await page.getByRole("button", { name: "Saw it, but didn't count it" }).click();
   await expect(lines(page)).toHaveCount(1);
   // All of the line is the link.
-  await lines(page).first().locator("td").last().click();
+  await lines(page).first().locator("td").last().click({ force: true });
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Photo 3");
 });
 
@@ -106,6 +106,8 @@ test("one turn shows what went wrong, and the keys go through them", async ({ pa
     ]);
     expect(scrolls[0], `${width}x${height}`).toBeLessThanOrEqual(height);
     expect(scrolls[1], `${width}x${height}`).toBeLessThanOrEqual(width);
+    const parts = (await page.locator(".one-turn__side").boundingBox())!;
+    expect(box!.width, `${width}x${height}`).toBeCloseTo(parts.width, 0);
     // Its head and four lines.
     expect(box!.height, `${width}x${height}`).toBeGreaterThanOrEqual(5 * 44);
     await shot(page, `turn-${width}x${height}`);

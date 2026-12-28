@@ -50,9 +50,9 @@ export function App({ lab }: { lab: LabInfo }) {
   const last = useRef<string | null>(null);
   const turn = pair?.id ?? null;
   useLayoutEffect(() => {
-    if (turn === null) return scrollTo(0, scrolled.current);
-    last.current = turn;
-    return undefined;
+    if (turn !== null) last.current = turn;
+    // Not returned: in some browsers it gives a promise, and React would take that for a cleanup.
+    else scrollTo(0, scrolled.current);
   }, [turn]);
 
   if (pair && set && isOpen(set))
