@@ -19,6 +19,11 @@ const COVERED_MS = 500;
 const HIDDEN_MS = 3000;
 /** The same for a visit of which it saw no dart. Longer, because then nothing says whose the new ones are. */
 const UNSEEN_MS = 10_000;
+/**
+ * Where one was that only just came out, a tip has to be in view for so long before people hear of it: an old dart can show
+ * for a moment between two hands. A new one stays, and it isn't in the score either way.
+ */
+const BACK_MS = 3000;
 /** A person points at a dart in the score, and another camera can have measured that one: so far apart are two of them. */
 const SAME_DART_MM = 15;
 /**
@@ -88,8 +93,8 @@ interface Old extends Point {
 interface News extends Point {
   /** In how many frames in a row it was seen. */
   seen: number;
-  /** It is where an old one was, just after the board was empty: it can be that one. */
-  isBack?: true;
+  /** It is where an old one was, just after the board was empty, so it can be that one: since when it is there. */
+  backAt?: number;
 }
 
 /** A place where a person said that something was never a dart. */
@@ -242,10 +247,9 @@ export class TurnTracker {
   /** Tells of a new dart that doesn't count once it was seen as often as one that does, and when the board is empty. */
   private tellAside(events: DetectorEvent[]): void {
     const isOld = (p: Point) => this.old.some((o) => apart(o, p) <= this.o.matchRadiusMm);
-    // With all of them back nobody took them out: somebody was in front of them.
-    const areAllBack = this.old.length > 1 && this.old.every((o) => o.unseen === 0);
-    this.news = this.news.filter((n) => !n.isBack || (isOld(n) && !areAllBack));
-    if (this.news.some((n) => n.seen >= this.o.stableFrames)) {
+    this.news = this.news.filter((n) => n.backAt === undefined || isOld(n));
+    const isLongEnough = ({ backAt }: News) => backAt === undefined || this.at - backAt >= BACK_MS;
+    if (this.news.some((n) => n.seen >= this.o.stableFrames && isLongEnough(n))) {
       this.news = [];
       this.toldAside = true;
       events.push({ type: "aside", aside: true });
@@ -585,11 +589,11 @@ export class TurnTracker {
               [...hidden, ...hiding].some((o) => dist(o, t) <= 2 * matchRadiusMm),
           )
         : [];
+    // With a tip for each of them nobody took them out: somebody was in front of them.
+    const areAllBack = this.old.length > 1 && pairs.filter((j) => j >= 0).length === this.old.length;
+    if (areAllBack) this.news = this.news.filter((n) => n.backAt === undefined);
     // It doesn't count, but it can be a new dart just as well. Then people have to hear of it.
-    if (wasEmpty)
-      for (const [i, t] of tips.entries())
-        if (t.confidence >= minConfidence && !this.isPrinted(t) && (pairs[i]! >= 0 || moved.includes(t)))
-          this.news.push({ x: t.boardX, y: t.boardY, seen: 1, isBack: true });
+    else if (wasEmpty) this.news.push(...tips.map((t) => ({ x: t.boardX, y: t.boardY, seen: 1, backAt: this.at })));
     this.old = [
       ...this.old.map((o) =>
         tips.some((t) => dist(o, t) <= matchRadiusMm)
