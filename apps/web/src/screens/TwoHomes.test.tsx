@@ -108,7 +108,11 @@ describe("while a match waits and this home plays in its own room", () => {
     expect(whoWaits(bob, null)).toBe("Bob's board");
     expect(whoWaits(bob, { finished: true })).toBe("Bob's board");
     expect(whoWaits(bob, { finished: false })).toBeNull();
-    expect([whoWaits({ ...bob, connected: false }, null), whoWaits(null, null)]).toEqual([null, null]);
+    const away = { ...bob, connected: false };
+    expect([whoWaits(away, null), whoWaits(null, null)]).toEqual([null, null]);
+    // It only just went. That doesn't bring it up during a game, or for a match that is over.
+    expect(whoWaits(away, null, true)).toBe("Bob's board");
+    expect([whoWaits(away, { finished: false }, true), whoWaits(null, null, true)]).toEqual([null, null]);
     const banner = renderToStaticMarkup(<IsIn code="HOME" name="Bob's board" />).replaceAll("&#x27;", "'");
     expect(banner).toContain("Bob's board is in and waits for you.");
     expect(banner).toContain("Play with Bob's board");

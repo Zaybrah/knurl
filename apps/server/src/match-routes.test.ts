@@ -360,6 +360,9 @@ describe("playing at home again", () => {
     g.clock.now += 1;
     const home = await g.device("HOME");
     expect(await home.sentTo()).toEqual([]);
+    // The first one there hears at once that it still waits.
+    const lists = home.inbox.filter((m) => m.type === "members");
+    expect(lists[0]).toMatchObject({ waiting: { name: "Bob's board", connected: false } });
     // When Bob comes back that evening, nobody at Ann's is pulled out of a game.
     await g.device(room, { key: bobsKey, moves: true });
     expect(await (await g.device("HOME")).sentTo()).toEqual([]);

@@ -212,6 +212,29 @@ test("the link waits while the first home plays, and it hears when the other hom
   await shot(g.ann, "is-in");
   await shot(g.tv, "tv-is-in");
 
+  // A short break of Bob's only device moves nothing, and after a longer one it goes.
+  await bob.goto("about:blank");
+  await g.ann.waitForTimeout(3000);
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible();
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toHaveCount(0, { timeout: 10_000 });
+  await bob.goto(`/r/${g.match}/remote`);
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible();
+  // A tap in the first moment was meant for something else. (Playwright's own click waits, and comes later.)
+  await bob.goto("about:blank");
+  await expect(g.ann.getByText(isIn)).toHaveCount(0, { timeout: 10_000 });
+  await g.ann.evaluate(() => {
+    new MutationObserver((_, o) => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>(".with-button button")][0];
+      if (!button) return;
+      o.disconnect();
+      requestAnimationFrame(() => button.click());
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await bob.goto(`/r/${g.match}/remote`);
+  await expect(g.ann.getByText(isIn)).toBeVisible();
+  await g.ann.waitForTimeout(1500);
+  expect(roomOf(g.ann)).toBe(g.home);
+
   // Not during a game, and again with the result.
   await g.ann.getByRole("button", { name: "Start game" }).click();
   await expect(g.tv.getByTestId("current-player")).toBeVisible();

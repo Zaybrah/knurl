@@ -164,6 +164,27 @@ describe("in a room", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("a list of devices goes out without what it says about a match, and hardly ever asks for that", () => {
+    const g = setup();
+    const [remote, camera] = [g.enter("HOME", "remote"), g.enter("HOME", "camera")];
+    const waitingAt = vi.spyOn(g.store.matches, "waitingAt").mockImplementation(() => {
+      throw new Error("disk I/O error");
+    });
+    const status = () => remote.members().find((m) => m.role === "camera")?.camera?.status;
+    for (const now of ["watching", "no-board", "watching"]) {
+      camera.send({ type: "camera.status", status: now, view: "a" });
+      expect(status()).toBe(now);
+    }
+    // Nothing about a match changes by that, so a room for one home isn't touched by it.
+    expect(waitingAt).not.toHaveBeenCalled();
+    const tv = g.enter("HOME", "scoreboard");
+    expect([remote.members().length, tv.members().length]).toEqual([3, 3]);
+    expect(g.errors).toMatchObject([{ message: "disk I/O error" }]);
+    camera.leave();
+    expect(remote.members()).toHaveLength(2);
+    expect(waitingAt).toHaveBeenCalledTimes(1);
+  });
+
   it("a full turn between two homes tries again too, and goes over once", () => {
     const g = setup();
     const { key, link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string; link: string };

@@ -45,11 +45,11 @@ import {
   tvElsewhere,
   tvHere,
   upNextElsewhere,
-  whoWaits,
   type TvState,
 } from "../homes";
 import { useSetupHomes } from "../useSetupHomes";
 import { useNotHereYet } from "../useNotHereYet";
+import { useWhoWaits } from "../useWhoWaits";
 import { useHomesNews } from "../homesNews";
 import { matchKey } from "../matchKey";
 import { expectFrom } from "../pending";
@@ -90,7 +90,7 @@ export function Scoreboard({ code }: { code: string }) {
   const gone = useAfter(other !== null && !other.isThere ? `${other.board}` : null, OFFLINE_MS);
   const setupHomes = useSetupHomes(room, gone);
   const alone = useNotHereYet(other, room.board, gone);
-  const waits = whoWaits(room.waiting, game);
+  const waits = useWhoWaits(room.waiting, game);
   // That it came back here is said first.
   const isIn = waits !== null && room.notice === null ? isInText(waits) : undefined;
   const watching = room.members.filter((m) => m.camera?.status === "watching").length;

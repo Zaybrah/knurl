@@ -103,12 +103,14 @@ export function letInBy({ clientId, members, boards }: Pick<RoomConnection, "cli
 
 /**
  * The other home that is in while this one plays in its own room, or null. Nobody hears it during a game, and not between
- * its legs either.
+ * its legs either. `wasIn`: it was in a moment ago. What stands below the message would jump with each short break.
  */
 export const whoWaits = (
   waiting: RoomConnection["waiting"],
   game: Pick<GameState, "finished"> | null,
-): string | null => (waiting?.connected && (!game || game.finished) ? (waiting.name ?? null) : null);
+  wasIn = false,
+): string | null =>
+  waiting && (waiting.connected || wasIn) && (!game || game.finished) ? (waiting.name ?? null) : null;
 
 /**
  * What the home that joined reads between games, while the first one isn't there. `seen`: it was there before. Then it can
