@@ -133,6 +133,26 @@ test("remembers after a reload that somebody said 20, until somebody lets it ask
   await p.ctx.close();
 });
 
+test("asks in every tab once somebody took the 20 back in one of them", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const p = await start(browser, givesUnsureCheck);
+  await expect(p.status).toHaveText("Check the 20", { timeout: 30_000 });
+  await p.camera.waitForTimeout(800);
+  await p.camera.getByRole("button", { name: "20", exact: true }).click();
+  await expect(p.status).toHaveText("Board found");
+  const other = await p.ctx.newPage();
+  await other.goto(p.camera.url());
+  const second = p.at(other);
+  await expect(second.status).toHaveText("Board found", { timeout: 30_000 });
+  await second.settings.click();
+  await other.getByRole("button", { name: "Ask again" }).click();
+  await expect(second.status).toHaveText("Check the 20");
+  await p.camera.bringToFront();
+  await expect(p.status).toHaveText("Check the 20", { timeout: 15_000 });
+  await expect(p.camera.getByTestId("the-20-question")).toBeVisible();
+  await p.ctx.close();
+});
+
 test("says that it checks, asks after 10 seconds, and takes the question away when the check comes after all", async ({
   browser,
 }) => {

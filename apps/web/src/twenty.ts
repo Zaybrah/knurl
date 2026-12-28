@@ -106,7 +106,9 @@ export class Twenty {
   private saidTime = 0;
   /** What somebody said before, also before the page was opened. */
   private kept: KeptTwenty | null;
-  /** What the last check found, and where. */
+  /** When that was, for as long as the phone keeps it. Null when it keeps nothing. */
+  private stored: number | null;
+  /** What the last check found, and where. Not after one that couldn't be done, nor once the board was somewhere else. */
   private found: { check: TwentyCheck; place: BoardPlace } | null = null;
   /** Where a person read another number. No check changes that, and it goes before what was sure around there. */
   private denied: BoardPlace | null = null;
@@ -154,6 +156,7 @@ export class Twenty {
     private readonly now: () => number = Date.now,
   ) {
     this.kept = keeps.load();
+    this.stored = this.kept?.at ?? null;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -170,10 +173,26 @@ export class Twenty {
     return this.last;
   }
 
+  /**
+   * The page can be open in another tab too, and somebody took their "20" back there, or said it again. What this one had
+   * is over then, and it has to check for itself.
+   */
+  readonly hearOfTabs = (): void => {
+    const kept = this.keeps.load();
+    const isOver = this.stored !== null && kept?.at !== this.stored;
+    this.kept = kept;
+    this.stored = kept?.at ?? null;
+    if (!isOver) return;
+    if (this.sure && this.said && isIn(this.sure, this.said)) this.sure = null;
+    this.said = null;
+    this.agreed = false;
+    this.tell();
+  };
+
   /** The camera starts, and knows nothing yet but what a person said. */
   cameraStarts(): void {
+    this.hearOfTabs();
     this.sure = this.said;
-    this.found = null;
     this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = this.chosen = null;
     this.askedSince = null;
     this.agreed = false;
@@ -208,6 +227,7 @@ export class Twenty {
     const now: BoardPlace = { points: calibration.map(({ x, y }) => ({ x, y })), frame, slant };
     const before = this.last;
     this.last = now;
+    if (this.found && !isIn(now, this.found.place)) this.found = null;
     this.waitingSince ??= at;
     if (!before || !this.rest || shift(now, before) > STILL_MM || shift(now, this.rest.place) > MOVED_MM)
       this.rest = { place: now, since: at };
@@ -277,6 +297,7 @@ export class Twenty {
    */
   unchecked(at: number, why: NoCheck | null): false {
     this.askedSince ??= at;
+    this.found = null;
     const isAsking = this.state.doubts && !this.chosen;
     if (isAsking || (why === null && at - this.askedSince < WAIT_MS)) return false;
     this.note({ slant: this.last!.slant, none: why ?? "slow" });
@@ -335,6 +356,7 @@ export class Twenty {
     this.kept = found && isIn(place, found.place) ? keepable(found.check, found.place, this.saidTime) : null;
     if (this.kept) this.keeps.save(this.kept);
     else this.keeps.forget();
+    this.stored = this.keeps.load()?.at ?? null;
   }
 
   /** Someone reads another number there. The question stays until the board is somewhere else in the picture. */
@@ -365,7 +387,7 @@ export class Twenty {
   }
 
   private forget(): void {
-    this.kept = null;
+    this.kept = this.stored = null;
     this.keeps.forget();
   }
 
@@ -466,6 +488,10 @@ export class Twenty {
     if ((["doubts", "sees", "whose", "answered", "checks"] as const).every((key) => state[key] === this.state[key]))
       return;
     this.state = state;
+    this.tell();
+  }
+
+  private tell(): void {
     for (const listener of this.listeners) listener();
   }
 }

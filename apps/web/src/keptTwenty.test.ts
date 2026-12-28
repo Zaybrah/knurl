@@ -292,6 +292,10 @@ describe("the page", () => {
     page.twenty.unchecked(0, "missing");
     page.twenty.answer();
     expect(p.store.now).toBeNull();
+    // Nor when the check is about where the board is by now, and the press about where it was.
+    page.look(board(0, 30), 40);
+    page.twenty.answer(board());
+    expect(p.store.now).toBeNull();
   });
 
   it("keeps nothing that was found before the camera was off: the phone can have been turned since", () => {
@@ -344,6 +348,109 @@ describe("the page", () => {
     page.is.finds = unsure({ agrees: true });
     page.look(board(0, 40), 10);
     expect([p.store.now, page.twenty.saidAt()]).toEqual([null, null]);
+  });
+
+  it("keeps nothing when the check worked there before, but not for the picture that somebody looked at", () => {
+    // It can't be done any more.
+    const late = phone();
+    const failed = late.open();
+    failed.look(board(), 5);
+    failed.twenty.unchecked(20_000, "failed");
+    failed.twenty.answer();
+    expect([failed.look(), late.store.now]).toEqual(["c", null]);
+    // The phone was turned in between, and ended in the same place. The next check still has to come.
+    const other = phone();
+    const turned = other.open();
+    turned.look(board(), 5);
+    turned.look(board(36));
+    turned.look(board());
+    turned.twenty.answer();
+    expect([turned.look(), other.store.now]).toEqual(["c", null]);
+  });
+
+  describe("with the page open in two tabs", () => {
+    /** Somebody pressed "20", and both tabs count because of that. */
+    const both = () => {
+      const p = pressed();
+      const [a, b] = [p.open(), p.open()];
+      expect([a.look(board(), 2), b.look(board(), 2)]).toEqual(["Cc", "Cc"]);
+      return { p, a, b };
+    };
+
+    it("takes the answer back in the other one too, at once or when its camera starts", () => {
+      for (const takesBack of [(t: Twenty) => t.isAnother(), (t: Twenty) => t.askAgain()])
+        for (const hears of [(t: Twenty) => t.hearOfTabs(), (t: Twenty) => t.cameraStarts()]) {
+          const { a, b } = both();
+          takesBack(b.twenty);
+          const told: (number | null)[] = [];
+          a.twenty.subscribe(() => void told.push(a.twenty.saidAt()));
+          hears(a.twenty);
+          expect(told[0]).toBeNull();
+          expect(a.look(board(), 30)).toMatch(/^XX/);
+          expect(a.look(board(), 30)).not.toMatch(/c/i);
+          expect(a.twenty.current().doubts).toBe(true);
+        }
+      // Also when the "20" was pressed in that tab itself.
+      const p = phone();
+      const a = p.open();
+      a.look(board(), 5);
+      a.twenty.answer();
+      expect(a.look(board(), 2)).toBe("cc");
+      p.open().twenty.isAnother(board());
+      a.twenty.hearOfTabs();
+      expect(a.look(board(), 30)).not.toMatch(/c/i);
+    });
+
+    it("also takes back an answer that this one only heard of, or that waits for a finger to go", () => {
+      const p = phone();
+      const [a, b] = [p.open(), p.open()];
+      b.look(board(), 5);
+      b.twenty.answer();
+      a.twenty.hearOfTabs();
+      expect(a.look(board(), 2)).toBe("Cc");
+      b.twenty.askAgain();
+      a.twenty.hearOfTabs();
+      expect(a.look(board(), 30)).not.toMatch(/c/i);
+
+      const other = pressed();
+      const busy = other.open();
+      busy.twenty.look({ boardFound: true, calibration: board().points, frame: FRAME }, 0);
+      busy.twenty.unchecked(0, "missing");
+      busy.is.busy = true;
+      busy.look(board(), 40);
+      other.open().twenty.isAnother(board());
+      busy.twenty.hearOfTabs();
+      busy.is.busy = false;
+      expect(busy.look(board(), 30)).not.toMatch(/c/i);
+    });
+
+    it("goes by the new answer when somebody says it again there", () => {
+      const { p, a, b } = both();
+      b.twenty.askAgain();
+      b.look(board(), 5);
+      p.clock.now += HOUR;
+      b.twenty.answer();
+      a.twenty.hearOfTabs();
+      expect([a.look(board(), 2), a.twenty.saidAt()]).toEqual(["Cc", 21 * HOUR]);
+    });
+
+    it("changes nothing in a tab that counts because the checks agree, or in a browser that keeps nothing", () => {
+      const p = pressed();
+      const sure = p.open({ slant: 0, turned: [0, 0, 0], sure: [0.9, 0.9, 0.9], agrees: true });
+      sure.look();
+      p.open().twenty.isAnother(board());
+      sure.twenty.hearOfTabs();
+      expect(sure.look(board(), 5)).toBe("ccccc");
+      const twenty = new Twenty();
+      const { points: calibration, frame } = board();
+      const look = (at: number) => twenty.look({ boardFound: true, calibration, frame }, at);
+      look(0);
+      twenty.answer();
+      twenty.hearOfTabs();
+      expect(look(200)).toBe("counts");
+      twenty.cameraStarts();
+      expect(look(400)).toBe("counts");
+    });
   });
 
   describe("when somebody lets it ask again", () => {

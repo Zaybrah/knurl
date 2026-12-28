@@ -24,7 +24,7 @@ import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
 import { CHECK_URL } from "../extraCheck";
 import { CHECK_DARTS, currentTurn, slotsFor, turnAt, visitTotal } from "../format";
-import { keptTwenty } from "../keptTwenty";
+import { KEPT_KEY, keptTwenty } from "../keptTwenty";
 import { LightMeter } from "../light";
 import { logAbout } from "../logAbout";
 import { whatHappened } from "../happened";
@@ -223,6 +223,14 @@ export function Camera({ code }: { code: string }) {
     () => new Twenty((note) => logs.twenty(note), happened.now, touches.busy, keptTwenty(`${MODEL_URL} ${CHECK_URL}`)),
     [logs, happened, touches],
   );
+  useEffect(() => {
+    // Only for what another tab does. Without a key everything was deleted.
+    const hears = ({ key }: StorageEvent) => {
+      if (key === KEPT_KEY || key === null) twenty.hearOfTabs();
+    };
+    window.addEventListener("storage", hears);
+    return () => window.removeEventListener("storage", hears);
+  }, [twenty]);
   const extra = useMemo(() => extraCheck(), []);
   useEffect(() => {
     // Not when it is only looked at again.

@@ -71,8 +71,9 @@ export function Privacy() {
           speed measurement that someone started on it. During the check of the 20 it keeps a note that this is going
           on. If the browser closes the page then, the note stays, and the phone doesn't do that check any more until
           someone tries it again. When someone says which number is the 20, the phone can remember that for 12 hours:
-          where the board was in the picture, what the check found, and when. No picture. The app's own files are
-          cached, so it starts quickly and keeps working offline.
+          where the board was in the picture, what the check found, and when. No picture. After that it isn't used any
+          more, and it's deleted the next time the camera page opens. The app's own files are cached, so it starts
+          quickly and keeps working offline.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at

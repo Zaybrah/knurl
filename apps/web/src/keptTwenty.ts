@@ -70,7 +70,7 @@ export interface Keeps {
 }
 export const KEEPS_NOTHING: Keeps = { load: () => null, save: () => undefined, forget: () => undefined };
 
-const KEY = "knurl.the20";
+export const KEPT_KEY = "knurl.the20";
 const isNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const isKept = (k: Partial<KeptTwenty> | null): k is KeptTwenty =>
   !!k &&
@@ -89,7 +89,7 @@ const isKept = (k: Partial<KeptTwenty> | null): k is KeptTwenty =>
 export function keptTwenty(models: string, now: () => number = Date.now): Keeps {
   const forget = () => {
     try {
-      localStorage.removeItem(KEY);
+      localStorage.removeItem(KEPT_KEY);
     } catch {
       // Then it was never kept.
     }
@@ -97,7 +97,8 @@ export function keptTwenty(models: string, now: () => number = Date.now): Keeps 
   return {
     load: () => {
       try {
-        const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as (Partial<KeptTwenty> & { by?: string }) | null;
+        const saved = JSON.parse(localStorage.getItem(KEPT_KEY) ?? "null") as
+          (Partial<KeptTwenty> & { by?: string }) | null;
         if (saved?.by === models && isKept(saved) && isFresh(saved.at, now())) return saved;
       } catch {
         // Not something that this page wrote, or the storage is blocked.
@@ -107,7 +108,7 @@ export function keptTwenty(models: string, now: () => number = Date.now): Keeps 
     },
     save: (kept) => {
       try {
-        localStorage.setItem(KEY, JSON.stringify({ ...kept, by: models }));
+        localStorage.setItem(KEPT_KEY, JSON.stringify({ ...kept, by: models }));
       } catch {
         // Then it asks again after a reload.
       }
