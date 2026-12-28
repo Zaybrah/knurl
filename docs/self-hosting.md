@@ -147,6 +147,15 @@ A camera phone can show live video of the board on the TV, beside the score. Nob
 
 **Tried so far:** simulated phones and screens in one browser, and the connection itself from one iPhone to Firefox on a Windows PC. Not yet: Android, the browser of a TV, and a whole evening. [What Knurl keeps](privacy.md#the-camera-on-the-tv) is on the privacy page.
 
+## Playing from two homes
+
+Two homes can play one match, each at its own board. This is new and off by default. Set `TWO_HOMES=on` and restart to try it. "Play from two homes" then stands beside "Past games", between games.
+
+- **Both homes use the same Knurl server,** so the other home has to be able to reach it, over HTTPS.
+- **`TRUST_PROXY` has to be right.** After a no, a network address has to wait before it can ask to join again, and after three it can't ask any more in that match. Behind one proxy that is `1`. **With a second proxy or a CDN in front of it, set `2`.** Otherwise Knurl sees the same address for everybody, and a no for one device is a no for all.
+- **Phones on one mobile network can share an address.** So a no can also stop somebody else there from asking. The QR code on the TV at the board always works.
+- **To switch it off,** remove `TWO_HOMES` and restart. Games that were played this way stay in the first home's past games.
+
 ## Training pictures
 
 To train the camera model on your own board, phones that you choose can save pictures of the board during a game. It is off, and doesn't exist on your server, until you set a private code:

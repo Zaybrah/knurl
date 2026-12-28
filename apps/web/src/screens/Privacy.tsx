@@ -31,6 +31,16 @@ export function Privacy() {
           are kept apart from rooms; see below.
         </li>
         <li>
+          <b>Matches between two homes,</b> on a server that has them on: the names that both homes gave their board,
+          which room the match belongs to, when it was made, joined and closed, whether the first home is playing in its
+          own room, and when somebody of the other home was last there. For each key it keeps the board and when it was
+          last used, until the match is stopped. The link and the keys of the devices are secret, so of those the server
+          only keeps a code calculated from them, from which nobody can make them. When the first home lets a device in
+          at the other board, the server also keeps what kind of device it is, until somebody at that board says that
+          it's theirs. The room of a match isn't deleted after 30 days, only closed. It stays, with its games and the
+          names in them, until the first home's own room is deleted. The other home can't delete it.
+        </li>
+        <li>
           <b>For a day, and only in memory:</b> which network address was in which room. It keeps strangers from finding
           rooms by trying codes without shutting out the people who play there. It is never written to disk, and it is
           gone when the server restarts.
@@ -58,6 +68,13 @@ export function Privacy() {
           ask whether something is left, and to delete that. While its page is open, a camera phone remembers whether
           "Show on the TV" is on, and can keep the result of a speed measurement that someone started on it. The app's
           own files are cached, so it starts quickly and keeps working offline.
+        </li>
+        <li>
+          For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
+          which board it is, and the code of the room where the device came from, to find the way back. On the device
+          where somebody made the link, the link too, to send it again. The key and the link go when the browser hears
+          that the match is over. The codes of the two rooms and the number of the board stay, until you clear the
+          browser's data.
         </li>
         <li>
           A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong
@@ -90,8 +107,8 @@ export function Privacy() {
           can't find the board for 10 seconds. No sound. People at the board can be in view.
         </li>
         <li>
-          <b>Who can see it:</b> the people at one screen that shows the score of that room. While the phone sends
-          pictures, it says "On TV".
+          <b>Who can see it:</b> the people at one screen that shows the score of that room, at the same board. While
+          the phone sends pictures, it says "On TV".
         </li>
         <li>
           <b>Where it goes:</b> straight from the phone to that screen, not through the Knurl server. That only works
@@ -102,6 +119,34 @@ export function Privacy() {
         <li>
           <b>The video isn't saved,</b> not on the phone, not on the TV and not on the server. Training pictures and
           camera logs are separate; see below.
+        </li>
+      </ul>
+
+      <h2>Playing from two homes</h2>
+      <p>
+        This only exists on a server whose owner has turned it on. Then "Play from two homes" stands beside "Past
+        games".
+      </p>
+      <p>
+        Two homes can play together when one sends the other a link. The match then gets a room of its own. In it, each
+        home sees the names of the players, every score, where each dart landed and how sure the camera was, the names
+        of the boards, and which kinds of devices are connected at the other board.
+      </p>
+      <ul>
+        <li>
+          <b>No video, sound or pictures</b> go to the other home, and the other home doesn't get into the first home's
+          own room or see its past games.
+        </li>
+        <li>
+          <b>The room closes</b> when one of the two stops. The games stay, also with the names and darts of the other
+          home, for as long as the first home's own room exists: that can be years when it is used. They are deleted
+          together with that room, 30 days after it was last used. The other home can't delete them itself. Whoever has
+          the link or the code of the match room can still see them.
+        </li>
+        <li>
+          <b>When a device asks to be at a board,</b> the server can remember its network address for that match, so
+          that nobody can keep asking after a no. Only in memory: it is never written to disk, and it is gone when the
+          server restarts.
         </li>
       </ul>
 
