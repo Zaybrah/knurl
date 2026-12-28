@@ -7,18 +7,28 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
+    "test": "vitest run src",
+    "e2e": "node build.mjs && playwright test",
     "build": "node build.mjs",
-    "start": "node build.mjs && node dist/main.mjs"
+    "start": "node build.mjs && node dist/main.mjs --open",
+    "shortcut": "node shortcut.mjs"
   },
   "dependencies": {
     "@knurl/detector-onnx": "workspace:*",
     "@knurl/protocol": "workspace:*",
     "@knurl/rules": "workspace:*",
+    "@knurl/ui": "workspace:*",
+    "lucide-react": "^1.94.0",
     "onnxruntime-web": "^1.31.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2"
   }
 }

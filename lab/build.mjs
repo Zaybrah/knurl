@@ -27,7 +27,7 @@ async function versionOf(entry, more = []) {
 
 mkdirSync("dist/page/ort", { recursive: true });
 for (const f of ORT) cpSync(ortFile(f), `dist/page/ort/${f}`);
-for (const f of ["index.html", "page.css"]) cpSync(`page/${f}`, `dist/page/${f}`);
+cpSync("page/index.html", "dist/page/index.html");
 const define = {
   __DETECTOR__: JSON.stringify(
     await versionOf(
@@ -37,7 +37,16 @@ const define = {
   ),
   __RULES__: JSON.stringify(await versionOf("src/judge.ts")),
 };
-await build({ ...shared, entryPoints: ["page/page.ts"], target: "es2023", outfile: "dist/page/page.js", define });
+await build({
+  ...shared,
+  entryPoints: ["page/page.tsx"],
+  outfile: "dist/page/page.js",
+  target: "es2023",
+  jsx: "automatic",
+  minify: true,
+  define: { ...define, "process.env.NODE_ENV": '"production"' },
+  loader: { ".woff2": "file" },
+});
 await build({
   ...shared,
   entryPoints: ["src/main.ts"],

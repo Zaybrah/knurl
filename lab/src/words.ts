@@ -30,6 +30,10 @@ export function inWords(
   return { title, reason: reason + few };
 }
 
+/** The same with one model. */
+export const alone = (name: string, { turns: { right, of } }: Totals, boardIsKnown: boolean): string =>
+  `${name} got ${right} of ${turns(of)} right${boardIsKnown ? ", on boards it knows" : ""}`;
+
 /** Whether a model still gives what it gave before. */
 export function asKnown({ darts, extra, turns: whole }: Totals, known: Known[string] | undefined): string {
   if (!known) return "Not known";

@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
-import { PictureFolder } from "./folder";
+import { LockedError, PictureFolder, readUnlocked } from "./folder";
 import type { Source } from "./format";
-import { readLock, sha256 } from "./lock";
+import { type Lock, readLock, sha256 } from "./lock";
 import { deepDarts } from "./sources/deepdarts";
 import { markedPhotos } from "./sources/marked-photos";
 
@@ -32,8 +32,8 @@ export type Known = Record<string, { darts: number; extra: number; turns: number
 
 /** `refused`: why it can't be opened, for example because it is locked. */
 export type OpenSet =
-  | { name: string; source: Source; note?: string | undefined; known?: Known | undefined }
-  | { name: string; refused: string };
+  | { name: string; type: "marked" | "deepdarts"; source: Source; note?: string | undefined; known?: Known | undefined }
+  | { name: string; refused: string; isLocked: boolean };
 
 export interface Lab {
   /** Its own folder, outside every repository: the settings, and what the models saw. */
@@ -63,12 +63,12 @@ export function openLab(labFolder: string | undefined = process.env.KNURL_LAB): 
         const source =
           s.type === "marked" ? markedPhotos(s.folder, s.name, lock) : deepDarts(s.folder, s.name, s.set, lock);
         remember(pictures, source, new PictureFolder(s.folder, lock));
-        return { name: s.name, source, note: s.note, known: s.known };
+        return { name: s.name, type: s.type, source, note: s.note, known: s.known };
       } catch (e) {
-        return { name: s.name, refused: (e as Error).message };
+        return { name: s.name, refused: (e as Error).message, isLocked: e instanceof LockedError };
       }
     }),
-    models: new Map(models.map(({ name, file }) => [sha256(modelFile(name, file)), { name, file }])),
+    models: new Map(models.map(({ name, file }) => [sha256(modelFile(name, file, lock)), { name, file }])),
     pictures,
   };
 }
@@ -77,7 +77,7 @@ function remember(pictures: Lab["pictures"], source: Source, folder: PictureFold
   for (const { file, sha256 } of source.turns.flatMap((t) => t.pictures)) pictures.set(sha256, { folder, file });
 }
 
-function modelFile(name: string, file: string): Buffer {
+function modelFile(name: string, file: string, lock: Lock): Buffer {
   if (!existsSync(file)) throw new Error(`The file of model ${name} isn't there: ${file}`);
-  return readFileSync(file);
+  return readUnlocked(resolve(file), lock);
 }

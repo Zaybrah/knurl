@@ -94,7 +94,7 @@ describe("who can ask", () => {
 
 describe("what it gives out", () => {
   it("is the photos of the open sets and the models, by their SHA-256", async () => {
-    expect((await ask(`/picture/${ONE}`)).text).toBe("photo 1");
+    expect(await ask(`/picture/${ONE}`)).toMatchObject({ text: "photo 1", headers: { "content-type": "image/jpeg" } });
     expect((await ask(`/model/${NEW}`)).text).toBe("model new");
   });
 
@@ -121,9 +121,10 @@ describe("what it gives out", () => {
 
   it("says which sets there are, and why one isn't open", async () => {
     expect(await get("/api/lab")).toEqual({
+      folder: expect.stringContaining("lab") as string,
       sets: [
-        { name: "May", boardIsKnown: false, turns: 2, note: "One board.", known: KNOWN },
-        { name: "Apart", refused: expect.stringContaining("locked") as string },
+        { name: "May", boardIsKnown: false, turns: 2, truth: "Marked by eye", note: "One board.", known: KNOWN },
+        { name: "Apart", refused: expect.stringContaining("locked") as string, isLocked: true },
       ],
       models: [
         { name: "old", sha256: OLD },
@@ -149,6 +150,8 @@ describe("a model that looks", () => {
     expect(totals.turns).toMatchObject({ right: 1, of: 2 });
     expect(totals.causes).toMatchObject({ "no-board": 1 });
     expect(versions).toEqual({ detector: "d1", rules: "r1" });
+    expect(await get(`/api/progress?set=May&model=${NEW}`)).toEqual({ photos: 2, seen: 2, totals });
+    expect(await get(`/api/progress?set=May&model=${OLD}`)).toEqual({ photos: 2, seen: 0, totals: null });
     // The other model has its own.
     expect((await result(OLD)).status).toBe(409);
   });
@@ -194,4 +197,18 @@ it("doesn't open with two of the same name, or without a model file", () => {
   expect(() => openLab(join(root, "lab"))).toThrow("two of the name new");
   settings([{ ...model, file: join(root, "gone.onnx") }]);
   expect(() => openLab(join(root, "lab"))).toThrow("isn't there");
+});
+
+it("doesn't give out a locked photo that the settings call a model", () => {
+  const settings = (file: string) =>
+    write("lab/settings.json", {
+      locked: { folders: ["kept-apart"], files: 1 },
+      models: [{ name: "new", file: join(root, file) }],
+    });
+  write("kept-apart/photos/1.jpeg", "a photo");
+  settings("kept-apart/photos/1.jpeg");
+  expect(() => openLab(join(root, "lab"))).toThrow("locked");
+  write("copy.onnx", "a locked photo");
+  settings("copy.onnx");
+  expect(() => openLab(join(root, "lab"))).toThrow("locked");
 });

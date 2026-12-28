@@ -3,9 +3,9 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Source } from "./format";
 import { pictureOf } from "./judge";
-import type { Known, Lab } from "./lab";
+import type { Known, Lab, OpenSet } from "./lab";
 import { sha256 } from "./lock";
-import { compare, type Result, resultOf } from "./result";
+import { compare, type Result, resultOf, type Totals } from "./result";
 import { SeenSchema, type Store } from "./store";
 import { inWords } from "./words";
 
@@ -16,7 +16,7 @@ const MOST_BYTES = 100_000;
 const HEADERS = {
   "Cache-Control": "no-store",
   "Content-Security-Policy":
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; " +
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; " +
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "Cross-Origin-Resource-Policy": "same-origin",
   "Referrer-Policy": "no-referrer",
@@ -43,13 +43,34 @@ class Refused extends Error {
   }
 }
 
+/** A set that is open. `truth`: where what was thrown comes from. */
+export interface SetInfo {
+  name: string;
+  boardIsKnown: boolean;
+  turns: number;
+  truth: string;
+  note?: string | undefined;
+  known?: Known | undefined;
+}
+
+export interface ClosedSet {
+  name: string;
+  refused: string;
+  isLocked: boolean;
+}
+
 /** What the page knows of the Lab. */
 export interface LabInfo {
-  sets: (
-    | { name: string; boardIsKnown: boolean; turns: number; note?: string | undefined; known?: Known | undefined }
-    | { name: string; refused: string }
-  )[];
+  folder: string;
+  sets: (SetInfo | ClosedSet)[];
   models: { name: string; sha256: string }[];
+}
+
+/** How far a model is with a set. The totals are there once it has seen every photo. */
+export interface Progress {
+  photos: number;
+  seen: number;
+  totals: Totals | null;
 }
 
 /**
@@ -106,6 +127,13 @@ export async function startServer(
       const seen = store.seen(model(), all);
       return json({ all, left: all.filter((p) => !seen.has(p)) });
     }
+    if (asked === "GET /api/progress") {
+      const [source, by] = [set(), model()];
+      const photos = new Set(lookedAt(source));
+      const seen = made.has(keyOf(source, by)) ? photos.size : store.seen(by, photos).size;
+      const totals = seen === photos.size ? result(source, by).totals : null;
+      return json({ photos: photos.size, seen, totals } satisfies Progress);
+    }
     if (asked === "GET /api/result") return json(result(set(), model()));
     if (asked === "GET /api/comparison") {
       const [source, first, second] = [set(), model("first"), model("second")];
@@ -115,7 +143,7 @@ export async function startServer(
     }
     const [, kind, hash] = pathname.split("/");
     const picture = kind === "picture" && lab.pictures.get(hash!);
-    if (picture) return { type: "application/octet-stream", body: same(picture.folder.read(picture.file), hash!) };
+    if (picture) return { type: typeOf(picture.file), body: same(picture.folder.read(picture.file), hash!) };
     const file = kind === "model" && lab.models.get(hash!)?.file;
     if (file) return { type: "application/octet-stream", body: same(readFileSync(file), hash!) };
     const asset = assets.get(pathname);
@@ -123,14 +151,20 @@ export async function startServer(
     return { type: asset.type, body: readFileSync(asset.file) };
   };
 
+  /** What a model saw doesn't change once it has seen all of a set, and working it out for thousands of photos takes a while. */
+  const made = new Map<string, Result>();
+  const keyOf = (source: Source, model: string) => `${model} ${source.fingerprint} ${source.name}`;
   const result = (source: Source, model: string): Result => {
+    const known = made.get(keyOf(source, model));
+    if (known) return known;
     const pictures = lookedAt(source);
     const seen = store.seen(model, pictures);
     // Two models with other photos can't be compared.
     if (pictures.some((p) => !seen.has(p))) throw new Refused(409, "This model hasn't looked at all photos yet");
-    const made = resultOf(source, model, seen, store.versions);
-    store.keep(made);
-    return made;
+    const all = resultOf(source, model, seen, store.versions);
+    store.keep(all);
+    made.set(keyOf(source, model), all);
+    return all;
   };
 
   await new Promise<void>((resolve, reject) => {
@@ -183,16 +217,22 @@ function same(data: Buffer, hash: string): Buffer {
 
 const lookedAt = (source: Source): string[] => source.turns.flatMap((t) => pictureOf(t)?.sha256 ?? []);
 
+const typeOf = (file: string): string =>
+  /\.png$/i.test(file) ? "image/png" : /\.webp$/i.test(file) ? "image/webp" : "image/jpeg";
+
+const TRUTH = { marked: "Marked by eye", deepdarts: "From the dataset" };
+
 function infoOf(lab: Lab): LabInfo {
+  const about = (s: OpenSet): SetInfo | ClosedSet =>
+    "refused" in s
+      ? s
+      : {
+          ...{ name: s.name, boardIsKnown: s.source.boardIsKnown, turns: s.source.turns.length },
+          ...{ truth: TRUTH[s.type], note: s.note, known: s.known },
+        };
   return {
-    sets: lab.sets.map((s) =>
-      "refused" in s
-        ? s
-        : {
-            ...{ name: s.name, boardIsKnown: s.source.boardIsKnown, turns: s.source.turns.length },
-            ...{ note: s.note, known: s.known },
-          },
-    ),
+    folder: lab.folder,
+    sets: lab.sets.map(about),
     models: [...lab.models].map(([sha256, { name }]) => ({ name, sha256 })),
   };
 }

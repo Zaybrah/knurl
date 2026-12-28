@@ -1,35 +1,653 @@
+/* Knurl's own tokens and parts, for a mouse and a large screen. */
 :root {
-  color-scheme: dark;
-  font:
-    16px/1.5 system-ui,
-    sans-serif;
+  /* Only for the second model: a colour that isn't on a dartboard, and can't be taken for brass or red. */
+  --second: #ff9ecb;
+  --first: var(--k-camera-line);
+}
+* {
+  box-sizing: border-box;
 }
 body {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 16px 32px;
+  margin: 0;
+  background: var(--k-bg);
+  color: var(--k-ink);
+  font: var(--k-weight-regular) var(--k-text-md) / var(--k-leading-body) var(--k-font);
+  font-variant-numeric: tabular-nums;
 }
-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  align-items: baseline;
+h1,
+h2,
+p {
+  margin: 0;
 }
 h1 {
-  font-size: 20px;
+  font-size: var(--k-text-2xl);
+  line-height: var(--k-leading-tight);
 }
-select,
-button {
-  min-height: 40px;
+h2 {
+  font-size: var(--k-text-xl);
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: var(--k-focus-width) solid var(--k-focus);
+  outline-offset: 2px;
+}
+.muted {
+  color: var(--k-ink-muted);
+}
+.alone {
+  padding: var(--k-space-6);
+}
+button,
+select {
   font: inherit;
 }
+svg.lucide {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  vertical-align: -3px;
+}
+
+/* Who says it */
+.is-0 {
+  --who: var(--first);
+}
+.is-1 {
+  --who: var(--second);
+}
+.is-thrown {
+  --who: var(--k-ink);
+}
+.sign {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  vertical-align: -3px;
+  fill: none;
+  stroke: var(--who);
+}
+.mark {
+  fill: none;
+  stroke: var(--who);
+  stroke-width: 3;
+}
+.mark__edge {
+  stroke: var(--k-board-wire);
+  stroke-width: 6;
+}
+.mark.is-quiet {
+  stroke-width: 1.5;
+}
+.mark.is-quiet .mark__edge {
+  stroke-width: 3;
+}
+.mark.is-dashed > :not(.mark__edge, text) {
+  stroke-dasharray: 5 4;
+}
+.mark text {
+  fill: var(--who);
+  stroke: var(--k-board-wire);
+  stroke-width: 4;
+  paint-order: stroke;
+  font: var(--k-weight-bold) 16px var(--k-font);
+}
+.mark__press {
+  fill: transparent;
+  cursor: pointer;
+}
+.wires polyline {
+  fill: none;
+  stroke: var(--who);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.wires.is-1 polyline {
+  stroke-dasharray: 6 4;
+}
+
+/* The frame */
+.lab {
+  display: grid;
+  grid-template: "top top" auto "nav main" 1fr / 264px minmax(0, 1fr);
+  gap: 0 var(--k-space-6);
+  max-width: calc(1760px + 2 * var(--k-space-6));
+  margin: 0 auto;
+  padding: 0 var(--k-space-6) var(--k-space-8);
+}
+.top {
+  grid-area: top;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-space-2) var(--k-space-5);
+  padding: var(--k-space-3) 0;
+  border-bottom: 1px solid var(--k-line);
+}
+.top__name {
+  font-size: var(--k-text-lg);
+}
+.top__where {
+  margin-left: auto;
+}
+select {
+  min-height: 40px;
+  padding: 0 var(--k-space-3);
+  margin-left: var(--k-space-2);
+  border: 1px solid var(--k-line-strong);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-surface);
+  color: var(--k-ink);
+}
+nav {
+  grid-area: nav;
+  padding-top: var(--k-space-5);
+}
+nav h2 {
+  margin: var(--k-space-4) 0 var(--k-space-2);
+  font-size: var(--k-text-sm);
+  color: var(--k-ink-muted);
+}
+nav a {
+  display: grid;
+  gap: 2px;
+  padding: var(--k-space-2) var(--k-space-3);
+  border-left: 3px solid transparent;
+  text-decoration: none;
+  font-size: var(--k-text-sm);
+}
+nav a > strong {
+  font-size: var(--k-text-md);
+}
+nav a:hover {
+  background: var(--k-surface);
+}
+nav a[aria-current] {
+  border-left-color: var(--k-brass);
+  background: var(--k-surface);
+}
+.about__right {
+  margin-right: var(--k-space-3);
+}
+.lab > main {
+  grid-area: main;
+  display: grid;
+  align-content: start;
+  gap: var(--k-space-4);
+  padding-top: var(--k-space-6);
+}
+@media (max-width: 1179px) {
+  .lab {
+    grid-template: "top" auto "nav" auto "main" 1fr / minmax(0, 1fr);
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--k-space-6);
+    border-bottom: 1px solid var(--k-line);
+  }
+}
+
+/* The figures */
+.figures {
+  display: grid;
+  gap: var(--k-space-2);
+  margin-top: var(--k-space-4);
+}
+.figure,
+.scale {
+  --says: 300px;
+  --columns: 110px 190px minmax(160px, 1fr) var(--says);
+}
+.is-known :is(.figure, .scale) {
+  --says: 350px;
+}
+.figure {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: var(--k-space-4);
+  align-items: center;
+  min-height: 32px;
+}
+.figure.is-turns .figure__count {
+  font-size: var(--k-text-xl);
+  font-weight: var(--k-weight-bold);
+}
+.figure__what {
+  font-weight: var(--k-weight-medium);
+}
+.scale {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 calc(var(--says) + var(--k-space-4)) 0 calc(300px + 2 * var(--k-space-4));
+  color: var(--k-ink-muted);
+  font-size: var(--k-text-sm);
+}
+/* Each in the middle above its line. */
+.scale span {
+  display: flex;
+  justify-content: center;
+  width: 0;
+}
+.figure__scale {
+  position: relative;
+  height: 28px;
+  background: linear-gradient(90deg, var(--k-line) 1px, transparent 1px) 0 / 25% 100%;
+  border-right: 1px solid var(--k-line);
+}
+.figure__range {
+  position: absolute;
+  top: 12px;
+  height: 4px;
+  background: var(--who);
+}
+/* Its ends, also when it is so narrow that the sign covers it. */
+.figure__range::before,
+.figure__range::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: -6px;
+  width: 2px;
+  height: 16px;
+  background: var(--who);
+}
+.figure__range::before {
+  left: 0;
+}
+.figure__range::after {
+  right: 0;
+}
+.is-known .figure__range {
+  background: color-mix(in srgb, var(--who) 45%, var(--k-bg));
+}
+.figure__at {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+}
+.figure__at .sign {
+  width: 24px;
+  height: 24px;
+  background: var(--k-bg);
+  border-radius: 4px;
+}
+
+/* Where they differ */
+.difference__names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--k-space-5);
+}
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.choice:hover:not(:disabled),
+.choice[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.choice[aria-pressed="true"] {
+  text-decoration-color: var(--k-brass);
+  text-decoration-thickness: 3px;
+}
+.choice:disabled {
+  color: var(--k-ink-muted);
+  cursor: default;
+}
+.swatch {
+  width: 30px;
+  height: 16px;
+}
+.difference__bar {
+  display: flex;
+  height: 40px;
+  gap: 2px;
+}
+.difference__bar > span {
+  flex-basis: 6px;
+  min-width: 6px;
+  cursor: pointer;
+}
+.difference__bar > .is-chosen {
+  outline: 3px solid var(--k-brass);
+  outline-offset: -1px;
+}
+.is-both:is(.swatch, .difference__bar > span) {
+  background: var(--k-ink-dim);
+}
+.is-neither:is(.swatch, .difference__bar > span),
+.is-first:is(.swatch, .difference__bar > span),
+.is-second:is(.swatch, .difference__bar > span) {
+  border: 1px solid var(--k-line-strong);
+}
+.pattern {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pattern pattern > * {
+  fill: none;
+  stroke: var(--who);
+  stroke-width: 2;
+}
+
+/* Tables */
 table {
   border-collapse: collapse;
 }
-th,
-td {
-  padding: 6px 24px 6px 0;
-  border-bottom: 1px solid #555;
+th {
+  font-weight: var(--k-weight-medium);
   text-align: left;
-  vertical-align: top;
+}
+td,
+th {
+  padding: 0 var(--k-space-5) 0 var(--k-space-3);
+  border-bottom: 1px solid var(--k-line);
+}
+tr.is-chosen {
+  box-shadow: inset 3px 0 0 var(--k-brass);
+  background: var(--k-surface);
+}
+.causes,
+.turns {
+  display: grid;
+  gap: var(--k-space-3);
+  margin-top: var(--k-space-5);
+}
+.causes table {
+  max-width: 900px;
+}
+.causes tr {
+  height: 40px;
+}
+.causes th:first-child {
+  width: 280px;
+}
+.causes .is-small th {
+  padding-left: var(--k-space-6);
+  font-weight: var(--k-weight-regular);
+}
+.causes .is-sum > * {
+  font-weight: var(--k-weight-bold);
+  border-bottom: 2px solid var(--k-line-strong);
+}
+.causes td {
+  white-space: nowrap;
+}
+.bar {
+  display: inline-block;
+  /* Room for the number behind the longest one. */
+  width: calc((100% - 64px) * var(--part));
+  height: 12px;
+  margin-right: calc(var(--k-space-2) * sign(var(--part)));
+  background: var(--who);
+}
+.more {
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.filters {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-space-3);
+  min-height: 48px;
+  background: var(--k-bg);
+}
+.chosen {
+  min-height: 40px;
+  padding: 0 var(--k-space-3);
+  border: 1px solid var(--k-brass);
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.turns .group th {
+  height: 48px;
+  vertical-align: bottom;
+}
+.turn {
+  position: relative;
+  height: 56px;
+  /* Thousands of turns: only what is in view is drawn. */
+  content-visibility: auto;
+  contain-intrinsic-height: 56px;
+}
+.turn:hover {
+  background: var(--k-surface);
+}
+.turn a {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-3);
+  text-decoration: none;
+}
+/* All of the line is the link. */
+.turn a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.thumb {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  background: var(--k-surface);
+}
+.wrong,
+.right {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--k-space-1);
+}
+.wrong {
+  font-weight: var(--k-weight-medium);
+}
+.wrong svg {
+  color: var(--k-bad);
+}
+.right svg {
+  color: var(--k-ok);
+}
+.wrong svg,
+.right svg {
+  align-self: center;
+}
+
+/* Letting a model look */
+.ask,
+.nothing,
+.looking {
+  display: grid;
+  justify-items: start;
+  gap: var(--k-space-3);
+}
+.looking {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding-bottom: var(--k-space-4);
+  border-bottom: 1px solid var(--k-line);
+}
+.looking p {
+  grid-column: 1 / -1;
+}
+progress {
+  width: 100%;
+  accent-color: var(--k-brass);
+}
+.made {
+  margin-top: var(--k-space-5);
+}
+.made summary {
+  min-height: 40px;
+  cursor: pointer;
+}
+.made > * + * {
+  margin: var(--k-space-2) var(--k-space-3) 0 0;
+}
+
+/* One turn: all of it in view, and only the table scrolls */
+.one-turn {
+  --photo: max(320px, calc(100vh - 160px));
+  display: grid;
+  gap: var(--k-space-2);
+  max-width: calc(1760px + 2 * var(--k-space-6));
+  margin: 0 auto;
+  padding: var(--k-space-2) var(--k-space-6);
+}
+.one-turn header {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-4);
+}
+.one-turn header h1 {
+  margin-right: auto;
+  font-size: var(--k-text-md);
+}
+.one-turn .k-btn {
+  min-height: 40px;
+  padding: 0 var(--k-space-4);
+}
+.says {
+  min-height: 28px;
+  font-size: var(--k-text-xl);
+  font-weight: var(--k-weight-bold);
+  line-height: 28px;
+}
+.one-turn__parts {
+  display: grid;
+  grid-template-columns: var(--photo) minmax(0, 1fr);
+  gap: var(--k-space-5);
+  height: var(--photo);
+}
+.photo {
+  aspect-ratio: 1;
+  width: 100%;
+  overflow: hidden;
+  background: var(--k-surface);
+}
+.photo > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.photo--gone {
+  display: grid;
+  place-items: center;
+  padding: var(--k-space-4);
+  text-align: center;
+}
+.one-turn__side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--k-space-4);
+  height: var(--photo);
+}
+.one-turn__pictures {
+  /* Never so high that fewer than four lines of the table are in view. */
+  --side: min(calc(50% - 8px), calc(var(--photo) - 270px));
+  display: grid;
+  grid-template-columns: var(--side) var(--side);
+  gap: var(--k-space-4);
+}
+.drawn-board {
+  position: relative;
+  aspect-ratio: 1;
+}
+.drawn-board > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* Only the rows scroll: what is below them has to be read with the drawn board. */
+.one-turn__table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.one-turn__rows {
+  min-height: 0;
+  overflow: auto;
+  /* A light edge below as long as there are more: the first layer scrolls along, and covers it at the end. */
+  background:
+    linear-gradient(var(--k-bg), var(--k-bg)) bottom / 100% 20px no-repeat local,
+    linear-gradient(transparent, var(--k-line-strong)) bottom / 100% 20px no-repeat scroll;
+}
+.one-turn__table table {
+  width: 100%;
+}
+.one-turn__table tr {
+  height: 40px;
+  cursor: pointer;
+}
+.one-turn__table thead {
+  position: sticky;
+  top: 0;
+  background: var(--k-bg);
+}
+.one-turn__table th button {
+  min-width: 40px;
+  min-height: 40px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.one-turn__table > p {
+  flex: none;
+  padding-top: var(--k-space-2);
+  line-height: 1.4;
+  font-size: var(--k-text-sm);
+}
+.switches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--k-space-3);
+}
+.switch {
+  min-height: 40px;
+  padding: 0 var(--k-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: var(--k-ink-muted);
+  cursor: pointer;
+}
+.switch[aria-pressed="true"] {
+  border-color: var(--k-line-strong);
+  color: var(--k-ink);
+}
+.switch:not([aria-pressed="true"]) .sign {
+  opacity: 0.4;
+}
+kbd {
+  padding: 0 6px;
+  border: 1px solid var(--k-line-strong);
+  border-radius: 4px;
+  font: inherit;
+  font-size: var(--k-text-sm);
 }
