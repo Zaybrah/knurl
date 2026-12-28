@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { buildApp } from "./app";
 import { CameraVisits } from "./cameras/camera-visits";
-import { COMPUTER_MS, FULL_TURN_MS, Hub, TRY_AGAIN_MS } from "./hub";
+import { COMPUTER_MS, FULL_TURN_MS, Hub, NOBODY_THERE_MS, TRY_AGAIN_MS } from "./hub";
 import { matchRoutes } from "./match-routes";
 import { WAITS_MS } from "./matches";
 import { Store } from "./store";
@@ -231,6 +231,32 @@ describe("in a room", () => {
     });
     expect(g.enter("MATCH", "remote", bob.key).members()).toHaveLength(2);
     seen.mockRestore();
+  });
+
+  it("a device asks for a board: the question moves on, and stays when the yes fails", () => {
+    const g = setup();
+    const { key, link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string; link: string };
+    g.store.matches.join("MATCH", link, "Bob's board");
+    const [ann, phone] = [g.enter("MATCH", "remote", key), g.enter("MATCH", "remote")];
+    phone.send({ type: "board.ask", board: 2 });
+    const boards = vi.spyOn(g.store.matches, "boards").mockImplementation(() => {
+      throw new Error("disk I/O error");
+    });
+    expect(() => vi.advanceTimersByTime(NOBODY_THERE_MS)).not.toThrow();
+    boards.mockRestore();
+    expect(g.errors).toHaveLength(1);
+
+    const { clientId: to } = phone.members().find((m) => m.asks)!;
+    const yes = { type: "board.answer", to, board: 2, yes: true };
+    const unlock = g.lock();
+    expect(() => ann.send(yes)).toThrow("database is locked");
+    unlock();
+    // Her page connects again after an error, and shows the question that is still there.
+    ann.leave();
+    const again = g.enter("MATCH", "remote", key);
+    expect(again.members().find((m) => m.asks)).toMatchObject({ clientId: to, asks: { board: 2, from: 1 } });
+    again.send(yes);
+    expect(phone.inbox.filter((m) => m.type === "match")).toHaveLength(1);
   });
 
   it("the first home has waited for 12 hours, and its TV only says that it is there", () => {
