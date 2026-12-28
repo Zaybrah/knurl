@@ -19,6 +19,9 @@ async function breakable(ctx: BrowserContext) {
         prototype.run = function (...a) {
           const how = window.breaks?.[${loads.length - 1}];
           if (how === "hangs") return new Promise(() => {});
+          // As it really is: the run after one that failed never comes back.
+          if (this.constructor.failed) for (;;);
+          if (how) this.constructor.failed = true;
           return how ? Promise.reject(new Error("memory access out of bounds")) : run.apply(this, a);
         };`,
     });

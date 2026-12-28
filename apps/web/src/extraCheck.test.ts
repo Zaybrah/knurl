@@ -328,23 +328,19 @@ it("starts again when ONNX Runtime was loaded anew, and doesn't wait for what st
   expect(s.loads).toHaveLength(3);
 });
 
-it("forgets the failures in the old one, but not that this phone or this server can't do it", async () => {
-  const s = start();
-  for (let i = 0; i < 3; i++) {
-    if (i > 0) await after(30_000);
-    s.extra.prepare("wasm");
-    await s.loads[i]!.no();
-  }
-  expect(s.extra.current()).toBe("gave-up");
-  s.extra.runtimeIsAnew();
-  expect(s.extra.current()).toBeNull();
-  // At once, and with three tries again.
-  s.extra.prepare("wasm");
-  await s.loads[3]!.no();
+it("isn't tried by itself in the new one when it had failed in the old one: it can be what broke it", async () => {
+  const s = await ready();
+  const look = expect(s.extra.run(input)).rejects.toThrow("closed");
+  await s.looks[0]!.no();
+  await look;
   expect(s.extra.current()).toBe("failed");
   s.extra.runtimeIsAnew();
+  expect(s.extra.current()).toBe("gave-up");
+  await after(60_000);
   s.extra.prepare("wasm");
-  await s.loads[4]!.no(new NoSuchModel());
-  s.extra.runtimeIsAnew();
-  expect(s.extra.current()).toBe("missing");
+  expect(s.loads).toHaveLength(1);
+  // Somebody can still ask for it.
+  s.extra.tryAgain();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(2);
 });

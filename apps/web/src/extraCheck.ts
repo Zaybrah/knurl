@@ -171,13 +171,14 @@ export class ExtraCheck {
       });
   }
 
-  /** ONNX Runtime broke and was loaded anew. What still ran in the old one may never end, and its failures say nothing now. */
+  /**
+   * ONNX Runtime broke and was loaded anew. What still ran in the old one may never end. When this model had failed there it
+   * can be the cause, and it would break the new one too: then the camera can't count at all.
+   */
   runtimeIsAnew(): void {
     this.close();
     this.leaving = null;
-    this.failures = 0;
-    this.failedAt = -Infinity;
-    if (this.problem === "failed" || this.problem === "gave-up") this.says(null);
+    if (this.failures > 0) this.says("gave-up");
   }
 
   private fails(e: unknown): void {

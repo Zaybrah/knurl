@@ -18,21 +18,18 @@ function start(loadAnew = () => Promise.resolve()) {
   return { loads, take };
 }
 
-it("loads everything anew after three looks in a row that failed, and only once", async () => {
+it("loads everything anew at the first look that failed, and only once", async () => {
   const { loads, take } = start();
+  expect(await take(works)).toBe("seen");
   expect(await take(fails)).toBe("failed: memory access out of bounds");
-  await take(fails);
-  expect(loads).toEqual([]);
-  await take(fails);
-  expect(loads).toEqual(["3 looks in a row failed"]);
+  expect(loads).toEqual(["a look failed"]);
   expect(await take(works)).toBe("seen");
   for (let i = 0; i < 20; i++) await take(fails);
   expect(loads).toHaveLength(1);
 });
 
-it("doesn't for looks that failed now and then, or because of something else than the model", async () => {
+it("doesn't for something else than the model", async () => {
   const { loads, take } = start();
-  for (const look of [fails, fails, works, fails, fails, works]) await take(look);
   for (let i = 0; i < 5; i++) await take(() => Promise.reject(new Error("2D canvas not available")));
   expect(loads).toEqual([]);
 });
@@ -56,24 +53,23 @@ it("does when a look doesn't end, but not for a phone that slept meanwhile", asy
 
 it("does nothing for a camera that stopped, and still can for the next one", async () => {
   const { loads, take } = start();
-  for (let i = 0; i < 5; i++) await take(fails, () => true);
+  await take(fails, () => true);
   const hangs = take(never, () => true);
   await vi.advanceTimersByTimeAsync(30_000);
   await hangs;
   expect(loads).toEqual([]);
-  for (let i = 0; i < 3; i++) await take(fails);
+  await take(fails);
   expect(loads).toHaveLength(1);
 });
 
 it("waits until everything is there before it says that the look failed", async () => {
   let there!: () => void;
   const { take } = start(() => new Promise<void>((resolve) => (there = resolve)));
-  for (let i = 0; i < 2; i++) await take(fails);
-  const third = take(fails);
+  const look = take(fails);
   const done = vi.fn();
-  void third.then(done);
+  void look.then(done);
   await vi.advanceTimersByTimeAsync(5000);
   expect(done).not.toHaveBeenCalled();
   there();
-  expect(await third).toBe("failed: memory access out of bounds");
+  expect(await look).toBe("failed: memory access out of bounds");
 });

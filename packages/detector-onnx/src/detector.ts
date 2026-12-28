@@ -71,15 +71,20 @@ export type RunModel = (input: Float32Array) => Promise<{ peaks: Float32Array; o
 
 /** The last run in each ONNX Runtime. */
 const lastRun = new WeakMap<object, Promise<unknown>>();
+const broken = new WeakSet<object>();
 /**
- * One run after another, of all models in this ONNX Runtime together, also when nobody waits for the one before any more.
- * On a graphics card two at once damage its memory, and then every run after them fails.
+ * One run after another, of all models in this ONNX Runtime together, also when nobody waits for the one before any more:
+ * on a graphics card two at once fail. And none after one that failed: on a graphics card the next one never ends, and the
+ * page freezes with it (seen in 1.31.1).
  */
 function alone<T>(ort: object, run: () => Promise<T>): Promise<T> {
-  const mine = (lastRun.get(ort) ?? Promise.resolve()).then(run);
+  const mine = (lastRun.get(ort) ?? Promise.resolve()).then(() => {
+    if (broken.has(ort)) throw new Error("ONNX Runtime broke before this");
+    return run();
+  });
   lastRun.set(
     ort,
-    mine.catch(() => undefined),
+    mine.catch(() => void broken.add(ort)),
   );
   return mine;
 }

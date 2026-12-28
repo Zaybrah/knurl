@@ -38,22 +38,29 @@ describe("runs of the models in one ONNX Runtime", () => {
     expect(runs.map((r) => r.of)).toEqual(["second", "first", "second"]);
   });
 
-  it("go on after one that failed", async () => {
+  it("stop after one that failed, of either model: the next one would freeze the page", async () => {
     const { runs, settle, run } = runtime();
-    const failed = expect(run("first")(input)).rejects.toThrow("memory access out of bounds");
-    const next = run("second")(input);
+    const [first, second] = [run("first"), run("second")];
+    const failed = expect(second(input)).rejects.toThrow("memory access out of bounds");
+    const waited = expect(first(input)).rejects.toThrow("ONNX Runtime broke before this");
     await settle();
     await runs[0]!.fail();
     await failed;
-    await runs[1]!.end();
-    await expect(next).resolves.toHaveProperty("offsets");
+    await waited;
+    for (const model of [first, second]) await expect(model(input)).rejects.toThrow("broke before this");
+    expect(runs).toHaveLength(1);
   });
 
-  it("don't wait for those in another ONNX Runtime", async () => {
+  it("have nothing to do with those in another ONNX Runtime", async () => {
     const [broken, anew] = [runtime(), runtime()];
-    void broken.run("first")(input);
+    const failed = expect(broken.run("first")(input)).rejects.toThrow("memory");
     void anew.run("first")(input);
     await anew.settle();
     expect(anew.runs).toHaveLength(1);
+    await broken.runs[0]!.fail();
+    await failed;
+    void anew.run("second")(input);
+    await anew.runs[0]!.end();
+    expect(anew.runs).toHaveLength(2);
   });
 });
