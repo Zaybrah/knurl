@@ -29,6 +29,7 @@ import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { OnTv } from "../tvCamera/onTv";
 import { Twenty } from "../twenty";
+import { cut } from "../askFirst";
 import { AsideDart } from "../asideDart";
 import { sizeAtMost, sizeNow } from "../cameraSize";
 import { useCameraStatus } from "../useCameraStatus";
@@ -399,7 +400,13 @@ export function Camera({ code }: { code: string }) {
           ? { status: CHECK_DARTS, line: "Wrong one? Tap it." }
           : elsewhereSays(room);
   /** What somebody fixes in a turn that is over goes first. */
-  const says = check !== null && fix.onCamera ? fix.onCamera : away;
+  const says =
+    check !== null && fix.onCamera
+      ? fix.onCamera
+      : check !== null && away
+        ? // No name stands beside those darts here.
+          { ...away, line: `${cut(players[turnAt(game!, check)!.player]!)}'s darts. ${away.line}` }
+        : away;
   const connected = room.status === "open";
 
   // Not `useModel`: a phone that scores with the model doesn't show the tapping page first while it checks for it.
@@ -494,6 +501,7 @@ export function Camera({ code }: { code: string }) {
         fixing={current && (!away || check !== null) ? fix.onCamera : null}
         notRight={notRight}
         away={away}
+        player={check === null ? null : shown!.player}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
         onAsksEmpty={setAsksEmpty}

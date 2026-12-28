@@ -19,7 +19,7 @@ const WHAT_ON_CAMERA = {
 };
 
 /** A longer one would take a third line. */
-const cut = (name: string) => {
+export const cut = (name: string) => {
   const letters = Array.from(name);
   return letters.length > 10 ? `${letters.slice(0, 10).join("")}…` : name;
 };
