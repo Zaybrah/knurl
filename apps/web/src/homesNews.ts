@@ -6,8 +6,9 @@ import type { RoomObserver } from "./useRoom";
 
 type State = Extract<ServerMessage, { type: "state" }>;
 
-/** So long the news of the other home stays. */
+/** So long the news of the other home stays. On a remote it can have to wait for somebody who is fixing a dart. */
 const NEWS_MS = 10_000;
+export const NEWS_WAITS_MS = 15_000;
 
 const played = (snapshot: GameSnapshot): GameState => windowState(fromSnapshot(snapshot));
 const segments = ({ darts }: TurnSummary) => darts.map((d) => d.segment);
@@ -64,7 +65,7 @@ export class HomesNews {
 }
 
 /** The news of the other home, for 10 seconds, and what has to see the messages for it. A new object for each news. */
-export function useHomesNews(): { news: { text: string } | null; observer: RoomObserver } {
+export function useHomesNews(ms = NEWS_MS): { news: { text: string } | null; observer: RoomObserver } {
   const [news, setNews] = useState<{ text: string } | null>(null);
   const board = useRef<number>(undefined);
   const [all] = useState(() => new HomesNews());
@@ -82,8 +83,8 @@ export function useHomesNews(): { news: { text: string } | null; observer: RoomO
   );
   useEffect(() => {
     if (!news) return;
-    const timer = setTimeout(() => setNews(null), NEWS_MS);
+    const timer = setTimeout(() => setNews(null), ms);
     return () => clearTimeout(timer);
-  }, [news]);
+  }, [news, ms]);
   return { news, observer };
 }

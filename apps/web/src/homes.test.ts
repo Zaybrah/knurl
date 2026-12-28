@@ -146,6 +146,22 @@ describe("fixing a dart", () => {
     const bust = play("S5 T20 |", { startScore: 40 });
     const without = (index: number) => outcome(bust.snapshot, bust.game, at(0, index), null)!.fixed.text;
     expect([without(1), without(0)]).toEqual(["Dart 2 is gone. You're up again.", "Dart 1 is a miss now."]);
+    // Another score can take the bust away as well, but a turn with three darts stays full.
+    const scored = (script: string, index: number, segment: Segment) => {
+      const { snapshot, game } = play(script, { startScore: 40 });
+      return outcome(snapshot, game, at(0, index), { segment })!;
+    };
+    expect(scored("S5 T20 |", 1, "S20")).toEqual({
+      ...{ now: ["S5", "S20"], fixed: { text: "Dart 2 is S20 now. You're up again." } },
+    });
+    expect(scored("S5 T20 |", 1, "MISS").fixed.text).toBe("Dart 2 is a miss now. You're up again.");
+    for (const [script, index, segment] of [
+      ["S5 S5 T20 |", 2, "S20"],
+      ["S5 T20 |", 1, "T19"],
+      ["S20 T20 |", 1, "D10"],
+      ["S5 T20 | S1", 1, "S20"],
+    ] as const)
+      expect(scored(script, index, segment).fixed.text, script).not.toContain("up again");
     // Somebody pressed Next, or another player has had a turn since.
     const early = play("T20 S6 |");
     expect(outcome(early.snapshot, early.game, at(0, 1), null)!.fixed.text).toContain("Dart 2 is a miss now.");

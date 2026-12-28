@@ -146,6 +146,22 @@ test("each home fixes only its own darts, also while the other one throws", asyn
   await g.done();
 });
 
+test("the news of the other home waits for somebody who is fixing a dart", async ({ browser }) => {
+  const g = await match(browser);
+  await g.ann.types("T20", "S5", "S1");
+  await expect(g.bob.miss).toBeEnabled({ timeout: 5000 });
+  await g.bob.types("S20");
+  const slot = g.bob.page.getByRole("group", { name: "This visit" }).getByRole("button").first();
+  await slot.click();
+  await expect(g.bob.hint).toContainText("What was dart 1?");
+  await g.sends({ type: "correct", turn: 0, index: 1, dart: { segment: "S20" }, takesNone: true });
+  await expect(g.bob.page.locator(".last-visit")).toContainText("First visit");
+  await expect(g.bob.hint).toContainText("What was dart 1?");
+  await slot.click();
+  await expect(g.bob.status).toHaveText("Ann's dart 2 is S20 now. It was S5.");
+  await g.done();
+});
+
 test("says when the other home is away, and that the match waits", async ({ browser }) => {
   const g = await match(browser);
   await g.ann.types("T20", "S5", "S1");
