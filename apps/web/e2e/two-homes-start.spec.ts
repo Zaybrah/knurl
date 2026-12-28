@@ -301,6 +301,8 @@ test("the link waits while the first home plays, and it hears when the other hom
   await shot(g.tv, "tv-is-in-result");
   await shot(g.ann, "is-in-result");
 
+  // The button came back after that game, and does nothing in its first 0.7 seconds. This presses only once.
+  await g.ann.waitForTimeout(800);
   await g.ann.getByRole("status").getByRole("button", { name: "Play with Bob's board" }).click();
   for (const page of [g.tv, g.ann]) await expect.poll(() => roomOf(page), { timeout: 10_000 }).toBe(g.match);
   await expect(bob.getByText("isn't here now")).toHaveCount(0);
