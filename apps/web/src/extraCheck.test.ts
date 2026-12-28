@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
 
 let kept: Map<string, string>;
+let page: { visibilityState: "visible" | "hidden" };
 beforeEach(() => {
   kept = new Map();
+  page = { visibilityState: "visible" };
+  vi.stubGlobal("document", page);
   vi.useFakeTimers({ now: 1_000_000 });
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => kept.get(k) ?? null,
@@ -218,6 +221,35 @@ describe("when it doesn't work", () => {
     await after(3_600_000);
     s.extra.prepare("wasm");
     expect([s.extra.current(), s.loads.length, s.failures]).toEqual(["missing", 1, []]);
+  });
+});
+
+describe("a page that is put away", () => {
+  it("doesn't load it while nobody sees the page, and does at the first look after that", () => {
+    const s = start();
+    page.visibilityState = "hidden";
+    s.extra.prepare("wasm");
+    expect([s.loads.length, note(), s.extra.current()]).toEqual([0, undefined, null]);
+    // The browser closed it meanwhile: that says nothing about the check.
+    expect(start().extra.current()).toBeNull();
+    page.visibilityState = "visible";
+    s.extra.prepare("wasm");
+    expect([s.loads.length, note()]).toEqual([1, "busy"]);
+  });
+
+  it("keeps no note of a load that was on its way, also when that ends and the page looks on", async () => {
+    const s = start();
+    s.extra.prepare("wasm");
+    page.visibilityState = "hidden";
+    s.extra.close();
+    s.extra.prepare("wasm");
+    await s.loads[0]!.ok();
+    expect([s.extra.ready, s.released.length, note()]).toEqual([false, 1, undefined]);
+    s.extra.prepare("wasm");
+    expect([s.loads.length, note()]).toEqual([1, undefined]);
+    page.visibilityState = "visible";
+    s.extra.prepare("wasm");
+    expect([s.loads.length, note()]).toEqual([2, "busy"]);
   });
 });
 

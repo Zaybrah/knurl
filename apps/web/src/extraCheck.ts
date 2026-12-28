@@ -101,6 +101,8 @@ export class ExtraCheck {
 
   /** Loads it, unless it is there or can't be used now. `on`: what runs the first model. */
   prepare(on: Backend): void {
+    // A browser often closes a page that nobody sees, and the note would blame the check for that.
+    if (document.visibilityState === "hidden") return;
     if (this.round || this.leaving || (this.problem !== null && this.problem !== "failed")) return;
     if (performance.now() - this.failedAt < AGAIN_MS) return;
     // Without the note a phone could close the page again and again.
