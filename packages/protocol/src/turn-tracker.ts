@@ -84,6 +84,14 @@ interface Old extends Point {
   unseen: number;
 }
 
+/** A new dart that it doesn't count. */
+interface News extends Point {
+  /** In how many frames in a row it was seen. */
+  seen: number;
+  /** It is where an old one was, just after the board was empty: it can be that one. */
+  isBack?: true;
+}
+
 /** A place where a person said that something was never a dart. */
 interface Marked extends Point {
   /** The surest that the model was of it. */
@@ -127,8 +135,8 @@ export class TurnTracker {
   private covered = false;
   /** Nobody saw the board for a while, and none of the known darts was seen since. */
   private hidden = false;
-  /** New darts that it doesn't count (see newIsOld), and in how many frames in a row it saw each. */
-  private news: (Point & { seen: number })[] = [];
+  /** See newIsOld and followOld. */
+  private news: News[] = [];
   /** The host was told of one of them. */
   private toldAside = false;
   /** The last frame with the board in it. Null before the first. */
@@ -233,6 +241,10 @@ export class TurnTracker {
 
   /** Tells of a new dart that doesn't count once it was seen as often as one that does, and when the board is empty. */
   private tellAside(events: DetectorEvent[]): void {
+    const isOld = (p: Point) => this.old.some((o) => apart(o, p) <= this.o.matchRadiusMm);
+    // With all of them back nobody took them out: somebody was in front of them.
+    const areAllBack = this.old.length > 1 && this.old.every((o) => o.unseen === 0);
+    this.news = this.news.filter((n) => !n.isBack || (isOld(n) && !areAllBack));
     if (this.news.some((n) => n.seen >= this.o.stableFrames)) {
       this.news = [];
       this.toldAside = true;
@@ -558,6 +570,7 @@ export class TurnTracker {
   /** What has been gone for a while isn't old any more, so a new dart in the same place counts. */
   private followOld(tips: FrameDart[]): void {
     const { matchRadiusMm, minConfidence, emptyFramesForTakeout } = this.o;
+    const wasEmpty = (this.empty?.frames ?? 0) >= emptyFramesForTakeout;
     const pairs = matchTips(tips, this.old, this.old.length, matchRadiusMm);
     const hidden = this.old.filter((_, i) => !pairs.includes(i));
     // Someone who takes a dart out can push the one beside it aside. Before the first dart of the next visit, a tip too
@@ -572,6 +585,11 @@ export class TurnTracker {
               [...hidden, ...hiding].some((o) => dist(o, t) <= 2 * matchRadiusMm),
           )
         : [];
+    // It doesn't count, but it can be a new dart just as well. Then people have to hear of it.
+    if (wasEmpty)
+      for (const [i, t] of tips.entries())
+        if (t.confidence >= minConfidence && !this.isPrinted(t) && (pairs[i]! >= 0 || moved.includes(t)))
+          this.news.push({ x: t.boardX, y: t.boardY, seen: 1, isBack: true });
     this.old = [
       ...this.old.map((o) =>
         tips.some((t) => dist(o, t) <= matchRadiusMm)

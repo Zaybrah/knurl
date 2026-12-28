@@ -147,6 +147,61 @@ describe("TurnTracker when a person ends the visit", () => {
     }
   });
 
+  describe("with a dart close to one that only just came out", () => {
+    const asides = (events: ReturnType<TurnTracker["update"]>) =>
+      events.flatMap((e) => (e.type === "aside" ? [e.aside] : []));
+    /** Next is pressed with these in the board, and then the board is empty for a moment. */
+    const ended = (frames: number, ...old: Tip[]) => {
+      const t = new TurnTracker();
+      show(t, 5, old);
+      t.visitOver();
+      show(t, 3, old);
+      expect(darts(show(t, frames, []))).toEqual(["takeout"]);
+      return t;
+    };
+
+    it("doesn't count it, and says so once it was seen as often as one that counts", () => {
+      for (const mm of [0, 9, 14, 18])
+        for (const frames of [5, 12, 28]) {
+          const t = ended(frames, a, b, c);
+          const near = { ...a, boardX: a.boardX + mm };
+          expect(asides(show(t, 2, [near])), `${mm} mm`).toEqual([]);
+          const events = show(t, 20, [near]);
+          expect([darts(events), asides(events)], `${mm} mm`).toEqual([[], [true]]);
+          expect(asides(show(t, 10, []))).toEqual([false]);
+        }
+      // Also when the visit had only one.
+      expect(asides(show(ended(8, a), 5, [a]))).toEqual([true]);
+    });
+
+    it("says nothing when they are all back: somebody was in front of them", () => {
+      expect(asides(show(ended(12, a, b, c), 20, [a, b, c]))).toEqual([]);
+      // Not all in the same look.
+      const t = ended(12, a, b, c);
+      expect(asides([...show(t, 1, [a]), ...show(t, 1, [a, b]), ...show(t, 20, [a, b, c])])).toEqual([]);
+    });
+
+    it("says nothing of one that was out of sight while others stayed", () => {
+      const t = new TurnTracker();
+      show(t, 5, [a, b, c]);
+      t.visitOver();
+      show(t, 12, [b, c]);
+      expect(asides(show(t, 20, [a, b, c]))).toEqual([]);
+    });
+
+    it("says nothing of what is seen only for a moment, also not when a dart counts there later", () => {
+      const t = ended(8, a, b, c);
+      expect(asides([...show(t, 2, [a]), ...show(t, 60, [])])).toEqual([]);
+      const later = show(t, 10, [a]);
+      expect([darts(later), asides(later)]).toEqual([["S20"], []]);
+    });
+
+    it("says nothing of a dart that counts, further away", () => {
+      const events = show(ended(8, a, b, c), 10, [d]);
+      expect([darts(events), asides(events)]).toEqual([["S6"], []]);
+    });
+  });
+
   it("counts a new dart in the same place soon after the board was empty, for a quick next player", () => {
     for (const nextFirst of [true, false])
       for (const [ms, frames] of [
@@ -273,6 +328,15 @@ describe("TurnTracker when a person ends the visit", () => {
         expect(look(4, a)).toEqual(["S20"]);
         expect(look(8)).toEqual(["takeout"]);
       }
+    });
+
+    it("says nothing of the logos after the darts came out", () => {
+      const { t } = board();
+      const see = (frames: number, ...d: Tip[]) => show(t, frames, [...d, strong, weak], [faint]);
+      see(5, a, b, beside(strong, 8));
+      t.visitOver();
+      see(5, a, b, beside(strong, 8));
+      expect(see(40).filter((e) => e.type === "aside")).toEqual([]);
     });
 
     it("does that too for a logo that it only gets to know after the visit", () => {
