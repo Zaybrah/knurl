@@ -41,6 +41,7 @@ Then open `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photo
 }
 ```
 
+- **A set can also have** a `note`, with what people have to know about those photos, and `known`: what a model should give, such as `{ "0.4.0": { "darts": 30, "extra": 2, "turns": 8 } }`. The page says whether that is still so, which shows when a change in the code moved the figures.
 - **Only this computer can open the page.** It only gives out photos and models that are in the settings, by their SHA-256 and not by their name.
 - **What a model saw is saved** in `seen`, and each result in `results`, both in the same folder. So a model looks at a photo once, and you can stop and go on later. Nothing in there is replaced. The page can let a model look again, to check that it still sees the same.
 
@@ -48,6 +49,7 @@ Then open `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photo
 
 - **What the page counts:** the tips that the model saw go through the camera page's own rules (`TurnTracker`), as if a phone looks at an empty board and then a while at the photo. What the page learns from the real empty board, such as where a logo is, isn't in it.
 - **The same dart:** a dart that was counted within 20 mm of a thrown one, also in another segment. When all darts of a turn can be right together, they are: two close to a wire can each be measured in the segment of the other. The score is right then, so nobody has to correct it.
+- **Older figures for the same photos can be a little lower.** The scripts before this let a weak double tip that doesn't count take a dart away from the tip that does. That gave a missed dart and a false one while the score was right. The Lab only pairs what the page counts.
 - **The causes:** the board wasn't found, the tip is hidden (only when a person noted that), the dart was missed, or it was counted in the wrong segment. A dart that nobody threw is counted apart.
 - **Doubtful darts:** the notes with a photo can name a second segment that counts as right. The strict figures are there too.
 - **The margin** is Wilson's 95% interval. It says how certain a figure is for photos like these, not for other boards.

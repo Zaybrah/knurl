@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Source } from "./format";
 import { pictureOf } from "./judge";
-import type { Lab } from "./lab";
+import type { Known, Lab } from "./lab";
 import { sha256 } from "./lock";
 import { compare, type Result, resultOf } from "./result";
 import { SeenSchema, type Store } from "./store";
@@ -45,7 +45,10 @@ class Refused extends Error {
 
 /** What the page knows of the Lab. */
 export interface LabInfo {
-  sets: ({ name: string; boardIsKnown: boolean; turns: number } | { name: string; refused: string })[];
+  sets: (
+    | { name: string; boardIsKnown: boolean; turns: number; note?: string | undefined; known?: Known | undefined }
+    | { name: string; refused: string }
+  )[];
   models: { name: string; sha256: string }[];
 }
 
@@ -180,7 +183,12 @@ const lookedAt = (source: Source): string[] => source.turns.flatMap((t) => pictu
 function infoOf(lab: Lab): LabInfo {
   return {
     sets: lab.sets.map((s) =>
-      "refused" in s ? s : { name: s.name, boardIsKnown: s.source.boardIsKnown, turns: s.source.turns.length },
+      "refused" in s
+        ? s
+        : {
+            ...{ name: s.name, boardIsKnown: s.source.boardIsKnown, turns: s.source.turns.length },
+            ...{ note: s.note, known: s.known },
+          },
     ),
     models: [...lab.models].map(([sha256, { name }]) => ({ name, sha256 })),
   };

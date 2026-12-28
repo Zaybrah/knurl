@@ -1,4 +1,5 @@
-import type { Comparison } from "./result";
+import type { Known } from "./lab";
+import type { Comparison, Totals } from "./result";
 
 /** With fewer turns than this, only a big difference is certain. */
 const FEW = 100;
@@ -27,6 +28,14 @@ export function inWords(
       : `${better} is better on these photos`;
   const reason = `It got ${turns(more)} right that ${other} got wrong, and ${other} got ${fewer || "none"} that ${better} got wrong.`;
   return { title, reason: reason + few };
+}
+
+/** Whether a model still gives what it gave before. */
+export function asKnown({ darts, extra, turns: whole }: Totals, known: Known[string] | undefined): string {
+  if (!known) return "Not known";
+  if (darts.right === known.darts && extra === known.extra && whole.right === known.turns) return "Yes";
+  const were = known.extra === 1 ? "1 that isn't there" : `${known.extra} that aren't there`;
+  return `No. It was ${known.darts} darts right, ${were}, and ${turns(known.turns)} right.`;
 }
 
 const turns = (n: number) => (n === 1 ? "1 turn" : `${n} turns`);

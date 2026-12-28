@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Seen, Source } from "./format";
 import { NOTHING, picture, sees, source, thrown, tip, turn } from "./made-up";
 import { compare, resultOf as made, textOf, type Versions } from "./result";
-import { inWords } from "./words";
+import { asKnown, inWords } from "./words";
 
 const resultOf = (s: Source, model: string, seen: Map<string, Seen>, versions: Versions = V) =>
   made(s, model, seen, versions);
@@ -99,6 +99,18 @@ describe("two models", () => {
     };
     expect([5, 6].map(against)).toEqual([true, false]);
   });
+});
+
+it("says whether a model still gives the known figures", () => {
+  const { totals } = resultOf(all, "a", MIXED);
+  const known = { darts: 4, extra: 1, turns: 2 };
+  expect(asKnown(totals, known)).toBe("Yes");
+  expect(asKnown(totals, undefined)).toBe("Not known");
+  expect(asKnown(totals, { ...known, darts: 5 })).toBe(
+    "No. It was 5 darts right, 1 that isn't there, and 2 turns right.",
+  );
+  expect(asKnown(totals, { ...known, extra: 2 })).toContain("2 that aren't there");
+  expect(asKnown(totals, { ...known, turns: 1 })).toContain("1 turn right");
 });
 
 describe("in words", () => {

@@ -15,6 +15,7 @@ import { Store } from "./store";
 let root: string;
 let server: Server;
 const PHOTOS = ["photo 1", "photo 2"];
+const KNOWN = { new: { darts: 2, extra: 0, turns: 2 } };
 const [ONE, TWO] = PHOTOS.map(sha256) as [string, string];
 const [OLD, NEW] = ["model old", "model new"].map(sha256) as [string, string];
 
@@ -50,7 +51,7 @@ beforeEach(async () => {
   write("lab/settings.json", {
     locked: { folders: ["kept-apart"], files: 1 },
     sets: [
-      { type: "marked", name: "May", folder: join(root, "may") },
+      { type: "marked", name: "May", folder: join(root, "may"), note: "One board.", known: KNOWN },
       { type: "marked", name: "Apart", folder: join(root, "kept-apart") },
     ],
     models: ["old", "new"].map((name) => ({ name, file: join(root, `${name}.onnx`) })),
@@ -121,7 +122,7 @@ describe("what it gives out", () => {
   it("says which sets there are, and why one isn't open", async () => {
     expect(await get("/api/lab")).toEqual({
       sets: [
-        { name: "May", boardIsKnown: false, turns: 2 },
+        { name: "May", boardIsKnown: false, turns: 2, note: "One board.", known: KNOWN },
         { name: "Apart", refused: expect.stringContaining("locked") as string },
       ],
       models: [

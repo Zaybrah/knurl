@@ -8,20 +8,32 @@ import { deepDarts } from "./sources/deepdarts";
 import { markedPhotos } from "./sources/marked-photos";
 
 const Text = z.string().min(1);
+const About = {
+  name: Text,
+  folder: Text,
+  /** What people have to know about these photos. */
+  note: Text.optional(),
+  /** By the name of a model: what it should give, so a change in the code that moves the figures is noticed. */
+  known: z.record(Text, z.object({ darts: z.int(), extra: z.int(), turns: z.int() })).optional(),
+};
 const Settings = z.object({
   sets: z
     .array(
       z.discriminatedUnion("type", [
-        z.object({ type: z.literal("marked"), name: Text, folder: Text }),
-        z.object({ type: z.literal("deepdarts"), name: Text, folder: Text, set: z.enum(["d1", "d2"]) }),
+        z.object({ type: z.literal("marked"), ...About }),
+        z.object({ type: z.literal("deepdarts"), ...About, set: z.enum(["d1", "d2"]) }),
       ]),
     )
     .default([]),
   models: z.array(z.object({ name: Text, file: Text })).default([]),
 });
 
+export type Known = Record<string, { darts: number; extra: number; turns: number }>;
+
 /** `refused`: why it can't be opened, for example because it is locked. */
-export type OpenSet = { name: string; source: Source } | { name: string; refused: string };
+export type OpenSet =
+  | { name: string; source: Source; note?: string | undefined; known?: Known | undefined }
+  | { name: string; refused: string };
 
 export interface Lab {
   /** Its own folder, outside every repository: the settings, and what the models saw. */
@@ -51,7 +63,7 @@ export function openLab(labFolder: string | undefined = process.env.KNURL_LAB): 
         const source =
           s.type === "marked" ? markedPhotos(s.folder, s.name, lock) : deepDarts(s.folder, s.name, s.set, lock);
         remember(pictures, source, new PictureFolder(s.folder, lock));
-        return { name: s.name, source };
+        return { name: s.name, source, note: s.note, known: s.known };
       } catch (e) {
         return { name: s.name, refused: (e as Error).message };
       }

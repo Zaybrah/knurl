@@ -1,6 +1,8 @@
 /** Plain on purpose: only what is needed to let a model look and to read the figures. */
 import type { Comparison, Result, SavedTurn, Share } from "../src/result";
+import type { Known } from "../src/lab";
 import type { LabInfo } from "../src/server";
+import { asKnown } from "../src/words";
 import { look, type Looked, ok } from "./look";
 
 type Model = LabInfo["models"][number];
@@ -88,11 +90,12 @@ async function show(): Promise<void> {
     parts.push(
       make("p", make("strong", "These figures come out too high."), " The models were trained on these boards."),
     );
-  if (results.length > 0) parts.push(figures(results), ...results.map(wrongTurns), ...results.map(again));
+  if (set.note) parts.push(make("p", set.note));
+  if (results.length > 0) parts.push(figures(results, set.known), ...results.map(wrongTurns), ...results.map(again));
   if (mine === shown && !looking) main.replaceChildren(...parts);
 }
 
-function figures(results: { model: Model; result: Result }[]): HTMLElement {
+function figures(results: { model: Model; result: Result }[], known: Known | undefined): HTMLElement {
   const row = (name: string, value: (r: Result) => string | number) =>
     make("tr", make("th", name), ...results.map(({ result }) => make("td", String(value(result)))));
   return make(
@@ -105,6 +108,15 @@ function figures(results: { model: Model; result: Result }[]): HTMLElement {
     ...Object.entries(CAUSES).map(([cause, name]) => row(name, (r) => r.totals.causes[cause as keyof typeof CAUSES])),
     row("Isn't there", (r) => r.totals.extra),
     row("Without a usable photo", (r) => r.withoutPicture.length),
+    ...(known
+      ? [
+          make(
+            "tr",
+            make("th", "Same as before"),
+            ...results.map(({ model, result }) => make("td", asKnown(result.totals, known[model.name]))),
+          ),
+        ]
+      : []),
     row("Ran on", (r) => [...new Set(r.turns.map((t) => t.seen.backend))].join(" and ")),
   );
 }
