@@ -101,6 +101,28 @@ export function letInBy({ clientId, members, boards }: Pick<RoomConnection, "cli
   return isGuest ? (boards?.find((b) => b.board === 1)?.name ?? null) : null;
 }
 
+/**
+ * The other home that is in while this one plays in its own room, or null. Nobody hears it during a game, and not between
+ * its legs either.
+ */
+export const whoWaits = (
+  waiting: RoomConnection["waiting"],
+  game: Pick<GameState, "finished"> | null,
+): string | null => (waiting?.connected && (!game || game.finished) ? (waiting.name ?? null) : null);
+
+/**
+ * What the home that joined reads between games, while the first one isn't there. `seen`: it was there before. Then it can
+ * have dropped out for a moment, so only after a while (`gone`).
+ */
+export const notHereYet = (
+  other: OtherHome | null,
+  board: number | undefined,
+  { gone, seen }: { gone: boolean; seen: boolean },
+): string | null =>
+  board === 2 && other && !other.isThere && (gone || !seen)
+    ? `${other.name} isn't here yet. They get a message that you're in.`
+    : null;
+
 /** What a start or an end of a game goes with: both homes can press it at the same moment, and then only one counts. */
 export const follows = (boards: RoomConnection["boards"], snapshot: GameSnapshot | null) =>
   boards ? { follows: snapshot?.id ?? null } : {};

@@ -252,8 +252,10 @@ export interface MatchRooms {
   goesHome(room: string, isThere: () => boolean): boolean;
   /** Whether the first home plays in its own room meanwhile. */
   isAtHome(room: string): boolean;
-  /** Then in that room: the name of the other home's board. */
-  waitsWith(home: string): string | null;
+  /** The match that waits meanwhile, and the name of the other home's board once somebody has joined. */
+  waitingAt(home: string): { room: string; name: string | null } | null;
+  /** The own room of the first home. No device in the room of a match may hear it. */
+  homeOf(room: string): string | null;
   /** Somebody of the other home is there, or just left. */
   seen(room: string): void;
   /** The match is over for good. */
@@ -587,12 +589,32 @@ export class Hub {
   boardsChanged(code: string): void {
     const room = this.rooms.get(code);
     if (room) this.quietly(() => this.broadcastMembers(room));
+    this.tellHome(code);
+  }
+
+  /** The first home can be playing in its own room: there it hears that somebody of the other home came or went. */
+  private tellHome(match: string): void {
+    this.quietly(() => {
+      const home = this.matches?.homeOf(match);
+      const room = home ? this.rooms.get(home) : undefined;
+      if (room) this.broadcastMembers(room);
+    });
+  }
+
+  /** What the devices in a home's own room hear about its match. One that this home let in itself is nobody of the other one. */
+  private waitingFor(room: Room): Extract<ServerMessage, { type: "members" }>["waiting"] {
+    const match = this.matches?.waitingAt(room.code);
+    if (!match) return undefined;
+    const there = this.rooms.get(match.room)?.members.values() ?? [];
+    const connected = [...there].some((d) => d.member.board === OTHER_HOME && !d.isGuest);
+    return { ...(match.name !== null && { name: match.name }), connected };
   }
 
   /** Everybody has to leave. What they still send counts for nothing: every message is looked at. */
   closeMatch(code: string): void {
     for (const { conn } of this.rooms.get(code)?.members.values() ?? [])
       conn.close(CLOSE.matchOver, "the match is over");
+    this.tellHome(code);
   }
 
   /**
@@ -753,7 +775,6 @@ export class Hub {
           joined = { room, member };
           gate?.wasIn(room.code);
           this.store.touchRoom(room.code);
-          const waits = this.matches?.waitsWith(room.code);
           conn.send({
             type: "welcome",
             protocol: PROTOCOL_VERSION,
@@ -761,10 +782,11 @@ export class Hub {
             clientId: member.clientId,
             role: member.role,
             ...(this.video && { video: true }),
-            ...(this.matches && { twoHomes: waits ? { waits } : {} }),
+            ...(this.matches && { twoHomes: {} }),
             ...(board !== undefined && { board }),
           });
           this.broadcastMembers(room);
+          if (board === OTHER_HOME) this.tellHome(room.code);
           // In any game: the phone's last dart may have ended a game that has since been replaced.
           const applied = msg.pending?.filter((op) => this.opGames.get(op)?.room === room.code);
           conn.send({ ...this.stateMessage(room), ...(applied && { applied }) });
@@ -1052,7 +1074,10 @@ export class Hub {
         // Whatever goes wrong with the rest: this device is gone.
         this.quietly(() => this.wantsVideo(room, member.clientId, false));
         room.members.delete(member.clientId);
-        if (member.board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
+        if (member.board === OTHER_HOME) {
+          this.quietly(() => this.matches!.seen(room.code));
+          this.tellHome(room.code);
+        }
         if (canAnswer(device)) {
           room.thereAt.set(device.member.board, this.now());
           this.lookWhoAnswersLater(room);
@@ -2013,6 +2038,7 @@ export class Hub {
           ...(isMe && me.isGuest && { guest: true as const }),
         };
       });
+    const waiting = boards ? undefined : this.waitingFor(room);
     const known = boards && this.matches!.guest(room.code);
     const guest = known && { ...known, connected: [...room.members.values()].some((d) => d.isGuest) };
     const about = (me?: Device): ServerMessage => ({
@@ -2020,6 +2046,7 @@ export class Hub {
       members: me ? membersFor(me) : this.membersOf(room),
       ...(room.toldTest && { testEvening: true }),
       ...(boards && { boards }),
+      ...(waiting && { waiting }),
       ...(me && guest && canAnswer(me) && { guest }),
     });
     if (!boards) return this.broadcast(room, about());

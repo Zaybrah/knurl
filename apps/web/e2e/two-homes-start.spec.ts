@@ -174,6 +174,57 @@ test("the page behind the link tries again when the server can't be reached", as
   await close(g.tv, g.ann, bob);
 });
 
+test("the link waits while the first home plays, and it hears when the other home is in", async ({ browser }) => {
+  const g = await begin(browser);
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.match);
+  await g.ann.getByRole("button", { name: "Play at home again" }).click();
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.home);
+  await lobbyFits(g.tv);
+
+  await g.ann.getByRole("link", { name: "Your link for the other home" }).click();
+  await expect(g.ann.getByText("Your link still waits for the other home.")).toBeVisible();
+  await expect(g.ann.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await noProblems(g.ann, "the link waits");
+  await shot(g.ann, "waits");
+  // A new link leaves everybody where they are.
+  await g.ann.getByRole("button", { name: "Make a new link" }).click();
+  const link = () =>
+    g.ann.evaluate((room) => localStorage.getItem(`knurl.link.${room}`), g.match).then((l) => `/m/${g.match}#${l}`);
+  await expect.poll(link).not.toBe(new globalThis.URL(g.link).pathname + new globalThis.URL(g.link).hash);
+  await expect(g.tv.getByTestId("room-code")).toHaveText(g.home);
+  await g.ann.getByRole("link", { name: "Back" }).click();
+  await connected(g.ann);
+
+  const bob = await device(browser, await link());
+  await bob.getByLabel("Name of your board").fill("Bob's board");
+  await bob.getByRole("button", { name: "Join" }).click();
+  await bob.getByRole("link", { name: /^Remote/ }).click();
+  await expect(bob.getByText("Ann's board isn't here yet. They get a message that you're in.")).toBeVisible();
+  await noProblems(bob, "nobody here yet");
+  await shot(bob, "not-here-yet");
+  const isIn = "Bob's board is in and waits for you.";
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible();
+  await lobbyFits(g.tv);
+  await noProblems(g.ann, "the other home is in");
+  await noProblems(g.tv, "the other home is in, on a TV");
+  await shot(g.ann, "is-in");
+  await shot(g.tv, "tv-is-in");
+
+  // Not during a game, and again with the result.
+  await g.ann.getByRole("button", { name: "Start game" }).click();
+  await expect(g.tv.getByTestId("current-player")).toBeVisible();
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toHaveCount(0);
+  g.ann.on("dialog", (d) => void d.accept());
+  await g.ann.getByText("Game options", { exact: true }).click();
+  await g.ann.getByRole("button", { name: "End game" }).click();
+  for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible();
+
+  await g.ann.getByRole("status").getByRole("button", { name: "Play with Bob's board" }).click();
+  for (const page of [g.tv, g.ann]) await expect.poll(() => roomOf(page), { timeout: 10_000 }).toBe(g.match);
+  await expect(bob.getByText("isn't here yet")).toHaveCount(0);
+  await close(g.tv, g.ann, bob);
+});
+
 test("without matches between two homes there is no link, and a wrong one says so", async ({ browser }) => {
   const usual = await browser.newContext({ viewport: PHONE });
   const page = await usual.newPage();
@@ -186,6 +237,16 @@ test("without matches between two homes there is no link, and a wrong one says s
   await connected(page);
   await expect(page.getByRole("link", { name: "Past games in this room" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Play from two homes" })).toHaveCount(0);
+  // Somebody can still have an address of it.
+  for (const path of [`/r/${code}/two-homes/remote`, `/m/${code}#${"w".repeat(43)}`]) {
+    await page.goto(path);
+    await expect(page.getByText("This server doesn't have playing from two homes turned on.")).toBeVisible();
+    await expect(page.getByRole("button")).toHaveCount(0);
+    await noProblems(page, path);
+  }
+  await shot(page, "off");
+  await page.getByRole("link", { name: "Go to Knurl" }).click();
+  await expect(page).toHaveURL(/\/$/);
   await usual.close();
 
   const home = await newRoom();

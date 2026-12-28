@@ -1,9 +1,9 @@
 import {
   AtBoardSchema,
-  BackToMatchSchema,
   JoinMatchSchema,
   LookAtMatchSchema,
   MakeMatchSchema,
+  OwnMatchSchema,
   TakeOutSchema,
 } from "@knurl/protocol";
 import type { FastifyError, FastifyPluginCallback, FastifyReply, FastifyRequest } from "fastify";
@@ -65,7 +65,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     if (!o.mayMakeRoom(req, reply)) return reply;
     const body = bodyOf(MakeMatchSchema, req, reply);
     if (!body) return reply;
-    const { home, name } = body;
+    const { home, name, stays } = body;
     if (!store.roomExists(home)) return refuse(reply, 404, "Room not found");
     if (isPlaying(home)) return refuse(reply, 409, PLAYING, "playing");
     const open = matches.openAt(home);
@@ -73,7 +73,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
       const link = matches.newLink(open.room, name);
       const key = link && matches.addKey(open.room, 1);
       if (!key) return refuse(reply, 409, "This room has a match already", "joined");
-      matches.goThere(home);
+      if (!stays) matches.goThere(home);
       hub.boardsChanged(open.room);
       hub.moveDevices(home);
       return reply.code(201).send({ room: open.room, key, link });
@@ -159,9 +159,18 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     return reply.code(204).send();
   });
 
+  /** For the page about it in the own room. Whoever has the code of that room can go to the match too. */
+  app.post("/own", (req, reply) => {
+    if (!o.mayAsk(req, reply)) return reply;
+    const body = bodyOf(OwnMatchSchema, req, reply);
+    if (!body) return reply;
+    const match = matches.openAt(body.home);
+    return match ? { room: match.room, names: match.names } : {};
+  });
+
   app.post("/back", (req, reply) => {
     if (!o.mayAsk(req, reply)) return reply;
-    const body = bodyOf(BackToMatchSchema, req, reply);
+    const body = bodyOf(OwnMatchSchema, req, reply);
     if (!body) return reply;
     if (isPlaying(body.home)) return refuse(reply, 409, PLAYING, "playing");
     if (!matches.goThere(body.home)) return refuse(reply, 404, "No such match");

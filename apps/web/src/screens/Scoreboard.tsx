@@ -32,7 +32,7 @@ import { MatchSummary } from "../components/MatchSummary";
 import { BoardChoice } from "../components/BoardChoice";
 import { boardQuestion } from "../components/BoardQuestionBox";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
-import { TwoHomesLink } from "../components/TwoHomesLink";
+import { isInText, PlayWith, TwoHomesLink } from "../components/TwoHomesLink";
 import { deniedText } from "../boardTexts";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
 import { isElsewhere } from "../elsewhere";
@@ -45,9 +45,11 @@ import {
   tvElsewhere,
   tvHere,
   upNextElsewhere,
+  whoWaits,
   type TvState,
 } from "../homes";
 import { useSetupHomes } from "../useSetupHomes";
+import { useNotHereYet } from "../useNotHereYet";
 import { useHomesNews } from "../homesNews";
 import { matchKey } from "../matchKey";
 import { expectFrom } from "../pending";
@@ -87,6 +89,10 @@ export function Scoreboard({ code }: { code: string }) {
   const by = letInBy(room);
   const gone = useAfter(other !== null && !other.isThere ? `${other.board}` : null, OFFLINE_MS);
   const setupHomes = useSetupHomes(room, gone);
+  const alone = useNotHereYet(other, room.board, gone);
+  const waits = whoWaits(room.waiting, game);
+  // That it came back here is said first.
+  const isIn = waits !== null && room.notice === null ? isInText(waits) : undefined;
   const watching = room.members.filter((m) => m.camera?.status === "watching").length;
   const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
@@ -142,6 +148,7 @@ export function Scoreboard({ code }: { code: string }) {
     return (
       <Lobby
         homes={setupHomes}
+        news={isIn ?? (by === null ? alone : null)}
         code={code}
         room={room}
         setup={setupOpen}
@@ -182,7 +189,7 @@ export function Scoreboard({ code }: { code: string }) {
   const news = elsewhere ? null : (isStuck && asks) || finish || asks || (check && CHECK_DARTS) || missing || null;
   return (
     <div className="tv">
-      <TvBar room={room} news={homesNews?.text} question={question}>
+      <TvBar room={room} news={homesNews?.text ?? isIn} question={question}>
         {/* What people have to know about the cameras needs its room. */}
         {!(pictures && lost) && (
           <span data-testid="game-label">
@@ -235,6 +242,7 @@ export function Scoreboard({ code }: { code: string }) {
                 <Button variant="ghost" className="tv-btn" onClick={() => setSetupFor(gameId)}>
                   New game on this screen
                 </Button>
+                {waits !== null && <PlayWith code={code} name={waits} />}
               </>
             ) : (
               <p className="tv-text">{by} sets up the next game.</p>
@@ -282,10 +290,13 @@ function Lobby({
   question,
   onChoose,
   homes,
+  news,
 }: {
   code: string;
   room: RoomConnection;
   homes: SetupHomes | undefined;
+  /** In the place of the bar. */
+  news: ReactNode;
   setup: boolean;
   onSetup: () => void;
   onCancel: () => void;
@@ -308,7 +319,7 @@ function Lobby({
     // In place of the lobby, at TV size, so Start game is on screen without scrolling.
     return (
       <div className="tv">
-        <TvBar room={room} question={question}>
+        <TvBar room={room} news={news} question={question}>
           <span>Room {code}</span>
           <PicturesLine room={room} />
         </TvBar>
@@ -336,7 +347,7 @@ function Lobby({
   }
   return (
     <div className="tv">
-      <TvBar room={room} question={question}>
+      <TvBar room={room} news={news} question={question}>
         <span>Room {code}</span>
         <PicturesLine room={room} />
       </TvBar>

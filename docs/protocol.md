@@ -511,7 +511,10 @@ The `GET` addresses under `/api/rooms` share a limit of 120 requests a minute pe
 
 - **`/api/matches/at`** with `{ room, key }` of either board says where that device is: `{ board, names, playing, guest? }`. `names` are those of both boards, with `null` until somebody has joined. `guest`: it may only throw. For the others `letIn: { id, role }` is the device that board 1 let in at board 2.
 - **`/api/matches/out`** with `{ room, key, guest }` takes that device out, as `board.guest` with `"ours": false` does. `guest` is its id. It answers `{ is }`: `"out"`, or `"theirs"` or `"answered"` when somebody was first and nothing changed.
-- **`"twoHomes": {}`** in `welcome` means that this server has such matches. In the own room of the first home it has `"waits": "Bob's board"` while the match waits and that home plays at home.
+- **`"twoHomes": {}`** in `welcome` means that this server has such matches.
+- **`"waiting": { "name": "Bob's board", "connected": true }`** in `members` is only there in the first home's own room, while it plays there and its match waits. Without `name` nobody has joined yet. `connected`: a device of the other home is in the room of the match now.
+- **`/api/matches/own`** with `{ home }` says which match that room has: `{ room, names }`, or `{}`. **`"stays": true`** with a new link leaves the devices where they are.
+- Without `TWO_HOMES=on` all of these answer `404` with `"reason": "off"`.
 - `409` has a `reason`: `playing` (only between games), `joined`, `same-name` or `not-here` (the room of a match can't have one itself). `410` is a match that is over, and `404` a wrong room, link or key.
 - After 20 wrong links or keys in a minute, here and in `hello` together, an address gets `429` for each other wrong one until the minute is over. A right one always works. Apart from making a match, all of these count for the 120 requests a minute as well.
 - **Past games:** those of a match also show in the first home's own room, with `"twoHomes": true`, and count in the statistics there. The room of the match only has its own, also after it is closed.

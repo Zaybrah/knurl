@@ -34,11 +34,7 @@
         },
         "twoHomes": {
           "type": "object",
-          "properties": {
-            "waits": {
-              "type": "string"
-            }
-          },
+          "properties": {},
           "additionalProperties": false
         },
         "board": {
@@ -236,6 +232,21 @@
           "required": [
             "id",
             "role",
+            "connected"
+          ],
+          "additionalProperties": false
+        },
+        "waiting": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "connected": {
+              "type": "boolean"
+            }
+          },
+          "required": [
             "connected"
           ],
           "additionalProperties": false
