@@ -60,8 +60,11 @@ export const isInText = (name: string): ReactNode => <b>{name} is in and waits f
 export function IsIn({ code, name }: { code: string; name: string }) {
   const { text, go } = usePlayWith(code, name);
   return (
-    <Banner tone="info" action={{ label: text, onClick: go }}>
+    <Banner tone="info" className="with-button">
       {isInText(name)}
+      <Button variant="ghost" block onClick={go}>
+        {text}
+      </Button>
     </Banner>
   );
 }
