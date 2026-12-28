@@ -1,6 +1,6 @@
 /** The second model that checks which number is the 20 (see extraCheck.ts), with stand-ins for both models. SHOTS=<folder> */
 import { expect, test, type Browser, type Page, type Route } from "@playwright/test";
-import { givesCheck, noProblems, phone, SIZES } from "./camera-phone";
+import { givesCheck, givesUnsureCheck, noProblems, phone, SIZES } from "./camera-phone";
 
 const CHECKS = "Checking which number is the 20.";
 const COULDNT = "The extra check of the 20 couldn't be loaded, so this phone asks you each time.";
@@ -69,6 +69,67 @@ test("never overrules somebody who read another number, until the phone is moved
   expect(await p.note()).toBeNull();
   await p.farther();
   await expect(p.status).toHaveText("Board found", { timeout: 15_000 });
+  await p.ctx.close();
+});
+
+test("remembers after a reload that somebody said 20, until somebody lets it ask again or the phone was turned", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const p = await start(browser, givesUnsureCheck);
+  const twenty = p.camera.getByRole("button", { name: "20", exact: true });
+  const question = p.camera.getByTestId("the-20-question");
+  const said = p.camera.getByTestId("said-twenty");
+  const again = said.getByRole("button", { name: "Ask again" });
+  const kept = () => p.camera.evaluate(() => localStorage.getItem("knurl.the20"));
+  await expect(p.status).toHaveText("Check the 20", { timeout: 30_000 });
+  await expect(said).toHaveCount(0);
+  await p.camera.waitForTimeout(800);
+  await twenty.click();
+  await expect(p.status).toHaveText("Board found");
+  expect(await kept()).not.toBeNull();
+  await p.settings.click();
+  await expect(said).toContainText(
+    /^Somebody said at \d\d:\d\d which number is the 20\. Are all the scores wrong\? Then let the phone ask again\./,
+  );
+  expect((await again.boundingBox())!.height).toBe(48);
+  await noProblems(p.camera, "somebody said it");
+  await said.scrollIntoViewIfNeeded();
+  await p.shot("said");
+
+  // Nobody is asked again, also not for a moment.
+  await p.ctx.addInitScript(() => {
+    const page = Object.assign(window, { asked: false });
+    new MutationObserver(() => {
+      page.asked ||= document.querySelector("[data-testid=the-20-question]") !== null;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.camera.waitForTimeout(3000);
+  expect(await p.camera.evaluate(() => (window as unknown as { asked: boolean }).asked)).toBe(false);
+
+  // All scores are wrong, during a game.
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await p.settings.click();
+  await again.click();
+  await expect(question).toBeFocused();
+  await expect(p.status).toHaveText("Check the 20");
+  await expect(said).toHaveCount(0);
+  expect(await kept()).toBeNull();
+  await p.shot("asks-again");
+  await p.camera.waitForTimeout(8000);
+  await expect(p.status).toHaveText("Check the 20");
+  await twenty.click();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  expect(await kept()).not.toBeNull();
+
+  // The phone was turned while the page was closed: the model that counts finds the same as before.
+  await p.ctx.addInitScript(() => void Object.assign(window, { turned: 36 }));
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Check the 20", { timeout: 30_000 });
+  expect(await kept()).toBeNull();
   await p.ctx.close();
 });
 
