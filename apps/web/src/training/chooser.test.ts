@@ -176,6 +176,53 @@ describe("which moments", () => {
   });
 });
 
+describe("when saving begins in the middle of a visit", () => {
+  it("doesn't say which dart it is, because it never saw the ones before", () => {
+    tap("T19");
+    look(5, 1);
+    dart(2);
+    dart(3);
+    expect(shown()).toEqual([
+      ["dart", 0],
+      ["dart", 0],
+    ]);
+    look(15, 3);
+    takeout();
+    // It has seen those come out, so it knows the next visit from its beginning.
+    dart(1);
+    expect(shown().slice(2)).toEqual([
+      ["out", 0],
+      ["dart", 1, 1],
+    ]);
+  });
+
+  it("says it when nothing is in the score yet, and once it has seen the board empty", () => {
+    dart(1);
+    expect(shown()).toEqual([["dart", 0, 1]]);
+    // On a test evening people can enter a dart before the camera counts it.
+    chooser = start();
+    taken.length = 0;
+    look(5);
+    tap();
+    look(3, 1);
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    expect(shown().at(-1)).toEqual(["dart", 0, 1]);
+  });
+
+  it("doesn't say it either when the detector started again during the visit", () => {
+    look(5);
+    dart(1);
+    chooser.event({ type: "status", status: "starting" }, now);
+    // The first can have been taken out meanwhile.
+    dart(1);
+    expect(shown()).toEqual([
+      ["empty", 0],
+      ["dart", 0, 1],
+      ["dart", 0],
+    ]);
+  });
+});
+
 describe("whose darts are in the board", () => {
   it("never gives darts of an earlier visit to the next player", () => {
     look(5);

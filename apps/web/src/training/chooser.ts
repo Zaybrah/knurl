@@ -46,7 +46,7 @@ export interface Score extends Place {
 
 export interface Choice extends Place {
   why: TrainingReason;
-  /** For a dart the camera counted: which one of the visit. */
+  /** For a dart the camera counted: which one of the visit. Not when that isn't known: see `begun`. */
   dart?: number;
   /** The board wasn't found: the whole middle of the view, without points. */
   whole: boolean;
@@ -87,6 +87,11 @@ export class PictureChooser {
   private wanted: { why: "dart" | "person"; place: Place; dart?: number; since: number } | null = null;
   private saved: Choice | null = null;
   private withoutDarts = 0;
+  /**
+   * It has seen the board empty since saving or the detector began. Until then that can have been in the middle of a
+   * visit, with darts that it never saw.
+   */
+  private begun = false;
   /** The last picture of the empty board. */
   private empty: Choice | null = null;
   /**
@@ -120,7 +125,10 @@ export class PictureChooser {
     this.last = look;
     this.still = before !== null && boardShift(look.calibration, before.calibration) <= STILL_MM;
     this.withoutDarts = look.darts.length === 0 ? this.withoutDarts + 1 : 0;
-    if (this.withoutDarts >= EMPTY_LOOKS) this.unsure = false;
+    if (this.withoutDarts >= EMPTY_LOOKS) {
+      this.unsure = false;
+      this.begun = true;
+    }
     if (!place || !this.still || this.unsure) return;
     if (this.wanted) this.takeWanted(at);
     else if (this.counted > 0) this.keep(at);
@@ -139,11 +147,13 @@ export class PictureChooser {
     if (this.unsure && e.type === "dart") return;
     if (e.type === "dart") {
       if (this.counted === 0) this.dartsOf = this.place;
+      const isKnown = this.begun || (this.place?.darts ?? 0) <= this.counted;
       this.segments.push(e.dart.segment);
       if (!this.place || this.wanted?.why === "person") return;
-      this.wanted = { why: "dart", place: this.place, dart: this.counted, since: at };
+      this.wanted = { why: "dart", place: this.place, ...(isKnown && { dart: this.counted }), since: at };
       if (this.still) this.takeWanted(at);
     } else if (e.type === "takeout") {
+      this.begun = true;
       const kept = this.kept;
       const already = this.saved && same(this.saved, kept) && kept!.at - this.saved.at < SAME_MS;
       this.clear = this.place !== null && same(this.dartsOf, this.place) && this.sawAll(this.place);
@@ -156,7 +166,7 @@ export class PictureChooser {
     } else if (e.status === "starting") {
       this.dartsAreOut();
       this.last = this.gone = null;
-      this.still = false;
+      this.still = this.begun = false;
     }
   }
 
