@@ -1,15 +1,17 @@
 import { isComputer, type GameState, type TurnSummary } from "@knurl/rules";
 import { DartSlots } from "@knurl/ui";
 import type { ComponentProps } from "react";
+import { isOwn } from "../homes";
 
 /**
  * The last visit before this one that a person threw: the one that people may want to correct. The computer's darts can't
- * be. Undefined when the state doesn't hold it, in the first visit after a leg that the computer won.
+ * be, nor those of the other home: `board` says which one this is. Undefined when the state doesn't hold it, in the first
+ * visit after a leg that the computer won.
  */
-export function lastVisitOf(game: GameState): TurnSummary | undefined {
+export function lastVisitOf(game: GameState, board?: number): TurnSummary | undefined {
   // A new leg has only its own turns, and the one that ended the leg before it.
   const before = game.turns.length > 1 ? game.turns.slice(0, -1) : [game.previousTurn];
-  return before.findLast((t) => t && !isComputer(game.log.config, t.player)) ?? undefined;
+  return before.findLast((t) => t && !isComputer(game.log.config, t.player) && isOwn(game, t, board)) ?? undefined;
 }
 
 /** That visit on the remote, with its darts to tap on. Always the same height. */

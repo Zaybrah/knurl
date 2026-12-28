@@ -1,7 +1,8 @@
 import type { GameSnapshot } from "@knurl/protocol";
-import { isComputer, type GameState, type TurnSummary } from "@knurl/rules";
+import { isComputer, turnDarts, type GameState, type TurnSummary } from "@knurl/rules";
 import { lastVisitOf } from "./components/LastVisit";
 import { currentTurn } from "./format";
+import { isOwn } from "./homes";
 
 export type TakenBack =
   /** The last dart of the visit that is on. */
@@ -13,16 +14,27 @@ export type TakenBack =
 
 /**
  * What Undo takes back, as the server does it: nothing of the computer by itself. Null when there is nothing. `totals`:
- * people enter totals, and a Next comes with each. `legs`: those before this one.
+ * people enter totals, and a Next comes with each. `legs`: those before this one. `board`: in a match between two homes only
+ * what is of this one, and only the last thing of all.
  */
-export function takenBack(game: GameState, totals: boolean, legs: GameSnapshot["legs"]): TakenBack | null {
+export function takenBack(
+  game: GameState,
+  totals: boolean,
+  legs: GameSnapshot["legs"],
+  board?: number,
+): TakenBack | null {
   const { config } = game.log;
   const current = currentTurn(game);
+  if (config.boards) {
+    const hasDarts = turnDarts(current) > 0;
+    const last = hasDarts ? current : game.turns.length > 1 ? game.turns.at(-2)! : game.previousTurn;
+    if (!last || !isOwn(game, last, board)) return null;
+  }
   if (!isComputer(config, current.player)) {
     if (current.entered) return { what: "total", turn: current, withNext: false };
     if (current.darts.length > 0) return { what: "dart", turn: current };
   }
-  const last = lastVisitOf(game);
+  const last = lastVisitOf(game, board);
   if (last) {
     return totals && last.entered
       ? { what: "total", turn: last, withNext: true }
