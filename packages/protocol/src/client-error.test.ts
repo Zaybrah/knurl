@@ -18,9 +18,18 @@ describe("client error reports", () => {
     ["/r/K7QP2M/games/g_0123456789ab", "/r/:code/games/:id"],
     ["/r/K7QP2M/two-homes/remote", "/r/:code/two-homes/:role"],
     ["/r/K7QP2M/two-homes/Ann", "other"],
+    ["/m/K7QP2M", "/m/:code"],
+    ["/m/K7QP2M/x", "other"],
     ["/somewhere/else", "other"],
   ])("maps %s to the route pattern %s", (path, pattern) => {
     expect(routePattern(path)).toBe(pattern);
+  });
+
+  it("leaves nothing of the link to a match or the key of a board, which stand behind the #", () => {
+    const text = "at https://knurl.example/m/K7QP2M#se-cret_1 (/r/K7QP2M#se-cret_2) '/r/K7QP2M/remote?x=1#se-cret_3'";
+    expect(scrubPaths(text)).toBe("at https://knurl.example/m/:code (/r/:code) '/r/:code/remote'");
+    // That is how React names its errors.
+    expect(scrubPaths("Minified React error #418")).toBe("Minified React error #418");
   });
 
   it("scrubs game ids, which a hand-typed path can make anything", () => {

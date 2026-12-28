@@ -1,5 +1,9 @@
 import { Camera, ChevronRight, History, Smartphone, Tv } from "lucide-react";
 import { Link } from "wouter";
+import { useEffect, useState } from "react";
+import { JoinQr } from "../components/JoinQr";
+import { atMatch, type AtMatch } from "../matchApi";
+import { matchKey } from "../matchKey";
 import { gamesPath } from "../routes";
 
 const ROLES = [
@@ -20,9 +24,36 @@ const ROLES = [
 
 /** Where a scanned QR code lands: pick what this device does in the room. */
 export function RoomHome({ code }: { code: string }) {
+  const key = matchKey(code);
+  const [at, setAt] = useState<AtMatch | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    // Without an answer it's the page as in any room.
+    if (key)
+      atMatch(code, key).then(
+        (now) => !stopped && setAt(now),
+        () => undefined,
+      );
+    return () => {
+      stopped = true;
+    };
+  }, [code, key]);
+  return <RoomHomeView code={code} at={at} matchKey={key} />;
+}
+
+/** `at`: where this device is, in the room of a match between two homes. `matchKey`: of that board. */
+export function RoomHomeView({
+  code,
+  at,
+  matchKey: key,
+}: {
+  code: string;
+  at: AtMatch | null;
+  matchKey?: string | undefined;
+}) {
   return (
     <main className="phone">
-      <header className="phone-bar">Room {code}</header>
+      <header className="phone-bar">{at ? `Match room ${code} · ${at.names[at.board - 1]}` : `Room ${code}`}</header>
       <h1 className="phone-title">What's this device for?</h1>
       <p className="muted">You can come back here to change it.</p>
       <nav className="stack" aria-label="Roles">
@@ -39,6 +70,15 @@ export function RoomHome({ code }: { code: string }) {
           </Link>
         ))}
       </nav>
+      {/* Not on one that may only throw: that can't let anybody in. */}
+      {at && !at.guest && key && (
+        <section className="stack" aria-label="Another device at your home">
+          <p>
+            <b>Another device at your home?</b> Scan this with it. On a TV, type {code}.
+          </p>
+          <JoinQr code={code} matchKey={key} className="room-qr" />
+        </section>
+      )}
       <Link href={gamesPath(code)} className="k-row">
         <span className="k-row__icon">
           <History aria-hidden="true" />

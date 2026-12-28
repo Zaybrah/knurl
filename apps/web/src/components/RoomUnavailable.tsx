@@ -3,7 +3,9 @@ import { Button } from "@knurl/ui";
 import { useEffect } from "react";
 import { useLocation } from "wouter";
 import { arrives, MOVES_MS, type Move } from "../moving";
+import { knownBoard } from "../matchKey";
 import { reloadToLatest } from "../reload";
+import { MatchOver } from "../screens/JoinMatch";
 import type { ConnectionStatus } from "../useRoom";
 
 type Final = Exclude<ConnectionStatus, "connecting" | "open" | "reconnecting">;
@@ -44,6 +46,7 @@ export function RoomUnavailable({
 }) {
   const [, navigate] = useLocation();
   if (move) return <Moving move={move} role={role} />;
+  if (status === "match-over" && knownBoard(code) === 2) return <MatchOver room={code} />;
   if (status === "outdated") {
     return (
       <main className="phone" data-testid="room-unavailable" data-reason={status}>

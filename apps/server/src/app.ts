@@ -532,6 +532,7 @@ function clientAddress(req: FastifyRequest): string {
 const KNOWN_PATHS = [
   /^\/(join|privacy|training(\/phone)?)?$/,
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?|two-homes\/(scoreboard|remote|camera)))?$/,
+  /^\/m\/:code$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
   /^\/api\/matches(\/(look|join|at|home|back|stop))?$/,
   /^\/api\/client-errors$/,

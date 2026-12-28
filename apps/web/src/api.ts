@@ -24,6 +24,7 @@ export async function roomExists(code: string): Promise<boolean> {
   return true;
 }
 
-export function joinUrl(code: string): string {
-  return `${location.origin}/r/${code}`;
+/** `key`: of a board, for one more device there. Behind the #, so it never goes to a server or into a log. */
+export function joinUrl(code: string, key?: string): string {
+  return `${location.origin}/r/${code}${key ? `#${key}` : ""}`;
 }

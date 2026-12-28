@@ -15,6 +15,7 @@ export const ROUTE_PATTERNS = [
   "/r/:code/games",
   "/r/:code/games/:id",
   "/r/:code/two-homes/:role",
+  "/m/:code",
   "other",
 ] as const;
 export type RoutePattern = (typeof ROUTE_PATTERNS)[number];
@@ -33,6 +34,7 @@ export function routePattern(pathname: string): RoutePattern {
   if (/^\/r\/[^/]+\/games\/?$/.test(pathname)) return "/r/:code/games";
   if (/^\/r\/[^/]+\/games\/[^/]+\/?$/.test(pathname)) return "/r/:code/games/:id";
   if (/^\/r\/[^/]+\/two-homes\/(scoreboard|remote|camera)\/?$/.test(pathname)) return "/r/:code/two-homes/:role";
+  if (/^\/m\/[^/]+\/?$/.test(pathname)) return "/m/:code";
   return "other";
 }
 
@@ -47,8 +49,10 @@ export function scrubPaths(text: string): string {
       .replace(/\/stats\/[^/\s"'?#)]+/g, "/stats/:id")
       // Game ids are random, but a hand-typed one can be anything, a name included.
       .replace(/\/games\/[^/\s"'?#)]+/g, "/games/:id")
-      .replace(/\/(r|rooms)\/[A-Za-z0-9]{4,12}(?=[/\s"'?#)]|$)/g, "/$1/:code")
+      .replace(/\/(r|rooms|m)\/[A-Za-z0-9]{4,12}(?=[/\s"'?#)]|$)/g, "/$1/:code")
       .replace(/\?[^\s"')]*/g, "")
+      // Behind it can stand the link to a match, or the key of a board.
+      .replace(/(\/[rm]\/:code[^\s"'?#)]*)#[^\s"')]*/g, "$1")
   );
 }
 

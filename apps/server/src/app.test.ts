@@ -319,6 +319,7 @@ describe("server", () => {
       "/r/ABCDEF/games",
       "/r/ABCDEF/games/g_0123456789ab",
       "/r/ABCDEF/two-homes/remote",
+      "/m/ABCDEF",
     ]) {
       expect(await get(page)).toEqual([200, "text/html", true]);
     }

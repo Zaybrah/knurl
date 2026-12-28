@@ -13,7 +13,10 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  for (const room of ["MATCH", "NEXT"]) forgetMatch(room);
+  for (const room of ["MATCH", "NEXT"]) {
+    forgetMatch(room);
+    keepBoard(room, 0);
+  }
   vi.unstubAllGlobals();
 });
 const goes = (role: "scoreboard" | "remote" | "camera", key = "key-1", justCame = false) =>

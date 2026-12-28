@@ -37,6 +37,17 @@ async function ask<T>(path: string, body: object): Promise<T> {
 
 export const makeMatch = (home: string, name: string) =>
   ask<{ room: string; key: string; link: string }>("", { home, name });
+export interface LookedAt {
+  /** Of the first board, and of the other one once somebody has joined. */
+  name: string;
+  other?: string;
+  joined: boolean;
+  closed: boolean;
+}
+export const lookAtMatch = (room: string, link: string) => ask<LookedAt>("/look", { room, link });
+/** `leaves`: the match that this home made itself, and that nobody has joined. */
+export const joinMatch = (room: string, link: string, name: string, leaves?: { room: string; key: string }) =>
+  ask<{ key: string }>("/join", { room, link, name, ...(leaves && { leaves }) });
 export const atMatch = (room: string, key: string) => ask<AtMatch>("/at", { room, key });
 export const playAtHome = (room: string, key: string) => ask<void>("/home", { room, key });
 export const backToMatch = (home: string) => ask<void>("/back", { home });
