@@ -53,6 +53,13 @@ export class TrainingCamera {
   /** Goes up when saving is turned off: a picture that is still being made then is thrown away. */
   private round = 0;
   private allowed = false;
+  /** Nothing may be made yet, but it goes on following the darts: see PictureChooser. */
+  private follows = false;
+  /**
+   * Pictures from after the server's last message. By then this phone may be gone for the room, without knowing it: they
+   * only go to the outbox once the server is heard again, and everyone is still told.
+   */
+  private unsure: ((told: boolean) => void)[] = [];
   /** Where this phone is, in a match between two homes. */
   private board: number | undefined;
 
@@ -74,18 +81,29 @@ export class TrainingCamera {
     this.chooser = new PictureChooser(hands);
   }
 
-  /** Whether pictures may be made now: only while everyone can be told, and it can be turned off. */
-  allow(allowed: boolean): void {
+  /**
+   * Whether pictures may be made now: only while everyone is told, and it can be turned off. `follows`: they can't yet,
+   * but this phone hears of everything in the game, so it can keep up whose darts are in the board. Nothing is drawn then.
+   */
+  allow(allowed: boolean, follows = false): void {
     this.allowed = allowed;
+    this.follows = follows;
     // At once: something can be seen before the next look.
-    if (!allowed) this.guard(() => this.chooser.pause());
+    if (allowed) return;
+    this.settle(false);
+    this.guard(() => (follows ? this.chooser.follow() : this.chooser.pause()));
+  }
+
+  private settle(told: boolean): void {
+    for (const settle of this.unsure.splice(0)) settle(told);
   }
 
   /** `frame`: exactly what the model looked at. The video itself has moved on by then. */
   look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
     this.guard(() => {
-      if (!this.allowed || !this.outbox.takes()) return this.chooser.pause();
+      if (!(this.allowed || this.follows) || !this.outbox.takes()) return this.chooser.pause();
       if (!frame) return;
+      if (!this.allowed) return this.chooser.look(look, place(), performance.now(), false);
       this.frame = frame;
       this.size = look.frame;
       this.chooser.look(look, place(), performance.now());
@@ -98,6 +116,7 @@ export class TrainingCamera {
 
   received(m: ServerMessage): void {
     if (m.type === "welcome") this.board = m.board;
+    this.settle(true);
     this.guard(() => {
       const place = changedByPerson(m, this.board);
       if (place) this.chooser.person(place, performance.now());
@@ -158,14 +177,15 @@ export class TrainingCamera {
     const { why, game, turn, dart, whole, moved, look } = choice;
     const at = Date.now() - Math.round(performance.now() - choice.at);
     const { round } = this;
+    const told = new Promise<boolean>((resolve) => this.unsure.push(resolve));
     // The canvas is copied at once, so the next picture can be drawn in it.
     canvas.toBlob(
       (blob) => {
         if (!blob) return this.failed(new Error("A training picture couldn't be made"));
         blob
           .arrayBuffer()
-          .then((jpeg) => {
-            if (round !== this.round) return;
+          .then(async (jpeg) => {
+            if (!(await told) || round !== this.round) return;
             return this.outbox.add({
               info: {
                 ...{

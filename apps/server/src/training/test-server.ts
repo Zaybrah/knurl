@@ -159,6 +159,8 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
         game: "g_first",
         turn: 0,
         why: "dart" as const,
+        // A phone says that of each dart it counted, unless saving began in the middle of the visit.
+        ...((info.why ?? "dart") === "dart" && !("dart" in info) && { dart: 1 }),
         age: 0,
         board: [point, point, point, point],
       },

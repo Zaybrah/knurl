@@ -118,6 +118,8 @@ async function open(page: Page) {
         }
       }
       if (failures.length > 0) throw failures[0];
+      // It is only sent once the server is heard after it.
+      camera.received({ type: "pong" });
       const { info, jpeg } = await picture;
       // Its own size and pixels, without the browser turning or resizing anything.
       const bitmap = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));

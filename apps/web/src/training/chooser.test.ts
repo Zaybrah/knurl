@@ -17,8 +17,12 @@ let now: number;
 let place: Score | null;
 let board: Point[] | null;
 let chooser: PictureChooser;
+/** Everyone in the room is told, so pictures may be made. */
+let makes: boolean;
+/** The model takes something on the edge of the board for a dart, in every look. */
+let print: boolean;
 beforeEach(() => {
-  [taken, kept, still, now] = [[], [], true, 0];
+  [taken, kept, still, now, makes, print] = [[], [], true, 0, true, false];
   place = { game: "g1", turn: 0, darts: 0, segments: [] };
   board = seenAt();
   const saved = new Map<string, string>();
@@ -46,12 +50,15 @@ function look(times: number, darts = 0) {
     const result: Look = {
       boardFound: board !== null,
       calibration: (board ?? seenAt()).map((p) => ({ ...p, confidence: board ? 0.9 : 0.01 })),
-      darts: Array.from({ length: board ? darts : 0 }, (_, n) => ({
-        ...{ x: 900 + 20 * n, y: 500, segment: "S20" as const, confidence: 0.9 },
-      })),
+      darts: [
+        ...Array.from({ length: board ? darts : 0 }, (_, n) => ({
+          ...{ x: 900 + 20 * n, y: 500, segment: "S20" as const, confidence: 0.9 },
+        })),
+        ...(board && print ? [{ x: 960, y: 250, segment: "MISS" as const, confidence: 0.7 }] : []),
+      ],
       frame: FRAME,
     };
-    chooser.look(result, place, now);
+    chooser.look(result, place, now, makes);
   }
 }
 /** A dart that lands: it counts at the third look. */
@@ -163,6 +170,14 @@ describe("which moments", () => {
     expect(taken.filter((c) => c.why === "dart")).toHaveLength(1);
   });
 
+  it("takes a dart that hides another one", () => {
+    look(5);
+    dart(1);
+    look(3, 1);
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    expect(shown().at(-1)).toEqual(["dart", 0, 2]);
+  });
+
   it("calls two darts in one look the second", () => {
     look(5);
     look(3, 2);
@@ -173,6 +188,228 @@ describe("which moments", () => {
       ["dart", 0, 1],
       ["dart", 0, 2],
     ]);
+  });
+});
+
+describe("when saving begins in the middle of a visit", () => {
+  it("doesn't say which dart it is, because it never saw the ones before", () => {
+    tap("T19");
+    look(5, 1);
+    dart(2);
+    dart(3);
+    expect(shown()).toEqual([
+      ["dart", 0],
+      ["dart", 0],
+    ]);
+    look(30, 3);
+    takeout();
+    // It has seen those come out, so it knows the next visit from its beginning.
+    dart(1);
+    expect(shown().slice(2)).toEqual([
+      ["out", 0],
+      ["dart", 1, 1],
+    ]);
+  });
+
+  it("doesn't say it with nothing in the score either: it can be a dart of the visit before", () => {
+    dart(1);
+    expect(shown()).toEqual([["dart", 0]]);
+  });
+
+  it("says it once it has seen the board empty, also when somebody entered the dart before the camera counts it", () => {
+    look(5);
+    tap();
+    look(3, 1);
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    expect(shown().at(-1)).toEqual(["dart", 0, 1]);
+  });
+
+  it("doesn't say it either when the detector started again during the visit", () => {
+    look(5);
+    dart(1);
+    chooser.event({ type: "status", status: "starting" }, now);
+    // The first can have been taken out meanwhile.
+    dart(1);
+    expect(shown()).toEqual([
+      ["empty", 0],
+      ["dart", 0, 1],
+      ["dart", 0],
+    ]);
+  });
+});
+
+describe("with print on the board that the model takes for a dart", () => {
+  beforeEach(() => void (print = true));
+  /** The phone counted a dart while nothing was made, so it doesn't know whose that is. */
+  const lost = () => {
+    look(5);
+    chooser.pause();
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    tap();
+  };
+
+  it("begins again once the darts are out, and not only after a reload", () => {
+    lost();
+    look(20, 1);
+    expect(shown()).toEqual([]);
+    takeout();
+    dart(1);
+    expect(shown()).toEqual([["dart", 1, 1]]);
+  });
+
+  it("waits until the detector says that they are out: it can be a real dart in that place", () => {
+    lost();
+    next();
+    look(50);
+    dart(1);
+    expect(shown()).toEqual([]);
+  });
+
+  it("isn't misled when the darts of one visit come out, and one of another stays", () => {
+    lost();
+    look(5, 1);
+    chooser.event({ type: "takeout" }, now);
+    next();
+    dart(2);
+    expect(shown()).toEqual([]);
+  });
+
+  it("isn't misled either when they come out while it doesn't look", () => {
+    lost();
+    chooser.event({ type: "takeout" }, now);
+    next();
+    dart(2);
+    expect(shown()).toEqual([]);
+  });
+
+  it("makes no picture of an empty board: it can be a dart", () => {
+    look(50);
+    expect(shown()).toEqual([]);
+  });
+});
+
+describe("before everyone is told", () => {
+  beforeEach(() => {
+    makes = false;
+    look(5);
+  });
+
+  it("makes and keeps nothing, and then still takes the dart that is in the board, but not of the first look", () => {
+    dart(1);
+    look(30, 1);
+    expect([taken, kept]).toEqual([[], []]);
+    makes = true;
+    // The phone can have made this frame before that.
+    look(1, 1);
+    expect([taken, kept]).toEqual([[], []]);
+    look(1, 1);
+    expect(shown()).toEqual([["dart", 0, 1]]);
+    expect(taken[0]!.at).toBe(now);
+    // And from here on everything is as always.
+    dart(2);
+    look(30, 2);
+    takeout();
+    expect(shown().slice(1)).toEqual([
+      ["dart", 0, 2],
+      ["out", 0],
+    ]);
+  });
+
+  it("takes one picture when more darts were counted, with the number of the last one", () => {
+    dart(1);
+    dart(2);
+    makes = true;
+    look(20, 2);
+    expect(shown()).toEqual([["dart", 0, 2]]);
+  });
+
+  it("waits for 10 seconds, and after that only takes what comes next", () => {
+    dart(1);
+    look(98, 1);
+    makes = true;
+    look(2, 1);
+    expect(shown()).toEqual([["dart", 0, 1]]);
+
+    [chooser, taken.length, makes] = [start(), 0, false];
+    dart(2);
+    look(99, 2);
+    makes = true;
+    look(30, 2);
+    expect(shown()).toEqual([]);
+    takeout();
+    expect(shown()).toEqual([["out", 0]]);
+  });
+
+  it("takes nothing when the next player is up by then", () => {
+    dart(1);
+    next();
+    makes = true;
+    look(50, 1);
+    expect(shown()).toEqual([]);
+  });
+
+  it("takes nothing while someone takes them out, or when they are out", () => {
+    dart(1);
+    dart(2);
+    makes = true;
+    look(5, 1);
+    expect(shown()).toEqual([]);
+    // It was only an arm.
+    look(1, 2);
+    expect(shown()).toEqual([["dart", 0, 2]]);
+
+    [chooser, taken.length, makes] = [start(), 0, false];
+    dart(1);
+    takeout();
+    makes = true;
+    look(10);
+    dart(1);
+    expect(shown()).toEqual([["dart", 1, 1]]);
+  });
+
+  it("begins again when it may not make any for a while, without what it kept", () => {
+    makes = true;
+    look(5);
+    dart(1);
+    look(30, 1);
+    expect(kept.length).toBeGreaterThan(0);
+    const before = taken.length;
+    chooser.follow();
+    // Seen in the last look, before the next one.
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    makes = false;
+    look(5);
+    chooser.event({ type: "takeout" }, now);
+    expect(taken).toHaveLength(before);
+  });
+
+  it("counts the ten seconds without a board again when it stopped only between two looks", () => {
+    makes = true;
+    look(3);
+    board = null;
+    look(99);
+    chooser.follow();
+    // This frame can be from before everyone was told again.
+    look(5);
+    expect(taken.filter((c) => c.whole)).toEqual([]);
+    look(97);
+    expect(taken.filter((c) => c.whole)).toHaveLength(1);
+  });
+
+  it("doesn't look whether the picture is still, and counts the ten seconds without a board from then on", () => {
+    board = null;
+    const asked = vi.fn(() => true);
+    chooser = new PictureChooser({
+      ...{ take: (c) => taken.push(c), keep: (c) => kept.push(c), takeKept: () => undefined },
+      ...{ isStill: asked, countWhole: () => true },
+    });
+    look(200);
+    expect(asked).not.toHaveBeenCalled();
+    makes = true;
+    look(99);
+    expect(taken).toEqual([]);
+    look(3);
+    expect(shown()).toEqual([["no-board", 0, "whole"]]);
   });
 });
 
