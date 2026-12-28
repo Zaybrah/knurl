@@ -280,6 +280,21 @@ test("a phone that came in with the QR code of the match hears where to go", asy
   const typeIt = screen.getByText("To go there too, type the code that's on them.");
   await expect(typeIt).toBeVisible();
   await lobbyFits(screen);
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await screen.setViewportSize({ width, height });
+    const lines = await screen.locator(".tv-bar .k-banner > :not(.k-banner__dot)").evaluateAll((parts) =>
+      parts.map((e) => {
+        const text = document.createRange();
+        text.selectNodeContents(e);
+        return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size;
+      }),
+    );
+    expect(lines, `${width}: the message and the link`).toEqual([1, 1]);
+  }
   await noProblems(screen, "a TV stays behind");
   await shot(screen, "tv-behind");
   await connected(g.ann);
