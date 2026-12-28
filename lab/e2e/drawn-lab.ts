@@ -3,7 +3,7 @@
  * save as a picture can end up in a pull request.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser } from "@playwright/test";
@@ -160,8 +160,10 @@ export async function drawnLab(browser: Browser, port: number): Promise<DrawnLab
     server.on("exit", (code) => reject(new Error(`the Lab stopped: ${code}`)));
   });
   const url = `http://127.0.0.1:${port}/`;
+  // As the page of this build would send it: another version is refused.
+  const detector = /detector: "([0-9a-f]{12})"/.exec(readFileSync("dist/main.mjs", "utf8"))![1]!;
   for (const { model, picture, seen } of looks) {
-    const query = new URLSearchParams({ model: sha256(`model ${MODELS[model]}`), picture });
+    const query = new URLSearchParams({ model: sha256(`model ${MODELS[model]}`), picture, detector });
     const res = await fetch(`${url}api/seen?${query}`, { method: "PUT", body: JSON.stringify(seen) });
     if (!res.ok) throw new Error(await res.text());
   }
