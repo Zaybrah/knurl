@@ -359,6 +359,83 @@ describe("the darts", () => {
   });
 });
 
+describe("a light that shines into the lens", () => {
+  /** Measured each second, as before a game. */
+  const lamp = () => {
+    const h = new SpotHints();
+    let at = 0;
+    const measured = (light: number, dark: number, times: number, black: number | null = dark) => {
+      for (let i = 0; i < times; i++) h.lit({ light, dark, noise: 1, black }, (at += 1100));
+      return h.spot().glare;
+    };
+    return { h, measured };
+  };
+
+  it("is told after 2 seconds in a row, and goes after 3 seconds without", () => {
+    const { measured } = lamp();
+    expect(measured(200, 130, 2)).toBe("unknown");
+    expect(measured(200, 130, 1)).toBe("better");
+    expect(measured(200, 60, 3)).toBe("better");
+    // It starts counting again.
+    expect(measured(200, 130, 1)).toBe("better");
+    expect(measured(200, 60, 3)).toBe("better");
+    expect(measured(200, 60, 1)).toBe("good");
+  });
+
+  it("isn't told for somebody who walks past", () => {
+    const { measured } = lamp();
+    measured(200, 60, 4);
+    for (let i = 0; i < 5; i++) {
+      expect(measured(200, 130, 2)).toBe("good");
+      expect(measured(200, 60, 1)).toBe("good");
+    }
+  });
+
+  it("is a picture in which the dark segments are pale, not a dim one", () => {
+    // Exactly 0.6 times as bright, a little more, and a little more but not bright.
+    expect(lamp().measured(200, 120, 9)).toBe("good");
+    expect(lamp().measured(200, 121, 9)).toBe("better");
+    expect(lamp().measured(160, 100, 9)).toBe("good");
+    expect(lamp().measured(160, 101, 9)).toBe("better");
+    expect(lamp().measured(40, 30, 9)).toBe("good");
+    // Between the two limits nothing changes.
+    const { measured } = lamp();
+    measured(200, 130, 3);
+    expect(measured(200, 115, 9)).toBe("better");
+    expect(measured(200, 109, 4)).toBe("good");
+  });
+
+  it("isn't a board with pale segments: the ring around them is still black", () => {
+    expect(lamp().measured(200, 150, 9, 30)).toBe("good");
+    expect(lamp().measured(200, 150, 9, 100)).toBe("good");
+    expect(lamp().measured(200, 150, 9, 101)).toBe("better");
+    // Without the ring in the picture nobody can tell.
+    expect(lamp().measured(200, 150, 9, null)).toBe("good");
+  });
+
+  it("isn't a reason to move the phone during a game, and starts again with the others", () => {
+    const { h, measured } = lamp();
+    let told = 0;
+    h.subscribe(() => told++);
+    expect(measured(200, 130, 3)).toBe("better");
+    expect([h.current(), told]).toEqual([null, 1]);
+    h.restart();
+    expect([h.spot().glare, told]).toEqual(["unknown", 2]);
+    expect(measured(200, 130, 2)).toBe("unknown");
+  });
+
+  it("isn't told after something went wrong with the drawing", () => {
+    const board = new DrawnBoard();
+    const measured = () => {
+      for (let at = 0; at < 5000; at += 1100) board.lit({ light: 200, dark: 130, noise: 1, black: 130 }, at);
+      return board.hints.spot().glare;
+    };
+    expect(measured()).toBe("better");
+    board.takeAway();
+    expect(measured()).toBe("unknown");
+  });
+});
+
 describe("hints for a better spot", () => {
   /** At `size` of the picture, seen from `angle` degrees, and so many pixels from the middle. */
   const hints = () => {
@@ -390,7 +467,8 @@ describe("hints for a better spot", () => {
           const see = camera(angle, { metres: (1200 * 340) / 1080 / size / 1000, middle });
           h.seen(CALIBRATION_MM.map(see), FRAME, at);
         }
-        return Object.values(h.spot()).join(" ");
+        const { "cut-off": cutOff, far, steep } = h.spot();
+        return [cutOff, far, steep].join(" ");
       },
     };
   };

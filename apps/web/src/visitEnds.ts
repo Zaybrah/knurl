@@ -124,7 +124,8 @@ export function visitEnds() {
       const { command, by, noDart } = m.cause;
       // Seen in the last moment of the turn of the other home, and the server counts it in this one.
       if (command.type === "throw" && command.source !== "manual" && by.clientId === me && began === now.turn) {
-        if (over !== null) {
+        // Not when somebody ended the visit since, with Darts out or because the board is empty.
+        if (over === now.turn - 1) {
           over = null;
           for (const c of counts) c.visitBack();
         }
