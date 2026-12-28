@@ -98,9 +98,9 @@ test("while the other home throws the phone waits, and its board and buttons are
 test("a phone that isn't at a board counts nothing", async ({ browser }) => {
   const p = await match(browser, { chose: "manual", size: "320x568", hasKey: false });
   await expect(p.bar).toContainText("Room");
-  await expect(p.camera.locator("#camera-says")).toHaveText("Not counting yet");
-  await expect(p.camera.locator(".does-it-count")).toHaveText("Choose your board first.");
-  await expect(p.camera.getByRole("button", { name: "Miss", exact: true })).toBeDisabled();
+  // It asks where it is, and there is nothing to tap on until it knows.
+  await expect(p.camera.getByRole("heading", { name: "Which board are you at?" })).toBeVisible();
+  await expect(p.camera.getByRole("button", { name: "Miss", exact: true })).toHaveCount(0);
   await p.shot("no-board");
   await p.ctx.close();
 });

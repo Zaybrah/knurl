@@ -31,9 +31,21 @@ export function JoinMatch({ room }: { room: string }) {
     };
   }, [room, link, navigate]);
 
-  const own = ownMatch();
-  const ownKey = own && own !== room && keptLink(own) ? matchKey(own) : undefined;
-  const leaves = own && ownKey ? { room: own, key: ownKey } : undefined;
+  /** The match that this home made itself, as long as nobody has joined that one. */
+  const [leaves, setLeaves] = useState<{ room: string; key: string } | undefined>();
+  useEffect(() => {
+    const own = ownMatch();
+    const [key, itsLink] = own && own !== room ? [matchKey(own), keptLink(own)] : [];
+    if (!own || !key || !itsLink) return;
+    let stopped = false;
+    lookAtMatch(own, itsLink).then(
+      ({ joined, closed }) => !stopped && !joined && !closed && setLeaves({ room: own, key }),
+      () => undefined,
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [room]);
   return (
     <JoinMatchView
       {...{ room, found, state, leavesOwn: leaves !== undefined }}

@@ -1,4 +1,11 @@
-import { AtBoardSchema, BackToMatchSchema, JoinMatchSchema, LookAtMatchSchema, MakeMatchSchema } from "@knurl/protocol";
+import {
+  AtBoardSchema,
+  BackToMatchSchema,
+  JoinMatchSchema,
+  LookAtMatchSchema,
+  MakeMatchSchema,
+  TakeOutSchema,
+} from "@knurl/protocol";
 import type { FastifyError, FastifyPluginCallback, FastifyReply, FastifyRequest } from "fastify";
 import { randomRoomCode, type Hub } from "./hub";
 import type { JoinGate } from "./join-limit";
@@ -36,6 +43,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   });
   const isPlaying = (room: string) => store.currentGame(room)?.status === "active";
   const PLAYING = "You can do this between games";
+  const ONLY_THROWS = "This phone can only throw in this match.";
 
   /** Only wrong keys and links are limited. A right one works always: others at that address may have tried wrong ones. */
   const wrong = (req: FastifyRequest, reply: FastifyReply) => {
@@ -128,7 +136,19 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     if (!at) return reply;
     const [first, second] = matches.boards(at.room)!;
     const names = [first!.name, second!.name || null];
-    return { board: at.board, names, playing: isPlaying(at.room), ...(at.isGuest && { guest: true }) };
+    const letIn = at.isGuest ? undefined : matches.guest(at.room);
+    const playing = isPlaying(at.room);
+    return { board: at.board, names, playing, ...(at.isGuest && { guest: true }), ...(letIn && { letIn }) };
+  });
+
+  app.post("/out", (req, reply) => {
+    const at = atBoard(req, reply, true);
+    if (!at) return reply;
+    if (at.isGuest) return refuse(reply, 403, ONLY_THROWS);
+    const body = bodyOf(TakeOutSchema, req, reply);
+    if (!body) return reply;
+    hub.takeGuestOut(at.room, at.board, body.guest);
+    return reply.code(204).send();
   });
 
   app.post("/home", (req, reply) => {
@@ -153,7 +173,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   app.post("/stop", (req, reply) => {
     const at = atBoard(req, reply);
     if (!at) return reply;
-    if (at.isGuest) return refuse(reply, 403, "This phone can only throw in this match.");
+    if (at.isGuest) return refuse(reply, 403, ONLY_THROWS);
     matches.close(at.room);
     hub.closeMatch(at.room);
     return reply.code(204).send();

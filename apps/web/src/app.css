@@ -38,6 +38,48 @@ a {
   width: 200px;
   height: 200px;
 }
+button.board-row {
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.board-question {
+  display: grid;
+  gap: var(--k-space-3);
+  padding: var(--k-space-4);
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+}
+.board-question p {
+  margin: 0;
+}
+/* In the place of the bar. */
+.board-question.is-tv {
+  flex: 1;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  /* It can be higher than the bar. Then it goes down, into the free space above the stage. */
+  align-self: start;
+  z-index: 1;
+  column-gap: calc(var(--k-u) * 32);
+  margin-top: calc(var(--k-u) * 8);
+  padding: calc(var(--k-u) * 8) calc(var(--k-u) * 24);
+  color: var(--k-ink);
+  font-size: var(--k-tv-text);
+  line-height: 1.25;
+}
+.board-question.is-tv .stack {
+  gap: calc(var(--k-u) * 8);
+}
+.tv .board-question.is-tv .stack .tv-btn {
+  min-height: calc(var(--k-u) * 60);
+}
+.board-question.is-tv .row {
+  flex-wrap: nowrap;
+}
 .moving {
   display: grid;
   place-items: center;

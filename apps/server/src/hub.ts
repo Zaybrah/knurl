@@ -44,7 +44,7 @@ import {
 import { CameraVisits, throwsAt, type Question } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
 import type { JoinGate } from "./join-limit";
-import { AskLimit, type Denied } from "./ask-limit";
+import { AskLimit, MAX_NOES, type Denied } from "./ask-limit";
 import { keyId, type Guest } from "./matches";
 import { MinuteLimit } from "./minute-limit";
 import type { Store } from "./store";
@@ -470,6 +470,13 @@ export class Hub {
     room.asking.unref();
   }
 
+  /** What a device hears that comes in from this address. Nothing about a no for another one that is still there beside it. */
+  private deniedAt(room: Room, address: string): Denied | undefined {
+    const no = this.asks.denied(room.code, address);
+    const isAbout = (d: Device) => d.address === address && d.denied?.isSaid === true;
+    return no && no.times < MAX_NOES && [...room.members.values()].some(isAbout) ? undefined : no;
+  }
+
   /** Whether this device can ask for a board now: see AskLimit. */
   private mayAsk(room: Room, device: Device): boolean {
     const { address, since } = device;
@@ -497,6 +504,31 @@ export class Hub {
       this.broadcastMembers(room);
     }
     return true;
+  }
+
+  /** Board `by` says that this device is theirs, or takes it out. Nothing when somebody has answered already. */
+  private answerAboutGuest(room: Room, by: number, id: string, ours: boolean): void {
+    const guest = this.matches!.guest(room.code);
+    const theirs = [...room.members.values()].filter((d) => d.isGuest);
+    if (guest?.id !== id) return this.broadcastMembers(room);
+    if (ours) {
+      if (this.matches!.accept(room.code, id)) for (const d of theirs) d.isGuest = false;
+    } else if (this.matches!.takeOut(room.code, id)) {
+      this.asks.tookOut(room.code, id, by);
+      theirs.forEach(goAway);
+      for (const d of room.members.values())
+        if (canAnswer(d) && d.member.board !== by) d.conn.send({ type: "board.out", role: guest.role });
+    }
+    this.lookWhoAnswersLater(room);
+    this.broadcastMembers(room);
+    this.tellAsides(room);
+  }
+
+  /** Board `by` takes that device out, on a page that isn't connected to the room. */
+  takeGuestOut(code: string, by: number, id: string): void {
+    const room = this.rooms.get(code);
+    if (room) this.answerAboutGuest(room, by, id, false);
+    else if (this.matches!.takeOut(code, id)) this.asks.tookOut(code, id, by);
   }
 
   /** Where the devices of this home play now: in the room of a match, or null when that is here. */
@@ -691,7 +723,7 @@ export class Hub {
           };
           // A new number, so what a camera made before this is always older.
           room.seq++;
-          const denied = board === undefined && this.boardsOf(room) ? this.asks.denied(room.code, address) : undefined;
+          const denied = board === undefined && this.boardsOf(room) ? this.deniedAt(room, address) : undefined;
           room.members.set(member.clientId, {
             ...{ conn, member, joined: room.seq, moves: msg.moves === true, address, since: this.now(), denied },
             leave: () => session.close(),
@@ -774,20 +806,7 @@ export class Hub {
           // Whoever let it in can take it out again, but only the other home can say that it is theirs.
           if (!this.boardsOf(room) || !canAnswer(me) || (msg.ours && member.board !== OTHER_HOME))
             return error("forbidden", "Somebody at that board has to say it", msg.id);
-          const guest = this.matches!.guest(room.code);
-          const theirs = [...room.members.values()].filter((d) => d.isGuest);
-          if (guest?.id !== msg.guest) return this.broadcastMembers(room);
-          if (msg.ours) {
-            if (this.matches!.accept(room.code, guest.id)) for (const d of theirs) d.isGuest = false;
-          } else if (this.matches!.takeOut(room.code, guest.id)) {
-            this.asks.tookOut(room.code, guest.id, member.board!);
-            theirs.forEach(goAway);
-            for (const d of room.members.values())
-              if (canAnswer(d) && d.member.board !== member.board) d.conn.send({ type: "board.out", role: guest.role });
-          }
-          this.lookWhoAnswersLater(room);
-          this.broadcastMembers(room);
-          return this.tellAsides(room);
+          return this.answerAboutGuest(room, me.member.board, msg.guest, msg.ours);
         }
         if (msg.type === "camera.status") {
           if (member.role !== "camera") return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);

@@ -19,12 +19,16 @@ import { PlayerScore } from "../components/PlayerScore";
 import { GameSetup } from "../components/GameSetup";
 import { LastVisit, lastVisitOf } from "../components/LastVisit";
 import { OnlyThrows } from "../components/OnlyThrows";
+import { BoardChoice } from "../components/BoardChoice";
+import { boardQuestion } from "../components/BoardQuestionBox";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
+import { TakeOut } from "../components/TakeOut";
 import { TotalPad } from "../components/TotalPad";
 import { TwoHomesLink } from "../components/TwoHomesLink";
 import { computersTurn, remoteSays } from "../computersTurn";
 import { cut } from "../askFirst";
+import { canShow, tookOutText } from "../boardTexts";
 import { dartMissing, peopleFinish, useAfter } from "../counting";
 import { isElsewhere } from "../elsewhere";
 import {
@@ -181,6 +185,8 @@ export function Remote({ code }: { code: string }) {
     long?: boolean;
   } | null>(null);
   const [toastHeld, setToastHeld] = useState(false);
+  /** Without a board, only to see the score. */
+  const [watches, setWatches] = useState(false);
   const lastVisitHidden = useMedia(LAST_VISIT_HIDDEN);
   const [typed, setTyped] = useState("");
   const [typedError, setTypedError] = useState(false);
@@ -244,6 +250,17 @@ export function Remote({ code }: { code: string }) {
     const waiting = room.pending.length > 0 ? countQueued(room.pending.map((e) => e.command)) : undefined;
     return <RoomUnavailable code={code} status={room.status} move={room.move} role="remote" waiting={waiting} />;
   }
+  const isNowhere = room.boards !== null && room.board === undefined;
+  if (isNowhere && !(watches && game && !game.finished))
+    return (
+      <BoardChoice
+        {...{ code, room }}
+        role="remote"
+        onWatch={game && !game.finished ? () => setWatches(true) : undefined}
+      />
+    );
+  const asked = boardQuestion(room);
+  const question = asked && canShow(asked.question, game, room.board) ? asked.box : null;
   const connected = room.status === "open";
   // Offline after having joined: taps are kept and sent once the connection is back.
   const offline = room.status === "reconnecting" && snapshot !== null;
@@ -278,6 +295,7 @@ export function Remote({ code }: { code: string }) {
         {region}
         <main className="phone">
           <PhoneBar code={code} room={room} />
+          {question}
           {(room.testEvening || test.ended) && (
             <Banner tone="info">
               {room.testEvening ? remoteTestText(room.members).banner : testEnded(room.members)}
@@ -527,6 +545,8 @@ export function Remote({ code }: { code: string }) {
               : `${gameLabel(game.log.config).split(" · ")[0]}${game.legsToWin > 1 ? ` · Leg ${game.leg + 1}` : ""}`
           }
         />
+        {question}
+        {isNowhere && <Button onClick={() => setWatches(false)}>Choose a board</Button>}
         <div className="remote-head" data-testid="remote-player">
           <div>
             <div className="remote-name row">
@@ -802,6 +822,16 @@ export function Remote({ code }: { code: string }) {
           )}
           <details>
             <summary className="label">Game options</summary>
+            {other && room.guest && room.board === 1 && (
+              <TakeOut
+                role={room.guest.role}
+                name={other.name}
+                onOut={() => {
+                  room.send({ type: "board.guest", guest: room.guest!.id, ours: false });
+                  room.tell(tookOutText(room.guest!.role, room.boards, 1));
+                }}
+              />
+            )}
             {by === null ? (
               <Button
                 variant="danger"

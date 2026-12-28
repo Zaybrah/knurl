@@ -33,21 +33,25 @@ export function keepMatchKey(room: string, key: string): void {
   write("offer", room, null);
 }
 
+/** The key doesn't work any more: somebody took this device out, or it made way for newer ones. */
+export const dropMatchKey = (room: string) => write("key", room, null);
+
 /** A key for the board of its own home, for a phone that moved along. It can stand at the other board, so somebody says first. */
 export const offeredKey = (room: string) => read("offer", room);
 export const offerKey = (room: string, key: string) => write("offer", room, key);
 
 /** Where the server said that this device is with its key. */
 export const knownBoard = (room: string) => Number(read("board", room) ?? 0) || undefined;
-export const keepBoard = (room: string, board: number) => write("board", room, `${board}`);
+export const keepBoard = (room: string, board: number | null) =>
+  write("board", room, board === null ? null : `${board}`);
 
 /** The own room of this home, for the way back. The server never says which one it is. */
 export const homeOf = (room: string) => read("home", room);
 export const keepHome = (room: string, home: string) => write("home", room, home);
 
-/** The link for the other home, for as long as nobody has joined. The server shows it once. */
+/** The link for the other home. The server shows it once, and they need it to find the games again: they can lose it. */
 export const keptLink = (room: string) => read("link", room);
-export const keepLink = (room: string, link: string | null) => write("link", room, link);
+export const keepLink = (room: string, link: string) => write("link", room, link);
 
 /** The match that somebody made here last. Another link can be joined while nobody has joined this one. */
 export const ownMatch = () => read("own", "match");

@@ -58,7 +58,7 @@ export function PhoneBar({
         </Banner>
       )}
       {room.error && <Banner tone="bad">{room.error}</Banner>}
-      {room.arrived && <Banner tone="info">{room.arrived}</Banner>}
+      {room.notice && <Banner tone="info">{room.notice}</Banner>}
     </>
   );
 }
@@ -261,10 +261,13 @@ export function DeviceDots({
 export function TvBar({
   room,
   news,
+  question,
   children,
 }: {
   room: RoomConnection;
   news?: string | undefined;
+  /** Somebody has to answer it, so it goes before the news. */
+  question?: ReactNode;
   children: ReactNode;
 }) {
   if (room.status === "reconnecting" || room.status === "connecting") {
@@ -283,8 +286,10 @@ export function TvBar({
       <strong>Knurl</strong>
       {room.error ? (
         <Banner tone="bad">{room.error}</Banner>
-      ) : news || room.arrived ? (
-        <Banner tone="info">{news ?? room.arrived}</Banner>
+      ) : question ? (
+        question
+      ) : news || room.notice ? (
+        <Banner tone="info">{news ?? room.notice}</Banner>
       ) : (
         <span className="row" style={{ gap: "calc(var(--k-u) * 40)" }}>
           {children}

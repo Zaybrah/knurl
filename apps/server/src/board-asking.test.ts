@@ -281,6 +281,8 @@ describe("after a no", () => {
     expect(bob.sees()).toMatchObject([{ who: second.id }]);
     g.wait(1000);
     const third = g.enter(undefined, "remote", undefined, at);
+    // It didn't ask anything yet, so it hears nothing of that no.
+    expect([third.me().denied, first.me().denied?.times]).toEqual([undefined, 1]);
     third.asks(2);
     expect(bob.sees()).toMatchObject([{ who: second.id }, { who: third.id }]);
     // But not one that got a no itself, and one of another address is no help.
@@ -298,9 +300,30 @@ describe("after a no", () => {
     bob.says(second.id, 2, false);
     first.asks(2);
     expect(first.errors()).toHaveLength(2);
+    // That was the third no from there: now it's about everybody at that address, except who has asked already.
+    first.leave();
+    second.leave();
+    const thirdNo = g.enter(undefined, "remote", undefined, at);
+    expect(thirdNo.me().denied?.times).toBe(2);
+    thirdNo.leave();
     bob.says(third.id, 2, true);
     expect(third.keys()).toHaveLength(1);
   });
+});
+
+it("after the third no everybody at that address hears it, also beside the one that got it", () => {
+  const g = setup();
+  const bob = g.enter(2);
+  const home = "one home";
+  const phone = g.enter(undefined, "remote", undefined, home);
+  for (const times of [1, 2, 3]) {
+    phone.asks(2);
+    bob.says(phone.id, 2, false);
+    const beside = g.enter(undefined, "remote", undefined, home);
+    expect(beside.me().denied?.times, `${times}`).toBe(times === 3 ? 3 : undefined);
+    beside.leave();
+    g.wait(REST_MS);
+  }
 });
 
 it("hears how long it still has to wait, also when somebody comes in meanwhile", () => {
