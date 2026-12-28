@@ -1,12 +1,13 @@
 import type { ServerMessage } from "@knurl/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { picturesText } from "../components/Bars";
+import { picturesSign } from "../components/CameraSigns";
 import { whereLogGoes } from "../components/CameraLogPanel";
 import { deleteQuestion, logText, progressText } from "../components/TrainingPanel";
 import { Outbox, type OutboxState, type Shelf } from "./outbox";
 import { savedKey, saveKey } from "./phone";
 import type { TrainingSession } from "./trainingSession";
-import { isSaving, Training } from "./useTraining";
+import { isSaving, isStarting, Training } from "./useTraining";
 
 let answers: Record<string, () => Response | Promise<Response>>;
 let asked: string[];
@@ -48,10 +49,20 @@ const quiet: OutboxState = {
   ...{ sent: 0, waiting: 0, logsWaiting: 0, logUntil: null, thrownAway: false, trouble: null, failingSince: null },
 };
 
+const welcome = (clientId = "me") =>
+  ({ type: "welcome", protocol: 4, room: "ROOM22", clientId, role: "camera" }) as ServerMessage;
+/** What the server says to everyone in the room: also whether this phone saves pictures. */
+const members = (pictures: boolean, clientId = "me") =>
+  ({
+    type: "members",
+    members: [{ clientId, role: "camera", camera: { status: "watching", ...(pictures && { pictures }) } }],
+  }) as ServerMessage;
+
 function start({
   load = () => Promise.resolve(),
   empty = () => Promise.resolve(),
-}: { load?: () => Promise<void>; empty?: () => Promise<void> } = {}) {
+  told = true,
+}: { load?: () => Promise<void>; empty?: () => Promise<void>; told?: boolean } = {}) {
   const said: string[] = [];
   const failures: unknown[] = [];
   const allowed: boolean[] = [];
@@ -117,7 +128,8 @@ function start({
     (e) => failures.push(e),
     () => (said.push("empty"), empty()),
   );
-  training.inRoom({ told: true, paused: false });
+  training.received(welcome());
+  training.received(members(told));
   training.control("shown");
   return {
     training,
@@ -228,8 +240,8 @@ describe("the switch", () => {
     const t = start();
     await t.training.start();
     expect(t.allowed).toEqual([true]);
-    t.training.inRoom({ told: false, paused: false });
-    t.training.inRoom({ told: true, paused: false });
+    t.training.received(members(false));
+    t.training.received(members(true));
     expect(t.allowed).toEqual([true, false, true]);
     // The TV isn't told either.
     expect(isSaving(t.training.current())).toBe(true);
@@ -238,11 +250,12 @@ describe("the switch", () => {
       expect(t.allowed.at(-1)).toBe(false);
       expect(isSaving(t.training.current())).toBe(false);
       t.training.control("shown");
+      t.training.received(members(false));
+      t.training.received(members(true));
       expect([t.allowed.at(-1), isSaving(t.training.current())]).toEqual([true, true]);
     }
     // Before its code has come.
-    const early = start();
-    early.training.inRoom({ told: false, paused: false });
+    const early = start({ told: false });
     await early.training.start();
     expect(early.allowed).toEqual([false]);
   });
@@ -253,6 +266,159 @@ describe("the switch", () => {
     expect(t.failures).toHaveLength(1);
     expect(t.training.current()).toMatchObject({ saving: true, trouble: "not-loaded" });
     expect(isSaving(t.training.current())).toBe(false);
+  });
+});
+
+describe("first the room, then a picture", () => {
+  const says = ({ training }: ReturnType<typeof start>) => {
+    const now = training.current();
+    return isSaving(now) ? "saving" : isStarting(now) ? "starting" : "nothing";
+  };
+
+  it("doesn't say that it saves while its code is still loading, and makes nothing until the room knows", async () => {
+    saveKey({ ...savedKey()!, saving: false });
+    let arrive!: () => void;
+    const t = start({ told: false, load: () => new Promise((resolve) => (arrive = resolve)) });
+    await t.training.start();
+    expect(says(t)).toBe("nothing");
+    const on = t.training.turn(true);
+    await vi.waitFor(() => expect(arrive).toBeDefined());
+    expect(says(t)).toBe("starting");
+    arrive();
+    await on;
+    expect([says(t), t.allowed.at(-1)]).toEqual(["saving", false]);
+    t.training.received(members(true));
+    expect(t.allowed.at(-1)).toBe(true);
+  });
+
+  it.each([
+    ["its code", { load: () => new Promise<never>(() => undefined) }],
+    ["the phone's storage", { empty: () => new Promise<never>(() => undefined) }],
+  ])("says after half a minute that it doesn't work, when it still waits for %s", async (_, slow) => {
+    vi.useFakeTimers();
+    saveKey({ ...savedKey()!, saving: false });
+    const t = start({ ...slow, told: false });
+    void t.training.start();
+    void t.training.turn(true);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(says(t)).toBe("starting");
+    await vi.advanceTimersByTimeAsync(1);
+    expect([says(t), t.training.current().trouble]).toEqual(["nothing", "not-loaded"]);
+    // Off is off, also then. And on again, it has another half minute.
+    void t.training.turn(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.training.current()).toMatchObject({ saving: false, trouble: null });
+    void t.training.turn(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    void t.training.turn(false);
+    void t.training.turn(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(says(t)).toBe("starting");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.training.current().trouble).toBe("not-loaded");
+  });
+
+  it("goes on when its code comes after all", async () => {
+    vi.useFakeTimers();
+    let arrive!: () => void;
+    const t = start({ told: false, load: () => new Promise((resolve) => (arrive = resolve)) });
+    t.training.connection("open");
+    const started = t.training.start();
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(t.training.current().trouble).toBe("not-loaded");
+    arrive();
+    await started;
+    expect([says(t), t.training.current().trouble]).toEqual(["saving", null]);
+    // The half minute doesn't end later either.
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(says(t)).toBe("saving");
+  });
+
+  it.each([
+    ["nobody was told yet", false],
+    ["everyone was told", true],
+  ])("loads its code first when it is on again, also when %s", async (_, told) => {
+    const waits: (() => void)[] = [];
+    let slow = false;
+    const t = start({ told, load: () => (slow ? new Promise((resolve) => waits.push(resolve)) : Promise.resolve()) });
+    await t.training.start();
+    await t.training.turn(false);
+    t.training.received(members(false));
+    slow = true;
+    const on = t.training.turn(true);
+    await vi.waitFor(() => expect(waits).toHaveLength(1));
+    expect(says(t)).toBe("starting");
+    waits[0]!();
+    await on;
+    expect([says(t), t.allowed.at(-1)]).toEqual(["saving", false]);
+  });
+
+  it("is on again only when the room knows that it was off", async () => {
+    const t = start();
+    await t.training.start();
+    await t.training.turn(false);
+    await t.training.turn(true);
+    expect([says(t), t.allowed.at(-1)]).toEqual(["starting", false]);
+    // Something else changed in the room, and this was sent before the server heard that it was off.
+    t.training.received(members(true));
+    expect([says(t), t.allowed.at(-1)]).toEqual(["starting", false]);
+    t.training.received(members(false));
+    expect([says(t), t.allowed.at(-1)]).toEqual(["saving", false]);
+    t.training.received(members(true));
+    expect([says(t), t.allowed.at(-1)]).toEqual(["saving", true]);
+
+    // The same when it stopped by itself.
+    t.outbox().set({ trouble: "no-room" });
+    expect([says(t), t.allowed.at(-1)]).toEqual(["nothing", false]);
+    t.outbox().set({ trouble: null });
+    expect([says(t), t.allowed.at(-1)]).toEqual(["starting", false]);
+    t.training.received(members(false));
+    t.training.received(members(true));
+    expect([says(t), t.allowed.at(-1)]).toEqual(["saving", true]);
+  });
+
+  it("starts again with nobody told after a reload, and after a lost connection", async () => {
+    const reloaded = start({ told: false });
+    await reloaded.training.start();
+    expect([says(reloaded), reloaded.allowed.at(-1)]).toEqual(["saving", false]);
+
+    const t = start();
+    await t.training.start();
+    t.training.connection("reconnecting");
+    expect([t.training.current().paused, t.allowed.at(-1)]).toEqual([true, false]);
+    t.training.received(welcome("again"));
+    t.training.connection("open");
+    expect([t.training.current().paused, t.allowed.at(-1)]).toEqual([false, false]);
+    // The server can still have the old connection, too.
+    t.training.received(members(true, "me"));
+    expect(t.allowed.at(-1)).toBe(false);
+    t.training.received(members(false, "again"));
+    expect(t.allowed.at(-1)).toBe(false);
+    t.training.received(members(true, "again"));
+    expect(t.allowed.at(-1)).toBe(true);
+    // Also when the new one is there before the page has noticed that the old one was lost.
+    t.training.received(welcome("third"));
+    expect(t.allowed.at(-1)).toBe(false);
+  });
+
+  it("waits for the server's answer when the page is back in view", async () => {
+    const t = start();
+    await t.training.start();
+    t.training.woke();
+    expect(t.allowed.at(-1)).toBe(false);
+    // This can have been on its way since before.
+    t.training.received(members(true));
+    expect(t.allowed.at(-1)).toBe(false);
+    t.training.received({ type: "pong" });
+    expect(t.allowed.at(-1)).toBe(true);
+    // Or the connection turns out to be gone.
+    t.training.woke();
+    t.training.connection("reconnecting");
+    t.training.received(welcome("again"));
+    t.training.connection("open");
+    expect(t.allowed.at(-1)).toBe(false);
+    t.training.received(members(true, "again"));
+    expect(t.allowed.at(-1)).toBe(true);
   });
 });
 
@@ -289,7 +455,8 @@ describe("what waited when it was turned off", () => {
         (e) => failures.push(e),
         () => (at.broken ? Promise.reject(new Error("no storage")) : (kept.clear(), Promise.resolve())),
       );
-      training.inRoom({ told: true, paused: false });
+      training.received(welcome());
+      training.received(members(true));
       training.control("shown");
       return training;
     };
@@ -511,6 +678,7 @@ describe("the words", () => {
     logUntil: null,
     allows: null,
     saving: true,
+    ready: true,
     sent: 1212,
     waiting: 38,
     thrownAway: false,
@@ -537,13 +705,34 @@ describe("the words", () => {
     for (const [trouble, text] of [
       ["no-room", "Stopped: the server has no room"],
       ["enough", "Stopped for today"],
-      ["not-loaded", "Scoring goes on. Reload the page to try again."],
+      [
+        "not-loaded",
+        "No pictures are saved: a part of the app couldn't be loaded. Scoring goes on. Reload the page to try again, best between games.",
+      ],
     ] as const)
       expect(progressText({ ...state, trouble })).toEqual(["", expect.stringContaining(text)]);
     expect(deleteQuestion(212)).toBe(
       "Delete all pictures from this phone, also the 212 already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
     );
     expect(deleteQuestion(null)).toContain("also those already sent?");
+  });
+
+  it("says that it is getting ready at once, and on the sign only when that takes long", () => {
+    const starting = { ...state, ready: false };
+    expect(progressText(starting)).toEqual(["Getting ready. No pictures yet.", ""]);
+    expect(said({ ...starting, trouble: "not-loaded" })).toContain("No pictures are saved");
+    const sign = (s: Parameters<typeof picturesSign>[0], long = false) => {
+      const now = picturesSign(s, long);
+      return now && [now.text, now.bad];
+    };
+    expect([sign(starting), sign(starting, true)]).toEqual([null, ["Pictures starting", false]]);
+    expect(sign({ ...starting, paused: true }, true)).toEqual(["Pictures starting", false]);
+    expect(sign({ ...starting, trouble: "not-loaded" })).toEqual(["Pictures stopped", true]);
+    expect(sign({ ...starting, control: "failed" })).toEqual(["Pictures stopped", true]);
+    expect(sign({ ...starting, saving: false }, true)).toBeNull();
+    expect(sign(state)).toEqual(["Saving pictures", false]);
+    expect(sign({ ...state, paused: true })).toEqual(["Pictures paused", false]);
+    expect(sign({ ...state, late: true, trouble: "failing" })).toEqual(["Saving, not sent", true]);
   });
 
   it("names the log with the pictures once it goes along", () => {
@@ -619,8 +808,7 @@ describe("the camera log", () => {
 
   it("isn't made while nobody can turn it off, but doesn't wait until the TV says that there are pictures", async () => {
     saveKey({ ...savedKey()!, logs: true });
-    const t = start();
-    t.training.inRoom({ told: false, paused: false });
+    const t = start({ told: false });
     await t.training.start();
     expect([t.allowed.at(-1), t.logs.at(-1)]).toEqual([false, true]);
     for (const control of ["failed", "gone"] as const) {

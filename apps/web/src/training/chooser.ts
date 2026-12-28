@@ -160,12 +160,15 @@ export class PictureChooser {
     }
   }
 
-  /** Nothing is taken for now. What was seen before doesn't belong to what comes after. */
+  /**
+   * Nothing is taken for now. What was seen before doesn't belong to what comes after. What a person did still does: that
+   * comes from the room, and is only waiting for a picture.
+   */
   pause(): void {
     this.paused = true;
     if (this.counted > 0) this.unsure = true;
     this.dartsAreOut();
-    this.wanted = this.last = this.gone = this.place = null;
+    this.last = this.gone = this.place = null;
     this.still = this.clear = this.tookOut = false;
     this.withoutDarts = 0;
   }

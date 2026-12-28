@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { CameraLog } from "../cameraLog";
-import { isSaving, type Training, type TrainingState } from "../training/useTraining";
+import { useAfter } from "../counting";
+import { isSaving, isStarting, type Training, type TrainingState } from "../training/useTraining";
 
 interface Sign {
   text: string;
@@ -8,9 +9,14 @@ interface Sign {
   testId: string;
 }
 
-function picturesSign(s: TrainingState): Sign | null {
+/** Mostly it takes less, and then a sign that comes and goes would only be in the way. */
+const STARTING_MS = 1000;
+
+/** `long`: it has been starting for longer than that. */
+export function picturesSign(s: TrainingState, long: boolean): Sign | null {
   const testId = "saving-pictures";
   if (!s.saving || s.control === "gone") return null;
+  if (isStarting(s)) return long ? { text: "Pictures starting", bad: false, testId } : null;
   if (!isSaving(s)) return { text: "Pictures stopped", bad: true, testId };
   // It goes on by itself, and the top line already says that the connection is gone.
   if (s.paused) return { text: "Pictures paused", bad: false, testId };
@@ -24,8 +30,9 @@ const nothing = () => null;
 export function CameraSigns({ log, training }: { log: CameraLog; training: Training | null }) {
   const { recording, quiet, full, problem } = useSyncExternalStore(log.subscribe, log.current);
   const pictures = useSyncExternalStore(training?.subscribe ?? never, training?.current ?? nothing);
+  const long = useAfter(pictures && isStarting(pictures) ? "starting" : null, STARTING_MS);
   const signs = [
-    pictures && picturesSign(pictures),
+    pictures && picturesSign(pictures, long),
     // One that goes along by itself has no sign: the pictures are what people in the room have to know about.
     (recording || problem) && !quiet
       ? {

@@ -9,7 +9,7 @@ import { emptyWaiting, KEY, saveDeletes, savedKey, saveKey } from "./phone";
 import type { OwnPhone } from "./trainingApi";
 import type { LogEvents } from "../cameraLog";
 import type { TrainingSession } from "./trainingSession";
-import type { RoomConnection } from "../useRoom";
+import type { ConnectionStatus } from "../useRoom";
 
 /** Only a phone with a key asks anything, so no other one loads this. */
 const api = () => import("./trainingApi");
@@ -18,6 +18,8 @@ const api = () => import("./trainingApi");
 const LATE_MS = 5 * 60_000;
 /** On slow Wi-Fi nothing is sent during a game, and then nothing else would tell that the phone was removed. */
 const ASK_EVERY_MS = 60_000;
+/** Normally it takes less than a second. After this long something is wrong, and the phone has to say so. */
+const LOAD_MS = 30_000;
 
 export interface TrainingState {
   /** False once it was turned off at /training in another tab: then there is no switch any more. */
@@ -26,6 +28,11 @@ export interface TrainingState {
   link: boolean;
   /** The switch. */
   saving: boolean;
+  /**
+   * False while the code that makes them is still loading, and after a stop until the room has heard of that. Nothing is
+   * made then, so nothing may say that it is.
+   */
+  ready: boolean;
   /** Whether the camera log goes along. Null: this phone was turned on before that, and nobody answered yet. */
   logs: boolean | null;
   /** The log records now. */
@@ -53,7 +60,10 @@ export interface TrainingState {
 type PhoneAnswer = Omit<OwnPhone, "id">;
 
 /** Whether pictures are being made: then everyone who can get in one is told. */
-export const isSaving = (s: TrainingState): boolean =>
+export const isSaving = (s: TrainingState): boolean => s.ready && canSave(s);
+/** Whether they will be in a moment. */
+export const isStarting = (s: TrainingState): boolean => !s.ready && canSave(s);
+const canSave = (s: TrainingState) =>
   s.saving && s.control === "shown" && (s.trouble === null || s.trouble === "failing");
 
 /**
@@ -74,7 +84,14 @@ export class Training {
   private closing: Promise<void> = Promise.resolve();
   private scoring = { dartsWait: false, playing: false };
   private open = false;
+  /** This device in the room, and whether the server has said to everyone that it saves pictures. */
+  private me: string | null = null;
   private told = false;
+  /** It stopped, and the room may not know yet: then what the server said before that isn't true any more. */
+  private stopping = false;
+  /** False from when the page is back in view until the server answers: this phone may have been gone for the room. */
+  private awake = true;
+  private slow: ReturnType<typeof setTimeout> | undefined;
   private key = savedKey()?.key;
   /** How the game stood when the server last said so: a log that starts later has to know that. */
   private game: ServerMessage | null = null;
@@ -94,6 +111,7 @@ export class Training {
       known: true,
       link,
       saving,
+      ready: false,
       logs: savedKey()?.logs ?? null,
       logging: false,
       logsWaiting: 0,
@@ -173,12 +191,12 @@ export class Training {
     }
     // What is left from before goes first. Only then does this phone remember that it is on: a page that opens with it on
     // sends all it finds.
+    this.waits();
     await this.closing;
     try {
       await this.empty();
     } catch (e) {
-      this.failed(e);
-      return this.update({ trouble: "not-loaded" });
+      return this.notLoaded(e);
     }
     if (!this.state.saving) return;
     this.keep({ saving: true });
@@ -220,6 +238,7 @@ export class Training {
     this.session = null;
     this.forget?.();
     this.forget = null;
+    this.waited();
     clearTimeout(this.late);
     clearInterval(this.asking);
     if (session) {
@@ -229,6 +248,7 @@ export class Training {
       this.closing = session.outbox.turnOff();
     }
     this.update({
+      ready: false,
       waiting: 0,
       logsWaiting: 0,
       thrownAway: false,
@@ -292,10 +312,25 @@ export class Training {
     if (!this.noRoom) this.session?.outbox.tryAgain();
   }
 
-  /** `told`: the TV says that this phone saves pictures. None are made before that. `paused`: the connection is lost. */
-  inRoom({ told, paused }: { told: boolean; paused: boolean }): void {
-    this.told = told;
+  connection(status: ConnectionStatus): void {
+    const paused = status === "reconnecting";
     if (paused !== this.state.paused) this.update({ paused });
+    if (status !== "open") this.tells(false);
+  }
+
+  /** The page is back in view. Meanwhile the server can have taken this phone for gone, and then the TV says nothing. */
+  woke(): void {
+    this.awake = false;
+    this.allow();
+  }
+
+  private tells(told: boolean): void {
+    if (told === this.told) return;
+    this.told = told;
+    if (!told && this.stopping) {
+      this.stopping = false;
+      this.update({ ready: this.session !== null });
+    }
     this.allow();
   }
 
@@ -307,7 +342,7 @@ export class Training {
 
   private allow(): void {
     const shown = this.state.control === "shown";
-    this.session?.camera.allow(this.told && shown);
+    this.session?.camera.allow(this.told && this.awake && this.state.ready && shown);
     // Nobody can be seen in a log, so it doesn't have to wait until everyone is told.
     this.session?.log.allow(shown && this.state.logs === true);
   }
@@ -321,6 +356,16 @@ export class Training {
   }
 
   received(m: ServerMessage): void {
+    if (m.type === "welcome") {
+      // Another connection is another device, of which nobody was told anything.
+      this.me = m.clientId;
+      this.tells(false);
+    }
+    if (m.type === "members") this.tells(m.members.some((d) => d.clientId === this.me && d.camera?.pictures === true));
+    if (!this.awake && (m.type === "pong" || m.type === "welcome")) {
+      this.awake = true;
+      this.allow();
+    }
     this.session?.camera.received(m);
   }
 
@@ -341,7 +386,26 @@ export class Training {
     this.session?.outbox.scoring(now);
   }
 
+  /** For its code, or for what has to go first. */
+  private waits(): void {
+    this.slow ??= setTimeout(() => {
+      if (!this.session && this.state.trouble === null) this.update({ trouble: "not-loaded" });
+    }, LOAD_MS);
+  }
+  private waited(): void {
+    clearTimeout(this.slow);
+    this.slow = undefined;
+  }
+
+  /** Nothing is made then, so nothing may say that it is. */
+  private notLoaded(e: unknown): void {
+    this.waited();
+    this.failed(e);
+    this.update({ trouble: "not-loaded" });
+  }
+
   private async begin(): Promise<void> {
+    if (this.state.saving && !this.session) this.waits();
     await this.closing;
     const wanted = () => this.open && this.state.saving;
     if (!wanted()) return;
@@ -352,9 +416,7 @@ export class Training {
       try {
         ({ trainingSession: make } = await this.load());
       } catch (e) {
-        // Nothing is made then, so nothing may say that it is.
-        this.failed(e);
-        return this.update({ trouble: "not-loaded" });
+        return this.notLoaded(e);
       }
       if (!wanted()) return;
       if (!this.session) {
@@ -369,6 +431,7 @@ export class Training {
         if (this.state.trouble === "removed") void this.session.outbox.out();
       }
     }
+    this.update({ ready: !this.stopping });
     this.allow();
     this.session.outbox.scoring(this.scoring);
     this.session.outbox.start();
@@ -395,7 +458,16 @@ export class Training {
   }
 
   private update(next: Partial<TrainingState>): void {
+    const was = isSaving(this.state);
     this.state = { ...this.state, ...next };
+    if (was && !isSaving(this.state)) {
+      // The room still thinks that it saves. Until that is over, its word can't count for what is made after this.
+      if (this.told) {
+        this.stopping = true;
+        this.state.ready = false;
+      }
+      this.session?.camera.allow(false);
+    }
     for (const listener of this.listeners) listener();
   }
 }
@@ -412,14 +484,18 @@ export function useTraining(room: string): Training | null {
       if (e.key === KEY || e.key === null) void training.changed();
     };
     const store = () => training.store();
+    const seen = () => {
+      store();
+      if (document.visibilityState === "visible") training.woke();
+    };
     window.addEventListener("online", online);
     window.addEventListener("pagehide", store);
-    document.addEventListener("visibilitychange", store);
+    document.addEventListener("visibilitychange", seen);
     window.addEventListener("storage", stored);
     return () => {
       window.removeEventListener("online", online);
       window.removeEventListener("pagehide", store);
-      document.removeEventListener("visibilitychange", store);
+      document.removeEventListener("visibilitychange", seen);
       window.removeEventListener("storage", stored);
       training.stop();
     };
@@ -427,12 +503,8 @@ export function useTraining(room: string): Training | null {
   return training;
 }
 
-export function useInRoom(training: Training | null, room: RoomConnection): void {
-  const me = room.members.find((m) => m.clientId === room.clientId);
-  // What the server sends to everyone, so the TV has it too.
-  const told = room.status === "open" && me?.camera?.pictures === true;
-  const paused = room.status === "reconnecting";
-  useEffect(() => training?.inRoom({ told, paused }), [training, told, paused]);
+export function useInRoom(training: Training | null, status: ConnectionStatus): void {
+  useEffect(() => training?.connection(status), [training, status]);
 }
 
 export function useScoringFirst(training: Training | null, dartsWait: boolean, game: GameState | null): void {

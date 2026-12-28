@@ -165,8 +165,10 @@ export function Privacy() {
         </li>
         <li>
           <b>People can get in a picture,</b> for example an arm, a hand or a face. While a phone saves pictures, its
-          camera page says "Saving pictures" and the TV says "Camera saves pictures". Without a connection to the room,
-          the phone makes no new pictures.
+          camera page says "Saving pictures". Before it makes the first one, the server tells the other screens in the
+          room, and then the TV says "Camera saves pictures". The server can't check that the TV really shows it: on a
+          bad connection it can come later, or not at all. When the phone notices that it has no connection to the room,
+          it makes no new pictures.
         </li>
         <li>
           <b>The camera log:</b> during a game, which darts the camera saw and when, where the board was in the picture,

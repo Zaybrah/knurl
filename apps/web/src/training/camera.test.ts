@@ -44,6 +44,13 @@ const look = (darts = 0, boardFound = true): Look => ({
   frame: { width: 1920, height: 1080 },
 });
 
+const pong: ServerMessage = { type: "pong" };
+/** Someone presses Undo. */
+const change = {
+  ...{ type: "state", seq: 1, game: { id: "g1", config: {}, summary: { turnIndex: 4 } } },
+  cause: { command: { type: "undo" }, by: { role: "remote", clientId: "c" } },
+} as unknown as ServerMessage;
+
 function start(can = true) {
   const takes = { now: can };
   const added: WaitingPicture[] = [];
@@ -61,7 +68,9 @@ function start(can = true) {
       camera.look(l, f, place);
     }
   };
-  const finish = async () => {
+  /** The pictures are ready, and the server says something. */
+  const finish = async (heard = true) => {
+    if (heard) camera.received(pong);
     for (const made of making.splice(0)) made(new Blob([Uint8Array.from([1, 2, 3])]));
     await new Promise((r) => setImmediate(r));
   };
@@ -86,10 +95,6 @@ describe("making a picture", () => {
 
   it("sends every picture of the whole view without points, also when someone changed the score", async () => {
     const s = start();
-    const change = {
-      ...{ type: "state", seq: 1, game: { id: "g1", config: {}, summary: { turnIndex: 4 } } },
-      cause: { command: { type: "undo" }, by: { role: "remote", clientId: "c" } },
-    } as unknown as ServerMessage;
     s.camera.received(change);
     // Points that the model wasn't sure of are no points.
     s.looks(35, look(2, false));
@@ -112,6 +117,7 @@ describe("making a picture", () => {
     s.looks(4, look(1));
     s.camera.event({ type: "dart", dart: { segment: "DB" } });
     expect(making).toHaveLength(1);
+    s.camera.received(pong);
     s.camera.discard();
     s.looks(1, look(2));
     s.camera.event({ type: "dart", dart: { segment: "DB" } });
@@ -183,6 +189,47 @@ describe("making a picture", () => {
     s.looks(200, look(0, false));
     await s.finish();
     expect(s.added.slice(1).map(({ info }) => [info.why, info.board])).toEqual([["no-board", null]]);
+  });
+
+  it("still takes what someone changed before everyone was told, but only once they are", async () => {
+    const s = start();
+    s.camera.allow(false);
+    s.camera.received(change);
+    s.looks(10, look(1));
+    await s.finish();
+    expect(drawn).toEqual([]);
+    s.camera.allow(true);
+    s.looks(3, look(1));
+    await s.finish();
+    expect(s.added.map(({ info }) => [info.why, info.turn])).toEqual([["person", 4]]);
+    // Not when that takes too long.
+    s.camera.allow(false);
+    s.camera.received(change);
+    s.looks(101, look(1));
+    s.camera.allow(true);
+    s.looks(5, look(1));
+    await s.finish();
+    expect(s.added).toHaveLength(1);
+  });
+
+  it("only sends one when the server is heard after it, and everyone is still told", async () => {
+    const s = start();
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish(false);
+    expect(s.added).toEqual([]);
+    await s.finish();
+    expect(s.added.map(({ info }) => info.dart)).toEqual([1]);
+    // The next one was made while this phone was already gone for the room.
+    s.looks(1, look(2));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    expect(making).toHaveLength(1);
+    await s.finish(false);
+    s.camera.allow(false);
+    s.camera.received(pong);
+    s.camera.allow(true);
+    await s.finish();
+    expect(s.added).toHaveLength(1);
   });
 
   it("trusts the first dart when all it missed was looks at a board without one", async () => {
