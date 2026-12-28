@@ -8,49 +8,92 @@ import {
   type GameConfig,
 } from "@knurl/rules";
 
-/** A row in the form for a new game. `board`: chosen by hand, or that of the last game, in a match between two homes. */
+/** A row in the form for a new game. `board`: picked by hand before anybody had typed a name there. See pickBoard. */
 export type Row =
   { name: string; board?: number | undefined } | { /** The computer, with this average. */ average: number };
 
 const FIRST_AVERAGE = 40;
 const STEP = 10;
 
-export const isPerson = (row: Row): row is Extract<Row, { name: string }> => "name" in row;
+type Person = Extract<Row, { name: string }>;
+export const isPerson = (row: Row): row is Person => "name" in row;
 export const computerIn = (rows: readonly Row[]) => rows.find((r) => !isPerson(r));
 
 /** The rows for the next game: as in the last one, or for two people. */
 export function rowsFrom(previous: GameConfig | undefined): Row[] {
   if (!previous) return [{ name: "Player 1" }, { name: "Player 2" }];
   const average = computerOf(previous)?.average;
-  return previous.players.map((name, i) =>
-    average !== undefined && isComputer(previous, i)
-      ? { average }
-      : { name, ...(previous.boards && { board: previous.boards[i] }) },
-  );
+  return previous.players.map((name, i) => (average !== undefined && isComputer(previous, i) ? { average } : { name }));
 }
 
 const nameKey = (name: string) => name.trim().toLocaleLowerCase("en");
-/** Where each name played last. `games`: of this room, the newest first. */
+/** Where each name played last. `games`: of this room, the newest first. In practice everybody is where it was set up. */
 export function lastBoards(games: readonly { players: readonly string[]; config: GameConfig }[]): Map<string, number> {
   const boards = new Map<string, number>();
-  for (const { players, config } of games)
+  for (const { players, config } of games) {
+    if (config.kind !== "x01" && config.kind !== "cricket") continue;
     for (const [i, name] of players.entries()) {
       const board = config.boards?.[i];
       if (board !== undefined && !boards.has(nameKey(name))) boards.set(nameKey(name), board);
     }
+  }
   return boards;
 }
 
+/** The boards that somebody picked by hand, by name: another name in the same row is somebody else. */
+export type Picks = ReadonlyMap<string, number>;
+
+/** Without a name yet, the board stays with the row, for whoever gets typed there. */
+export const pickBoard = ({ name }: Person, board: number, picks: Picks): { row: Person; picks: Picks } =>
+  isFree({ name })
+    ? { row: { name, board }, picks }
+    : { row: { name }, picks: new Map([...picks, [nameKey(name), board]]) };
+
+/** Before somebody types in this row: a board that was picked for it belongs to the name that it has now. */
+export const settle = (row: Person, picks: Picks) =>
+  row.board === undefined ? { row, picks } : pickBoard(row, row.board, picks);
+
+/** The one board that has this name in its own: "Ann" and "Ann's board", but not "An". */
+function namedAfter(name: string, boards: readonly { board: number; name: string }[]): number | undefined {
+  const who = nameKey(name);
+  if (!who) return undefined;
+  const all = boards.filter((b) => {
+    const text = nameKey(b.name);
+    for (let i = text.indexOf(who); i >= 0; i = text.indexOf(who, i + 1))
+      // After an apostrophe it is only the end of a word.
+      if (!/[\p{L}\p{N}'’]$/u.test(text.slice(0, i)) && !/^[\p{L}\p{N}]/u.test(text.slice(i + who.length))) return true;
+    return false;
+  });
+  return all.length === 1 ? all[0]!.board : undefined;
+}
+
 /**
- * The board of each row in a match between two homes: as somebody chose it, or where that name played last. Otherwise the
- * second person is at the other board, and the rest where the game is set up (`here`). The computer throws at none, so it
- * goes with them.
+ * The board of each row in a match between two homes: as somebody picked it, where that name played last, or the one that
+ * is named after them. Otherwise the second person is where the first one isn't, and the rest where the game is set up
+ * (`here`). The computer throws at none, so it goes with them. Before anybody has joined, everybody is here.
  */
-export function boardsFor(rows: readonly Row[], here: number, last: ReadonlyMap<string, number>): number[] {
-  const people = rows.filter(isPerson);
-  return rows.map((row) =>
-    isPerson(row) ? (row.board ?? last.get(nameKey(row.name)) ?? (people.indexOf(row) === 1 ? 3 - here : here)) : here,
-  );
+export function boardsFor(
+  rows: readonly Row[],
+  {
+    here,
+    boards,
+    last,
+    picks,
+  }: {
+    here: number;
+    boards: readonly { board: number; name: string }[];
+    last: ReadonlyMap<string, number>;
+    picks: Picks;
+  },
+): number[] {
+  if (!boards.some((b) => b.board !== here && b.name !== "")) return rows.map(() => here);
+  const known = ({ name, board }: Person) =>
+    picks.get(nameKey(name)) ?? board ?? last.get(nameKey(name)) ?? namedAfter(name, boards);
+  const [first, second] = rows.filter(isPerson);
+  return rows.map((row) => {
+    if (!isPerson(row)) return here;
+    return known(row) ?? (row === second ? 3 - (known(first!) ?? here) : here);
+  });
 }
 
 /** Whether people with a name are at both boards. Then the computer can't play. */
@@ -67,7 +110,7 @@ const isFree = (row: Row) => isPerson(row) && (row.name.trim() === "" || /^Playe
 /** In the first free place, or else a new one. Null when there is no room. */
 function put(rows: readonly Row[], row: Row, from = 0): Row[] | null {
   const free = rows.findIndex((r, i) => i >= from && isFree(r));
-  if (free >= 0) return rows.map((r, i) => (i === free ? row : r));
+  if (free >= 0) return rows.map((r, i) => (i === free ? (isPerson(row) ? { ...r, ...row } : row) : r));
   return rows.length < MAX_PLAYERS ? [...rows, row] : null;
 }
 

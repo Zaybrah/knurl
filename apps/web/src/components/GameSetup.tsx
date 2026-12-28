@@ -13,11 +13,14 @@ import {
   isSplit,
   lastBoards,
   nextAverage,
+  pickBoard,
   playersOf,
   rowsFrom,
+  settle,
   withComputer,
   withPlayer,
   withRecent,
+  type Picks,
   type Row,
 } from "../setupPlayers";
 import { Seg } from "./Seg";
@@ -79,6 +82,7 @@ export function GameSetup({
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
   const [legs, setLegs] = useState(previous?.legs ?? 1);
   const [rows, setRows] = useState<Row[]>(() => rowsFrom(previous));
+  const [picks, setPicks] = useState<Picks>(new Map());
   // Kept while the computer is out of the game, for when it comes back.
   const [average, setAverage] = useState(() => averageFrom(previous));
   const isMatch = play === "match";
@@ -90,9 +94,17 @@ export function GameSetup({
   const offered = load.kind === "done" ? recentPlayers(load.data.games).filter((n) => !taken.has(key(n))) : [];
   const canAddRecent = withRecent(rows, "") !== null;
   const morePlayers = withPlayer(rows);
-  const last = useMemo(() => lastBoards(load.kind === "done" ? load.data.games : []), [load]);
+  const last = useMemo(
+    () =>
+      lastBoards([
+        // Known at once, before the list is there.
+        ...(previous ? [{ players: previous.players, config: previous }] : []),
+        ...(load.kind === "done" ? load.data.games : []),
+      ]),
+    [previous, load],
+  );
   // In practice everybody is where it's set up.
-  const boards = homes && (isMatch ? boardsFor(rows, homes.here, last) : rows.map(() => homes.here));
+  const boards = homes && (isMatch ? boardsFor(rows, { ...homes, last, picks }) : rows.map(() => homes.here));
   const split = boards !== undefined && isSplit(rows, boards);
   const withIt = isMatch && !split ? withComputer(rows, average) : null;
   const other = homes?.boards.find((b) => b.board !== homes.here && b.name !== "");
@@ -100,6 +112,10 @@ export function GameSetup({
   /** Nobody at this board can enter anything. When nobody is there at all, that is said below. */
   const cantEnter = (board: number) =>
     isThere(board) && !homes?.members.some((m) => m.board === board && m.role !== "scoreboard");
+  const place = (row: Row, now: ReturnType<typeof settle>) => {
+    setRows(rows.map((r) => (r === row ? now.row : r)));
+    setPicks(now.picks);
+  };
   const remove = (row: Row) => setRows(rows.filter((r) => r !== row));
   const setLevel = (row: Row, next: number) => {
     setAverage(next);
@@ -301,6 +317,7 @@ export function GameSetup({
                     aria-label={`Player ${i + 1} name`}
                     value={row.name}
                     maxLength={24}
+                    onFocus={() => place(row, settle(row, picks))}
                     onChange={(e) => setRows(rows.map((r) => (r === row ? { ...row, name: e.target.value } : r)))}
                   />
                   {people.length > 1 ? (
@@ -321,7 +338,7 @@ export function GameSetup({
                       board={boards[i]!}
                       homes={homes}
                       cantEnter={row.name.trim() !== "" && cantEnter(boards[i]!) === true}
-                      onChange={(board) => setRows(rows.map((r) => (r === row ? { ...row, board } : r)))}
+                      onChange={(board) => place(row, pickBoard(row, board, picks))}
                     />
                   )}
                 </div>

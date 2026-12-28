@@ -166,7 +166,8 @@ describe("in a room", () => {
 
   it("a full turn between two homes tries again too, and goes over once", () => {
     const g = setup();
-    const { key } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string };
+    const { key, link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string; link: string };
+    g.store.matches.join("MATCH", link, "Bob's board");
     const ann = g.enter("MATCH", "remote", key);
     ann.send({ type: "game.start", config: { ...config, boards: [1, 2] }, follows: null });
     for (const segment of ["S1", "S5", "S20"]) ann.send({ type: "throw", dart: { segment } });
@@ -182,7 +183,8 @@ describe("in a room", () => {
 
   it("somebody pressed Next in the meantime: then it doesn't end the next turn", () => {
     const g = setup();
-    const { key } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string };
+    const { key, link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string; link: string };
+    g.store.matches.join("MATCH", link, "Bob's board");
     const ann = g.enter("MATCH", "remote", key);
     ann.send({ type: "game.start", config: { ...config, boards: [1, 2] }, follows: null });
     for (const segment of ["S1", "S5", "S20"]) ann.send({ type: "throw", dart: { segment } });
@@ -201,7 +203,8 @@ describe("in a room", () => {
         if (fails) throw new Error("no more memory");
       },
     });
-    const { key } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string };
+    const { key, link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string; link: string };
+    g.store.matches.join("MATCH", link, "Bob's board");
     const ann = g.enter("MATCH", "remote", key);
     ann.send({ type: "game.start", config: { ...config, boards: [1, 2] }, follows: null });
     for (const segment of ["S1", "S5", "S20"]) ann.send({ type: "throw", dart: { segment } });
@@ -220,7 +223,8 @@ describe("in a room", () => {
 
   it("nor when that is before anybody heard of the new turn", () => {
     const g = setup();
-    const { key } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string };
+    const { key, link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { key: string; link: string };
+    g.store.matches.join("MATCH", link, "Bob's board");
     const ann = g.enter("MATCH", "remote", key);
     ann.send({ type: "game.start", config: { ...config, boards: [1, 2] }, follows: null });
     for (const segment of ["S1", "S5", "S20"]) ann.send({ type: "throw", dart: { segment } });
