@@ -1,0 +1,9 @@
+board-photo.jpg
+
+Title:    Dartboard, public bar, Railway Inn, Spofforth, North Yorkshire (24th February 2018).jpg
+Maker:    Mtaylor848
+Source:   https://commons.wikimedia.org/wiki/File:Dartboard,_public_bar,_Railway_Inn,_Spofforth,_North_Yorkshire_(24th_February_2018).jpg
+Licence:  CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+Changed:  the board was cut out of the photo and made 1400 x 1400 pixels. This cut-out has the same licence.
+
+The maker has not endorsed Knurl.
