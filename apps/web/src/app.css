@@ -2197,6 +2197,14 @@ button.board-row {
 .camera-hint:empty {
   position: absolute;
 }
+.camera-hint__answer {
+  align-self: flex-start;
+}
+.light-tip {
+  display: grid;
+  justify-items: start;
+  gap: var(--k-space-2);
+}
 .board-empty,
 .the-20,
 .the-20__ask {
