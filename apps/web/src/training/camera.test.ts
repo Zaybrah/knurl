@@ -288,12 +288,13 @@ describe("making a picture", () => {
         if (chance(0.04)) allow();
         vi.advanceTimersByTime(chance(0.1) ? 1500 : 100);
         if (chance(0.03)) found = !found;
+        // It is in the picture before it counts.
+        const lands = found && darts < 3 && chance(0.15);
+        if (lands) darts++;
         s.camera.look(look(darts, found), frame, () => ({ game: "g1", turn, darts, segments: [] }));
         if (chance(0.04)) allow();
-        if (chance(0.15) && darts < 3) {
-          darts++;
-          s.camera.event({ type: "dart", dart: { segment: "DB" } });
-        } else if (chance(0.05)) {
+        if (lands) s.camera.event({ type: "dart", dart: { segment: "DB" } });
+        else if (chance(0.05)) {
           darts = 0;
           s.camera.event({ type: "takeout" });
           turn++;
