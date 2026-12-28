@@ -35,9 +35,10 @@ export function twoHomes(config: Config, options: ConstructorParameters<typeof H
     ...{
       addKey: () => null,
       letIn: () => null,
-      guests: () => [],
-      guestOf: () => undefined,
-      accept: () => undefined,
+      guest: () => undefined,
+      isWhose: () => "theirs" as const,
+      guestIs: () => undefined,
+      accept: () => false,
       takeOut: () => false,
       awayAt: () => null,
       isAtHome: () => false,

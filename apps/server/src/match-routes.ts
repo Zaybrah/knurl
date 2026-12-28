@@ -2,6 +2,7 @@ import { AtBoardSchema, BackToMatchSchema, JoinMatchSchema, LookAtMatchSchema, M
 import type { FastifyError, FastifyPluginCallback, FastifyReply, FastifyRequest } from "fastify";
 import { randomRoomCode, type Hub } from "./hub";
 import type { JoinGate } from "./join-limit";
+import { keyId } from "./matches";
 import type { Store } from "./store";
 
 /** As much of one as this needs. */
@@ -105,14 +106,17 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   });
 
   /** For a device at one of the boards, between games. Null, and an answer sent, when it isn't. */
-  const atBoard = (req: FastifyRequest, reply: FastifyReply): { room: string; board: number } | null => {
+  const atBoard = (
+    req: FastifyRequest,
+    reply: FastifyReply,
+  ): { room: string; isGuest: boolean; board: number } | null => {
     if (!o.mayAsk(req, reply)) return null;
     const body = bodyOf(AtBoardSchema, req, reply);
     if (!body) return null;
     const board = matches.boardOf(body.room, body.key);
     if (board === undefined) void wrong(req, reply);
     else if (isPlaying(body.room)) void refuse(reply, 409, PLAYING, "playing");
-    else return { room: body.room, board };
+    else return { room: body.room, isGuest: matches.isWhose(keyId(body.key)) !== "theirs", board };
     return null;
   };
 
@@ -138,6 +142,7 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
   app.post("/stop", (req, reply) => {
     const at = atBoard(req, reply);
     if (!at) return reply;
+    if (at.isGuest) return refuse(reply, 403, "This phone can only throw in this match.");
     matches.close(at.room);
     hub.closeMatch(at.room);
     return reply.code(204).send();

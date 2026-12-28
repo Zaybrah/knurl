@@ -339,7 +339,7 @@ export const BoardAnswerSchema = z.object({
   yes: z.boolean(),
 });
 
-/** The answer to one of the `guests` in `members`: it is ours, or take it out again. */
+/** About the `guest` in `members`: it is ours, which only board 2 can say, or take it out again. `guest`: its id. */
 export const BoardGuestSchema = z.object({
   type: z.literal("board.guest"),
   ...id,
@@ -467,7 +467,7 @@ export const MemberSchema = z.object({
   asks: z.object({ board: BoardSchema, from: BoardSchema.optional() }).optional(),
   /**
    * Board `by` said no, for the third time when `times` is 3: then it can't ask any more in this match. `wait`: in so many
-   * ms it can, when this was sent. `out`: it was at that board, and somebody there took it out. Only for that device.
+   * ms it can, when this was sent. `out`: it was at a board, and board `by` took it out. Only for that device.
    */
   denied: z
     .object({
@@ -477,6 +477,11 @@ export const MemberSchema = z.object({
       out: z.literal(true).optional(),
     })
     .optional(),
+  /**
+   * Board 1 let it in at board 2, and nobody there has said that it is theirs. Until then it only throws: it can't start or
+   * end a game, answer a question or stop the match. Only for that device.
+   */
+  guest: z.literal(true).optional(),
   /** For a camera that scores by itself and says what it sees (`camera.status`). */
   camera: z
     .object({
@@ -532,8 +537,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     members: z.array(MemberSchema),
     testEvening: z.boolean().optional(),
     boards: z.array(z.object({ board: BoardSchema, name: z.string() })).optional(),
-    /** Devices that the first home let in at this board while nobody was here. Only for who can say whether they are ours. */
-    guests: z.array(z.object({ id: z.string(), role: RoleSchema })).optional(),
+    /**
+     * The device that board 1 let in at board 2 while nobody was there, and that nobody there has answered for. For the
+     * remotes and screens at both boards: each can take it out. As long as it is there, board 1 can't let in another one.
+     */
+    guest: z.object({ id: z.string(), role: RoleSchema, connected: z.boolean() }).optional(),
   }),
   z.object({
     type: z.literal("state"),
@@ -590,7 +598,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
    * room again, so go back there. The server doesn't say which one that is, only a device that came from there knows.
    */
   z.object({ type: z.literal("match"), room: RoomCodeSchema.optional(), key: BoardKeySchema.optional() }),
-  /** The other home took out a device that was let in here. For the remotes and screens at board 1. */
+  /** The other home took out the `guest`. For the remotes and screens at the board that didn't do it. */
   z.object({ type: z.literal("board.out"), role: RoleSchema }),
   /**
    * The server is done with this op, and the game didn't change: it was already applied, or it is a camera's

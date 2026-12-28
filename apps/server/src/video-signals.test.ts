@@ -9,6 +9,7 @@ import { WebSocket } from "ws";
 import { buildApp, type AppOptions } from "./app";
 import { loadConfig } from "./config";
 import { Hub, VIDEO_SIGNALS_PER_DEVICE, type HubOptions } from "./hub";
+import { keyId } from "./matches";
 import { Store } from "./store";
 
 const HOME = "a=candidate:1 1 udp 2122 192.168.7.7 5000 typ host";
@@ -306,7 +307,7 @@ describe("a message about the video", () => {
 });
 
 describe("in a match between two homes", () => {
-  const KEYS = ["key-of-ann-0123456", "key-of-bob-0123456"] as const;
+  const KEYS = ["key-of-ann-0123456", "key-of-bob-0123456", "key-of-guest-01234"] as const;
   const boards = [
     { board: 1, name: "Ann's board" },
     { board: 2, name: "Bob's board" },
@@ -314,17 +315,19 @@ describe("in a match between two homes", () => {
   /** Each home has a TV and a phone that shows its camera, first Ann's. */
   const match = () => {
     let clients = 0;
+    const ids = { guest: keyId(KEYS[2]) };
     const s = setup({
       ...{ video: true, ids: { client: () => `c${clients++}`, game: () => "g" } },
       matches: {
         boards: () => boards,
-        boardOf: (_room, key) => KEYS.findIndex((k) => k === key) + 1 || undefined,
+        boardOf: (_room, key) => [undefined, 1, 2, 2][KEYS.findIndex((k) => k === key) + 1],
         ...{
           addKey: () => null,
           letIn: () => null,
-          guests: () => [],
-          guestOf: () => undefined,
-          accept: () => undefined,
+          guest: () => undefined,
+          isWhose: (key) => (key === ids.guest ? ("guest" as const) : ("theirs" as const)),
+          guestIs: () => undefined,
+          accept: () => false,
           takeOut: () => false,
           awayAt: () => null,
           isAtHome: () => false,
@@ -340,7 +343,7 @@ describe("in a match between two homes", () => {
       return { tv, phone };
     };
     const [ann, bob] = [home(KEYS[0]), home(KEYS[1])];
-    return { ...s, ann, bob };
+    return { ...s, ann, bob, ids };
   };
 
   it("says at which board each device is, and to no one without the right key", () => {
@@ -382,6 +385,22 @@ describe("in a match between two homes", () => {
       }
     for (const { tv, phone } of homes) expect([...tv.signals(), ...phone.signals()]).toEqual([]);
     expect(JSON.stringify(homes.flatMap((h) => [...h.tv.inbox, ...h.phone.inbox]))).not.toContain("192.168");
+  });
+
+  it("nor to a device that Ann let in at Bob's board, as long as nobody there said that it is theirs", () => {
+    const { bob, enter, ids } = match();
+    const guest = { tv: enter("scoreboard", { key: KEYS[2] }), phone: enter("camera", { key: KEYS[2] }) };
+    guest.phone.status({ video: true });
+    expect([guest.tv.shown(), bob.tv.shown()]).toEqual([[], [bob.phone.id]]);
+    bob.phone.signal(guest.tv.id, offer);
+    guest.tv.signal(bob.phone.id, answer);
+    guest.phone.signal(bob.tv.id, offer);
+    for (const d of [guest.tv, bob.phone, bob.tv]) expect(d.signals()).toEqual([]);
+    ids.guest = "";
+    guest.tv.send({ type: "ping" });
+    expect(guest.tv.shown()).toEqual([bob.phone.id]);
+    bob.phone.signal(guest.tv.id, offer);
+    expect(guest.tv.signals()).toHaveLength(1);
   });
 
   it("tells nothing about a camera to who only asks about the room", () => {

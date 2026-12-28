@@ -2,8 +2,8 @@
 import { PROTOCOL_VERSION, type ServerMessage } from "@knurl/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REST_MS } from "./ask-limit";
-import { Hub, NOBODY_THERE_MS, OTHER_HOME_SAYS_MS } from "./hub";
-import { keyId } from "./matches";
+import { Hub, MAX_GUEST_CONNECTIONS, MAX_MEMBERS_PER_ROOM, NOBODY_THERE_MS, OTHER_HOME_SAYS_MS } from "./hub";
+import { KEYS_PER_BOARD, keyId } from "./matches";
 import { Store } from "./store";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -33,8 +33,9 @@ function setup() {
     return {
       ...{ id, inbox, send, closed, address },
       me: () => members().find((m) => m.clientId === id)!,
-      /** Whose device it is that the first home let in. */
-      guests: () => inbox.flatMap((m) => (m.type === "members" ? [m] : [])).at(-1)!.guests ?? [],
+      /** The device that the first home let in, as far as this one hears of it. */
+      guest: () => inbox.flatMap((m) => (m.type === "members" ? [m] : [])).at(-1)!.guest,
+      state: () => inbox.flatMap((m) => (m.type === "state" ? [m] : [])).at(-1)!,
       owns: (guest: string, ours: boolean) => send({ type: "board.guest", guest, ours }),
       leave: () => s.close(),
       asks: (at: number | null) => send({ type: "board.ask", board: at }),
@@ -71,7 +72,7 @@ describe("asking to be at a board", () => {
     expect(again.board()).toBe(2);
     for (const d of [ann, bob, tv, camera, stranger]) expect(d.keys()).toEqual([]);
     // Somebody of that board said it, so nobody has to answer for it.
-    expect([again.guests(), bob.guests()]).toEqual([[], []]);
+    expect([bob.guest(), again.me().guest, g.matches.guest("MATCH")]).toEqual([undefined, undefined, undefined]);
   });
 
   it("a no takes the question away and gives nothing, and it can choose again", () => {
@@ -262,6 +263,7 @@ describe("after a no", () => {
     const last = g.enter(undefined, "remote", undefined, at);
     last.asks(2);
     expect([last.errors(), bob.sees()]).toEqual([["Wait a moment before you ask again"], []]);
+    last.leave();
     // With a key nobody has to ask, also at that address.
     expect(g.enter(2, "remote", undefined, at).board()).toBe(2);
   });
@@ -301,87 +303,235 @@ describe("after a no", () => {
   });
 });
 
+it("hears how long it still has to wait, also when somebody comes in meanwhile", () => {
+  const g = setup();
+  const bob = g.enter(2);
+  const phone = g.enter();
+  phone.asks(2);
+  bob.says(phone.id, 2, false);
+  expect(phone.me().denied!.wait).toBe(REST_MS);
+  g.wait(45_000);
+  g.enter(1);
+  expect(phone.me().denied!.wait).toBe(REST_MS - 45_000);
+  g.wait(REST_MS);
+  // That time went by is no news.
+  const heard = phone.inbox.length;
+  bob.asks(null);
+  g.hub.boardsChanged("MATCH");
+  expect(phone.inbox).toHaveLength(heard);
+});
+
 describe("a device that the first home let in while nobody was there", () => {
-  /** Ann let a phone in at Bob's board, and it came in with its key. */
-  const letIn = (role: Role = "remote") => {
+  const ONLY_THROWS = "This phone can only throw in this match.";
+  type Entered = ReturnType<ReturnType<typeof setup>["enter"]>;
+  /** Ann let a phone in at Bob's board, and it came in with its key. `asked`: as what it was then. */
+  const letIn = (role: Role = "remote", asked = role) => {
     const g = setup();
     const ann = g.enter(1);
-    const phone = g.enter(undefined, role);
+    const phone = g.enter(undefined, asked);
     g.wait(OTHER_HOME_SAYS_MS);
     phone.asks(2);
     ann.says(phone.id, 2, true);
     phone.leave();
-    const { key } = phone.keys()[0]!;
+    const key = phone.keys()[0]!.key!;
     const guest = g.enter(undefined, role, key, phone.address);
     expect(guest.board()).toBe(2);
-    return { ...g, ann, guest, key: key!, id: g.matches.guests("MATCH")[0]!.id };
+    const works = () => g.matches.boardOf("MATCH", key) !== undefined;
+    return { ...g, ann, guest, key, id: g.matches.guest("MATCH")!.id, works };
   };
+  /** A game in which Bob begins. */
+  const start = (ann: Entered, more: object = {}) =>
+    ann.send({
+      type: "game.start",
+      config: { kind: "x01", players: ["Bob", "Ann"], startScore: 501, boards: [2, 1], ...more },
+      follows: null,
+    });
 
-  it("is asked about at that board once somebody is back, and not to itself or anybody else", () => {
+  it("shows at both boards until somebody answers, and only the board itself can say that it is theirs", () => {
     const g = letIn("camera");
-    const byGuest = g.enter(undefined, "remote", g.matches.addKey("MATCH", 2, g.matches.guestOf(keyId(g.key)))!);
-    expect([g.guest.guests(), byGuest.guests(), g.ann.guests(), g.enter().guests()]).toEqual([[], [], [], []]);
-    const [bob, camera] = [g.enter(2), g.enter(2, "camera")];
-    expect([bob.guests(), camera.guests()]).toEqual([[{ id: g.id, role: "camera" }], []]);
-    for (const d of [g.ann, byGuest, camera, g.enter()]) {
-      d.owns(g.id, true);
-      expect(d.errors()).toEqual([NOT_YOU]);
+    const [bob, tv, camera, stranger] = [g.enter(2), g.enter(2, "scoreboard"), g.enter(2, "camera"), g.enter()];
+    const about = { id: g.id, role: "camera", connected: true };
+    expect([g.ann, bob, tv].map((d) => d.guest())).toEqual([about, about, about]);
+    expect([g.guest, camera, stranger].map((d) => d.guest())).toEqual([undefined, undefined, undefined]);
+    // It knows of itself what it is, and nobody else hears that.
+    expect(
+      g.guest.inbox
+        .filter((m) => m.type === "members")
+        .at(-1)!
+        .members.filter((m) => m.guest),
+    ).toHaveLength(1);
+    expect(g.guest.me().guest).toBe(true);
+    for (const d of [g.ann, bob, stranger]) expect(JSON.stringify(d.inbox)).not.toContain('"guest":true');
+    for (const d of [g.guest, camera, stranger]) for (const ours of [true, false]) d.owns(g.id, ours);
+    g.ann.owns(g.id, true);
+    for (const d of [g.guest, camera, stranger]) expect(d.errors()).toEqual([NOT_YOU, NOT_YOU]);
+    expect(g.ann.errors()).toEqual([NOT_YOU]);
+    expect(g.matches.guest("MATCH")).toEqual({ id: g.id, role: "camera" });
+    g.guest.leave();
+    expect([g.ann, bob].map((d) => d.guest()!.connected)).toEqual([false, false]);
+  });
+
+  it("throws, takes back, corrects and starts the next leg, but not a game, and it doesn't end one", () => {
+    const g = letIn();
+    g.guest.send({
+      type: "game.start",
+      config: { kind: "x01", players: ["Bob", "Ann"], startScore: 501, boards: [2, 1] },
+      follows: null,
+    });
+    expect([g.guest.errors(), g.ann.state().game]).toEqual([[ONLY_THROWS], null]);
+    start(g.ann, { startScore: 41, legs: 2 });
+    const { id } = g.ann.state().game!;
+    for (const m of [
+      { type: "throw", dart: { segment: "S20" } },
+      { type: "undo" },
+      { type: "throw", dart: { segment: "S5" } },
+      { type: "correct", turn: 0, index: 0, dart: { segment: "S1" } },
+      { type: "throw", dart: { segment: "S5" } },
+      { type: "remove", turn: 0, index: 1 },
+      { type: "throw", dart: { segment: "D20" } },
+      { type: "takeout", expect: { game: id, turn: 0, darts: 2 } },
+    ])
+      g.guest.send(m);
+    expect(g.guest.errors()).toEqual([ONLY_THROWS]);
+    expect(g.ann.state().game!.legs).toMatchObject([{ winner: 0 }]);
+    g.guest.send({ type: "game.abandon", follows: id });
+    expect(g.guest.errors()).toEqual([ONLY_THROWS, ONLY_THROWS]);
+    expect(g.ann.state().game?.id).toBe(id);
+  });
+
+  it("answers no question, and doesn't count as somebody who is there: Bob's own phone gets in without it", () => {
+    const g = letIn();
+    const phone = g.enter();
+    phone.asks(2);
+    expect([g.guest.sees(), g.ann.sees()]).toEqual([[], [{ who: phone.id, board: 2, from: 1 }]]);
+    for (const yes of [true, false]) g.guest.says(phone.id, 2, yes);
+    expect([g.guest.errors(), phone.keys(), phone.me().denied]).toEqual([[NOT_YOU, NOT_YOU], [], undefined]);
+    // Nor when it leaves: then the 2 minutes don't begin again.
+    g.guest.leave();
+    expect(g.ann.sees()).toHaveLength(1);
+  });
+
+  it("is the only one, also when it isn't connected: first it goes, then the next one can come in", () => {
+    const g = letIn();
+    g.guest.leave();
+    const phone = g.enter();
+    phone.asks(2);
+    g.ann.says(phone.id, 2, true);
+    expect([phone.keys(), g.ann.errors()]).toEqual([[], ["Take out the device that you let in first"]]);
+    expect([g.ann.sees().length, g.ann.guest()]).toEqual([1, { id: g.id, role: "remote", connected: false }]);
+    g.ann.owns(g.id, false);
+    expect([g.ann.sees().length, g.ann.guest(), g.works()]).toEqual([1, undefined, false]);
+    g.ann.says(phone.id, 2, true);
+    expect(phone.keys()).toHaveLength(1);
+    expect(g.enter(undefined, "remote", phone.keys()[0]!.key).me().guest).toBe(true);
+    // An answer that was still on its way was about the first one.
+    const bob = g.enter(2);
+    for (const d of [bob, g.ann]) d.owns(g.id, false);
+    bob.owns(g.id, true);
+    expect([bob.guest()?.connected, bob.guest()?.id === g.id]).toEqual([true, false]);
+  });
+
+  it("never makes a key of the other home go, or takes one of its places", () => {
+    const g = letIn();
+    const keys = Array.from({ length: KEYS_PER_BOARD - 1 }, () => g.matches.addKey("MATCH", 2)!);
+    for (let i = 0; i < 3; i++) {
+      g.ann.owns(g.matches.guest("MATCH")!.id, false);
+      const phone = g.enter();
+      phone.asks(2);
+      g.ann.says(phone.id, 2, true);
+      expect(phone.keys()).toHaveLength(1);
     }
-    expect(g.matches.guests("MATCH")).toHaveLength(1);
+    for (const key of keys) expect(g.matches.boardOf("MATCH", key)).toBe(2);
+
+    const other = letIn();
+    const closed: number[] = [];
+    const more = Array.from({ length: MAX_GUEST_CONNECTIONS }, () => {
+      const s = other.hub.open({ send: () => undefined, close: (code) => closed.push(code) });
+      s.message(
+        JSON.stringify({ type: "hello", protocol: PROTOCOL_VERSION, room: "MATCH", role: "remote", key: other.key }),
+      );
+      return s;
+    });
+    expect([more.length, closed.splice(0)]).toEqual([MAX_GUEST_CONNECTIONS, [4429]]);
+    for (let i = 0; i < MAX_MEMBERS_PER_ROOM; i++) expect(other.enter(2).board()).toBe(2);
   });
 
   it("is one like the others after a yes, for everybody at that board", () => {
     const g = letIn();
     const [bob, tv] = [g.enter(2), g.enter(2, "scoreboard")];
     bob.owns(g.id, true);
-    expect([bob.guests(), tv.guests(), g.guest.closed]).toEqual([[], [], []]);
-    expect([g.guest.board(), g.matches.guestOf(keyId(g.key))]).toEqual([2, undefined]);
-    // Somebody else pressed at the same moment.
-    tv.owns(g.id, false);
-    expect([g.guest.board(), g.guest.closed, tv.errors()]).toEqual([2, [], []]);
+    expect([bob, tv, g.ann].map((d) => d.guest())).toEqual([undefined, undefined, undefined]);
+    expect([g.guest.me().guest, g.guest.closed, g.matches.isWhose(keyId(g.key))]).toEqual([undefined, [], "theirs"]);
+    // Somebody else pressed at the same moment, and now the first home has nothing to say about it any more.
+    for (const d of [tv, g.ann]) d.owns(g.id, false);
+    expect([g.guest.board(), g.guest.closed, tv.errors(), g.ann.errors()]).toEqual([2, [], [], []]);
+    const phone = g.enter();
+    phone.asks(2);
+    g.guest.says(phone.id, 2, true);
+    expect(phone.keys()).toHaveLength(1);
+    start(g.guest);
+    expect([g.guest.errors(), g.ann.state().game?.config.players]).toEqual([[], ["Bob", "Ann"]]);
   });
 
-  it("goes when somebody takes it out, with the ones that it let in and nothing else", () => {
+  it.each([1, 2] as const)("goes when board %i takes it out, and nothing else does", (by) => {
     const g = letIn();
-    const friend = g.enter();
-    friend.asks(2);
-    g.guest.says(friend.id, 2, true);
-    const theirs = g.enter(undefined, "scoreboard", friend.keys()[0]!.key);
-    const [bob, remote] = [g.enter(2), g.enter(1, "camera")];
-    bob.owns(g.id, false);
-    for (const d of [g.guest, theirs]) expect(d.closed).toEqual([1013]);
-    expect(g.ann.inbox.filter((m) => m.type === "members").at(-1)!.members).toHaveLength(4);
-    for (const key of [g.key, friend.keys()[0]!.key!]) expect(g.matches.boardOf("MATCH", key)).toBeUndefined();
-    expect([bob.board(), g.ann.board(), bob.guests()]).toEqual([2, 1, []]);
+    const [bob, annsCamera] = [g.enter(2), g.enter(1, "camera")];
+    const [taker, other] = by === 1 ? [g.ann, bob] : [bob, g.ann];
+    taker.owns(g.id, false);
+    expect([g.guest.closed, g.works()]).toEqual([[1013], false]);
+    expect([bob.board(), g.ann.board(), bob.guest(), g.ann.guest()]).toEqual([2, 1, undefined, undefined]);
     // What it still sends counts for nothing.
-    g.guest.send({ type: "game.abandon", follows: null });
+    g.guest.send({ type: "undo" });
     expect(g.guest.errors()).toEqual(["Send hello first"]);
-    // Only who can have let it in hears that.
-    const heard = (d: typeof bob) => d.inbox.filter((m) => m.type === "board.out");
-    expect([heard(g.ann), heard(bob), heard(remote)]).toEqual([[{ type: "board.out", role: "remote" }], [], []]);
+    // Only the other home hears it: whoever pressed knows.
+    const heard = (d: Entered) => d.inbox.filter((m) => m.type === "board.out");
+    expect([heard(other), heard(taker), heard(annsCamera)]).toEqual([[{ type: "board.out", role: "remote" }], [], []]);
     // That is a no as well: it can't ask at once.
     const back = g.enter(undefined, "remote", undefined, g.guest.address);
     back.asks(2);
-    expect(back.me().denied).toEqual({ by: 2, times: 1, wait: REST_MS, out: true });
+    expect(back.me().denied).toEqual({ by, times: 1, wait: REST_MS, out: true });
     expect(back.errors()).toEqual(["Wait a moment before you ask again"]);
   });
 
   it("also when it isn't there, and its darts that wait go too", () => {
     const g = letIn();
-    const config = { kind: "x01", players: ["Ann", "Bob"], startScore: 501, boards: [1, 2] };
-    g.ann.send({ type: "game.start", config, follows: null });
-    const { game } = g.guest.inbox.filter((m) => m.type === "state").at(-1)!;
-    const expect1 = { game: game!.id, turn: 1, darts: 0 };
+    start(g.ann, { players: ["Ann", "Bob"], boards: [1, 2] });
+    const expect1 = { game: g.guest.state().game!.id, turn: 1, darts: 0 };
     g.guest.send({ type: "throw", dart: { segment: "S1" }, id: "op-1", op: "op-1", expect: expect1 });
-    const held = () => g.ann.inbox.filter((m) => m.type === "state").at(-1)!.held;
-    expect(held()).toMatchObject({ turn: 1, darts: 1 });
-    const bob = g.enter(2);
-    bob.owns(g.id, false);
-    expect(held()).toBeUndefined();
+    expect(g.ann.state().held).toMatchObject({ turn: 1, darts: 1 });
+    g.enter(2).owns(g.id, false);
+    expect(g.ann.state().held).toBeUndefined();
 
     const away = letIn();
     away.guest.leave();
     away.enter(2).owns(away.id, false);
-    expect(away.matches.boardOf("MATCH", away.key)).toBeUndefined();
+    expect(away.works()).toBe(false);
+  });
+
+  it("goes on this server too when it was taken out on another one, before anything that it sends counts", () => {
+    const g = letIn();
+    start(g.ann);
+    g.matches.takeOut("MATCH", g.id);
+    // As long as it says nothing it is still here, but never as one of that board.
+    const phone = g.enter();
+    phone.asks(2);
+    expect([g.guest.sees(), g.ann.sees().map((q) => q.from)]).toEqual([[], [1]]);
+    g.guest.send({ type: "throw", dart: { segment: "T20" } });
+    expect([g.guest.closed, g.ann.state().game!.turns.flat()]).toEqual([[1013], []]);
+    expect(g.ann.inbox.filter((m) => m.type === "members").at(-1)!.members).toHaveLength(2);
+  });
+
+  it("hears that it is one of that board when somebody said so on another server", () => {
+    const g = letIn();
+    g.matches.accept("MATCH", g.id);
+    expect(g.guest.me().guest).toBe(true);
+    g.guest.send({ type: "ping" });
+    expect([g.guest.me().guest, g.guest.closed]).toEqual([undefined, []]);
+  });
+
+  it("shows as what it came in, not as what it asked as", () => {
+    const g = letIn("remote", "scoreboard");
+    expect(g.ann.guest()).toEqual({ id: g.id, role: "remote", connected: true });
+    expect(letIn("scoreboard").ann.guest()!.role).toBe("scoreboard");
   });
 });

@@ -127,6 +127,10 @@
                 ],
                 "additionalProperties": false
               },
+              "guest": {
+                "type": "boolean",
+                "const": true
+              },
               "camera": {
                 "type": "object",
                 "properties": {
@@ -202,29 +206,30 @@
             "additionalProperties": false
           }
         },
-        "guests": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "role": {
-                "type": "string",
-                "enum": [
-                  "scoreboard",
-                  "remote",
-                  "camera"
-                ]
-              }
+        "guest": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
             },
-            "required": [
-              "id",
-              "role"
-            ],
-            "additionalProperties": false
-          }
+            "role": {
+              "type": "string",
+              "enum": [
+                "scoreboard",
+                "remote",
+                "camera"
+              ]
+            },
+            "connected": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "role",
+            "connected"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1789,6 +1794,10 @@
                     "wait"
                   ],
                   "additionalProperties": false
+                },
+                "guest": {
+                  "type": "boolean",
+                  "const": true
                 },
                 "camera": {
                   "type": "object",
