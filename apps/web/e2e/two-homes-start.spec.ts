@@ -178,6 +178,29 @@ test("the page behind the link tries again when the server can't be reached", as
 test("the link waits while the first home plays, and it hears when the other home is in", async ({ browser }) => {
   const g = await begin(browser);
   await expect(g.tv.getByTestId("room-code")).toHaveText(g.match);
+  // Before anybody has joined, the other home has no name.
+  const entry = g.tv.getByRole("listitem").filter({ hasText: "The other home" });
+  await expect(entry).toContainText("Hasn't joined yet");
+  await shot(g.tv, "tv-nobody-yet");
+  await g.ann.goto(`/r/${g.match}/remote`);
+  await g.ann.getByRole("button", { name: "Start game" }).click();
+  await expect(g.tv.getByTestId("current-player")).toBeVisible();
+  // Longer than it takes to be offline.
+  await g.tv.waitForTimeout(6000);
+  await expect(g.tv.getByTestId("other-home")).toHaveCount(0);
+  await expect(g.tv.locator(".tv-bar")).not.toContainText("offline");
+  await shot(g.tv, "tv-game-nobody-yet");
+  const asked = new Promise<string>((r) =>
+    g.ann.once("dialog", (d) => {
+      r(d.message());
+      void d.accept();
+    }),
+  );
+  await g.ann.getByText("Game options", { exact: true }).click();
+  await g.ann.getByRole("button", { name: "End game" }).click();
+  expect(await asked).toBe("End this game without a winner?");
+  await g.ann.getByRole("link", { name: "Play from two homes" }).click();
+
   await g.ann.getByRole("button", { name: "Play at home again" }).click();
   await expect(g.tv.getByTestId("room-code")).toHaveText(g.home);
   await lobbyFits(g.tv);
@@ -200,9 +223,9 @@ test("the link waits while the first home plays, and it hears when the other hom
   await bob.getByLabel("Name of your board").fill("Bob's board");
   await bob.getByRole("button", { name: "Join" }).click();
   await bob.getByRole("link", { name: /^Remote/ }).click();
-  await expect(bob.getByText("Ann's board isn't here yet. They get a message that you're in.")).toBeVisible();
-  await noProblems(bob, "nobody here yet");
-  await shot(bob, "not-here-yet");
+  await expect(bob.getByText("Ann's board isn't here now. They'll see in Knurl that you're in.")).toBeVisible();
+  await noProblems(bob, "nobody here now");
+  await shot(bob, "not-here");
   const isIn = "Bob's board is in and waits for you.";
   // The TV first says for 10 seconds that it's back in its own room.
   for (const page of [g.tv, g.ann]) await expect(page.getByText(isIn)).toBeVisible({ timeout: 15_000 });
@@ -280,7 +303,7 @@ test("the link waits while the first home plays, and it hears when the other hom
 
   await g.ann.getByRole("status").getByRole("button", { name: "Play with Bob's board" }).click();
   for (const page of [g.tv, g.ann]) await expect.poll(() => roomOf(page), { timeout: 10_000 }).toBe(g.match);
-  await expect(bob.getByText("isn't here yet")).toHaveCount(0);
+  await expect(bob.getByText("isn't here now")).toHaveCount(0);
   await close(g.tv, g.ann, bob);
 });
 

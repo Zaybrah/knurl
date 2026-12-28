@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { boardNameFor } from "../boardName";
 import { IsIn, TwoHomesLink } from "../components/TwoHomesLink";
-import { notHereYet, whoWaits } from "../homes";
+import { notHere, whoWaits } from "../homes";
 import { atMatch, makeMatch, playAtHome, refusal, type AtMatch } from "../matchApi";
 import { InMatchView, LinkWaitsView } from "./TwoHomes";
 
@@ -118,11 +118,11 @@ describe("while a match waits and this home plays in its own room", () => {
     expect(banner).toContain("Play with Bob's board");
   });
 
-  it("tells the home that joined that the first one isn't here yet, and not at every short break", () => {
+  it("tells the home that joined that the first one isn't here now, and not at every short break", () => {
     const ann = { board: 1, name: "Ann's board", isThere: false, canEnter: false };
-    const text = "Ann's board isn't here yet. They get a message that you're in.";
+    const text = "Ann's board isn't here now. They'll see in Knurl that you're in.";
     const say = (gone: boolean, seen: boolean, board = 2, other: typeof ann | null = ann) =>
-      notHereYet(other, board, { gone, seen });
+      notHere(other, board, { gone, seen });
     expect([say(false, false), say(true, true)]).toEqual([text, text]);
     expect([say(false, true), say(true, true, 1), say(true, true, 2, null)]).toEqual([null, null, null]);
     expect(say(true, false, 2, { ...ann, isThere: true })).toBeNull();

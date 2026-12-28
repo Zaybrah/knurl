@@ -48,7 +48,7 @@ import {
   type TvState,
 } from "../homes";
 import { useSetupHomes } from "../useSetupHomes";
-import { useNotHereYet } from "../useNotHereYet";
+import { useNotHere } from "../useNotHere";
 import { useWhoWaits } from "../useWhoWaits";
 import { useHomesNews } from "../homesNews";
 import { matchKey } from "../matchKey";
@@ -89,7 +89,7 @@ export function Scoreboard({ code }: { code: string }) {
   const by = letInBy(room);
   const gone = useAfter(other !== null && !other.isThere ? `${other.board}` : null, OFFLINE_MS);
   const setupHomes = useSetupHomes(room, gone);
-  const alone = useNotHereYet(other, room.board, gone);
+  const alone = useNotHere(other, room.board, gone);
   const waits = useWhoWaits(room.waiting, game);
   // That it came back here is said first.
   const isIn = waits !== null && room.notice === null ? isInText(waits) : undefined;
@@ -313,7 +313,9 @@ function Lobby({
   const key = room.board !== undefined && by === null ? matchKey(code) : undefined;
   const ownKey = key ? { matchKey: key } : {};
   const canStart = by === null && !onChoose;
-  const others = room.members.filter((m) => m.clientId !== room.clientId && (!other || m.board === room.board));
+  // Its entry is also there before anybody has joined.
+  const hasOther = room.boards !== null && room.board !== undefined;
+  const others = room.members.filter((m) => m.clientId !== room.clientId && (!hasOther || m.board === room.board));
   const { entries, more } = lobbyEntries(others, useShownCameras(others), room.testEvening);
   if (setup) {
     // In place of the lobby, at TV size, so Start game is on screen without scrolling.
@@ -409,7 +411,7 @@ function Lobby({
             </span>
             <ul
               className="tv-list"
-              data-columns={entries.length + (other ? 2 : 1) > ONE_COLUMN ? 2 : 1}
+              data-columns={entries.length + (hasOther ? 2 : 1) > ONE_COLUMN ? 2 : 1}
               aria-labelledby="in-this-room"
             >
               <Device role="scoreboard" title="This screen" line="Shows the score" />
@@ -417,7 +419,13 @@ function Lobby({
                 <Device key={key} {...entry} />
               ))}
               {more > 0 && <li className="tv-device tv-text">and {more} more</li>}
-              {other && <Device role="scoreboard" title={other.name} line={connectedLine(room.members, other.board)} />}
+              {hasOther && (
+                <Device
+                  role="scoreboard"
+                  title={other?.name ?? "The other home"}
+                  line={other ? connectedLine(room.members, other.board) : "Hasn't joined yet"}
+                />
+              )}
             </ul>
             {others.length === 0 && canStart && (
               <p className="tv-text">No phones yet. Scan the code with a phone and choose Remote to keep score.</p>
