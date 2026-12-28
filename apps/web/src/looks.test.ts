@@ -1,6 +1,6 @@
 import { ModelFailed } from "@knurl/detector-onnx";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Looks } from "./looks";
+import { type Broke, Looks } from "./looks";
 import { NoFile } from "./onnxRuntime";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -10,7 +10,7 @@ const fails = () => Promise.reject(new ModelFailed("memory access out of bounds"
 const works = () => Promise.resolve("seen");
 const never = () => new Promise<string>(() => undefined);
 
-function start(loadAnew = () => Promise.resolve(), broke = { times: 0 }) {
+function start(loadAnew = () => Promise.resolve(), broke: Broke = { times: 0, loading: null }) {
   const loads: string[] = [];
   const looks = new Looks((why, onlyProcessor) => {
     loads.push(`${why.message}${onlyProcessor ? ", only the processor" : ""}`);
@@ -45,11 +45,34 @@ it("goes on with only the processor when it breaks again, and stops after that",
 });
 
 it("counts that for as long as the page is open, also when the camera page is opened again", async () => {
-  const broke = { times: 0 };
+  const broke: Broke = { times: 0, loading: null };
   await start(undefined, broke).take([fails, fails, works]);
   const again = start(undefined, broke);
   expect(await again.take([fails])).toBe("failed: memory access out of bounds");
   expect(again.loads).toEqual([]);
+});
+
+it("loads once when the camera stops and starts again meanwhile, also on another page", async () => {
+  const broke: Broke = { times: 0, loading: null };
+  let there!: () => void;
+  const one = start(() => new Promise((resolve) => (there = resolve)), broke);
+  let isStopped = false;
+  const stops = () => Promise.reject(new Error("stopped"));
+  // This one already waited in line, and hears that it broke while the other one is loading.
+  let hears!: () => void;
+  const waits = () => new Promise<string>((_, no) => (hears = () => no(new ModelFailed("broke before this"))));
+  const inLine = one.take([waits, works]);
+  const old = one.take([fails, stops], () => isStopped);
+  await vi.advanceTimersByTimeAsync(100);
+  hears();
+  isStopped = true;
+  const look = vi.fn(works);
+  const next = [one.take([look]), start(undefined, broke).take([look])];
+  await vi.advanceTimersByTimeAsync(3000);
+  expect([look.mock.calls.length, one.loads.length]).toEqual([0, 1]);
+  there();
+  expect(await Promise.all([old, inLine, ...next])).toEqual(["failed: stopped", "seen", "seen", "seen"]);
+  expect([one.loads.length, broke]).toEqual([1, { times: 1, loading: null }]);
 });
 
 it("doesn't for something else than the model", async () => {

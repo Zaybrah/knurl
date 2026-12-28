@@ -72,22 +72,32 @@ export type RunModel = (input: Float32Array) => Promise<{ peaks: Float32Array; o
 /** The last run in each ONNX Runtime. */
 const lastRun = new WeakMap<object, Promise<unknown>>();
 const broken = new WeakSet<object>();
+/** Nothing can run in it any more: see alone(). */
+export const isBroken = (ort: object): boolean => broken.has(ort);
 /**
  * One run after another, of all models in this ONNX Runtime together, also when nobody waits for the one before any more:
  * on a graphics card two at once fail. And none after one that failed: on a graphics card the next one never ends, and the
- * page freezes with it (seen in 1.31.1).
+ * page freezes with it (seen in 1.31.1). `breaks`: false for a start, because after that the processor can still do it.
  */
-function alone<T>(ort: object, run: () => Promise<T>): Promise<T> {
+function alone<T>(ort: object, run: () => Promise<T>, breaks = true): Promise<T> {
   const mine = (lastRun.get(ort) ?? Promise.resolve()).then(() => {
     if (broken.has(ort)) throw new Error("ONNX Runtime broke before this");
     return run();
   });
   lastRun.set(
     ort,
-    mine.catch(() => void broken.add(ort)),
+    mine.catch(() => void (breaks && broken.add(ort))),
   );
   return mine;
 }
+
+/** Starts another model there, in the same line. Give it back with its release(). */
+export const startIn = (ort: typeof OrtNs, model: Uint8Array, on: string): Promise<OrtNs.InferenceSession> =>
+  alone(
+    ort,
+    () => ort.InferenceSession.create(model, { executionProviders: [on], graphOptimizationLevel: "all" }),
+    false,
+  );
 
 /** That for a session of ONNX Runtime. */
 export const runOf =
@@ -626,15 +636,12 @@ async function open(o: Pick<DetectorOptions, "model" | "ort" | "executionProvide
   for (const ep of eps) {
     if (ep === "webgpu" && !(globalThis.navigator as Navigator & { gpu?: unknown })?.gpu) continue;
     try {
-      const session = await o.ort.InferenceSession.create(model, {
-        executionProviders: [ep],
-        graphOptimizationLevel: "all",
-      });
+      const session = await startIn(o.ort, model, ep);
       if (o.warmup ?? true) {
         // The first run compiles GPU shaders (seconds on WebGPU); do it now, and fall
         // back to the next provider if this one cannot actually run the model.
         const zeros = new o.ort.Tensor("float32", new Float32Array(3 * size * size), [1, 3, size, size]);
-        await session.run({ image: zeros });
+        await alone(o.ort, () => session.run({ image: zeros }), false);
       }
       return { session, backend: ep, size };
     } catch (e) {

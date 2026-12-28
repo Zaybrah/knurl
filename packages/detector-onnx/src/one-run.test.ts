@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runOf } from "./detector";
+import { Detector, isBroken, runOf, startIn } from "./detector";
 
 /** Sessions of one ONNX Runtime. Each run ends when the test says so. */
 function runtime() {
@@ -16,8 +16,14 @@ function runtime() {
         }),
       ),
   });
-  const ort = { Tensor: class {} } as never;
-  return { runs, settle, run: (of: string) => runOf(ort, session(of) as never) };
+  const starts: string[] = [];
+  const start = { fails: false };
+  const create = (_: unknown, { executionProviders: [on] }: { executionProviders: [string] }) => {
+    starts.push(on);
+    return start.fails ? Promise.reject(new Error("no such card")) : Promise.resolve(session("started"));
+  };
+  const ort = { Tensor: class {}, InferenceSession: { create } } as never;
+  return { ort, runs, starts, start, settle, run: (of: string) => runOf(ort, session(of) as never) };
 }
 const input = new Float32Array(1);
 
@@ -49,6 +55,36 @@ describe("runs of the models in one ONNX Runtime", () => {
     await waited;
     for (const model of [first, second]) await expect(model(input)).rejects.toThrow("broke before this");
     expect(runs).toHaveLength(1);
+  });
+
+  it("wait for a model that starts, and it waits for them", async () => {
+    const { ort, runs, starts, settle, run } = runtime();
+    void run("first")(input);
+    const session = startIn(ort, new Uint8Array(1), "webgpu");
+    void run("first")(input);
+    await settle();
+    expect([runs.length, starts]).toEqual([1, []]);
+    await runs[0]!.end();
+    await session;
+    expect([runs.length, starts]).toEqual([2, ["webgpu"]]);
+  });
+
+  it("go on when a model didn't start, but none starts after a run that failed", async () => {
+    const { ort, runs, starts, start, settle, run } = runtime();
+    const model = new Uint8Array(1);
+    start.fails = true;
+    await expect(startIn(ort, model, "webgpu")).rejects.toThrow("no such card");
+    start.fails = false;
+    expect(isBroken(ort)).toBe(false);
+    const failed = expect(run("first")(input)).rejects.toThrow("memory");
+    const waits = expect(startIn(ort, model, "wasm")).rejects.toThrow("broke before this");
+    await settle();
+    await runs[0]!.fail();
+    await failed;
+    await waits;
+    expect(isBroken(ort)).toBe(true);
+    await expect(Detector.create({ model, ort, executionProviders: ["wasm"] })).rejects.toThrow("broke before this");
+    expect(starts).toEqual(["webgpu"]);
   });
 
   it("have nothing to do with those in another ONNX Runtime", async () => {

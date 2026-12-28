@@ -2,16 +2,18 @@ import {
   type BoardChoice,
   type DetectionResult,
   Detector as ModelDetector,
+  isBroken,
   isTooSlanted,
   runOf,
   slantOf,
+  startIn,
 } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type DetectedDart, type Detector } from "@knurl/protocol/detector";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
-import { Looks } from "./looks";
+import { type Broke, Looks, MOST_ANEW } from "./looks";
 import { keptFile, loadRuntime } from "./onnxRuntime";
 import { Twenty } from "./twenty";
 
@@ -19,8 +21,7 @@ import { Twenty } from "./twenty";
 export const MODEL_URL = `/models/${manifest.file}`;
 /** The ONNX Runtime that this page uses now. */
 let runtime: Awaited<ReturnType<typeof loadRuntime>> | null = null;
-/** How often one broke. */
-const broke = { times: 0 };
+const broke: Broke = { times: 0, loading: null };
 const ONLY_PROCESSOR = { executionProviders: ["wasm"] };
 
 /** One frame without darts can be a miss. */
@@ -84,15 +85,18 @@ async function loadCheck(first: Backend): Promise<CheckModel> {
   const model = new Uint8Array(await res.arrayBuffer());
   const ort = runtime!;
   const start = async (on: Backend): Promise<CheckModel> => {
-    const session = await ort.InferenceSession.create(model, {
-      executionProviders: [on],
-      graphOptimizationLevel: "all",
-    });
+    const session = await startIn(ort, model, on);
     // There is nothing to give back to one that is broken.
     const release = () => (ort === runtime ? session.release() : Promise.resolve());
     return { on, run: runOf(ort, session), release };
   };
-  return first === "wasm" ? start("wasm") : start("webgpu").catch(() => start("wasm"));
+  try {
+    return await (first === "wasm" ? start("wasm") : start("webgpu").catch(() => start("wasm")));
+  } catch (e) {
+    // A look of the first model broke it meanwhile. That isn't a failure of this one: it is asked for again in the new one.
+    while (isBroken(ort) && ort === runtime) await new Promise((r) => setTimeout(r, 100));
+    throw e;
+  }
 }
 
 /** The second model that checks the 20. */
@@ -200,7 +204,11 @@ export function cameraModelDetector(
   };
   const load = async () => {
     step = "loading ONNX Runtime";
-    const ort = (runtime = await loadRuntime());
+    await broke.loading;
+    // Somebody left this page when it broke, and came back.
+    const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
+    if (isOver) broke.times++;
+    const ort = (runtime = await loadRuntime(isOver));
     step = "starting the model";
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
     const loaded = (model = await ModelDetector.create({
