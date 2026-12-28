@@ -58,7 +58,7 @@ Then open `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photo
 
 The same photos and model give the same result file, as long as the model sees exactly the same in them. A graphics card and a processor can differ a little, so the result says which one it was. The model is known by the SHA-256 of its file, and the photos by that of all of them together with what was thrown. Results about other photos can't be compared.
 
-A result also says which version of the detector and of the rules made it. Results of different versions can't be compared either: the difference wouldn't only be the model's. After a change in the detector or the ONNX Runtime a model has to look again. After a change in the rules it doesn't, because the figures are worked out from what it saw.
+A result also says which version of the detector and of the rules made it. Results of different versions can't be compared either: the difference wouldn't only be the model's. After a change in the detector or the ONNX Runtime a model has to look again. A page that was open during an update can't save what it sees: close it and start again. After a change in the rules it doesn't, because the figures are worked out from what it saw.
 
 ## Photos that it reads
 

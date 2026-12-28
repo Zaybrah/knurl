@@ -31,13 +31,13 @@ for (const f of ["index.html", "page.css"]) cpSync(`page/${f}`, `dist/page/${f}`
 const define = {
   __DETECTOR__: JSON.stringify(
     await versionOf(
-      "page/look.ts",
+      "page/see.ts",
       ORT.map((f) => readFileSync(ortFile(f))),
     ),
   ),
   __RULES__: JSON.stringify(await versionOf("src/judge.ts")),
 };
-await build({ ...shared, entryPoints: ["page/page.ts"], target: "es2023", outfile: "dist/page/page.js" });
+await build({ ...shared, entryPoints: ["page/page.ts"], target: "es2023", outfile: "dist/page/page.js", define });
 await build({
   ...shared,
   entryPoints: ["src/main.ts"],
