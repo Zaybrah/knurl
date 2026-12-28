@@ -42,6 +42,7 @@ export function twoHomes(config: Config, options: ConstructorParameters<typeof H
       takeOut: () => false,
       awayAt: () => null,
       isAtHome: () => false,
+      waitsWith: () => null,
       goesHome: () => false,
       seen: () => undefined,
       isClosed: () => false,

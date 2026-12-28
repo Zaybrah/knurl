@@ -13,7 +13,7 @@ import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { FixRow } from "../components/FixRow";
 import { NotRight } from "../components/NotRight";
-import { RoomUnavailable } from "../components/RoomUnavailable";
+import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
 import { countedAfter, countedIn, NOTHING_COUNTED, placeOf, withoutOne } from "../counting";
@@ -407,8 +407,7 @@ export function Camera({ code }: { code: string }) {
   const afterNextLeg = useMemo(() => doubleTap(), []);
   useEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
 
-  if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
-    return <RoomUnavailable code={code} status={room.status} />;
+  if (isFinal(room.status)) return <RoomUnavailable code={code} status={room.status} move={room.move} role="camera" />;
   const players = game?.log.config.players ?? [];
   const current = game && !game.finished ? currentTurn(game) : undefined;
   const away = computer

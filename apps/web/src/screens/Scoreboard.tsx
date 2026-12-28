@@ -21,7 +21,8 @@ import { JoinQr } from "../components/JoinQr";
 import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
-import { RoomUnavailable } from "../components/RoomUnavailable";
+import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
+import { TwoHomesLink } from "../components/TwoHomesLink";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
 import { isElsewhere } from "../elsewhere";
 import {
@@ -107,8 +108,8 @@ export function Scoreboard({ code }: { code: string }) {
   useEffect(() => onScreen.playing(playing, hasRoom), [onScreen, playing, hasRoom]);
   const camera = useSyncExternalStore(onScreen.subscribe, () => place !== null && onScreen.current().is !== "nothing");
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
-  if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
-    return <RoomUnavailable code={code} status={room.status} />;
+  if (isFinal(room.status))
+    return <RoomUnavailable code={code} status={room.status} move={room.move} role="scoreboard" />;
   const start: typeof send = (c) => {
     const also = other ? ` It also ends at ${other.name}.` : "";
     if (game && !game.finished && !confirm(`Start a new game? The game in progress will be abandoned.${also}`)) return;
@@ -302,7 +303,7 @@ function Lobby({
         <span>Room {code}</span>
         <PicturesLine room={room} />
       </TvBar>
-      <div className="tv-lobby">
+      <div className={`tv-lobby${room.twoHomes ? " has-homes" : ""}`}>
         <div>
           {by === null ? (
             <>
@@ -330,6 +331,7 @@ function Lobby({
                 Past games
               </Link>
             </div>
+            <TwoHomesLink code={code} role="scoreboard" room={room} className="tv-text" />
           </div>
         </div>
         <div className="stack" style={{ gap: "calc(var(--k-u) * 24)" }}>

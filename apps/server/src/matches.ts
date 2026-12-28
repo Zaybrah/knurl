@@ -265,6 +265,14 @@ export class Matches implements MatchRooms {
     this.db.prepare("UPDATE matches SET at_home = 1 WHERE room = ?").run(room);
   }
 
+  /** The board of the other home, when this one has a match with it and plays at home meanwhile. */
+  waitsWith(home: string): string | null {
+    const row = this.db
+      .prepare("SELECT name_2 FROM matches WHERE home = ? AND closed_at IS NULL AND at_home = 1")
+      .get(home) as { name_2: string | null } | undefined;
+    return row?.name_2 ?? null;
+  }
+
   /** The first home goes to its open match again, and waits there for the other one. Null when it has none. */
   goThere(home: string): string | null {
     this.db

@@ -14,12 +14,17 @@ import { windowState, type GameState, type Segment } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
-import { matchKey } from "./matchKey";
+import { forgetMatch, keepBoard, matchKey } from "./matchKey";
+import { ARRIVED_MS, arrivedIn, moveFor, wayBack, type Move } from "./moving";
 import { notAddedAfter, type NotAdded } from "./notAdded";
 import { expectFrom, withPending, type Expect, type QueueInput, type QueuedCommand } from "./pending";
 
-/** "no-room", "room-full" and "outdated" (this page is older than the server) are final: the hook stops reconnecting. */
-export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "no-room" | "room-full" | "outdated";
+/**
+ * "no-room", "room-full", "outdated" (this page is older than the server), "match-over" and "moving" (see Move) are final:
+ * the hook stops reconnecting.
+ */
+export type ConnectionStatus =
+  "connecting" | "open" | "reconnecting" | "no-room" | "room-full" | "outdated" | "match-over" | "moving";
 
 /** A queued command, and whether it has been sent on some connection (then the server may have it). */
 export interface PendingEntry {
@@ -48,6 +53,12 @@ type StateMessage = Extract<ServerMessage, { type: "state" }>;
 
 export interface RoomConnection {
   status: ConnectionStatus;
+  /** Where it goes while "moving". */
+  move: Move | null;
+  /** What to say in the first seconds after it came here from another room. */
+  arrived: string | null;
+  /** This server has matches between two homes. `waits`: with whom one waits, while this home plays at home. */
+  twoHomes: { waits?: string | undefined } | null;
   /** This device's id in the room, once joined. */
   clientId: string | null;
   members: Member[];
@@ -155,6 +166,9 @@ function fourthAt({ game, fourthDarts }: StateMessage, board: number | undefined
   return fourthDarts?.find((f) => boardAt(f.turn) === board);
 }
 
+/** A `match` this soon after coming in is about what was so already: the server sends it at once. */
+const JUST_CAME_MS = 500;
+
 /** The id of every undo, to know the answer to one. */
 export const UNDO = "undo";
 
@@ -166,6 +180,9 @@ export const newOp = () =>
 export function useRoom(code: string, role: Role, observer?: RoomObserver): RoomConnection {
   const valid = RoomCodeSchema.safeParse(code).success;
   const [status, setStatus] = useState<ConnectionStatus>(valid ? "connecting" : "no-room");
+  const [move, setMove] = useState<Move | null>(null);
+  const [arrived, setArrived] = useState(() => arrivedIn(code, Date.now()));
+  const [twoHomes, setTwoHomes] = useState<RoomConnection["twoHomes"]>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
@@ -253,6 +270,19 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
       synced.current = false;
       // Runs from the oldest ping still without an answer; any message from the server answers it.
       let deadline: ReturnType<typeof setTimeout> | undefined;
+      let cameAt = 0;
+      let goesTo: Move | null = null;
+      /** Not while something waits here: the server has to say first what happens with it. */
+      const go = () => {
+        if (!goesTo || pendingRef.current.length > 0) return;
+        stopped = true;
+        clearInterval(pinger);
+        clearTimeout(resend);
+        socket.onmessage = null;
+        socket.close();
+        setMove(goesTo);
+        setStatus("moving");
+      };
       const ping = (limit = SILENCE_LIMIT_MS) => {
         if (socket.readyState !== WebSocket.OPEN || document.visibilityState !== "visible") return;
         socket.send(JSON.stringify({ type: "ping" }));
@@ -285,6 +315,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             protocol: PROTOCOL_VERSION,
             room: code,
             role,
+            moves: true,
             ...(ops.length && { pending: ops }),
             ...(key && { key }),
           }),
@@ -299,9 +330,12 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
         observer?.received(m);
         if (m.type === "welcome") {
           retries = 0;
+          cameAt = Date.now();
           setClientId(m.clientId);
           boardRef.current = m.board;
+          if (m.board !== undefined) keepBoard(code, m.board);
           setBoard(m.board);
+          setTwoHomes(m.twoHomes ?? null);
           setStatus("open");
         } else if (m.type === "members") {
           setMembers(m.members);
@@ -330,8 +364,10 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             if (pendingRef.current.length > 0) commit(pendingRef.current.map((x) => ({ ...x, waited: true as const })));
             flush();
           }
-        } else if (m.type === "pong" || m.type === "video.signal" || m.type === "match" || m.type === "board.out") {
-          // A pong is only a sign of life. The second isn't about the game, and no server sends the last one yet.
+        } else if (m.type === "match") {
+          goesTo = moveFor(m, code, role, Date.now() - cameAt < JUST_CAME_MS);
+        } else if (m.type === "pong" || m.type === "video.signal" || m.type === "board.out") {
+          // A pong is only a sign of life. The second isn't about the game, and no page shows the last one yet.
         } else if (m.type === "ack") {
           if (m.result === "late") {
             const refused = pendingRef.current.filter((x) => x.command.op === m.op);
@@ -362,12 +398,18 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             commit(pendingRef.current.slice(0, i));
           }
         }
+        go();
       };
       socket.onclose = (e) => {
         synced.current = false;
         if (stopped) return;
-        // The room of a match that is over is no room to come back to either.
-        if (e.code === CLOSE_CODES.noRoom || e.code === CLOSE_CODES.matchOver) return setStatus("no-room");
+        if (e.code === CLOSE_CODES.noRoom) return setStatus("no-room");
+        if (e.code === CLOSE_CODES.matchOver) {
+          forgetMatch(code);
+          const back = wayBack(code);
+          setMove(back);
+          return setStatus(back ? "moving" : "match-over");
+        }
         if (e.code === CLOSE_CODES.roomFull) return setStatus("room-full");
         if (e.code === CLOSE_CODES.outdated) {
           // This page is about to be reloaded: keep what it could not send for the new one.
@@ -417,6 +459,12 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     const t = setTimeout(() => setError(null), 4000);
     return () => clearTimeout(t);
   }, [error]);
+
+  useEffect(() => {
+    if (!arrived) return;
+    const t = setTimeout(() => setArrived(null), ARRIVED_MS);
+    return () => clearTimeout(t);
+  }, [arrived]);
 
   const send = useCallback((command: ClientMessageInput, quiet = false) => {
     const socket = ws.current;
@@ -480,6 +528,9 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const game = useMemo(() => (snapshot ? windowState(fromSnapshot(snapshot)) : null), [snapshot]);
   return {
     status,
+    move,
+    arrived,
+    twoHomes,
     clientId,
     members,
     testEvening,

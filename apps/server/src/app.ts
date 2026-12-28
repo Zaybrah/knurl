@@ -531,9 +531,9 @@ function clientAddress(req: FastifyRequest): string {
 /** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */
 const KNOWN_PATHS = [
   /^\/(join|privacy|training(\/phone)?)?$/,
-  /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?))?$/,
+  /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?|two-homes\/(scoreboard|remote|camera)))?$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
-  /^\/api\/matches(\/(look|join|home|back|stop))?$/,
+  /^\/api\/matches(\/(look|join|at|home|back|stop))?$/,
   /^\/api\/client-errors$/,
   /^\/api\/training(\/(phone(\/pictures)?|phones(\/link)?|link|pictures|logs))?$/,
   /^\/(ws|healthz)$/,

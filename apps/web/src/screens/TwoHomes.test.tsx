@@ -1,0 +1,118 @@
+/** The page in the room of a match. Ann made it at board 1, and Bob is at board 2. */
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Router } from "wouter";
+import { boardNameFor } from "../boardName";
+import { TwoHomesLink } from "../components/TwoHomesLink";
+import { atMatch, makeMatch, playAtHome, refusal, type AtMatch } from "../matchApi";
+import { InMatchView } from "./TwoHomes";
+
+const nothing = () => undefined;
+const LINK = "https://knurl.example/m/MATCH#secret";
+function page(at: Partial<AtMatch> = {}, more: { link?: string | undefined; canMakeLink?: boolean } = {}) {
+  const html = renderToStaticMarkup(
+    <InMatchView
+      at={{ board: 1, names: ["Ann's board", null], playing: false, ...at }}
+      problem={null}
+      link={"link" in more ? more.link : LINK}
+      canMakeLink={more.canMakeLink ?? true}
+      {...{ onNewLink: nothing, onSetUp: nothing, onHome: nothing, onStop: nothing }}
+    />,
+  );
+  const buttons = [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)];
+  return {
+    text: html
+      .replace(/<[^>]+>/g, " ")
+      .replaceAll("&#x27;", "'")
+      .replace(/\s+/g, " "),
+    html,
+    on: buttons.filter(([, attributes]) => !attributes!.includes("disabled")).map(([, , label]) => label),
+    all: buttons.map(([, , label]) => label),
+  };
+}
+
+describe("the page in the room of a match", () => {
+  it("has the link until somebody has joined, and then a game can be set up", () => {
+    expect(page().html).toContain(LINK);
+    expect(page().text).toContain("Waiting for the other home…");
+    const joined = page({ names: ["Ann's board", "Bob's board"] });
+    expect(joined.text).toContain("Bob's board is in. You can set up a game.");
+    expect([joined.html.includes(LINK), joined.all[0]]).toEqual([false, "Set up a game"]);
+  });
+
+  it("only offers a new link on a device that came from the own room", () => {
+    expect(page({}, { link: undefined }).all).toContain("Make a new link");
+    expect(page({}, { link: undefined, canMakeLink: false }).all).not.toContain("Make a new link");
+  });
+
+  it("lets both homes stop, and only the first one go home, between games", () => {
+    const names: AtMatch["names"] = ["Ann's board", "Bob's board"];
+    expect(page({ names }).on).toEqual(["Set up a game", "Play at home again", "Stop playing from two homes"]);
+    expect(page({ names, board: 2 }).on).toEqual(["Set up a game", "Stop playing from two homes"]);
+    expect(page({ names, board: 2 }).text).toContain("Ann's board is in.");
+    const during = page({ names, playing: true });
+    expect(during.on).toEqual(["Set up a game"]);
+    expect(during.text).toContain("You can do this between games.");
+  });
+
+  it("has no buttons on a device that may only throw", () => {
+    const { all, text } = page({ names: ["Ann's board", "Bob's board"], board: 2, guest: true });
+    expect(all).toEqual([]);
+    expect(text).toContain("Ann's board let it in.");
+  });
+});
+
+it("the link to it is only there on a server that has it, and says with whom a match waits", () => {
+  const html = (room: Partial<Parameters<typeof TwoHomesLink>[0]["room"]>) =>
+    renderToStaticMarkup(
+      <Router ssrPath="/">
+        <TwoHomesLink code="HOME" role="remote" room={{ twoHomes: null, boards: null, board: undefined, ...room }} />
+      </Router>,
+    );
+  expect(html({})).toBe("");
+  expect(html({ twoHomes: {} })).toContain("/r/HOME/two-homes/remote");
+  expect(html({ twoHomes: { waits: "Bob" } })).toContain("Play with Bob");
+  const boards = [{ board: 1, name: "Ann's board" }];
+  expect(html({ twoHomes: {}, boards })).toBe("");
+  expect(html({ twoHomes: {}, boards, board: 1 })).not.toBe("");
+});
+
+it("names the board after who played here last, when that fits", () => {
+  const names = [undefined, "", "Gerrit", "Bartholomeus", "Bartholomeus Jan"].map((n) => boardNameFor(n));
+  expect(names).toEqual(["Our board", "Our board", "Gerrit's board", "Bartholomeus's board", "Our board"]);
+});
+
+describe("asking the server", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+  const answers = (status: number, body?: object) => {
+    const asked: [string, RequestInit][] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      asked.push([url, init]);
+      return Promise.resolve(new Response(body && JSON.stringify(body), { status }));
+    });
+    return asked;
+  };
+
+  it("sends keys in the body and never in the address", async () => {
+    const asked = answers(200, { board: 1 });
+    expect(await atMatch("MATCH", "the-key")).toEqual({ board: 1 });
+    expect(asked[0]![0]).toBe("/api/matches/at");
+    expect(asked[0]![1].body).toBe('{"room":"MATCH","key":"the-key"}');
+    answers(204);
+    expect(await playAtHome("MATCH", "the-key")).toBeUndefined();
+  });
+
+  it("says why it didn't work", async () => {
+    const why = async (status: number, body?: object) => {
+      answers(status, body);
+      return makeMatch("HOME", "Ann").then(() => "", refusal);
+    };
+    expect(await why(409, { reason: "playing" })).toBe("You can do this between games.");
+    expect(await why(409, { reason: "something new" })).toBe("That didn't work. Try again.");
+    expect(await why(429)).toContain("Try again in a minute");
+    expect(await why(429, { reason: "something new" })).toContain("Try again in a minute");
+    expect(await why(404, { error: "x" })).toContain("isn't at a board");
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("no network")));
+    expect(await makeMatch("HOME", "Ann").catch(refusal)).toContain("Cannot reach");
+  });
+});

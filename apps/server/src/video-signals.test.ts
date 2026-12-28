@@ -331,6 +331,7 @@ describe("in a match between two homes", () => {
           takeOut: () => false,
           awayAt: () => null,
           isAtHome: () => false,
+          waitsWith: () => null,
           goesHome: () => false,
           seen: () => undefined,
           isClosed: () => false,

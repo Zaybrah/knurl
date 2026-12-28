@@ -1,20 +1,49 @@
+import type { Role } from "@knurl/protocol";
 import { Button } from "@knurl/ui";
+import { useEffect } from "react";
 import { useLocation } from "wouter";
+import { arrives, MOVES_MS, type Move } from "../moving";
 import { reloadToLatest } from "../reload";
 import type { ConnectionStatus } from "../useRoom";
 
-/** Final screens for a room that cannot be joined. */
+type Final = Exclude<ConnectionStatus, "connecting" | "open" | "reconnecting">;
+export const isFinal = (status: ConnectionStatus): status is Final =>
+  status !== "connecting" && status !== "open" && status !== "reconnecting";
+
+/** On its way to another room, as the same kind of device. */
+function Moving({ move, role }: { move: Move; role: string }) {
+  const [, navigate] = useLocation();
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      arrives(move, Date.now());
+      navigate(`/r/${move.room}/${role}`, { replace: true });
+    }, MOVES_MS);
+    return () => clearTimeout(timer);
+  }, [move, role, navigate]);
+  return (
+    <main className="moving">
+      <p role="status">{move.text}</p>
+    </main>
+  );
+}
+
+/** Final screens for a room that cannot be joined, or isn't where this device belongs any more. */
 export function RoomUnavailable({
   code,
   status,
+  move,
+  role,
   waiting,
 }: {
   code: string;
-  status: Extract<ConnectionStatus, "no-room" | "room-full" | "outdated">;
+  status: Final;
+  move: Move | null;
+  role: Role;
   /** Queued commands this page could not send, by count ("2 darts and Next player"). */
   waiting?: string;
 }) {
   const [, navigate] = useLocation();
+  if (move) return <Moving move={move} role={role} />;
   if (status === "outdated") {
     return (
       <main className="phone" data-testid="room-unavailable" data-reason={status}>
@@ -40,6 +69,8 @@ export function RoomUnavailable({
           <h1 className="phone-title">Room {code} does not exist</h1>
           <p className="muted">Check the code on the TV, or start a new room.</p>
         </>
+      ) : status === "match-over" ? (
+        <h1 className="phone-title">The match room is closed.</h1>
       ) : (
         <>
           <h1 className="phone-title">Room {code} is full</h1>
@@ -49,7 +80,7 @@ export function RoomUnavailable({
         </>
       )}
       <Button variant="primary" size="lg" block onClick={() => navigate("/join")}>
-        Join another room
+        {status === "match-over" ? "Open another room" : "Join another room"}
       </Button>
     </main>
   );

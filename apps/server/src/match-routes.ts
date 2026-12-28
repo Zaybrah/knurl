@@ -86,7 +86,8 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     if (!body) return reply;
     if (!matches.isLink(body.room, body.link)) return wrong(req, reply);
     const [first, second] = matches.boards(body.room)!;
-    return { name: first!.name, joined: second!.name !== "", closed: matches.isClosed(body.room) };
+    const joined = second!.name !== "";
+    return { name: first!.name, ...(joined && { other: second!.name }), joined, closed: matches.isClosed(body.room) };
   });
 
   app.post("/join", (req, reply) => {
@@ -105,20 +106,30 @@ export const matchRoutes: FastifyPluginCallback<MatchRouteOptions> = (app, o, do
     return { key: joined.key };
   });
 
-  /** For a device at one of the boards, between games. Null, and an answer sent, when it isn't. */
+  /** For a device at one of the boards. Null, and an answer sent, when it isn't, or during a game unless `always`. */
   const atBoard = (
     req: FastifyRequest,
     reply: FastifyReply,
+    always = false,
   ): { room: string; isGuest: boolean; board: number } | null => {
     if (!o.mayAsk(req, reply)) return null;
     const body = bodyOf(AtBoardSchema, req, reply);
     if (!body) return null;
     const board = matches.boardOf(body.room, body.key);
     if (board === undefined) void wrong(req, reply);
-    else if (isPlaying(body.room)) void refuse(reply, 409, PLAYING, "playing");
+    else if (!always && isPlaying(body.room)) void refuse(reply, 409, PLAYING, "playing");
     else return { room: body.room, isGuest: matches.isWhose(keyId(body.key)) !== "theirs", board };
     return null;
   };
+
+  /** What the page about the match shows on a device there. */
+  app.post("/at", (req, reply) => {
+    const at = atBoard(req, reply, true);
+    if (!at) return reply;
+    const [first, second] = matches.boards(at.room)!;
+    const names = [first!.name, second!.name || null];
+    return { board: at.board, names, playing: isPlaying(at.room), ...(at.isGuest && { guest: true }) };
+  });
 
   app.post("/home", (req, reply) => {
     const at = atBoard(req, reply);

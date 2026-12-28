@@ -11,6 +11,8 @@ const CONNECTION = {
   "no-room": { text: "Room not found", tone: "bad" },
   "room-full": { text: "Room full", tone: "bad" },
   outdated: { text: "Reload needed", tone: "bad" },
+  "match-over": { text: "Closed", tone: "dim" },
+  moving: { text: "Moving", tone: "dim" },
 } as const;
 
 /** The context line at the top of phone screens: room, game and connection. */
@@ -56,6 +58,7 @@ export function PhoneBar({
         </Banner>
       )}
       {room.error && <Banner tone="bad">{room.error}</Banner>}
+      {room.arrived && <Banner tone="info">{room.arrived}</Banner>}
     </>
   );
 }
@@ -280,8 +283,8 @@ export function TvBar({
       <strong>Knurl</strong>
       {room.error ? (
         <Banner tone="bad">{room.error}</Banner>
-      ) : news ? (
-        <Banner tone="info">{news}</Banner>
+      ) : news || room.arrived ? (
+        <Banner tone="info">{news ?? room.arrived}</Banner>
       ) : (
         <span className="row" style={{ gap: "calc(var(--k-u) * 40)" }}>
           {children}

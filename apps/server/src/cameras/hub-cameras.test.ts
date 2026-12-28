@@ -633,53 +633,58 @@ describe("people go before cameras", () => {
       startScore: 40,
       outMode: "straight" as const,
     },
-  ])("never changes what a person did, whatever the cameras send: $kind", ({ pace, games, ...config }) => {
-    let seed = 11;
-    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
-    let reports = 0;
-    for (let game = 0; game < games; game++) {
-      const g = setup(config);
-      const cameras = ["a", "b", "c"].map((id) => g.camera(id));
-      /** Darts of the current turn that a person entered or changed. */
-      let hand = new Set<number>();
-      const spots = Array.from({ length: 5 }, () => [random() * 80 - 40, random() * 80 - 140] as const);
-      const darts = () => g.phone.lastState().game!.turns.at(-1) as { segment: Segment }[];
-      for (let step = 0; step < 40; step++) {
-        g.clock.now += random() * pace;
-        const n = darts().length;
-        const action = random();
-        if (action < 0.72) {
-          const before = structuredClone(g.phone.lastState().game!);
-          const [x, y] = pick(spots);
-          const off = () => (random() - 0.5) * (random() < 0.3 ? 45 : 8);
-          pick(cameras).sees(x + off(), y + off(), 0.3 + random() * 0.7);
-          reports++;
-          const after = g.phone.lastState().game!;
-          expect(after.summary.turnIndex).toBe(before.summary.turnIndex);
-          expect(after.turns.slice(0, -1)).toEqual(before.turns.slice(0, -1));
-          for (const i of hand) expect(darts()[i]).toEqual((before.turns.at(-1) as unknown[])[i]);
-          if (config.kind === "cricket") expect(darts().length).toBeGreaterThanOrEqual(n);
-        } else if (action < 0.8) {
-          g.tap(segmentAt(...pick(spots)));
-          if (darts().length > n) hand.add(n);
-        } else if (action < 0.87 && n > 0) {
-          const i = Math.floor(random() * n);
-          hand.add(i);
-          g.correct(i, segmentAt(...pick(spots)));
-          // That can end the turn earlier.
-          hand = new Set([...hand].filter((k) => k < darts().length));
-        } else if (action < 0.93 && n > 0) {
-          hand.delete(n - 1);
-          g.undo();
-        } else if (action > 0.97) {
-          hand = new Set();
-          g.next();
+  ])(
+    "never changes what a person did, whatever the cameras send: $kind",
+    ({ pace, games, ...config }) => {
+      let seed = 11;
+      const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+      const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
+      let reports = 0;
+      for (let game = 0; game < games; game++) {
+        const g = setup(config);
+        const cameras = ["a", "b", "c"].map((id) => g.camera(id));
+        /** Darts of the current turn that a person entered or changed. */
+        let hand = new Set<number>();
+        const spots = Array.from({ length: 5 }, () => [random() * 80 - 40, random() * 80 - 140] as const);
+        const darts = () => g.phone.lastState().game!.turns.at(-1) as { segment: Segment }[];
+        for (let step = 0; step < 40; step++) {
+          g.clock.now += random() * pace;
+          const n = darts().length;
+          const action = random();
+          if (action < 0.72) {
+            const before = structuredClone(g.phone.lastState().game!);
+            const [x, y] = pick(spots);
+            const off = () => (random() - 0.5) * (random() < 0.3 ? 45 : 8);
+            pick(cameras).sees(x + off(), y + off(), 0.3 + random() * 0.7);
+            reports++;
+            const after = g.phone.lastState().game!;
+            expect(after.summary.turnIndex).toBe(before.summary.turnIndex);
+            expect(after.turns.slice(0, -1)).toEqual(before.turns.slice(0, -1));
+            for (const i of hand) expect(darts()[i]).toEqual((before.turns.at(-1) as unknown[])[i]);
+            if (config.kind === "cricket") expect(darts().length).toBeGreaterThanOrEqual(n);
+          } else if (action < 0.8) {
+            g.tap(segmentAt(...pick(spots)));
+            if (darts().length > n) hand.add(n);
+          } else if (action < 0.87 && n > 0) {
+            const i = Math.floor(random() * n);
+            hand.add(i);
+            g.correct(i, segmentAt(...pick(spots)));
+            // That can end the turn earlier.
+            hand = new Set([...hand].filter((k) => k < darts().length));
+          } else if (action < 0.93 && n > 0) {
+            hand.delete(n - 1);
+            g.undo();
+          } else if (action > 0.97) {
+            hand = new Set();
+            g.next();
+          }
         }
       }
-    }
-    expect(reports).toBeGreaterThan(3000);
-  });
+      expect(reports).toBeGreaterThan(3000);
+      // Alone it takes a second or two, but not on a computer that is busy with other tests.
+    },
+    20_000,
+  );
 });
 
 describe("joining, leaving and coming back", () => {

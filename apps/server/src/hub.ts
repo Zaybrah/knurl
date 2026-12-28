@@ -246,6 +246,8 @@ export interface MatchRooms {
   goesHome(room: string, isThere: () => boolean): boolean;
   /** Whether the first home plays in its own room meanwhile. */
   isAtHome(room: string): boolean;
+  /** Then in that room: the name of the other home's board. */
+  waitsWith(home: string): string | null;
   /** Somebody of the other home is there, or just left. */
   seen(room: string): void;
   /** The match is over for good. */
@@ -514,7 +516,9 @@ export class Hub {
   private sendOn(room: Room, { conn, member, moves }: Device): void {
     if (!moves || !this.matches) return;
     if (this.boardsOf(room)) {
-      if (member.board === 1 && this.matches.isAtHome(room.code)) conn.send({ type: "match" });
+      // Also one without a board: a phone of the first home that nobody has asked yet where it is. One of the other home
+      // doesn't know another room, so it stays.
+      if (member.board !== OTHER_HOME && this.matches.isAtHome(room.code)) conn.send({ type: "match" });
       return;
     }
     const match = this.awayAt(room);
@@ -698,6 +702,7 @@ export class Hub {
           joined = { room, member };
           gate?.wasIn(room.code);
           this.store.touchRoom(room.code);
+          const waits = this.matches?.waitsWith(room.code);
           conn.send({
             type: "welcome",
             protocol: PROTOCOL_VERSION,
@@ -705,6 +710,7 @@ export class Hub {
             clientId: member.clientId,
             role: member.role,
             ...(this.video && { video: true }),
+            ...(this.matches && { twoHomes: waits ? { waits } : {} }),
             ...(board !== undefined && { board }),
           });
           this.broadcastMembers(room);
