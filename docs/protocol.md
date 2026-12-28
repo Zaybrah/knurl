@@ -444,7 +444,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 
 ## Two boards
 
-**Not in use yet:** the fields are in the schemas, and the server refuses a game with `boards`. In a match between two homes each home throws at its own board, in a room of its own. All of this is optional, and a room for one home never has it.
+**Only on a server with `TWO_HOMES=on`,** which is off by default: otherwise it refuses a game with `boards`. In a match between two homes each home throws at its own board, in a room of its own. All of this is optional, and a room for one home never has it.
 
 - **Each board has its own cameras and limits.** What a camera reports only counts in a turn at its own board. In a turn at the other one it gets an `ack` with `late`, or without an `op` a `turn-closed` for a dart, as in a turn of the computer. Each board has room for 16 connections and its own budget for commands.
 - **`key`** in `hello` is the secret of one board, 16 to 64 characters. The server answers with `"board": 1` or `2` in `welcome`. Every device has a key of its own. After 20 wrong ones in a minute an address is closed with `1013` for each `hello` with another wrong one, until the minute is over. A right one always works. **Send no scores when you sent a `key` and got no `board`:** then the server doesn't know for which board they are. A device without a `key` only watches.
@@ -498,7 +498,7 @@ Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too
 
 The `GET` addresses under `/api/rooms` share a limit of 120 requests a minute per IP address (`READS_PER_MINUTE` on the server): `429` beyond, with `Retry-After` in seconds.
 
-**Matches between two homes** (not in use yet: the server has them off). All are `POST`, with everything in the body, because an address ends up in logs. Keys and links are secrets: the server only gives each one once.
+**Matches between two homes,** only on a server with `TWO_HOMES=on`. All are `POST`, with everything in the body, because an address ends up in logs. Keys and links are secrets: the server only gives each one once.
 
 | Path                | Body                                                                              | Returns                                                                                                                                                                                    |
 | ------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

@@ -8,6 +8,7 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 - **Games:** the game settings, the player names as they were typed, when the game was played and who won, and for every dart where it landed: the segment and, when known, the position on the board (to 0.1 mm). Scores and stats are worked out from those darts.
 - Player names are not accounts: there are no sign-ups, passwords or e-mail addresses. Stats are kept per room.
 - A room that nobody has used for 30 days is deleted, together with its games. Training pictures and camera logs are kept apart from rooms; see below.
+- **Matches between two homes:** the names that both homes gave their board, which room the match belongs to, when it was made and closed, and when somebody of the other home was last there. The link and the keys of the devices are secret, so of those the server only keeps a code calculated from them, from which nobody can make them. When the first home lets a device in at the other board, the server also keeps what kind of device it is, until somebody at that board says that it's theirs.
 - **For a day, and only in memory:** which network address was in which room. It keeps strangers from finding rooms by trying codes without shutting out the people who play there. It is never written to disk, and it is gone when the server restarts.
 
 ## What stays on your device
@@ -15,6 +16,7 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 - The camera image is processed on the phone, also by the camera model, which the phone downloads from the same Knurl server. **Video is never sent to the server,** only the darts it scores. It can go straight to the TV if someone turns that on, and a phone that was turned on for this also sends still pictures and its camera log; see below.
 - The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so no phrase or player name is sent anywhere to be spoken.
 - Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model; on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for this also keeps its key, whether saving is on, the pictures and the log it still has to send, and when it last saved pictures of the whole view. It keeps the key after it was turned off, too, until everything it sent is deleted: only to ask whether something is left, and to delete that. While its page is open, a camera phone remembers whether "Show on the TV" is on, and can keep the result of a speed measurement that someone started on it. The app's own files are cached, so it starts quickly and keeps working offline.
+- For a match between two homes, the browser also keeps the key of its board, at which board it is, and the code of the room where the device came from, to find the way back. On the device where somebody made the link, the link too, to send it again. The key and the link go when the browser hears that the match is over. The codes of the two rooms and the number of the board stay, until you clear the browser's data.
 - A camera phone can record a log of what the camera model sees, to find out later why a dart was scored wrong and to improve the camera. It is off until you start it; a phone that was turned on for this records one by itself during games. It holds the darts found in each frame, where the board is in the picture, how large the camera's picture is and can be, how light the board is in it, what the phone sent, and the score. It also holds what people entered or changed in the score and on which kind of screen, but not who did it; whose turn it was, only as a number, and whether that was the computer; how far the board is turned in the picture; how fast the camera model works on that phone; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player names or room code. It stays in the browser's storage on that phone until you delete it, and you save it as a file yourself. Only a phone that was turned on for this sends its log to the server; see below. See [camera log](camera-log.md).
 - Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.
 - If Knurl is updated while a phone still has darts waiting to be sent, the phone keeps those darts in the tab's session storage, so the page can send them after its reload. They are deleted as soon as the reloaded page has them, and when the tab is closed.
@@ -24,9 +26,17 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 Someone can turn on "Show on the TV" on a camera phone. It is off until then, and off again when its camera page has been closed.
 
 - **What is shown:** live video of a square around the board, only during a game, and it stops when the phone can't find the board for 10 seconds. No sound. People at the board can be in view.
-- **Who can see it:** the people at one screen that shows the score of that room. While the phone sends pictures, it says "On TV".
+- **Who can see it:** the people at one screen that shows the score of that room, at the same board. While the phone sends pictures, it says "On TV".
 - **Where it goes:** straight from the phone to that screen, not through the Knurl server. That only works when the two can reach each other directly, for example on the same Wi-Fi at home, or through a VPN that connects two homes. To find each other, they exchange their network addresses through the server, which doesn't keep them.
 - **The video isn't saved,** not on the phone, not on the TV and not on the server. Training pictures and camera logs are separate; see below.
+
+## Playing from two homes
+
+Two homes can play together when one sends the other a link. The match then gets a room of its own. In it, each home sees the names of the players, every score, where each dart landed and how sure the camera was, the names of the boards, and which kinds of devices are connected at the other board.
+
+- **No video, sound or pictures** go to the other home, and the other home doesn't get into the first home's own room or see its past games.
+- **The room closes** when one of the two stops. The games stay in the first home's room, and whoever has the link can still see them.
+- **When a device asks to be at a board,** the server can remember its network address for that match, so that nobody can keep asking after a no. Only in memory: it is never written to disk, and it is gone when the server restarts.
 
 ## Training pictures and camera logs
 
