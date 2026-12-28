@@ -104,6 +104,12 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
        created_at INTEGER NOT NULL
      );
      CREATE INDEX match_keys_room ON match_keys(room, board);`),
+  // The key of the device that the first home let in at the board of the other one, until somebody there says that it is
+  // theirs: `guest` is its id, and `guest_role` what kind of device it is. One in a match.
+  (db) =>
+    db.exec(`ALTER TABLE match_keys ADD COLUMN guest TEXT;
+     ALTER TABLE match_keys ADD COLUMN guest_role TEXT;
+     CREATE UNIQUE INDEX match_keys_guest ON match_keys(room) WHERE guest IS NOT NULL;`),
 ];
 
 /** All persistence. Synchronous, so commands in a room are applied and saved one at a time. */

@@ -213,7 +213,7 @@ export class CameraLog {
     });
   }
 
-  light({ light, dark, noise }: Light): void {
+  light({ light, dark, noise }: Omit<Light, "black">): void {
     this.write({ type: "light", light: round(light, 1), dark: round(dark, 1), noise: round(noise, 1) });
   }
 

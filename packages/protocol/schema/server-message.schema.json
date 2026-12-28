@@ -97,6 +97,40 @@
                 ],
                 "additionalProperties": false
               },
+              "denied": {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  },
+                  "times": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "wait": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "out": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "by",
+                  "times",
+                  "wait"
+                ],
+                "additionalProperties": false
+              },
+              "guest": {
+                "type": "boolean",
+                "const": true
+              },
               "camera": {
                 "type": "object",
                 "properties": {
@@ -171,6 +205,31 @@
             ],
             "additionalProperties": false
           }
+        },
+        "guest": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "scoreboard",
+                "remote",
+                "camera"
+              ]
+            },
+            "connected": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "role",
+            "connected"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1706,6 +1765,40 @@
                   ],
                   "additionalProperties": false
                 },
+                "denied": {
+                  "type": "object",
+                  "properties": {
+                    "by": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2
+                    },
+                    "times": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "wait": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "out": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "times",
+                    "wait"
+                  ],
+                  "additionalProperties": false
+                },
+                "guest": {
+                  "type": "boolean",
+                  "const": true
+                },
                 "camera": {
                   "type": "object",
                   "properties": {
@@ -2076,6 +2169,28 @@
       },
       "required": [
         "type"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "board.out"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "scoreboard",
+            "remote",
+            "camera"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "role"
       ],
       "additionalProperties": false
     },

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { newGame } from "@knurl/rules";
 import { afterEach, describe, expect, it } from "vitest";
 import { CLOSE, Hub } from "./hub";
 import { JoinLimit } from "./join-limit";
-import { KEYS_PER_BOARD, WAITS_MS } from "./matches";
+import { keyId, KEYS_PER_BOARD, WAITS_MS } from "./matches";
 import { Store } from "./store";
 
 const dirs: string[] = [];
@@ -419,5 +420,52 @@ describe("coming in with a key", () => {
     const limit = new JoinLimit();
     for (let i = 0; i < 30; i++) expect(says(g, limit, g.key, "HOME").welcome).not.toHaveProperty("board");
     expect(says(g, limit, g.key).welcome).toMatchObject({ board: 1 });
+  });
+});
+
+describe("the device that the first home let in at the other board", () => {
+  it("is one in a match, and its key goes with it", () => {
+    const g = joined();
+    const guest = g.matches.letIn("MATCH", "remote")!;
+    expect([g.matches.letIn("MATCH", "camera"), g.matches.guest("MATCH")]).toEqual([
+      null,
+      { id: guest.id, role: "remote" },
+    ]);
+    const whose = () => [guest.key, g.bobsKey, g.key].map((k) => g.matches.isWhose(keyId(k)));
+    expect(whose()).toEqual(["guest", "theirs", "theirs"]);
+    // Two people can press at the same moment.
+    expect([1, 2].map(() => g.matches.takeOut("MATCH", guest.id))).toEqual([true, false]);
+    // One that is gone is nobody's, and never one of that board.
+    expect([whose(), g.matches.boardOf("MATCH", guest.key)]).toEqual([[undefined, "theirs", "theirs"], undefined]);
+
+    const next = g.matches.letIn("MATCH", "remote")!;
+    // The answer was about the one before it.
+    expect([g.matches.accept("MATCH", guest.id), g.matches.accept("MATCH", next.id)]).toEqual([false, true]);
+    expect([g.matches.guest("MATCH"), g.matches.takeOut("MATCH", next.id)]).toEqual([undefined, false]);
+    expect([g.matches.isWhose(keyId(next.key)), g.matches.boardOf("MATCH", next.key)]).toEqual(["theirs", 2]);
+    g.matches.letIn("MATCH", "remote");
+    g.matches.close("MATCH");
+    expect([g.matches.guest("MATCH"), g.matches.letIn("MATCH", "remote")]).toEqual([undefined, null]);
+  });
+
+  it("makes no key of the other home go, and none of theirs makes it go", () => {
+    const g = joined();
+    const add = (n: number) => Array.from({ length: n }, () => g.matches.addKey("MATCH", 2)!);
+    const theirs = [g.bobsKey, ...add(KEYS_PER_BOARD - 1)];
+    const guest = g.matches.letIn("MATCH", "remote")!;
+    expect(new Set(theirs.map((k) => g.matches.boardOf("MATCH", k)))).toEqual(new Set([2]));
+    g.clock.now += 1000;
+    add(KEYS_PER_BOARD);
+    expect([g.bobsKey, guest.key].map((k) => g.matches.boardOf("MATCH", k))).toEqual([undefined, 2]);
+  });
+
+  it("a server from before this adds and deletes keys without knowing of it, during an update", () => {
+    const g = joined();
+    const { key } = g.matches.letIn("MATCH", "remote")!;
+    const { db } = g.matches as unknown as { db: DatabaseSync };
+    db.prepare("INSERT INTO match_keys (hash, room, board, created_at) VALUES (?, 'MATCH', 2, 1)").run(randomBytes(32));
+    expect(g.matches.isWhose(keyId(key))).toBe("guest");
+    db.prepare("DELETE FROM match_keys WHERE room = 'MATCH'").run();
+    expect([g.matches.guest("MATCH"), g.matches.isWhose(keyId(key))]).toEqual([undefined, undefined]);
   });
 });

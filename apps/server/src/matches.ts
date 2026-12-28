@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { Role } from "@knurl/protocol";
 import type { MatchRooms } from "./hub";
 
 /** Of one board. More devices than fit there, each coming back a few times. */
@@ -11,6 +12,12 @@ const MAX_CACHED = 10_000;
 export const WAITS_MS = 12 * 60 * 60_000;
 
 export type Board = 1 | 2;
+
+/** The device that the first home let in at the other board, until somebody there says that it is theirs. It only throws. */
+export interface Guest {
+  id: string;
+  role: Role;
+}
 
 export interface Match {
   room: string;
@@ -36,6 +43,8 @@ interface MatchRow {
 /** 256 random bits, so nobody can guess one, and a hash without salt gives nothing away. */
 const newSecret = () => randomBytes(32).toString("base64url");
 const hashOf = (secret: string) => createHash("sha256").update(secret).digest();
+/** To know a key again without having it. */
+export const keyId = (key: string) => hashOf(key).toString("base64url");
 
 /**
  * Every transaction here begins with a write. So with two servers, during an update, the second one waits for the first and
@@ -168,6 +177,57 @@ export class Matches implements MatchRooms {
     return this.transaction(() => this.newKey(room, board));
   }
 
+  /**
+   * The first home lets a device in at the other board. Null when there is one already, or the match is over. It doesn't
+   * count for how many keys fit, so it never makes one of the other home go.
+   */
+  letIn(room: string, role: string): { key: string; id: string } | null {
+    const [key, id] = [newSecret(), newSecret().slice(0, 16)];
+    const added = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO match_keys (hash, room, board, created_at, guest, guest_role)
+         SELECT ?, room, 2, ?, ?, ? FROM matches WHERE room = ? AND closed_at IS NULL`,
+      )
+      .run(hashOf(key), this.now(), id, role, room);
+    return added.changes === 1 ? { key, id } : null;
+  }
+
+  guest(room: string): Guest | undefined {
+    return this.db
+      .prepare("SELECT guest AS id, guest_role AS role FROM match_keys WHERE room = ? AND guest IS NOT NULL")
+      .get(room) as unknown as Guest | undefined;
+  }
+
+  /**
+   * Whose device has this key now: one of its board, or the one that the first home let in. Undefined when it doesn't work
+   * any more. Another server can have changed that. `key`: see keyId.
+   */
+  isWhose(key: string): "theirs" | "guest" | undefined {
+    const row = this.db.prepare("SELECT guest FROM match_keys WHERE hash = ?").get(Buffer.from(key, "base64url")) as
+      { guest: string | null } | undefined;
+    return row && (row.guest === null ? "theirs" : "guest");
+  }
+
+  /** It came in as another kind of device than it asked as. */
+  guestIs(room: string, role: string): void {
+    this.db
+      .prepare("UPDATE match_keys SET guest_role = ? WHERE room = ? AND guest IS NOT NULL AND guest_role <> ?")
+      .run(role, room, role);
+  }
+
+  /** It is theirs: a device like the others from now on. False when somebody has answered already. */
+  accept(room: string, id: string): boolean {
+    const r = this.db
+      .prepare("UPDATE match_keys SET guest = NULL, guest_role = NULL WHERE guest = ? AND room = ?")
+      .run(id, room);
+    return r.changes === 1;
+  }
+
+  /** Its key doesn't work any more. False when somebody has answered already. */
+  takeOut(room: string, id: string): boolean {
+    return this.db.prepare("DELETE FROM match_keys WHERE guest = ? AND room = ?").run(id, room).changes === 1;
+  }
+
   /** The open match that this home has. */
   openAt(home: string): Match | null {
     const row = this.db.prepare("SELECT * FROM matches WHERE home = ? AND closed_at IS NULL").get(home) as
@@ -255,7 +315,8 @@ export class Matches implements MatchRooms {
     this.db
       .prepare(
         `DELETE FROM match_keys WHERE rowid IN
-         (SELECT rowid FROM match_keys WHERE room = ? AND board = ? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+         (SELECT rowid FROM match_keys WHERE room = ? AND board = ? AND guest IS NULL
+          ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
       )
       .run(room, board, KEYS_PER_BOARD);
     return key;
