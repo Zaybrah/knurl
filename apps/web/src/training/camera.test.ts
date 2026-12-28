@@ -237,6 +237,14 @@ describe("making a picture", () => {
     s.looks(2, look(1));
     await s.finish();
     expect(s.added.map(({ info, at }) => [info.why, info.dart, at])).toEqual([["dart", 1, Date.now()]]);
+    // It still knows of that one when the room is told again.
+    s.camera.allow(false, true);
+    s.looks(3, look(2));
+    s.camera.allow(true);
+    s.looks(3, look(2));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(s.added.slice(1).map(({ info }) => [info.why, info.dart])).toEqual([["dart", 2]]);
     // Not when there is nowhere to go with it: then it stops looking, as before.
     s.camera.allow(false, true);
     s.takes.now = false;
@@ -246,10 +254,10 @@ describe("making a picture", () => {
     s.camera.allow(true);
     s.looks(20, look(2));
     await s.finish();
-    expect(s.added).toHaveLength(1);
+    expect(s.added).toHaveLength(2);
   });
 
-  it("never draws or sends anything from before everyone was told, whatever happens", async () => {
+  it("never draws or sends anything from before everyone was told, whatever happens", () => {
     let seed = 1;
     const chance = (p: number) => {
       seed = (seed * 48271) % 2147483647;

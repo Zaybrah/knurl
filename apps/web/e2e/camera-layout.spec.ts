@@ -681,9 +681,11 @@ test("a lamp that shines into the lens gives a tip, only while waiting for a gam
   const instruction = camera.getByText("The real 20 must be between the long lines", { exact: false });
   const row = camera.getByRole("list", { name: "How the phone stands" });
   const points = row.getByRole("listitem");
+  const notTheLamp = camera.getByRole("button", { name: "No, it's the board" });
   const lamp = (on: boolean) => camera.evaluate((l) => void Object.assign(window, { lamp: l }), on);
   const good = ["In view: good", "Distance: good", "Angle: good"];
   await expect(points).toHaveText(good, { timeout: 6000 });
+  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
   // Long enough for the light to be known as well: nothing is said about it.
   await camera.waitForTimeout(5000);
   await expect(points).toHaveText(good);
@@ -693,17 +695,25 @@ test("a lamp that shines into the lens gives a tip, only while waiting for a gam
   await expect(points).toHaveText(good);
   await camera.evaluate(() => void Object.assign(window, { pale: false }));
   const boxes = () => points.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
-  const before = [await row.boundingBox(), ...(await boxes())];
+  const picture = camera.locator(".camera-picture");
+  const before = [await picture.boundingBox(), await row.boundingBox(), ...(await boxes())];
+  await expect(notTheLamp).toHaveCount(0);
   await lamp(true);
   await expect(points).toHaveText([...good, "Light: can be better"], { timeout: 10_000 });
-  await expect(hint).toContainText("Light shines into the camera");
+  await expect(hint).toHaveText(
+    "The board looks pale. Does a lamp or the sun shine into the camera? Then it may miss darts.",
+  );
   await expect(instruction).toHaveCount(0);
   // It comes after the others, and those stay where they are.
   const after = await boxes();
-  expect([await row.boundingBox(), ...after.slice(0, 3)]).toEqual(before);
+  expect([await picture.boundingBox(), await row.boundingBox(), ...after.slice(0, 3)]).toEqual(before);
   expect(after[3]!.top).toBe(after[0]!.top);
   expect(after[3]!.left - after[2]!.right).toBeCloseTo(16, 0);
-  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport();
+  // The answer is on the first screen, and as wide as its text.
+  await expect(notTheLamp).toBeInViewport({ ratio: 1 });
+  const answer = (await notTheLamp.boundingBox())!;
+  expect(answer.height).toBe(48);
+  expect(answer.width).toBeLessThan(240);
   const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
   await shot(camera, "lamp-320x568");
@@ -721,16 +731,73 @@ test("a lamp that shines into the lens gives a tip, only while waiting for a gam
   await lamp(false);
   await expect(points).toHaveText(good, { timeout: 10_000 });
   await expect(instruction).toBeVisible();
+  await expect(notTheLamp).toHaveCount(0);
   await lamp(true);
   await expect(points).toHaveCount(4, { timeout: 10_000 });
   // Moving the phone goes first.
   await camera.evaluate(() => void Object.assign(window, { small: true }));
   await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
   await expect(points).toHaveCount(4);
+  await expect(notTheLamp).toHaveCount(0);
   // It never stops a game.
   await start();
   await expect(points).toHaveCount(0);
   await expect(hint).toHaveCount(0);
+  await ctx.close();
+});
+
+test("somebody whose board is pale puts the tip about light away, until it is turned on again", async ({ browser }) => {
+  const { ctx, camera } = await open(browser, { width: 320, height: 568 });
+  const hint = camera.getByTestId("camera-hint");
+  const instruction = camera.getByText("The real 20 must be between the long lines", { exact: false });
+  const points = camera.getByRole("list", { name: "How the phone stands" }).getByRole("listitem");
+  const no = camera.getByRole("button", { name: "No, it's the board" });
+  const off = camera.getByText("The tip about light is off on this phone.");
+  const again = camera.getByRole("button", { name: "Turn it on again" });
+  const putAway = "Put away on this phone. You can turn it on again under Camera settings.";
+  const settings = camera.getByText("Camera settings", { exact: true });
+  const lamp = () => camera.evaluate(() => void Object.assign(window, { lamp: true }));
+  await lamp();
+  await expect(points).toHaveCount(4, { timeout: 12_000 });
+  await expect(off).toHaveCount(0);
+  await no.click();
+  await expect(points).toHaveCount(3);
+  await expect(no).toHaveCount(0);
+  await expect(hint).toHaveText(putAway);
+  await expect(hint).toBeFocused();
+  await expect(instruction).toHaveCount(0);
+  await shot(camera, "lamp-put-away-320x568");
+  await camera.waitForTimeout(7000);
+  await expect(hint).toHaveText(putAway);
+  await expect(instruction).toBeVisible();
+  await expect(hint).toBeEmpty();
+
+  // It stays away: with the phone somewhere else, and after a reload.
+  await camera.evaluate(() => void Object.assign(window, { small: true }));
+  await expect(hint).toContainText("The board is small in the picture", { timeout: 6000 });
+  await camera.evaluate(() => void Object.assign(window, { small: false }));
+  await expect(instruction).toBeVisible({ timeout: 6000 });
+  await camera.reload();
+  await expect(camera.getByTestId("detector-status")).toHaveText(SEES_BOARD, { timeout: 30_000 });
+  await lamp();
+  await camera.waitForTimeout(6000);
+  await expect(points).toHaveText(["In view: good", "Distance: good", "Angle: good"]);
+
+  await settings.click();
+  await expect(off).toBeVisible();
+  expect((await again.boundingBox())!.height).toBe(48);
+  const { violations } = await new AxeBuilder({ page: camera }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
+  await off.scrollIntoViewIfNeeded();
+  await shot(camera, "lamp-settings-320x568");
+  await again.click();
+  await expect(off).toHaveCount(0);
+  await expect(camera.locator("summary", { hasText: "Camera settings" })).toBeFocused();
+  await expect(points).toHaveCount(4);
+  // And once more: it says again what happened.
+  await no.click();
+  await expect(hint).toHaveText(putAway);
+  await expect(off).toHaveCount(1);
   await ctx.close();
 });
 

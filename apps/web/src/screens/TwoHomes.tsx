@@ -7,13 +7,18 @@ import { boardNameFor, MAX_BOARD_NAME } from "../boardName";
 import {
   atMatch,
   BETWEEN_GAMES,
+  backToMatch,
+  isGone,
+  isOff,
+  lookUntil,
   makeMatch,
-  MatchError,
+  ownMatchAt,
   playAtHome,
   refusal,
   stopMatch,
   takeGuestOut,
   type AtMatch,
+  type OwnMatch,
 } from "../matchApi";
 import {
   forgetMatch,
@@ -28,13 +33,11 @@ import {
   offeredKey,
 } from "../matchKey";
 import { keptText, tookOutText } from "../boardTexts";
+import { MatchesOff } from "../components/MatchesOff";
 import { TakeOut } from "../components/TakeOut";
 import { arrives, moveFor, wayBack, type Move } from "../moving";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { twoHomesPath } from "../routes";
-
-/** Slow enough for the server's limit, and nobody waits for it at the board. */
-const LOOK_EVERY_MS = 4000;
 
 /** What the other home opens. The secret is behind the #, so it never goes to a server or into a log. */
 export const matchLink = (room: string, link: string) => `${location.origin}/m/${room}#${link}`;
@@ -48,8 +51,112 @@ export function TwoHomes({ code, role }: { code: string; role: Role }) {
         <ChevronLeft aria-hidden="true" /> Back
       </Link>
       <h1 className="phone-title">Play from two homes</h1>
-      {key ? <InMatch code={code} role={role} matchKey={key} /> : <Begin code={code} role={role} />}
+      {key ? <InMatch code={code} role={role} matchKey={key} /> : <InOwnRoom code={code} role={role} />}
     </main>
+  );
+}
+
+/** What this browser has to know about a match that it made, or made a new link for. */
+function keepMade(home: string, { room, key, link }: { room: string; key: string; link: string }): void {
+  keepHome(room, home);
+  keepMatchKey(room, key);
+  keepBoard(room, 1);
+  keepLink(room, link);
+  keepOwnMatch(room);
+}
+
+/** A match of this home can be waiting already, also when another device made it. */
+function InOwnRoom({ code, role }: { code: string; role: Role }) {
+  const [, navigate] = useLocation();
+  const [own, setOwn] = useState<OwnMatch | "none" | "off" | null>(null);
+  const [link, setLink] = useState<string | undefined>();
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(
+    () =>
+      lookUntil(
+        () => ownMatchAt(code),
+        (now) => {
+          setProblem(null);
+          // Whoever is typing the name of the board goes on with that.
+          setOwn((before) => (before === "none" || now.room === undefined ? "none" : now));
+          if (now.room !== undefined) setLink(keptLink(now.room));
+        },
+        (err) => {
+          if (isOff(err)) setOwn("off");
+          else if (isGone(err)) setOwn("none");
+          else setProblem(refusal(err));
+        },
+        true,
+      ),
+    [code],
+  );
+  if (own === "off") return <MatchesOff />;
+  if (own === "none") return <Begin code={code} role={role} />;
+  if (!own) return problem ? <Banner tone="bad">{problem}</Banner> : <p className="muted">Loading…</p>;
+  const run = (work: Promise<unknown>, then: () => void) =>
+    void work.then(then, (err: unknown) => setProblem(refusal(err)));
+  return (
+    <LinkWaitsView
+      other={own.names[1]}
+      link={link && matchLink(own.room, link)}
+      problem={problem}
+      // The server says there where to go, as to every other device.
+      onGo={() => run(backToMatch(code), () => navigate(`/r/${code}/${role}`))}
+      onNewLink={() =>
+        run(
+          makeMatch(code, own.names[0], true).then((made) => {
+            keepMade(code, made);
+            setLink(made.link);
+          }),
+          () => setProblem(null),
+        )
+      }
+    />
+  );
+}
+
+/** In the own room, while the match waits. `other`: the name of the other home's board, once somebody has joined. */
+export function LinkWaitsView({
+  other,
+  link,
+  problem,
+  onGo,
+  onNewLink,
+}: {
+  other: string | null;
+  /** The whole address, when this browser knows it. */
+  link: string | undefined;
+  problem: string | null;
+  onGo: () => void;
+  onNewLink: () => void;
+}) {
+  return (
+    <div className="stack-lg">
+      <p role="status">
+        {other ? (
+          <b>{other} is in.</b>
+        ) : (
+          <>
+            <b>Your link still waits for the other home.</b> It keeps working while you play here.
+          </>
+        )}
+      </p>
+      {problem && <Banner tone="bad">{problem}</Banner>}
+      <div className="stack">
+        <Button variant="primary" size="lg" block onClick={onGo}>
+          {other ? `Play with ${other}` : "Go to the match room"}
+        </Button>
+        {!other && link && <ShareLink link={link} again />}
+      </div>
+      {!other && (
+        <div className="stack">
+          <Button block onClick={onNewLink}>
+            Make a new link
+          </Button>
+          <p className="muted">The old link stops working then.</p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -63,13 +170,9 @@ function Begin({ code, role }: { code: string; role: Role }) {
     e.preventDefault();
     setState("busy");
     makeMatch(code, name.trim()).then(
-      ({ room, key, link }) => {
-        keepHome(room, code);
-        keepMatchKey(room, key);
-        keepBoard(room, 1);
-        keepLink(room, link);
-        keepOwnMatch(room);
-        navigate(twoHomesPath(room, role), { replace: true });
+      (made) => {
+        keepMade(code, made);
+        navigate(twoHomesPath(made.room, role), { replace: true });
       },
       (err: unknown) => setState({ problem: refusal(err) }),
     );
@@ -108,34 +211,23 @@ function Begin({ code, role }: { code: string; role: Role }) {
 
 function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matchKey: string }) {
   const [, navigate] = useLocation();
-  const [at, setAt] = useState<AtMatch | null>(null);
+  const [at, setAt] = useState<AtMatch | "off" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [link, setLink] = useState(() => keptLink(code));
   const [said, setSaid] = useState<string | null>(null);
-  useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = () =>
-      atMatch(code, key).then(
+  useEffect(
+    () =>
+      lookUntil(
+        () => atMatch(code, key),
         (now) => {
-          if (stopped) return;
           setAt(now);
           setProblem(null);
-          timer = setTimeout(() => void look(), LOOK_EVERY_MS);
         },
-        (err: unknown) => {
-          if (stopped) return;
-          setProblem(refusal(err));
-          // Without a key that works there is nothing to wait for.
-          if (!(err instanceof MatchError && err.why === "gone")) timer = setTimeout(() => void look(), LOOK_EVERY_MS);
-        },
-      );
-    void look();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [code, key]);
+        (err) => (isOff(err) ? setAt("off") : setProblem(refusal(err))),
+        true,
+      ),
+    [code, key],
+  );
 
   const leave = (move: Move | null) => {
     if (move) arrives(move, Date.now());
@@ -143,6 +235,7 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
   };
   const run = (work: Promise<unknown>, then: () => void) =>
     void work.then(then, (err: unknown) => setProblem(refusal(err)));
+  if (at === "off") return <MatchesOff />;
   if (!at) return problem ? <Banner tone="bad">{problem}</Banner> : <p className="muted">Loading…</p>;
   const home = homeOf(code);
   return (
@@ -295,7 +388,7 @@ export function InMatchView({
       )}
       {problem && <Banner tone="bad">{problem}</Banner>}
       {said && <Banner tone="info">{said}</Banner>}
-      {letIn && board === 1 && other && <TakeOut role={letIn.role} name={other} onOut={onOut} />}
+      {letIn && board === 1 && other && <TakeOut key={letIn.id} role={letIn.role} name={other} onOut={onOut} />}
       <section className="stack">
         {board === 1 && (
           <>

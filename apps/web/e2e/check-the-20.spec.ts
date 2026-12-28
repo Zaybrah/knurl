@@ -107,8 +107,12 @@ test("without a game it asks which number it is, and goes on by itself or after 
   await expect(p.status).toHaveText("Check the 20");
   await expect(p.question).toBeVisible();
 
-  // Straight again: nobody has to press anything.
+  // Somebody read another number, so it doesn't matter that the check agrees now.
   await p.doubts(false);
+  await p.camera.waitForTimeout(6000);
+  await expect(p.status).toHaveText("Check the 20");
+  // The phone was moved: nobody has to press anything.
+  await p.farther();
   await expect(p.status).toHaveText("Board found", { timeout: 8000 });
   await expect(p.block).toHaveCount(0);
   await expect(p.label).toHaveCount(1);
@@ -238,7 +242,9 @@ test("during a game a press that nobody meant doesn't answer, and the status com
   for (const part of [p.question, p.twenty, p.another]) await expect(part).toBeHidden();
   await p.see(true);
   await expect(p.question).toBeVisible({ timeout: 8000 });
+  // They have moved the phone.
   await p.doubts(false);
+  await p.farther();
   // Now it counts, and that is what people see.
   await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
   expect(await isOpen()).toBe(false);

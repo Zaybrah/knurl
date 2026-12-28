@@ -147,7 +147,11 @@ describe("making a match", () => {
 
   it("isn't there unless the server has it on", async () => {
     const g = await setup({ twoHomes: false });
-    expect((await g.ask("", { home: "HOME", name: "Ann" })).status).toBe(404);
+    for (const path of ["", "/look", "/own", "/at"])
+      expect(await g.ask(path, { home: "HOME", name: "Ann" }), path).toMatchObject({
+        status: 404,
+        body: { reason: "off" },
+      });
     const phone = await g.device("HOME");
     phone.send({ type: "game.start", config: x01 });
     expect(await phone.errors()).toEqual([]);
@@ -313,6 +317,33 @@ describe("playing at home again", () => {
     expect(await (await g.device("HOME")).sentTo()).toMatchObject([{ room }]);
   });
 
+  it("tells a device of the first home that stayed in the match when the others are back, without a key", async () => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    const [phone, bob] = [
+      await g.device(room, { key, moves: true }),
+      await g.device(room, { key: bobsKey, moves: true }),
+    ];
+    const [nobody, old] = [await g.device(room), await g.device(room, { key })];
+    await g.ask("/home", { room, key });
+    expect(await phone.sentTo()).toEqual([{ type: "match" }]);
+    await g.ask("/back", { home: "HOME" });
+    expect(await phone.sentTo()).toEqual([{ type: "match" }, { type: "match", room }]);
+    // Nobody at the other board hears that the first home went or came. One without a board can be from there.
+    expect(await bob.sentTo()).toEqual([]);
+    expect(await nobody.sentTo()).toEqual([{ type: "match" }]);
+    // A page that doesn't know about it.
+    expect(await old.sentTo()).toEqual([]);
+
+    // Also when they go there with a new link.
+    const next = await setup();
+    const made = await next.make("HOME");
+    const tv = await next.device(made.room, { key: made.key, moves: true });
+    await next.ask("/home", { room: made.room, key: made.key });
+    await next.make("HOME");
+    expect(await tv.sentTo()).toEqual([{ type: "match" }, { type: "match", room: made.room }]);
+  });
+
   it("by itself when nobody of the other home was there for 12 hours", async () => {
     const g = await setup();
     const { room, bobsKey, link } = await g.both();
@@ -329,6 +360,9 @@ describe("playing at home again", () => {
     g.clock.now += 1;
     const home = await g.device("HOME");
     expect(await home.sentTo()).toEqual([]);
+    // The first one there hears at once that it still waits.
+    const lists = home.inbox.filter((m) => m.type === "members");
+    expect(lists[0]).toMatchObject({ waiting: { name: "Bob's board", connected: false } });
     // When Bob comes back that evening, nobody at Ann's is pulled out of a game.
     await g.device(room, { key: bobsKey, moves: true });
     expect(await (await g.device("HOME")).sentTo()).toEqual([]);
@@ -357,21 +391,67 @@ describe("what a page hears about the match", () => {
     expect((await g.ask("/at", { room, key: "w".repeat(43) })).status).toBe(404);
   });
 
-  it("in the own room: with whom a match waits, only while this home plays there", async () => {
+  it("in the own room: that a link waits, who joined and whether they are there, at once", async () => {
     const g = await setup();
-    const { room, key } = await g.both();
-    const hears = async (code: string) => {
-      const [welcome] = (await g.device(code)).inbox;
-      return welcome?.type === "welcome" && welcome.twoHomes;
+    const { room, key, link } = await g.make("HOME");
+    const waiting = (d: Awaited<ReturnType<typeof g.device>>) => {
+      const last = d.inbox.filter((m) => m.type === "members").at(-1);
+      return last?.type === "members" ? last.waiting : "nothing";
     };
-    expect(await hears("HOME")).toEqual({});
+    // It is away, so its old page hears nothing of it.
+    expect(waiting(await g.device("HOME", {}))).toBeUndefined();
     await g.ask("/home", { room, key });
-    expect(await hears("HOME")).toEqual({ waits: "Bob's board" });
-    // Nobody at the other home hears what goes on there.
-    expect(await hears(room)).toEqual({});
+    const ann = await g.device("HOME");
+    expect(waiting(ann)).toEqual({ connected: false });
+
+    const { body } = await g.ask("/join", { room, link, name: "Bob's board" });
+    await ann.all();
+    expect(waiting(ann)).toEqual({ name: "Bob's board", connected: false });
+    // One that this home let in itself is nobody of the other one.
+    const guest = g.store.matches.letIn(room, "remote")!;
+    const letIn = await g.device(room, { key: guest.key, moves: true });
+    await ann.all();
+    expect(waiting(ann)).toMatchObject({ connected: false });
+    const bob = await g.device(room, { key: (body as { key: string }).key, moves: true });
+    await ann.all();
+    expect(waiting(ann)).toEqual({ name: "Bob's board", connected: true });
+    bob.leave();
+    await expect.poll(() => waiting(ann)).toEqual({ name: "Bob's board", connected: false });
+
+    // Nobody in the room of the match hears what goes on in that one.
+    expect(JSON.stringify([bob.inbox, letIn.inbox])).not.toContain("waiting");
     await g.ask("/stop", { room, key });
-    expect(await hears("HOME")).toEqual({});
+    await ann.all();
+    expect(waiting(ann)).toBeUndefined();
+  });
+
+  it("only says on a server that has it that there are such matches", async () => {
+    expect((await (await setup()).device("HOME")).inbox[0]).toMatchObject({ twoHomes: {} });
     expect((await (await setup({ twoHomes: false })).device("HOME")).inbox[0]).not.toHaveProperty("twoHomes");
+  });
+
+  it("on the page in the own room: which match it has, and a new link without going there", async () => {
+    const g = await setup();
+    const own = async () => (await g.ask("/own", { home: "HOME" })).body;
+    expect(await own()).toEqual({});
+    const { room, key, link } = await g.make("HOME");
+    await g.ask("/home", { room, key });
+    expect(await own()).toEqual({ room, names: ["Ann's board", null] });
+    // Nobody in the room of a match can ask about another one with its code.
+    expect((await g.ask("/own", { home: room })).body).toEqual({});
+
+    const ann = await g.device("HOME");
+    const { body } = await g.ask("", { home: "HOME", name: "Ann's board", stays: true });
+    const made = body as { room: string; key: string; link: string };
+    expect(made.room).toBe(room);
+    // Nor does one that comes in later.
+    for (const device of [ann, await g.device("HOME")]) expect(await device.sentTo()).toEqual([]);
+    const join = (l: string) => g.ask("/join", { room, link: l, name: "Bob's board" });
+    expect((await join(link)).status).toBe(404);
+    expect((await join(made.link)).status).toBe(200);
+    expect(await own()).toEqual({ room, names: ["Ann's board", "Bob's board"] });
+    await g.ask("/stop", { room, key });
+    expect(await own()).toEqual({});
   });
 });
 

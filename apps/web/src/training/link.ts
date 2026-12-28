@@ -7,10 +7,6 @@ export const PHONE_PAGE = "/training/phone";
 export const linkUrl = (token: string) => `${location.origin}${PHONE_PAGE}#${token}`;
 export const tokenIn = (hash: string): string | null => (/^#[\w-]{20,100}$/.test(hash) ? hash.slice(1) : null);
 
-/** The browser inside another app, as far as it says so. What is kept there isn't in the browser that people play in. */
-export const isInsideApp = (browser: string): boolean =>
-  /WhatsApp|FBAN|FBAV|FB_IAB|Instagram|Snapchat|Telegram|LinkedInApp|Twitter|; wv\)|GSA\//.test(browser);
-
 const ASKED = "knurl.training.asked";
 
 function newKey(): string {

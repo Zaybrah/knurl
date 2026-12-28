@@ -116,6 +116,8 @@ export function IsThisThe20({
     if (place) onRight(place);
   };
   const showAdvice = () => {
+    // Nothing that a model finds in this place changes what somebody read.
+    if (!whose) twenty.isAnother(seen.read(performance.now()) ?? twenty.place());
     advice.current!.focus({ preventScroll: true });
     advice.current!.scrollIntoView({ block: "nearest" });
   };

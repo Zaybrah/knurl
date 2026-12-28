@@ -2,11 +2,20 @@ import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { MAX_BOARD_NAME } from "../boardName";
-import { joinMatch, lookAtMatch, MatchError, refusal, type LookedAt } from "../matchApi";
+import { MatchesOff } from "../components/MatchesOff";
+import { isGone, isOff, joinMatch, lookAtMatch, lookUntil, refusal, type LookedAt } from "../matchApi";
+import { CopyLink } from "../components/CopyLink";
+import { isInsideApp } from "../insideApp";
 import { keepBoard, keepMatchKey, keptLink, matchKey, ownMatch } from "../matchKey";
 import { gamesPath } from "../routes";
+import { matchLink } from "./TwoHomes";
 
-type Found = { is: "looking" } | { is: "gone" } | { is: "problem"; text: string } | { is: "match"; match: LookedAt };
+type Found =
+  | { is: "looking" }
+  | { is: "gone" }
+  | { is: "off" }
+  | { is: "problem"; text: string }
+  | { is: "match"; match: LookedAt };
 
 /** /m/:room#link: what the other home opens. The link stays the way in, and to the games once it is over. */
 export function JoinMatch({ room }: { room: string }) {
@@ -14,22 +23,19 @@ export function JoinMatch({ room }: { room: string }) {
   const [link] = useState(() => location.hash.slice(1));
   const [found, setFound] = useState<Found>({ is: "looking" });
   const [state, setState] = useState<"idle" | "joining" | { problem: string }>("idle");
-  useEffect(() => {
-    let stopped = false;
-    const is = (f: Found) => !stopped && setFound(f);
-    lookAtMatch(room, link).then(
-      (match) => {
-        // This device is in it already, or somebody at a board has to say that it may.
-        if (!stopped && !match.closed && (match.joined || matchKey(room))) navigate(`/r/${room}`, { replace: true });
-        else is({ is: "match", match });
-      },
-      (e: unknown) =>
-        is(e instanceof MatchError && e.why === "gone" ? { is: "gone" } : { is: "problem", text: refusal(e) }),
-    );
-    return () => {
-      stopped = true;
-    };
-  }, [room, link, navigate]);
+  useEffect(
+    () =>
+      lookUntil(
+        () => lookAtMatch(room, link),
+        (match) => {
+          // This device is in it already, or somebody at a board has to say that it may.
+          if (!match.closed && (match.joined || matchKey(room))) navigate(`/r/${room}`, { replace: true });
+          else setFound({ is: "match", match });
+        },
+        (e) => setFound(isGone(e) ? { is: "gone" } : isOff(e) ? { is: "off" } : { is: "problem", text: refusal(e) }),
+      ),
+    [room, link, navigate],
+  );
 
   /** The match that this home made itself, as long as nobody has joined that one. */
   const [leaves, setLeaves] = useState<{ room: string; key: string } | undefined>();
@@ -49,6 +55,8 @@ export function JoinMatch({ room }: { room: string }) {
   return (
     <JoinMatchView
       {...{ room, found, state, leavesOwn: leaves !== undefined }}
+      link={matchLink(room, link)}
+      isInApp={isInsideApp(navigator.userAgent)}
       onJoin={(name) => {
         setState("joining");
         joinMatch(room, link, name, leaves).then(
@@ -69,6 +77,8 @@ export function JoinMatchView({
   found,
   state,
   leavesOwn,
+  link,
+  isInApp,
   onJoin,
 }: {
   room: string;
@@ -76,6 +86,10 @@ export function JoinMatchView({
   state: "idle" | "joining" | { problem: string };
   /** This home has made a link itself, and nobody has joined that one. */
   leavesOwn: boolean;
+  /** The whole address of this page. */
+  link: string;
+  /** The key of a board stays in the browser where somebody joins, and one inside another app is a browser of its own. */
+  isInApp: boolean;
   onJoin: (name: string) => void;
 }) {
   const [name, setName] = useState("");
@@ -86,7 +100,15 @@ export function JoinMatchView({
     </main>
   );
   if (found.is === "looking") return page("Play from two homes", <p className="muted">Loading…</p>);
-  if (found.is === "problem") return page("Play from two homes", <Banner tone="bad">{found.text}</Banner>);
+  if (found.is === "off") return page("Play from two homes", <MatchesOff />);
+  if (found.is === "problem")
+    return page(
+      "Play from two homes",
+      <>
+        <Banner tone="bad">{found.text}</Banner>
+        <p className="muted">This page also tries again by itself.</p>
+      </>,
+    );
   if (found.is === "gone") return page("This link doesn't work any more", <p>Ask for a new one.</p>);
   if (found.match.closed) return <MatchOver room={room} />;
   const submit = (e: FormEvent) => {
@@ -116,10 +138,27 @@ export function JoinMatchView({
       <p>
         <b>Keep this link.</b> It&apos;s the only way for you to find these games again later.
       </p>
+      {isInApp ? (
+        <Banner tone="bad">
+          This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.
+        </Banner>
+      ) : (
+        <p>
+          <b>Use the browser you play in,</b> such as Safari or Chrome. Did you open this from WhatsApp or another app?
+          Then copy the link and open it in that browser.
+        </p>
+      )}
+      <CopyLink url={link} primary={isInApp} />
       {typeof state === "object" && <Banner tone="bad">{state.problem}</Banner>}
       <div className="stack">
         {leavesOwn && <p>Your own link stops working when you join.</p>}
-        <Button type="submit" variant="primary" size="lg" block disabled={state === "joining" || name.trim() === ""}>
+        <Button
+          type="submit"
+          variant={isInApp ? "secondary" : "primary"}
+          size="lg"
+          block
+          disabled={state === "joining" || name.trim() === ""}
+        >
           Join
         </Button>
         <Link href="/" className="k-btn k-btn--block">

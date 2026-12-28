@@ -15,8 +15,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
 import { keptText, outText, tookOutText } from "./boardTexts";
-import { dropMatchKey, forgetMatch, homeOf, keepBoard, keepMatchKey, knownBoard, matchKey } from "./matchKey";
-import { ARRIVED_MS, arrivedIn, moveFor, wayBack, type Move } from "./moving";
+import {
+  dropMatchKey,
+  forgetMatch,
+  homeOf,
+  keepBoard,
+  keepMatchKey,
+  knownBoard,
+  matchKey,
+  matchKeyWorks,
+} from "./matchKey";
+import { ARRIVED_MS, arrivedIn, moveFor, staysBehind, wayBack, type Move } from "./moving";
 import { notAddedAfter, type NotAdded } from "./notAdded";
 import { expectFrom, withPending, type Expect, type QueueInput, type QueuedCommand } from "./pending";
 
@@ -66,8 +75,12 @@ export interface RoomConnection {
   denied: Denied | null;
   /** Comes in again, with the key that it has now. */
   rejoin: () => void;
-  /** This server has matches between two homes. `waits`: with whom one waits, while this home plays at home. */
-  twoHomes: { waits?: string | undefined } | null;
+  /** The other devices of this home went back to their own room, and this one doesn't know which that is. */
+  behind: boolean;
+  /** This server has matches between two homes. */
+  twoHomes: boolean;
+  /** A match of this home waits while it plays here: see `waiting` in `members`. */
+  waiting: NonNullable<Extract<ServerMessage, { type: "members" }>["waiting"]> | null;
   /** This device's id in the room, once joined. */
   clientId: string | null;
   members: Member[];
@@ -206,7 +219,9 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     setStatus("connecting");
     setJoins((n) => n + 1);
   }, []);
-  const [twoHomes, setTwoHomes] = useState<RoomConnection["twoHomes"]>(null);
+  const [behind, setBehind] = useState(false);
+  const [twoHomes, setTwoHomes] = useState(false);
+  const [waiting, setWaiting] = useState<RoomConnection["waiting"]>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
@@ -358,23 +373,29 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           cameAt = Date.now();
           me = m.clientId;
           setClientId(m.clientId);
+          // The server says it again when it is still so.
+          setBehind(false);
           boardRef.current = m.board;
-          if (m.board !== undefined) keepBoard(code, m.board);
-          else if (key && m.twoHomes) {
+          if (m.board !== undefined) {
+            keepBoard(code, m.board);
+            matchKeyWorks(code);
+          } else if (key && m.twoHomes) {
             dropMatchKey(code);
+            if (matchKey(code)) return rejoin();
             const home = homeOf(code);
             // At its own board the first home always gets another one, in its own room.
             if (home && knownBoard(code) === 1) goesTo = { room: home, text: "Going to the match room…" };
             else keepBoard(code, null);
           }
           setBoard(m.board);
-          setTwoHomes(m.twoHomes ?? null);
+          setTwoHomes(m.twoHomes !== undefined);
           setStatus("open");
         } else if (m.type === "members") {
           setMembers(m.members);
           boardsRef.current = m.boards ?? null;
           setBoards(boardsRef.current);
           setGuest(m.guest ?? null);
+          setWaiting(m.waiting ?? null);
           const no = m.members.find((x) => x.clientId === me)?.denied;
           if (!no) setDenied(null);
           else {
@@ -410,7 +431,10 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             // Somebody said yes.
             keepMatchKey(code, m.key);
             rejoin();
-          } else goesTo = moveFor(m, code, role, Date.now() - cameAt < JUST_CAME_MS);
+          } else {
+            goesTo = moveFor(m, code, role, Date.now() - cameAt < JUST_CAME_MS);
+            setBehind(staysBehind(m, code, boardRef.current));
+          }
         } else if (m.type === "board.out") {
           const here = boardRef.current;
           const text =
@@ -588,7 +612,9 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     guest,
     denied,
     rejoin,
+    behind,
     twoHomes,
+    waiting,
     clientId,
     members,
     testEvening,

@@ -265,12 +265,17 @@ export class Matches implements MatchRooms {
     this.db.prepare("UPDATE matches SET at_home = 1 WHERE room = ?").run(room);
   }
 
-  /** The board of the other home, when this one has a match with it and plays at home meanwhile. */
-  waitsWith(home: string): string | null {
+  /** The match that waits while this home plays in its own room. `name`: of the other board, or null until somebody joins. */
+  waitingAt(home: string): { room: string; name: string | null } | null {
     const row = this.db
-      .prepare("SELECT name_2 FROM matches WHERE home = ? AND closed_at IS NULL AND at_home = 1")
-      .get(home) as { name_2: string | null } | undefined;
-    return row?.name_2 ?? null;
+      .prepare("SELECT room, name_2 AS name FROM matches WHERE home = ? AND closed_at IS NULL AND at_home = 1")
+      .get(home) as { room: string; name: string | null } | undefined;
+    return row ?? null;
+  }
+
+  /** The first home's own room, also when the match is over. Only to tell the devices in it something. */
+  homeOf(room: string): string | null {
+    return this.row(room)?.home ?? null;
   }
 
   /** The first home goes to its open match again, and waits there for the other one. Null when it has none. */

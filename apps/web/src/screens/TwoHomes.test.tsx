@@ -4,9 +4,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { boardNameFor } from "../boardName";
-import { TwoHomesLink } from "../components/TwoHomesLink";
+import { IsIn, TwoHomesLink } from "../components/TwoHomesLink";
+import { notHere, whoWaits } from "../homes";
 import { atMatch, makeMatch, playAtHome, refusal, type AtMatch } from "../matchApi";
-import { InMatchView } from "./TwoHomes";
+import { InMatchView, LinkWaitsView } from "./TwoHomes";
 
 const nothing = () => undefined;
 const LINK = "https://knurl.example/m/MATCH#secret";
@@ -87,19 +88,66 @@ describe("the page in the room of a match", () => {
   });
 });
 
+describe("while a match waits and this home plays in its own room", () => {
+  const view = (other: string | null, link?: string) => {
+    const html = renderToStaticMarkup(
+      <LinkWaitsView {...{ other, link, problem: null, onGo: nothing, onNewLink: nothing }} />,
+    ).replaceAll("&#x27;", "'");
+    return { html, all: [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(([, label]) => label) };
+  };
+  it("the page has the link on the device that knows it, and a new one everywhere", () => {
+    expect(view(null, LINK).html).toContain("Your link still waits for the other home.");
+    expect(view(null, LINK).all).toEqual(["Go to the match room", "Copy link", "Make a new link"]);
+    expect(view(null).all).toEqual(["Go to the match room", "Make a new link"]);
+    // The link has done its work, and a new one can't be made any more.
+    expect(view("Bob's board", LINK).all).toEqual(["Play with Bob's board"]);
+  });
+
+  it("says that the other home is in, only when it is, and not during a game or between its legs", () => {
+    const bob = { name: "Bob's board", connected: true };
+    expect(whoWaits(bob, null)).toBe("Bob's board");
+    expect(whoWaits(bob, { finished: true })).toBe("Bob's board");
+    expect(whoWaits(bob, { finished: false })).toBeNull();
+    const away = { ...bob, connected: false };
+    expect([whoWaits(away, null), whoWaits(null, null)]).toEqual([null, null]);
+    // It only just went. That doesn't bring it up during a game, or for a match that is over.
+    expect(whoWaits(away, null, true)).toBe("Bob's board");
+    expect([whoWaits(away, { finished: false }, true), whoWaits(null, null, true)]).toEqual([null, null]);
+    const banner = renderToStaticMarkup(<IsIn code="HOME" name="Bob's board" />).replaceAll("&#x27;", "'");
+    expect(banner).toContain("Bob's board is in and waits for you.");
+    expect(banner).toContain("Play with Bob's board");
+  });
+
+  it("tells the home that joined that the first one isn't here now, and not at every short break", () => {
+    const ann = { board: 1, name: "Ann's board", isThere: false, canEnter: false };
+    const text = "Ann's board isn't here now. They'll see in Knurl that you're in.";
+    const say = (gone: boolean, seen: boolean, board = 2, other: typeof ann | null = ann) =>
+      notHere(other, board, { gone, seen });
+    expect([say(false, false), say(true, true)]).toEqual([text, text]);
+    expect([say(false, true), say(true, true, 1), say(true, true, 2, null)]).toEqual([null, null, null]);
+    expect(say(true, false, 2, { ...ann, isThere: true })).toBeNull();
+  });
+});
+
 it("the link to it is only there on a server that has it, and says with whom a match waits", () => {
   const html = (room: Partial<Parameters<typeof TwoHomesLink>[0]["room"]>) =>
     renderToStaticMarkup(
       <Router ssrPath="/">
-        <TwoHomesLink code="HOME" role="remote" room={{ twoHomes: null, boards: null, board: undefined, ...room }} />
+        <TwoHomesLink
+          code="HOME"
+          role="remote"
+          room={{ twoHomes: true, waiting: null, boards: null, board: undefined, ...room }}
+        />
       </Router>,
     );
-  expect(html({})).toBe("");
-  expect(html({ twoHomes: {} })).toContain("/r/HOME/two-homes/remote");
-  expect(html({ twoHomes: { waits: "Bob" } })).toContain("Play with Bob");
+  expect(html({ twoHomes: false })).toBe("");
+  expect(html({})).toMatch(/\/r\/HOME\/two-homes\/remote.*Play from two homes/);
+  expect(html({ waiting: { connected: false } })).toContain("Your link for the other home");
+  // Also when nobody of that home is connected now.
+  expect(html({ waiting: { name: "Bob", connected: false } })).toContain("Play with Bob");
   const boards = [{ board: 1, name: "Ann's board" }];
-  expect(html({ twoHomes: {}, boards })).toBe("");
-  expect(html({ twoHomes: {}, boards, board: 1 })).not.toBe("");
+  expect(html({ boards })).toBe("");
+  expect(html({ boards, board: 1 })).not.toBe("");
 });
 
 it("names the board after who played here last, when that fits", () => {
@@ -133,6 +181,7 @@ describe("asking the server", () => {
       return makeMatch("HOME", "Ann").then(() => "", refusal);
     };
     expect(await why(409, { reason: "playing" })).toBe("You can do this between games.");
+    expect(await why(404, { reason: "off" })).toBe("This server doesn't have playing from two homes turned on.");
     expect(await why(409, { reason: "something new" })).toBe("That didn't work. Try again.");
     expect(await why(429)).toContain("Try again in a minute");
     expect(await why(429, { reason: "something new" })).toContain("Try again in a minute");

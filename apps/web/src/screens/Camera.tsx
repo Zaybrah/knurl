@@ -3,10 +3,10 @@ import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import type { ServerMessage } from "@knurl/protocol";
 import { isSegment, type Dart } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
 import { cameraSays, computersTurn, doubleTap } from "../computersTurn";
-import { cameraModelDetector, modelInstalled } from "../cameraModel";
+import { cameraModelDetector, extraCheck, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
@@ -17,7 +17,7 @@ import { BoardChoice } from "../components/BoardChoice";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
-import { countedAfter, countedIn, NOTHING_COUNTED, placeOf, withoutOne } from "../counting";
+import { countedAfter, countedIn, NOTHING_COUNTED, placeOf, useAfter, withoutOne } from "../counting";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { elsewhereSays, isElsewhere, LEG_OVER } from "../elsewhere";
 import { EmptyFirst } from "../emptyFirst";
@@ -29,6 +29,7 @@ import { whatHappened } from "../happened";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { OnTv } from "../tvCamera/onTv";
+import { Touches } from "../touches";
 import { Twenty } from "../twenty";
 import { cut } from "../askFirst";
 import { AsideDart } from "../asideDart";
@@ -49,6 +50,8 @@ const never = () => () => undefined;
 const SOURCE_KEY = "knurl.cameraSource";
 /** So long a phone waits to hear whether there is a model. Then people can at least tap. */
 const CHECK_MS = 5000;
+/** During a game a check of the 20 is only worth a word after this long. */
+const CHECKING_MS = 1000;
 
 /** Null on a phone that never chose: then it is asked. */
 function savedSource(): Source | null {
@@ -212,7 +215,24 @@ export function Camera({ code }: { code: string }) {
     [drawn],
   );
   const picture = useMemo(() => pictureGame(ahead), [ahead]);
-  const twenty = useMemo(() => new Twenty((note) => logs.twenty(note), happened.now), [logs, happened]);
+  const touches = useMemo(() => new Touches(), []);
+  useEffect(() => touches.listen(window), [touches]);
+  const twenty = useMemo(
+    () => new Twenty((note) => logs.twenty(note), happened.now, touches.busy),
+    [logs, happened, touches],
+  );
+  const extra = useMemo(() => extraCheck(), []);
+  useEffect(() => {
+    // Not when it is only looked at again.
+    const away = (e: Event) => (e.type === "pagehide" || document.visibilityState === "hidden") && extra.close();
+    window.addEventListener("pagehide", away);
+    document.addEventListener("visibilitychange", away);
+    return () => {
+      window.removeEventListener("pagehide", away);
+      document.removeEventListener("visibilitychange", away);
+      extra.close();
+    };
+  }, [extra]);
   const board = useMemo(() => whichBoard(turn, twenty.isSure), [turn, twenty]);
   const model = useMemo(
     () =>
@@ -248,6 +268,7 @@ export function Camera({ code }: { code: string }) {
         picture.taken,
         twenty,
         board.now,
+        extra,
       ),
     [
       modelViews,
@@ -264,6 +285,7 @@ export function Camera({ code }: { code: string }) {
       onTv,
       twenty,
       board,
+      extra,
     ],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
@@ -353,7 +375,9 @@ export function Camera({ code }: { code: string }) {
       live = false;
     };
   }, [hasFailed]);
-  const { doubts, answered } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  const { doubts, answered, checks } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  // During a game most checks are over before anybody has to know.
+  const checking = useAfter(checks ? "checks" : null, game && !game.finished ? CHECKING_MS : 0) && looking;
   // The game can be further already than the camera's last look.
   const leavesTurn = looking && snapshot && game && left === `${snapshot.id} ${game.turnIndex}` ? game.turnIndex : null;
   const missing = useSyncExternalStore(aside.subscribe, aside.current);
@@ -366,7 +390,7 @@ export function Camera({ code }: { code: string }) {
     source === "model" && installed === null ? null : useModel,
     unavailable
       ? "error"
-      : (waiting !== null || left !== null || (doubts && looking)) && modelState.status !== "error"
+      : (waiting !== null || left !== null || (doubts && looking) || checking) && modelState.status !== "error"
         ? "starting"
         : modelState.status,
     modelViews.id,
@@ -406,7 +430,7 @@ export function Camera({ code }: { code: string }) {
   // Either home can start the next leg.
   const isNextLeg = computer === "won" || (elsewhere && room.board !== undefined && game.legWinner !== null);
   const afterNextLeg = useMemo(() => doubleTap(), []);
-  useEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
+  useLayoutEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
 
   if (isFinal(room.status)) return <RoomUnavailable code={code} status={room.status} move={room.move} role="camera" />;
   // Without a board nobody knows for whom its darts are.
@@ -515,6 +539,8 @@ export function Camera({ code }: { code: string }) {
         training={training}
         onTv={onTv}
         twenty={twenty}
+        extra={extra}
+        checking={checking}
         counted={counted}
         onBoardEmpty={ends.boardIsEmpty}
         waiting={waiting}

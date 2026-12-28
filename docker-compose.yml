@@ -6,7 +6,7 @@ services:
     build:
       context: .
       args:
-        # "true" adds the experimental camera model (about 12.5 MB) to the image; see docs/self-hosting.md.
+        # "true" adds the experimental camera models (about 25 MB) to the image; see docs/self-hosting.md.
         KNURL_CAMERA_MODEL: "${KNURL_CAMERA_MODEL:-false}"
     image: knurl:local
     restart: unless-stopped

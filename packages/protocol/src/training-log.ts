@@ -71,8 +71,19 @@ export const LogLineSchema = z.discriminatedUnion("type", [
   line("board", { points: z.array(point).length(4) }),
   line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
   line("twenty", {
-    ...{ what: z.enum(["check", "said"]), slant: n, turned: z.array(n.nullable()).max(4).optional() },
-    ...{ agrees: flag.optional(), counts: flag.optional() },
+    ...{
+      what: z.enum(["check", "said", "another", "none"]),
+      slant: n,
+      turned: z.array(n.nullable()).max(6).optional(),
+    },
+    ...{ sure: z.array(n.nullable()).max(6).optional(), agrees: flag.optional(), counts: flag.optional() },
+    why: z
+      .enum([
+        ...(["slanted", "another", "steady", "surer"] as const),
+        ...(["slow", "failed", "gave-up", "missing", "off", "none"] as const),
+      ])
+      .optional(),
+    ...{ ms: n.optional(), loadMs: n.optional(), on: z.enum(["webgpu", "wasm"]).optional() },
   }),
   line("saw", {
     what: z.enum(["dart", "takeout", "unsure", "aside"]),
