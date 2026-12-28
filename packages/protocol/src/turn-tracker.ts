@@ -158,6 +158,8 @@ export class TurnTracker {
   private at = 0;
   /** Since when the board has been in view with nothing in it, and for how many frames. */
   private empty: { since: number; frames: number } | null = null;
+  /** How many old darts there were when it became empty. Those that stay away are forgotten before the new ones are told. */
+  private oldThen = 0;
 
   constructor(options: TurnTrackerOptions = {}) {
     // Field by field, so an option passed as undefined keeps its default.
@@ -565,6 +567,8 @@ export class TurnTracker {
       this.empty = null;
       return;
     }
+    // Not when a new one is only missed in a look: by then some can be forgotten.
+    if (!this.empty && !this.news.some((n) => n.backAt !== undefined)) this.oldThen = this.old.length;
     this.empty = { since: this.empty?.since ?? this.at, frames: (this.empty?.frames ?? 0) + 1 };
     if (this.empty.frames < this.o.emptyFramesForTakeout || this.at - this.empty.since < EMPTY_MS) return;
     this.old = [];
@@ -589,8 +593,8 @@ export class TurnTracker {
               [...hidden, ...hiding].some((o) => dist(o, t) <= 2 * matchRadiusMm),
           )
         : [];
-    // With a tip for each of them nobody took them out: somebody was in front of them.
-    const areAllBack = this.old.length > 1 && pairs.filter((j) => j >= 0).length === this.old.length;
+    // With a tip for each that there was, nobody took them out: somebody was in front of them.
+    const areAllBack = this.oldThen > 1 && pairs.filter((j) => j >= 0).length >= this.oldThen;
     if (areAllBack) this.news = this.news.filter((n) => n.backAt === undefined);
     // It doesn't count, but it can be a new dart just as well. Then people have to hear of it.
     else if (wasEmpty) this.news.push(...tips.map((t) => ({ x: t.boardX, y: t.boardY, seen: 1, backAt: this.at })));
