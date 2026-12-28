@@ -112,6 +112,8 @@ describe("one turn", () => {
     );
     expect(says(tip("T20"), tip("S5"))).toBe("The tip of dart 3 can't be seen. old got this turn right.");
     expect(says(tip("T20"))).toBe("new got 2 darts wrong. old got this turn right.");
+    // One that it missed, and one that isn't there.
+    expect(says(tip("T20"), tip("S1"), tip("S17"))).toBe("new got 2 darts wrong. old got this turn right.");
     expect(turnSays([right, saved(three, NOTHING)], NAMES)).toBe("old didn't find the board. new got this turn right.");
     const one = turn("1", thrown("T20"));
     expect(turnSays([saved(one, sees(tip("T20"), tip("S3")))], NAMES)).toBe("new saw a dart that isn't there.");

@@ -30,13 +30,13 @@ function assetsIn(folder: string): Map<string, Asset> {
 
 /** In the browser that people use. */
 function openInBrowser(url: string): void {
-  const [command, ...args] =
+  const [command, ...args]: [string, ...string[]] =
     process.platform === "win32"
       ? ["cmd", "/c", "start", "", url]
       : process.platform === "darwin"
         ? ["open", url]
         : ["xdg-open", url];
-  spawn(command!, args, { stdio: "ignore", detached: true }).on("error", () => console.log(`Open ${url}`));
+  spawn(command, args, { stdio: "ignore", detached: true }).on("error", () => console.log(`Open ${url}`));
 }
 
 const port = Number(process.env.PORT ?? 8450);
