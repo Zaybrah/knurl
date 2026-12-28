@@ -64,6 +64,8 @@ pictures.jsonl: one line per picture.
   why: dart (the camera counted a dart, "dart" says which one of the visit; without it the phone doesn't know, because
        it hasn't seen the board empty since saving or the camera began), out (the darts are coming out),
        empty (an empty board), person (someone changed the score), no-board (the board wasn't found)
+  dart: never train on this number. In made-up test evenings about 3 of 100 were wrong, mostly one too low, and nothing
+        says which
   seconds: since the evening began: its first picture or part of a log
   board: the four points the model found, on the outer edge of the double ring at the wires 5/20 (top), 17/3 (bottom),
          8/11 (left) and 13/6 (right), in pixels of the picture; null when it found none, and then the picture is
