@@ -2,7 +2,7 @@
 
 Tools to find out what the camera does wrong. They run on your own computer and aren't part of the site or the server.
 
-The first one is the **Failure Explorer**: it compares one or two camera models on photos of which the real score is known, and says for each turn what went wrong. The page is still a plain one, with the figures and a list of the wrong turns in words. The photos themselves come later.
+The first one is the **Failure Explorer**: it compares one or two camera models on photos of which the real score is known, and says for each turn what went wrong. You see which of two models is better and whether that is certain, what goes wrong most, and each wrong turn with its photo, what was thrown and what the models saw.
 
 ## Pictures stay outside the repository
 
@@ -25,7 +25,9 @@ The first one is the **Failure Explorer**: it compares one or two camera models 
 KNURL_LAB=<folder outside the repository> pnpm --filter @knurl/lab start
 ```
 
-Then open `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photos and one or two models, and let each model look at them once. That is best in a browser with WebGPU, such as Chrome.
+It opens the page, at `http://127.0.0.1:8450/` (`PORT` changes the number). Choose the photos and one or two models, and let each model look at them once. That is best in a browser with WebGPU, such as Chrome.
+
+**To start it with a double-click:** `pnpm --filter @knurl/lab shortcut <that folder>` puts a finished copy in the folder, with a file `Failure Explorer.cmd` (Windows). It doesn't need the repository any more. Run it again after an update.
 
 `settings.json` in that folder also names the photos and the models:
 
