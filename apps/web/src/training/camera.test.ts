@@ -87,7 +87,7 @@ describe("making a picture", () => {
   it("sends every picture of the whole view without points, also when someone changed the score", async () => {
     const s = start();
     const change = {
-      ...{ type: "state", seq: 1, game: { id: "g1", summary: { turnIndex: 4 } } },
+      ...{ type: "state", seq: 1, game: { id: "g1", config: {}, summary: { turnIndex: 4 } } },
       cause: { command: { type: "undo" }, by: { role: "remote", clientId: "c" } },
     } as unknown as ServerMessage;
     s.camera.received(change);
@@ -96,6 +96,15 @@ describe("making a picture", () => {
     await s.finish();
     expect(s.added.map((p) => p.info)).toMatchObject([{ why: "person", board: null, tips: [], turn: 4 }]);
     expect(drawn.at(-1)!.slice(0, 3)).toEqual([420, 0, 1080]);
+  });
+
+  it("says at which board it is, in a match between two homes", async () => {
+    const s = start();
+    s.camera.received({ type: "welcome", clientId: "c", board: 2 } as unknown as ServerMessage);
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    await s.finish();
+    expect(TrainingPictureSchema.parse({ ...s.added[0]!.info, age: 0 })).toMatchObject({ room: "ROOM22", atBoard: 2 });
   });
 
   it("throws away one that was still being made when saving was turned off, also when it is on again", async () => {
@@ -231,8 +240,11 @@ describe("making a picture", () => {
 });
 
 describe("who changed the score", () => {
-  const state = (command: object, role = "remote", game: object | null = { id: "g1", summary: { turnIndex: 4 } }) =>
-    ({ type: "state", seq: 1, game, cause: { command, by: { role, clientId: "c" } } }) as unknown as ServerMessage;
+  const state = (
+    command: object,
+    role = "remote",
+    game: object | null = { id: "g1", config: {}, summary: { turnIndex: 4 } },
+  ) => ({ type: "state", seq: 1, game, cause: { command, by: { role, clientId: "c" } } }) as unknown as ServerMessage;
 
   it("knows a person's change of the visit that is being played", () => {
     for (const command of [
@@ -247,6 +259,17 @@ describe("who changed the score", () => {
     expect(changedByPerson(state({ type: "correct", turn: 4, source: "manual" }, "camera"))).not.toBeNull();
   });
 
+  it("only hears of a change at its own board, in a turn there", () => {
+    const at = (by: number, currentPlayer: number) => {
+      const m = state({ type: "undo" }) as Extract<ServerMessage, { type: "state" }>;
+      const game = { ...m.game!, config: { boards: [1, 2] }, summary: { turnIndex: 4, currentPlayer } };
+      return { ...m, game, cause: { ...m.cause!, by: { ...m.cause!.by, board: by } } } as unknown as ServerMessage;
+    };
+    expect(changedByPerson(at(1, 0), 1)).toEqual({ game: "g1", turn: 4 });
+    // The other home did it, or is up.
+    for (const m of [at(2, 0), at(1, 1), at(2, 1)]) expect(changedByPerson(m, 1)).toBeNull();
+  });
+
   it("isn't misled by a camera, an earlier visit, or something else", () => {
     for (const m of [
       state({ type: "throw", source: "knurl-onnx" }, "camera"),
@@ -255,7 +278,7 @@ describe("who changed the score", () => {
       state({ type: "takeout" }),
       state({ type: "game.start" }),
       state({ type: "undo" }, "remote", null),
-      { type: "state", seq: 1, game: { id: "g1", summary: { turnIndex: 4 } } } as unknown as ServerMessage,
+      { type: "state", seq: 1, game: { id: "g1", config: {}, summary: { turnIndex: 4 } } } as unknown as ServerMessage,
       { type: "pong" } as ServerMessage,
     ])
       expect(changedByPerson(m)).toBeNull();

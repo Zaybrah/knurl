@@ -16,6 +16,7 @@ const app = await buildApp({
   logClientAddress: config.logClientAddress,
   training: config.training,
   cameraOnTv: config.cameraOnTv,
+  twoHomes: config.twoHomes,
   roomTtlMs: config.roomTtlDays * 24 * 60 * 60 * 1000,
 });
 

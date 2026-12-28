@@ -95,6 +95,8 @@ export function cameraViews(newId: () => string) {
     },
     /** For a dart tapped on this phone: which camera it is. */
     ofTap: (): CameraView => view,
+    /** Its darts are of this turn, also when it saw them before that began. */
+    goesOn: (to: number) => void (turn = to),
     id: () => view.id,
     /** The camera sees the board, without darts. */
     emptyBoard: () => {
