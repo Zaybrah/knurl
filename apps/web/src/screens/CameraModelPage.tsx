@@ -44,7 +44,7 @@ import { currentTurn } from "../format";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { NOT_ADDED_MS, stillMissing } from "../notAdded";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
-import type { SpotHint } from "../spotHints";
+import type { Spot } from "../spotHints";
 import type { Training } from "../training/useTraining";
 import type { Twenty } from "../twenty";
 import type { OnTv } from "../tvCamera/onTv";
@@ -84,11 +84,12 @@ const OVER_PICTURE: Partial<Record<ShownStatus, string>> = {
   unavailable: "Not scoring. See Camera settings.",
 };
 
-const HINT_TEXT: Record<SpotHint, string> = {
+const HINT_TEXT: Record<keyof Spot, string> = {
   "cut-off":
     "Aim the phone at the bull, until the whole board is in this picture. Still cut off? Move it back a little.",
   far: "The board is small in the picture, so the phone may lose it. Move the phone closer.",
   steep: "The phone sees the board at a steep angle, so scores may be less accurate. Move it more to the front.",
+  glare: "Light shines into the camera, so it may miss darts. Turn off the lamp, close the curtain, or move the phone.",
 };
 
 /** Same as in app.css: there the settings are below the first screen. */
@@ -601,7 +602,7 @@ function Aim({ status, hints }: Aiming) {
 function Hint({ status, hints, otherwise }: Aiming & { otherwise: ReactNode }) {
   const found = useSyncExternalStore(hints.subscribe, hints.current);
   const spot = useSyncExternalStore(hints.subscribe, hints.spot);
-  const hint = status === "ready" ? found : null;
+  const hint = status === "ready" ? (found ?? (spot.glare === "better" ? "glare" : null)) : null;
   useEffect(() => hints.restart(), [hints, status]);
   return (
     <>

@@ -139,6 +139,8 @@ export function commandFor(
     was: { game, darts: [...was] },
     ...source,
     ...(lost?.darts === 0 && { takesNone: true as const }),
+    // The other home can have thrown one more since somebody was asked.
+    ...(snapshot.config.boards && lost && lost.darts > 0 && { takes: lost.darts }),
   };
   return to ? { type: "correct", ...at, dart: to } : { type: "remove", ...at };
 }
@@ -174,6 +176,23 @@ export function answersFor(
   });
 }
 
+/**
+ * Whether a turn goes on without one of its darts: it was full or a bust, so it went over to the other board by itself, and
+ * nobody has thrown since. After a Next the rest of it was filled up with misses. `after`: with a miss in the place of
+ * that dart. Without it that can still be a bust.
+ */
+const comesBack = (game: GameState, { turn, player, darts }: TurnSummary, after: Pick<TurnSummary, "bust">) => {
+  const { boards } = game.log.config;
+  return (
+    boards !== undefined &&
+    darts.every((d) => !d.auto) &&
+    !after.bust &&
+    turn === game.turnIndex - 1 &&
+    boards[player] !== boards[game.currentPlayer] &&
+    turnDarts(turnAt(game, game.turnIndex)!) === 0
+  );
+};
+
 /** What the visit is after an answer, and what to say then. Null when the server doesn't have this dart yet. */
 export function outcome(
   snapshot: GameSnapshot,
@@ -187,6 +206,10 @@ export function outcome(
   const lost = known(() => dartsLostBy(window, turn, index, to));
   if (!after || !lost) return null;
   const before = turnAt(game, turn)!;
+  if (!to && comesBack(game, before, after)) {
+    const left = before.darts.filter((_, i) => i !== index).map((d) => d.segment);
+    return { now: left, fixed: { text: `Dart ${index + 1} is gone. You're up again.` } };
+  }
   const now = after.darts.map((d) => d.segment);
   const isOn = turn === game.turnIndex;
   const is = !to && isOn ? "gone" : !to || to.segment === "MISS" ? "a miss now" : `${to.segment} now`;

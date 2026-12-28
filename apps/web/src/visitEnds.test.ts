@@ -486,3 +486,20 @@ it("moves darts to another turn only just after one of the other home, and never
   expect(moves([1, 2])).toEqual([2]);
   expect(moves()).toEqual([]);
 });
+
+it("leaves the visit over when somebody ended it while the answer to its last dart was on its way", () => {
+  const mine = { role: "camera", clientId: "me" };
+  for (const press of ["Darts out", "The board is empty"]) {
+    const { ends, now, calls } = withBob();
+    now(1);
+    ends.event({ type: "takeout" });
+    now(2);
+    ends.event(dart);
+    calls();
+    if (press === "Darts out") ends.clear(2);
+    else ends.boardIsEmpty();
+    expect(calls(), press).toBe("over");
+    now(2, "throw", mine);
+    expect(calls(), press).toBe("");
+  }
+});
