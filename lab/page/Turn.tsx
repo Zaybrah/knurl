@@ -226,71 +226,69 @@ function Table({
   const guessed = guessedBy(turns);
   return (
     <div className="one-turn__table">
-      <table>
-        <thead>
-          <Heads
-            names={names}
-            first={
-              <>
-                <th scope="col">
-                  <span className="k-sr">Dart</span>
+      <div className="one-turn__rows">
+        <table>
+          <thead>
+            <Heads
+              names={names}
+              first={
+                <>
+                  <th scope="col">
+                    <span className="k-sr">Dart</span>
+                  </th>
+                  <th scope="col">Thrown</th>
+                </>
+              }
+            />
+          </thead>
+          <tbody>
+            {rows.map((row, r) => (
+              <tr key={r} className={r === chosen ? "is-chosen" : ""} onClick={() => onChoose(r)}>
+                <th scope="row">
+                  <button type="button" aria-pressed={r === chosen}>
+                    {"dart" in row ? (
+                      <>
+                        <span className="k-sr">Show dart </span>
+                        {r + 1}
+                      </>
+                    ) : (
+                      <>
+                        <span className="k-sr">Show a dart that isn't there</span>
+                        <span aria-hidden="true">–</span>
+                      </>
+                    )}
+                  </button>
                 </th>
-                <th scope="col">Thrown</th>
-              </>
-            }
-          />
-        </thead>
-        <tbody>
-          {rows.map((row, r) => (
-            <tr key={r} className={r === chosen ? "is-chosen" : ""} onClick={() => onChoose(r)}>
-              <th scope="row">
-                <button type="button" aria-pressed={r === chosen}>
-                  {"dart" in row ? (
-                    <>
-                      <span className="k-sr">Show dart </span>
-                      {r + 1}
-                    </>
-                  ) : (
-                    <>
-                      <span className="k-sr">Show a dart that isn't there</span>
-                      <span aria-hidden="true">–</span>
-                    </>
-                  )}
-                </button>
-              </th>
-              <td>{"dart" in row ? segmentName(turns[0]!.darts[row.dart]!.thrown.segment) : "Nothing"}</td>
-              {turns.map((turn, i) => {
-                if ("extra" in row) {
-                  const tip = row.extra[i];
-                  const segment = typeof tip === "number" && turn.seen.tips[tip]!.segment;
-                  return <td key={i}>{segment && <Says cell={extraCell(segment)} />}</td>;
-                }
-                // Over all of its darts.
-                if (!turn.seen.boardFound)
-                  return r > 0 ? null : (
-                    <td key={i} rowSpan={darts}>
-                      <Says cell={{ right: false, text: CAUSE_NAMES["no-board"] }} />
+                <td>{"dart" in row ? segmentName(turns[0]!.darts[row.dart]!.thrown.segment) : "Nothing"}</td>
+                {turns.map((turn, i) => {
+                  if ("extra" in row) {
+                    const tip = row.extra[i];
+                    const segment = typeof tip === "number" && turn.seen.tips[tip]!.segment;
+                    return <td key={i}>{segment && <Says cell={extraCell(segment)} />}</td>;
+                  }
+                  // Over all of its darts.
+                  if (!turn.seen.boardFound)
+                    return r > 0 ? null : (
+                      <td key={i} rowSpan={darts}>
+                        <Says cell={{ right: false, text: CAUSE_NAMES["no-board"] }} />
+                      </td>
+                    );
+                  return (
+                    <td key={i}>
+                      <Says cell={cellOf(turn, row.dart)} />
                     </td>
                   );
-                return (
-                  <td key={i}>
-                    <Says cell={cellOf(turn, row.dart)} />
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="muted">
         {truth}. {turns[0]!.file}
+        {guessed !== null &&
+          `. Nobody marked the board in this photo. On the drawn board the cross stands where ${names[guessed]}'s wires put it. The photo and the table are right.`}
       </p>
-      {guessed !== null && (
-        <p className="muted">
-          Nobody marked the board in this photo. On the drawn board the cross stands where {names[guessed]}'s wires put
-          it. The photo and the table are right.
-        </p>
-      )}
     </div>
   );
 }

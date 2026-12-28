@@ -103,14 +103,16 @@ test("one turn shows what went wrong, and the keys go through them", async ({ pa
     await page.setViewportSize({ width, height });
     const [scrolls, box] = await Promise.all([
       page.evaluate(() => [document.documentElement.scrollHeight, document.documentElement.scrollWidth]),
-      table.boundingBox(),
+      page.locator(".one-turn__rows").boundingBox(),
     ]);
     expect(scrolls[0], `${width}x${height}`).toBeLessThanOrEqual(height);
     expect(scrolls[1], `${width}x${height}`).toBeLessThanOrEqual(width);
     const parts = (await page.locator(".one-turn__side").boundingBox())!;
     expect(box!.width, `${width}x${height}`).toBeCloseTo(parts.width, 0);
-    // Its head and four lines.
-    expect(box!.height, `${width}x${height}`).toBeGreaterThanOrEqual(5 * 44);
+    // Room for its head and four lines, and what is below them is in view.
+    const said = (await table.locator("> p").boundingBox())!;
+    expect(parts.y + parts.height - box!.y - said.height, `${width}x${height}`).toBeGreaterThanOrEqual(5 * 40);
+    expect(said.y + said.height, `${width}x${height}`).toBeLessThanOrEqual(parts.y + parts.height + 1);
     await shot(page, `turn-${width}x${height}`);
   }
   await noProblems(page);
