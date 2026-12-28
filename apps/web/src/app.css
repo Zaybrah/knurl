@@ -2168,7 +2168,11 @@ button.board-row {
 .camera-hint:empty {
   position: absolute;
 }
-.extra-check {
+.camera-hint__answer {
+  align-self: flex-start;
+}
+.extra-check,
+.light-tip {
   display: grid;
   justify-items: start;
   gap: var(--k-space-2);

@@ -60,14 +60,15 @@ export function Privacy() {
           no phrase or player name is sent anywhere to be spoken.
         </li>
         <li>
-          Knurl sets no cookies. It keeps three settings in the browser's storage: on the TV, whether the score caller
-          is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model;
-          on a remote, whether it scores dart by dart or by visit totals. A phone that was turned on for this also keeps
-          its key, whether saving is on, the pictures and the log it still has to send, and when it last saved pictures
-          of the whole view. It keeps the key after it was turned off, too, until everything it sent is deleted: only to
-          ask whether something is left, and to delete that. While its page is open, a camera phone remembers whether
-          "Show on the TV" is on, and can keep the result of a speed measurement that someone started on it. The app's
-          own files are cached, so it starts quickly and keeps working offline.
+          Knurl sets no cookies. It keeps a few settings in the browser's storage: on the TV, whether the score caller
+          is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model,
+          and whether someone put the tip about light away; on a remote, whether it scores dart by dart or by visit
+          totals. A phone that was turned on for this also keeps its key, whether saving is on, the pictures and the log
+          it still has to send, and when it last saved pictures of the whole view. It keeps the key after it was turned
+          off, too, until everything it sent is deleted: only to ask whether something is left, and to delete that.
+          While its page is open, a camera phone remembers whether "Show on the TV" is on, and can keep the result of a
+          speed measurement that someone started on it. The app's own files are cached, so it starts quickly and keeps
+          working offline.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at

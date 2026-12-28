@@ -43,6 +43,7 @@ import type { PhoneText } from "../askFirst";
 import type { DrawnBoard } from "../drawnBoard";
 import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
+import { savedLightTip, saveLightTip } from "../lightTip";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { NOT_ADDED_MS, stillMissing } from "../notAdded";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
@@ -91,8 +92,10 @@ const HINT_TEXT: Record<keyof Spot, string> = {
     "Aim the phone at the bull, until the whole board is in this picture. Still cut off? Move it back a little.",
   far: "The board is small in the picture, so the phone may lose it. Move the phone closer.",
   steep: "The phone sees the board at a steep angle, so scores may be less accurate. Move it more to the front.",
-  glare: "Light shines into the camera, so it may miss darts. Turn off the lamp, close the curtain, or move the phone.",
+  glare: "The board looks pale. Does a lamp or the sun shine into the camera? Then it may miss darts.",
 };
+const PUT_AWAY = "Put away on this phone. You can turn it on again under Camera settings.";
+const PUT_AWAY_MS = 10_000;
 
 /** Same as in app.css: there the settings are below the first screen. */
 const LANDSCAPE = "(orientation: landscape) and (max-height: 500px)";
@@ -262,6 +265,11 @@ export function CameraModelPage({
     if (losesFocus) settings.current!.querySelector("summary")!.focus({ preventScroll: true });
     now.current!.scrollIntoView({ block: "nearest" });
   }, [ledThere, doubts]);
+  const [lightTip, setLightTip] = useState(savedLightTip);
+  const turnLightTip = (on: boolean) => {
+    setLightTip(on);
+    saveLightTip(on);
+  };
   const signs = <CameraSigns log={log} training={training} />;
   // Whoever picks up the phone to follow the advice loses the board for a moment.
   const asksTwenty = doubtsTwenty || (ledThere && doubts && !answered && playing && useModel && !unavailable);
@@ -384,7 +392,13 @@ export function CameraModelPage({
                 )}
                 {!game && !doubtsTwenty && (
                   <>
-                    <Aim status={status} hints={drawn.hints} checks={checks} />
+                    <Aim
+                      status={status}
+                      hints={drawn.hints}
+                      checks={checks}
+                      lightTip={lightTip}
+                      onPutAway={() => turnLightTip(false)}
+                    />
                     {!testEvening && <p className="camera-reminder">Experimental: check every turn.</p>}
                   </>
                 )}
@@ -427,6 +441,20 @@ export function CameraModelPage({
                   })
                 }
               />
+            )}
+            {!lightTip && (
+              <div className="light-tip">
+                <p className="muted">The tip about light is off on this phone.</p>
+                <Button
+                  onClick={() => {
+                    turnLightTip(true);
+                    // The button goes.
+                    settings.current!.querySelector("summary")!.focus({ preventScroll: true });
+                  }}
+                >
+                  Turn it on again
+                </Button>
+              </div>
             )}
             {othersCount && (
               <p className="muted" data-testid="others-count">
@@ -612,31 +640,53 @@ const CHECKS = "Checking which number is the 20.";
 interface Aiming {
   status: ShownStatus;
   hints: DrawnBoard["hints"];
+  /** False when somebody put it away: then nothing is said about light. */
+  lightTip: boolean;
+  onPutAway: () => void;
 }
 
-function Aim({ status, hints, checks }: Aiming & { checks: boolean }) {
+function Aim({ status, checks, ...rest }: Aiming & { checks: boolean }) {
   const text = checks && status === "starting" ? CHECKS : AIM_TEXT[status];
   const instruction = text ? <p>{text}</p> : null;
   return (
     <ErrorBoundary instead={instruction}>
-      <Hint status={status} hints={hints} otherwise={instruction} />
+      <Hint status={status} {...rest} otherwise={instruction} />
     </ErrorBoundary>
   );
 }
 
 /** What would help the camera to see the board better: moving the phone comes first then. */
-function Hint({ status, hints, otherwise }: Aiming & { otherwise: ReactNode }) {
+function Hint({ status, hints, lightTip, onPutAway, otherwise }: Aiming & { otherwise: ReactNode }) {
   const found = useSyncExternalStore(hints.subscribe, hints.current);
-  const spot = useSyncExternalStore(hints.subscribe, hints.spot);
-  const hint = status === "ready" ? (found ?? (spot.glare === "better" ? "glare" : null)) : null;
+  const all = useSyncExternalStore(hints.subscribe, hints.spot);
+  const spot: Spot = lightTip ? all : { ...all, glare: "unknown" };
+  const ready = status === "ready";
+  const hint = ready ? (found ?? (spot.glare === "better" ? "glare" : null)) : null;
+  const text = useRef<HTMLParagraphElement>(null);
+  const [presses, setPresses] = useState(0);
+  const isSaid = useAfter(presses > 0 ? String(presses) : null, PUT_AWAY_MS);
+  const isPutAway = ready && !hint && !lightTip && presses > 0 && !isSaid;
   useEffect(() => hints.restart(), [hints, status]);
   return (
     <>
-      {status === "ready" && <HowItStands spot={spot} />}
-      <p className="camera-hint" role="status" data-testid="camera-hint">
-        {hint && HINT_TEXT[hint]}
+      {ready && <HowItStands spot={spot} />}
+      <p ref={text} className="camera-hint" role="status" tabIndex={-1} data-testid="camera-hint">
+        {hint ? HINT_TEXT[hint] : isPutAway && PUT_AWAY}
       </p>
-      {!hint && otherwise}
+      {hint === "glare" && (
+        <Button
+          className="camera-hint__answer"
+          onClick={() => {
+            onPutAway();
+            setPresses((n) => n + 1);
+            // The button goes, and what it did stands there.
+            text.current!.focus({ preventScroll: true });
+          }}
+        >
+          No, it's the board
+        </Button>
+      )}
+      {!hint && !isPutAway && otherwise}
     </>
   );
 }
