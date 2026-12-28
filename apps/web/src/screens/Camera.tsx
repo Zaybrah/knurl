@@ -3,7 +3,7 @@ import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import type { ServerMessage } from "@knurl/protocol";
 import { isSegment, type Dart } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
 import { cameraSays, computersTurn, doubleTap } from "../computersTurn";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
@@ -406,7 +406,7 @@ export function Camera({ code }: { code: string }) {
   // Either home can start the next leg.
   const isNextLeg = computer === "won" || (elsewhere && room.board !== undefined && game.legWinner !== null);
   const afterNextLeg = useMemo(() => doubleTap(), []);
-  useEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
+  useLayoutEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
 
   if (isFinal(room.status)) return <RoomUnavailable code={code} status={room.status} move={room.move} role="camera" />;
   // Without a board nobody knows for whom its darts are.

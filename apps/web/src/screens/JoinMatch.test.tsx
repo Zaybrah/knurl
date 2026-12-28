@@ -41,6 +41,9 @@ describe("the page behind the link", () => {
 
   it("says when the link was replaced, or the match is over", () => {
     expect(page({ found: { is: "gone" } })).toContain("Ask for a new one.");
+    const off = page({ found: { is: "off" } });
+    expect(off).toContain("This server doesn't have playing from two homes turned on.");
+    expect([off.includes("<button"), off.includes('href="/"')]).toEqual([false, true]);
     const over = page({ found: { is: "match", match: { name: "Ann's board", joined: true, closed: true } } });
     expect(over).toBe(html(<MatchOver room="MATCH" />));
     expect(over).toContain("/r/MATCH/games");

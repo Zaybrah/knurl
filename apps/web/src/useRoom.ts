@@ -75,8 +75,10 @@ export interface RoomConnection {
   denied: Denied | null;
   /** Comes in again, with the key that it has now. */
   rejoin: () => void;
-  /** This server has matches between two homes. `waits`: with whom one waits, while this home plays at home. */
-  twoHomes: { waits?: string | undefined } | null;
+  /** This server has matches between two homes. */
+  twoHomes: boolean;
+  /** A match of this home waits while it plays here: see `waiting` in `members`. */
+  waiting: NonNullable<Extract<ServerMessage, { type: "members" }>["waiting"]> | null;
   /** This device's id in the room, once joined. */
   clientId: string | null;
   members: Member[];
@@ -215,7 +217,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     setStatus("connecting");
     setJoins((n) => n + 1);
   }, []);
-  const [twoHomes, setTwoHomes] = useState<RoomConnection["twoHomes"]>(null);
+  const [twoHomes, setTwoHomes] = useState(false);
+  const [waiting, setWaiting] = useState<RoomConnection["waiting"]>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
@@ -380,13 +383,14 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             else keepBoard(code, null);
           }
           setBoard(m.board);
-          setTwoHomes(m.twoHomes ?? null);
+          setTwoHomes(m.twoHomes !== undefined);
           setStatus("open");
         } else if (m.type === "members") {
           setMembers(m.members);
           boardsRef.current = m.boards ?? null;
           setBoards(boardsRef.current);
           setGuest(m.guest ?? null);
+          setWaiting(m.waiting ?? null);
           const no = m.members.find((x) => x.clientId === me)?.denied;
           if (!no) setDenied(null);
           else {
@@ -601,6 +605,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     denied,
     rejoin,
     twoHomes,
+    waiting,
     clientId,
     members,
     testEvening,

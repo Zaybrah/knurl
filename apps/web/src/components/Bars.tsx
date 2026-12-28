@@ -265,7 +265,7 @@ export function TvBar({
   children,
 }: {
   room: RoomConnection;
-  news?: string | undefined;
+  news?: ReactNode;
   /** Somebody has to answer it, so it goes before the news. */
   question?: ReactNode;
   children: ReactNode;

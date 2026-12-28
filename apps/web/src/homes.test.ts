@@ -46,6 +46,8 @@ it("knows the other home by its board, and whether anybody there can enter score
   // One that only watches is at no board.
   expect(at([member("remote")])).toMatchObject({ isThere: false });
   expect(at([], 2)).toMatchObject({ name: "Ann's board" });
+  // Nobody has joined yet, so there is nothing to say about it.
+  expect(otherHome({ board: 1, boards: [boards[0]!, { board: 2, name: "" }], members: [] })).toBeNull();
   expect(otherHome({ board: undefined, boards, members: [] })).toBeNull();
   expect(otherHome({ board: undefined, boards: null, members: [] })).toBeNull();
 });

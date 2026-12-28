@@ -53,6 +53,7 @@ const REMOTE = (players: number): Record<Exclude<ComputersTurn, "won">, string> 
 /** So long after Next leg, the button in its place does nothing: the second tap of two would end the first turn. */
 export const DOUBLE_TAP_MS = 700;
 
+/** Begin it in a layout effect: an ordinary one comes after the button is drawn, and a tap in between would count. */
 export function doubleTap(now: () => number = () => performance.now()) {
   let since = -Infinity;
   return {

@@ -2,11 +2,17 @@ import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { MAX_BOARD_NAME } from "../boardName";
-import { joinMatch, lookAtMatch, lookUntil, MatchError, refusal, type LookedAt } from "../matchApi";
+import { MatchesOff } from "../components/MatchesOff";
+import { isGone, isOff, joinMatch, lookAtMatch, lookUntil, refusal, type LookedAt } from "../matchApi";
 import { keepBoard, keepMatchKey, keptLink, matchKey, ownMatch } from "../matchKey";
 import { gamesPath } from "../routes";
 
-type Found = { is: "looking" } | { is: "gone" } | { is: "problem"; text: string } | { is: "match"; match: LookedAt };
+type Found =
+  | { is: "looking" }
+  | { is: "gone" }
+  | { is: "off" }
+  | { is: "problem"; text: string }
+  | { is: "match"; match: LookedAt };
 
 /** /m/:room#link: what the other home opens. The link stays the way in, and to the games once it is over. */
 export function JoinMatch({ room }: { room: string }) {
@@ -23,8 +29,7 @@ export function JoinMatch({ room }: { room: string }) {
           if (!match.closed && (match.joined || matchKey(room))) navigate(`/r/${room}`, { replace: true });
           else setFound({ is: "match", match });
         },
-        (e) =>
-          setFound(e instanceof MatchError && e.why === "gone" ? { is: "gone" } : { is: "problem", text: refusal(e) }),
+        (e) => setFound(isGone(e) ? { is: "gone" } : isOff(e) ? { is: "off" } : { is: "problem", text: refusal(e) }),
       ),
     [room, link, navigate],
   );
@@ -84,6 +89,7 @@ export function JoinMatchView({
     </main>
   );
   if (found.is === "looking") return page("Play from two homes", <p className="muted">Loading…</p>);
+  if (found.is === "off") return page("Play from two homes", <MatchesOff />);
   if (found.is === "problem")
     return page(
       "Play from two homes",

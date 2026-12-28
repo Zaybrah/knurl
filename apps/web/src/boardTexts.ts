@@ -6,7 +6,7 @@ import { currentTurn } from "./format";
 import type { Denied, RoomConnection } from "./useRoom";
 
 type Boards = RoomConnection["boards"];
-const nameOf = (boards: Boards, board: number) => boards?.find((b) => b.board === board)?.name ?? "The other board";
+const nameOf = (boards: Boards, board: number) => boards?.find((b) => b.board === board)?.name || "The other board";
 const other = (board: number) => (board === 1 ? 2 : 1);
 const thing = (role: Role) => (role === "scoreboard" ? "TV" : "phone");
 /** Where it matters what somebody let in. */
