@@ -98,6 +98,12 @@ test("a home makes a link, its TV moves along, and the other home joins with it"
 
   await expect(g.ann.getByText("Bob's board is in.")).toBeVisible({ timeout: 10_000 });
   await shot(g.ann, "in");
+  // They can lose it, and it's their way to the games. Also after a reload.
+  await g.ann.reload();
+  await expect(g.ann.getByText("Did they lose the link? Send it again.")).toBeVisible();
+  await expect(g.ann.getByRole("button", { name: "Copy link" })).toBeVisible();
+  await noProblems(g.ann, "sending the link again");
+  await shot(g.ann, "again");
   await bob.getByRole("link", { name: /^Remote/ }).click();
   await expect(bob.getByTestId("phone-bar")).toContainText("Bob's board");
   await close(g.tv, g.ann, bob);
@@ -112,6 +118,9 @@ test("the first home goes home and comes back, and stopping closes the room for 
   await bob.getByRole("link", { name: /^Remote/ }).click();
   await connected(bob);
   await expect(g.ann.getByText("Bob's board is in.")).toBeVisible({ timeout: 10_000 });
+  // Nobody has said yet at which board this one is.
+  const other = await device(browser, `/r/${g.home}/remote`);
+  await expect(other.getByRole("heading", { name: "Which board are you at?" })).toBeVisible({ timeout: 10_000 });
 
   await g.ann.getByRole("button", { name: "Play at home again" }).click();
   await expect(g.tv.getByRole("status")).toHaveText("Back to your own room…");
@@ -119,6 +128,9 @@ test("the first home goes home and comes back, and stopping closes the room for 
   for (const page of [g.tv, g.ann]) await expect(page.getByText("You're back in your own room.")).toBeVisible();
   await lobbyFits(g.tv);
   await shot(g.tv, "back");
+  await expect.poll(() => roomOf(other), { timeout: 10_000 }).toBe(g.home);
+  await connected(other);
+  await other.context().close();
   const again = g.tv.getByRole("button", { name: "Play with Bob's board" });
   await again.click();
   for (const page of [g.tv, g.ann]) await expect.poll(() => roomOf(page), { timeout: 10_000 }).toBe(g.match);

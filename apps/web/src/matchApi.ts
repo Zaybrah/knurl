@@ -1,3 +1,5 @@
+import type { Role } from "@knurl/protocol";
+
 /** What the server says about a match between two homes. Keys and links only go in the body, never in an address. */
 export type Refusal =
   "playing" | "joined" | "same-name" | "not-here" | "closed" | "gone" | "busy" | "offline" | "failed";
@@ -13,6 +15,8 @@ export interface AtMatch {
   playing: boolean;
   /** It may only throw. */
   guest?: true;
+  /** The device that the first home let in at the other board. */
+  letIn?: { id: string; role: Role };
 }
 
 const REASONS: readonly string[] = ["playing", "joined", "same-name", "not-here", "closed"] satisfies Refusal[];
@@ -49,6 +53,8 @@ export const lookAtMatch = (room: string, link: string) => ask<LookedAt>("/look"
 export const joinMatch = (room: string, link: string, name: string, leaves?: { room: string; key: string }) =>
   ask<{ key: string }>("/join", { room, link, name, ...(leaves && { leaves }) });
 export const atMatch = (room: string, key: string) => ask<AtMatch>("/at", { room, key });
+export const takeGuestOut = (room: string, key: string, guest: string) =>
+  ask<{ is: "out" | "theirs" | "answered" }>("/out", { room, key, guest });
 export const playAtHome = (room: string, key: string) => ask<void>("/home", { room, key });
 export const backToMatch = (home: string) => ask<void>("/back", { home });
 export const stopMatch = (room: string, key: string) => ask<void>("/stop", { room, key });

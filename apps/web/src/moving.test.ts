@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const room of ["MATCH", "NEXT"]) {
     forgetMatch(room);
-    keepBoard(room, 0);
+    keepBoard(room, null);
   }
   vi.unstubAllGlobals();
 });

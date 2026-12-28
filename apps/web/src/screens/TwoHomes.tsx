@@ -12,6 +12,7 @@ import {
   playAtHome,
   refusal,
   stopMatch,
+  takeGuestOut,
   type AtMatch,
 } from "../matchApi";
 import {
@@ -26,6 +27,8 @@ import {
   matchKey,
   offeredKey,
 } from "../matchKey";
+import { keptText, tookOutText } from "../boardTexts";
+import { TakeOut } from "../components/TakeOut";
 import { arrives, moveFor, wayBack, type Move } from "../moving";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import { twoHomesPath } from "../routes";
@@ -108,6 +111,7 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
   const [at, setAt] = useState<AtMatch | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [link, setLink] = useState(() => keptLink(code));
+  const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -116,8 +120,6 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
         (now) => {
           if (stopped) return;
           setAt(now);
-          // Somebody has joined with it.
-          if (now.names[1] !== null) keepLink(code, null);
           setProblem(null);
           timer = setTimeout(() => void look(), LOOK_EVERY_MS);
         },
@@ -145,7 +147,7 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
   const home = homeOf(code);
   return (
     <InMatchView
-      {...{ at, problem, link: link && matchLink(code, link), canMakeLink: home !== undefined }}
+      {...{ at, problem, role, link: link && matchLink(code, link), canMakeLink: home !== undefined }}
       onNewLink={() =>
         run(
           makeMatch(home!, at.names[0]).then((made) => {
@@ -156,6 +158,20 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
         )
       }
       onSetUp={() => navigate(`/r/${code}/${role === "scoreboard" ? "scoreboard" : "remote"}`)}
+      onOut={() => {
+        const boards = [{ board: 2, name: at.names[1]! }];
+        const { id, role: itsRole } = at.letIn!;
+        const { letIn: _, ...rest } = at;
+        run(
+          takeGuestOut(code, key, id).then(({ is }) =>
+            setSaid(
+              is === "out" ? tookOutText(itsRole, boards, at.board) : keptText(is === "theirs", boards, at.board),
+            ),
+          ),
+          () => setAt(rest),
+        );
+      }}
+      said={said}
       onHome={() => run(playAtHome(code, key), () => leave(moveFor({}, code, role, false)))}
       onStop={() => {
         const question =
@@ -172,10 +188,42 @@ function InMatch({ code, role, matchKey: key }: { code: string; role: Role; matc
   );
 }
 
+/** With the link behind it in most apps. */
+export const INVITATION = "Play darts with me, each at our own board. Open this on your phone:";
+
+/** `again`: they are in already, so it isn't what this page is for. */
+function ShareLink({ link, again = false }: { link: string; again?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="row">
+      <Button
+        variant={again ? "secondary" : "primary"}
+        onClick={() => {
+          // Without the permission the link can still be selected in its field.
+          void navigator.clipboard?.writeText(link).then(
+            () => setCopied(true),
+            () => undefined,
+          );
+        }}
+      >
+        {copied ? "Copied" : "Copy link"}
+      </Button>
+      {typeof navigator !== "undefined" && "share" in navigator && (
+        <Button onClick={() => void navigator.share({ text: INVITATION, url: link }).catch(() => undefined)}>
+          Share
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** What the page says in the room of a match. `link`: the whole address, when this browser knows it. */
 export function InMatchView({
-  at: { board, names, playing, guest },
+  at: { board, names, playing, guest, letIn },
   problem,
+  role,
+  said,
+  onOut,
   link,
   canMakeLink,
   onNewLink,
@@ -185,6 +233,10 @@ export function InMatchView({
 }: {
   at: AtMatch;
   problem: string | null;
+  role: Role;
+  /** What somebody just did here. */
+  said: string | null;
+  onOut: () => void;
   link: string | undefined;
   /** It came from the own room, so it can make another link there. */
   canMakeLink: boolean;
@@ -193,8 +245,14 @@ export function InMatchView({
   onHome: () => void;
   onStop: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
   const other = names[board === 1 ? 1 : 0];
+  if (guest && role === "scoreboard")
+    return (
+      <p>
+        <b>This TV only shows the score here.</b> {names[0]} let it in. To use everything on it, say on another device
+        at your board that it&apos;s yours.
+      </p>
+    );
   if (guest)
     return (
       <p>
@@ -219,23 +277,7 @@ export function InMatchView({
             <b>Send this link to the other home.</b> They open it on a phone, or on the TV or laptop there.
           </p>
           <input className="input" aria-label="Link for the other home" readOnly value={link} />
-          <div className="row">
-            <Button
-              variant="primary"
-              onClick={() => {
-                // Without the permission the link can still be selected in the field.
-                void navigator.clipboard?.writeText(link).then(
-                  () => setCopied(true),
-                  () => undefined,
-                );
-              }}
-            >
-              {copied ? "Copied" : "Copy link"}
-            </Button>
-            {typeof navigator !== "undefined" && "share" in navigator && (
-              <Button onClick={() => void navigator.share({ url: link }).catch(() => undefined)}>Share</Button>
-            )}
-          </div>
+          <ShareLink link={link} />
           <p className="muted" role="status">
             Waiting for the other home…
           </p>
@@ -252,6 +294,8 @@ export function InMatchView({
         </section>
       )}
       {problem && <Banner tone="bad">{problem}</Banner>}
+      {said && <Banner tone="info">{said}</Banner>}
+      {letIn && board === 1 && other && <TakeOut role={letIn.role} name={other} onOut={onOut} />}
       <section className="stack">
         {board === 1 && (
           <>
@@ -265,6 +309,12 @@ export function InMatchView({
           Stop playing from two homes
         </Button>
         {playing && <p className="muted">{BETWEEN_GAMES}</p>}
+        {other && link && board === 1 && (
+          <>
+            <p className="muted">Did they lose the link? Send it again. They need it to find the games later.</p>
+            <ShareLink link={link} again />
+          </>
+        )}
       </section>
     </div>
   );

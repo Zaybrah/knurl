@@ -1,4 +1,5 @@
 /** The page in the room of a match. Ann made it at board 1, and Bob is at board 2. */
+import type { Role } from "@knurl/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -9,14 +10,15 @@ import { InMatchView } from "./TwoHomes";
 
 const nothing = () => undefined;
 const LINK = "https://knurl.example/m/MATCH#secret";
-function page(at: Partial<AtMatch> = {}, more: { link?: string | undefined; canMakeLink?: boolean } = {}) {
+function page(at: Partial<AtMatch> = {}, more: { link?: string | undefined; canMakeLink?: boolean; role?: Role } = {}) {
   const html = renderToStaticMarkup(
     <InMatchView
       at={{ board: 1, names: ["Ann's board", null], playing: false, ...at }}
       problem={null}
       link={"link" in more ? more.link : LINK}
       canMakeLink={more.canMakeLink ?? true}
-      {...{ onNewLink: nothing, onSetUp: nothing, onHome: nothing, onStop: nothing }}
+      {...{ onNewLink: nothing, onSetUp: nothing, onHome: nothing, onStop: nothing, onOut: nothing, said: null }}
+      role={more.role ?? "remote"}
     />,
   );
   const buttons = [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)];
@@ -40,6 +42,15 @@ describe("the page in the room of a match", () => {
     expect([joined.html.includes(LINK), joined.all[0]]).toEqual([false, "Set up a game"]);
   });
 
+  it("keeps the link for a home that loses it, on the device where somebody made it", () => {
+    const names: AtMatch["names"] = ["Ann's board", "Bob's board"];
+    expect(page({ names }).text).toContain("Did they lose the link? Send it again.");
+    expect(page({ names, playing: true }).on).toContain("Copy link");
+    expect(page({ names }, { link: undefined }).all).not.toContain("Copy link");
+    expect(page({ names, board: 2 }).all).not.toContain("Copy link");
+    expect(page().text).not.toContain("Did they lose the link?");
+  });
+
   it("only offers a new link on a device that came from the own room", () => {
     expect(page({}, { link: undefined }).all).toContain("Make a new link");
     expect(page({}, { link: undefined, canMakeLink: false }).all).not.toContain("Make a new link");
@@ -47,10 +58,11 @@ describe("the page in the room of a match", () => {
 
   it("lets both homes stop, and only the first one go home, between games", () => {
     const names: AtMatch["names"] = ["Ann's board", "Bob's board"];
-    expect(page({ names }).on).toEqual(["Set up a game", "Play at home again", "Stop playing from two homes"]);
+    const on = ["Set up a game", "Play at home again", "Stop playing from two homes"];
+    expect(page({ names }, { link: undefined }).on).toEqual(on);
     expect(page({ names, board: 2 }).on).toEqual(["Set up a game", "Stop playing from two homes"]);
     expect(page({ names, board: 2 }).text).toContain("Ann's board is in.");
-    const during = page({ names, playing: true });
+    const during = page({ names, playing: true }, { link: undefined });
     expect(during.on).toEqual(["Set up a game"]);
     expect(during.text).toContain("You can do this between games.");
   });
@@ -59,6 +71,19 @@ describe("the page in the room of a match", () => {
     const { all, text } = page({ names: ["Ann's board", "Bob's board"], board: 2, guest: true });
     expect(all).toEqual([]);
     expect(text).toContain("Ann's board let it in.");
+    const tv = page({ names: ["Ann's board", "Bob's board"], board: 2, guest: true }, { role: "scoreboard" });
+    expect([tv.all, tv.text.includes("This TV only shows the score here.")]).toEqual([[], true]);
+  });
+
+  it("lets the first home take out what it let in, also during a game", () => {
+    const at = {
+      names: ["Ann's board", "Bob's board"] as AtMatch["names"],
+      letIn: { id: "it", role: "camera" as const },
+    };
+    expect(page({ ...at, playing: true }).on).toContain("Take it out");
+    expect(page(at).text).toContain("You let a camera phone in at Bob's board.");
+    // At the other board that is a question, on their remotes and TVs.
+    expect(page({ ...at, board: 2 }).all).not.toContain("Take it out");
   });
 });
 

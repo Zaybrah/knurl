@@ -246,7 +246,8 @@ describe("after a no", () => {
     const bob = g.enter(2);
     for (const times of [1, 2, 3]) {
       const phone = g.enter(undefined, "remote", undefined, at);
-      if (times > 1) expect(phone.me().denied).toMatchObject({ by: 2, times: times - 1, wait: 0 });
+      // The minute is over, so there's nothing to say any more. The count stays.
+      expect(phone.me().denied).toBeUndefined();
       phone.asks(2);
       bob.says(phone.id, 2, false);
       phone.leave();
@@ -281,6 +282,8 @@ describe("after a no", () => {
     expect(bob.sees()).toMatchObject([{ who: second.id }]);
     g.wait(1000);
     const third = g.enter(undefined, "remote", undefined, at);
+    // It didn't ask anything yet, so it hears nothing of that no.
+    expect([third.me().denied, first.me().denied?.times]).toEqual([undefined, 1]);
     third.asks(2);
     expect(bob.sees()).toMatchObject([{ who: second.id }, { who: third.id }]);
     // But not one that got a no itself, and one of another address is no help.
@@ -298,9 +301,30 @@ describe("after a no", () => {
     bob.says(second.id, 2, false);
     first.asks(2);
     expect(first.errors()).toHaveLength(2);
+    // That was the third no from there: now it's about everybody at that address, except who has asked already.
+    first.leave();
+    second.leave();
+    const thirdNo = g.enter(undefined, "remote", undefined, at);
+    expect(thirdNo.me().denied?.times).toBe(2);
+    thirdNo.leave();
     bob.says(third.id, 2, true);
     expect(third.keys()).toHaveLength(1);
   });
+});
+
+it("after the third no everybody at that address hears it, also beside the one that got it", () => {
+  const g = setup();
+  const bob = g.enter(2);
+  const home = "one home";
+  const phone = g.enter(undefined, "remote", undefined, home);
+  for (const times of [1, 2, 3]) {
+    phone.asks(2);
+    bob.says(phone.id, 2, false);
+    const beside = g.enter(undefined, "remote", undefined, home);
+    expect(beside.me().denied?.times, `${times}`).toBe(times === 3 ? 3 : undefined);
+    beside.leave();
+    g.wait(REST_MS);
+  }
 });
 
 it("hears how long it still has to wait, also when somebody comes in meanwhile", () => {
@@ -462,8 +486,12 @@ describe("a device that the first home let in while nobody was there", () => {
     bob.owns(g.id, true);
     expect([bob, tv, g.ann].map((d) => d.guest())).toEqual([undefined, undefined, undefined]);
     expect([g.guest.me().guest, g.guest.closed, g.matches.isWhose(keyId(g.key))]).toEqual([undefined, [], "theirs"]);
+    expect(bob.inbox.filter((m) => m.type === "board.kept")).toEqual([]);
     // Somebody else pressed at the same moment, and now the first home has nothing to say about it any more.
-    for (const d of [tv, g.ann]) d.owns(g.id, false);
+    for (const d of [tv, g.ann]) {
+      d.owns(g.id, false);
+      expect(d.inbox.filter((m) => m.type === "board.kept")).toEqual([{ type: "board.kept", theirs: true }]);
+    }
     expect([g.guest.board(), g.guest.closed, tv.errors(), g.ann.errors()]).toEqual([2, [], [], []]);
     const phone = g.enter();
     phone.asks(2);
@@ -483,9 +511,12 @@ describe("a device that the first home let in while nobody was there", () => {
     // What it still sends counts for nothing.
     g.guest.send({ type: "undo" });
     expect(g.guest.errors()).toEqual(["Send hello first"]);
-    // Only the other home hears it: whoever pressed knows.
+    // The other home hears it, and whoever pressed: once, and only because it is so.
     const heard = (d: Entered) => d.inbox.filter((m) => m.type === "board.out");
-    expect([heard(other), heard(taker), heard(annsCamera)]).toEqual([[{ type: "board.out", role: "remote" }], [], []]);
+    const told = { type: "board.out", role: "remote", by };
+    expect([heard(other), heard(taker), heard(annsCamera)]).toEqual([[told], [told], []]);
+    taker.owns(g.id, false);
+    expect(taker.inbox.at(-1)).toEqual({ type: "board.kept", theirs: false });
     // That is a no as well: it can't ask at once.
     const back = g.enter(undefined, "remote", undefined, g.guest.address);
     back.asks(2);

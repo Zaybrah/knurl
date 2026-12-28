@@ -20,5 +20,7 @@ export const JoinMatchSchema = z.object({
 });
 /** A device at a board: the first home plays in its own room meanwhile, or either one stops the match. */
 export const AtBoardSchema = z.object({ room: RoomCodeSchema, key: BoardKeySchema });
+/** Either home takes out the device that the first one let in. `guest`: its id. */
+export const TakeOutSchema = AtBoardSchema.extend({ guest: z.string().min(1).max(64) });
 /** The first home goes to its match again. */
 export const BackToMatchSchema = z.object({ home: RoomCodeSchema });

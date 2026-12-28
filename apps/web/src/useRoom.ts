@@ -14,7 +14,8 @@ import { windowState, type GameState, type Segment } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
-import { forgetMatch, keepBoard, matchKey } from "./matchKey";
+import { keptText, outText, tookOutText } from "./boardTexts";
+import { dropMatchKey, forgetMatch, homeOf, keepBoard, keepMatchKey, knownBoard, matchKey } from "./matchKey";
 import { ARRIVED_MS, arrivedIn, moveFor, wayBack, type Move } from "./moving";
 import { notAddedAfter, type NotAdded } from "./notAdded";
 import { expectFrom, withPending, type Expect, type QueueInput, type QueuedCommand } from "./pending";
@@ -50,13 +51,21 @@ export interface Dropped {
 }
 
 type StateMessage = Extract<ServerMessage, { type: "state" }>;
+export type Denied = Omit<NonNullable<Member["denied"]>, "wait"> & { until: number };
 
 export interface RoomConnection {
   status: ConnectionStatus;
   /** Where it goes while "moving". */
   move: Move | null;
-  /** What to say in the first seconds after it came here from another room. */
-  arrived: string | null;
+  /** What to say for some seconds: that it is back in this room, or what somebody did with a device. */
+  notice: string | null;
+  tell: (text: string) => void;
+  /** The device that the first home let in at the other board, and that nobody there has answered for. */
+  guest: Extract<ServerMessage, { type: "members" }>["guest"] | null;
+  /** A board said no to this device, or took it out. `until`: when it can ask again, in ms since 1970. */
+  denied: Denied | null;
+  /** Comes in again, with the key that it has now. */
+  rejoin: () => void;
   /** This server has matches between two homes. `waits`: with whom one waits, while this home plays at home. */
   twoHomes: { waits?: string | undefined } | null;
   /** This device's id in the room, once joined. */
@@ -181,7 +190,22 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const valid = RoomCodeSchema.safeParse(code).success;
   const [status, setStatus] = useState<ConnectionStatus>(valid ? "connecting" : "no-room");
   const [move, setMove] = useState<Move | null>(null);
-  const [arrived, setArrived] = useState(() => arrivedIn(code, Date.now()));
+  // `at`: the same text again begins again.
+  const [notice, setNotice] = useState<{ text: string; at: number } | null>(() => {
+    const at = Date.now();
+    const text = arrivedIn(code, at);
+    return text ? { text, at } : null;
+  });
+  const tell = useCallback((text: string) => setNotice({ text, at: Date.now() }), []);
+  const [guest, setGuest] = useState<RoomConnection["guest"]>(null);
+  const [denied, setDenied] = useState<Denied | null>(null);
+  const boardsRef = useRef<RoomConnection["boards"]>(null);
+  /** Another number begins another connection. */
+  const [joins, setJoins] = useState(0);
+  const rejoin = useCallback(() => {
+    setStatus("connecting");
+    setJoins((n) => n + 1);
+  }, []);
   const [twoHomes, setTwoHomes] = useState<RoomConnection["twoHomes"]>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [testEvening, setTestEvening] = useState(false);
@@ -271,6 +295,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
       // Runs from the oldest ping still without an answer; any message from the server answers it.
       let deadline: ReturnType<typeof setTimeout> | undefined;
       let cameAt = 0;
+      let me: string | null = null;
+      const key = matchKey(code);
       let goesTo: Move | null = null;
       /** Not while something waits here: the server has to say first what happens with it. */
       const go = () => {
@@ -308,7 +334,6 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           .filter((e) => e.sent)
           .slice(-PENDING_IN_HELLO)
           .map((e) => e.command.op);
-        const key = matchKey(code);
         socket.send(
           JSON.stringify({
             type: "hello",
@@ -331,15 +356,31 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
         if (m.type === "welcome") {
           retries = 0;
           cameAt = Date.now();
+          me = m.clientId;
           setClientId(m.clientId);
           boardRef.current = m.board;
           if (m.board !== undefined) keepBoard(code, m.board);
+          else if (key && m.twoHomes) {
+            dropMatchKey(code);
+            const home = homeOf(code);
+            // At its own board the first home always gets another one, in its own room.
+            if (home && knownBoard(code) === 1) goesTo = { room: home, text: "Going to the match room…" };
+            else keepBoard(code, null);
+          }
           setBoard(m.board);
           setTwoHomes(m.twoHomes ?? null);
           setStatus("open");
         } else if (m.type === "members") {
           setMembers(m.members);
-          setBoards(m.boards ?? null);
+          boardsRef.current = m.boards ?? null;
+          setBoards(boardsRef.current);
+          setGuest(m.guest ?? null);
+          const no = m.members.find((x) => x.clientId === me)?.denied;
+          if (!no) setDenied(null);
+          else {
+            const { wait, ...rest } = no;
+            setDenied({ ...rest, until: Date.now() + wait });
+          }
           testRef.current = m.testEvening === true;
           setTestEvening(testRef.current);
         } else if (m.type === "state") {
@@ -365,9 +406,22 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             flush();
           }
         } else if (m.type === "match") {
-          goesTo = moveFor(m, code, role, Date.now() - cameAt < JUST_CAME_MS);
-        } else if (m.type === "pong" || m.type === "video.signal" || m.type === "board.out") {
-          // A pong is only a sign of life. The second isn't about the game, and no page shows the last one yet.
+          if (m.room === code && m.key) {
+            // Somebody said yes.
+            keepMatchKey(code, m.key);
+            rejoin();
+          } else goesTo = moveFor(m, code, role, Date.now() - cameAt < JUST_CAME_MS);
+        } else if (m.type === "board.out") {
+          const here = boardRef.current;
+          const text =
+            here !== undefined && m.by === here
+              ? tookOutText(m.role, boardsRef.current, here)
+              : outText(m.role, boardsRef.current, here);
+          if (text) tell(text);
+        } else if (m.type === "board.kept") {
+          if (boardRef.current !== undefined) tell(keptText(m.theirs, boardsRef.current, boardRef.current));
+        } else if (m.type === "pong" || m.type === "video.signal") {
+          // A pong is only a sign of life, and the other one isn't about the game.
         } else if (m.type === "ack") {
           if (m.result === "late") {
             const refused = pendingRef.current.filter((x) => x.command.op === m.op);
@@ -449,7 +503,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
       document.removeEventListener("visibilitychange", onVisible);
       ws.current?.close();
     };
-  }, [code, role, valid, commit, flush, setSnapshot, observer]);
+  }, [code, role, valid, commit, flush, setSnapshot, observer, joins, rejoin, tell]);
 
   // Read once on start (a state initialiser must stay pure); from here on it lives in memory.
   useEffect(() => forgetKeptQueue(code), [code]);
@@ -461,10 +515,10 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   }, [error]);
 
   useEffect(() => {
-    if (!arrived) return;
-    const t = setTimeout(() => setArrived(null), ARRIVED_MS);
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), ARRIVED_MS);
     return () => clearTimeout(t);
-  }, [arrived]);
+  }, [notice]);
 
   const send = useCallback((command: ClientMessageInput, quiet = false) => {
     const socket = ws.current;
@@ -529,7 +583,11 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   return {
     status,
     move,
-    arrived,
+    notice: notice?.text ?? null,
+    tell,
+    guest,
+    denied,
+    rejoin,
     twoHomes,
     clientId,
     members,

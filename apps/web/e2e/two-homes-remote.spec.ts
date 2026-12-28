@@ -197,9 +197,14 @@ test("either home starts the next leg, and a remote without a board enters nothi
   await expect(g.bob.miss).toBeEnabled();
 
   const nowhere = g.of(await g.open(null));
+  await expect(nowhere.page.getByRole("heading", { name: "Which board are you at?" })).toBeVisible();
+  await nowhere.page.getByRole("button", { name: "Only show the score" }).click();
   await expect(nowhere.hint).toHaveText("Choose your board first.");
   for (const button of [nowhere.miss, nowhere.next, nowhere.undo]) await expect(button).toBeDisabled();
+  await noProblems(nowhere.page, "only shows the score");
   await g.shot(nowhere.page, "no-board");
+  await nowhere.page.getByRole("button", { name: "Choose a board" }).click();
+  await expect(nowhere.page.getByRole("heading", { name: "Which board are you at?" })).toBeVisible();
   await nowhere.page.context().close();
   await g.done();
 });

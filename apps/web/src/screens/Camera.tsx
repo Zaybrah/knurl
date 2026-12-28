@@ -13,6 +13,7 @@ import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { FixRow } from "../components/FixRow";
 import { NotRight } from "../components/NotRight";
+import { BoardChoice } from "../components/BoardChoice";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
@@ -408,6 +409,8 @@ export function Camera({ code }: { code: string }) {
   useEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
 
   if (isFinal(room.status)) return <RoomUnavailable code={code} status={room.status} move={room.move} role="camera" />;
+  // Without a board nobody knows for whom its darts are.
+  if (room.boards && room.board === undefined) return <BoardChoice code={code} role="camera" room={room} />;
   const players = game?.log.config.players ?? [];
   const current = game && !game.finished ? currentTurn(game) : undefined;
   const away = computer

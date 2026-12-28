@@ -10,7 +10,15 @@ import {
 } from "@knurl/rules";
 import { Button, DartSlots, Legs, Score } from "@knurl/ui";
 import { Camera, Smartphone, Tv } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Link } from "wouter";
 import { useCaller } from "../caller/useCaller";
 import { checkPhoneText, DeviceDots, isIdle, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
@@ -21,8 +29,11 @@ import { JoinQr } from "../components/JoinQr";
 import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
+import { BoardChoice } from "../components/BoardChoice";
+import { boardQuestion } from "../components/BoardQuestionBox";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { TwoHomesLink } from "../components/TwoHomesLink";
+import { deniedText } from "../boardTexts";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
 import { isElsewhere } from "../elsewhere";
 import {
@@ -67,6 +78,8 @@ export function Scoreboard({ code }: { code: string }) {
   // game arrives, started from a phone, the form closes so this screen never abandons it unasked.
   const [setupFor, setSetupFor] = useState<string | null>(null);
   useWakeLock(true);
+  /** Without a board, only to show the score. */
+  const [watches, setWatches] = useState(false);
   const { game, snapshot, send } = room;
   const elsewhere = game !== null && isElsewhere(game, room.board);
   const other = otherHome(room);
@@ -111,6 +124,11 @@ export function Scoreboard({ code }: { code: string }) {
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
   if (isFinal(room.status))
     return <RoomUnavailable code={code} status={room.status} move={room.move} role="scoreboard" />;
+  const isNowhere = room.boards !== null && room.board === undefined;
+  // During a game it shows the score meanwhile.
+  if (isNowhere && !watches && (!game || game.finished))
+    return <BoardChoice code={code} role="scoreboard" room={room} onWatch={() => setWatches(true)} />;
+  const question = boardQuestion(room, true)?.box;
   const start: typeof send = (c) => {
     const also = other ? ` It also ends at ${other.name}.` : "";
     if (game && !game.finished && !confirm(`Start a new game? The game in progress will be abandoned.${also}`)) return;
@@ -128,6 +146,8 @@ export function Scoreboard({ code }: { code: string }) {
         onCancel={() => setSetupFor(null)}
         onStart={start}
         previous={game?.log.config}
+        question={question}
+        onChoose={isNowhere ? () => setWatches(false) : undefined}
       />
     );
   }
@@ -159,7 +179,7 @@ export function Scoreboard({ code }: { code: string }) {
   const news = elsewhere ? null : (isStuck && asks) || finish || asks || (check && CHECK_DARTS) || missing || null;
   return (
     <div className="tv">
-      <TvBar room={room} news={homesNews?.text}>
+      <TvBar room={room} news={homesNews?.text} question={question}>
         {/* What people have to know about the cameras needs its room. */}
         {!(pictures && lost) && (
           <span data-testid="game-label">
@@ -256,6 +276,8 @@ function Lobby({
   onCancel,
   onStart,
   previous,
+  question,
+  onChoose,
 }: {
   code: string;
   room: RoomConnection;
@@ -264,19 +286,24 @@ function Lobby({
   onCancel: () => void;
   onStart: RoomConnection["send"];
   previous: GameState["log"]["config"] | undefined;
+  /** About a device at this board. */
+  question: ReactNode;
+  /** Given on a screen without a board. */
+  onChoose: (() => void) | undefined;
 }) {
   const other = otherHome(room);
   const by = letInBy(room);
   // Who scans it is at this board, and nobody is asked anything.
   const key = room.board !== undefined && by === null ? matchKey(code) : undefined;
   const ownKey = key ? { matchKey: key } : {};
+  const canStart = by === null && !onChoose;
   const others = room.members.filter((m) => m.clientId !== room.clientId && (!other || m.board === room.board));
   const { entries, more } = lobbyEntries(others, useShownCameras(others), room.testEvening);
   if (setup) {
     // In place of the lobby, at TV size, so Start game is on screen without scrolling.
     return (
       <div className="tv">
-        <TvBar room={room}>
+        <TvBar room={room} question={question}>
           <span>Room {code}</span>
           <PicturesLine room={room} />
         </TvBar>
@@ -303,13 +330,23 @@ function Lobby({
   }
   return (
     <div className="tv">
-      <TvBar room={room}>
+      <TvBar room={room} question={question}>
         <span>Room {code}</span>
         <PicturesLine room={room} />
       </TvBar>
       <div className={`tv-lobby${room.twoHomes ? " has-homes" : ""}`}>
         <div>
-          {by === null ? (
+          {onChoose ? (
+            <>
+              <h1>This TV only shows the score here.</h1>
+              {room.denied?.out && (
+                <p className="tv-text">{deniedText(room.denied, room.boards, "scoreboard", true).title}</p>
+              )}
+              <Button variant="ghost" className="tv-btn" onClick={onChoose}>
+                Choose a board
+              </Button>
+            </>
+          ) : by === null ? (
             <>
               <h1>Scan to join</h1>
               <JoinQr code={code} {...ownKey} />
@@ -324,9 +361,9 @@ function Lobby({
           )}
           {/* Not below the list, which can be long. */}
           <div className="tv-start">
-            {by === null && <p className="tv-text">Start a game from a remote,</p>}
+            {canStart && <p className="tv-text">Start a game from a remote,</p>}
             <div className="row">
-              {by === null && (
+              {canStart && (
                 <Button variant="ghost" className="tv-btn" onClick={onSetup}>
                   or set one up here
                 </Button>
@@ -365,7 +402,7 @@ function Lobby({
               {more > 0 && <li className="tv-device tv-text">and {more} more</li>}
               {other && <Device role="scoreboard" title={other.name} line={connectedLine(room.members, other.board)} />}
             </ul>
-            {others.length === 0 && by === null && (
+            {others.length === 0 && canStart && (
               <p className="tv-text">No phones yet. Scan the code with a phone and choose Remote to keep score.</p>
             )}
           </div>
