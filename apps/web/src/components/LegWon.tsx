@@ -1,6 +1,7 @@
 import { turnDarts, type GameState } from "@knurl/rules";
 import { Button, Legs } from "@knurl/ui";
 import { CHECK_DARTS, currentTurn, oneDecimal } from "../format";
+import type { RoomConnection } from "../useRoom";
 
 /** Between legs: who won, how, the standings, and who throws first next. `onPhone`: the camera phone has a button for it. */
 export function LegWon({
@@ -8,11 +9,14 @@ export function LegWon({
   check,
   onPhone,
   onNext,
+  boards,
 }: {
   game: GameState;
   check: boolean;
   onPhone: boolean;
   onNext: () => void;
+  /** In a match between two homes: where the next one throws. */
+  boards?: RoomConnection["boards"];
 }) {
   const players = game.log.config.players;
   const winner = game.legWinner!;
@@ -22,6 +26,7 @@ export function LegWon({
   const scored = winnerTurns.reduce((a, t) => a + t.scored, 0);
   const last = currentTurn(game);
   const nextStarter = (game.leg + 1) % players.length;
+  const where = boards?.find((b) => b.board === game.log.config.boards?.[nextStarter]);
   return (
     <div className="tv-won" style={{ gridTemplateColumns: "1fr" }}>
       <section aria-label={`Leg ${game.leg + 1} won`}>
@@ -67,7 +72,7 @@ export function LegWon({
         </div>
         <div className="row" style={{ marginTop: "calc(var(--k-u) * 40)" }}>
           <p className="tv-text">
-            Leg {game.leg + 2}: <b>{players[nextStarter]}</b> throws first.
+            Leg {game.leg + 2}: <b>{players[nextStarter]}</b> throws first{where && `, at ${where.name}`}.
           </p>
           <Button variant="primary" className="tv-btn" onClick={onNext}>
             Start next leg

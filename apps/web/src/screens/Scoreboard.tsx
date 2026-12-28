@@ -23,8 +23,22 @@ import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
+import { isElsewhere } from "../elsewhere";
+import {
+  connectedLine,
+  follows,
+  letInBy,
+  OFFLINE_MS,
+  otherHome,
+  tvElsewhere,
+  tvHere,
+  upNextElsewhere,
+  type TvState,
+} from "../homes";
+import { useHomesNews } from "../homesNews";
+import { expectFrom } from "../pending";
 import { dartMissing, peopleFinish, useAfter } from "../counting";
-import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, visitTotal } from "../format";
+import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, turnAt, visitTotal } from "../format";
 import { asksAboutBoard, tapOnTv, TURN_STAYS_MS, useNoneCounts, useSomeDontCount } from "../notCounting";
 import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
 import { gamesPath } from "../routes";
@@ -35,9 +49,16 @@ import { useWakeLock } from "../useWakeLock";
 
 export function Scoreboard({ code }: { code: string }) {
   const onScreen = useMemo(() => new OnScreen(), []);
+  const { news: homesNews, observer: homesObserver } = useHomesNews();
   const observer = useMemo(
-    () => ({ sent: () => undefined, received: (m: ServerMessage) => onScreen.received(m) }),
-    [onScreen],
+    () => ({
+      sent: () => undefined,
+      received: (m: ServerMessage) => {
+        onScreen.received(m);
+        homesObserver.received(m);
+      },
+    }),
+    [onScreen, homesObserver],
   );
   const room = useRoom(code, "scoreboard", observer);
   // The setup form remembers which game it was opened over ("none" before any game). When another
@@ -45,12 +66,16 @@ export function Scoreboard({ code }: { code: string }) {
   const [setupFor, setSetupFor] = useState<string | null>(null);
   useWakeLock(true);
   const { game, snapshot, send } = room;
+  const elsewhere = game !== null && isElsewhere(game, room.board);
+  const other = otherHome(room);
+  const by = letInBy(room);
+  const gone = useAfter(other !== null && !other.isThere ? `${other.board}` : null, OFFLINE_MS);
   const watching = room.members.filter((m) => m.camera?.status === "watching").length;
   const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
   const pictures = picturesText(room.members, room.testEvening) !== null;
   const doubts = useDoubtsTwenty(room.members, LOST_IN_GAME_MS);
-  const counts = snapshot && game && !game.finished && !room.testEvening;
+  const counts = snapshot && game && !game.finished && !elsewhere && !room.testEvening;
   const now = counts ? { game: snapshot.id, turn: game.turnIndex } : null;
   const none = useNoneCounts(room.members, shown, now);
   const some = useSomeDontCount(room.members, shown, now);
@@ -59,6 +84,8 @@ export function Scoreboard({ code }: { code: string }) {
     counts &&
     game.turnClosed &&
     game.legWinner === null &&
+    // It goes over by itself, or waits for a Next.
+    upNextElsewhere(game, room.board) === null &&
     computersTurn(game, room.waitsForDarts) === null &&
     room.members.some((m) => m.role === "camera" && !isIdle(m));
   const isStuck = useAfter(waitsForEnd ? `${snapshot.id} ${game.turnIndex}` : null, TURN_STAYS_MS);
@@ -66,7 +93,7 @@ export function Scoreboard({ code }: { code: string }) {
   const checkPhone = checkPhoneText(room.members, doubts, asksEmpty, room.testEvening);
   const lost = none || some || checkPhone !== null || lostText(room.members, shown, room.testEvening) !== null;
   const gameId = snapshot?.id ?? "none";
-  const setupOpen = setupFor !== null && setupFor === gameId;
+  const setupOpen = setupFor !== null && setupFor === gameId && by === null;
   useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
   useEffect(() => {
     onScreen.start();
@@ -83,9 +110,10 @@ export function Scoreboard({ code }: { code: string }) {
   if (room.status === "no-room" || room.status === "room-full" || room.status === "outdated")
     return <RoomUnavailable code={code} status={room.status} />;
   const start: typeof send = (c) => {
-    if (game && !game.finished && !confirm("Start a new game? The game in progress will be abandoned.")) return;
+    const also = other ? ` It also ends at ${other.name}.` : "";
+    if (game && !game.finished && !confirm(`Start a new game? The game in progress will be abandoned.${also}`)) return;
     setSetupFor(null);
-    send(c);
+    send(c.type === "game.start" ? { ...c, ...follows(room.boards, snapshot) } : c);
   };
 
   if (!game || setupOpen) {
@@ -102,12 +130,18 @@ export function Scoreboard({ code }: { code: string }) {
     );
   }
   const check = room.fourthDart === game.turnIndex;
-  const hasRemote = room.members.some((m) => m.role === "remote");
+  const homes = elsewhere
+    ? tvElsewhere({
+        ...{ other, offline: gone, dartsLeft: room.dartsLeft },
+        fourth: room.fourthDart !== null && turnAt(game, room.fourthDart) !== undefined,
+      })
+    : tvHere(game, room.board, room.waitsForNext);
+  const hasRemote = ownDevices(room).members.some((m) => m.role === "remote");
   // Without a press the game doesn't go on, so that comes first.
   const asks =
     (isStuck || room.dartsOut === game.turnIndex) && `Darts out? ${hasRemote ? "Press Next" : "Press it on the phone"}`;
   const finish =
-    !room.testEvening && peopleFinish(room.members, shown, game.turnIndex)
+    !room.testEvening && !elsewhere && peopleFinish(room.members, shown, game.turnIndex)
       ? tapOnTv(1, hasRemote)
       : none &&
         !game.turnClosed &&
@@ -115,13 +149,15 @@ export function Scoreboard({ code }: { code: string }) {
         tapOnTv(currentTurn(game).darts.length, hasRemote);
   const missing =
     !room.testEvening &&
+    !elsewhere &&
     !game.turnClosed &&
     dartMissing(room.members, shown, game.turnIndex, currentTurn(game).darts.length) &&
     "Dart missing? Tap it in";
-  const news = (isStuck && asks) || finish || asks || (check && CHECK_DARTS) || missing || null;
+  // What a camera asks about the turn at the other board is for the people there.
+  const news = elsewhere ? null : (isStuck && asks) || finish || asks || (check && CHECK_DARTS) || missing || null;
   return (
     <div className="tv">
-      <TvBar room={room}>
+      <TvBar room={room} news={homesNews?.text}>
         {/* What people have to know about the cameras needs its room. */}
         {!(pictures && lost) && (
           <span data-testid="game-label">
@@ -130,7 +166,7 @@ export function Scoreboard({ code }: { code: string }) {
               <>
                 {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
                 {/* Checkout practice counts finishes on the stage; a round number would only crowd the bar. */}
-                {game.kind !== "checkout" && !pictures && !lost && (
+                {game.kind !== "checkout" && !pictures && !lost && !other && (
                   <>
                     {" · "}
                     <span data-testid="round">Round {game.round}</span>
@@ -143,7 +179,13 @@ export function Scoreboard({ code }: { code: string }) {
         <span>
           Room <strong>{code}</strong>
         </span>
-        <DeviceDots room={room} shown={shown} check={checkPhone} none={none} some={some} />
+        <DeviceDots room={ownDevices(room)} shown={shown} check={checkPhone} none={none} some={some} />
+        {other && (
+          <span className={`device${gone ? " device--ink" : ""}`} data-testid="other-home">
+            <span className={`dot ${gone ? "dot--hollow" : "dot--ok"}`} aria-hidden="true" />
+            {gone ? `${other.name}: offline` : other.name}
+          </span>
+        )}
         {caller.availability !== "hidden" && (
           <CallerToggle
             settings={caller.settings}
@@ -156,16 +198,22 @@ export function Scoreboard({ code }: { code: string }) {
         <div style={{ display: "grid", gridTemplateRows: "1fr auto", minHeight: 0 }}>
           <MatchSummary game={game} gameId={gameId} code={code} />
           <div className="row" style={{ paddingBottom: "calc(var(--k-u) * 48)" }}>
-            <Button
-              variant="primary"
-              className="tv-btn"
-              onClick={() => start({ type: "game.start", config: rematchConfig(game.log.config) })}
-            >
-              Rematch
-            </Button>
-            <Button variant="ghost" className="tv-btn" onClick={() => setSetupFor(gameId)}>
-              New game on this screen
-            </Button>
+            {by === null ? (
+              <>
+                <Button
+                  variant="primary"
+                  className="tv-btn"
+                  onClick={() => start({ type: "game.start", config: rematchConfig(game.log.config) })}
+                >
+                  Rematch
+                </Button>
+                <Button variant="ghost" className="tv-btn" onClick={() => setSetupFor(gameId)}>
+                  New game on this screen
+                </Button>
+              </>
+            ) : (
+              <p className="tv-text">{by} sets up the next game.</p>
+            )}
           </div>
         </div>
       ) : game.legWinner !== null ? (
@@ -178,12 +226,18 @@ export function Scoreboard({ code }: { code: string }) {
             !room.members.some((m) => m.role === "remote") &&
             room.members.some((m) => m.role === "camera")
           }
-          onNext={() => send({ type: "takeout" })}
+          // Both homes can press it, and then only one counts.
+          onNext={() => send({ type: "takeout", ...(room.boards && { expect: expectFrom(gameId, game) }) })}
+          boards={room.boards}
         />
       ) : game.kind === "x01" ? (
-        <X01Stage game={game} news={news} camera={camera} computer={computersTurn(game, room.waitsForDarts)} />
+        <X01Stage
+          {...{ game, news, camera, homes }}
+          computer={computersTurn(game, room.waitsForDarts)}
+          away={elsewhere}
+        />
       ) : game.kind === "cricket" ? (
-        <CricketStage game={game} news={news} computer={computersTurn(game, room.waitsForDarts)} />
+        <CricketStage {...{ game, news, homes }} computer={computersTurn(game, room.waitsForDarts)} away={elsewhere} />
       ) : (
         <PracticeStage game={game} news={news} />
       )}
@@ -209,7 +263,9 @@ function Lobby({
   onStart: RoomConnection["send"];
   previous: GameState["log"]["config"] | undefined;
 }) {
-  const others = room.members.filter((m) => m.clientId !== room.clientId);
+  const other = otherHome(room);
+  const by = letInBy(room);
+  const others = room.members.filter((m) => m.clientId !== room.clientId && (!other || m.board === room.board));
   const { entries, more } = lobbyEntries(others, useShownCameras(others), room.testEvening);
   if (setup) {
     // In place of the lobby, at TV size, so Start game is on screen without scrolling.
@@ -248,15 +304,28 @@ function Lobby({
       </TvBar>
       <div className="tv-lobby">
         <div>
-          <h1>Scan to join</h1>
-          <JoinQr code={code} />
+          {by === null ? (
+            <>
+              <h1>Scan to join</h1>
+              <JoinQr code={code} />
+            </>
+          ) : (
+            <>
+              <h1>This TV only shows the score here.</h1>
+              <p className="tv-text">
+                {by} let it in. To use everything on it, say on another device at your board that it&apos;s yours.
+              </p>
+            </>
+          )}
           {/* Not below the list, which can be long. */}
           <div className="tv-start">
-            <p className="tv-text">Start a game from a remote,</p>
+            {by === null && <p className="tv-text">Start a game from a remote,</p>}
             <div className="row">
-              <Button variant="ghost" className="tv-btn" onClick={onSetup}>
-                or set one up here
-              </Button>
+              {by === null && (
+                <Button variant="ghost" className="tv-btn" onClick={onSetup}>
+                  or set one up here
+                </Button>
+              )}
               <Link href={gamesPath(code)} className="tv-text link-more">
                 Past games
               </Link>
@@ -270,7 +339,7 @@ function Lobby({
               {code}
             </div>
             <p className="tv-text">
-              Or open <b>{location.host}</b> and type the code.
+              {by === null ? "Or open" : "Open"} <b>{location.host}</b> and type the code.
             </p>
           </div>
           <div className="tv-devices">
@@ -280,7 +349,7 @@ function Lobby({
             </span>
             <ul
               className="tv-list"
-              data-columns={entries.length + 1 > ONE_COLUMN ? 2 : 1}
+              data-columns={entries.length + (other ? 2 : 1) > ONE_COLUMN ? 2 : 1}
               aria-labelledby="in-this-room"
             >
               <Device role="scoreboard" title="This screen" line="Shows the score" />
@@ -288,8 +357,9 @@ function Lobby({
                 <Device key={key} {...entry} />
               ))}
               {more > 0 && <li className="tv-device tv-text">and {more} more</li>}
+              {other && <Device role="scoreboard" title={other.name} line={connectedLine(room.members, other.board)} />}
             </ul>
-            {others.length === 0 && (
+            {others.length === 0 && by === null && (
               <p className="tv-text">No phones yet. Scan the code with a phone and choose Remote to keep score.</p>
             )}
           </div>
@@ -298,6 +368,10 @@ function Lobby({
     </div>
   );
 }
+
+/** The other home has an entry of its own. */
+const ownDevices = (room: RoomConnection): RoomConnection =>
+  room.boards ? { ...room, members: room.members.filter((m) => m.board === room.board) } : room;
 
 const ICON = { remote: Smartphone, camera: Camera, scoreboard: Tv };
 /** As many entries as fit below each other. */
@@ -318,6 +392,12 @@ function Device({ role, title, line, ink, saves }: Pick<Entry, "role" | "title" 
   );
 }
 
+/** `homes`: what stands beside the name in a match between two homes. `away`: the other home is up, so nothing is brass. */
+interface Homes {
+  homes: TvState | null;
+  away: boolean;
+}
+
 /** X01: the thrower on the left with the big score, everyone else in the rail. */
 /** `camera`: its window stands in the rail, and what stood there makes way. `computer`: what it does, when it is up. */
 function X01Stage({
@@ -325,19 +405,21 @@ function X01Stage({
   news,
   camera,
   computer,
+  homes,
+  away,
 }: {
   game: X01State;
   news: string | null;
   camera: boolean;
   computer: ComputersTurn | null;
-}) {
+} & Homes) {
   const players = game.log.config.players;
   const inRows = players.length >= 4 || (camera && players.length === 3);
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const stats = playerStats(game);
   const thrown = current.darts.length;
-  const state = matchState(game, news, computer);
+  const state = matchState(game, news, computer, homes);
   const remaining = game.remaining[p]!;
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   const lastScore = (i: number) => {
@@ -346,7 +428,7 @@ function X01Stage({
   };
   return (
     <div className="tv-stage">
-      <section className="tv-thrower" aria-label={`${players[p]} is throwing`}>
+      <section className={`tv-thrower${away ? " is-away" : ""}`} aria-label={`${players[p]} is throwing`}>
         <div className="tv-head">
           <h1 className="tv-name" data-testid="current-player">
             {players[p]}
@@ -361,7 +443,7 @@ function X01Stage({
           <DartSlots
             darts={slotsFor(current, "x01")}
             total={visitTotal(current)}
-            current={game.turnClosed ? undefined : thrown}
+            current={game.turnClosed || away ? undefined : thrown}
             label="This visit"
           />
           <div className="tv-foot__checkout">
@@ -465,20 +547,24 @@ export function CricketStage({
   game,
   news,
   computer,
+  homes = null,
+  away = false,
 }: {
   game: CricketState;
   news: string | null;
   computer: ComputersTurn | null;
-}) {
+} & Partial<Homes>) {
   const players = game.log.config.players;
   const p = game.currentPlayer;
   const current = currentTurn(game);
   const idx = (t: number) => CRICKET_TARGETS.indexOf(t as (typeof CRICKET_TARGETS)[number]);
   const closedByAll = (t: number) => game.marks.every((m) => m[idx(t)]! >= 3);
   const thrown = current.darts.length;
-  const state = matchState(game, news, computer);
+  const state = matchState(game, news, computer, homes);
   const side = (i: number, right: boolean) => (
-    <div className={`tv-cricket__side${right ? " is-right" : ""}${i === p ? " is-now" : ""}`}>
+    <div
+      className={`tv-cricket__side${right ? " is-right" : ""}${i === p ? (away ? " is-now is-away" : " is-now") : ""}`}
+    >
       <span className="row" style={right ? { flexDirection: "row-reverse" } : undefined}>
         <span className="tv-other__name" data-testid={i === p ? "current-player" : undefined}>
           {players[i]}
@@ -492,7 +578,7 @@ export function CricketStage({
         {i === p && (
           <DartSlots
             darts={slotsFor(current, "cricket")}
-            current={game.turnClosed ? undefined : thrown}
+            current={game.turnClosed || away ? undefined : thrown}
             label="This visit"
           />
         )}
@@ -502,7 +588,13 @@ export function CricketStage({
         {i === p && (
           <>
             {" · "}
-            <span className={state.text === news ? "brass" : undefined}>{state.text}</span>
+            <span
+              className={
+                state.text === news || (homes && state.is !== "away" && state.is !== "ink") ? "brass" : undefined
+              }
+            >
+              {state.text}
+            </span>
           </>
         )}
       </span>
@@ -545,7 +637,7 @@ export function CricketStage({
         <span className={`tv-state${state.is ? ` is-${state.is}` : ""}`}>{state.text}</span>
         <DartSlots
           darts={slotsFor(current, "cricket")}
-          current={game.turnClosed ? undefined : thrown}
+          current={game.turnClosed || away ? undefined : thrown}
           label="This visit"
         />
       </div>

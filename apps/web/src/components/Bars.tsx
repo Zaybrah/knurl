@@ -254,7 +254,16 @@ export function DeviceDots({
 }
 
 /** The TV's top bar. Connection problems replace it with a banner of the same height. */
-export function TvBar({ room, children }: { room: RoomConnection; children: ReactNode }) {
+/** `news`: what the other home changed just now. It stands in the place of everything else for a moment. */
+export function TvBar({
+  room,
+  news,
+  children,
+}: {
+  room: RoomConnection;
+  news?: string | undefined;
+  children: ReactNode;
+}) {
   if (room.status === "reconnecting" || room.status === "connecting") {
     return (
       <header className="tv-bar">
@@ -271,6 +280,8 @@ export function TvBar({ room, children }: { room: RoomConnection; children: Reac
       <strong>Knurl</strong>
       {room.error ? (
         <Banner tone="bad">{room.error}</Banner>
+      ) : news ? (
+        <Banner tone="info">{news}</Banner>
       ) : (
         <span className="row" style={{ gap: "calc(var(--k-u) * 40)" }}>
           {children}

@@ -4,7 +4,18 @@ import { newGame, takeout, throwDart, windowState, type GameConfig, type Segment
 import { describe, expect, it } from "vitest";
 import { lastVisitOf } from "./components/LastVisit";
 import { commandFor, outcome } from "./fixDart";
-import { follows, isOwn, letInBy, otherHome, remoteElsewhere, upNextElsewhere } from "./homes";
+import {
+  connectedLine,
+  follows,
+  isOwn,
+  letInBy,
+  otherHome,
+  remoteElsewhere,
+  tvElsewhere,
+  tvHere,
+  upNextElsewhere,
+} from "./homes";
+import { matchState } from "./turnState";
 import { takenBack } from "./undo";
 
 const config = (more: object = {}) =>
@@ -158,4 +169,52 @@ it("knows that the other home let this device in, as long as nobody here said th
   // Only about itself.
   expect(at([member("remote", 2), { ...member("camera", 2), guest: true }])).toBeNull();
   expect(letInBy({ clientId: "remote2", boards: null, members: [member("remote", 2)] })).toBeNull();
+});
+
+describe("the TV", () => {
+  const other = { board: 2, name: "Bob's board", isThere: true, canEnter: true };
+  const away = (more: object = {}) => tvElsewhere({ other, offline: false, fourth: false, dartsLeft: false, ...more });
+
+  it("says where they throw, or first what people have to do here", () => {
+    expect(away()).toEqual({ text: "At Bob's board", is: "away" });
+    expect(away({ dartsLeft: true, offline: true })).toEqual({ text: "Take your darts out", is: null });
+    expect(away({ fourth: true, dartsLeft: true })).toEqual({ text: "Check the darts first", is: null });
+    expect(away({ offline: true })).toEqual({ text: "The other board is offline", is: "ink" });
+    expect(away({ other: { ...other, canEnter: false } })).toEqual({
+      text: "Nobody can enter scores at Bob's board",
+      is: "ink",
+    });
+  });
+
+  it("says that somebody here is up, and who is next as the turn goes over", () => {
+    const here = (script: string, waits: number | null = null, more?: object) =>
+      tvHere(play(script, more).game, 1, waits);
+    expect(here("")).toEqual({ text: "You're up", is: null });
+    expect(here("T20")).toBeNull();
+    expect(here("T20 T20 T20")).toEqual({ text: "Next: Bob", is: "next" });
+    expect(here("T20 T20 T20", 0)).toEqual({ text: "Press Next when it's right", is: null });
+    // Between two people here everything is as usual, and so is a leg that is won or a room for one home.
+    expect(here("T20 T20 T20", null, { boards: [1, 1] })).toBeNull();
+    expect(here("D20", null, { startScore: 40 })).toBeNull();
+    // That was about another turn.
+    expect(here("T20 T20 T20", 7)).toEqual({ text: "Next: Bob", is: "next" });
+    expect(here("", null, { boards: undefined })).toBeNull();
+  });
+
+  it("goes before what a camera asks only when the turn goes over by itself", () => {
+    const { game } = play("T20 T20 T20");
+    const asks = "Darts out? Press Next";
+    const next = { text: "Next: Bob", is: "next" } as const;
+    const looks = { text: "Press Next when it's right", is: null };
+    expect(matchState(game, asks, null, next)).toEqual(next);
+    expect(matchState(game, null, null, looks)).toEqual(looks);
+    expect(matchState(game, asks, null, looks).text).toBe(asks);
+  });
+  it("names what is connected at the other home in the lobby", () => {
+    expect(connectedLine([], 2)).toBe("Not connected");
+    expect(connectedLine([member("remote", 1), member("camera", 2)], 2)).toBe("Camera connected");
+    const all = [member("camera", 2), member("remote", 2), member("remote", 2), member("scoreboard", 2)];
+    expect(connectedLine(all, 2)).toBe("TV, remote and camera connected");
+    expect(connectedLine(all.slice(0, 2), 2)).toBe("Remote and camera connected");
+  });
 });

@@ -2,7 +2,7 @@ import type { GameSnapshot, Member } from "@knurl/protocol";
 import { turnDarts, type GameState, type TurnSummary } from "@knurl/rules";
 import { cut } from "./askFirst";
 import { isElsewhere } from "./elsewhere";
-import { currentTurn } from "./format";
+import { CHECK_DARTS, currentTurn } from "./format";
 import type { RoomConnection } from "./useRoom";
 
 /** The other home without any device for so long is offline. One that drops out while another is there is no news. */
@@ -92,3 +92,51 @@ export function letInBy({ clientId, members, boards }: Pick<RoomConnection, "cli
 /** What a start or an end of a game goes with: both homes can press it at the same moment, and then only one counts. */
 export const follows = (boards: RoomConnection["boards"], snapshot: GameSnapshot | null) =>
   boards ? { follows: snapshot?.id ?? null } : {};
+
+/** What stands beside the name on the TV, and how: brass is for something to do here, now. */
+export interface TvState {
+  text: string;
+  is: "bad" | "next" | "away" | "ink" | null;
+}
+
+/** On the TV of the home that isn't up. `dartsLeft`: its camera still sees its own darts. See remoteElsewhere for the rest. */
+export function tvElsewhere({
+  other,
+  offline,
+  fourth,
+  dartsLeft,
+}: {
+  other: OtherHome | null;
+  offline: boolean;
+  fourth: boolean;
+  dartsLeft: boolean;
+}): TvState {
+  if (fourth) return { text: CHECK_DARTS, is: null };
+  if (dartsLeft) return { text: "Take your darts out", is: null };
+  if (!other) return { text: "", is: "away" };
+  if (offline) return { text: "The other board is offline", is: "ink" };
+  if (!other.canEnter) return { text: `Nobody can enter scores at ${other.name}`, is: "ink" };
+  return { text: `At ${other.name}`, is: "away" };
+}
+
+/** On the TV of the home that is up, when that is something else than in a game for one home. */
+export function tvHere(game: GameState, board: number | undefined, waitsForNext: number | null): TvState | null {
+  if (!game.log.config.boards) return null;
+  if (game.turnClosed) {
+    const next = upNextElsewhere(game, board);
+    if (next === null) return null;
+    return waitsForNext === game.turnIndex
+      ? { text: "Press Next when it's right", is: null }
+      : { text: `Next: ${next}`, is: "next" };
+  }
+  return turnDarts(currentTurn(game)) === 0 ? { text: "You're up", is: null } : null;
+}
+
+/** The other home in the lobby: "TV, remote and camera connected". */
+export function connectedLine(members: readonly Member[], board: number): string {
+  const has = (role: Member["role"]) => members.some((m) => m.board === board && m.role === role);
+  const all = [has("scoreboard") && "TV", has("remote") && "remote", has("camera") && "camera"].filter(Boolean);
+  if (all.length === 0) return "Not connected";
+  const text = `${all.slice(0, -1).join(", ")}${all.length > 1 ? " and " : ""}${all.at(-1)} connected`;
+  return `${text[0]!.toUpperCase()}${text.slice(1)}`;
+}

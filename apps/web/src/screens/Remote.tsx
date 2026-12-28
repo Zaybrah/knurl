@@ -36,6 +36,7 @@ import {
   remoteElsewhere,
   upNextElsewhere,
 } from "../homes";
+import { useHomesNews } from "../homesNews";
 import { tapOnRemote, useNoneCounts } from "../notCounting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
@@ -140,7 +141,8 @@ function tookBack(game: string, players: readonly string[], back: TakenBack): Fi
 }
 
 export function Remote({ code }: { code: string }) {
-  const room = useRoom(code, "remote");
+  const { news, observer } = useHomesNews();
+  const room = useRoom(code, "remote", observer);
   const { snapshot, send } = room;
   // What the phone shows: the server's game plus the throws and Nexts still on their way. On a slow
   // network that is what makes a tap right after Next count, and offline it is what keeps scoring going.
@@ -209,6 +211,11 @@ export function Remote({ code }: { code: string }) {
     setTest({ on: room.testEvening, ended: test.on && !playing, game: snapshot?.id });
     if (test.on && playing) setToast({ text: testEnded(room.members), long: true });
   } else if (test.ended && snapshot && snapshot.id !== test.game) setTest({ ...test, ended: false });
+  const [seenNews, setSeenNews] = useState(news);
+  if (news !== seenNews) {
+    setSeenNews(news);
+    if (news && !selected) setToast({ text: news.text, long: true });
+  }
   const [seenUndos, setSeenUndos] = useState(room.undosRefused);
   if (room.undosRefused !== seenUndos) {
     setSeenUndos(room.undosRefused);
