@@ -1,6 +1,7 @@
 import { slantOf, type Point, type TwentyCheck } from "@knurl/detector-onnx";
 import { boardShift } from "./boardShift";
 import type { FrameSize } from "./cameraPicture";
+import type { CheckProblem } from "./extraCheck";
 
 /** The board has moved in the picture when a point is this far from where it was, in mm on the board. */
 const MOVED_MM = 10;
@@ -14,6 +15,11 @@ const REST_MS = 1000;
 const RESTLESS_MS = 4000;
 /** While it doubts it looks again this often. More would leave too few looks for the camera on the TV. */
 const AGAIN_MS = 3000;
+/** After it has doubted for this long it looks less often: then nobody is busy with the phone. */
+const LONG_DOUBT_MS = 60_000;
+const AGAIN_LATER_MS = 60_000;
+/** So long the page waits for a check that can't be done yet, before it asks. */
+const WAIT_MS = 10_000;
 /** One look without the board is only a miss. */
 const LOST_MS = 1000;
 /** Half a number, in degrees. */
@@ -47,10 +53,26 @@ export interface TwentyState {
   whose: boolean;
   /** A person said that it is ours. It still checks the 20 there, so nobody has to do anything now. */
   answered: boolean;
+  /** It is checking the 20, and doesn't doubt yet. Nothing counts meanwhile. */
+  checks: boolean;
 }
 
-/** For the camera log: what a check found, or that a person said that this is the 20. */
-export type TwentyNote = (TwentyCheck & { counts: boolean }) | { slant: number; said: true };
+/** How long a check took, and what ran it. `loadMs`: when its model had to be loaded first. */
+export interface TwentyTimes {
+  ms: number;
+  on: "webgpu" | "wasm";
+  loadMs?: number;
+}
+/** Why a check couldn't be done. "slow": it wasn't there in time, and "none": this page has nothing to check with. */
+export type NoCheck = CheckProblem | "slow" | "none";
+/**
+ * For the camera log: what a check found, why it couldn't be done, or what a person said: that this is the 20, or that it
+ * is another number.
+ */
+export type TwentyNote =
+  | (TwentyCheck & Partial<TwentyTimes> & { counts: boolean })
+  | { slant: number; none: NoCheck }
+  | { slant: number; said: "20" | "another" };
 
 /**
  * How it goes on after looks that didn't count. "on": as if they weren't there. "gap": with the darts it had, but what is
@@ -66,7 +88,7 @@ export type GoesOn = "on" | "gap" | "again";
  * never overruled: what someone says is the 20 stays so, for as long as the page is open and the board stays there.
  */
 export class Twenty {
-  private state: TwentyState = { doubts: false, sees: false, whose: false, answered: false };
+  private state: TwentyState = { doubts: false, sees: false, whose: false, answered: false, checks: false };
   private readonly listeners = new Set<() => void>();
   /** Where the board was when the camera was last sure. Null until then. */
   private sure: BoardPlace | null = null;
@@ -74,6 +96,13 @@ export class Twenty {
   private spun = false;
   /** Where a person said that it is the 20. */
   private said: BoardPlace | null = null;
+  /** Where a person read another number. No check changes that. */
+  private denied: BoardPlace | null = null;
+  /** The checks agree, but somebody is busy on the page: the question would go from under a finger. */
+  private agreed = false;
+  /** Since when a check is wanted that can't be done. */
+  private askedSince: number | null = null;
+  private doubtSince = 0;
   /** Where a person said that it is our board. It can still take the wrong number for the 20. */
   private chosen: BoardPlace | null = null;
   /** The last look with a board. */
@@ -103,6 +132,8 @@ export class Twenty {
   constructor(
     private readonly note: (what: TwentyNote) => void = () => undefined,
     private readonly happened: () => string | null = () => null,
+    /** Somebody is touching the page, or did just now. */
+    private readonly busy: (at: number) => boolean = () => false,
   ) {}
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -120,17 +151,22 @@ export class Twenty {
   cameraStarts(): void {
     this.sure = this.said;
     this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = this.chosen = null;
+    this.askedSince = null;
+    this.agreed = false;
     this.moved = 0;
     this.spun = false;
     this.rounds = [];
     this.seenAt = -Infinity;
     this.goes = "on";
-    this.update({ doubts: false, sees: false, whose: false });
+    this.update({ doubts: false, sees: false, whose: false, checks: false });
   }
+
+  /** Whether it has to be checked before anything counts. */
+  isUnknown = (): boolean => this.sure === null;
 
   /** The camera took another board, so all that it knew was about the wrong one. */
   otherBoard(): void {
-    this.said = null;
+    this.said = this.denied = null;
     this.cameraStarts();
     this.goes = "again";
   }
@@ -167,6 +203,7 @@ export class Twenty {
     if (this.sure) {
       // Not when the board turned meanwhile: a phone on its side can see it in the same place, with other numbers.
       if (!this.spun && isIn(now, this.sure)) {
+        if (this.state.doubts && this.busy(at)) return "waits";
         if (this.state.doubts || this.movingSince !== null) this.becomeSure(this.sure);
         this.moved = 0;
         return this.counts(at);
@@ -175,21 +212,60 @@ export class Twenty {
         this.spun ||= Math.abs(turn(slant - this.sure.slant)) > HALF_NUMBER;
     }
     if (!this.chosen) this.update({ whose: false });
+    if (this.agreed) {
+      if (this.checkedPlace && isIn(now, this.checkedPlace)) {
+        if (this.busy(at)) return "waits";
+        this.becomeSure(now);
+        return this.counts(at);
+      }
+      this.agreed = false;
+    }
+    if (!this.wantsCheck(now, rests, at)) return "waits";
+    if (this.denied && isIn(now, this.denied)) {
+      // Somebody read the number there. Only another place in the picture can change what they saw.
+      this.asks();
+      return "waits";
+    }
+    if (!this.state.doubts) this.update({ checks: true });
+    return "check";
+  }
+
+  private wantsCheck(now: BoardPlace, rests: boolean, at: number): boolean {
     if (this.state.doubts) {
       const another = !this.checkedPlace || !isIn(now, this.checkedPlace);
       const soon = rests && (another || this.rounds.at(-1) === true);
-      return soon || at - this.checkedAt >= AGAIN_MS ? "check" : "waits";
+      const isLong = at - this.doubtSince > LONG_DOUBT_MS;
+      return soon || at - this.checkedAt >= (isLong ? AGAIN_LATER_MS : AGAIN_MS);
     }
     // At the start: nobody waits for a phone that stands still already.
-    if (!this.sure) return "check";
-    if (this.moved < MOVED_LOOKS) return "waits";
+    if (!this.sure) return true;
+    if (this.moved < MOVED_LOOKS) return false;
     if (this.movingSince === null) this.rounds = [];
     this.movingSince ??= at;
-    return rests || at - this.movingSince >= RESTLESS_MS ? "check" : "waits";
+    return rests || at - this.movingSince >= RESTLESS_MS;
   }
 
-  /** What two more looks said. Returns whether the look counts now. */
-  checked(check: TwentyCheck, at: number): boolean {
+  /**
+   * The check that was asked for can't be done: not yet, or not at all because of `why`. Nothing is approved without it, so
+   * then people have to say it. The look doesn't count.
+   */
+  unchecked(at: number, why: NoCheck | null): false {
+    this.askedSince ??= at;
+    const isAsking = this.state.doubts && !this.chosen;
+    if (isAsking || (why === null && at - this.askedSince < WAIT_MS)) return false;
+    this.note({ slant: this.last!.slant, none: why ?? "slow" });
+    this.asks();
+    return false;
+  }
+
+  private asks(): void {
+    this.doubt();
+    this.chosen = this.askedSince = null;
+    this.update({ whose: false });
+  }
+
+  /** What the check said. Returns whether the look counts now. */
+  checked(check: TwentyCheck & Partial<TwentyTimes>, at: number): boolean {
     this.checkedAt = at;
     this.checkedPlace = this.last;
     // The board is somewhere else now, so what someone said is over.
@@ -197,15 +273,13 @@ export class Twenty {
     this.rounds.push(check.agrees);
     const { rounds } = this;
     // One odd look stops nobody: then it takes two of three. After a doubt it takes two in a row.
-    const right = this.state.doubts
+    const agrees = this.state.doubts
       ? rounds.length >= 2 && rounds.slice(-2).every(Boolean)
       : rounds[0] === true || rounds.filter(Boolean).length >= 2;
+    this.agreed = agrees && this.state.doubts && this.busy(at);
+    const right = agrees && !this.agreed;
     if (right) this.becomeSure(this.last!);
-    else if (rounds.filter((agrees) => !agrees).length >= 2) {
-      this.doubt();
-      this.chosen = null;
-      this.update({ whose: false });
-    }
+    else if (rounds.filter((agrees) => !agrees).length >= 2) this.asks();
     this.note({ ...check, counts: right });
     if (right) this.counts(at);
     return right;
@@ -214,9 +288,30 @@ export class Twenty {
   /** Someone says that this is the 20, about what they saw: the board can have moved since. */
   answer(place: BoardPlace | null = this.last): void {
     if (!place) return;
-    this.note({ slant: place.slant, said: true });
+    this.note({ slant: place.slant, said: "20" });
+    if (this.denied && isIn(place, this.denied)) this.denied = null;
     this.becomeSure(place);
     this.said = place;
+  }
+
+  /** Someone reads another number there. The question stays until the board is somewhere else in the picture. */
+  isAnother(place: BoardPlace | null = this.last): void {
+    if (!place) return;
+    this.note({ slant: place.slant, said: "another" });
+    this.denied = place;
+    this.agreed = false;
+  }
+
+  /** Someone wants the check once more, while the page asks. */
+  checkAgain(): void {
+    if (!this.state.doubts || this.state.whose) return;
+    this.checkedPlace = this.askedSince = this.movingSince = null;
+    this.agreed = false;
+    this.moved = MOVED_LOOKS;
+    this.rounds = [];
+    // Nobody knows what happened meanwhile.
+    this.goes = "again";
+    this.update({ doubts: false, checks: true });
   }
 
   /** Someone says that this is our board. The phone can have been turned too, so then it checks the 20 there. */
@@ -263,9 +358,10 @@ export class Twenty {
     this.chosen = null;
     this.spun = false;
     this.moved = 0;
-    this.movingSince = null;
+    this.movingSince = this.askedSince = null;
+    this.agreed = false;
     this.rounds = [];
-    this.update({ doubts: false, whose: false });
+    this.update({ doubts: false, whose: false, checks: false });
   }
 
   private doubt(): void {
@@ -274,12 +370,14 @@ export class Twenty {
     this.movingSince = null;
     this.moved = 0;
     this.rounds = [];
-    this.update({ doubts: true });
+    this.doubtSince = this.seenAt;
+    this.update({ doubts: true, checks: false });
   }
 
   private update(next: Partial<Omit<TwentyState, "answered">>): void {
     const state = { ...this.state, ...next, answered: this.chosen !== null };
-    if ((["doubts", "sees", "whose", "answered"] as const).every((key) => state[key] === this.state[key])) return;
+    if ((["doubts", "sees", "whose", "answered", "checks"] as const).every((key) => state[key] === this.state[key]))
+      return;
     this.state = state;
     for (const listener of this.listeners) listener();
   }

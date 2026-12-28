@@ -1,11 +1,12 @@
 /** A camera phone beside a TV, for tests about whether darts count. SHOTS=<folder> */
 import AxeBuilder from "@axe-core/playwright";
+import check20 from "@knurl/detector-onnx/check-20.json" with { type: "json" };
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { PROTOCOL_VERSION } from "@knurl/protocol";
 import { segmentCenter, type Segment } from "@knurl/rules";
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page, type Route } from "@playwright/test";
 import { dartsInScene } from "./drawn-dart";
-import { fakeModel, SMALL } from "./fake-model";
+import { fakeCheckModel, fakeModel, MARKS, SMALL } from "./fake-model";
 import { apiRoom, expectOpen, handled } from "./helpers";
 
 export const shot = async (page: Page, name: string) => {
@@ -22,6 +23,10 @@ export const noProblems = async (page: Page, state: string) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 };
 
+/** The server gives the model that checks the 20. */
+export const givesCheck = (route: Route) =>
+  route.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.from(fakeCheckModel()) });
+
 export const SIZES = { "390x844": { width: 390, height: 844 }, "320x568": { width: 320, height: 568 } };
 export const QUESTION = "Who counts the darts?";
 
@@ -31,7 +36,9 @@ export const QUESTION = "Who counts the darts?";
  * with fewer looks a second the phone stops its video on the TV. None by default: this computer can be busy. `close`: the
  * model finds a board that is larger than the picture, so its numbers aren't in it. `only`: the one board in view, ours at
  * the right end of the picture or the neighbours' one in the middle; `shows` changes it. `at`: a room that is there
- * already, on another server, with the key of a board in it.
+ * already, on another server, with the key of a board in it. `check`: what the server says when the page asks for the model
+ * that checks the 20. Without it the page is told from outside what the check says (see drawn-dart.ts). `turned`: how far the
+ * board really hangs turned then.
  */
 export async function phone(
   browser: Browser,
@@ -47,6 +54,8 @@ export async function phone(
     close = false,
     only = null as "ours" | "theirs" | null,
     at = null as { url: string; room: string; key: string | null } | null,
+    check = null as ((route: Route) => Promise<void>) | null,
+    turned = 0,
   } = {},
 ) {
   const ctx = await browser.newContext({
@@ -74,9 +83,15 @@ export async function phone(
     if (route.request().method() !== "HEAD") downloads++;
     return route.fulfill({ status: 200, contentType: "application/octet-stream", body });
   });
+  let checkDownloads = 0;
+  await ctx.route(`**/models/${check20.file}`, (route) => {
+    checkDownloads++;
+    return check ? check(route) : route.fulfill({ status: 404 });
+  });
   await dartsInScene(ctx, dart);
+  if (check) await ctx.addInitScript(() => delete (window as { knurlSameTwenty?: unknown }).knurlSameTwenty);
   await ctx.addInitScript(
-    ([source, https, mayUse, knurlEnoughLooks, only, small]) => {
+    ([source, https, mayUse, knurlEnoughLooks, only, small, marks, turned]) => {
       Object.assign(window, { knurlEnoughLooks });
       if (source && !localStorage.getItem("knurl.cameraSource")) localStorage.setItem("knurl.cameraSource", source);
       if (!https) Object.defineProperty(window, "isSecureContext", { value: false });
@@ -89,7 +104,7 @@ export async function phone(
         small: false,
         frozen: false,
         cameras: 0,
-        only,
+        ...{ only, turned },
       });
       const disc = (r: number, colour: string) => {
         c.beginPath();
@@ -114,6 +129,12 @@ export async function phone(
           disc(407, "#2a8a52");
           disc(383, "#e8dcc0");
           disc(20, page.seesDart() ? "#fff" : page.only ? "#10f" : "#111");
+          // Where the points of the board really are.
+          for (const [colour, at] of marks) {
+            const a = ((at + page.turned) * Math.PI) / 180;
+            c.fillStyle = colour;
+            c.fillRect(960 + 407 * Math.sin(a) - 20, 540 - 407 * Math.cos(a) - 20, 40, 40);
+          }
         }
         if (page.only === "theirs") {
           // Somebody in front of ours.
@@ -133,7 +154,7 @@ export async function phone(
         return Promise.resolve(canvas.captureStream(10));
       };
     },
-    [chose, secure, allowed, enoughLooks, only, SMALL] as const,
+    [chose, secure, allowed, enoughLooks, only, SMALL, check ? MARKS : [], turned] as const,
   );
   const tv = await ctx.newPage();
   await tv.setViewportSize({ width: 1280, height: 720 });
@@ -157,6 +178,9 @@ export async function phone(
     panel: camera.getByTestId("tapping-panel"),
     question: camera.getByRole("heading", { name: QUESTION }),
     downloads: () => downloads,
+    checkDownloads: () => checkDownloads,
+    /** The board really hangs so many degrees turned, whatever the model that counts makes of it. */
+    turns: (turned: number) => camera.evaluate((t) => void Object.assign(window, { turned: t }), turned),
     cameras: () => camera.evaluate(() => (window as unknown as { cameras: number }).cameras),
     farther: () => camera.evaluate(() => void Object.assign(window, { small: true })),
     /** The camera gives no new pictures, as during a phone call. */
