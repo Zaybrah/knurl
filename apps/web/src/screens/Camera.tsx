@@ -68,6 +68,7 @@ export function Camera({ code }: { code: string }) {
   const training = useTraining(code);
   const logs = useMemo(() => bothLogs(log, training?.log), [log, training]);
   const meter = useMemo(() => new LightMeter(undefined, reportError), []);
+  const tipMeter = useMemo(() => new LightMeter(undefined, reportError, true), []);
   const happened = useMemo(() => whatHappened(), []);
   const ends = useMemo(() => visitEnds(), []);
   const aside = useMemo(() => new AsideDart(), []);
@@ -222,7 +223,12 @@ export function Camera({ code }: { code: string }) {
             const { width, height } = result.frame;
             logs.frame(result, width, height, () => ({ now: sizeNow(video), most: sizeAtMost(video) }));
           },
-          (result, video) => drawn.seen(result, result.frame, video.clientWidth / result.frame.width),
+          (result, video, frame, counts) => {
+            drawn.seen(result, result.frame, video.clientWidth / result.frame.width);
+            // During a game nobody should move a phone that works.
+            const light = ahead() ? null : tipMeter.look(result, frame, counts);
+            if (light) drawn.lit(light);
+          },
           drawingFailed,
           (result, video, frame, counts) => {
             onTv.look(result, video);
@@ -242,7 +248,22 @@ export function Camera({ code }: { code: string }) {
         twenty,
         board.now,
       ),
-    [modelViews, emptyFirst, log, logs, meter, drawn, drawingFailed, training, ahead, picture, onTv, twenty, board],
+    [
+      modelViews,
+      emptyFirst,
+      log,
+      logs,
+      meter,
+      tipMeter,
+      drawn,
+      drawingFailed,
+      training,
+      ahead,
+      picture,
+      onTv,
+      twenty,
+      board,
+    ],
   );
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on

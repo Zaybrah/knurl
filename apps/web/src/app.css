@@ -2016,7 +2016,8 @@ a {
 }
 .how-it-stands {
   display: flex;
-  justify-content: space-between;
+  /* Not spread over the width: then the others would move when "Light" comes after them. */
+  gap: 16px;
   width: 100%;
   margin: 0;
   padding: 0;
@@ -2203,10 +2204,6 @@ a {
      weren't added. */
   .camera-line:not(.is-question, .is-always) {
     display: none;
-  }
-  /* The points stay together beside the picture. */
-  .how-it-stands {
-    max-width: 320px;
   }
   .camera-model {
     --pic: 120px;

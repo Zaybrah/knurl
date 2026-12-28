@@ -2,6 +2,7 @@ import type { Point } from "@knurl/detector-onnx";
 import type { DetectedDart, DetectorEvent } from "@knurl/protocol/detector";
 import { boardShift } from "./boardShift";
 import type { FrameSize } from "./cameraPicture";
+import type { Light } from "./light";
 import { SpotHints } from "./spotHints";
 
 /** Results in a row with a board before the lines show. */
@@ -117,6 +118,10 @@ export class DrawnBoard {
       this.move(seen, at);
       this.draw();
     }
+  }
+
+  lit(light: Light, at = performance.now()): void {
+    if (!this.broken) this.hints.lit(light, at);
   }
 
   /** A person ended the visit: the rings go, because these darts are not counted any more. */
