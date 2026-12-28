@@ -51,7 +51,8 @@ export async function ownServer(port: number, settings: Record<string, string>) 
   return {
     /** Changes something in its database, as another server could. */
     change: (sql: string, ...values: string[]) => {
-      const db = new DatabaseSync(join(dir, "knurl.db"));
+      // The server can be writing at the same moment.
+      const db = new DatabaseSync(join(dir, "knurl.db"), { timeout: 5000 });
       db.prepare(sql).run(...values);
       db.close();
     },

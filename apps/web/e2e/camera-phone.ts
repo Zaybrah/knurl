@@ -4,7 +4,7 @@ import check20 from "@knurl/detector-onnx/check-20.json" with { type: "json" };
 import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { PROTOCOL_VERSION } from "@knurl/protocol";
 import { segmentCenter, type Segment } from "@knurl/rules";
-import { expect, type Browser, type Page, type Route } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { dartsInScene } from "./drawn-dart";
 import { fakeCheckModel, fakeModel, MARKS, SMALL } from "./fake-model";
 import { apiRoom, expectOpen, handled } from "./helpers";
@@ -38,7 +38,7 @@ export const QUESTION = "Who counts the darts?";
  * the right end of the picture or the neighbours' one in the middle; `shows` changes it. `at`: a room that is there
  * already, on another server, with the key of a board in it. `check`: what the server says when the page asks for the model
  * that checks the 20. Without it the page is told from outside what the check says (see drawn-dart.ts). `turned`: how far the
- * board really hangs turned then.
+ * board really hangs turned then. `before`: does something with the browser before its first page.
  */
 export async function phone(
   browser: Browser,
@@ -56,12 +56,14 @@ export async function phone(
     at = null as { url: string; room: string; key: string | null } | null,
     check = null as ((route: Route) => Promise<void>) | null,
     turned = 0,
+    before = null as ((ctx: BrowserContext) => Promise<void>) | null,
   } = {},
 ) {
   const ctx = await browser.newContext({
     ...{ viewport, deviceScaleFactor: 2, permissions: ["camera"] },
     ...(at && { baseURL: at.url }),
   });
+  await before?.(ctx);
   if (at?.key)
     await ctx.addInitScript(([name, key]) => localStorage.setItem(name, key), [
       `knurl.key.${at.room}`,

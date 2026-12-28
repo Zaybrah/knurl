@@ -300,3 +300,51 @@ describe("a page that the browser closed during it", () => {
     }
   });
 });
+
+it("starts again when ONNX Runtime was loaded anew, and doesn't wait for what still runs in the old one", async () => {
+  const s = await ready();
+  const look = s.extra.run(input);
+  s.extra.close();
+  await expect(look).rejects.toThrow("closed");
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(1);
+  s.extra.runtimeIsAnew();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(2);
+  await s.loads[1]!.ok();
+  // The old one ends after all, while the new one is being closed: that one still has to give its memory back.
+  s.slowly();
+  s.extra.close();
+  await settle();
+  await s.looks[0]!.ok();
+  const [anew, old] = s.released;
+  old!();
+  await settle();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(2);
+  anew!();
+  await settle();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(3);
+});
+
+it("forgets the failures in the old one, but not that this phone or this server can't do it", async () => {
+  const s = start();
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) await after(30_000);
+    s.extra.prepare("wasm");
+    await s.loads[i]!.no();
+  }
+  expect(s.extra.current()).toBe("gave-up");
+  s.extra.runtimeIsAnew();
+  expect(s.extra.current()).toBeNull();
+  // At once, and with three tries again.
+  s.extra.prepare("wasm");
+  await s.loads[3]!.no();
+  expect(s.extra.current()).toBe("failed");
+  s.extra.runtimeIsAnew();
+  s.extra.prepare("wasm");
+  await s.loads[4]!.no(new NoSuchModel());
+  s.extra.runtimeIsAnew();
+  expect(s.extra.current()).toBe("missing");
+});

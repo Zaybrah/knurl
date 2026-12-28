@@ -172,21 +172,25 @@ export class CameraLog {
     return this.store();
   }
 
-  /** `sizes`: what the camera says about its picture. Only asked when it is written down. */
+  /**
+   * `sizes`: what the camera says about its picture. Only asked when it is written down. `anew`: ONNX Runtime broke, and
+   * was loaded anew.
+   */
   frame(
     r: DetectionResult,
     width: number,
     height: number,
     sizes: () => { now: PictureSize | null; most: PictureSize | null } = () => ({ now: null, most: null }),
+    anew = false,
   ): void {
     if (!this.state.recording) return;
     // The model has no other ones.
     const backend = r.backend as LineOf<"camera">["backend"];
-    const camera = `${width}x${height} ${backend}`;
+    const camera = `${width}x${height} ${backend} ${anew}`;
     if (camera !== this.camera || this.sinceCamera >= SAY_AGAIN_BYTES) {
       const { now, most } = sizes();
       const largest = most && { maxWidth: most.width, maxHeight: most.height, maxFps: most.fps };
-      this.write({ type: "camera", width, height, fps: now?.fps, ...largest, backend });
+      this.write({ type: "camera", width, height, fps: now?.fps, ...largest, backend, ...(anew && { anew }) });
       this.board = [];
       this.sinceCamera = 0;
     }

@@ -8,17 +8,17 @@ import {
 } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type DetectedDart, type Detector } from "@knurl/protocol/detector";
-import type * as Ort from "onnxruntime-web";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
+import { Looks } from "./looks";
+import { loadRuntime } from "./onnxRuntime";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
 export const MODEL_URL = `/models/${manifest.file}`;
-/** ONNX Runtime's browser files, copied next to the app at build time (see vite.config.ts). */
-const ORT_DIR = __KNURL_ORT_DIR__;
-const ORT_MODULE = `${ORT_DIR}ort.webgpu.bundle.min.mjs`;
+/** The ONNX Runtime that this page uses now. */
+let runtime: Awaited<ReturnType<typeof loadRuntime>> | null = null;
 
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
@@ -79,13 +79,15 @@ async function loadCheck(first: Backend): Promise<CheckModel> {
   if (res.status === 404 || (res.ok && isPage)) throw new NoSuchModel();
   if (!res.ok) throw new Error(`could not load the model from ${CHECK_URL}: HTTP ${res.status}`);
   const model = new Uint8Array(await res.arrayBuffer());
-  const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
+  const ort = runtime!;
   const start = async (on: Backend): Promise<CheckModel> => {
     const session = await ort.InferenceSession.create(model, {
       executionProviders: [on],
       graphOptimizationLevel: "all",
     });
-    return { on, run: runOf(ort, session), release: () => session.release() };
+    // There is nothing to give back to one that is broken.
+    const release = () => (ort === runtime ? session.release() : Promise.resolve());
+    return { on, run: runOf(ort, session), release };
   };
   return first === "wasm" ? start("wasm") : start("webgpu").catch(() => start("wasm"));
 }
@@ -104,6 +106,8 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   newGame: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
+  /** Everything was loaded anew, because it didn't work any more: see Looks. */
+  wasLoadedAnew: () => boolean;
 }
 
 /**
@@ -157,6 +161,7 @@ export function cameraModelDetector(
   let inner: Detector<HTMLVideoElement> | null = null;
   let model: ModelDetector | null = null;
   let step = "";
+  let isAnew = false;
   /** Whether the look counts now. It never does without an answer. */
   const checkTwenty = async (
     by: ModelDetector,
@@ -192,9 +197,8 @@ export function cameraModelDetector(
   };
   const load = async () => {
     step = "loading ONNX Runtime";
-    const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
+    const ort = (runtime = await loadRuntime());
     step = "starting the model";
-    ort.env.wasm.wasmPaths = new URL(ORT_DIR, location.href).href;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
     const loaded = (model = await ModelDetector.create({
       model: MODEL_URL,
@@ -203,6 +207,18 @@ export function cameraModelDetector(
       maxDarts: MAX_TIPS,
     }));
     void dropOldModels();
+    const looks = new Looks(async (why) => {
+      reportModelError("looking", loaded.backend, `${why}, so everything is loaded anew`);
+      try {
+        const other = await loadRuntime(true);
+        await loaded.restart({ model: MODEL_URL, ort: other });
+        runtime = other;
+        isAnew = true;
+        extra?.runtimeIsAnew();
+      } catch (e) {
+        reportModelError("loading it anew", loaded.backend, e);
+      }
+    });
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
@@ -216,7 +232,12 @@ export function cameraModelDetector(
             if (!stopped?.()) reportModelError("looking at a frame", loaded.backend, e);
             throw e;
           };
-          const r = await loaded.detect(video, { stopped, board: board() }).catch(failed);
+          const r = await looks
+            .take(
+              () => loaded.detect(video, { stopped, board: board() }),
+              () => stopped?.() ?? false,
+            )
+            .catch(failed);
           busy?.();
           if (r.other) twenty.otherBoard();
           const says = twenty.look(r, performance.now());
@@ -275,5 +296,6 @@ export function cameraModelDetector(
     noDart: (dart) => inner?.noDart?.(dart),
     newGame: () => inner?.visitOver?.(),
     lastFrameAt: () => lastFrame,
+    wasLoadedAnew: () => isAnew,
   };
 }
