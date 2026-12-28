@@ -97,7 +97,7 @@ async function open(page: Page) {
       if (wanted === "whole") {
         const command = { type: "undo" };
         camera.received({
-          ...{ type: "state", seq: 1, game: { id: "g1", summary: { turnIndex: 0 } } },
+          ...{ type: "state", seq: 1, game: { id: "g1", config: {}, summary: { turnIndex: 0 } } },
           cause: { command, by: { role: "remote", clientId: "c" } },
         } as unknown as ServerMessage);
         for (let i = 0; i < 40; i++) look([], false);

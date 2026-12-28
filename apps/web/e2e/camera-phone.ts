@@ -30,7 +30,8 @@ export const QUESTION = "Who counts the darts?";
  * whether it is in view, and the stand-in model finds a dart in it with `dart`, as sure as `confidence`. `enoughLooks`:
  * with fewer looks a second the phone stops its video on the TV. None by default: this computer can be busy. `close`: the
  * model finds a board that is larger than the picture, so its numbers aren't in it. `only`: the one board in view, ours at
- * the right end of the picture or the neighbours' one in the middle; `shows` changes it.
+ * the right end of the picture or the neighbours' one in the middle; `shows` changes it. `at`: a room that is there
+ * already, on another server, with the key of a board in it.
  */
 export async function phone(
   browser: Browser,
@@ -45,9 +46,18 @@ export async function phone(
     enoughLooks = 0,
     close = false,
     only = null as "ours" | "theirs" | null,
+    at = null as { url: string; room: string; key: string | null } | null,
   } = {},
 ) {
-  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, permissions: ["camera"] });
+  const ctx = await browser.newContext({
+    ...{ viewport, deviceScaleFactor: 2, permissions: ["camera"] },
+    ...(at && { baseURL: at.url }),
+  });
+  if (at?.key)
+    await ctx.addInitScript(([name, key]) => localStorage.setItem(name, key), [
+      `knurl.key.${at.room}`,
+      at.key,
+    ] as const);
   const body = Buffer.from(
     fakeModel({
       dart: "drawn",
@@ -127,7 +137,7 @@ export async function phone(
   );
   const tv = await ctx.newPage();
   await tv.setViewportSize({ width: 1280, height: 720 });
-  const code = await apiRoom(tv);
+  const code = at?.room ?? (await apiRoom(tv));
   await tv.goto(`/r/${code}/scoreboard`);
   const camera = await ctx.newPage();
   await camera.goto(`/r/${code}/camera`);
@@ -139,7 +149,7 @@ export async function phone(
     await camera.waitForTimeout(1000);
   };
   return {
-    ...{ ctx, tv, camera, code, start },
+    ...{ ctx, tv, camera, code, start, key: at?.key },
     status: camera.getByTestId("detector-status"),
     line: camera.getByTestId("counting-line"),
     counts: camera.getByTestId("does-it-count"),

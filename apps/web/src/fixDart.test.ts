@@ -23,6 +23,7 @@ import {
   onCamera,
   outcome,
   removed,
+  missingDart,
   stillChosen,
   type PutBack,
 } from "./fixDart";
@@ -55,6 +56,22 @@ describe("the answers", () => {
     expect(names(play("S20"), 0, 0)).toContain("T20 Bust");
     // 50 left at the second dart.
     expect(names(play("S10 SB"), 0, 1)).toContain("DB Wins");
+  });
+
+  it('begin with the dart that has no place, without "No dart", once the other home has thrown', () => {
+    const over = play("T20 S6 S11 |", high);
+    expect(missingDart(over.game, 0, "S3")).toBeNull();
+    for (const script of ["T20 S6 S11 | S1", "T20 S6 S11 | |"])
+      expect(missingDart(play(script, high).game, 0, "S3"), script).toBe("S3");
+    expect(missingDart(play("T20 S6 S11 | S1", high).game, null, "S3")).toBeNull();
+    const g = play("T20 S6 S11 | S1", high);
+    const row = (missing: Segment | null) => answersFor(g.snapshot, g.game, at(0, 2), missing).map(({ to }) => to);
+    const usual = row(null);
+    expect(usual.slice(-2)).toEqual(["MISS", null]);
+    expect(row("S3")).toEqual(["S3", ...usual.slice(0, -1)]);
+    // Never twice, and never more than fit.
+    expect(row(usual[0]!)).toEqual(usual.slice(0, -1));
+    expect(row("MISS")).toEqual(["MISS", ...usual.slice(0, -2)]);
   });
 
   it("say what the whole visit becomes, not only this dart", () => {
@@ -146,6 +163,12 @@ describe("on a camera phone", () => {
     const at1 = { ref: at(1, 0), was: ["T5"] as Segment[] };
     expect(stillChosen(at1, game, "g1", true)).toBe("gone");
     expect(stillChosen(at1, play("T20 | T5", high).game, "g1", true)).toBe("there");
+    // The cameras saw a fourth dart in the turn that is over, and the other home is up.
+    const before = { ref: at(0, 0), was: ["T20"] } as const;
+    const { game: later } = play("T20 | T5", high);
+    expect(stillChosen(before, later, "g1", true)).toBe("gone");
+    expect(stillChosen(before, later, "g1", true, 0)).toBe("there");
+    expect(stillChosen(before, later, "g1", true, 1)).toBe("gone");
   });
 
   it("says what to do beside the picture", () => {
@@ -155,6 +178,7 @@ describe("on a camera phone", () => {
       ...{ status: "Tap D20 again", line: "That's a win, and darts after it go.", asks: true },
     });
     expect(onCamera(at(0, 1), null, changed())?.status).toBe("Fix dart 2");
+    expect(onCamera(at(0, 1), null, null, "S3")?.line).toBe("Press the score of the missing dart.");
     expect(onCamera(null, null, changed())).toEqual({ status: "Darts changed", line: "Tap the wrong one again." });
     // The score shows that already.
     expect(onCamera(null, null, { text: "Dart 2 is S5 now." })).toBeNull();

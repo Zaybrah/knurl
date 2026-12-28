@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EnteredVisitSchema, ErrorCodeSchema, RoleSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
+import { BoardSchema, EnteredVisitSchema, ErrorCodeSchema, RoleSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
 import { AppVersionSchema, ModelFileSchema, pack, unpack } from "./training";
 
 /**
@@ -20,6 +20,8 @@ export const TrainingLogSchema = z.strictObject({
   room: RoomCodeSchema,
   /** All lines of a part are from this game. */
   game: z.string().regex(/^[\w-]{1,64}$/),
+  /** Where this phone is, in a match between two homes: see TrainingPictureSchema. */
+  atBoard: BoardSchema.optional(),
   /** How long ago the part was made, in ms: a phone that was offline sends it later. */
   age: z.number().int().min(0),
   /** What the phone's clock said then, as in the lines: every phone's clock is a little off. */
@@ -91,6 +93,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     darts: z.union([z.array(SegmentSchema).max(3), EnteredVisitSchema]).optional(),
     /** Those darts are the computer's: none of them was ever in the board. */
     computer: z.literal(true).optional(),
+    /** It is the turn of the other home, in a match between two. Its darts, and who changed what in it, aren't in the log. */
+    elsewhere: z.literal(true).optional(),
     ...{ fourthDart: count.optional(), dartsOut: count.optional(), cause: cause.optional(), by: RoleSchema.optional() },
     /** With the cause "undo": somebody said that this was never a dart. */
     noDart: dart.optional(),

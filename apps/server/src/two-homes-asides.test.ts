@@ -37,6 +37,19 @@ describe("one dart too many", () => {
     expect(g.join("remote", 1).state().fourthDarts).toEqual(FOURTH);
   });
 
+  it("also when it was on its way as the turn went over", () => {
+    const g = twoHomes(x01([1, 2]));
+    const a = g.camera(1, "a");
+    for (const at of DARTS) {
+      a.sees(...at);
+      g.clock.now += 600;
+    }
+    const then = a.expected();
+    g.clock.now += FULL_TURN_MS;
+    expect([g.up(), a.sees(-30, 95, then)]).toEqual(["Bob", "late"]);
+    expect(g.ann.state().fourthDarts).toEqual(FOURTH);
+  });
+
   it("also in the 2 seconds before the turn goes over", () => {
     const g = twoHomes(x01([1, 2]));
     const a = g.camera(1, "a");

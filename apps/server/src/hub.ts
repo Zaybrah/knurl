@@ -73,6 +73,8 @@ interface Device {
   moves: boolean;
   /** It says that its camera is for the TV, but another phone may have taken its place. */
   wantsVideo?: boolean;
+  /** The board where it asks to be, in a match between two homes. */
+  asks?: number | undefined;
   /** The last `members` it got, in a match between two homes. */
   toldMembers?: string;
 }
@@ -89,6 +91,11 @@ interface Room {
   seq: number;
   /** Whether the room was last told that this is a test evening. */
   toldTest: boolean;
+  /** When somebody who can say yes was last at each board. At first when the room was opened: they can be on their way. */
+  thereAt: Map<number, number>;
+  openedAt: number;
+  /** For when a question goes to the other board. */
+  asking?: ReturnType<typeof setTimeout>;
   computer?: ComputerTurn | undefined;
   fullTurn?: FullTurn | undefined;
   /** In the order in which they came. */
@@ -274,6 +281,11 @@ export const CLOSE = { ...CLOSE_CODES, later: 1013 } as const;
 const moved = () => new HubError("game-moved", "The game moved on before this was sent");
 const changedJustNow = () => new GameError("no-such-dart", "That dart changed just now");
 
+/** Without anybody at a board for so long, the other home can say who belongs there. As long as "offline" on the screens. */
+export const NOBODY_THERE_MS = 5000;
+/** Questions about a board that one device may ask in a minute. */
+const ASKS_PER_MINUTE = 10;
+
 /** The board of the home that joined. The first one can also play in its own room meanwhile. */
 const OTHER_HOME = 2;
 
@@ -382,6 +394,38 @@ export class Hub {
     return { members: [], game: g ? { id: g.id, log: g.log } : null };
   }
 
+  /** Whether somebody who can say yes is at this board, or was a moment ago. */
+  private isSomebodyAt(room: Room, board: number): boolean {
+    return this.emptyIn(room, board) > 0;
+  }
+
+  /** In how many ms this board counts as empty: Infinity while somebody is there. */
+  private emptyIn(room: Room, board: number): number {
+    if ([...room.members.values()].some((d) => canAnswer(d.member) && d.member.board === board)) return Infinity;
+    return (room.thereAt.get(board) ?? room.openedAt) + NOBODY_THERE_MS - this.now();
+  }
+
+  /**
+   * At which board somebody has to say who belongs at this one: there, or at the other one when nobody is there. Otherwise
+   * a home whose only phone lost its key could never come back. Undefined when nobody is at either.
+   */
+  private whoAnswers(room: Room, board: number): number | undefined {
+    return [board, 3 - board].find((b) => this.isSomebodyAt(room, b));
+  }
+
+  /** Nothing happens when a board has been empty for long enough, and then the question goes to the other one. */
+  private lookWhoAnswersLater(room: Room): void {
+    clearTimeout(room.asking);
+    if (![...room.members.values()].some((d) => d.asks !== undefined)) return;
+    const next = Math.min(...[1, 2].map((board) => this.emptyIn(room, board)).filter((ms) => ms > 0));
+    if (next === Infinity) return;
+    room.asking = setTimeout(() => {
+      this.quietly(() => this.broadcastMembers(room));
+      this.lookWhoAnswersLater(room);
+    }, next);
+    room.asking.unref();
+  }
+
   /** Where the devices of this home play now: in the room of a match, or null when that is here. */
   private awayAt(room: Room): string | null {
     return this.matches?.awayAt(room.code, (match) => this.isOtherHomeIn(match)) ?? null;
@@ -433,6 +477,8 @@ export class Hub {
     const room = this.rooms.get(code);
     const phone = room?.members.get(by)?.member;
     if (!room || !this.tests || phone?.role !== "camera" || (on && !phone.camera?.pictures)) return "not-there";
+    // Then nobody at the other board could score either.
+    if (this.boardsOf(room)) return "not-there";
     if (this.isPlaying(room)) return "playing";
     const done = this.tests.turn(room.code, on);
     this.tellTestEvening(room);
@@ -478,6 +524,7 @@ export class Hub {
     let refilledAt = this.now();
     let warnedAt = -Infinity;
     const signals = new MinuteLimit(VIDEO_SIGNALS_PER_DEVICE, this.now);
+    const asks = new MinuteLimit(ASKS_PER_MINUTE, this.now);
     const error = (code: ErrorCode, message: string, id?: string) =>
       conn.send({ type: "error", code, message, ...(id !== undefined && { id }) });
     const allow = () => {
@@ -595,6 +642,27 @@ export class Hub {
           if (signals.allows("") && mayPassOn()) this.passOn(room, member, msg);
           return;
         }
+        if (msg.type === "board.ask") {
+          if (!this.boardsOf(room) || member.board !== undefined)
+            return error("forbidden", "Only a device without a board can ask for one", msg.id);
+          if (msg.board !== null && !asks.allows(""))
+            return error("rate-limited", "Wait a moment before you ask again", msg.id);
+          room.members.get(member.clientId)!.asks = msg.board ?? undefined;
+          this.lookWhoAnswersLater(room);
+          return this.broadcastMembers(room);
+        }
+        if (msg.type === "board.answer") {
+          const asker = room.members.get(msg.to);
+          // It can have asked for another board since, or somebody has come to that board who has to say it now.
+          if (asker?.asks !== msg.board) return this.broadcastMembers(room);
+          if (!canAnswer(member) || member.board !== this.whoAnswers(room, msg.board))
+            return error("forbidden", "Somebody at that board has to say it", msg.id);
+          // First, so that the question is still there when this fails.
+          const key = msg.yes ? this.matches!.addKey(room.code, msg.board as 1 | 2) : null;
+          asker.asks = undefined;
+          if (key) asker.conn.send({ type: "match", room: room.code, key });
+          return this.broadcastMembers(room);
+        }
         if (msg.type === "camera.status") {
           if (member.role !== "camera") return error("forbidden", `A ${member.role} cannot send ${msg.type}`, msg.id);
           const doubts = msg.doubtsDartsOut === true || msg.asksDartsOut === true;
@@ -660,6 +728,8 @@ export class Hub {
         if (again && isQueueable(msg)) msg.expect = { ...msg.expect, ...again.expect };
         // Sent again on the same connection, as a page does after "slow down": it is still waiting.
         if (!again && room.held.some((c) => c.by === member.clientId && c.op === op)) return;
+        if (!again && isQueueable(msg) && this.isForTheNext(room, member, msg))
+          msg.expect = { ...msg.expect!, turn: msg.expect!.turn + 1, darts: 0 };
         const turnAhead = again || op === null ? null : this.turnAhead(room, member, msg);
         if (turnAhead !== null && isQueueable(msg)) {
           const { id: game, log } = room.game!;
@@ -812,6 +882,10 @@ export class Hub {
         this.quietly(() => this.wantsVideo(room, member.clientId, false));
         room.members.delete(member.clientId);
         if (member.board === OTHER_HOME) this.quietly(() => this.matches!.seen(room.code));
+        if (canAnswer(member)) {
+          room.thereAt.set(member.board, this.now());
+          this.lookWhoAnswersLater(room);
+        }
         room.parts.get(member.board)?.cameras.left(member.clientId);
         // It still has them, and sends them again.
         room.held = room.held.filter((c) => c.by !== member.clientId);
@@ -819,6 +893,7 @@ export class Hub {
           // With nobody there it stops. Who comes back finds the game where it was.
           clearTimeout(room.computer?.timer);
           clearTimeout(room.fullTurn?.timer);
+          clearTimeout(room.asking);
           return void this.rooms.delete(room.code);
         }
         this.quietly(() => this.broadcastMembers(room));
@@ -858,6 +933,21 @@ export class Hub {
     const isFirst = !room.held.some((c) => c.board === board && c.turn === s.turnIndex + 1);
     if (!this.goesOver(room, s) && !wasOver && isFirst) return null;
     return this.partOf(room, board).cameras.mayBeFromBefore(msg.dart, s) ? null : s.turnIndex + 1;
+  }
+
+  /**
+   * Whether a camera saw this dart in the last moment of a full turn at the other board, and it only comes in now that the
+   * one here has begun. A moment sooner it would have waited for this turn.
+   */
+  private isForTheNext(room: Room, { board }: Member, msg: GameCommand): boolean {
+    const { game } = room;
+    if (msg.type !== "throw" || !msg.view || isTap(msg) || !game || msg.expect?.game !== game.id) return false;
+    const { turnIndex, log } = gameState(game.log);
+    if (msg.expect.turn !== turnIndex - 1) return false;
+    const before = gameState({ ...log, turns: log.turns.slice(0, -1) });
+    // With fewer darts that phone didn't know yet that the turn was full: then it was thrown in the middle of it.
+    const isFull = this.goesOver(room, before) && msg.expect.darts === dartsIn(before.log.turns.at(-1)!);
+    return isFull && !this.partOf(room, board).cameras.mayBeFromBefore(msg.dart, before);
   }
 
   /**
@@ -1009,6 +1099,8 @@ export class Hub {
         members: new Map(),
         game: g ? { id: g.id, log: g.log } : null,
         parts: new Map(),
+        thereAt: new Map(),
+        openedAt: this.now(),
         held: [],
         seq: this.now(),
         visitSince: this.now(),
@@ -1313,11 +1405,18 @@ export class Hub {
       if (this.rooms.get(room.code) !== room || room.computer !== computer || computer.timerFor !== timerFor) return;
       delete computer.timerFor;
       const isDone = this.quietly(() => (waits ? this.stopWaiting(room) : this.computerPlays(room)));
-      if (isDone) return;
-      // When something happens in the room it goes on sooner.
-      computer.timer = setTimeout(() => this.letComputerPlay(room), TRY_AGAIN_MS);
-      computer.timer.unref();
+      if (!isDone) this.letComputerTryAgain(room);
     }, ms);
+    computer.timer.unref();
+  }
+
+  /** When something happens in the room it goes on sooner. */
+  private letComputerTryAgain(room: Room): void {
+    const { computer } = room;
+    if (!computer) return;
+    computer.timer = setTimeout(() => {
+      if (!this.quietly(() => this.letComputerPlay(room))) this.letComputerTryAgain(room);
+    }, TRY_AGAIN_MS);
     computer.timer.unref();
   }
 
@@ -1720,15 +1819,27 @@ export class Hub {
     room.toldTest = this.isTestEvening(room);
     room.toldVideos = new Map(room.videos);
     const boards = this.boardsOf(room);
-    const about = (board?: number): ServerMessage => ({
+    const asking = [...room.members.values()].flatMap(({ member, asks }) => {
+      if (asks === undefined) return [];
+      const from = this.whoAnswers(room, asks);
+      return [{ id: member.clientId, asks: { board: asks, ...(from !== undefined && { from }) } }];
+    });
+    /** With the questions that this one can answer, and its own. */
+    const membersFor = (me: Member): Member[] =>
+      this.membersOf(room, me.board).map((m) => {
+        const q = asking.find((a) => a.id === m.clientId);
+        const isForMe = q && (q.id === me.clientId || (canAnswer(me) && me.board === q.asks.from));
+        return isForMe ? { ...m, asks: q.asks } : m;
+      });
+    const about = (me?: Member): ServerMessage => ({
       type: "members",
-      members: this.membersOf(room, board),
+      members: me ? membersFor(me) : this.membersOf(room),
       ...(room.toldTest && { testEvening: true }),
       ...(boards && { boards }),
     });
     if (!boards) return this.broadcast(room, about());
     for (const device of room.members.values()) {
-      const message = about(device.member.board);
+      const message = about(device.member);
       // Even without news in it, the moment would tell that something changed in the other home.
       const told = JSON.stringify(message);
       if (told === device.toldMembers) continue;
@@ -1751,6 +1862,9 @@ export class Hub {
     }
   }
 }
+
+/** Whether a person at this device can say who belongs at its board. A camera phone looks at the board. */
+const canAnswer = (m: Member): m is Member & { board: number } => m.board !== undefined && m.role !== "camera";
 
 /** Whether more than one person throws at this board. Otherwise there is no doubt who threw a dart. */
 const hasPeople = ({ config }: GameLog, board: number | undefined) =>

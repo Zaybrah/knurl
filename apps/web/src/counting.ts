@@ -2,7 +2,6 @@ import type { CameraStatus, Member } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import { isComputer, type GameState, type Segment } from "@knurl/rules";
 import { useEffect, useRef, useState } from "react";
-import { cameraSays, type ComputersTurn } from "./computersTurn";
 import { CHECK_DARTS } from "./format";
 import { notAddedText } from "./notAdded";
 import type { ShownStatus } from "./shownStatus";
@@ -59,6 +58,12 @@ export function countedAfter(
   if (e.type === "dart") return { darts: [...darts, place], game: place?.game ?? game, upTo: place };
   // When it starts, it looks from scratch: what is still in the board is new to it.
   return e.type === "takeout" || e.status === "starting" ? { darts: [], game, upTo } : before;
+}
+
+/** What it counted since the last empty board is of this turn, also when that hadn't begun yet. */
+export function countedIn(before: Counted, turn: number): Counted {
+  const to = (d: Place | null) => d && { ...d, turn };
+  return { ...before, darts: before.darts.map(to), upTo: to(before.upTo) };
 }
 
 /** A person took out what was never a dart. `left`: how many the visit has now. Another camera can have counted that one. */
@@ -199,6 +204,9 @@ export function stillThere({ over, darts, connected }: Hands & { darts: number }
   return { status: "Board empty?", line, unsure: true, isEmpty: true, stuck: true, always: true };
 }
 
+/** What the page says while nothing that is thrown here counts. */
+export type Away = Pick<CountingText, "line"> & { status: string };
+
 /** What the page says during a game: whether a dart counts now, and if not, why and what to do. See `text`. */
 export function countingText(now: Parameters<typeof text>[0] & Hands): CountingText {
   const said = text(now);
@@ -214,8 +222,8 @@ export function countingText(now: Parameters<typeof text>[0] & Hands): CountingT
  * for a minute of this game. `missed`: see missedVisit. `hint`: what would make the camera see better. `maybeOut`: it asks
  * whether the darts are out. `doubtsTwenty`: it isn't sure which number is the 20, so nothing counts. `leftToPeople`: it
  * counts nothing in this turn (see EmptyFirst). `anotherCounts`: another camera does (see countsTurn). `missing`: it left out
- * a dart (see dartMissing). `notAdded`: darts that waited for a connection and were refused. `computer`: what the
- * computer does, when it is up. `players`: how many play.
+ * a dart (see dartMissing). `notAdded`: darts that waited for a connection and were refused. `away`: what to say while the
+ * computer or the other home is up.
  */
 function text({
   status,
@@ -237,8 +245,7 @@ function text({
   maybeOut,
   missing,
   notAdded,
-  computer,
-  players,
+  away,
 }: {
   status: ShownStatus;
   doubtsTwenty: boolean;
@@ -259,16 +266,14 @@ function text({
   maybeOut: boolean;
   missing: boolean;
   notAdded: readonly Segment[] | null;
-  computer: ComputersTurn | null;
-  players: number;
+  away: Away | null;
 }): CountingText {
   if (doubtsTwenty)
-    return { status: CHECK_THE_20, line: `${PRESS_HERE}${over || computer ? "" : " Until then, tap your darts."}` };
-  if (computer) {
-    const { status: says, line } = cameraSays(computer, players);
+    return { status: CHECK_THE_20, line: `${PRESS_HERE}${over || away ? "" : " Until then, tap your darts."}` };
+  if (away) {
     // Without a view of the board that comes first.
-    if (status !== "ready" && status !== "starting") return line === undefined ? {} : { line };
-    return { status: status === "ready" ? says : "Starting", line, unsure: true };
+    if (status !== "ready" && status !== "starting") return away.line === undefined ? {} : { line: away.line };
+    return { status: status === "ready" ? away.status : "Starting", line: away.line, unsure: true };
   }
   if (status === "starting" || (status === "ready" && waiting && settling))
     return { status: "Starting", line: `Darts don't count yet.${over ? "" : " Tap them below."}`, unsure: true };

@@ -1,7 +1,7 @@
 /** Making a match between two homes, moving there and back, and stopping, through the app as a page does it. */
 import type { AddressInfo } from "node:net";
 import { PROTOCOL_VERSION, type ServerMessage } from "@knurl/protocol";
-import { newGame } from "@knurl/rules";
+import { newGame, throwDart } from "@knurl/rules";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { buildApp } from "./app";
@@ -315,6 +315,58 @@ describe("stopping", () => {
     home.send({ type: "game.abandon" });
     await home.all();
     expect((await g.make("HOME")).room).not.toBe(room);
+  });
+});
+
+describe("past games", () => {
+  /** One game at home, and one with Bob. */
+  const played = async () => {
+    const g = await setup();
+    const log = (players: string[]) => throwDart(newGame({ ...x01, players } as never), { segment: "T20" });
+    g.store.startGame("HOME", "own", log(["Ann", "Cas"]), null);
+    g.store.dismissGame("HOME", "own", true);
+    g.clock.now += 1000;
+    const match = await g.both();
+    g.store.startGame(match.room, "two", log(["Ann", "Bob"]), null);
+    g.store.dismissGame(match.room, "two", true);
+    const get = async (url: string) => {
+      const res = await g.app.inject({ url: `/api/rooms/${url}` });
+      return { status: res.statusCode, body: res.json<Record<string, unknown>>() };
+    };
+    const list = async (room: string) => (await get(`${room}/games`)).body["games"] as { id: string }[];
+    return { ...g, ...match, get, list };
+  };
+
+  it("of the match show in the first home's own room too, also when it is over", async () => {
+    const g = await played();
+    const now = async () => [await g.list("HOME"), await g.list(g.room)];
+    const both = [[{ id: "two", twoHomes: true }, { id: "own" }], [{ id: "two" }]];
+    expect(await now()).toMatchObject(both);
+    for (const list of await now()) expect(list.at(-1)).not.toHaveProperty("twoHomes");
+    await g.ask("/stop", { room: g.room, key: g.key });
+    expect(await now()).toMatchObject(both);
+    expect(await g.get("HOME/games/two")).toMatchObject({ status: 200, body: { id: "two", twoHomes: true } });
+  });
+
+  it("count in the statistics there", async () => {
+    const g = await played();
+    const darts = async (room: string) => (await g.get(`${room}/players/ann/stats`)).body["x01"];
+    expect(await darts("HOME")).toMatchObject({ games: 2, darts: 2 });
+    expect(await darts(g.room)).toMatchObject({ games: 1, darts: 1 });
+  });
+
+  it("and nothing of that own room shows in the match, or in another room", async () => {
+    const g = await played();
+    expect((await g.get(`${g.room}/games/own`)).status).toBe(404);
+    expect((await g.get(`${g.room}/players/cas/stats`)).body["x01"]).toMatchObject({ games: 0 });
+    g.store.createRoom("OTHER");
+    expect(await g.list("OTHER")).toEqual([]);
+    for (const id of ["own", "two"]) expect((await g.get(`OTHER/games/${id}`)).status).toBe(404);
+    // Nor does the first match see the games of the next one.
+    await g.ask("/stop", { room: g.room, key: g.key });
+    const next = await g.make("HOME");
+    expect(await g.list(next.room)).toEqual([]);
+    expect((await g.get(`${next.room}/games/two`)).status).toBe(404);
   });
 });
 

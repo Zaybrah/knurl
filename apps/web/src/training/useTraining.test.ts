@@ -1,3 +1,4 @@
+import type { ServerMessage } from "@knurl/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { picturesText } from "../components/Bars";
 import { whereLogGoes } from "../components/CameraLogPanel";
@@ -646,6 +647,19 @@ describe("the camera log", () => {
     expect(heard()).toEqual(["log state 3"]);
     await t.training.turn(true);
     expect(heard()).toEqual(["log state 4"]);
+  });
+
+  it("knows at which board it is before its code was loaded", async () => {
+    const t = start();
+    t.training.log.received({ type: "welcome" } as ServerMessage);
+    t.training.log.received({ type: "state", seq: 1, game: null });
+    await t.training.start();
+    // First where it is: without that every turn is one of the other home.
+    expect(t.said.filter((s) => /received|^log (welcome|state)/.test(s))).toEqual([
+      "log welcome",
+      "received",
+      "log state 1",
+    ]);
   });
 
   it("follows the answer that someone gives in another tab, and keeps the session", async () => {

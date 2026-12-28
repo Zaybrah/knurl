@@ -10,9 +10,11 @@ import {
   type Role,
   type ServerMessage,
 } from "@knurl/protocol";
-import { windowState, type GameState } from "@knurl/rules";
+import { windowState, type GameState, type Segment } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
+import { matchKey } from "./matchKey";
 import { notAddedAfter, type NotAdded } from "./notAdded";
 import { expectFrom, withPending, type Expect, type QueueInput, type QueuedCommand } from "./pending";
 
@@ -27,11 +29,22 @@ export interface PendingEntry {
   waited?: true;
 }
 
+/** `away`: nothing counts here now, because the computer or the other home is up. */
+export interface Ahead {
+  game: GameState;
+  expect: Expect;
+  seq: number;
+  testEvening: boolean;
+  away: boolean;
+}
+
 /** Queued commands the server refused, with its reason. A new object for every refusal. */
 export interface Dropped {
   commands: QueuedCommand[];
   message: string;
 }
+
+type StateMessage = Extract<ServerMessage, { type: "state" }>;
 
 export interface RoomConnection {
   status: ConnectionStatus;
@@ -41,8 +54,18 @@ export interface RoomConnection {
   /** People score by hand here, and what a camera sees doesn't count. */
   testEvening: boolean;
   snapshot: GameSnapshot | null;
-  /** The turn in which the cameras saw a fourth dart, so one of its three is probably wrong. */
+  /** Where this device is, in a match between two homes. */
+  board: number | undefined;
+  /** Both boards with their names, in the room of such a match. */
+  boards: readonly { board: number; name: string }[] | null;
+  /** What waits at this board for a turn that hasn't begun, because the other home is up. */
+  held: StateMessage["held"] | null;
+  /** A camera at this board still sees the darts of a turn that is over. */
+  dartsLeft: boolean;
+  /** The turn at this board in which the cameras saw a fourth dart, so one of its three is probably wrong. */
   fourthDart: number | null;
+  /** In a match between two homes: what they saw it hit. */
+  fourthHit: Segment | null;
   /** The turn of which a camera asks whether its darts are out: it won't end by itself. */
   dartsOut: number | null;
   /** The computer's turn, when it hasn't begun because a camera still sees the darts of the turn before. */
@@ -65,7 +88,7 @@ export interface RoomConnection {
    * moment of the call, so commands queued one right after another (two darts a detector saw in one frame)
    * each get their own position. `seq`: the last state the server sent. Null before the first state.
    */
-  ahead: () => { game: GameState; expect: Expect; seq: number; testEvening: boolean } | null;
+  ahead: () => Ahead | null;
   /** Which turn it is in `ahead`: false without a game, null before the first state, when nobody knows yet. */
   turn: () => string | false | null;
   /** Takes back the last queued command if it was never sent (undo while offline). */
@@ -120,6 +143,16 @@ const CONNECT_LIMIT_MAX_MS = 30_000;
 /** The server checks at most this many ops from a hello's pending list. */
 const PENDING_IN_HELLO = 64;
 
+/** Between two homes each one can have such a turn: the last one that was played at this board. */
+function fourthAt({ game, fourthDarts }: StateMessage, board: number | undefined) {
+  if (!game) return undefined;
+  const { config, summary } = game;
+  const count = config.players.length;
+  const boardAt = (turn: number) =>
+    config.boards?.[(((summary.currentPlayer - (summary.turnIndex - turn)) % count) + count) % count];
+  return fourthDarts?.find((f) => boardAt(f.turn) === board);
+}
+
 /** The id of every undo, to know the answer to one. */
 export const UNDO = "undo";
 
@@ -134,8 +167,14 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [members, setMembers] = useState<Member[]>([]);
   const [testEvening, setTestEvening] = useState(false);
   const [fourthDart, setFourthDart] = useState<number | null>(null);
+  const [fourthHit, setFourthHit] = useState<Segment | null>(null);
   const [dartsOut, setDartsOut] = useState<number | null>(null);
   const [waitsForDarts, setWaitsForDarts] = useState<number | null>(null);
+  const [board, setBoard] = useState<number | undefined>(undefined);
+  const boardRef = useRef<number | undefined>(undefined);
+  const [boards, setBoards] = useState<RoomConnection["boards"]>(null);
+  const [held, setHeld] = useState<StateMessage["held"] | null>(null);
+  const [dartsLeft, setDartsLeft] = useState(false);
   const testRef = useRef(false);
   const [clientId, setClientId] = useState<string | null>(null);
   const [snapshot, setSnapshotState] = useState<GameSnapshot | null>(null);
@@ -236,6 +275,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           .filter((e) => e.sent)
           .slice(-PENDING_IN_HELLO)
           .map((e) => e.command.op);
+        const key = matchKey(code);
         socket.send(
           JSON.stringify({
             type: "hello",
@@ -243,6 +283,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             room: code,
             role,
             ...(ops.length && { pending: ops }),
+            ...(key && { key }),
           }),
         );
       };
@@ -256,9 +297,12 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
         if (m.type === "welcome") {
           retries = 0;
           setClientId(m.clientId);
+          boardRef.current = m.board;
+          setBoard(m.board);
           setStatus("open");
         } else if (m.type === "members") {
           setMembers(m.members);
+          setBoards(m.boards ?? null);
           testRef.current = m.testEvening === true;
           setTestEvening(testRef.current);
         } else if (m.type === "state") {
@@ -270,7 +314,11 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           if (done.size) commit(pendingRef.current.filter((x) => !done.has(x.command.op)));
           seqRef.current = m.seq;
           setSnapshot(m.game);
-          setFourthDart(m.fourthDart ?? null);
+          const fourth = fourthAt(m, boardRef.current);
+          setFourthDart(m.fourthDart ?? fourth?.turn ?? null);
+          setFourthHit(fourth?.dart.segment ?? null);
+          setHeld(m.held ?? null);
+          setDartsLeft(boardRef.current !== undefined && m.dartsLeft?.includes(boardRef.current) === true);
           setDartsOut(m.dartsOut ?? null);
           setWaitsForDarts(m.waitsForDarts ?? null);
           if (!synced.current) {
@@ -376,6 +424,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
 
   const queue = useCallback<RoomConnection["queue"]>(
     (command, expect) => {
+      // Without a board nobody knows for whom it is.
+      if (snapshotRef.current?.config.boards && boardRef.current === undefined) return false;
       if (pendingRef.current.length >= MAX_QUEUED) return false;
       const op = newOp();
       // Chained to the command before it in the queue, so a refusal there refuses this one too.
@@ -402,8 +452,12 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     const { game } = withPending(
       s,
       pendingRef.current.map((e) => e.command),
+      boardRef.current,
     );
-    return { game, expect: expectFrom(s.id, game), seq: seqRef.current, testEvening: testRef.current };
+    return {
+      ...{ game, expect: expectFrom(s.id, game), seq: seqRef.current, testEvening: testRef.current },
+      away: isAway(game, boardRef.current),
+    };
   }, []);
 
   const turn = useCallback(() => {
@@ -426,7 +480,12 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     members,
     testEvening,
     snapshot,
+    board,
+    boards,
+    held,
+    dartsLeft,
     fourthDart,
+    fourthHit,
     dartsOut,
     waitsForDarts,
     game,

@@ -5,7 +5,7 @@ import { isSegment, type Dart } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
-import { cameraSays, computersTurn, doubleTap, isComputersTurn } from "../computersTurn";
+import { cameraSays, computersTurn, doubleTap } from "../computersTurn";
 import { cameraModelDetector, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
@@ -16,11 +16,12 @@ import { NotRight } from "../components/NotRight";
 import { RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
-import { countedAfter, NOTHING_COUNTED, placeOf, withoutOne } from "../counting";
+import { countedAfter, countedIn, NOTHING_COUNTED, placeOf, withoutOne } from "../counting";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
+import { elsewhereSays, isElsewhere, LEG_OVER } from "../elsewhere";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
-import { currentTurn, slotsFor, visitTotal } from "../format";
+import { CHECK_DARTS, currentTurn, slotsFor, turnAt, visitTotal } from "../format";
 import { LightMeter, TIP_EVERY_MS } from "../light";
 import { logAbout } from "../logAbout";
 import { whatHappened } from "../happened";
@@ -28,6 +29,7 @@ import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
 import { OnTv } from "../tvCamera/onTv";
 import { Twenty } from "../twenty";
+import { cut } from "../askFirst";
 import { AsideDart } from "../asideDart";
 import { sizeAtMost, sizeNow } from "../cameraSize";
 import { useCameraStatus } from "../useCameraStatus";
@@ -100,8 +102,9 @@ export function Camera({ code }: { code: string }) {
     return withPending(
       snapshot,
       shown.map((e) => e.command),
+      room.board,
     ).game;
-  }, [snapshot, pending, manual]);
+  }, [snapshot, pending, manual, room.board]);
   useScoringFirst(training, pending.length > 0, game);
   useInRoom(training, room);
   useWakeLock(true);
@@ -133,6 +136,7 @@ export function Camera({ code }: { code: string }) {
     () => ({
       visitOver: () => setCounted((c) => countedAfter(c, "over")),
       visitBack: () => setCounted((c) => countedAfter(c, "back")),
+      goesOn: (turn: number) => setCounted((c) => countedIn(c, turn)),
       noDart: (_: unknown, left: number) => {
         const now = ahead();
         if (now) setCounted((c) => withoutOne(c, now.expect, left));
@@ -169,6 +173,10 @@ export function Camera({ code }: { code: string }) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
+  const viewGoesOn = useMemo(
+    () => ({ visitOver: () => undefined, visitBack: () => undefined, goesOn: modelViews.goesOn }),
+    [modelViews],
+  );
   const emptyFirst = useMemo(() => {
     const onWait = (start: number | null) => {
       setWaiting(start);
@@ -186,10 +194,10 @@ export function Camera({ code }: { code: string }) {
       () => (ahead()?.testEvening ? false : turn()),
       onWait,
       modelViews.emptyBoard,
-      // The computer's darts were never in the board, and its turn is never left to people.
+      // Those of the computer or the other home were never in this board, and such a turn is never left to people.
       () => {
         const now = ahead();
-        return now && !isComputersTurn(now.game) ? now.expect.darts : 0;
+        return now && !now.away ? now.expect.darts : 0;
       },
       onLeft,
     );
@@ -228,7 +236,7 @@ export function Camera({ code }: { code: string }) {
             // get the wrong numbers.
             training?.look(result, counts && picture.isSame() ? frame : null, () => {
               const now = ahead();
-              if (!now || now.game.finished || isComputersTurn(now.game)) return null;
+              if (!now || now.game.finished || now.away) return null;
               return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
             });
             if (!log.current().recording && !training?.current().logging) return;
@@ -298,7 +306,7 @@ export function Camera({ code }: { code: string }) {
         board.event(e, counts);
         // A dart that was set aside after a takeout is of the turn after that, which `ahead` knows already.
         const now = e.type === "dart" ? picture.place() : ahead();
-        const asks = counts && now && !now.testEvening && !isComputersTurn(now.game);
+        const asks = counts && now && !now.testEvening && !now.away;
         aside.event(e, asks ? now.expect : null);
         if (counts) count(e);
       },
@@ -325,7 +333,10 @@ export function Camera({ code }: { code: string }) {
     drawingFailed,
     training,
   ]);
-  useEffect(() => ends.follow(model, emptyFirst, drawn, countedVisit), [ends, model, emptyFirst, drawn, countedVisit]);
+  useEffect(
+    () => ends.follow(model, emptyFirst, drawn, countedVisit, viewGoesOn),
+    [ends, model, emptyFirst, drawn, countedVisit, viewGoesOn],
+  );
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
   useEffect(() => (looking ? () => training?.release() : undefined), [looking, training]);
@@ -375,7 +386,10 @@ export function Camera({ code }: { code: string }) {
   useEffect(() => onTv.camera(looking, seen), [onTv, looking, seen]);
   useEffect(() => () => onTv.close(), [onTv]);
 
-  const fix = useFixDart(room, game, true);
+  const elsewhere = game !== null && isElsewhere(game, room.board);
+  /** A turn at this board that is over, with a dart that is probably wrong. The other home is up already. */
+  const check = elsewhere && room.fourthDart !== null && turnAt(game, room.fourthDart) ? room.fourthDart : null;
+  const fix = useFixDart(room, game, true, check);
   /** Null: it was never a dart. */
   const answer = (dart: Dart | null) => {
     // The row that had the focus goes.
@@ -388,7 +402,8 @@ export function Camera({ code }: { code: string }) {
   };
 
   const computer = computersTurn(game, room.waitsForDarts);
-  const isNextLeg = computer === "won";
+  // Either home can start the next leg.
+  const isNextLeg = computer === "won" || (elsewhere && room.board !== undefined && game.legWinner !== null);
   const afterNextLeg = useMemo(() => doubleTap(), []);
   useEffect(() => (isNextLeg ? afterNextLeg.begins : undefined), [isNextLeg, afterNextLeg]);
 
@@ -396,6 +411,23 @@ export function Camera({ code }: { code: string }) {
     return <RoomUnavailable code={code} status={room.status} />;
   const players = game?.log.config.players ?? [];
   const current = game && !game.finished ? currentTurn(game) : undefined;
+  const away = computer
+    ? cameraSays(computer, players.length)
+    : !elsewhere
+      ? null
+      : isNextLeg
+        ? LEG_OVER
+        : check !== null
+          ? { status: CHECK_DARTS, line: "Wrong one? Tap it." }
+          : elsewhereSays(room);
+  /** What somebody fixes in a turn that is over goes first. */
+  const says =
+    check !== null && fix.onCamera
+      ? fix.onCamera
+      : check !== null && away
+        ? // No name stands beside those darts here.
+          { ...away, line: `${cut(players[turnAt(game!, check)!.player]!)}'s darts. ${away.line}` }
+        : away;
   const connected = room.status === "open";
 
   // Not `useModel`: a phone that scores with the model doesn't show the tapping page first while it checks for it.
@@ -417,28 +449,31 @@ export function Camera({ code }: { code: string }) {
       </select>
     </label>
   );
-  const choose = (index: number) => fix.choose({ game: snapshot!.id, turn: game!.turnIndex, index });
+  const choose = (index: number) => fix.choose({ game: snapshot!.id, turn: check ?? game!.turnIndex, index });
   const notRight = game?.finished && (
     <NotRight game={game} fix={fix} says={fix.fixed?.text ?? null} connected={connected} onChoose={choose} />
   );
-  const canTap = connected && computer === null;
+  const canTap = connected && away === null;
+  const canAim = canTap || (connected && fix.selected !== null);
+  // The darts of the other home aren't in this board.
+  const shown = check !== null ? turnAt(game!, check) : elsewhere ? undefined : current;
   const scoring = game && !game.finished && (
     <>
       <div className="camera-slots">
         <DartSlots
-          darts={slotsFor(current, game.kind)}
-          total={visitTotal(current)}
-          current={game.turnClosed ? undefined : current?.darts.length}
+          darts={slotsFor(shown, game.kind)}
+          total={visitTotal(shown)}
+          current={game.turnClosed || elsewhere ? undefined : current?.darts.length}
           selected={fix.selected?.index}
-          onSlotClick={canTap ? choose : undefined}
-          label="This visit"
+          onSlotClick={canTap || (connected && check !== null) ? choose : undefined}
+          label={check === null ? "This visit" : "Your last visit"}
         />
       </div>
-      <div className="remote-board" aria-disabled={!canTap}>
+      <div className="remote-board" aria-disabled={!canAim}>
         <Board
-          onSelect={canTap ? (s) => tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
+          onSelect={canAim ? (s) => tap({ segment: s.segment, x: s.x, y: s.y }) : undefined}
           // Not while somebody fixes a dart: that can be another one.
-          hit={current?.darts.at(-1) && !fix.selected ? [current.darts.at(-1)!.segment] : []}
+          hit={shown?.darts.at(-1) && !fix.selected ? [shown.darts.at(-1)!.segment] : []}
           label={
             fix.selected
               ? `Dartboard. Tap where dart ${fix.selected.index + 1} landed.`
@@ -454,9 +489,9 @@ export function Camera({ code }: { code: string }) {
             Miss
           </Button>
           <Button
-            variant={isNextLeg || computer === "waits" || (game.turnClosed && !computer) ? "primary" : "secondary"}
+            variant={isNextLeg || computer === "waits" || (game.turnClosed && !away) ? "primary" : "secondary"}
             onClick={() => !fix.isSettling() && (isNextLeg || afterNextLeg.isOver()) && manual.takeout()}
-            disabled={!connected || (computer !== null && computer !== "waits" && !isNextLeg)}
+            disabled={!connected || (away !== null && computer !== "waits" && !isNextLeg)}
           >
             {isNextLeg ? "Next leg" : "Darts out"}
           </Button>
@@ -483,9 +518,10 @@ export function Camera({ code }: { code: string }) {
         waiting={waiting}
         leftToPeople={leavesTurn !== null}
         missesDart={missesDart !== null}
-        fixing={current && !computer ? fix.onCamera : null}
+        fixing={current && (!away || check !== null) ? fix.onCamera : null}
         notRight={notRight}
-        computer={computer}
+        away={away}
+        player={check === null ? null : shown!.player}
         onUnavailable={setUnavailable}
         onAsksDartsOut={setAsksDartsOut}
         onAsksEmpty={setAsksEmpty}
@@ -540,17 +576,15 @@ export function Camera({ code }: { code: string }) {
           <div>
             {/* What somebody fixes stands in its place, so that nothing moves. */}
             <h2 className="remote-name" data-testid="camera-player" id="camera-says" tabIndex={-1}>
-              {computer
-                ? cameraSays(computer, players.length).status
-                : (fix.onCamera?.status ?? `${players[game.currentPlayer]} to throw`)}
+              {says ? says.status : (fix.onCamera?.status ?? `${players[game.currentPlayer]} to throw`)}
             </h2>
-            {computer && (
+            {says && (
               <p className="does-it-count" role="status">
-                {cameraSays(computer, players.length).line}
+                {says.line}
               </p>
             )}
             <p className="k-sr" role="status">
-              {!computer && fix.onCamera && `${fix.onCamera.status}. ${fix.onCamera.line}`}
+              {!away && fix.onCamera && `${fix.onCamera.status}. ${fix.onCamera.line}`}
             </p>
           </div>
           {scoring}

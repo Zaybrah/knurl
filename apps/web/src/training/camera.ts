@@ -23,10 +23,13 @@ const APP = __KNURL_VERSION__.replace(/[^\w.-]/g, "-").slice(0, 40);
 const canvasOf = (side: number) => Object.assign(document.createElement("canvas"), { width: side, height: side });
 
 /** The visit someone changed with this, when that is the one that is being played. Not what a camera did itself. */
-export function changedByPerson(m: ServerMessage): Place | null {
+export function changedByPerson(m: ServerMessage, board?: number): Place | null {
   if (m.type !== "state" || !m.game || !m.cause) return null;
   const { command: c, by } = m.cause;
-  const turn = m.game.summary.turnIndex;
+  const { config, summary } = m.game;
+  // Nothing changed in this board when the other home did it, or is up.
+  if (config.boards && (by.board !== board || config.boards[summary.currentPlayer] !== board)) return null;
+  const turn = summary.turnIndex;
   const changed =
     c.type === "visit" ||
     c.type === "undo" ||
@@ -50,6 +53,8 @@ export class TrainingCamera {
   /** Goes up when saving is turned off: a picture that is still being made then is thrown away. */
   private round = 0;
   private allowed = false;
+  /** Where this phone is, in a match between two homes. */
+  private board: number | undefined;
 
   constructor(
     private readonly room: string,
@@ -92,8 +97,9 @@ export class TrainingCamera {
   }
 
   received(m: ServerMessage): void {
+    if (m.type === "welcome") this.board = m.board;
     this.guard(() => {
-      const place = changedByPerson(m);
+      const place = changedByPerson(m, this.board);
       if (place) this.chooser.person(place, performance.now());
     });
   }
@@ -162,7 +168,16 @@ export class TrainingCamera {
             if (round !== this.round) return;
             return this.outbox.add({
               info: {
-                ...{ room: this.room, game, turn, ...(dart !== undefined && { dart }), why, moved, deletes },
+                ...{
+                  room: this.room,
+                  ...(this.board && { atBoard: this.board }),
+                  game,
+                  turn,
+                  ...(dart !== undefined && { dart }),
+                  why,
+                  moved,
+                  deletes,
+                },
                 // Every picture of the whole view goes without points: that is how the owner finds them.
                 board: whole
                   ? null

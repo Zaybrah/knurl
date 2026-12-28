@@ -60,9 +60,10 @@ export interface Detector<Video = unknown> {
   stop(): Promise<void>;
   /**
    * A person ended the visit. What is in the board now is old: it isn't counted again while it stays there. `early`: it was
-   * a turn in which nothing counts, and a dart that was thrown in it is set aside (see `aside`).
+   * a turn in which nothing counts, and a dart that was thrown in it is set aside (see `aside`). `landing`: one that it has
+   * only just begun to see isn't, because that is of the visit that begins.
    */
-  visitOver?(early?: boolean): void;
+  visitOver?(early?: boolean, landing?: boolean): void;
   /** That was undone: the darts are those of the visit again. */
   visitBack?(): void;
   /**
