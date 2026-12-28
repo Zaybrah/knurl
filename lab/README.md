@@ -63,4 +63,4 @@ A result also says which version of the detector and of the rules made it. Resul
 ## Photos that it reads
 
 - **Photos that a person marked:** a folder with `labels.json` and `photos/<id>.jpeg`. See `src/sources/marked-photos.ts`.
-- **The test photos of [DeepDarts](https://dx.doi.org/10.21227/05e7-xs69)** (William McNally, CC BY 4.0), exported with `python make_samples.py --n_d1 2000 --n_d2 150 --out <folder outside the repository>` in `spike/detection`.
+- **The test photos of [DeepDarts](https://dx.doi.org/10.21227/05e7-xs69)** (William McNally, CC BY 4.0), exported with `python make_samples.py --n_d1 2000 --n_d2 150 --out <folder outside the repository>` in `spike/detection`. Many of them show the same turn with one dart more, so they say less than so many separate turns would.
