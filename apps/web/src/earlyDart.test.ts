@@ -58,7 +58,7 @@ async function setup({ players = ["Ann", "Computer"], startScore = 501, legs = 1
       },
     },
   });
-  ends.follow({ visitOver: (e) => model.visitOver!(e), visitBack: () => model.visitBack!() }, first);
+  ends.follow({ visitOver: (...how) => model.visitOver!(...how), visitBack: () => model.visitBack!() }, first);
   const says = (cause?: object) => {
     const m = { type: "state", seq: ++seq, game: toSnapshot("g", log), ...(cause && { cause }) } as ServerMessage;
     ends.received(m);

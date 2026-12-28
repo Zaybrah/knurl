@@ -225,6 +225,12 @@ test("the camera page shows whose darts those are, and asks for the missing one 
   await expect(p.line).toHaveText("Press the score of the missing dart.");
   await expect(p.camera.getByRole("button", { name: /^No dart/ })).toHaveCount(0);
   await p.shot("fourth-missing");
+  // Without a connection nothing can be fixed, and the board looks like that.
+  const board = p.camera.locator(".remote-board");
+  await expect(board).toHaveAttribute("aria-disabled", "false");
+  await p.camera.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(board).toHaveAttribute("aria-disabled", "true");
+  await expect(board).toHaveAttribute("aria-disabled", "false", { timeout: 10_000 });
   await p.camera.locator(".fix-row").getByRole("button").first().click();
   await expect(p.tv.getByTestId("score-0")).toHaveText("432");
   // Back to who is up.

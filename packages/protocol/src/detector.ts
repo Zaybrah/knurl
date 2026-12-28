@@ -230,8 +230,10 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       stopCurrent?.();
       return Promise.resolve();
     },
-    visitOver: (early = false) => {
-      current?.visitOver(early);
+    visitOver: (early = false, landing = false) => {
+      current?.visitOver(early, landing);
+      // What only the next picture shows is of the next visit too.
+      if (landing) return;
       // Without a picture since the end before, what the next one shows can be from before that.
       endedEarly = early && (ended === 0 || endedEarly);
       ended++;

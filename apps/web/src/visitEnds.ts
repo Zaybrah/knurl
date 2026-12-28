@@ -19,6 +19,8 @@ interface Turn {
   isComputers: boolean;
   /** Where its player throws, in a match between two homes. */
   board: number | undefined;
+  /** Nobody can throw in it any more. */
+  isClosed: boolean;
   /** Somebody can start the next leg. */
   isLegOver: boolean;
 }
@@ -28,6 +30,7 @@ const turnOf = ({ id, config, summary }: GameSnapshot): Turn => ({
   turn: summary.turnIndex,
   isComputers: !summary.finished && isComputer(config, summary.currentPlayer),
   board: config.boards?.[summary.currentPlayer],
+  isClosed: summary.turnClosed,
   isLegOver: summary.legWinner !== null,
 });
 
@@ -57,18 +60,21 @@ export function visitEnds() {
   let myBoard: number | undefined;
   /** The turn at this board for which the server holds something. */
   let held: number | undefined;
-  /** The turn that has just begun after one of the other home, with nothing that waited for it. */
+  /** The last turn that began after one of the other home, with nothing that waited for it. */
   let began: number | null = null;
   let heard = false;
-  /** `early`: nobody has thrown in the turn that begins, so a dart that this one counted since the visit before is missing. */
-  const end = (turn: number, early = false) => {
+  /**
+   * `early`: nobody has thrown in the turn that begins, so a dart that this one counted since the visit before is missing.
+   * `landing`: one that it is only just beginning to see is of the turn that begins.
+   */
+  const end = (turn: number, early = false, landing = false) => {
     // Darts that can be of an earlier turn are nobody's question.
     const sets = early && past === null && !counts.some((c) => c.isWaiting?.());
     unsure = false;
     past = null;
     // The first one: after two Nexts in a row, one undo doesn't bring the darts of this visit back.
     over ??= turn;
-    for (const c of counts) c.visitOver(sets);
+    for (const c of counts) c.visitOver(sets, landing);
   };
   /** Nobody at this board can throw in it. */
   const isAway = ({ isComputers, board }: Turn) => isComputers || board !== myBoard;
@@ -93,8 +99,6 @@ export function visitEnds() {
       const [before, wasHeld] = [now, held];
       now = m.game && turnOf(m.game);
       held = m.held?.turn;
-      const [justBegan, isNext] = [began, before !== null && now?.turn === before.turn + 1];
-      began = null;
       if (now?.game !== before?.game) over = past = null;
       // A dart that was thrown just before it isn't for this game, also when the camera needs one more look to count it.
       if (heard && now && now.game !== before?.game) for (const c of counts) c.newGame?.();
@@ -107,7 +111,9 @@ export function visitEnds() {
           for (const c of counts) c.goesOn?.(now.turn);
         } else {
           began = now.turn;
-          end(before.turn, isNext);
+          // In a turn that is full the next dart is for the one that begins, as the server sees it too.
+          const isFull = !before.isComputers && before.isClosed && !before.isLegOver;
+          end(before.turn, now.turn === before.turn + 1, isFull);
         }
         return;
       }
@@ -116,16 +122,12 @@ export function visitEnds() {
         return;
       }
       const { command, by, noDart } = m.cause;
-      // It was on its way when the turn of the other home was over, and the server counts it after all.
-      if (
-        command.type === "throw" &&
-        command.source !== "manual" &&
-        by.clientId === me &&
-        justBegan === now.turn &&
-        over === before.turn - 1
-      ) {
-        over = null;
-        for (const c of counts) c.visitBack();
+      // Seen in the last moment of the turn of the other home, and the server counts it in this one.
+      if (command.type === "throw" && command.source !== "manual" && by.clientId === me && began === now.turn) {
+        if (over !== null) {
+          over = null;
+          for (const c of counts) c.visitBack();
+        }
         for (const c of counts) c.goesOn?.(now.turn);
         return;
       }
