@@ -332,8 +332,8 @@ export async function buildApp(o: AppOptions) {
 
   const facts = new GameFactsCache();
 
-  /** What a list of past games shows about one: its settings, result and size, without the darts. */
-  const gameItem = (g: GameRecord) => {
+  /** What a list of past games of a room shows about one: its settings, result and size, without the darts. */
+  const gameItem = (g: GameRecord, room: string) => {
     const f = facts.get(g);
     return {
       id: g.id,
@@ -348,6 +348,8 @@ export async function buildApp(o: AppOptions) {
       darts: f.darts,
       createdAt: g.createdAt,
       updatedAt: g.updatedAt,
+      // It was played in the room of a match.
+      ...(g.room !== room && { twoHomes: true }),
     };
   };
 
@@ -355,7 +357,7 @@ export async function buildApp(o: AppOptions) {
     if (!readAllowed(req, reply)) return reply;
     const code = RoomCodeSchema.safeParse(req.params.code);
     if (!code.success || !store.roomExists(code.data)) return reply.code(404).send({ error: "Room not found" });
-    return { games: store.roomGames(code.data).map(gameItem) };
+    return { games: store.roomGames(code.data).map((g) => gameItem(g, code.data)) };
   });
 
   // A room's game, with each player's stats over the whole match (heatmap included). Only through its
@@ -363,9 +365,9 @@ export async function buildApp(o: AppOptions) {
   app.get<{ Params: { code: string; id: string } }>("/api/rooms/:code/games/:id", (req, reply) => {
     if (!readAllowed(req, reply)) return reply;
     const code = RoomCodeSchema.safeParse(req.params.code);
-    const g = code.success ? store.getGame(req.params.id) : undefined;
-    if (!code.success || !g || g.room !== code.data) return reply.code(404).send({ error: "Game not found" });
-    return { ...gameItem(g), stats: facts.get(g).stats };
+    const g = code.success ? store.roomGame(code.data, req.params.id) : undefined;
+    if (!code.success || !g) return reply.code(404).send({ error: "Game not found" });
+    return { ...gameItem(g, code.data), stats: facts.get(g).stats };
   });
 
   // Stats are per room: names are not accounts, so one "Ann" must not see another room's "Ann".

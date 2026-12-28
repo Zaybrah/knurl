@@ -27,6 +27,12 @@ interface GameRow {
   updated_at: number;
 }
 
+/**
+ * The games of a room, with those of its matches with another home. Never the other way round: whoever is in the room of a
+ * match sees only what was played there. Takes the code twice.
+ */
+const IN_ROOM = "(room = ? OR room IN (SELECT room FROM matches WHERE home = ?))";
+
 /** Player names are matched case-insensitively, including non-ASCII letters. */
 export const nameKey = (name: string) => name.trim().toLocaleLowerCase("en");
 
@@ -222,10 +228,17 @@ export class Store {
     return row && toRecord(row);
   }
 
+  /** A game that shows in this room. */
+  roomGame(room: string, id: string): GameRecord | undefined {
+    const row = this.db.prepare(`SELECT * FROM games WHERE id = ? AND ${IN_ROOM}`).get(id, room, room) as
+      GameRow | undefined;
+    return row && toRecord(row);
+  }
+
   roomGames(room: string, limit = 50): GameRecord[] {
     const rows = this.db
-      .prepare("SELECT * FROM games WHERE room = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
-      .all(room, limit) as unknown as GameRow[];
+      .prepare(`SELECT * FROM games WHERE ${IN_ROOM} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(room, room, limit) as unknown as GameRow[];
     return rows.map(toRecord);
   }
 
@@ -233,10 +246,10 @@ export class Store {
   playerGames(room: string, name: string, limit = 200): GameRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT g.* FROM games g JOIN game_players p ON p.game_id = g.id
-         WHERE g.room = ? AND p.name_key = ? ORDER BY g.created_at DESC, g.rowid DESC LIMIT ?`,
+        `SELECT * FROM games WHERE ${IN_ROOM} AND EXISTS (SELECT 1 FROM game_players WHERE game_id = games.id AND name_key = ?)
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
       )
-      .all(room, nameKey(name), limit) as unknown as GameRow[];
+      .all(room, room, nameKey(name), limit) as unknown as GameRow[];
     return rows.map(toRecord);
   }
 
