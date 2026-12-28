@@ -19,6 +19,9 @@ import { Twenty } from "./twenty";
 export const MODEL_URL = `/models/${manifest.file}`;
 /** The ONNX Runtime that this page uses now. */
 let runtime: Awaited<ReturnType<typeof loadRuntime>> | null = null;
+/** How often one broke. */
+const broke = { times: 0 };
+const ONLY_PROCESSOR = { executionProviders: ["wasm"] };
 
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
@@ -205,20 +208,22 @@ export function cameraModelDetector(
       ort,
       trackBoard: true,
       maxDarts: MAX_TIPS,
+      ...(broke.times > 1 && ONLY_PROCESSOR),
     }));
     void dropOldModels();
-    const looks = new Looks(async (why) => {
-      reportModelError("looking", loaded.backend, `${why}, so everything is loaded anew`);
+    const looks = new Looks(async (why, onlyProcessor) => {
+      reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
       try {
         const other = await loadRuntime(true);
-        await loaded.restart({ model: MODEL_URL, ort: other });
+        await loaded.restart({ model: MODEL_URL, ort: other, ...(onlyProcessor && ONLY_PROCESSOR) });
         runtime = other;
         isAnew = true;
         extra?.runtimeIsAnew();
       } catch (e) {
         reportModelError("loading it anew", loaded.backend, e);
+        throw e;
       }
-    });
+    }, broke);
     return fromFrameDetector<HTMLVideoElement>({
       id: MODEL_SOURCE,
       label: "Camera model",
@@ -226,7 +231,6 @@ export function cameraModelDetector(
       detector: {
         release: () => loaded.release(),
         async detect(video, stopped, busy) {
-          onPicture();
           // Rejects after a stop, so nothing below hears of an old frame.
           const failed = (e: unknown) => {
             if (!stopped?.()) reportModelError("looking at a frame", loaded.backend, e);
@@ -234,7 +238,10 @@ export function cameraModelDetector(
           };
           const r = await looks
             .take(
-              () => loaded.detect(video, { stopped, board: board() }),
+              () => {
+                onPicture();
+                return loaded.detect(video, { stopped, board: board() });
+              },
               () => stopped?.() ?? false,
             )
             .catch(failed);
