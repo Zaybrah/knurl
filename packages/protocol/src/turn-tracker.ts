@@ -86,8 +86,10 @@ interface Old extends Point {
 
 /** A place where a person said that something was never a dart. */
 interface Marked extends Point {
-  /** The surest that the model was of it. When the light changes that can go up slowly, and then this goes along. */
+  /** The surest that the model was of it. */
   confidence: number;
+  /** How sure it was of what it left out there in the last looks: 0 without. Real darts can be among those. */
+  lately: number[];
   /** When there was last a trace of it. */
   seenAt: number;
 }
@@ -300,9 +302,18 @@ export class TurnTracker {
     const mean = (of: (t: FrameDart) => number) => tips.reduce((sum, t) => sum + of(t), 0) / tips.length;
     const { x, y } = tips.length ? { x: mean((t) => t.boardX), y: mean((t) => t.boardY) } : place;
     const confidence = Math.max(this.o.minConfidence, sure, ...tips.map((t) => t.confidence));
-    this.marked.push({ x, y, confidence, seenAt: this.at });
+    this.marked.push({ x, y, confidence, lately: [], seenAt: this.at });
     // It isn't something that has to come out.
     this.recent = this.recent.map((r) => ({ ...r, tips: r.tips.filter((t) => !isThere(t)) }));
+  }
+
+  /**
+   * When the light changes, what is in a marked place can slowly get surer. The darts were just taken out, so what is still
+   * there now is that, unless somebody left a dart behind. At any other moment it can be a real dart that was left out, and going along with those would
+   * keep out more and more of them, without anybody hearing of it.
+   */
+  private followMarked(): void {
+    for (const m of this.marked) m.confidence = Math.max(m.confidence, ...m.lately);
   }
 
   /** The phone or the board stands elsewhere now: what looked like a dart from there needn't do so any more. */
@@ -327,7 +338,7 @@ export class TurnTracker {
         t.confidence < m.confidence + SURER &&
         !this.known.some((k) => dist(k, t) <= Math.min(dist(m, t), this.o.matchRadiusMm));
       const [nearest] = darts.filter(isIt).sort((a, b) => dist(m, a) - dist(m, b));
-      if (nearest) m.confidence = Math.max(m.confidence, nearest.confidence);
+      m.lately = [...m.lately, nearest?.confidence ?? 0].slice(-this.o.emptyFramesForTakeout);
       for (const t of [...(nearest ? [nearest] : []), ...others.filter(isIt)]) out.add(t);
     }
     return { darts: darts.filter((t) => !out.has(t)), others: others.filter((t) => !out.has(t)) };
@@ -440,6 +451,7 @@ export class TurnTracker {
         if (waits) this.newIsOld(next);
         const how = over ? { over: true as const } : !sure && { covered: true as const };
         events.push({ type: "takeout", ...how });
+        this.followMarked();
         this.tellAside(events);
       }
       return events;
