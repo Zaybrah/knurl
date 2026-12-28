@@ -177,16 +177,23 @@ export function answersFor(
 }
 
 /**
- * Whether a turn goes on without one of its darts: it was full or a bust, so it went over to the other board by itself, and
+ * Whether a turn goes on after a fix (`left`: with so many darts): it was full or a bust, so it went over to the other board by itself, and
  * nobody has thrown since. After a Next the rest of it was filled up with misses. `after`: with a miss in the place of
  * that dart. Without it that can still be a bust.
  */
-const comesBack = (game: GameState, { turn, player, darts }: TurnSummary, after: Pick<TurnSummary, "bust">) => {
+const comesBack = (
+  game: GameState,
+  { turn, player, darts }: TurnSummary,
+  after: Pick<TurnSummary, "bust"> & { win: unknown },
+  left: number,
+) => {
   const { boards } = game.log.config;
   return (
     boards !== undefined &&
-    darts.every((d) => !d.auto) &&
+    !darts.at(-1)?.auto &&
     !after.bust &&
+    !after.win &&
+    left < 3 &&
     turn === game.turnIndex - 1 &&
     boards[player] !== boards[game.currentPlayer] &&
     turnDarts(turnAt(game, game.turnIndex)!) === 0
@@ -206,9 +213,12 @@ export function outcome(
   const lost = known(() => dartsLostBy(window, turn, index, to));
   if (!after || !lost) return null;
   const before = turnAt(game, turn)!;
-  if (!to && comesBack(game, before, after)) {
-    const left = before.darts.filter((_, i) => i !== index).map((d) => d.segment);
-    return { now: left, fixed: { text: `Dart ${index + 1} is gone. You're up again.` } };
+  // A turn that is over is filled up with misses, and somebody can have given the last one of those a score.
+  const thrown = after.darts.slice(0, after.darts.findLastIndex((d) => !d.auto) + 1);
+  const left = to ? thrown : before.darts.filter((_, i) => i !== index);
+  if (comesBack(game, before, after, left.length)) {
+    const is = to ? `${to.segment === "MISS" ? "a miss" : to.segment} now` : "gone";
+    return { now: left.map((d) => d.segment), fixed: { text: `Dart ${index + 1} is ${is}. You're up again.` } };
   }
   const now = after.darts.map((d) => d.segment);
   const isOn = turn === game.turnIndex;

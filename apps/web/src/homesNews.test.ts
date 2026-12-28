@@ -44,6 +44,14 @@ it("says that a win takes the darts after it away", () => {
   expect(won).toBe("Ann's dart 2 is D20 now. That's a win, and your darts after it are gone.");
 });
 
+it("names who wins when that is somebody else, as in Cricket", () => {
+  const cricket = { kind: "cricket", mode: "standard" };
+  const log = play("T20 T20 S1 | T20 T19 T18 | S1 S1 S1 | T17 T16 T15 | S1 S1 S1 | DB SB S1 | S1", cricket);
+  expect(says(...fix(log, 0, 1, "S5"))).toBe(
+    "Ann's dart 2 is S5 now. Bob wins with that, and the darts after it are gone.",
+  );
+});
+
 it("says that their turn goes on, and that a dart waits here", () => {
   const full = play("S20 S5 S1 |");
   const command = { type: "undo" };

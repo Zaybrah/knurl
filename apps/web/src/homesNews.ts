@@ -6,8 +6,9 @@ import type { RoomObserver } from "./useRoom";
 
 type State = Extract<ServerMessage, { type: "state" }>;
 
-/** So long the news of the other home stays. */
+/** So long the news of the other home stays. On a remote it can have to wait for somebody who is fixing a dart. */
 const NEWS_MS = 10_000;
+export const NEWS_WAITS_MS = 15_000;
 
 const played = (snapshot: GameSnapshot): GameState => windowState(fromSnapshot(snapshot));
 const segments = ({ darts }: TurnSummary) => darts.map((d) => d.segment);
@@ -36,7 +37,12 @@ export function newsFrom(before: GameSnapshot | null, { game: after, cause, held
   const isWon = is.turnIndex < was.turnIndex;
   if (changed.length > 1) return `${name}'s last visit is ${now.scored} now. It was ${old.scored}.`;
   const dart = `${name}'s dart ${i + 1} is ${to[i]} now.`;
-  return isWon ? `${dart} That's a win, and your darts after it are gone.` : `${dart} It was ${from[i]}.`;
+  if (!isWon) return `${dart} It was ${from[i]}.`;
+  // In Cricket somebody else can win by it: fewer points for one is enough for the other.
+  const winner = after.config.players[is.legWinner!]!;
+  return is.legWinner === now.player
+    ? `${dart} That's a win, and your darts after it are gone.`
+    : `${dart} ${winner} wins with that, and the darts after it are gone.`;
 }
 
 /** Follows the game, for the news in it. A second change of the same visit while the first one shows is told with it. */
@@ -59,7 +65,7 @@ export class HomesNews {
 }
 
 /** The news of the other home, for 10 seconds, and what has to see the messages for it. A new object for each news. */
-export function useHomesNews(): { news: { text: string } | null; observer: RoomObserver } {
+export function useHomesNews(ms = NEWS_MS): { news: { text: string } | null; observer: RoomObserver } {
   const [news, setNews] = useState<{ text: string } | null>(null);
   const board = useRef<number>(undefined);
   const [all] = useState(() => new HomesNews());
@@ -77,8 +83,8 @@ export function useHomesNews(): { news: { text: string } | null; observer: RoomO
   );
   useEffect(() => {
     if (!news) return;
-    const timer = setTimeout(() => setNews(null), NEWS_MS);
+    const timer = setTimeout(() => setNews(null), ms);
     return () => clearTimeout(timer);
-  }, [news]);
+  }, [news, ms]);
   return { news, observer };
 }

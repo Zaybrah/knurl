@@ -5,7 +5,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { handled } from "./helpers";
 import { ownServer } from "./training-server";
 
-const PORT = Number(process.env.E2E_PORT ?? 18732) + 4;
+const PORT = Number(process.env.E2E_PORT ?? 18732) + 8;
 const URL = `http://127.0.0.1:${PORT}`;
 let server: Awaited<ReturnType<typeof ownServer>>;
 test.beforeAll(async () => {

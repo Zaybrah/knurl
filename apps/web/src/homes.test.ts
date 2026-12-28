@@ -1,6 +1,6 @@
 /** What the remote says and allows in a match between two homes: Ann throws at board 1, and Bob at board 2. */
 import { fromSnapshot, toSnapshot, type Member } from "@knurl/protocol";
-import { newGame, takeout, throwDart, windowState, type GameConfig, type Segment } from "@knurl/rules";
+import { correctDart, newGame, takeout, throwDart, windowState, type GameConfig, type Segment } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import { lastVisitOf } from "./components/LastVisit";
 import { commandFor, outcome } from "./fixDart";
@@ -29,7 +29,7 @@ function play(script: string, more?: object) {
   for (const s of script.split(" ").filter(Boolean))
     log = s === "|" ? takeout(log) : throwDart(log, { segment: s as Segment });
   const snapshot = toSnapshot("g", log);
-  return { snapshot, game: windowState(fromSnapshot(snapshot)) };
+  return { log, snapshot, game: windowState(fromSnapshot(snapshot)) };
 }
 const boards = [
   { board: 1, name: "Ann's board" },
@@ -61,7 +61,8 @@ it("says who is up next at the other board, and nothing between two people here 
 
 describe("the hint on the remote while the other home is up", () => {
   const other = { board: 2, name: "Bob's board", isThere: true, canEnter: true };
-  const says = (more: Partial<Parameters<typeof remoteElsewhere>[0]> = {}) =>
+  const says = (more: Partial<Parameters<typeof remoteElsewhere>[0]> = {}) => hint(more).text;
+  const hint = (more: Partial<Parameters<typeof remoteElsewhere>[0]>) =>
     remoteElsewhere({ game: play("T20 |").game, other, held: null, offline: null, fourth: false, ...more });
 
   it("says where they throw, and what waits here", () => {
@@ -90,6 +91,16 @@ describe("the hint on the remote while the other home is up", () => {
     expect(says({ other: { ...other, canEnter: false } })).toBe("Nobody can enter scores at Bob's board.");
     expect(says({ other: null, fourth: true })).toBe("Choose your board first.");
   });
+});
+
+it("the remote stands out only for what keeps the match waiting, or asks something", () => {
+  const other = { board: 2, name: "Bob's board", isThere: true, canEnter: true };
+  const isNews = (more: Partial<Parameters<typeof remoteElsewhere>[0]>) =>
+    remoteElsewhere({ game: play("T20 |").game, other, held: null, offline: null, fourth: false, ...more }).isNews;
+  const waits = [{ offline: "short" }, { offline: "long" }, { other: { ...other, canEnter: false } }] as const;
+  for (const more of [...waits, { fourth: true }]) expect(isNews(more), JSON.stringify(more)).toBe(true);
+  for (const more of [{}, { other: null }, { held: { turn: 2, darts: 1 } }, { held: { turn: 2, darts: 3 } }])
+    expect(isNews(more), JSON.stringify(more)).toBe(false);
 });
 
 describe("what is of this home", () => {
@@ -135,9 +146,31 @@ describe("fixing a dart", () => {
     const bust = play("S5 T20 |", { startScore: 40 });
     const without = (index: number) => outcome(bust.snapshot, bust.game, at(0, index), null)!.fixed.text;
     expect([without(1), without(0)]).toEqual(["Dart 2 is gone. You're up again.", "Dart 1 is a miss now."]);
+    // Another score can take the bust away as well, but a turn with three darts stays full.
+    const scored = (script: string, index: number, segment: Segment) => {
+      const { snapshot, game } = play(script, { startScore: 40 });
+      return outcome(snapshot, game, at(0, index), { segment })!;
+    };
+    expect(scored("S5 T20 |", 1, "S20")).toEqual({
+      ...{ now: ["S5", "S20"], fixed: { text: "Dart 2 is S20 now. You're up again." } },
+    });
+    expect(scored("S5 T20 |", 1, "MISS").fixed.text).toBe("Dart 2 is a miss now. You're up again.");
+    for (const [script, index, segment] of [
+      ["S5 S5 T20 |", 2, "S20"],
+      ["S5 T20 |", 1, "T19"],
+      ["S20 T20 |", 1, "D10"],
+      ["S5 T20 | S1", 1, "S20"],
+    ] as const)
+      expect(scored(script, index, segment).fixed.text, script).not.toContain("up again");
     // Somebody pressed Next, or another player has had a turn since.
     const early = play("T20 S6 |");
     expect(outcome(early.snapshot, early.game, at(0, 1), null)!.fixed.text).toContain("Dart 2 is a miss now.");
+    // Then the last of the misses that it filled in got a score: that makes the turn a full one.
+    const filled = correctDart(play("T20 |").log, 0, 2, { segment: "S5" });
+    const seen = toSnapshot("g", filled);
+    const fixes = (to: Segment | null) =>
+      outcome(seen, windowState(fromSnapshot(seen)), at(0, 2), to && { segment: to })!.fixed.text;
+    expect([fixes(null), fixes("S1")]).toEqual(["Dart 3 is gone. You're up again.", "Dart 3 is S1 now."]);
     const three = { players: ["Ann", "Bob", "Cas"], boards: [1, 2, 2] };
     expect(says("T20 S6 S11 | S1 |", three)).toMatchObject({ fixed: { text: "Dart 3 is a miss now." } });
     // With one board, or between two people here, somebody pressed Next.

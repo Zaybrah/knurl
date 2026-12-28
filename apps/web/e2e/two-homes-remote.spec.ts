@@ -5,7 +5,7 @@ import { noProblems, SIZES } from "./camera-phone";
 import { expectOpen, handled } from "./helpers";
 import { ownServer } from "./training-server";
 
-const PORT = Number(process.env.E2E_PORT ?? 18732) + 3;
+const PORT = Number(process.env.E2E_PORT ?? 18732) + 7;
 const URL = `http://127.0.0.1:${PORT}`;
 let server: Awaited<ReturnType<typeof ownServer>>;
 test.beforeAll(async () => {
@@ -94,6 +94,16 @@ test("a turn goes over by itself, and the remote of the home that isn't up can't
   await expect(g.ann.page.getByTestId("phone-bar")).toContainText("Ann's board");
   await expect(g.bob.hint).toHaveText("Ann is throwing at Ann's board.");
   for (const button of [g.bob.miss, g.bob.next, g.bob.undo]) await expect(button).toBeDisabled();
+  // Brass is for where somebody throws now.
+  const brass = await g.bob.next.evaluate(() => {
+    const probe = Object.assign(document.createElement("i"), { style: "color: var(--k-brass)" });
+    document.body.append(probe);
+    return getComputedStyle(probe).color;
+  });
+  await expect(g.bob.next).not.toHaveCSS("background-color", brass);
+  const slot = (page: Page) => page.getByRole("group", { name: "This visit" }).getByRole("button").first();
+  await expect(slot(g.ann.page)).toHaveCSS("border-top-color", brass);
+  await expect(slot(g.bob.page)).not.toHaveCSS("border-top-color", brass);
   await noProblems(g.bob.page, "Ann throws");
   await g.shot(g.bob.page, "waits");
   await g.ann.types("T20", "S5", "S1");
@@ -106,6 +116,7 @@ test("a turn goes over by itself, and the remote of the home that isn't up can't
   await g.ann.undo.click();
   await expect(g.ann.status).toHaveText("Back to Ann's turn");
   await expect(g.ann.hint).toHaveText("Is this turn right? Then press Next player.", { timeout: 8000 });
+  await expect(g.ann.miss).toBeDisabled();
   await g.shot(g.ann.page, "is-it-right");
   await g.ann.page.waitForTimeout(2500);
   await expect(g.ann.name).toContainText("Ann");
@@ -135,6 +146,22 @@ test("each home fixes only its own darts, also while the other one throws", asyn
   await g.done();
 });
 
+test("the news of the other home waits for somebody who is fixing a dart", async ({ browser }) => {
+  const g = await match(browser);
+  await g.ann.types("T20", "S5", "S1");
+  await expect(g.bob.miss).toBeEnabled({ timeout: 5000 });
+  await g.bob.types("S20");
+  const slot = g.bob.page.getByRole("group", { name: "This visit" }).getByRole("button").first();
+  await slot.click();
+  await expect(g.bob.hint).toContainText("What was dart 1?");
+  await g.sends({ type: "correct", turn: 0, index: 1, dart: { segment: "S20" }, takesNone: true });
+  await expect(g.bob.page.locator(".last-visit")).toContainText("First visit");
+  await expect(g.bob.hint).toContainText("What was dart 1?");
+  await slot.click();
+  await expect(g.bob.status).toHaveText("Ann's dart 2 is S20 now. It was S5.");
+  await g.done();
+});
+
 test("says when the other home is away, and that the match waits", async ({ browser }) => {
   const g = await match(browser);
   await g.ann.types("T20", "S5", "S1");
@@ -143,6 +170,7 @@ test("says when the other home is away, and that the match waits", async ({ brow
   await expect(g.ann.hint).toHaveText("Bob's board is offline. The match waits, and no dart is lost.", {
     timeout: 10_000,
   });
+  await expect(g.ann.hint).toHaveClass(/is-news/);
   await noProblems(g.ann.page, "Bob is offline");
   await g.shot(g.ann.page, "offline");
   // Leaving is the same as being offline, so somebody can end it.
