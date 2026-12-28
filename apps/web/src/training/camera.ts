@@ -83,15 +83,13 @@ export class TrainingCamera {
 
   /**
    * Whether pictures may be made now: only while everyone is told, and it can be turned off. `follows`: they can't yet,
-   * but this phone hears of everything in the game, so it can keep up whose darts are in the board. Nothing is drawn, and
-   * no frame is kept.
+   * but this phone hears of everything in the game, so it can keep up whose darts are in the board. Nothing is drawn then.
    */
   allow(allowed: boolean, follows = false): void {
     this.allowed = allowed;
     this.follows = follows;
     // At once: something can be seen before the next look.
     if (allowed) return;
-    this.frame = null;
     this.settle(false);
     this.guard(() => (follows ? this.chooser.follow() : this.chooser.pause()));
   }

@@ -165,6 +165,14 @@ describe("which moments", () => {
     expect(taken.filter((c) => c.why === "dart")).toHaveLength(1);
   });
 
+  it("takes a dart that hides another one", () => {
+    look(5);
+    dart(1);
+    look(3, 1);
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    expect(shown().at(-1)).toEqual(["dart", 0, 2]);
+  });
+
   it("calls two darts in one look the second", () => {
     look(5);
     look(3, 2);
@@ -268,6 +276,19 @@ describe("before everyone is told", () => {
     look(5);
     chooser.event({ type: "takeout" }, now);
     expect(taken).toHaveLength(before);
+  });
+
+  it("counts the ten seconds without a board again when it stopped only between two looks", () => {
+    makes = true;
+    look(3);
+    board = null;
+    look(99);
+    chooser.follow();
+    // This frame can be from before everyone was told again.
+    look(5);
+    expect(taken.filter((c) => c.whole)).toEqual([]);
+    look(97);
+    expect(taken.filter((c) => c.whole)).toHaveLength(1);
   });
 
   it("doesn't look whether the picture is still, and counts the ten seconds without a board from then on", () => {
