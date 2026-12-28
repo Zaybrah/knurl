@@ -55,7 +55,9 @@ const answer = async (page: Page, name: string) => {
 };
 const row = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
 
-test("a remote that moved along says where it is, once", async ({ browser }) => {
+test("a remote that moved along says where it is, and sets up a game with a board for each player", async ({
+  browser,
+}) => {
   const g = await match(browser);
   await expect(g.ann.getByRole("heading", { name: "Which board are you at?" })).toBeVisible({ timeout: 10_000 });
   await expect(g.ann.locator(".board-row").first()).toContainText("Ann's board");
@@ -67,6 +69,76 @@ test("a remote that moved along says where it is, once", async ({ browser }) => 
   await g.ann.reload();
   await expect(g.ann.getByTestId("phone-bar")).toContainText("Ann's board");
 
+  await expect(g.ann.getByLabel("Board of Player 1")).toHaveValue("1");
+  await expect(g.ann.getByLabel("Board of Player 2")).toHaveValue("2");
+  await noProblems(g.ann, "the setup");
+  await g.ann.getByLabel("Board of Player 2").scrollIntoViewIfNeeded();
+  await shot(g.ann, "setup");
+  const tv = await g.open(`/r/${g.room}#${g.key}`, { width: 1280, height: 720 });
+  await tv.getByRole("link", { name: /^Scoreboard/ }).click();
+  await tv.getByRole("button", { name: "or set one up here" }).click();
+  // Bob sets it up, so he is the first one.
+  await expect(tv.getByLabel("Board of Player 1")).toHaveValue("2");
+  for (const [width, height] of [
+    [1920, 1080],
+    [1024, 576],
+    [1280, 720],
+  ] as const) {
+    await tv.setViewportSize({ width, height });
+    const at = await tv.locator(".players .player-row").evaluateAll((rows) =>
+      rows.map((r) => {
+        const [name, board, remove] = ["input", "select", "button"].map((s) =>
+          r.querySelector(s)!.getBoundingClientRect(),
+        );
+        return (
+          name!.right <= board!.left + 1 && board!.right <= remove!.left + 1 && Math.abs(name!.top - board!.top) < 30
+        );
+      }),
+    );
+    expect(at, `${width}`).toEqual([true, true]);
+  }
+  // Whoever sets it up, and in whatever order: the name of the board says whose it is.
+  const setUp = async (page: Page, one: string, two: string) => {
+    await page.getByLabel("Player 1 name").fill(one);
+    await page.getByLabel("Player 2 name").fill(two);
+  };
+  const boards = async (page: Page, one: string, two: string, at: [string, string]) => {
+    await expect(page.getByLabel(`Board of ${one}`)).toHaveValue(at[0]);
+    await expect(page.getByLabel(`Board of ${two}`)).toHaveValue(at[1]);
+  };
+  await setUp(tv, "Ann", "Bob");
+  await boards(tv, "Ann", "Bob", ["1", "2"]);
+  await noProblems(tv, "the setup on a TV");
+  await shot(tv, "tv-setup");
+  await tv.context().close();
+
+  // A board that somebody picked stays with that name, and goes along with the first name in an empty row.
+  await g.ann.getByLabel("Board of Player 2").selectOption("1");
+  await setUp(g.ann, "Eve", "Cas");
+  await boards(g.ann, "Eve", "Cas", ["1", "1"]);
+  await setUp(g.ann, "Eve", "Dan");
+  await boards(g.ann, "Eve", "Dan", ["1", "2"]);
+  await g.ann.getByRole("button", { name: "Start game" }).click();
+  await expect(g.bob.getByTestId("remote-hint")).toHaveText("Eve is throwing at Ann's board.");
+  await expect(g.ann.getByRole("button", { name: "Miss", exact: true })).toBeEnabled();
+
+  // The next game: the names the other way round, and a practice game in between.
+  g.ann.on("dialog", (d) => void d.accept());
+  const end = async () => {
+    await g.ann.getByText("Game options", { exact: true }).click();
+    await g.ann.getByRole("button", { name: "End game" }).click();
+    await expect(g.ann.getByLabel("Player 1 name")).toBeVisible();
+  };
+  await end();
+  await setUp(g.ann, "Dan", "Eve");
+  await boards(g.ann, "Dan", "Eve", ["2", "1"]);
+  await g.ann.getByRole("radio", { name: "Practice" }).click();
+  await g.ann.getByRole("button", { name: "Start game" }).click();
+  await expect(g.bob.getByTestId("remote-hint")).toHaveText("Dan is throwing at Ann's board.");
+  await end();
+  await g.ann.getByRole("radio", { name: "Match" }).click();
+  await setUp(g.ann, "Eve", "Dan");
+  await boards(g.ann, "Eve", "Dan", ["1", "2"]);
   await g.close();
 });
 

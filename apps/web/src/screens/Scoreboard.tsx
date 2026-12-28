@@ -315,6 +315,11 @@ function Lobby({
             onStart={onStart}
             disabled={room.status !== "open"}
             code={code}
+            homes={
+              room.boards && room.board !== undefined
+                ? { boards: room.boards, here: room.board, members: room.members }
+                : undefined
+            }
             aside={
               <div className="setup-join">
                 <JoinQr code={code} {...ownKey} />

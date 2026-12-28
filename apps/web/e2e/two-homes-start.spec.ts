@@ -31,6 +31,8 @@ const connected = (page: Page) => expect(page.getByTestId("connection")).toHaveA
 
 /** All of the lobby is on the screen, and its links are on one line each. */
 const lobbyFits = async (tv: Page) => {
+  // The one about two homes comes when the room has answered.
+  await expect(tv.locator(".tv-lobby .link-more")).toHaveCount(2);
   for (const [width, height] of [
     [1920, 1080],
     [1024, 576],

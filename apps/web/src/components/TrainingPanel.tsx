@@ -230,7 +230,7 @@ export default function TrainingPanel({
               type="checkbox"
               role="switch"
               checked={room.testEvening}
-              disabled={busy || playing || room.status !== "open"}
+              disabled={busy || playing || room.status !== "open" || room.boards !== null}
               aria-describedby="test-evening-about"
               onChange={(e) => {
                 const on = e.target.checked;
@@ -252,7 +252,7 @@ export default function TrainingPanel({
           <p className="muted" id="test-evening-about">
             {room.testEvening &&
               "Its darts don't count. Score every dart by hand on a remote. It ends 2 hours after the last picture, or when no phone saves pictures any more. "}
-            {playing && "You can change this between games."}
+            {room.boards ? "Not while you play from two homes." : playing && "You can change this between games."}
           </p>
         </div>
       )}
