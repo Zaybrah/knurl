@@ -203,7 +203,8 @@ test("a phone with the code asks, and somebody at that board says no and yes", a
   await expect(question).toBeVisible();
   const yes = g.bob.getByRole("button", { name: "Yes", exact: true });
   await yes.dblclick();
-  await g.bob.clock.runFor(600);
+  // Well within the 0.7 seconds: a slow PC takes some time for these presses too. The exact time has a unit test.
+  await g.bob.clock.runFor(400);
   await yes.click();
   await expect(question).toBeVisible();
   await expect(phone.getByRole("heading", { name: "Waiting for Bob's board." })).toBeVisible();
