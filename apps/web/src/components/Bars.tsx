@@ -3,6 +3,7 @@ import { Banner } from "@knurl/ui";
 import { Camera, CameraOff } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import type { RoomConnection } from "../useRoom";
+import { StaysBehind } from "./StaysBehind";
 
 const CONNECTION = {
   connecting: { text: "Connecting", tone: "dim" },
@@ -59,6 +60,7 @@ export function PhoneBar({
       )}
       {room.error && <Banner tone="bad">{room.error}</Banner>}
       {room.notice && <Banner tone="info">{room.notice}</Banner>}
+      {room.behind && <StaysBehind />}
     </>
   );
 }
@@ -265,7 +267,7 @@ export function TvBar({
   children,
 }: {
   room: RoomConnection;
-  news?: string | undefined;
+  news?: ReactNode;
   /** Somebody has to answer it, so it goes before the news. */
   question?: ReactNode;
   children: ReactNode;
@@ -288,6 +290,8 @@ export function TvBar({
         <Banner tone="bad">{room.error}</Banner>
       ) : question ? (
         question
+      ) : room.behind ? (
+        <StaysBehind onTv />
       ) : news || room.notice ? (
         <Banner tone="info">{news ?? room.notice}</Banner>
       ) : (

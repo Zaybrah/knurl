@@ -29,6 +29,12 @@ function Moving({ move, role }: { move: Move; role: string }) {
   );
 }
 
+/** In the first home, after a match that this device came into with its code. It never came from their own room. */
+const cameInText = (role: Role) =>
+  role === "scoreboard"
+    ? "This screen came in with the code of the match, so it can't find your own room by itself. Type the code of your own room. It's on your other devices."
+    : "This phone came in with the QR code of the match, so it can't find your own room by itself. Scan the QR code on your TV.";
+
 /** Final screens for a room that cannot be joined, or isn't where this device belongs any more. */
 export function RoomUnavailable({
   code,
@@ -73,7 +79,10 @@ export function RoomUnavailable({
           <p className="muted">Check the code on the TV, or start a new room.</p>
         </>
       ) : status === "match-over" ? (
-        <h1 className="phone-title">The match room is closed.</h1>
+        <>
+          <h1 className="phone-title">The match room is closed.</h1>
+          {knownBoard(code) === 1 && <p>{cameInText(role)}</p>}
+        </>
       ) : (
         <>
           <h1 className="phone-title">Room {code} is full</h1>
@@ -83,7 +92,7 @@ export function RoomUnavailable({
         </>
       )}
       <Button variant="primary" size="lg" block onClick={() => navigate("/join")}>
-        {status === "match-over" ? "Open another room" : "Join another room"}
+        {status === "match-over" ? "Type a code" : "Join another room"}
       </Button>
     </main>
   );

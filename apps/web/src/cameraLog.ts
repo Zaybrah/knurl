@@ -221,9 +221,17 @@ export class CameraLog {
   twenty(n: TwentyNote): void {
     if (!this.state.recording) return;
     const slant = round(n.slant, 1);
-    if ("said" in n) return this.write({ type: "twenty", what: "said", slant });
-    const turned = n.turned.map((t) => t && round(t, 1));
-    this.write({ type: "twenty", what: "check", slant, turned, agrees: n.agrees, counts: n.counts });
+    if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : "another", slant });
+    if ("none" in n) return this.write({ type: "twenty", what: "none", slant, why: n.none });
+    const { agrees, why, counts, ms, loadMs, on } = n;
+    this.write({
+      ...{ type: "twenty", what: "check", slant, turned: n.turned.map((t) => t && round(t, 1)) },
+      ...(n.sure.length > 0 && { sure: n.sure.map((s) => s && round(s, 2)) }),
+      ...{ agrees, ...(why && { why }), counts },
+      ...(ms !== undefined && { ms }),
+      ...(loadMs !== undefined && { loadMs }),
+      ...(on !== undefined && { on }),
+    });
   }
 
   /** What the camera made of it, also when nothing is sent: why a turn ended by itself, or didn't. */

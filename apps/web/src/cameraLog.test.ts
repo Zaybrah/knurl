@@ -564,13 +564,25 @@ it("records why a turn ended by itself or stayed", async () => {
 
 it("records whether the camera was sure where the 20 is, and that a person said so", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
-  log.twenty({ slant: 1, turned: [], agrees: true, counts: true });
+  log.twenty({ slant: 1, turned: [], sure: [], agrees: true, counts: true });
   log.start({});
-  log.twenty({ slant: 1.234, turned: [1.26, null], agrees: false, counts: false });
-  log.twenty({ slant: 1.234, said: true });
+  log.twenty({ slant: 1.234, turned: [1.26, null], sure: [], agrees: false, counts: false });
+  log.twenty({ slant: 1.234, said: "20" });
+  log.twenty({ slant: 1.234, said: "another" });
+  log.twenty({ slant: 1.234, none: "slow" });
+  log.twenty({
+    ...{ slant: 1.234, turned: [40.04], sure: [0.876], agrees: false, why: "another", counts: false },
+    ...{ ms: 812, loadMs: 2100, on: "wasm" },
+  });
   expect((await lines(log)).slice(1)).toEqual([
     { t: 5000, type: "twenty", what: "check", slant: 1.2, turned: [1.3, null], agrees: false, counts: false },
     { t: 5000, type: "twenty", what: "said", slant: 1.2 },
+    { t: 5000, type: "twenty", what: "another", slant: 1.2 },
+    { t: 5000, type: "twenty", what: "none", slant: 1.2, why: "slow" },
+    {
+      ...{ t: 5000, type: "twenty", what: "check", slant: 1.2, turned: [40], sure: [0.88], agrees: false },
+      ...{ why: "another", counts: false, ms: 812, loadMs: 2100, on: "wasm" },
+    },
   ]);
 });
 
@@ -605,7 +617,7 @@ it("writes the same in the log on this phone and in the one that goes to the ser
   const both = bothLogs(a, b);
   for (const log of [a, b]) log.start({});
   both.frame(seen([0, -102, "T20", 0.9]), 1920, 1080);
-  both.twenty({ said: true, slant: 1 });
+  both.twenty({ said: "20", slant: 1 });
   both.saw({ type: "takeout" }, true);
   both.light({ light: 170, dark: 30, noise: 2 });
   both.sent({ type: "takeout", id: "o1", op: "o1", expect: { game: "g1", turn: 3, darts: 3 } });

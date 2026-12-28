@@ -525,11 +525,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     role: RoleSchema,
     /** This server passes on what a phone and a screen need to show the camera on the TV. */
     video: z.boolean().optional(),
-    /**
-     * This server has matches between two homes. `waits`: the name of the other home's board, in the own room of the first
-     * home, when it has such a match and plays at home meanwhile.
-     */
-    twoHomes: z.object({ waits: z.string().optional() }).optional(),
+    /** This server has matches between two homes. */
+    twoHomes: z.object({}).optional(),
     /** The board of the `key` in the hello. A page that sent one and doesn't get this may not score: nobody knows for whom. */
     board: BoardSchema.optional(),
   }),
@@ -547,6 +544,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
      * remotes and screens at both boards: each can take it out. As long as it is there, board 1 can't let in another one.
      */
     guest: z.object({ id: z.string(), role: RoleSchema, connected: z.boolean() }).optional(),
+    /**
+     * Only in the own room of the first home, while it plays there and its match waits. `name`: of the other home's board,
+     * once somebody has joined. `connected`: a device of that home is in the room of the match now.
+     */
+    waiting: z.object({ name: z.string().optional(), connected: z.boolean() }).optional(),
   }),
   z.object({
     type: z.literal("state"),

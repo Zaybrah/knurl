@@ -3,7 +3,7 @@ import { fromFrameDetector, type DetectorEvent, type FrameDart, type FrameResult
 import { segmentAt } from "@knurl/rules";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EmptyFirst } from "./emptyFirst";
-import { Twenty, type TwentyNote } from "./twenty";
+import { Twenty, type NoCheck, type TwentyNote } from "./twenty";
 
 const FRAME = { width: 1920, height: 1080 };
 /** A board seen from the front, turned this far, with its middle this many mm to the right. */
@@ -22,27 +22,35 @@ type Seen = Parameters<Twenty["look"]>[0];
 function setup(...agrees: boolean[]) {
   const notes: TwentyNote[] = [];
   let happened: string | null = "5";
+  let busy = false;
+  /** Why a check can't be done, and null when it can't be done yet. */
+  let without: NoCheck | null | "nothing" = "nothing";
   const twenty = new Twenty(
     (n) => notes.push(n),
     () => happened,
+    () => busy,
   );
   let at = 0;
   let checks = 0;
+  /** What happens while the check with that number runs. */
+  let during: [number, () => void] | null = null;
   /** Whether it counts now, and how it goes on. */
   const step = (seen: Seen) => {
     at += 200;
     const says = twenty.look(seen, at);
     let counts = says === "counts";
-    if (says === "check") {
+    if (says === "check" && without !== "nothing") counts = twenty.unchecked(at, without);
+    else if (says === "check") {
       checks++;
+      if (during?.[0] === checks) during[1]();
       const right = agrees.length > 1 ? agrees.shift()! : agrees[0]!;
-      counts = twenty.checked({ slant: slantOf(seen.calibration)!, turned: [], agrees: right }, at);
+      counts = twenty.checked({ slant: slantOf(seen.calibration)!, turned: [], sure: [], agrees: right }, at);
     }
     return { says, counts, goes: counts && seen.boardFound ? twenty.goesOn() : "on" };
   };
   /**
    * For each look: "c" when it counts, "." when it waits, in capitals when it was checked. Before it "!" when everything
-   * begins again, and "~" when it goes on after a gap.
+   * begins again, and "~" when it goes on after a gap. "X" also when the check couldn't be done.
    */
   const look = (seen: Seen, times = 1) =>
     Array.from({ length: times }, () => {
@@ -54,6 +62,9 @@ function setup(...agrees: boolean[]) {
     ...{ twenty, step, look, notes, checks: () => checks, time: () => at },
     now: (next: boolean) => void (agrees = [next]),
     happens: (what: string | null) => void (happened = what),
+    touches: (on: boolean) => void (busy = on),
+    during: (check: number, what: () => void) => void (during = [check, what]),
+    can: (why: NoCheck | null | "nothing") => void (without = why),
   };
 }
 
@@ -62,7 +73,7 @@ describe("at the start", () => {
     const s = setup(true);
     expect(s.look(NONE, 3)).toBe("ccc");
     expect(s.look(board(), 20)).toBe("C" + "c".repeat(19));
-    expect(s.twenty.current()).toEqual({ doubts: false, sees: true, whose: false, answered: false });
+    expect(s.twenty.current()).toEqual({ doubts: false, sees: true, whose: false, answered: false, checks: false });
   });
 
   it("lets one odd check stop nobody, and says nothing about it", () => {
@@ -124,11 +135,11 @@ describe("while it doubts", () => {
     const s = setup(false);
     s.look(board(), 3);
     s.look(NONE, 4);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false, answered: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false, answered: false, checks: false });
     s.look(NONE, 2);
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: false, whose: false, answered: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: false, whose: false, answered: false, checks: false });
     s.look(board());
-    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false, answered: false });
+    expect(s.twenty.current()).toEqual({ doubts: true, sees: true, whose: false, answered: false, checks: false });
   });
 });
 
@@ -289,6 +300,25 @@ describe("someone who says that this is the 20", () => {
     expect(s.checks()).toBe(2);
   });
 
+  it("isn't forgotten because of a check that was running at the press", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.during(3, () => s.twenty.answer());
+    s.look(board(), 20);
+    expect(s.checks()).toBe(3);
+    s.twenty.cameraStarts();
+    expect(s.look(board(), 5)).toBe("ccccc");
+  });
+
+  it("is over when the phone was put on its side since then, also with the board in the same place", () => {
+    const s = answered();
+    s.look(board(), 3);
+    for (const slant of [12, 12, 17, -14, -7]) s.look(board(slant, 9));
+    s.look(board(1), 12);
+    s.twenty.cameraStarts();
+    expect(s.look(board(1), 5)).not.toMatch(/c/i);
+  });
+
   it("said it of the board in that place, not only at that angle", () => {
     const s = answered();
     s.look(board(), 3);
@@ -329,7 +359,7 @@ it("tells the camera log what each check found, and what a person said", () => {
   s.look(board(3));
   const check = (slant: number, agrees: boolean) => ({
     slant: expect.closeTo(slant, 5) as number,
-    ...{ turned: [], agrees, counts: agrees },
+    ...{ turned: [], sure: [], agrees, counts: agrees },
   });
   expect(s.notes).toEqual([check(3, true)]);
   s.look(board(40), 8);
@@ -337,8 +367,302 @@ it("tells the camera log what each check found, and what a person said", () => {
   expect(s.notes.slice(1)).toEqual([
     check(40, false),
     check(40, false),
-    { slant: expect.closeTo(40, 5) as number, said: true },
+    { slant: expect.closeTo(40, 5) as number, said: "20" },
   ]);
+  s.twenty.isAnother();
+  expect(s.notes.at(-1)).toEqual({ slant: expect.closeTo(40, 5) as number, said: "another" });
+});
+
+describe("without the model that checks it", () => {
+  it("counts nothing and asks after 10 seconds, and goes on by itself when the check comes later and agrees", () => {
+    const s = setup(true);
+    s.can(null);
+    expect(s.look(board(), 50)).toBe("X".repeat(50));
+    expect(s.twenty.current()).toMatchObject({ doubts: false, checks: true });
+    s.look(board());
+    expect(s.twenty.current()).toMatchObject({ doubts: true, checks: false });
+    expect(s.notes).toEqual([{ slant: expect.closeTo(0, 5) as number, none: "slow" }]);
+    expect(s.look(board(), 100)).not.toMatch(/c/i);
+    s.can("nothing");
+    // Two in a row, as after any doubt.
+    expect(s.look(board(), 4)).toBe("X!Ccc");
+    expect(s.twenty.current()).toMatchObject({ doubts: false, checks: false });
+  });
+
+  it("asks at once when it can't be there", () => {
+    const s = setup(true);
+    s.can("missing");
+    s.look(board());
+    expect(s.twenty.current().doubts).toBe(true);
+    expect(s.notes).toEqual([{ slant: expect.closeTo(0, 5) as number, none: "missing" }]);
+    // A person can still say it.
+    s.twenty.answer();
+    expect(s.look(board(), 30)).toBe("!c" + "c".repeat(29));
+  });
+
+  it("counts the 10 seconds for each check, also after a bump during a game", () => {
+    const s = setup(true);
+    s.can(null);
+    s.look(board(), 40);
+    s.can("nothing");
+    s.look(board(), 100);
+    s.can(null);
+    // Five looks until the board stands still, and then 10 seconds.
+    s.look(board(1, 30), 5 + 50);
+    expect(s.twenty.current()).toMatchObject({ doubts: false, checks: true });
+    s.look(board(1, 30));
+    expect(s.twenty.current().doubts).toBe(true);
+    expect(s.look(board(), 2)).toBe("~cc");
+  });
+
+  it("goes on when the board is back in its place before the check could be done", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.can(null);
+    s.look(board(1, 30), 10);
+    expect(s.look(board(), 3)).toBe("ccc");
+    expect(s.twenty.current()).toMatchObject({ doubts: false, checks: false });
+    // The next bump has its own 10 seconds, and so has the camera when it starts again.
+    s.look(board(1, 30), 50);
+    expect(s.twenty.current().doubts).toBe(false);
+    s.twenty.cameraStarts();
+    s.look(board(1, 30), 50);
+    expect(s.twenty.current().doubts).toBe(false);
+  });
+
+  it("asks which number is the 20 after somebody said that it is our board", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.look({ ...board(1, 60), elsewhere: true }, 3);
+    expect(s.twenty.current()).toMatchObject({ whose: true });
+    s.twenty.isOurs(s.twenty.place()!);
+    s.can(null);
+    s.look(board(1, 60), 50);
+    expect(s.twenty.current()).toMatchObject({ doubts: true, answered: true });
+    s.look(board(1, 60), 2);
+    expect(s.twenty.current()).toMatchObject({ doubts: true, answered: false, whose: false });
+  });
+});
+
+describe("someone who reads another number", () => {
+  const denied = () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.twenty.isAnother();
+    s.now(true);
+    return s;
+  };
+
+  it("isn't overruled by checks that agree: it doesn't even check there", () => {
+    const s = denied();
+    const before = s.checks();
+    expect(s.look(board(), 400) + s.look(board(1, 5), 100) + s.look(NONE, 10) + s.look(board(), 100)).not.toMatch(/C/);
+    expect(s.twenty.current().doubts).toBe(true);
+    expect(s.checks()).toBe(before);
+  });
+
+  it("is asked again when the camera starts again, without a check", () => {
+    const s = denied();
+    s.twenty.cameraStarts();
+    const before = s.checks();
+    s.look(board());
+    expect([s.twenty.current().doubts, s.checks()]).toEqual([true, before]);
+  });
+
+  it.each([
+    ["was moved", board(1, 40)],
+    ["was turned", board(-12)],
+  ])("needn't do anything when the phone %s and the checks agree there", (_, there) => {
+    const s = denied();
+    s.look(board(), 5);
+    expect(s.look(there, 10)).toMatch(/!Cc+$/);
+    // Back in the old place they still know better.
+    s.look(board(), 12);
+    expect(s.twenty.current().doubts).toBe(true);
+  });
+
+  it("can say later that it is the 20 after all", () => {
+    const s = denied();
+    s.look(board(), 5);
+    s.twenty.answer();
+    s.twenty.cameraStarts();
+    expect(s.look(board(), 5)).toBe("ccccc");
+    // Later that place is checked as any other.
+    s.look(board(1, 40), 10);
+    expect(s.look(board(), 10)).toMatch(/Cc+$/);
+  });
+
+  it("isn't overruled either when the checks agreed just before the press", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.now(true);
+    s.touches(true);
+    s.look(board(), 60);
+    s.twenty.isAnother();
+    s.touches(false);
+    expect(s.look(board(), 100)).not.toMatch(/c/i);
+  });
+
+  it("isn't overruled by a check that was running at the press, also when the one before it agreed", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.now(true);
+    s.during(4, () => s.twenty.isAnother());
+    expect(s.look(board(), 100)).not.toMatch(/c/i);
+    expect([s.checks(), s.twenty.current().doubts]).toEqual([4, true]);
+    expect(s.notes.slice(-2)).toMatchObject([{ said: "another" }, { agrees: true, counts: false }]);
+    // Also when one would be enough.
+    const again = setup(false);
+    again.look(board(), 3);
+    again.now(true);
+    again.twenty.checkAgain();
+    again.during(3, () => again.twenty.isAnother());
+    expect(again.look(board(), 100)).not.toMatch(/c/i);
+    expect(again.twenty.current().doubts).toBe(true);
+  });
+
+  it("isn't overruled by where it was sure before, when the board trembles back to that", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.now(false);
+    s.look(board(0, 11), 9);
+    expect(s.twenty.current().doubts).toBe(true);
+    s.twenty.isAnother();
+    s.now(true);
+    expect(Array.from({ length: 50 }, (_, i) => s.look(board(0, 9 + 2 * (i % 2)))).join("")).not.toMatch(/c/i);
+  });
+
+  it("goes before what somebody said there earlier, also when the camera starts again", () => {
+    const s = setup(true);
+    s.can("missing");
+    s.look(board());
+    s.twenty.answer();
+    s.look(board(0, 11), 9);
+    s.twenty.isAnother();
+    s.twenty.cameraStarts();
+    expect(s.look(board(), 10)).not.toMatch(/c/i);
+    expect(s.twenty.current().doubts).toBe(true);
+  });
+
+  it("is heard as well when the question was gone just before the press", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.twenty.isAnother();
+    expect(s.twenty.isSure()).toBe(false);
+    expect(s.look(board(), 10)).toBe("..........");
+    expect(s.twenty.current().doubts).toBe(true);
+  });
+
+  it.each([
+    ["29 mm", board(0, 29), false],
+    ["31 mm", board(0, 31), true],
+    ["9.5 degrees", board(9.5), false],
+    ["10.5 degrees", board(10.5), true],
+  ])("isn't asked any more when the checks agree %s further: that has to be 30 mm or 10 degrees", (_, there, goes) => {
+    const s = denied();
+    expect(/C/.test(s.look(there, 100))).toBe(goes);
+    expect(s.twenty.current().doubts).toBe(!goes);
+  });
+
+  it("isn't asked again and again when the board trembles at that edge", () => {
+    const s = denied();
+    s.look(board(0, 32), 10);
+    expect(Array.from({ length: 20 }, (_, i) => s.look(board(0, 28 + 4 * (i % 2)))).join("")).toBe("c".repeat(20));
+  });
+
+  it("needs two checks in another place: one that agreed before the press says nothing", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.now(true);
+    while (s.checks() < 3) s.look(board());
+    s.twenty.isAnother();
+    expect(s.look(board(0, 60), 10)).toMatch(/^\.+X!Cc+$/);
+  });
+
+  it("can say that it is the 20 after a bump", () => {
+    const s = denied();
+    s.look(board(0, 20), 5);
+    s.twenty.answer();
+    expect(s.look(board(0, 20), 5)).toBe("!ccccc");
+  });
+
+  it("said it of our board: another one is checked", () => {
+    const s = denied();
+    s.twenty.otherBoard();
+    expect(s.look(board())).toBe("!C");
+  });
+});
+
+describe("while somebody touches the page", () => {
+  it("doesn't take the question away, and does as soon as they are done, without another check", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.now(true);
+    s.touches(true);
+    expect(s.look(board(), 60)).not.toMatch(/C/);
+    expect(s.twenty.current().doubts).toBe(true);
+    const before = s.checks();
+    s.touches(false);
+    expect(s.look(board(), 3)).toBe("!ccc");
+    expect(s.checks()).toBe(before);
+  });
+
+  it("checks again when the board moved meanwhile", () => {
+    const s = setup(false);
+    s.look(board(), 3);
+    s.now(true);
+    s.touches(true);
+    s.look(board(), 60);
+    s.now(false);
+    s.touches(false);
+    expect(s.look(board(1, 40), 10)).not.toMatch(/c/i);
+  });
+
+  it("also not when the board is back in its old place", () => {
+    const s = setup(true);
+    s.look(board(), 5);
+    s.now(false);
+    s.look(board(5, 9), 9);
+    s.touches(true);
+    expect(s.look(board(), 10)).toBe(".".repeat(10));
+    s.touches(false);
+    expect(s.look(board(), 2)).toBe("~cc");
+  });
+
+  it("doesn't wait with a page that asks nothing", () => {
+    const s = setup(true);
+    s.touches(true);
+    expect(s.look(board(), 3)).toBe("Ccc");
+    expect(s.look(board(1, 40), 9)).toBe(".....Cccc");
+  });
+});
+
+it("checks once a minute when nobody has answered for a minute, and at once when something moves", () => {
+  const s = setup(false);
+  s.look(board(), 300);
+  const early = s.checks();
+  expect(early).toBeGreaterThan(18);
+  s.look(board(), 900);
+  expect(s.checks() - early).toBeGreaterThanOrEqual(2);
+  expect(s.checks() - early).toBeLessThanOrEqual(4);
+  const before = s.checks();
+  s.look(board(1, 40), 8);
+  expect(s.checks()).toBeGreaterThan(before);
+});
+
+it("checks once more when somebody asks for it, and says so meanwhile", () => {
+  const s = setup(true);
+  s.can("off");
+  s.look(board(), 3);
+  s.can(null);
+  s.twenty.checkAgain();
+  expect(s.twenty.current()).toMatchObject({ doubts: false, checks: true });
+  s.look(board(), 10);
+  s.can("nothing");
+  expect(s.look(board(), 2)).toBe("!Cc");
+  // Not when it is sure already.
+  s.twenty.checkAgain();
+  expect(s.look(board(), 2)).toBe("cc");
 });
 
 /**
@@ -585,11 +909,11 @@ describe("in a game", () => {
       s.look(theirs, 10);
       s.twenty.isOurs(s.twenty.place()!);
       // From the press on, until the check is done.
-      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true, answered: true });
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true, answered: true, checks: false });
       expect(s.look(theirs)).toBe("X");
-      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true, answered: true });
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: true, answered: true, checks: false });
       expect(s.look(taken, 3)).toBe("!Ccc");
-      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false, answered: false });
+      expect(s.twenty.current()).toMatchObject({ doubts: false, whose: false, answered: false, checks: false });
     });
 
     it("asks about the 20 when it doubts that after the answer, and counts nothing", () => {
@@ -599,7 +923,7 @@ describe("in a game", () => {
       s.twenty.isOurs(s.twenty.place()!);
       s.look(theirs);
       expect(s.look(taken, 20)).not.toMatch(/c/i);
-      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false, answered: false });
+      expect(s.twenty.current()).toMatchObject({ doubts: true, whose: false, answered: false, checks: false });
       s.twenty.answer();
       expect(s.look(taken, 2)).toBe("!cc");
     });
@@ -613,7 +937,7 @@ describe("in a game", () => {
       s.look(third);
       s.twenty.isOurs(pressed);
       expect(s.look(third, 10)).toBe(".".repeat(10));
-      expect(s.twenty.current()).toMatchObject({ whose: true, answered: false });
+      expect(s.twenty.current()).toMatchObject({ whose: true, answered: false, checks: false });
       // And ours is still where it was.
       expect(s.look(board(), 2)).toBe("~cc");
     });

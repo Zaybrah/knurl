@@ -14,6 +14,7 @@ import {
   segmentValue,
   slantOf,
 } from "./board";
+import { secondOpinion, type TwentyCheck } from "./second-opinion";
 
 export interface Crop {
   /** Top-left corner and side length of the square region fed to the model, in frame pixels. */
@@ -65,17 +66,20 @@ export interface DetectionResult {
   totalMs: number;
 }
 
-/** Whether the model takes the same number for the 20 when the picture is turned: see checkTwenty(). */
-export interface TwentyCheck {
-  /** How far the 20 is from the top of the picture, in degrees. */
-  slant: number;
-  /**
-   * The same in each copy that was turned, as if it were turned back: about equal to `slant` when it is the same number.
-   * Null when no board was found in it. Empty when the board hangs too slanted to look at all.
-   */
-  turned: (number | null)[];
-  agrees: boolean;
-}
+/** Runs another model with the same input and output, wherever that is. The input may be used again after it. */
+export type RunModel = (input: Float32Array) => Promise<{ peaks: Float32Array; offsets: Float32Array }>;
+
+/** That for a session of ONNX Runtime. */
+export const runOf =
+  (ort: typeof OrtNs, session: OrtNs.InferenceSession, size = 640): RunModel =>
+  async (input) => {
+    const out = await session.run({ image: new ort.Tensor("float32", input, [1, 3, size, size]) });
+    if (!out.peaks || !out.offsets) throw new Error("model must output peaks and offsets");
+    return {
+      peaks: (await out.peaks.getData()) as Float32Array,
+      offsets: (await out.offsets.getData()) as Float32Array,
+    };
+  };
 
 export type Frame = HTMLVideoElement | HTMLCanvasElement | HTMLImageElement | ImageBitmap | OffscreenCanvas;
 
@@ -153,19 +157,6 @@ const MIDDLE_AGAIN_MS = 2000;
 const ELSEWHERE_AFTER_MS = 10_000;
 /** Meanwhile it looks this often where ours was. Also where the one was that it followed before this one. */
 const HOME_AGAIN_MS = 2000;
-/**
- * A board that hangs more slanted than this in the picture (degrees) can have the wrong number for the 20. Lower stops
- * more of the wrong ones on a phone on its side, and more phones that only lean a little.
- */
-const MOST_SLANTED = 12;
-/**
- * The copies are turned until the 20 would be this many degrees to the left and to the right of the top. The model goes
- * for wires near the top: on the wrong ones it jumps to others there, and on the right ones it mostly stays. Measured in
- * 67 photos of 10 boards.
- */
-const SLANTS = [-17.5, 17.5];
-/** Less than half a number, with room for what the points tremble. */
-const SAME_WITHIN = 6;
 /** How long a new detect() waits for one that was stopped. After this it hangs, and may never end. */
 const STUCK_AFTER_MS = 2000;
 
@@ -210,7 +201,7 @@ export class Detector {
   private canvas: OffscreenCanvas | HTMLCanvasElement;
   private ctx: Context2D;
   private input: Float32Array;
-  private ort: typeof OrtNs;
+  private run: RunModel;
   private session: OrtNs.InferenceSession;
   private size: number;
   private dartThreshold: number;
@@ -229,7 +220,7 @@ export class Detector {
     trackBoard: boolean,
   ) {
     this.trackBoard = trackBoard;
-    this.ort = ort;
+    this.run = runOf(ort, session, size);
     this.session = session;
     this.size = size;
     this.dartThreshold = dartThreshold;
@@ -318,30 +309,35 @@ export class Detector {
   }
 
   /**
-   * Looks twice more at the picture of the last result, slightly turned. A model that recognises the 20 keeps it. One
-   * that took other wires, because the board is turned in the picture, mostly takes others again. For a video, or
-   * another frame that can change, directly after its detect(); give any other frame along. `busy` is called after each.
+   * Whether a second model takes the same number for the 20 in the picture of the last result: see secondOpinion(). `run`
+   * is that model. Without it only a board that hangs too slanted can be judged. For a video, or another frame that can
+   * change, directly after its detect(); give any other frame along. `busy` is called after each look. `crop`: look at
+   * exactly this square.
    */
   checkTwenty(
     result: DetectionResult,
-    { frame, stopped, busy }: { frame?: Frame; stopped?: () => boolean; busy?: () => void } = {},
+    run: RunModel | null,
+    o: { frame?: Frame; crop?: Crop; stopped?: () => boolean; busy?: () => void } = {},
   ): Promise<TwentyCheck> {
+    const { stopped, busy } = o;
     return this.inTurn({ ...(stopped && { stopped }) }, async () => {
-      const picture = this.kept ?? frame;
+      const picture = this.kept ?? o.frame;
       const slant = result.boardFound ? slantOf(result.calibration) : null;
       if (!picture || slant === null) throw new Error("no board to check");
-      if (Math.abs(slant) > MOST_SLANTED) return { slant, turned: [], agrees: false };
       const { width, height } = frameSize(picture);
-      const crop = nextCrop(result.calibration, width, height);
-      const turned: (number | null)[] = [];
-      for (const to of SLANTS) {
+      const crop = o.crop ?? nextCrop(result.calibration, width, height);
+      return secondOpinion(slant, async (turn) => {
+        if (!run) throw new Error("no second model");
         await pause(stopped);
-        const r = await this.runOnce(picture, crop, stopped, to - slant);
+        const { calibration } = await this.runOnce(picture, crop, stopped, turn, run);
         busy?.();
-        const found = r.boardFound ? slantOf(r.calibration) : null;
-        turned.push(found === null ? null : found - (to - slant));
-      }
-      return { slant, turned, agrees: turned.every((t) => t !== null && Math.abs(t - slant) <= SAME_WITHIN) };
+        // Also when they can't be a real board, as with the picture upside down: the rules were measured that way.
+        const isFound = calibration.every((p) => p.confidence >= this.calThreshold);
+        const found = isFound ? slantOf(calibration) : null;
+        return found === null
+          ? null
+          : { slant: found, sure: calibration.reduce((sum, p) => sum + p.confidence / 4, 0) };
+      });
     });
   }
 
@@ -540,6 +536,7 @@ export class Detector {
     crop: Crop,
     stopped: DetectOptions["stopped"],
     turn = 0,
+    run: RunModel = this.run,
   ): Promise<DetectionResult> {
     const t0 = performance.now();
     const s = this.size;
@@ -555,10 +552,7 @@ export class Detector {
       this.input[i + 2 * plane] = px[j + 2]! / 255;
     }
     const t1 = performance.now();
-    const out = await this.session.run({ image: new this.ort.Tensor("float32", this.input, [1, 3, s, s]) });
-    if (!out.peaks || !out.offsets) throw new Error("model must output peaks and offsets");
-    const peaks = (await out.peaks.getData()) as Float32Array;
-    const offsets = (await out.offsets.getData()) as Float32Array;
+    const { peaks, offsets } = await run(this.input);
     stopIf(stopped);
     const inferenceMs = performance.now() - t1;
     const result = decodeOutputs(

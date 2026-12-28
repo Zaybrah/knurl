@@ -95,7 +95,7 @@ export function Home() {
         Knurl is open source under the AGPL-3.0. The grip on a tungsten barrel, and a darts scorer.{" "}
         <Link href="/privacy">Privacy</Link>
         {" · "}
-        <a href="https://github.com/Zaybrah/knurl/blob/main/docs/model-credits.md">Credits of the camera model</a>
+        <a href="https://github.com/Zaybrah/knurl/blob/main/docs/model-credits.md">Credits of the camera models</a>
       </footer>
     </div>
   );

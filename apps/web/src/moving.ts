@@ -35,6 +35,13 @@ export function moveFor({ room: to, key }: Sent, room: string, role: Role, justC
   };
 }
 
+/**
+ * Whether it stays in the room of the match while the first home went home: a device of that home that came in with the QR
+ * code there doesn't know where that is.
+ */
+export const staysBehind = ({ room: to }: Sent, room: string, board: number | undefined): boolean =>
+  to === undefined && board === 1 && homeOf(room) === undefined;
+
 /** The way out of a match that is over, or null when this browser didn't come from the first home's own room. */
 export function wayBack(room: string): Move | null {
   const home = homeOf(room);

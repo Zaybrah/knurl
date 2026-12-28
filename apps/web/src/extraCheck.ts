@@ -1,0 +1,190 @@
+import type { RunModel } from "@knurl/detector-onnx";
+import manifest from "@knurl/detector-onnx/check-20.json";
+
+export const CHECK_URL = `/models/${manifest.file}`;
+
+/** So long it may take to download and start, before it counts as failed. The page asks long before that. */
+const START_MS = 120_000;
+/** One look takes a few seconds on the slowest phones. */
+const LOOK_MS = 20_000;
+/** While it isn't used for this long it is closed. A question that stands is checked again every 3 seconds at first. */
+const IDLE_MS = 10_000;
+/** After it failed it tries again, but not for ever: it can be what makes the phone run out of memory. */
+const AGAIN_MS = 30_000;
+const TRIES = 3;
+
+/**
+ * Why there is no extra check of the 20, for as long as that is so. "failed": it tries again by itself, and "gave-up": it
+ * doesn't any more. "missing": this server doesn't have the model. "off": the page closed during it, on this phone.
+ */
+export type CheckProblem = "failed" | "gave-up" | "missing" | "off";
+
+/**
+ * A browser that runs out of memory closes the page without a word, and may open it again. Then it would do the same once
+ * more. So a note is kept while the check can be the cause, and when that is still there at the next start, it is off.
+ */
+const KEY = "knurl.check20";
+const note = {
+  isThere(): boolean {
+    try {
+      return localStorage.getItem(KEY) !== null;
+    } catch {
+      return false;
+    }
+  },
+  /** Returns whether it is there now. */
+  set(on: boolean): boolean {
+    try {
+      if (on) localStorage.setItem(KEY, "busy");
+      else localStorage.removeItem(KEY);
+    } catch {
+      return false;
+    }
+    return this.isThere();
+  },
+};
+
+export type Backend = "webgpu" | "wasm";
+/** The model, once it is loaded. */
+export interface CheckModel {
+  /** What runs it. */
+  on: Backend;
+  run: RunModel;
+  /** Gives its memory back. Not while it runs. */
+  release: () => Promise<void>;
+}
+/** The server doesn't have it. */
+export class NoSuchModel extends Error {}
+
+/** From when it starts to load until it is closed. */
+interface Round {
+  over: boolean;
+  model: CheckModel | null;
+  /** What it does now, or did last. Never fails. */
+  work: Promise<unknown>;
+  /** For whoever waits for a look. */
+  stop: ((e: Error) => void) | null;
+}
+
+/**
+ * The second model, that says whether the 20 that the first one found is the real one (see secondOpinion in
+ * detector-onnx). It is only there for the check: closed as soon as the camera is sure. Without it nothing is approved.
+ */
+export class ExtraCheck {
+  /** How long it took to load, and what runs it. Null while it isn't there. */
+  loaded: { ms: number; on: Backend } | null = null;
+  private problem: CheckProblem | null = null;
+  private readonly listeners = new Set<() => void>();
+  private round: Round | null = null;
+  /** One that was closed still has to give its memory back. */
+  private leaving = false;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private failures = 0;
+  private failedAt = -Infinity;
+
+  constructor(
+    private readonly load: (on: Backend) => Promise<CheckModel>,
+    private readonly failed: (e: unknown) => void,
+  ) {
+    if (note.isThere()) this.problem = "off";
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  readonly current = (): CheckProblem | null => this.problem;
+
+  get ready(): boolean {
+    return this.loaded !== null;
+  }
+
+  /** Loads it, unless it is there or can't be used now. `on`: what runs the first model. */
+  prepare(on: Backend): void {
+    // A browser often closes a page that nobody sees, and the note would blame the check for that.
+    if (document.visibilityState === "hidden") return;
+    if (this.round || this.leaving || (this.problem !== null && this.problem !== "failed")) return;
+    if (performance.now() - this.failedAt < AGAIN_MS) return;
+    // Without the note a phone could close the page again and again.
+    if (!note.set(true)) return this.says("gave-up");
+    const from = performance.now();
+    const round: Round = { over: false, model: null, work: Promise.resolve(), stop: null };
+    this.round = round;
+    this.within(START_MS, () => this.fails(new Error("it didn't start")));
+    round.work = this.load(on).then(
+      (model) => {
+        round.model = model;
+        if (round.over) return;
+        this.loaded = { ms: Math.round(performance.now() - from), on: model.on };
+        this.within(IDLE_MS, () => this.close());
+      },
+      (e: unknown) => !round.over && this.fails(e),
+    );
+  }
+
+  /** One look. Fails when it is closed meanwhile. */
+  readonly run: RunModel = (input) =>
+    new Promise((resolve, reject) => {
+      const { round } = this;
+      if (!round?.model) return reject(new Error("closed"));
+      round.stop = reject;
+      this.within(LOOK_MS, () => this.fails(new Error("it doesn't answer")));
+      round.work = round.model.run(input).then(
+        (out) => {
+          round.stop = null;
+          this.within(IDLE_MS, () => this.close());
+          resolve(out);
+        },
+        (e: unknown) => !round.over && this.fails(e),
+      );
+    });
+
+  /** It did a whole check, whatever that said. */
+  worked(): void {
+    this.failures = 0;
+    this.says(null);
+  }
+
+  /** Someone wants to try it once more on this phone. */
+  tryAgain(): void {
+    note.set(false);
+    this.says(null);
+  }
+
+  /** Gives its memory back. Also when the page is put away: a browser can close it then for other reasons. */
+  close(): void {
+    const { round } = this;
+    if (!round) return;
+    clearTimeout(this.timer);
+    round.over = true;
+    this.round = this.loaded = null;
+    round.stop?.(new Error("closed"));
+    // Now, because the page itself may go.
+    note.set(false);
+    // It can't be stopped halfway. Until it is gone no other one is loaded.
+    this.leaving = true;
+    void round.work
+      .then(() => round.model?.release())
+      .catch((e: unknown) => this.failed(e))
+      .then(() => (this.leaving = false));
+  }
+
+  private fails(e: unknown): void {
+    this.close();
+    this.failedAt = performance.now();
+    if (e instanceof NoSuchModel) return this.says("missing");
+    this.says(++this.failures >= TRIES ? "gave-up" : "failed");
+    this.failed(e);
+  }
+
+  private within(ms: number, then: () => void): void {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(then, ms);
+  }
+
+  private says(problem: CheckProblem | null): void {
+    if (problem === this.problem) return;
+    this.problem = problem;
+    for (const listener of this.listeners) listener();
+  }
+}

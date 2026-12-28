@@ -24,7 +24,7 @@ import { useCaller } from "../caller/useCaller";
 import { checkPhoneText, DeviceDots, isIdle, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { CameraWindow } from "../components/CameraWindow";
-import { GameSetup } from "../components/GameSetup";
+import { GameSetup, type SetupHomes } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
 import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
@@ -32,7 +32,7 @@ import { MatchSummary } from "../components/MatchSummary";
 import { BoardChoice } from "../components/BoardChoice";
 import { boardQuestion } from "../components/BoardQuestionBox";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
-import { TwoHomesLink } from "../components/TwoHomesLink";
+import { isInText, PlayWith, TwoHomesLink } from "../components/TwoHomesLink";
 import { deniedText } from "../boardTexts";
 import { computersTurn, type ComputersTurn } from "../computersTurn";
 import { isElsewhere } from "../elsewhere";
@@ -47,6 +47,9 @@ import {
   upNextElsewhere,
   type TvState,
 } from "../homes";
+import { useSetupHomes } from "../useSetupHomes";
+import { useNotHere } from "../useNotHere";
+import { useWhoWaits } from "../useWhoWaits";
 import { useHomesNews } from "../homesNews";
 import { matchKey } from "../matchKey";
 import { expectFrom } from "../pending";
@@ -85,6 +88,11 @@ export function Scoreboard({ code }: { code: string }) {
   const other = otherHome(room);
   const by = letInBy(room);
   const gone = useAfter(other !== null && !other.isThere ? `${other.board}` : null, OFFLINE_MS);
+  const setupHomes = useSetupHomes(room, gone);
+  const alone = useNotHere(other, room.board, gone);
+  const waits = useWhoWaits(room.waiting, game);
+  // That it came back here is said first.
+  const isIn = waits !== null && room.notice === null ? isInText(waits) : undefined;
   const watching = room.members.filter((m) => m.camera?.status === "watching").length;
   const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
@@ -139,6 +147,8 @@ export function Scoreboard({ code }: { code: string }) {
   if (!game || setupOpen) {
     return (
       <Lobby
+        homes={setupHomes}
+        news={isIn ?? (by === null ? alone : null)}
         code={code}
         room={room}
         setup={setupOpen}
@@ -179,7 +189,7 @@ export function Scoreboard({ code }: { code: string }) {
   const news = elsewhere ? null : (isStuck && asks) || finish || asks || (check && CHECK_DARTS) || missing || null;
   return (
     <div className="tv">
-      <TvBar room={room} news={homesNews?.text} question={question}>
+      <TvBar room={room} news={homesNews?.text ?? isIn} question={question}>
         {/* What people have to know about the cameras needs its room. */}
         {!(pictures && lost) && (
           <span data-testid="game-label">
@@ -232,6 +242,7 @@ export function Scoreboard({ code }: { code: string }) {
                 <Button variant="ghost" className="tv-btn" onClick={() => setSetupFor(gameId)}>
                   New game on this screen
                 </Button>
+                {waits !== null && <PlayWith code={code} name={waits} />}
               </>
             ) : (
               <p className="tv-text">{by} sets up the next game.</p>
@@ -278,9 +289,14 @@ function Lobby({
   previous,
   question,
   onChoose,
+  homes,
+  news,
 }: {
   code: string;
   room: RoomConnection;
+  homes: SetupHomes | undefined;
+  /** In the place of the bar. */
+  news: ReactNode;
   setup: boolean;
   onSetup: () => void;
   onCancel: () => void;
@@ -297,13 +313,15 @@ function Lobby({
   const key = room.board !== undefined && by === null ? matchKey(code) : undefined;
   const ownKey = key ? { matchKey: key } : {};
   const canStart = by === null && !onChoose;
-  const others = room.members.filter((m) => m.clientId !== room.clientId && (!other || m.board === room.board));
+  // Its entry is also there before anybody has joined.
+  const hasOther = room.boards !== null && room.board !== undefined;
+  const others = room.members.filter((m) => m.clientId !== room.clientId && (!hasOther || m.board === room.board));
   const { entries, more } = lobbyEntries(others, useShownCameras(others), room.testEvening);
   if (setup) {
     // In place of the lobby, at TV size, so Start game is on screen without scrolling.
     return (
       <div className="tv">
-        <TvBar room={room} question={question}>
+        <TvBar room={room} news={news} question={question}>
           <span>Room {code}</span>
           <PicturesLine room={room} />
         </TvBar>
@@ -315,11 +333,7 @@ function Lobby({
             onStart={onStart}
             disabled={room.status !== "open"}
             code={code}
-            homes={
-              room.boards && room.board !== undefined
-                ? { boards: room.boards, here: room.board, members: room.members }
-                : undefined
-            }
+            homes={homes}
             aside={
               <div className="setup-join">
                 <JoinQr code={code} {...ownKey} />
@@ -335,7 +349,7 @@ function Lobby({
   }
   return (
     <div className="tv">
-      <TvBar room={room} question={question}>
+      <TvBar room={room} news={news} question={question}>
         <span>Room {code}</span>
         <PicturesLine room={room} />
       </TvBar>
@@ -397,7 +411,7 @@ function Lobby({
             </span>
             <ul
               className="tv-list"
-              data-columns={entries.length + (other ? 2 : 1) > ONE_COLUMN ? 2 : 1}
+              data-columns={entries.length + (hasOther ? 2 : 1) > ONE_COLUMN ? 2 : 1}
               aria-labelledby="in-this-room"
             >
               <Device role="scoreboard" title="This screen" line="Shows the score" />
@@ -405,7 +419,13 @@ function Lobby({
                 <Device key={key} {...entry} />
               ))}
               {more > 0 && <li className="tv-device tv-text">and {more} more</li>}
-              {other && <Device role="scoreboard" title={other.name} line={connectedLine(room.members, other.board)} />}
+              {hasOther && (
+                <Device
+                  role="scoreboard"
+                  title={other?.name ?? "The other home"}
+                  line={other ? connectedLine(room.members, other.board) : "Hasn't joined yet"}
+                />
+              )}
             </ul>
             {others.length === 0 && canStart && (
               <p className="tv-text">No phones yet. Scan the code with a phone and choose Remote to keep score.</p>

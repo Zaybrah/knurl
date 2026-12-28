@@ -402,6 +402,10 @@ export async function buildApp(o: AppOptions) {
       ...{ prefix: "/api/matches", store, hub, mayMakeRoom, mayAsk: readAllowed },
       gate: (req: FastifyRequest) => joins.for(addressKey(req.ip)),
     });
+  // Somebody can have the address of such a page. It says this then, and not that something went wrong.
+  else
+    for (const url of ["/api/matches", "/api/matches/*"])
+      app.post(url, (_req, reply) => reply.code(404).send({ error: "This server has no matches", reason: "off" }));
 
   if (training && o.training?.code !== undefined)
     await app.register(

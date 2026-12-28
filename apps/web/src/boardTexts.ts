@@ -6,7 +6,7 @@ import { currentTurn } from "./format";
 import type { Denied, RoomConnection } from "./useRoom";
 
 type Boards = RoomConnection["boards"];
-const nameOf = (boards: Boards, board: number) => boards?.find((b) => b.board === board)?.name ?? "The other board";
+const nameOf = (boards: Boards, board: number) => boards?.find((b) => b.board === board)?.name || "The other board";
 const other = (board: number) => (board === 1 ? 2 : 1);
 const thing = (role: Role) => (role === "scoreboard" ? "TV" : "phone");
 /** Where it matters what somebody let in. */
@@ -31,7 +31,7 @@ export function tookOutText(role: Role, boards: Boards, board: number): string {
 
 /** It didn't: somebody was first. `theirs`: the other home said that it belongs to them. */
 export function keptText(theirs: boolean, boards: Boards, board: number): string {
-  if (!theirs) return "Somebody answered just before you, so nothing changed.";
+  if (!theirs) return "Somebody else answered just before you.";
   return board === 1
     ? `${nameOf(boards, 2)} has said that it's theirs, so it stays.`
     : "Somebody at your board has said that it's yours, so it stays.";
@@ -148,20 +148,29 @@ export function questionFor({
   };
 }
 
+/** So long an answer can be on its way. After that somebody can press again: it was probably lost. */
+export const ANSWER_MS = 5000;
+
 /**
  * A question can come up where somebody was just tapping, or in the place of the one that they answered. So for a moment
- * nothing counts as an answer, for each new question. The same one can come again with every message about the room.
+ * nothing counts as an answer, for each new question. The same one can come again with every message about the room. And
+ * nobody answers the same one twice while the first answer is on its way.
  */
-export function answering(now?: () => number) {
+export function answering(now: () => number = () => performance.now()) {
   const tap = doubleTap(now);
   let last: string | null = null;
+  let answeredAt = -Infinity;
   return {
     shows: (q: BoardQuestion) => {
-      const key = `${q.is} ${q.is === "ours" ? q.id : q.to}`;
-      if (key !== last) tap.begins();
+      // The same device can ask for the other board instead: that is another question.
+      const key = [q.is, q.is === "ours" ? q.id : q.to, q.is === "join" && q.board].join(" ");
+      if (key === last) return;
+      tap.begins();
+      answeredAt = -Infinity;
       last = key;
     },
-    isOver: tap.isOver,
+    canAnswer: () => tap.isOver() && now() - answeredAt >= ANSWER_MS,
+    answered: () => void (answeredAt = now()),
   };
 }
 

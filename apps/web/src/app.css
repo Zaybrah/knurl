@@ -56,6 +56,21 @@ button.board-row {
 .board-question p {
   margin: 0;
 }
+.copy-link p:empty {
+  display: none;
+}
+/* The button below the text: beside it, a long name would break it over a few lines. */
+.k-banner.with-button {
+  align-items: flex-start;
+}
+.with-button > .k-banner__dot {
+  margin-top: 0.35em;
+}
+.with-button > span:last-child {
+  flex: 1;
+  display: grid;
+  gap: var(--k-space-3);
+}
 /* In the place of the bar. */
 .board-question.is-tv {
   flex: 1;
@@ -690,6 +705,8 @@ button.board-row {
   display: flex;
   align-items: center;
   gap: var(--k-space-2);
+  /* So that the arrow is below the cross. */
+  padding-right: var(--k-space-3);
 }
 .player-board select {
   flex: 1;
@@ -792,6 +809,17 @@ button.board-row {
 .tv-bar .k-banner {
   flex: 1;
   font-size: var(--k-tv-text);
+}
+/* The text and the link fit on one line, also on a small TV. */
+.tv-bar .k-banner:has(.k-banner__action) {
+  gap: calc(var(--k-u) * 14);
+  padding-inline: calc(var(--k-u) * 16);
+}
+.tv-bar .k-banner__action {
+  min-height: 0;
+  padding: 0;
+  font-size: 0.8em;
+  white-space: nowrap;
 }
 /* The thrower's column never grows past its share (an auto minimum would push the rail off the screen). */
 .tv-stage {
@@ -1213,6 +1241,7 @@ button.board-row {
 }
 .tv-setup .player-board {
   grid-area: 1 / 3;
+  padding-right: 0;
 }
 .tv-setup .player-row:has(.player-board) > .icon-btn,
 .tv-setup .player-row:has(.player-board) > span:empty {
@@ -2167,6 +2196,15 @@ button.board-row {
 /* Still there for screen readers, which only read what changes in it, but without a gap. */
 .camera-hint:empty {
   position: absolute;
+}
+.camera-hint__answer {
+  align-self: flex-start;
+}
+.extra-check,
+.light-tip {
+  display: grid;
+  justify-items: start;
+  gap: var(--k-space-2);
 }
 .board-empty,
 .the-20,

@@ -142,6 +142,48 @@ test("a remote that moved along says where it is, and sets up a game with a boar
   await g.close();
 });
 
+test("an address with a made-up code doesn't take a phone's place at its board", async ({ browser }) => {
+  const g = await match(browser);
+  await g.bob.goto(`/r/${g.room}#${"w".repeat(43)}`);
+  await g.bob.getByRole("link", { name: /^Remote/ }).click();
+  await connected(g.bob);
+  await expect(g.bob.getByTestId("phone-bar")).toContainText("Bob's board");
+  await expect(g.bob.getByRole("button", { name: "Start game" })).toBeVisible();
+  expect(await g.bob.evaluate((room) => localStorage.getItem(`knurl.key.${room}`), g.room)).toBe(g.key);
+  await g.close();
+});
+
+test("the setup only says after a while who can't enter scores or isn't connected", async ({ browser }) => {
+  const g = await match(browser);
+  const tv = await g.open(`/r/${g.room}#${g.key}`, { width: 1280, height: 720 });
+  await tv.getByRole("link", { name: /^Scoreboard/ }).click();
+  await expect(tv.getByRole("heading", { name: "Scan to join" })).toBeVisible();
+  await row(g.ann, "Ann's board").click({ timeout: 10_000 });
+  await g.ann.getByLabel("Board of Player 2").scrollIntoViewIfNeeded();
+  const notes = g.ann.locator(".setup-note");
+  /** Not in the first seconds, or a phone that drops out for a moment moves Start game. */
+  const later = async (text: string, name: string) => {
+    await g.ann.waitForTimeout(3000);
+    await expect(notes).toHaveCount(0);
+    await expect(notes).toHaveText([text], { timeout: 10_000 });
+    await noProblems(g.ann, name);
+    await g.ann.getByRole("button", { name: "Start game" }).scrollIntoViewIfNeeded();
+    await shot(g.ann, name);
+  };
+  await g.bob.goto("about:blank");
+  await later("Nobody can enter scores at Bob's board yet. They need a remote or a camera phone.", "setup-only-a-tv");
+  await g.bob.goto(`/r/${g.room}/remote`);
+  await expect(notes).toHaveCount(0);
+  await tv.context().close();
+  await g.bob.goto("about:blank");
+  await later(
+    "Bob's board isn't connected. To play without them, choose Play at home again first.",
+    "setup-not-connected",
+  );
+  await expect(g.ann.getByRole("button", { name: "Start game" })).toBeEnabled();
+  await g.close();
+});
+
 test("a phone with the code asks, and somebody at that board says no and yes", async ({ browser }) => {
   const g = await match(browser);
   const phone = await g.open(`/r/${g.room}/remote`);
@@ -161,7 +203,8 @@ test("a phone with the code asks, and somebody at that board says no and yes", a
   await expect(question).toBeVisible();
   const yes = g.bob.getByRole("button", { name: "Yes", exact: true });
   await yes.dblclick();
-  await g.bob.clock.runFor(600);
+  // Well within the 0.7 seconds: a slow PC takes some time for these presses too. The exact time has a unit test.
+  await g.bob.clock.runFor(400);
   await yes.click();
   await expect(question).toBeVisible();
   await expect(phone.getByRole("heading", { name: "Waiting for Bob's board." })).toBeVisible();
@@ -273,8 +316,14 @@ test("both homes can take out what the first one let in, and the other one can k
   await expect(g.ann.getByText("You let a phone in at Bob's board.")).toBeVisible();
   await noProblems(g.ann, "take it out");
   await shot(g.ann, "take-out");
+  // With a slow connection a second press isn't sent.
+  await g.ann.route("**/api/matches/out", async (route) => {
+    await new Promise((r) => setTimeout(r, 1000));
+    await route.continue();
+  });
   g.ann.once("dialog", (d) => void d.accept());
   await g.ann.getByRole("button", { name: "Take it out" }).click();
+  await expect(g.ann.getByRole("button", { name: "Take it out" })).toBeDisabled();
   await expect(g.ann.getByText("The phone is out at Bob's board.")).toBeVisible();
   // It can say again where it is. (The server knows no address of a device that only the database let in, so no "no".)
   await expect(phone.getByRole("heading", { name: "Which board are you at?" })).toBeVisible({ timeout: 15_000 });

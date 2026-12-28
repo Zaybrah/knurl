@@ -85,8 +85,13 @@ async function everything(): Promise<string> {
   const size = { width: 1920, height: 1080, fps: 30 };
   log.frame(look, 1920, 1080, () => ({ now: size, most: size }));
   log.light({ light: 171.5, dark: 32.1, noise: 2.4 });
-  log.twenty({ slant: 1.4, turned: [1.5, null], agrees: false, counts: false });
-  log.twenty({ slant: 1.4, said: true });
+  log.twenty({
+    ...{ slant: 1.4, turned: [1.5, null], sure: [0.91, null], agrees: false, why: "another", counts: false },
+    ...{ ms: 812, loadMs: 2100, on: "webgpu" },
+  });
+  log.twenty({ slant: 1.4, said: "20" });
+  log.twenty({ slant: 1.4, said: "another" });
+  log.twenty({ slant: 1.4, none: "slow" });
   for (const e of EVENTS) log.saw(e, true);
   const throws = { type: "throw", dart: { ...dart, confidence: 0.9 }, source: "knurl-onnx", view, ...queued };
   log.sent(throws as QueuedCommand);

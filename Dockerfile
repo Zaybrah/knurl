@@ -18,11 +18,11 @@ RUN corepack enable
 WORKDIR /src
 COPY --from=manifests /src ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
-# --build-arg KNURL_CAMERA_MODEL=true adds the experimental camera model (about 12.5 MB) to the web app, at
-# /models/. A failed download or a wrong SHA-256 fails the build. Before the full COPY, so the layer stays
-# cached until model.json or the script changes.
+# --build-arg KNURL_CAMERA_MODEL=true adds the experimental camera model, and the one that checks which number is
+# the 20, to the web app, at /models/ (about 12.5 MB each). A failed download or a wrong SHA-256 fails the build. Before
+# the full COPY, so the layer stays cached until model.json, check-20.json or the script changes.
 ARG KNURL_CAMERA_MODEL=false
-COPY packages/detector-onnx/model.json packages/detector-onnx/
+COPY packages/detector-onnx/model.json packages/detector-onnx/check-20.json packages/detector-onnx/
 COPY packages/detector-onnx/scripts/fetch-model.mjs packages/detector-onnx/scripts/
 RUN case "$KNURL_CAMERA_MODEL" in \
       true) node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models ;; \
