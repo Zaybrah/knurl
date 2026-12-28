@@ -110,7 +110,7 @@ export function Camera({ code }: { code: string }) {
     ).game;
   }, [snapshot, pending, manual, room.board]);
   useScoringFirst(training, pending.length > 0, game);
-  useInRoom(training, room);
+  useInRoom(training, room.status);
   useWakeLock(true);
   const [source, setSource] = useState<Source | null>(savedSource);
   // null while checking whether this server has the model file. An answer that comes late still counts.

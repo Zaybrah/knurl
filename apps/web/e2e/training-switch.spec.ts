@@ -1,7 +1,6 @@
 /** What people see of training pictures: the switch and the signs on the phone, and the line on the TV. SHOTS=<folder> */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { putDart } from "./drawn-dart";
 import { trainingPhone, PICTURES } from "./training-phone";
 import { TRAINING_URL, trainingServer } from "./training-server";
 
@@ -86,6 +85,72 @@ test.describe("the switch for training pictures", () => {
     await p.camera.getByLabel("Scoring source").selectOption("manual");
     await expect(sign(p)).toHaveCount(0);
     await expect(camera(board)).toHaveText("Camera: not counting");
+    await p.ctx.close();
+  });
+
+  test("says that it saves only once its code is there, and that it stopped when that doesn't come", async ({
+    browser,
+  }) => {
+    const CODE = "**/assets/trainingSession-*.js";
+    const p = await trainingPhone(browser, { saving: false });
+    const board = await tv(p);
+    let arrive!: () => void;
+    const there = new Promise<void>((resolve) => (arrive = resolve));
+    await p.camera.route(CODE, async (route) => {
+      await there;
+      await route.continue();
+    });
+    await p.go();
+    await settings(p);
+    await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
+    await toggle(p).check();
+    await expect(progress(p)).toHaveText("Getting ready. No pictures yet.");
+    await expect(sign(p)).toHaveText("Pictures starting");
+    await expect(camera(board)).toHaveText("Camera");
+    await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
+    await noProblems(p.camera, "starting");
+    await shot(p.camera, "starting-390");
+    arrive();
+    await expect(sign(p)).toHaveText("Saving pictures");
+    await expect(camera(board)).toHaveText("Camera saves pictures");
+    // What someone changes from now on isn't missed.
+    await p.remote({ type: "undo" });
+    await expect.poll(() => p.sent.map(({ info }) => info.why), { timeout: 15_000 }).toEqual(["person"]);
+
+    await p.camera.unroute(CODE);
+    await p.camera.route(CODE, (route) => route.abort());
+    await p.go(true);
+    await expect(sign(p)).toHaveText("Pictures stopped");
+    await expect(camera(board)).toHaveText("Camera");
+    await settings(p);
+    await expect(progress(p)).toHaveText(
+      "No pictures are saved: a part of the app couldn't be loaded. Scoring goes on. Reload the page to try again, best between games.",
+    );
+    await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
+    await noProblems(p.camera, "not loaded");
+    await shot(p.camera, "not-loaded-390");
+    await p.ctx.close();
+  });
+
+  test("makes no picture when it is back in view, until the server answers", async ({ browser }) => {
+    const p = await trainingPhone(browser);
+    let deaf = false;
+    await p.camera.routeWebSocket(/\/ws$/, (page) => {
+      const server = page.connectToServer();
+      server.onMessage((m) => {
+        if (!deaf || !String(m).includes('"pong"')) page.send(m);
+      });
+    });
+    await p.go();
+    await expect.poll(p.stored, { timeout: 15_000 }).toHaveLength(2);
+    p.sent.length = 0;
+    deaf = true;
+    await p.camera.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await p.remote({ type: "undo" });
+    // Before the phone gives this connection up.
+    await p.camera.waitForTimeout(1500);
+    await expect(sign(p)).toHaveText("Saving pictures");
+    expect(p.sent).toEqual([]);
     await p.ctx.close();
   });
 
@@ -184,12 +249,9 @@ test.describe("the switch for training pictures", () => {
     // It hasn't heard that this phone uses the camera model at all.
     await expect(camera(board)).toHaveText("Camera: not counting");
     expect(p.sent).toEqual([]);
-    // A dart that was seen meanwhile gives no pictures any more, so start afresh, in a new turn.
+    // It isn't too late for what someone changed.
     hold = false;
-    await p.remote({ type: "takeout" });
-    await p.go(true);
-    await putDart(p.camera, true);
-    await expect.poll(() => p.sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => p.sent.map(({ info }) => info.why), { timeout: 15_000 }).toEqual(["person"]);
     await expect(camera(board)).toHaveText("Camera saves pictures");
     await p.ctx.close();
   });

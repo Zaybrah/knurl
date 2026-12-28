@@ -17,8 +17,10 @@ let now: number;
 let place: Score | null;
 let board: Point[] | null;
 let chooser: PictureChooser;
+/** Everyone in the room is told, so pictures may be made. */
+let makes: boolean;
 beforeEach(() => {
-  [taken, kept, still, now] = [[], [], true, 0];
+  [taken, kept, still, now, makes] = [[], [], true, 0, true];
   place = { game: "g1", turn: 0, darts: 0, segments: [] };
   board = seenAt();
   const saved = new Map<string, string>();
@@ -51,7 +53,7 @@ function look(times: number, darts = 0) {
       })),
       frame: FRAME,
     };
-    chooser.look(result, place, now);
+    chooser.look(result, place, now, makes);
   }
 }
 /** A dart that lands: it counts at the third look. */
@@ -163,6 +165,14 @@ describe("which moments", () => {
     expect(taken.filter((c) => c.why === "dart")).toHaveLength(1);
   });
 
+  it("takes a dart that hides another one", () => {
+    look(5);
+    dart(1);
+    look(3, 1);
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    expect(shown().at(-1)).toEqual(["dart", 0, 2]);
+  });
+
   it("calls two darts in one look the second", () => {
     look(5);
     look(3, 2);
@@ -173,6 +183,129 @@ describe("which moments", () => {
       ["dart", 0, 1],
       ["dart", 0, 2],
     ]);
+  });
+});
+
+describe("before everyone is told", () => {
+  beforeEach(() => void (makes = false));
+
+  it("makes and keeps nothing, and then still takes the dart that is in the board, but not of the first look", () => {
+    dart(1);
+    look(30, 1);
+    expect([taken, kept]).toEqual([[], []]);
+    makes = true;
+    // The phone can have made this frame before that.
+    look(1, 1);
+    expect([taken, kept]).toEqual([[], []]);
+    look(1, 1);
+    expect(shown()).toEqual([["dart", 0, 1]]);
+    expect(taken[0]!.at).toBe(now);
+    // And from here on everything is as always.
+    dart(2);
+    look(30, 2);
+    takeout();
+    expect(shown().slice(1)).toEqual([
+      ["dart", 0, 2],
+      ["out", 0],
+    ]);
+  });
+
+  it("takes one picture when more darts were counted, with the number of the last one", () => {
+    dart(1);
+    dart(2);
+    makes = true;
+    look(20, 2);
+    expect(shown()).toEqual([["dart", 0, 2]]);
+  });
+
+  it("waits for 10 seconds, and after that only takes what comes next", () => {
+    dart(1);
+    look(98, 1);
+    makes = true;
+    look(2, 1);
+    expect(shown()).toEqual([["dart", 0, 1]]);
+
+    [chooser, taken.length, makes] = [start(), 0, false];
+    dart(2);
+    look(99, 2);
+    makes = true;
+    look(30, 2);
+    expect(shown()).toEqual([]);
+    takeout();
+    expect(shown()).toEqual([["out", 0]]);
+  });
+
+  it("takes nothing when the next player is up by then", () => {
+    dart(1);
+    next();
+    makes = true;
+    look(50, 1);
+    expect(shown()).toEqual([]);
+  });
+
+  it("takes nothing while someone takes them out, or when they are out", () => {
+    dart(1);
+    dart(2);
+    makes = true;
+    look(5, 1);
+    expect(shown()).toEqual([]);
+    // It was only an arm.
+    look(1, 2);
+    expect(shown()).toEqual([["dart", 0, 2]]);
+
+    [chooser, taken.length, makes] = [start(), 0, false];
+    dart(1);
+    takeout();
+    makes = true;
+    look(10);
+    dart(1);
+    expect(shown()).toEqual([["dart", 1, 1]]);
+  });
+
+  it("begins again when it may not make any for a while, without what it kept", () => {
+    makes = true;
+    look(5);
+    dart(1);
+    look(30, 1);
+    expect(kept.length).toBeGreaterThan(0);
+    const before = taken.length;
+    chooser.follow();
+    // Seen in the last look, before the next one.
+    chooser.event({ type: "dart", dart: { segment: "S20" } }, now);
+    makes = false;
+    look(5);
+    chooser.event({ type: "takeout" }, now);
+    expect(taken).toHaveLength(before);
+  });
+
+  it("counts the ten seconds without a board again when it stopped only between two looks", () => {
+    makes = true;
+    look(3);
+    board = null;
+    look(99);
+    chooser.follow();
+    // This frame can be from before everyone was told again.
+    look(5);
+    expect(taken.filter((c) => c.whole)).toEqual([]);
+    look(97);
+    expect(taken.filter((c) => c.whole)).toHaveLength(1);
+  });
+
+  it("doesn't look whether the picture is still, and counts the ten seconds without a board from then on", () => {
+    look(5);
+    board = null;
+    const asked = vi.fn(() => true);
+    chooser = new PictureChooser({
+      ...{ take: (c) => taken.push(c), keep: (c) => kept.push(c), takeKept: () => undefined },
+      ...{ isStill: asked, countWhole: () => true },
+    });
+    look(200);
+    expect(asked).not.toHaveBeenCalled();
+    makes = true;
+    look(99);
+    expect(taken).toEqual([]);
+    look(3);
+    expect(shown()).toEqual([["no-board", 0, "whole"]]);
   });
 });
 

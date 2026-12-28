@@ -13,6 +13,7 @@ const kinds = (logs: boolean | null) => (logs ? "pictures and logs" : "pictures"
 
 /** "212 sent · 3 waiting", and what is wrong or stopped it. */
 export function progressText({
+  ready,
   sent,
   waiting,
   logs,
@@ -33,9 +34,13 @@ export function progressText({
     case "enough":
       return ["", "Stopped for today: this phone has sent the most it can in one day."];
     case "not-loaded":
-      return ["", "Stopped: a part of the app couldn't be loaded. Scoring goes on. Reload the page to try again."];
+      return [
+        "",
+        "No pictures are saved: a part of the app couldn't be loaded. Scoring goes on. Reload the page to try again, best between games.",
+      ];
     case "failing":
     case null:
+      if (!ready) return ["Getting ready. No pictures yet.", ""];
       if (paused) return [`${numbers}. `, "Paused: no connection to the room. Pictures go on when it's back."];
       if (thrownAway) return [`${numbers}. `, "There's no room for more, so some are thrown away."];
       return trouble ? [`${numbers}. `, "Sending doesn't work right now. This phone keeps trying."] : [numbers, ""];
@@ -125,7 +130,11 @@ export default function TrainingPanel({
         )}
       </section>
     );
-  const [numbers, problem] = progressText({ ...state, trouble, paused: state.paused && !tapping });
+  // Someone who taps gets no pictures made, so neither of these is news then.
+  const [numbers, problem] = progressText({
+    ...state,
+    ...{ trouble, ready: state.ready || tapping, paused: state.paused && !tapping },
+  });
   const playing = room.game !== null && !room.game.finished;
   return (
     <section
