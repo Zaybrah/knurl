@@ -145,6 +145,8 @@ interface Room {
   toldVideos: Map<number | undefined, string>;
   /** The match of this home that waits. Undefined: it can have changed, so the next list of devices looks. */
   waits?: ReturnType<MatchRooms["waitingAt"]> | undefined;
+  /** The database failed when it looked for that: when a list of devices looks again. */
+  looksAgainAt?: number | undefined;
 }
 
 /** One home doesn't hold up the other: each has its own cameras and its own budget. */
@@ -181,6 +183,8 @@ interface FullTurn {
 export const FULL_TURN_MS = 2000;
 /** The computer's dart, or the end of a full turn, couldn't be saved: the database was locked, or the disk full. */
 export const TRY_AGAIN_MS = 5000;
+/** After the database failed when it looked for the match of a home: a list of devices that goes out looks again. */
+export const LOOK_AGAIN_MS = 60_000;
 
 /**
  * Something for a turn that hasn't begun, in a match between two homes: a dart just before the other home's turn is over,
@@ -615,14 +619,15 @@ export class Hub {
   private waitingFor(room: Room): Extract<ServerMessage, { type: "members" }>["waiting"] {
     const { matches } = this;
     if (!matches) return undefined;
-    if (room.waits === undefined) {
+    if (room.waits === undefined || (room.looksAgainAt !== undefined && this.now() >= room.looksAgainAt)) {
       // The list goes out without it when the database fails.
       room.waits = null;
-      this.quietly(() => {
+      const isDone = this.quietly(() => {
         // The first home can have waited too long, and then it plays at home from now on.
         this.awayAt(room);
         room.waits = matches.waitingAt(room.code);
       });
+      room.looksAgainAt = isDone ? undefined : this.now() + LOOK_AGAIN_MS;
     }
     const match = room.waits;
     if (!match) return undefined;

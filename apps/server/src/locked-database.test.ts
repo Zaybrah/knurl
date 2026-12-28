@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { buildApp } from "./app";
 import { CameraVisits } from "./cameras/camera-visits";
-import { COMPUTER_MS, FULL_TURN_MS, Hub, OTHER_HOME_SAYS_MS, TRY_AGAIN_MS } from "./hub";
+import { COMPUTER_MS, FULL_TURN_MS, Hub, LOOK_AGAIN_MS, OTHER_HOME_SAYS_MS, TRY_AGAIN_MS } from "./hub";
 import { matchRoutes } from "./match-routes";
 import { WAITS_MS } from "./matches";
 import { Store } from "./store";
@@ -183,6 +183,48 @@ describe("in a room", () => {
     camera.leave();
     expect(remote.members()).toHaveLength(2);
     expect(waitingAt).toHaveBeenCalledTimes(1);
+  });
+
+  it("the own room looks again for its match by itself after that failed, at most once a minute", () => {
+    const g = setup();
+    const { link } = g.store.matches.create("HOME", "MATCH", "Ann's board") as { link: string };
+    g.store.matches.goHome("MATCH");
+    const [ann, camera] = [g.enter("HOME", "remote"), g.enter("HOME", "camera")];
+    const waiting = () => {
+      const last = ann.inbox.filter((m) => m.type === "members").at(-1);
+      return last?.type === "members" ? last.waiting : undefined;
+    };
+    let sees = false;
+    /** Something else changes, so everybody gets the list. */
+    const list = () => {
+      sees = !sees;
+      camera.send({ type: "camera.status", status: sees ? "watching" : "no-board", view: "a" });
+    };
+    expect(waiting()).toEqual({ connected: false });
+
+    const waitingAt = vi.spyOn(g.store.matches, "waitingAt").mockImplementation(() => {
+      throw new Error("disk I/O error");
+    });
+    // It fails just when Bob comes in.
+    const bob = g.store.matches.join("MATCH", link, "Bob's board") as { key: string };
+    g.enter("MATCH", "remote", bob.key);
+    expect([waiting(), waitingAt.mock.calls.length]).toEqual([undefined, 1]);
+    vi.advanceTimersByTime(LOOK_AGAIN_MS - 1);
+    list();
+    expect(waitingAt).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    list();
+    list();
+    expect([waiting(), waitingAt.mock.calls.length]).toEqual([undefined, 2]);
+    waitingAt.mockRestore();
+    vi.advanceTimersByTime(LOOK_AGAIN_MS);
+    list();
+    expect(waiting()).toEqual({ name: "Bob's board", connected: true });
+    // And then it asks no more.
+    const again = vi.spyOn(g.store.matches, "waitingAt");
+    vi.advanceTimersByTime(LOOK_AGAIN_MS);
+    list();
+    expect(again).not.toHaveBeenCalled();
   });
 
   it("a full turn between two homes tries again too, and goes over once", () => {
