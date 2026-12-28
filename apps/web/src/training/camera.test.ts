@@ -10,18 +10,29 @@ type Made = (blob: Blob | null) => void;
 /** Pictures that the browser is still making. */
 let making: Made[];
 let drawn: number[][];
+/** Hears of each frame that is drawn, and of the last one in a canvas that becomes a picture. */
+let watch: (frame: unknown) => void;
 beforeEach(() => {
-  [making, drawn] = [[], []];
+  [making, drawn, watch] = [[], [], () => undefined];
   vi.stubGlobal("document", {
-    createElement: () => ({
-      ...{ width: 0, height: 0 },
-      getContext: () => ({
-        drawImage: (_frame: unknown, ...where: number[]) => drawn.push(where),
-        getImageData: () => ({ data: new Uint8ClampedArray(32 * 32 * 4) }),
-        canvas: {},
-      }),
-      toBlob: (made: Made) => making.push(made),
-    }),
+    createElement: () => {
+      let last: unknown;
+      return {
+        ...{ width: 0, height: 0 },
+        getContext: () => ({
+          drawImage: (frame: unknown, ...where: number[]) => {
+            watch((last = frame));
+            drawn.push(where);
+          },
+          getImageData: () => ({ data: new Uint8ClampedArray(32 * 32 * 4) }),
+          canvas: {},
+        }),
+        toBlob: (made: Made) => {
+          watch(last);
+          making.push(made);
+        },
+      };
+    },
   });
   vi.useFakeTimers({ toFake: ["performance", "Date"] });
   const saved = new Map<string, string>();
@@ -210,6 +221,78 @@ describe("making a picture", () => {
     s.looks(5, look(1));
     await s.finish();
     expect(s.added).toHaveLength(1);
+  });
+
+  it("follows the darts until everyone is told, and then takes one of that moment", async () => {
+    const s = start();
+    s.camera.allow(false, true);
+    s.looks(4, look(1));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.looks(20, look(1));
+    await s.finish();
+    expect(drawn).toEqual([]);
+    s.camera.allow(true);
+    s.looks(2, look(1));
+    await s.finish();
+    expect(s.added.map(({ info, at }) => [info.why, info.dart, at])).toEqual([["dart", 1, Date.now()]]);
+    // Not when there is nowhere to go with it: then it stops looking, as before.
+    s.camera.allow(false, true);
+    s.takes.now = false;
+    s.looks(4, look(2));
+    s.camera.event({ type: "dart", dart: { segment: "DB" } });
+    s.takes.now = true;
+    s.camera.allow(true);
+    s.looks(20, look(2));
+    await s.finish();
+    expect(s.added).toHaveLength(1);
+  });
+
+  it("never draws or sends anything from before everyone was told, whatever happens", async () => {
+    let seed = 1;
+    const chance = (p: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647 < p;
+    };
+    let made = 0;
+    for (let evening = 0; evening < 150; evening++) {
+      const s = start();
+      /** "told", or a number that goes up each time that it begins again. */
+      const now = { told: true, times: 0 };
+      const allow = () => {
+        const told = chance(0.5);
+        if (told && !now.told) now.times++;
+        now.told = told;
+        s.camera.allow(told, !told && chance(0.7));
+      };
+      watch = (frame) => {
+        // Seen while everyone was told, and not before they were told again.
+        expect([now.told, frame]).toEqual([true, { told: true, times: now.times }]);
+        made++;
+      };
+      let turn = 0;
+      let darts = 0;
+      let found = true;
+      for (let i = 0; i < 250; i++) {
+        const frame = { ...now } as unknown as CanvasImageSource;
+        // The model takes a while to look at it, and the news can come at any moment.
+        if (chance(0.04)) allow();
+        vi.advanceTimersByTime(chance(0.1) ? 1500 : 100);
+        if (chance(0.03)) found = !found;
+        s.camera.look(look(darts, found), frame, () => ({ game: "g1", turn, darts, segments: [] }));
+        if (chance(0.04)) allow();
+        if (chance(0.15) && darts < 3) {
+          darts++;
+          s.camera.event({ type: "dart", dart: { segment: "DB" } });
+        } else if (chance(0.05)) {
+          darts = 0;
+          s.camera.event({ type: "takeout" });
+          turn++;
+        }
+        if (chance(0.03)) s.camera.received(change);
+      }
+      expect(s.failures).toEqual([]);
+    }
+    expect(made).toBeGreaterThan(1000);
   });
 
   it("only sends one when the server is heard after it, and everyone is still told", async () => {

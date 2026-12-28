@@ -17,6 +17,24 @@ export function cameraStatus(detector: DetectorStatus, msSinceFrame: number): Ca
   return msSinceFrame > NO_FRAME_MS ? "no-board" : "watching";
 }
 
+/** What the others in the room have to know at once. */
+export interface Urgent {
+  doubtsDartsOut: boolean;
+  leavesTurn: number | null;
+  missesDart: number | null;
+  pictures: boolean;
+}
+
+/**
+ * Whether the room has to hear `now` at once. Another camera's takeout may be waiting for this one, and someone may be
+ * about to throw. And until everyone knows of the pictures, none are made.
+ */
+export const isUrgent = (now: Urgent, told: Urgent): boolean =>
+  (now.doubtsDartsOut && !told.doubtsDartsOut) ||
+  (now.leavesTurn !== null && now.leavesTurn !== told.leavesTurn) ||
+  (now.missesDart !== null && now.missesDart !== told.missesDart) ||
+  (now.pictures && !told.pictures);
+
 /**
  * Tells the room whether this phone's camera model can see the board, so the others know whether to wait for it.
  * `active`: whether it uses the model, null while that isn't known yet: a phone that only taps says so, because the
@@ -44,9 +62,7 @@ export function useCameraStatus(
 ): void {
   const { status, send, ahead } = room;
   const toldAt = useRef(-Infinity);
-  const toldDoubt = useRef(false);
-  const toldTurn = useRef<number | null>(null);
-  const toldMissing = useRef<number | null>(null);
+  const told = useRef<Urgent>({ doubtsDartsOut: false, leavesTurn: null, missesDart: null, pictures: false });
   const askedAt = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!asksDartsOut) askedAt.current = undefined;
@@ -54,11 +70,10 @@ export function useCameraStatus(
     if (status !== "open") return;
     if (active === null) return;
     if (!active) return send({ type: "camera.status", status: "off" }, true);
+    const urgent = { doubtsDartsOut, leavesTurn, missesDart, pictures };
     const tell = () => {
       toldAt.current = performance.now();
-      toldDoubt.current = doubtsDartsOut;
-      toldTurn.current = leavesTurn;
-      toldMissing.current = missesDart;
+      told.current = urgent;
       const seen = cameraStatus(detector, Date.now() - lastFrame());
       const more = {
         ...(pictures && { pictures }),
@@ -73,12 +88,8 @@ export function useCameraStatus(
       send({ type: "camera.status", status: seen, view: viewId(), ...more }, true);
       timer = setTimeout(tell, REPEAT_MS);
     };
-    // Another camera's takeout may be waiting for this one. And someone may be about to throw.
-    const atOnce =
-      (doubtsDartsOut && !toldDoubt.current) ||
-      (leavesTurn !== null && toldTurn.current !== leavesTurn) ||
-      (missesDart !== null && toldMissing.current !== missesDart);
-    let timer = setTimeout(tell, atOnce ? 0 : Math.max(0, toldAt.current + CHANGE_MS - performance.now()));
+    const wait = isUrgent(urgent, told.current) ? 0 : toldAt.current + CHANGE_MS - performance.now();
+    let timer = setTimeout(tell, Math.max(0, wait));
     return () => clearTimeout(timer);
   }, [
     status,

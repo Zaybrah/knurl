@@ -66,6 +66,8 @@ function start({
   const said: string[] = [];
   const failures: unknown[] = [];
   const allowed: boolean[] = [];
+  /** Whether it may follow the darts, while nothing may be made. */
+  const follows: boolean[] = [];
   /** Whether the log may be made. */
   const logs: boolean[] = [];
   let logging!: (on: boolean) => void;
@@ -91,7 +93,7 @@ function start({
         received: say("received"),
         release: say("release"),
         discard: say("discard"),
-        allow: (a: boolean) => void allowed.push(a),
+        allow: (a: boolean, f = false) => void (allowed.push(a), follows.push(!a && f)),
       },
       log: {
         frame: say("log frame"),
@@ -136,6 +138,7 @@ function start({
     said,
     failures,
     allowed,
+    follows,
     logs,
     logging: () => logging,
     made: () => made,
@@ -399,6 +402,45 @@ describe("first the room, then a picture", () => {
     // Also when the new one is there before the page has noticed that the old one was lost.
     t.training.received(welcome("third"));
     expect(t.allowed.at(-1)).toBe(false);
+  });
+
+  it("follows the darts until everyone is told, but only while it hears of everything in the game", async () => {
+    const t = start({ told: false });
+    await t.training.start();
+    const last = () => [t.allowed.at(-1), t.follows.at(-1)];
+    expect(last()).toEqual([false, false]);
+    t.training.connection("open");
+    expect(last()).toEqual([false, true]);
+    t.training.received(members(true));
+    expect(last()).toEqual([true, false]);
+
+    t.training.connection("reconnecting");
+    expect(last()).toEqual([false, false]);
+    t.training.received(welcome("again"));
+    expect(last()).toEqual([false, false]);
+    t.training.connection("open");
+    expect(last()).toEqual([false, true]);
+    // Also when the connection goes before anyone was told.
+    t.training.connection("reconnecting");
+    expect(last()).toEqual([false, false]);
+    t.training.connection("open");
+
+    t.training.woke();
+    expect(last()).toEqual([false, false]);
+    t.training.received({ type: "pong" });
+    expect(last()).toEqual([false, true]);
+    t.training.control("gone");
+    expect(last()).toEqual([false, false]);
+    t.training.control("shown");
+    // Another connection, before the page has noticed that the old one was lost: it begins again.
+    for (const told of [false, true]) {
+      t.training.received(members(told, "again"));
+      t.training.received(welcome("again"));
+      expect(t.follows.slice(-2)).toEqual([false, true]);
+      expect(t.allowed.slice(-2)).toEqual([false, false]);
+    }
+    await t.training.turn(false);
+    expect(last()).toEqual([false, false]);
   });
 
   it("waits for the server's answer when the page is back in view", async () => {
