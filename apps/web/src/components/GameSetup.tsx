@@ -1,4 +1,4 @@
-import type { GameCommandInput, Member } from "@knurl/protocol";
+import type { GameCommandInput } from "@knurl/protocol";
 import { MAX_LEGS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
@@ -30,13 +30,14 @@ type Game = number | "cricket";
 type Drill = "clock" | "bobs27" | "checkout";
 type Range = "low" | "mid" | "high";
 
-/** In the room of a match between two homes. `here`: the board of this device. */
+/** In the room of a match between two homes: see useSetupHomes. `here`: the board of this device. */
 export interface SetupHomes {
   boards: readonly { board: number; name: string }[];
   here: number;
-  members: readonly Member[];
-  /** The other home has been away for a while: a phone that drops out for a moment may not move the buttons. */
+  /** The other home has been away for a while. */
   isOffline: boolean;
+  /** The boards where nobody has been able to enter scores for a while. */
+  cantEnter: readonly number[];
 }
 
 /** A new seed for checkout practice's finishes. */
@@ -110,10 +111,6 @@ export function GameSetup({
   const split = boards !== undefined && isSplit(rows, boards);
   const withIt = isMatch && !split ? withComputer(rows, average) : null;
   const other = homes?.boards.find((b) => b.board !== homes.here && b.name !== "");
-  const isThere = (board: number) => homes?.members.some((m) => m.board === board);
-  /** Nobody at this board can enter anything. When nobody is there at all, that is said below. */
-  const cantEnter = (board: number) =>
-    isThere(board) && !homes?.members.some((m) => m.board === board && m.role !== "scoreboard");
   const place = (row: Row, now: ReturnType<typeof settle>) => {
     setRows(rows.map((r) => (r === row ? now.row : r)));
     setPicks(now.picks);
@@ -339,7 +336,7 @@ export function GameSetup({
                       name={row.name.trim() || `player ${i + 1}`}
                       board={boards[i]!}
                       homes={homes}
-                      cantEnter={row.name.trim() !== "" && cantEnter(boards[i]!) === true}
+                      cantEnter={row.name.trim() !== "" && homes.cantEnter.includes(boards[i]!)}
                       onChange={(board) => place(row, pickBoard(row, board, picks))}
                     />
                   )}

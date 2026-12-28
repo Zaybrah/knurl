@@ -32,6 +32,12 @@ export function otherHome({ board, boards, members }: Pick<RoomConnection, "boar
   } satisfies OtherHome;
 }
 
+/** Somebody is at this board, but only with screens: nobody there can enter scores. */
+export function onlyScreens(members: readonly Member[], board: number): boolean {
+  const there = members.filter((m) => m.board === board);
+  return there.length > 0 && there.every((m) => m.role === "scoreboard");
+}
+
 /** Whether a turn was played at this board. Always, in a game for one home. */
 export const isOwn = (
   game: Pick<GameState, "log">,

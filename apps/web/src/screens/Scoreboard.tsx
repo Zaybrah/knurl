@@ -24,7 +24,7 @@ import { useCaller } from "../caller/useCaller";
 import { checkPhoneText, DeviceDots, isIdle, lostText, PicturesLine, picturesText, TvBar } from "../components/Bars";
 import { CallerToggle } from "../components/CallerToggle";
 import { CameraWindow } from "../components/CameraWindow";
-import { GameSetup } from "../components/GameSetup";
+import { GameSetup, type SetupHomes } from "../components/GameSetup";
 import { JoinQr } from "../components/JoinQr";
 import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
@@ -47,6 +47,7 @@ import {
   upNextElsewhere,
   type TvState,
 } from "../homes";
+import { useSetupHomes } from "../useSetupHomes";
 import { useHomesNews } from "../homesNews";
 import { matchKey } from "../matchKey";
 import { expectFrom } from "../pending";
@@ -85,6 +86,7 @@ export function Scoreboard({ code }: { code: string }) {
   const other = otherHome(room);
   const by = letInBy(room);
   const gone = useAfter(other !== null && !other.isThere ? `${other.board}` : null, OFFLINE_MS);
+  const setupHomes = useSetupHomes(room, gone);
   const watching = room.members.filter((m) => m.camera?.status === "watching").length;
   const caller = useCaller(snapshot?.id ?? null, game, room.status === "open", watching);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
@@ -139,7 +141,7 @@ export function Scoreboard({ code }: { code: string }) {
   if (!game || setupOpen) {
     return (
       <Lobby
-        isOffline={gone}
+        homes={setupHomes}
         code={code}
         room={room}
         setup={setupOpen}
@@ -279,12 +281,11 @@ function Lobby({
   previous,
   question,
   onChoose,
-  isOffline,
+  homes,
 }: {
   code: string;
   room: RoomConnection;
-  /** The other home, for more than a moment. */
-  isOffline: boolean;
+  homes: SetupHomes | undefined;
   setup: boolean;
   onSetup: () => void;
   onCancel: () => void;
@@ -319,11 +320,7 @@ function Lobby({
             onStart={onStart}
             disabled={room.status !== "open"}
             code={code}
-            homes={
-              room.boards && room.board !== undefined
-                ? { boards: room.boards, here: room.board, members: room.members, isOffline }
-                : undefined
-            }
+            homes={homes}
             aside={
               <div className="setup-join">
                 <JoinQr code={code} {...ownKey} />
