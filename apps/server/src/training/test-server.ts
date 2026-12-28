@@ -219,7 +219,7 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
   }
   const files = () => ["pictures", "logs"].flatMap((f) => readdirSync(join(base, "training", f)).sort());
   return {
-    ...{ app, base, clock, ask, owner, addPhone, addPhoneByLink, send, sendLog, stop, files },
+    ...{ app, store, base, clock, ask, owner, addPhone, addPhoneByLink, send, sendLog, stop, files },
     /** What is in a download: of one evening, or of everything. */
     unzipped: async (evening?: string) => {
       const { url } = (await owner("POST", evening ? `/evenings/${evening}/download` : "/download")).json<{

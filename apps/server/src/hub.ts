@@ -477,6 +477,8 @@ export class Hub {
     const room = this.rooms.get(code);
     const phone = room?.members.get(by)?.member;
     if (!room || !this.tests || phone?.role !== "camera" || (on && !phone.camera?.pictures)) return "not-there";
+    // Then nobody at the other board could score either.
+    if (this.boardsOf(room)) return "not-there";
     if (this.isPlaying(room)) return "playing";
     const done = this.tests.turn(room.code, on);
     this.tellTestEvening(room);

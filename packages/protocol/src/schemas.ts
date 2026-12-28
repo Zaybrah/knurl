@@ -67,7 +67,7 @@ const LegsSchema = z.number().int().min(1).max(MAX_LEGS).default(1);
 const PlayersSchema = z.array(z.string().trim().min(1).max(24)).min(MIN_PLAYERS).max(MAX_PLAYERS);
 
 /** 1, or 2 for the home that joined. */
-const BoardSchema = z.number().int().min(1).max(MAX_BOARDS);
+export const BoardSchema = z.number().int().min(1).max(MAX_BOARDS);
 /** At which board each player throws. Only in the room of a match between two homes. */
 const BoardsSchema = z.array(BoardSchema).min(MIN_PLAYERS).max(MAX_PLAYERS).optional();
 /** The secret of one board in such a room: a device that has it is at that board. */

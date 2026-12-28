@@ -111,6 +111,45 @@ it("says when it is the computer's turn, because its darts were never in the boa
   expect((await lines(log)).slice(1).map((l) => l.computer)).toEqual([undefined, undefined, true, true, undefined]);
 });
 
+it("leaves out the darts of the other home, and what people do there", async () => {
+  const log = new CameraLog(memory().pieces);
+  // It hears where it is before it records.
+  log.received({ type: "welcome", protocol: 4, room: "MATCH", clientId: "c9", role: "camera", board: 1 });
+  log.start({});
+  const m = state({ type: "correct", turn: 2, index: 0, dart: { segment: "S20" } }) as Extract<
+    ServerMessage,
+    { type: "state" }
+  >;
+  /** Ann throws at board 1 and Bob at board 2. */
+  const at = (player: number, by: number) => ({
+    ...m,
+    game: {
+      ...m.game!,
+      config: { ...m.game!.config, boards: [1, 2] },
+      summary: { ...m.game!.summary, currentPlayer: player },
+    },
+    cause: { ...m.cause!, by: { ...m.cause!.by, board: by } },
+  });
+  for (const [player, by] of [
+    [0, 1],
+    [1, 2],
+    [1, 1],
+    [0, 2],
+  ] as const)
+    log.received(at(player, by));
+  const [, own, theirs, herFix, begins] = await lines(log);
+  expect(own).toMatchObject({ darts: ["T20"], cause: { type: "correct" }, by: "remote" });
+  expect(own).not.toHaveProperty("elsewhere");
+  expect(theirs).toMatchObject({ player: 1, elsewhere: true });
+  for (const field of ["darts", "cause", "by", "noDart"]) expect(theirs).not.toHaveProperty(field);
+  // Her home fixes a dart of its own while Bob is up.
+  expect(herFix).toMatchObject({ elsewhere: true, cause: { type: "correct" }, by: "remote" });
+  expect(herFix).not.toHaveProperty("darts");
+  // What Bob's home did last is the reason that her turn begins.
+  expect(begins).toMatchObject({ darts: ["T20"] });
+  for (const field of ["cause", "by", "elsewhere"]) expect(begins).not.toHaveProperty(field);
+});
+
 it("records frames, what was sent, the answers and the game's state", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
   log.start({ version: "1a2b3c4" });
