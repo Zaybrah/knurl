@@ -516,7 +516,9 @@ export class Hub {
   private sendOn(room: Room, { conn, member, moves }: Device): void {
     if (!moves || !this.matches) return;
     if (this.boardsOf(room)) {
-      if (member.board === 1 && this.matches.isAtHome(room.code)) conn.send({ type: "match" });
+      // Also one without a board: a phone of the first home that nobody has asked yet where it is. One of the other home
+      // doesn't know another room, so it stays.
+      if (member.board !== OTHER_HOME && this.matches.isAtHome(room.code)) conn.send({ type: "match" });
       return;
     }
     const match = this.awayAt(room);

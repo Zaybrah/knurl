@@ -234,6 +234,19 @@ describe("playing at home again", () => {
     expect((await g.ask("/back", { home: "NONE" })).status).toBe(404);
   });
 
+  it("also reaches a phone that hasn't said yet at which board it is, and never one of the other home", async () => {
+    const g = await setup();
+    const { room, key, bobsKey } = await g.both();
+    const [phone, bob] = [await g.device(room), await g.device(room, { key: bobsKey, moves: true })];
+    expect(await phone.sentTo()).toEqual([]);
+    await g.ask("/home", { room, key });
+    expect([await phone.sentTo(), await bob.sentTo()]).toEqual([[{ type: "match" }], []]);
+    // One that slept hears it when it comes in again.
+    expect(await (await g.device(room)).sentTo()).toEqual([{ type: "match" }]);
+    // An old page can't go anywhere.
+    expect(await (await g.device(room, {})).sentTo()).toEqual([]);
+  });
+
   it("only the home that made the match can do it, with its key, and between games", async () => {
     const g = await setup();
     const { room, key, bobsKey } = await g.both();
