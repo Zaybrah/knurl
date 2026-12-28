@@ -2,6 +2,7 @@ import type { DetectorStatus } from "@knurl/protocol/detector";
 import { turnDarts, type GameState } from "@knurl/rules";
 import { Button, cx } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { isIdle, othersCountText, PhoneBar } from "../components/Bars";
@@ -16,6 +17,7 @@ import { IsThisThe20 } from "../components/IsThisThe20";
 import { MeasurePanel, wantsToMeasure } from "../components/MeasurePanel";
 import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
+import { SaidTwenty } from "../components/SaidTwenty";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
   type Away,
@@ -189,6 +191,7 @@ export function CameraModelPage({
     return () => onUnavailable(false);
   }, [unavailable, onUnavailable]);
   const { doubts, sees, whose, answered, checks } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  const saidAt = useSyncExternalStore(twenty.subscribe, twenty.saidAt);
   // Without a picture, or without the board in it, that comes first.
   const unsureOfBoard = doubts && sees && useModel && !unavailable && !NO_PICTURE.has(detector.status);
   const doubtsTwenty = unsureOfBoard && !answered;
@@ -293,6 +296,12 @@ export function CameraModelPage({
     settings.current!.open = true;
     question.current!.focus({ preventScroll: true });
     question.current!.scrollIntoView({ block: "start" });
+  };
+  /** The button goes, and the question comes. Without the board in view there is none yet. */
+  const askAgain = () => {
+    flushSync(twenty.askAgain);
+    if (question.current) toQuestion();
+    else settings.current!.querySelector("summary")!.focus({ preventScroll: true });
   };
 
   return (
@@ -430,6 +439,7 @@ export function CameraModelPage({
               </div>
             )}
             {source}
+            {useModel && saidAt !== null && <SaidTwenty at={saidAt} onAgain={askAgain} />}
             {useModel && (
               <ExtraCheckLine
                 extra={extra}

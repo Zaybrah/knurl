@@ -6,7 +6,7 @@ import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
 import { cameraSays, computersTurn, doubleTap } from "../computersTurn";
-import { cameraModelDetector, extraCheck, modelInstalled } from "../cameraModel";
+import { cameraModelDetector, extraCheck, MODEL_URL, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
@@ -22,7 +22,9 @@ import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { elsewhereSays, isElsewhere, LEG_OVER } from "../elsewhere";
 import { EmptyFirst } from "../emptyFirst";
 import { reportError } from "../errors";
+import { CHECK_URL } from "../extraCheck";
 import { CHECK_DARTS, currentTurn, slotsFor, turnAt, visitTotal } from "../format";
+import { KEPT_KEY, keptTwenty } from "../keptTwenty";
 import { LightMeter } from "../light";
 import { logAbout } from "../logAbout";
 import { whatHappened } from "../happened";
@@ -218,9 +220,17 @@ export function Camera({ code }: { code: string }) {
   const touches = useMemo(() => new Touches(), []);
   useEffect(() => touches.listen(window), [touches]);
   const twenty = useMemo(
-    () => new Twenty((note) => logs.twenty(note), happened.now, touches.busy),
+    () => new Twenty((note) => logs.twenty(note), happened.now, touches.busy, keptTwenty(`${MODEL_URL} ${CHECK_URL}`)),
     [logs, happened, touches],
   );
+  useEffect(() => {
+    // Only for what another tab does. Without a key everything was deleted.
+    const hears = ({ key }: StorageEvent) => {
+      if (key === KEPT_KEY || key === null) twenty.hearOfTabs();
+    };
+    window.addEventListener("storage", hears);
+    return () => window.removeEventListener("storage", hears);
+  }, [twenty]);
   const extra = useMemo(() => extraCheck(), []);
   useEffect(() => {
     // Not when it is only looked at again.

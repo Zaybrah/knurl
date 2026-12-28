@@ -16,6 +16,17 @@ Another model has learned to read the numbers on turned boards. As a dart counte
 - **It runs in the ONNX Runtime that the first model already uses,** as a second session, and is released after the check.
 - **A note in the browser's storage** says that the check is going on. A browser that runs out of memory closes the page without a word, and may open it again. When the note is still there at the next start, the check is off on that phone until somebody tries it again. So that can happen once, and not again and again.
 
+## The page remembers a "20" for an evening
+
+Of 46 boards that hang straight, 12 get the question often or always, because the second model finds the same 20 with the picture upside down as well. A less strict rule let wrong numbers through, so the check stays as it is. Instead the phone remembers that somebody pressed "20", for 12 hours and also after a reload.
+
+- **The check still runs at each start.** What somebody said only counts when the check isn't sure whether the picture is upside down. When it finds another 20, when the board hangs too slanted or when it can't be done, the page asks.
+- **It has to find the same as then:** the 20 of the first model and all six angles of the second one within 4 degrees, and the board in the same place within 10 mm.
+- **The second model has to be surer of the picture as it is than upside down,** on average, at the press and now. The angles don't tell those two apart: on some boards it finds a 20 at the top whatever is there. So when it wasn't surer at the press, nothing is kept.
+- **There is a way back.** Before this a reload was the only way out of a "20" that was pressed by mistake. "Ask again" under Camera settings forgets it, and then no check takes the question away until somebody answers or the phone is moved. An answer that was taken back is gone in every tab with the camera page.
+
+**What it was measured on:** photos of 12 boards that are asked about often, turned by a computer, with imitated light. On the half that wasn't used to choose the limits, 0 of 4,357 comparisons with a phone that was turned meanwhile used a wrong number, and 96% of the right answers were used again. With the place alone it was up to 1.7% wrong, with the angles alone 7.2%. No real phone. On a few boards it hardly helps, because the second model finds another 20 there.
+
 ## Why not in a worker
 
 A worker gives all its memory back when it is closed, and it might fail alone. But each new worker loads ONNX Runtime again. Around the third time, Chromium's memory for the page rose to about 2.5 GB for some seconds, and that could be in the middle of a game.
