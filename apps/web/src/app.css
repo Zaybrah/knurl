@@ -2200,6 +2200,7 @@ button.board-row {
 .camera-hint__answer {
   align-self: flex-start;
 }
+.extra-check,
 .light-tip {
   display: grid;
   justify-items: start;

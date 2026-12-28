@@ -1,9 +1,17 @@
-import { type BoardChoice, Detector as ModelDetector, type DetectionResult } from "@knurl/detector-onnx";
+import {
+  type BoardChoice,
+  type DetectionResult,
+  Detector as ModelDetector,
+  isTooSlanted,
+  runOf,
+  slantOf,
+} from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type DetectedDart, type Detector } from "@knurl/protocol/detector";
 import type * as Ort from "onnxruntime-web";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
+import { type Backend, CHECK_URL, type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -64,6 +72,30 @@ function reportModelError(step: string, on: string, e: unknown): void {
   reportError(error);
 }
 
+/** In the ONNX Runtime that the first model runs in: see docs/decisions/0009-second-model-for-the-20.md for why. */
+async function loadCheck(first: Backend): Promise<CheckModel> {
+  const res = await fetch(CHECK_URL);
+  const isPage = (res.headers.get("content-type") ?? "").includes("text/html");
+  if (res.status === 404 || (res.ok && isPage)) throw new NoSuchModel();
+  if (!res.ok) throw new Error(`could not load the model from ${CHECK_URL}: HTTP ${res.status}`);
+  const model = new Uint8Array(await res.arrayBuffer());
+  const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
+  const start = async (on: Backend): Promise<CheckModel> => {
+    const session = await ort.InferenceSession.create(model, {
+      executionProviders: [on],
+      graphOptimizationLevel: "all",
+    });
+    return { on, run: runOf(ort, session), release: () => session.release() };
+  };
+  return first === "wasm" ? start("wasm") : start("webgpu").catch(() => start("wasm"));
+}
+
+/** The second model that checks the 20. */
+export const extraCheck = (): ExtraCheck =>
+  new ExtraCheck(loadCheck, (e) =>
+    reportModelError("the extra check of the 20", "gpu" in navigator ? "has WebGPU" : "no WebGPU", e),
+  );
+
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   visitOver: (early?: boolean) => void;
   visitBack: () => void;
@@ -106,7 +138,8 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame of the video,
  * and that frame itself, for as long as the call lasts and until the events that follow from it. `counts`: false while
  * it isn't sure where the 20 is (see Twenty). `onPicture` is called when the picture is taken that it looks at: the game
- * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts).
+ * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts). `extra`: checks the 20. Without
+ * it only a person can say that it is right.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
@@ -114,6 +147,7 @@ export function cameraModelDetector(
   onPicture: () => void,
   twenty: Twenty = new Twenty(),
   board: () => BoardChoice = () => "any",
+  extra: ExtraCheck | null = null,
 ): CameraModelDetector {
   // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
@@ -123,6 +157,39 @@ export function cameraModelDetector(
   let inner: Detector<HTMLVideoElement> | null = null;
   let model: ModelDetector | null = null;
   let step = "";
+  /** Whether the look counts now. It never does without an answer. */
+  const checkTwenty = async (
+    by: ModelDetector,
+    r: DetectionResult,
+    stopped: (() => boolean) | undefined,
+    busy: (() => void) | undefined,
+  ): Promise<boolean> => {
+    const slant = slantOf(r.calibration)!;
+    if (knurlSameTwenty)
+      return twenty.checked({ slant, turned: [], sure: [], agrees: knurlSameTwenty() }, performance.now());
+    if (!isTooSlanted(slant) && !extra?.ready) {
+      extra?.prepare(by.backend as Backend);
+      return twenty.unchecked(performance.now(), extra ? extra.current() : "none");
+    }
+    const from = performance.now();
+    const loaded = extra?.loaded;
+    try {
+      const check = await by.checkTwenty(r, extra?.run ?? null, {
+        ...(stopped && { stopped }),
+        ...(busy && { busy }),
+      });
+      const looked = check.turned.length > 0;
+      if (looked) extra?.worked();
+      const now = performance.now();
+      const times = looked && loaded && { ms: Math.round(now - from), on: loaded.on, loadMs: loaded.ms };
+      return twenty.checked({ ...check, ...times }, now);
+    } catch (e) {
+      if (stopped?.()) throw e;
+      // When its model failed, that says so itself.
+      if (extra?.ready) reportModelError("checking the 20", loaded?.on ?? by.backend, e);
+      return twenty.unchecked(performance.now(), extra?.ready ? "failed" : (extra?.current() ?? null));
+    }
+  };
   const load = async () => {
     step = "loading ONNX Runtime";
     const ort = (await import(/* @vite-ignore */ ORT_MODULE)) as typeof Ort;
@@ -155,12 +222,10 @@ export function cameraModelDetector(
           const says = twenty.look(r, performance.now());
           // Somebody said that this is our board: before that it only waits.
           if (r.elsewhere && says !== "waits") loaded.takeThisBoard();
-          let counts = says === "counts";
-          if (says === "check") {
-            const check = await loaded.checkTwenty(r, { stopped, busy }).catch(failed);
-            if (knurlSameTwenty) check.agrees = knurlSameTwenty();
-            counts = twenty.checked(check, performance.now());
-          }
+          const counts =
+            says === "check" ? await checkTwenty(loaded, r, stopped, busy).catch(failed) : says === "counts";
+          // It is only there for the check.
+          if (counts && r.boardFound) extra?.close();
           lastFrame = Date.now();
           onFrame(r, video, loaded.lookedAt, counts);
           if (!counts) return null;
@@ -195,11 +260,16 @@ export function cameraModelDetector(
       }
       if (ctx.signal.aborted) return;
       twenty.cameraStarts();
+      // Now, so that it is there when the board is.
+      if (!knurlSameTwenty && twenty.isUnknown()) extra?.prepare(model!.backend as Backend);
       // Somebody may have moved the phone.
       model?.resetCrop();
       await inner.start(ctx);
     },
-    stop: () => inner?.stop() ?? Promise.resolve(),
+    stop: () => {
+      extra?.close();
+      return inner?.stop() ?? Promise.resolve();
+    },
     visitOver: (early) => inner?.visitOver?.(early),
     visitBack: () => inner?.visitBack?.(),
     noDart: (dart) => inner?.noDart?.(dart),

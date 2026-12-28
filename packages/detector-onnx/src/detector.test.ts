@@ -1107,16 +1107,17 @@ describe("Tips that don't count", () => {
   });
 });
 
-describe("whether the model takes the same number for the 20 in a turned picture", () => {
+describe("whether a second model takes the same number for the 20", () => {
   /** How far each copy was turned, in degrees. */
   let turns: number[] = [];
 
   /**
-   * A model that holds on to the real 20 for as long as that is at most `keeps` degrees from the top. Further on it takes
-   * wires with the same colours that are nearer to the top, and it doesn't change them exactly halfway, as the real one.
+   * Two models that hold on to the real 20 for as long as that is at most `keeps` degrees from the top, the second one much
+   * longer. Further on they take wires with the same colours that are nearer to the top, and they don't change them exactly
+   * halfway, as the real ones.
    */
   async function looking(roll: number, keeps: number) {
-    let [turn, drawn] = [0, [] as number[]];
+    let [turn, drawn, holds] = [0, [] as number[], keeps];
     vi.stubGlobal(
       "OffscreenCanvas",
       class {
@@ -1145,7 +1146,7 @@ describe("whether the model takes the same number for the 20 in a turned picture
         turn === 0 ? { x: (p.x - x) * scale, y: (p.y - y) * scale } : { x: p.x * scale + x, y: p.y * scale + y };
       if (turn !== 0) turns.push(turn);
       const hangs = roll + turn;
-      const from = Math.abs(hangs) <= keeps ? 0 : -36 * Math.ceil((hangs - 15) / 36);
+      const from = Math.abs(hangs) <= holds ? 0 : -36 * Math.ceil((hangs - 15) / 36);
       const points = seen(0, 0.6, { roll: roll + from })
         .map(at)
         .map((p) => {
@@ -1173,24 +1174,35 @@ describe("whether the model takes the same number for the 20 in a turned picture
       ...{ model: new Uint8Array(1), ort: ort as never, executionProviders: ["wasm"], warmup: false, trackBoard: true },
     });
     const r = await d.detect(frame);
-    return { d, r, check: await d.checkTwenty(r, { frame }) };
+    const second = async () => {
+      holds = 80;
+      const { peaks, offsets } = await run();
+      holds = keeps;
+      return { peaks: await peaks.getData(), offsets: await offsets.getData() };
+    };
+    return { d, r, second, check: await d.checkTwenty(r, second, { frame }) };
   }
   beforeEach(() => (turns = []));
 
-  it.each([0, 8, -8])("looks at it as if the 20 were 17.5 degrees to each side: board at %i degrees", async (roll) => {
+  it.each([3, 8, -8])("turns the picture so that the 20 is where it should be: board at %i degrees", async (roll) => {
     const { check } = await looking(roll, 25);
-    expect(turns).toEqual([expect.closeTo(-17.5 - roll, 1), expect.closeTo(17.5 - roll, 1)]);
+    // More precise than its points are, because of the cells they are in.
+    const at = [-35, 0, 35, 145, 180, 215].map((to) => expect.closeTo(to - roll, 0) as number);
+    expect(turns).toEqual(at);
     expect(check.agrees).toBe(true);
-    for (const slant of [check.slant, ...check.turned]) expect(slant).toBeCloseTo(roll, 0);
+    for (const slant of [check.slant, ...check.turned.slice(0, 3)]) expect(slant).toBeCloseTo(roll, 0);
+    expect(check.sure).toEqual(Array(6).fill(expect.closeTo(0.9, 5)));
   });
 
   it.each([
-    ["turned by 30 degrees, so that it takes other wires", 30],
-    ["on its side", 90],
-    ["on its other side", -90],
-  ])("doesn't agree when the board is %s", async (_, roll) => {
+    ["turned by 30 degrees, so that it takes other wires", 30, "another"],
+    ["upside down", 178, "another"],
+    // There are no wires near enough to the top.
+    ["on its side", 90, "slanted"],
+    ["on its other side", -90, "slanted"],
+  ])("doesn't agree when the board is %s", async (_, roll, why) => {
     const { check } = await looking(roll, 15);
-    expect(check.agrees).toBe(false);
+    expect([check.agrees, check.why]).toEqual([false, why]);
   });
 
   it("doesn't look again at a board that hangs more than 12 degrees slanted", async () => {
@@ -1199,17 +1211,39 @@ describe("whether the model takes the same number for the 20 in a turned picture
     expect((await looking(11, 25)).check.agrees).toBe(true);
   });
 
-  it("does nothing to the picture that the result is about, or to the next look", async () => {
+  it("can only say something about such a board without a second model", async () => {
+    const { d, r } = await looking(13, 25);
+    expect((await d.checkTwenty(r, null, { frame })).why).toBe("slanted");
+    const straight = await looking(4, 25);
+    await expect(straight.d.checkTwenty(straight.r, null, { frame })).rejects.toThrow("no second model");
+  });
+
+  it("takes the points when all four are sure enough, also when they can't be a real board", async () => {
     const { d, r } = await looking(4, 25);
+    const g = INPUT / 4;
+    const at = (sure: number) => () => {
+      const peaks = new Float32Array(5 * g * g);
+      // Mirrored: the left and the right have changed places.
+      [80 * g + 80, 120 * g + 80, 100 * g + 120, 100 * g + 40].forEach(
+        (i, c) => (peaks[c * g * g + i] = c ? 0.8 : sure),
+      );
+      return Promise.resolve({ peaks, offsets: new Float32Array(2 * g * g) });
+    };
+    expect((await d.checkTwenty(r, at(0.2), { frame })).sure).toEqual([expect.closeTo(0.65, 5)]);
+    expect((await d.checkTwenty(r, at(0.19), { frame })).sure).toEqual([null]);
+  });
+
+  it("does nothing to the picture that the result is about, or to the next look", async () => {
+    const { d, r, second } = await looking(4, 25);
     const next = await d.detect(frame);
     next.calibration.forEach((p, i) =>
       expect(Math.hypot(p.x - r.calibration[i]!.x, p.y - r.calibration[i]!.y)).toBeLessThan(1),
     );
-    await expect(d.checkTwenty({ ...r, boardFound: false }, { frame })).rejects.toThrow("no board");
+    await expect(d.checkTwenty({ ...r, boardFound: false }, second, { frame })).rejects.toThrow("no board");
   });
 
   it("gives up when the camera stops meanwhile", async () => {
-    const { d, r } = await looking(4, 25);
-    await expect(d.checkTwenty(r, { frame, stopped: () => true })).rejects.toThrow("stopped");
+    const { d, r, second } = await looking(4, 25);
+    await expect(d.checkTwenty(r, second, { frame, stopped: () => true })).rejects.toThrow("stopped");
   });
 });

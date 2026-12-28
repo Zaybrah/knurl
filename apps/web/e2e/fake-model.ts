@@ -182,3 +182,51 @@ export function fakeModel({
   );
   return cat(int(1, 8), str(2, "knurl-e2e"), bytes(7, graph), bytes(8, int(2, 17)));
 }
+
+const intsAttr = (name: string, v: number[]) => cat(str(1, name), ...v.map((n) => int(8, n)), int(20, 7));
+
+/** The colours of the marks that the model below looks for, and where they are: top, bottom, left and right. */
+export const MARKS = [
+  ["#f00", -9],
+  ["#0f0", 171],
+  ["#f0f", 261],
+  ["#ff0", 81],
+] as const;
+
+/**
+ * A stand-in for the model that checks which number is the 20. It finds the four points of the board by their colour, so
+ * it sees how far a board is really turned. Like the real one it gets lost when the picture is upside down: it only knows
+ * the mark of the 20 in the upper half.
+ */
+export function fakeCheckModel(): Uint8Array {
+  const g = 160;
+  // How much of its own colour there is, more than of the others. The last channel is for darts, which it doesn't know.
+  const weights = [2, -2, -2, -2, 2, -2, 2, -4, 2, 2, 2, -4, 0, 0, 0];
+  const least = [-1, -1, -3, -3, -1];
+  const known = Array.from({ length: 5 * g }, (_, i) => (i < g && i >= g / 2 ? 0.1 : 1));
+  const zero = tensor("", [1], FLOAT, floats([0]));
+  const graph = cat(
+    bytes(1, node("Conv", ["image", "weights", "least"], ["colour"])),
+    bytes(1, node("Max", ["colour", "zero"], ["some"])),
+    bytes(1, node("Min", ["some", "one"], ["marks"])),
+    bytes(
+      1,
+      node("AveragePool", ["marks"], ["cells"], [intsAttr("kernel_shape", [4, 4]), intsAttr("strides", [4, 4])]),
+    ),
+    bytes(1, node("Mul", ["cells", "known"], ["peaks"])),
+    bytes(1, node("ConstantOfShape", ["offsets_shape"], ["o0"], [tensorAttr("value", zero)])),
+    bytes(1, node("Add", ["o0", "half"], ["offsets"])),
+    str(2, "knurl-e2e-fake-check"),
+    bytes(5, tensor("weights", [5, 3, 1, 1], FLOAT, floats(weights))),
+    bytes(5, tensor("least", [5], FLOAT, floats(least))),
+    bytes(5, tensor("known", [1, 5, g, 1], FLOAT, floats(known))),
+    bytes(5, tensor("zero", [], FLOAT, floats([0]))),
+    bytes(5, tensor("one", [], FLOAT, floats([1]))),
+    bytes(5, tensor("half", [], FLOAT, floats([0.5]))),
+    bytes(5, tensor("offsets_shape", [4], INT64, int64s([1, 2, g, g]))),
+    bytes(11, valueInfo("image", [1, 3, 640, 640])),
+    bytes(12, valueInfo("peaks", [1, 5, g, g])),
+    bytes(12, valueInfo("offsets", [1, 2, g, g])),
+  );
+  return cat(int(1, 8), str(2, "knurl-e2e"), bytes(7, graph), bytes(8, int(2, 17)));
+}

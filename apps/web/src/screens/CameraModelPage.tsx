@@ -9,6 +9,7 @@ import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { ExtraCheckLine } from "../components/ExtraCheckLine";
 import { GameResult } from "../components/GameResult";
 import { HowItStands } from "../components/HowItStands";
 import { IsThisThe20 } from "../components/IsThisThe20";
@@ -40,6 +41,7 @@ import {
 } from "../counting";
 import type { PhoneText } from "../askFirst";
 import type { DrawnBoard } from "../drawnBoard";
+import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
 import { savedLightTip, saveLightTip } from "../lightTip";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
@@ -114,6 +116,8 @@ export function CameraModelPage({
   training,
   onTv,
   twenty,
+  extra,
+  checking,
   counted,
   onBoardEmpty,
   waiting,
@@ -144,6 +148,10 @@ export function CameraModelPage({
   onTv: OnTv;
   /** Whether the camera is sure where the 20 is. */
   twenty: Twenty;
+  /** The second model that checks it. */
+  extra: ExtraCheck;
+  /** It is checking the 20, for long enough to say so. */
+  checking: boolean;
   /** What the camera counted for itself. */
   counted: Counted;
   /** Someone says that the board is empty. */
@@ -180,12 +188,17 @@ export function CameraModelPage({
     onUnavailable(unavailable);
     return () => onUnavailable(false);
   }, [unavailable, onUnavailable]);
-  const { doubts, sees, whose, answered } = useSyncExternalStore(twenty.subscribe, twenty.current);
+  const { doubts, sees, whose, answered, checks } = useSyncExternalStore(twenty.subscribe, twenty.current);
   // Without a picture, or without the board in it, that comes first.
   const unsureOfBoard = doubts && sees && useModel && !unavailable && !NO_PICTURE.has(detector.status);
   const doubtsTwenty = unsureOfBoard && !answered;
-  // Somebody said that it is ours: until it has checked the 20 there, it is as when the camera starts.
-  const status: ShownStatus = unavailable ? "unavailable" : unsureOfBoard && answered ? "starting" : detected;
+  // Until it has checked the 20, it is as when the camera starts. Also after somebody said that it is our board.
+  const isChecking = checking && !doubts && sees && useModel && !NO_PICTURE.has(detector.status);
+  const status: ShownStatus = unavailable
+    ? "unavailable"
+    : (unsureOfBoard && answered) || isChecking
+      ? "starting"
+      : detected;
   const withoutGame = unasked(counted.darts);
   const others = room.members.filter((m) => m.role === "camera" && m.clientId !== room.clientId);
   const shown = useShownCameras(room.members, LOST_IN_GAME_MS);
@@ -382,6 +395,7 @@ export function CameraModelPage({
                     <Aim
                       status={status}
                       hints={drawn.hints}
+                      checks={checks}
                       lightTip={lightTip}
                       onPutAway={() => turnLightTip(false)}
                     />
@@ -416,6 +430,18 @@ export function CameraModelPage({
               </div>
             )}
             {source}
+            {useModel && (
+              <ExtraCheckLine
+                extra={extra}
+                playing={playing}
+                onTry={() =>
+                  countAgain(() => {
+                    extra.tryAgain();
+                    twenty.checkAgain();
+                  })
+                }
+              />
+            )}
             {!lightTip && (
               <div className="light-tip">
                 <p className="muted">The tip about light is off on this phone.</p>
@@ -607,8 +633,9 @@ const seenWithoutGame = (darts: number) =>
 const AIM_TEXT: Partial<Record<ShownStatus, string>> = {
   ready: "The real 20 must be between the long lines, and the others on the wires. If not, move the phone.",
   "no-board": "Aim at the bull, with the whole board in view. Still not found? Move closer, or more to the front.",
-  starting: "Getting the camera ready. The first time, this downloads about 18 MB.",
+  starting: "Getting the camera ready. The first time, this downloads about 31 MB.",
 };
+const CHECKS = "Checking which number is the 20.";
 
 interface Aiming {
   status: ShownStatus;
@@ -618,8 +645,8 @@ interface Aiming {
   onPutAway: () => void;
 }
 
-function Aim({ status, ...rest }: Aiming) {
-  const text = AIM_TEXT[status];
+function Aim({ status, checks, ...rest }: Aiming & { checks: boolean }) {
+  const text = checks && status === "starting" ? CHECKS : AIM_TEXT[status];
   const instruction = text ? <p>{text}</p> : null;
   return (
     <ErrorBoundary instead={instruction}>
