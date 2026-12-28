@@ -40,10 +40,10 @@ import {
   otherHome,
   remoteElsewhere,
   upNextElsewhere,
-  whoWaits,
 } from "../homes";
 import { useSetupHomes } from "../useSetupHomes";
 import { useNotHereYet } from "../useNotHereYet";
+import { useWhoWaits } from "../useWhoWaits";
 import { NEWS_WAITS_MS, useHomesNews } from "../homesNews";
 import { tapOnRemote, useNoneCounts } from "../notCounting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
@@ -173,7 +173,7 @@ export function Remote({ code }: { code: string }) {
   const offlineFor = [useAfter(gone, OFFLINE_MS), useAfter(gone, LONG_OFFLINE_MS)];
   const homes = useSetupHomes(room, offlineFor[0]!);
   const alone = useNotHereYet(other, room.board, offlineFor[0]!);
-  const waits = whoWaits(room.waiting, game);
+  const waits = useWhoWaits(room.waiting, game);
   /** The last turn here has a dart that is probably wrong, and the other home is up already. */
   const check = elsewhere && room.fourthDart !== null && turnAt(game, room.fourthDart) ? room.fourthDart : null;
   const shownCameras = useShownCameras(room.members, LOST_IN_GAME_MS);

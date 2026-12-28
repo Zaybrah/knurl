@@ -143,6 +143,8 @@ interface Room {
    */
   videos: Map<number | undefined, string>;
   toldVideos: Map<number | undefined, string>;
+  /** The match of this home that waits. Undefined: it can have changed, so the next list of devices looks. */
+  waits?: ReturnType<MatchRooms["waitingAt"]> | undefined;
 }
 
 /** One home doesn't hold up the other: each has its own cameras and its own budget. */
@@ -597,13 +599,26 @@ export class Hub {
     this.quietly(() => {
       const home = this.matches?.homeOf(match);
       const room = home ? this.rooms.get(home) : undefined;
-      if (room) this.broadcastMembers(room);
+      if (!room) return;
+      room.waits = undefined;
+      this.broadcastMembers(room);
     });
   }
 
   /** What the devices in a home's own room hear about its match. One that this home let in itself is nobody of the other one. */
   private waitingFor(room: Room): Extract<ServerMessage, { type: "members" }>["waiting"] {
-    const match = this.matches?.waitingAt(room.code);
+    const { matches } = this;
+    if (!matches) return undefined;
+    if (room.waits === undefined) {
+      // The list goes out without it when the database fails.
+      room.waits = null;
+      this.quietly(() => {
+        // The first home can have waited too long, and then it plays at home from now on.
+        this.awayAt(room);
+        room.waits = matches.waitingAt(room.code);
+      });
+    }
+    const match = room.waits;
     if (!match) return undefined;
     const there = this.rooms.get(match.room)?.members.values() ?? [];
     const connected = [...there].some((d) => d.member.board === OTHER_HOME && !d.isGuest);
@@ -785,6 +800,7 @@ export class Hub {
             ...(this.matches && { twoHomes: {} }),
             ...(board !== undefined && { board }),
           });
+          room.waits = undefined;
           this.broadcastMembers(room);
           if (board === OTHER_HOME) this.tellHome(room.code);
           // In any game: the phone's last dart may have ended a game that has since been replaced.
