@@ -61,7 +61,8 @@ it("says who is up next at the other board, and nothing between two people here 
 
 describe("the hint on the remote while the other home is up", () => {
   const other = { board: 2, name: "Bob's board", isThere: true, canEnter: true };
-  const says = (more: Partial<Parameters<typeof remoteElsewhere>[0]> = {}) =>
+  const says = (more: Partial<Parameters<typeof remoteElsewhere>[0]> = {}) => hint(more).text;
+  const hint = (more: Partial<Parameters<typeof remoteElsewhere>[0]>) =>
     remoteElsewhere({ game: play("T20 |").game, other, held: null, offline: null, fourth: false, ...more });
 
   it("says where they throw, and what waits here", () => {
@@ -90,6 +91,16 @@ describe("the hint on the remote while the other home is up", () => {
     expect(says({ other: { ...other, canEnter: false } })).toBe("Nobody can enter scores at Bob's board.");
     expect(says({ other: null, fourth: true })).toBe("Choose your board first.");
   });
+});
+
+it("the remote stands out only for what keeps the match waiting, or asks something", () => {
+  const other = { board: 2, name: "Bob's board", isThere: true, canEnter: true };
+  const isNews = (more: Partial<Parameters<typeof remoteElsewhere>[0]>) =>
+    remoteElsewhere({ game: play("T20 |").game, other, held: null, offline: null, fourth: false, ...more }).isNews;
+  const waits = [{ offline: "short" }, { offline: "long" }, { other: { ...other, canEnter: false } }] as const;
+  for (const more of [...waits, { fourth: true }]) expect(isNews(more), JSON.stringify(more)).toBe(true);
+  for (const more of [{}, { other: null }, { held: { turn: 2, darts: 1 } }, { held: { turn: 2, darts: 3 } }])
+    expect(isNews(more), JSON.stringify(more)).toBe(false);
 });
 
 describe("what is of this home", () => {

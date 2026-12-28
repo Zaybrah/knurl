@@ -591,7 +591,7 @@ export function Remote({ code }: { code: string }) {
             last={lastIsShown}
             darts={marked(inSlots)}
             total={markedTotal(inSlots)}
-            current={game.turnClosed || lastIsShown ? undefined : current.darts.length}
+            current={game.turnClosed || lastIsShown || elsewhere ? undefined : current.darts.length}
             selected={selected?.turn === inSlots.turn ? selected.index : undefined}
             onSlotClick={
               !connected || (computer && inSlots === current)
@@ -644,7 +644,7 @@ export function Remote({ code }: { code: string }) {
             </div>
           ) : (
             <p
-              className={`remote-hint${selected ? " is-correcting" : offline || room.queueFull ? " is-problem" : finish || hadFourth || missing || looksBack || goesOver || (asksOut && !game.turnClosed) ? " is-news" : ""}`}
+              className={`remote-hint${selected ? " is-correcting" : offline || room.queueFull ? " is-problem" : finish || hadFourth || missing || looksBack || goesOver || elsewhereSays?.isNews || (asksOut && !game.turnClosed) ? " is-news" : ""}`}
               data-testid="remote-hint"
             >
               {room.queueFull
@@ -664,7 +664,7 @@ export function Remote({ code }: { code: string }) {
                       : looksBack
                         ? `${players[inSlots.player]}'s last visit. Tap the wrong dart, or Last visit to go back.`
                         : elsewhereSays !== null
-                          ? elsewhereSays
+                          ? elsewhereSays.text
                           : finish
                             ? finish
                             : asksOut && !game.turnClosed
@@ -732,12 +732,12 @@ export function Remote({ code }: { code: string }) {
               <Undo2 aria-hidden="true" /> Undo
             </Button>
             {!totalMode && (
-              <Button onClick={() => enter({ segment: "MISS" })} disabled={!canEnter}>
+              <Button onClick={() => enter({ segment: "MISS" })} disabled={!canEnter || goesOver !== null}>
                 Miss
               </Button>
             )}
             <Button
-              variant="primary"
+              variant={elsewhereSays ? "secondary" : "primary"}
               onClick={next}
               disabled={
                 !canScore ||

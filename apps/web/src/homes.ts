@@ -47,7 +47,7 @@ export function upNextElsewhere(game: GameState, board: number | undefined): str
   return isNext && boards[next] !== board ? players[next]! : null;
 }
 
-/** What the remote says while the other home is up. */
+/** What the remote says while the other home is up. `isNews`: it keeps the match waiting, or asks something. */
 export function remoteElsewhere({
   game,
   other,
@@ -63,21 +63,27 @@ export function remoteElsewhere({
   offline: "short" | "long" | null;
   /** The cameras saw a fourth dart in the last turn here. */
   fourth: boolean;
-}): string {
-  if (!other) return "Choose your board first.";
+}): { text: string; isNews: boolean } {
+  const news = (text: string) => ({ text, isNews: true });
+  const calm = (text: string) => ({ text, isNews: false });
+  if (!other) return calm("Choose your board first.");
   const name = cut(game.log.config.players[game.currentPlayer]!);
   if (fourth)
-    return turnDarts(currentTurn(game)) > 0
-      ? `${name} has thrown already. Give the wrong dart the score of the missing one.`
-      : "The cameras saw a 4th dart. Tap a wrong one to fix it.";
-  if (offline === "long") return `${other.name} isn't back yet. Wait, or end the game under Game options.`;
-  if (offline) return `${other.name} is offline. The match waits, and no dart is lost.`;
-  if (!other.canEnter) return `Nobody can enter scores at ${other.name}.`;
+    return news(
+      turnDarts(currentTurn(game)) > 0
+        ? `${name} has thrown already. Give the wrong dart the score of the missing one.`
+        : "The cameras saw a 4th dart. Tap a wrong one to fix it.",
+    );
+  if (offline === "long") return news(`${other.name} isn't back yet. Wait, or end the game under Game options.`);
+  if (offline) return news(`${other.name} is offline. The match waits, and no dart is lost.`);
+  if (!other.canEnter) return news(`Nobody can enter scores at ${other.name}.`);
   if (held) {
-    if (held.complete || held.darts >= 3) return `${name} is throwing. Your turn is already entered.`;
-    return `${name} is throwing. Your ${held.darts === 1 ? "dart counts" : `${held.darts} darts count`} when you're up.`;
+    if (held.complete || held.darts >= 3) return calm(`${name} is throwing. Your turn is already entered.`);
+    return calm(
+      `${name} is throwing. Your ${held.darts === 1 ? "dart counts" : `${held.darts} darts count`} when you're up.`,
+    );
   }
-  return `${name} is throwing at ${other.name}.`;
+  return calm(`${name} is throwing at ${other.name}.`);
 }
 
 /**

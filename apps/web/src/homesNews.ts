@@ -36,7 +36,12 @@ export function newsFrom(before: GameSnapshot | null, { game: after, cause, held
   const isWon = is.turnIndex < was.turnIndex;
   if (changed.length > 1) return `${name}'s last visit is ${now.scored} now. It was ${old.scored}.`;
   const dart = `${name}'s dart ${i + 1} is ${to[i]} now.`;
-  return isWon ? `${dart} That's a win, and your darts after it are gone.` : `${dart} It was ${from[i]}.`;
+  if (!isWon) return `${dart} It was ${from[i]}.`;
+  // In Cricket somebody else can win by it: fewer points for one is enough for the other.
+  const winner = after.config.players[is.legWinner!]!;
+  return is.legWinner === now.player
+    ? `${dart} That's a win, and your darts after it are gone.`
+    : `${dart} ${winner} wins with that, and the darts after it are gone.`;
 }
 
 /** Follows the game, for the news in it. A second change of the same visit while the first one shows is told with it. */
