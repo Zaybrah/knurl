@@ -1,6 +1,7 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "wouter";
+import { clock } from "../clock";
 import { ONLY_TESTS } from "../training/onlyTests";
 import { isSaving, type Training, type TrainingState } from "../training/useTraining";
 import type { RoomConnection } from "../useRoom";
@@ -47,8 +48,6 @@ export function progressText({
   }
 }
 
-const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 /** "Log: sent up to 22:14", with the day when that isn't today. */
 export function logText({ logUntil, logsWaiting }: TrainingState, now = Date.now()): string {
   if (logUntil !== null) {

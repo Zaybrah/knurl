@@ -89,8 +89,10 @@ async function everything(): Promise<string> {
     ...{ slant: 1.4, turned: [1.5, null], sure: [0.91, null], agrees: false, why: "another", counts: false },
     ...{ ms: 812, loadMs: 2100, on: "webgpu" },
   });
+  log.twenty({ slant: 1.4, turned: [1.5], sure: [0.9], agrees: false, why: "steady", counts: true, kept: true });
   log.twenty({ slant: 1.4, said: "20" });
   log.twenty({ slant: 1.4, said: "another" });
+  log.twenty({ slant: 1.4, said: "again" });
   log.twenty({ slant: 1.4, none: "slow" });
   for (const e of EVENTS) log.saw(e, true);
   const throws = { type: "throw", dart: { ...dart, confidence: 0.9 }, source: "knurl-onnx", view, ...queued };

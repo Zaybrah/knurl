@@ -225,13 +225,13 @@ export class CameraLog {
   twenty(n: TwentyNote): void {
     if (!this.state.recording) return;
     const slant = round(n.slant, 1);
-    if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : "another", slant });
+    if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : n.said, slant });
     if ("none" in n) return this.write({ type: "twenty", what: "none", slant, why: n.none });
-    const { agrees, why, counts, ms, loadMs, on } = n;
+    const { agrees, why, counts, kept, ms, loadMs, on } = n;
     this.write({
       ...{ type: "twenty", what: "check", slant, turned: n.turned.map((t) => t && round(t, 1)) },
       ...(n.sure.length > 0 && { sure: n.sure.map((s) => s && round(s, 2)) }),
-      ...{ agrees, ...(why && { why }), counts },
+      ...{ agrees, ...(why && { why }), counts, ...(kept && { kept }) },
       ...(ms !== undefined && { ms }),
       ...(loadMs !== undefined && { loadMs }),
       ...(on !== undefined && { on }),

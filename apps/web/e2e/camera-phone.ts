@@ -26,6 +26,12 @@ export const noProblems = async (page: Page, state: string) => {
 /** The server gives the model that checks the 20. */
 export const givesCheck = (route: Route) =>
   route.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.from(fakeCheckModel()) });
+/** The same for a board that is always asked about, also when it hangs straight. */
+export const givesUnsureCheck = (route: Route) =>
+  route.fulfill({
+    ...{ status: 200, contentType: "application/octet-stream" },
+    body: Buffer.from(fakeCheckModel({ knowsAll: true })),
+  });
 
 export const SIZES = { "390x844": { width: 390, height: 844 }, "320x568": { width: 320, height: 568 } };
 export const QUESTION = "Who counts the darts?";

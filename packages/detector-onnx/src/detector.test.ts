@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyHomography, boardView, CALIBRATION_MM, homography, isBoard, type Point } from "./board";
-import { type BoardChoice, centreSquare, type Crop, Detector, ModelFailed, nextCrop, decodeOutputs } from "./detector";
+import {
+  type BoardChoice,
+  centreSquare,
+  type Crop,
+  cropsClose,
+  Detector,
+  ModelFailed,
+  nextCrop,
+  decodeOutputs,
+} from "./detector";
 
 const [W, H] = [1920, 1080];
 const INPUT = 640;
@@ -936,8 +945,7 @@ describe("between two looks at a frame", () => {
     await d.restart(another());
     looks = [];
     await expect(d.detect(frame)).resolves.toMatchObject({ boardFound: true });
-    const { x, y, size } = followed!;
-    expect(looks).toEqual([{ x: expect.closeTo(x, 3), y: expect.closeTo(y, 3), size: expect.closeTo(size, 3) }]);
+    expect([looks.length, cropsClose(looks[0]!, followed!)]).toEqual([1, true]);
   });
 
   it("says when it was the model that failed", async () => {

@@ -1,3 +1,4 @@
+import { clock } from "../clock";
 import type { PictureInfo, TrainingError, TrainingEvening, TrainingOverview, TrainingPhone } from "./trainingApi";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -6,8 +7,6 @@ export const pictures = (n: number) => `${count(n)} ${n === 1 ? "picture" : "pic
 export const megabytes = (bytes: number) => `${count(bytes > 0 ? Math.max(1, Math.round(bytes / 1e6)) : 0)} MB`;
 const gigabytes = (bytes: number) => count(Math.round(bytes / 1e9));
 
-const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const isSameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 const day = (ms: number, now: number, weekday: boolean) =>
   new Date(ms)

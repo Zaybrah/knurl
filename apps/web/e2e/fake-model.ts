@@ -196,14 +196,15 @@ export const MARKS = [
 /**
  * A stand-in for the model that checks which number is the 20. It finds the four points of the board by their colour, so
  * it sees how far a board is really turned. Like the real one it gets lost when the picture is upside down: it only knows
- * the mark of the 20 in the upper half.
+ * the mark of the 20 in the upper half. `knowsAll`: it knows that one everywhere, but less well below. Then it is never sure
+ * whether the picture is upside down, as on some real boards.
  */
-export function fakeCheckModel(): Uint8Array {
+export function fakeCheckModel({ knowsAll = false } = {}): Uint8Array {
   const g = 160;
   // How much of its own colour there is, more than of the others. The last channel is for darts, which it doesn't know.
   const weights = [2, -2, -2, -2, 2, -2, 2, -4, 2, 2, 2, -4, 0, 0, 0];
   const least = [-1, -1, -3, -3, -1];
-  const known = Array.from({ length: 5 * g }, (_, i) => (i < g && i >= g / 2 ? 0.1 : 1));
+  const known = Array.from({ length: 5 * g }, (_, i) => (i < g && i >= g / 2 ? (knowsAll ? 0.6 : 0.1) : 1));
   const zero = tensor("", [1], FLOAT, floats([0]));
   const graph = cat(
     bytes(1, node("Conv", ["image", "weights", "least"], ["colour"])),

@@ -61,6 +61,43 @@ test("the phone and the TV say that a dart may be missing, until somebody taps i
   await p.ctx.close();
 });
 
+test("a dart that lands where one of the turn before just came out isn't counted, and people hear of it", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"] });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  // Somebody goes to the next player with the dart still in the board. Then it is pulled.
+  await p.camera.getByRole("button", { name: "Darts out" }).click();
+  const state = p.tv.locator(".tv-state");
+  await expect(state).toHaveText("Dart 1 of 3");
+  await p.camera.waitForTimeout(1500);
+  await expect(p.status).not.toHaveText("Dart missing?");
+  await putDart(p.camera, false);
+  await p.camera.waitForTimeout(2500);
+
+  await putDart(p.camera, true);
+  // Not at once: an old one can show for a moment between two hands.
+  await p.camera.waitForTimeout(1500);
+  await expect(p.status).not.toHaveText("Dart missing?");
+  await expect(p.status).toHaveText("Dart missing?", { timeout: 5000 });
+  await expect(p.line).toHaveText("Not in the score? Tap it below.");
+  await expect(state).toHaveText("Dart missing? Tap it in");
+  await expect(p.tv.getByTestId("score-1")).toHaveText("501");
+  if (process.env.SHOTS) {
+    await p.camera.screenshot({ path: `${process.env.SHOTS}/ignored-phone-320.png` });
+    await p.tv.screenshot({ path: `${process.env.SHOTS}/ignored-tv.png` });
+  }
+  await p.camera.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(p.status).toHaveText("Counting darts");
+  await expect(state).toHaveText("Dart 2 of 3");
+  await p.ctx.close();
+});
+
 test("the TV and the remote ask for it in every game, before anything about the turn before", async ({ page: tv }) => {
   const { start, code } = await room(tv);
   const misses = (turn: number | null) =>

@@ -23,10 +23,10 @@ export type DetectorStatus = "starting" | "ready" | "no-board" | "paused" | "err
  * sight without anybody in front of the board. So the visit goes on until it sees more, or a person ends it. False when
  * that is over; after `visitOver` it isn't said. `goneFor`: for how long it hasn't seen them, in ms. `again`: it begins
  * again in the middle of a visit, after it couldn't count for a while.
- * `aside`: there is a new dart that it doesn't count, because nobody saw the board for a while and it can be anyone's, or
- * because it was thrown before the turn began. When
- * that ended the visit, it comes after the takeout. Said for each time. False once the board is empty; after `visitOver`
- * that isn't said.
+ * `aside`: there is a new dart that it doesn't count, because nobody saw the board for a while and it can be anyone's,
+ * because it was thrown before the turn began, or because it is where one was that only just came out, after a person had
+ * ended that visit. When that ended the visit, it comes after the takeout. Said for each time. False once the board is
+ * empty; after `visitOver` that isn't said.
  */
 export type DetectorEvent =
   | { type: "dart"; dart: DetectedDart; newVisit?: true }

@@ -74,7 +74,7 @@ export const LogLineSchema = z.discriminatedUnion("type", [
   line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
   line("twenty", {
     ...{
-      what: z.enum(["check", "said", "another", "none"]),
+      what: z.enum(["check", "said", "another", "again", "none"]),
       slant: n,
       turned: z.array(n.nullable()).max(6).optional(),
     },
@@ -85,6 +85,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
         ...(["slow", "failed", "gave-up", "missing", "off", "none"] as const),
       ])
       .optional(),
+    /** It counts because somebody said it before, and the check finds the same as then. */
+    kept: z.literal(true).optional(),
     ...{ ms: n.optional(), loadMs: n.optional(), on: z.enum(["webgpu", "wasm"]).optional() },
   }),
   line("saw", {
