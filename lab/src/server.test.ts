@@ -187,3 +187,17 @@ it("doesn't open with two of the same name, or without a model file", () => {
   settings([{ ...model, file: join(root, "gone.onnx") }]);
   expect(() => openLab(join(root, "lab"))).toThrow("isn't there");
 });
+
+it("doesn't give out a locked photo that the settings call a model", () => {
+  const settings = (file: string) =>
+    write("lab/settings.json", {
+      locked: { folders: ["kept-apart"], files: 1 },
+      models: [{ name: "new", file: join(root, file) }],
+    });
+  write("kept-apart/photos/1.jpeg", "a photo");
+  settings("kept-apart/photos/1.jpeg");
+  expect(() => openLab(join(root, "lab"))).toThrow("locked");
+  write("copy.onnx", "a locked photo");
+  settings("copy.onnx");
+  expect(() => openLab(join(root, "lab"))).toThrow("locked");
+});

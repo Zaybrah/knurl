@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { z } from "zod";
-import { LockedError, PictureFolder } from "./folder";
+import { LockedError, PictureFolder, readUnlocked } from "./folder";
 import type { Source } from "./format";
-import { readLock, sha256 } from "./lock";
+import { type Lock, readLock, sha256 } from "./lock";
 import { deepDarts } from "./sources/deepdarts";
 import { markedPhotos } from "./sources/marked-photos";
 
@@ -68,7 +68,7 @@ export function openLab(labFolder: string | undefined = process.env.KNURL_LAB): 
         return { name: s.name, refused: (e as Error).message, isLocked: e instanceof LockedError };
       }
     }),
-    models: new Map(models.map(({ name, file }) => [sha256(modelFile(name, file)), { name, file }])),
+    models: new Map(models.map(({ name, file }) => [sha256(modelFile(name, file, lock)), { name, file }])),
     pictures,
   };
 }
@@ -77,7 +77,7 @@ function remember(pictures: Lab["pictures"], source: Source, folder: PictureFold
   for (const { file, sha256 } of source.turns.flatMap((t) => t.pictures)) pictures.set(sha256, { folder, file });
 }
 
-function modelFile(name: string, file: string): Buffer {
+function modelFile(name: string, file: string, lock: Lock): Buffer {
   if (!existsSync(file)) throw new Error(`The file of model ${name} isn't there: ${file}`);
-  return readFileSync(file);
+  return readUnlocked(resolve(file), lock);
 }
