@@ -1,5 +1,5 @@
 import { Button } from "@knurl/ui";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { reportError } from "../errors";
 import { SeenPlace } from "../seenPlace";
 import type { BoardPlace, Twenty } from "../twenty";
@@ -29,18 +29,33 @@ export const twentyQuestion = ({ readable, saysWhy, whose }: Asking): string => 
   }`;
 };
 
+/**
+ * No check overrules somebody who read another number, and the page can't always see that the phone was moved. So the
+ * question can stay, and people have to know that they can answer it again. Without the picture there is nothing to press.
+ */
+export const twentyAdvice = (readable: boolean): ReactNode => (
+  <>
+    Another number, or none to read? Put the phone straight, with the real 20 at the top of the picture.{" "}
+    {readable && (
+      <>
+        <b>Then read the number between the blue lines again. Is it 20 now? Press 20.</b>{" "}
+      </>
+    )}
+    Does the phone have to stay on its side? Then turn off the rotation lock.
+  </>
+);
+
 const TWENTY = {
   picture: "The part of the board that the camera takes for the 20",
   right: "20",
   other: "Another number",
-  advice:
-    "Another number, or none to read? Put the phone straight, with the real 20 at the top of the picture. Does it have to stay on its side? Then turn off the rotation lock.",
+  advice: twentyAdvice,
 };
 const WHOSE = {
   picture: "The camera's picture, with the board that it found in the middle",
   right: "Ours",
   other: "Another board",
-  advice:
+  advice: () =>
     "Another board? Someone may be in front of yours. The camera goes on by itself when it sees your board in its old place. Was the phone moved? Aim it at your board and answer again.",
 };
 
@@ -156,7 +171,7 @@ export function IsThisThe20({
         </div>
       </div>
       <p ref={advice} tabIndex={-1} data-testid="the-20-advice">
-        {text.advice}
+        {text.advice(readable)}
       </p>
     </div>
   );

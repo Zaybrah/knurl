@@ -2,7 +2,7 @@ import { createElement, createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { Twenty } from "../twenty";
-import { IsThisThe20, twentyQuestion } from "./IsThisThe20";
+import { IsThisThe20, twentyAdvice, twentyQuestion } from "./IsThisThe20";
 
 const html = (saysWhy: boolean, whose = false) =>
   renderToStaticMarkup(
@@ -34,6 +34,17 @@ it("asks first, and gives advice after the answers", () => {
   ].map((part) => text.indexOf(part));
   expect(places).not.toContain(-1);
   expect(places).toEqual([...places].sort((a, b) => a - b));
+});
+
+it("says that people can still press 20 once the phone is straight, but not without the picture and the answers", () => {
+  const says = (readable: boolean) => renderToStaticMarkup(twentyAdvice(readable));
+  expect(says(true)).toBe(
+    "Another number, or none to read? Put the phone straight, with the real 20 at the top of the picture. <b>Then read the number between the blue lines again. Is it 20 now? Press 20.</b> Does the phone have to stay on its side? Then turn off the rotation lock.",
+  );
+  expect(says(false)).toBe(
+    "Another number, or none to read? Put the phone straight, with the real 20 at the top of the picture. Does the phone have to stay on its side? Then turn off the rotation lock.",
+  );
+  expect(html(true)).toContain(says(true));
 });
 
 it("asks whose board it is in the same way, and nothing about the 20", () => {
