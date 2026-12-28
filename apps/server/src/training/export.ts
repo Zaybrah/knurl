@@ -62,7 +62,7 @@ board and darts: a model that was trained on the one part knows the other, so th
 pictures.jsonl: one line per picture.
   file, phone (A, B, ...), game (1 for the first of the evening) and turn (from 0, over all players)
   why: dart (the camera counted a dart, "dart" says which one of the visit; without it the phone doesn't know, because
-       saving or the camera began in the middle of the visit), out (the darts are coming out),
+       it hasn't seen the board empty since saving or the camera began), out (the darts are coming out),
        empty (an empty board), person (someone changed the score), no-board (the board wasn't found)
   seconds: since the evening began: its first picture or part of a log
   board: the four points the model found, on the outer edge of the double ring at the wires 5/20 (top), 17/3 (bottom),
@@ -83,9 +83,10 @@ visits.jsonl: one line per visit in the score.
             undone and maybe played again. Then it isn't known who entered these darts, and some of the pictures may
             show other ones
   check: it isn't certain that these darts belong to the pictures, because complete is false, because a picture shows
-         a dart that isn't in the score, because what a camera saw last isn't all that is in the score, or because saving
-         began in the middle of the visit. Don't train or test on these before someone has looked at them. A visit of
-         which only a total was entered has it too, and can't be used at all: nobody knows where those darts landed
+         a dart that isn't in the score, because what a camera saw last isn't all that is in the score, or because the
+         phone hadn't seen the board empty before it, as after a reload. Don't train or test on these before someone has
+         looked at them. A visit of which only a total was entered has it too, and can't be used at all: nobody knows
+         where those darts landed
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
 

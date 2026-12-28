@@ -53,6 +53,8 @@ export class TrainingCamera {
   /** Goes up when saving is turned off: a picture that is still being made then is thrown away. */
   private round = 0;
   private allowed = false;
+  /** Nothing may be made yet, but it goes on following the darts: see PictureChooser. */
+  private follows = false;
   /**
    * Pictures from after the server's last message. By then this phone may be gone for the room, without knowing it: they
    * only go to the outbox once the server is heard again, and everyone is still told.
@@ -79,13 +81,19 @@ export class TrainingCamera {
     this.chooser = new PictureChooser(hands);
   }
 
-  /** Whether pictures may be made now: only while everyone can be told, and it can be turned off. */
-  allow(allowed: boolean): void {
+  /**
+   * Whether pictures may be made now: only while everyone is told, and it can be turned off. `follows`: they can't yet,
+   * but this phone hears of everything in the game, so it can keep up whose darts are in the board. Nothing is drawn, and
+   * no frame is kept.
+   */
+  allow(allowed: boolean, follows = false): void {
     this.allowed = allowed;
+    this.follows = follows;
     // At once: something can be seen before the next look.
     if (allowed) return;
+    this.frame = null;
     this.settle(false);
-    this.guard(() => this.chooser.pause());
+    this.guard(() => (follows ? this.chooser.follow() : this.chooser.pause()));
   }
 
   private settle(told: boolean): void {
@@ -95,8 +103,9 @@ export class TrainingCamera {
   /** `frame`: exactly what the model looked at. The video itself has moved on by then. */
   look(look: Look, frame: CanvasImageSource | null, place: () => Score | null): void {
     this.guard(() => {
-      if (!this.allowed || !this.outbox.takes()) return this.chooser.pause();
+      if (!(this.allowed || this.follows) || !this.outbox.takes()) return this.chooser.pause();
       if (!frame) return;
+      if (!this.allowed) return this.chooser.look(look, place(), performance.now(), false);
       this.frame = frame;
       this.size = look.frame;
       this.chooser.look(look, place(), performance.now());

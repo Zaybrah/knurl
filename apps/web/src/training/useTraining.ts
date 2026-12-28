@@ -87,6 +87,8 @@ export class Training {
   /** This device in the room, and whether the server has said to everyone that it saves pictures. */
   private me: string | null = null;
   private told = false;
+  /** The page has a connection to the room, as far as it knows. */
+  private connected = false;
   /** It stopped, and the room may not know yet: then what the server said before that isn't true any more. */
   private stopping = false;
   /** False from when the page is back in view until the server answers: this phone may have been gone for the room. */
@@ -315,7 +317,9 @@ export class Training {
   connection(status: ConnectionStatus): void {
     const paused = status === "reconnecting";
     if (paused !== this.state.paused) this.update({ paused });
-    if (status !== "open") this.tells(false);
+    this.connected = status === "open";
+    if (!this.connected) this.tells(false);
+    this.allow();
   }
 
   /** The page is back in view. Meanwhile the server can have taken this phone for gone, and then the TV says nothing. */
@@ -342,7 +346,9 @@ export class Training {
 
   private allow(): void {
     const shown = this.state.control === "shown";
-    this.session?.camera.allow(this.told && this.awake && this.state.ready && shown);
+    const can = this.awake && this.state.ready && shown;
+    // Until everyone is told it only follows the darts, and only while it hears of everything in the game.
+    this.session?.camera.allow(can && this.told, can && this.connected);
     // Nobody can be seen in a log, so it doesn't have to wait until everyone is told.
     this.session?.log.allow(shown && this.state.logs === true);
   }
@@ -360,6 +366,9 @@ export class Training {
       // Another connection is another device, of which nobody was told anything.
       this.me = m.clientId;
       this.tells(false);
+      // And between the two something can have happened in the game that this phone never heard of.
+      this.session?.camera.allow(false);
+      this.allow();
     }
     if (m.type === "members") this.tells(m.members.some((d) => d.clientId === this.me && d.camera?.pictures === true));
     if (!this.awake && (m.type === "pong" || m.type === "welcome")) {
