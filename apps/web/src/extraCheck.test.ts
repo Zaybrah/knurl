@@ -300,3 +300,47 @@ describe("a page that the browser closed during it", () => {
     }
   });
 });
+
+it("starts again when ONNX Runtime was loaded anew, and doesn't wait for what still runs in the old one", async () => {
+  const s = await ready();
+  const look = s.extra.run(input);
+  s.extra.close();
+  await expect(look).rejects.toThrow("closed");
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(1);
+  s.extra.runtimeIsAnew();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(2);
+  await s.loads[1]!.ok();
+  // The old one ends after all, while the new one is being closed: that one still has to give its memory back.
+  s.slowly();
+  s.extra.close();
+  await settle();
+  await s.looks[0]!.ok();
+  const [anew, old] = s.released;
+  old!();
+  await settle();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(2);
+  anew!();
+  await settle();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(3);
+});
+
+it("isn't tried by itself in the new one when it had failed in the old one: it can be what broke it", async () => {
+  const s = await ready();
+  const look = expect(s.extra.run(input)).rejects.toThrow("closed");
+  await s.looks[0]!.no();
+  await look;
+  expect(s.extra.current()).toBe("failed");
+  s.extra.runtimeIsAnew();
+  expect(s.extra.current()).toBe("gave-up");
+  await after(60_000);
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(1);
+  // Somebody can still ask for it.
+  s.extra.tryAgain();
+  s.extra.prepare("wasm");
+  expect(s.loads).toHaveLength(2);
+});

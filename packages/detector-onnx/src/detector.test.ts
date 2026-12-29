@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyHomography, boardView, CALIBRATION_MM, homography, isBoard, type Point } from "./board";
-import { type BoardChoice, centreSquare, type Crop, Detector, nextCrop, decodeOutputs } from "./detector";
+import {
+  type BoardChoice,
+  centreSquare,
+  type Crop,
+  cropsClose,
+  Detector,
+  ModelFailed,
+  nextCrop,
+  decodeOutputs,
+} from "./detector";
 
 const [W, H] = [1920, 1080];
 const INPUT = 640;
@@ -26,6 +35,8 @@ let pictures: (number | undefined)[] = [];
 /** Every canvas there is, with the picture that is on it. */
 let canvases: { width: number; height: number; picture: number | undefined }[] = [];
 
+/** The ONNX Runtime of the last detector(). A copy of it is another one, with the same model. */
+let runtime: object;
 /** A Detector whose canvas remembers the crop, and whose model answers from it. */
 async function detector(
   model: () => Model,
@@ -80,6 +91,7 @@ async function detector(
     Tensor: class {},
     InferenceSession: { create: () => Promise.resolve({ run, release: () => Promise.resolve() }) },
   };
+  runtime = ort;
   return Detector.create({
     model: new Uint8Array(1),
     ort: ort as never,
@@ -88,6 +100,7 @@ async function detector(
     trackBoard,
   });
 }
+const another = () => ({ model: new Uint8Array(1), ort: { ...runtime } as never, executionProviders: ["wasm"] });
 
 /** Sees the board only where it is at least `min` pixels high in what the model gets, and in full. */
 const needsPixels =
@@ -923,6 +936,30 @@ describe("between two looks at a frame", () => {
     await expect(d.detect(frame, { stopped: () => false })).resolves.toMatchObject({ boardFound: false });
   });
 
+  it("still follows the board after a restart in another ONNX Runtime", async () => {
+    const d = await detector(() => needsPixels(small, 200));
+    await d.detect(frame);
+    looks = [];
+    await d.detect(frame);
+    const [followed] = looks;
+    await d.restart(another());
+    looks = [];
+    await expect(d.detect(frame)).resolves.toMatchObject({ boardFound: true });
+    expect([looks.length, cropsClose(looks[0]!, followed!)]).toEqual([1, true]);
+  });
+
+  it("says when it was the model that failed", async () => {
+    const d = await detector(
+      () => nowhere,
+      true,
+      () => Promise.reject(new Error("memory access out of bounds")),
+    );
+    const failed = await d.detect(frame).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(ModelFailed);
+    expect((failed as Error).message).toBe("memory access out of bounds");
+    await expect(d.detect(frame, { stopped: () => true })).rejects.not.toBeInstanceOf(ModelFailed);
+  });
+
   it("gives no result when it is stopped during the only look at a board it follows", async () => {
     let stopped = false;
     let during = () => {};
@@ -974,28 +1011,32 @@ describe("a look that never ends", () => {
     return f;
   };
 
-  it("doesn't hold up the next start for more than 2 seconds", async () => {
+  it("is waited for after a stop too: two at once damage the memory of ONNX Runtime", async () => {
     const { d, end } = await hanging();
     let stopped = false;
     const old = follow(d.detect(frame, { stopped: () => stopped }));
     await vi.advanceTimersByTimeAsync(10_000);
     stopped = true;
     const next = follow(d.detect(frame));
-    await vi.advanceTimersByTimeAsync(1900);
-    expect(next.state).toBe("waiting");
-    await vi.advanceTimersByTimeAsync(200);
-    expect(next.state).toBe("result");
-    // And the ones after it don't wait at all.
-    const later = follow(d.detect(frame));
-    await vi.advanceTimersByTimeAsync(10);
-    expect(later.state).toBe("result");
-    // Back after all: still no result, and nothing goes wrong.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([next.state, looks.length]).toEqual(["waiting", 1]);
     end();
     await vi.advanceTimersByTimeAsync(10);
-    expect(old.state).toBe("stopped");
-    const last = follow(d.detect(frame));
+    expect([old.state, next.state]).toEqual(["stopped", "result"]);
+  });
+
+  it("isn't waited for any more after a restart in another ONNX Runtime, and nothing comes from it", async () => {
+    const { d, end } = await hanging();
+    const old = follow(d.detect(frame));
+    const inLine = follow(d.detect(frame));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await d.restart(another());
+    const next = follow(d.detect(frame));
     await vi.advanceTimersByTimeAsync(10);
-    expect(last.state).toBe("result");
+    expect([old.state, inLine.state, next.state]).toEqual(["waiting", "waiting", "result"]);
+    end();
+    await vi.advanceTimersByTimeAsync(10);
+    expect([old.state, inLine.state]).toEqual(["stopped", "stopped"]);
   });
 
   it("is waited for as long as it takes when nobody stopped it", async () => {
@@ -1046,7 +1087,7 @@ describe("the picture of the camera", () => {
     expect(pictures).toEqual([7, 7]);
   });
 
-  it("of the next start stays when a pass from before the stop ends late", async () => {
+  it("of the next start is a new one, and stays, when a pass from before the stop ends late", async () => {
     vi.useFakeTimers();
     let end!: () => void;
     const first = new Promise<void>((resolve) => (end = resolve));
@@ -1060,13 +1101,13 @@ describe("the picture of the camera", () => {
     const old = expect(d.detect(v, { stopped: () => nth > 0 })).rejects.toThrow("stopped");
     await vi.advanceTimersByTimeAsync(10);
     const next = d.detect(v);
-    // Its first look is done and it is in the pause before the second.
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(5000);
+    (v as unknown as Video).picture = 8;
     end();
     await vi.advanceTimersByTimeAsync(10);
     await old;
     await next;
-    expect(pictures).toEqual([7, 7, 7]);
+    expect(pictures).toEqual([7, 8, 8]);
     vi.useRealTimers();
   });
 });

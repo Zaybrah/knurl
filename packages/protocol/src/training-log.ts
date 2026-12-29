@@ -66,6 +66,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
       maxHeight: count.optional(),
       maxFps: n.optional(),
       backend: z.enum(["webgpu", "wasm"]),
+      /** ONNX Runtime broke, and was loaded anew. */
+      anew: z.literal(true).optional(),
     },
   }),
   line("board", { points: z.array(point).length(4) }),

@@ -83,7 +83,7 @@ async function everything(): Promise<string> {
   });
   log.start({ version: "abc1234", model: "knurl-darts-0.3.0.onnx" });
   const size = { width: 1920, height: 1080, fps: 30 };
-  log.frame(look, 1920, 1080, () => ({ now: size, most: size }));
+  log.frame(look, 1920, 1080, () => ({ now: size, most: size }), true);
   log.light({ light: 171.5, dark: 32.1, noise: 2.4 });
   log.twenty({
     ...{ slant: 1.4, turned: [1.5, null], sure: [0.91, null], agrees: false, why: "another", counts: false },

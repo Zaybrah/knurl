@@ -69,17 +69,57 @@ export interface DetectionResult {
 /** Runs another model with the same input and output, wherever that is. The input may be used again after it. */
 export type RunModel = (input: Float32Array) => Promise<{ peaks: Float32Array; offsets: Float32Array }>;
 
+/** The last run in each ONNX Runtime. */
+const lastRun = new WeakMap<object, Promise<unknown>>();
+const broken = new WeakSet<object>();
+/** Nothing can run in it any more: see alone(). */
+export const isBroken = (ort: object): boolean => broken.has(ort);
+/**
+ * One run after another, of all models in this ONNX Runtime together, also when nobody waits for the one before any more:
+ * on a graphics card two at once fail. And none after one that failed: on a graphics card the next one never ends, and the
+ * page freezes with it (seen in 1.31.1). `breaks`: false for a start, because after that the processor can still do it.
+ */
+function alone<T>(ort: object, run: () => Promise<T>, breaks = true): Promise<T> {
+  const mine = (lastRun.get(ort) ?? Promise.resolve()).then(() => {
+    if (broken.has(ort)) throw new Error("ONNX Runtime broke before this");
+    return run();
+  });
+  lastRun.set(
+    ort,
+    mine.catch(() => void (breaks && broken.add(ort))),
+  );
+  return mine;
+}
+
+/** Starts another model there, in the same line. Give it back with its release(). */
+export const startIn = (ort: typeof OrtNs, model: Uint8Array, on: string): Promise<OrtNs.InferenceSession> =>
+  alone(
+    ort,
+    () => ort.InferenceSession.create(model, { executionProviders: [on], graphOptimizationLevel: "all" }),
+    false,
+  );
+
 /** That for a session of ONNX Runtime. */
 export const runOf =
   (ort: typeof OrtNs, session: OrtNs.InferenceSession, size = 640): RunModel =>
-  async (input) => {
-    const out = await session.run({ image: new ort.Tensor("float32", input, [1, 3, size, size]) });
-    if (!out.peaks || !out.offsets) throw new Error("model must output peaks and offsets");
-    return {
-      peaks: (await out.peaks.getData()) as Float32Array,
-      offsets: (await out.offsets.getData()) as Float32Array,
-    };
-  };
+  (input) =>
+    alone(ort, async () => {
+      const out = await session.run({ image: new ort.Tensor("float32", input, [1, 3, size, size]) });
+      if (!out.peaks || !out.offsets) throw new Error("model must output peaks and offsets");
+      return {
+        peaks: (await out.peaks.getData()) as Float32Array,
+        offsets: (await out.offsets.getData()) as Float32Array,
+      };
+    });
+
+/** The model itself failed, and not something about the picture. */
+export class ModelFailed extends Error {}
+const saysSo =
+  (run: RunModel): RunModel =>
+  (input) =>
+    run(input).catch((e: unknown) => {
+      throw new ModelFailed(e instanceof Error ? e.message : String(e), { cause: e });
+    });
 
 export type Frame = HTMLVideoElement | HTMLCanvasElement | HTMLImageElement | ImageBitmap | OffscreenCanvas;
 
@@ -157,19 +197,16 @@ const MIDDLE_AGAIN_MS = 2000;
 const ELSEWHERE_AFTER_MS = 10_000;
 /** Meanwhile it looks this often where ours was. Also where the one was that it followed before this one. */
 const HOME_AGAIN_MS = 2000;
-/** How long a new detect() waits for one that was stopped. After this it hangs, and may never end. */
-const STUCK_AFTER_MS = 2000;
 
 /** One detect() call. */
 interface Pass {
-  /** False while it waits for the one before. */
-  begun: boolean;
   stopped: () => boolean;
   done: Promise<void>;
 }
 
 export class Detector {
-  readonly backend: string;
+  /** What runs the model now: "webgpu" or "wasm". */
+  backend: string;
   private lastCrop: Crop | null = null;
   /** The size of the last picture: `lastCrop` is in its pixels. */
   private lastFrame = { width: 0, height: 0 };
@@ -196,6 +233,8 @@ export class Detector {
   private middleAt = 0;
   /** The last detect() that isn't done. */
   private last: Pass | null = null;
+  /** How often it went on in another ONNX Runtime. */
+  private restarts = 0;
   /** The frame that is looked at, when it could change in the meantime. */
   private kept: OffscreenCanvas | HTMLCanvasElement | null = null;
   private canvas: OffscreenCanvas | HTMLCanvasElement;
@@ -220,7 +259,7 @@ export class Detector {
     trackBoard: boolean,
   ) {
     this.trackBoard = trackBoard;
-    this.run = runOf(ort, session, size);
+    this.run = saysSo(runOf(ort, session, size));
     this.session = session;
     this.size = size;
     this.dartThreshold = dartThreshold;
@@ -235,38 +274,30 @@ export class Detector {
   }
 
   static async create(o: DetectorOptions): Promise<Detector> {
-    const eps = o.executionProviders ?? ["webgpu", "wasm"];
-    const model = typeof o.model === "string" ? await fetchModel(o.model) : new Uint8Array(o.model);
-    let lastErr: unknown;
-    for (const ep of eps) {
-      if (ep === "webgpu" && !(globalThis.navigator as Navigator & { gpu?: unknown })?.gpu) continue;
-      try {
-        const session = await o.ort.InferenceSession.create(model, {
-          executionProviders: [ep],
-          graphOptimizationLevel: "all",
-        });
-        const size = o.inputSize ?? 640;
-        if (o.warmup ?? true) {
-          // The first run compiles GPU shaders (seconds on WebGPU); do it now, and fall
-          // back to the next provider if this one cannot actually run the model.
-          const zeros = new o.ort.Tensor("float32", new Float32Array(3 * size * size), [1, 3, size, size]);
-          await session.run({ image: zeros });
-        }
-        return new Detector(
-          o.ort,
-          session,
-          ep,
-          size,
-          o.dartThreshold ?? 0.3,
-          o.calibrationThreshold ?? 0.2,
-          o.maxDarts ?? 3,
-          o.trackBoard ?? false,
-        );
-      } catch (e) {
-        lastErr = e;
-      }
-    }
-    throw new Error(`no execution provider worked (${eps.join(", ")}): ${String(lastErr)}`);
+    const { session, backend, size } = await open(o);
+    return new Detector(
+      o.ort,
+      session,
+      backend,
+      size,
+      o.dartThreshold ?? 0.3,
+      o.calibrationThreshold ?? 0.2,
+      o.maxDarts ?? 3,
+      o.trackBoard ?? false,
+    );
+  }
+
+  /**
+   * Goes on in another ONNX Runtime, because this one is broken. It still knows where the board is. A detect() that never
+   * ended isn't waited for any more, and nothing comes from it.
+   */
+  async restart(o: Pick<DetectorOptions, "model" | "ort" | "executionProviders">): Promise<void> {
+    const { session, backend } = await open({ ...o, inputSize: this.size });
+    this.run = saysSo(runOf(o.ort, session, this.size));
+    this.session = session;
+    this.backend = backend;
+    this.restarts++;
+    this.last = null;
   }
 
   /**
@@ -302,10 +333,11 @@ export class Detector {
    * pass on a square fitted to the board, and only that result counts.
    *
    * All looks are at the same picture, also of a playing video, and the page gets a turn between them. Calls wait for
-   * each other, so the model doesn't run twice at once. Only one that was stopped and hangs is not waited for.
+   * each other, also for one that was stopped, so the model doesn't run twice at once. When one never ends, only
+   * restart() helps.
    */
   detect(frame: Frame, opts: DetectOptions = {}): Promise<DetectionResult> {
-    return this.inTurn(opts, () => this.detectNow(this.keep(frame), opts));
+    return this.inTurn(opts, (stopped) => this.detectNow(this.keep(frame), { ...opts, stopped }));
   }
 
   /**
@@ -319,8 +351,8 @@ export class Detector {
     run: RunModel | null,
     o: { frame?: Frame; crop?: Crop; stopped?: () => boolean; busy?: () => void } = {},
   ): Promise<TwentyCheck> {
-    const { stopped, busy } = o;
-    return this.inTurn({ ...(stopped && { stopped }) }, async () => {
+    const { busy } = o;
+    return this.inTurn(o, async (stopped) => {
       const picture = this.kept ?? o.frame;
       const slant = result.boardFound ? slantOf(result.calibration) : null;
       if (!picture || slant === null) throw new Error("no board to check");
@@ -342,17 +374,20 @@ export class Detector {
   }
 
   /** One at a time. */
-  private async inTurn<T>(opts: DetectOptions, work: () => Promise<T>): Promise<T> {
-    const before = this.last;
+  private async inTurn<T>(
+    opts: Pick<DetectOptions, "stopped">,
+    work: (stopped: () => boolean) => Promise<T>,
+  ): Promise<T> {
+    const [before, { restarts }] = [this.last, this];
     let finish!: () => void;
     const done = new Promise<void>((resolve) => (finish = resolve));
-    const pass: Pass = { begun: false, stopped: () => opts.stopped?.() ?? false, done };
+    const stopped = () => restarts !== this.restarts || (opts.stopped?.() ?? false);
+    const pass: Pass = { stopped, done };
     this.last = pass;
     try {
-      if (before) await itsEnd(before);
-      stopIf(opts.stopped);
-      pass.begun = true;
-      return await work();
+      if (before) await before.done;
+      stopIf(stopped);
+      return await work(stopped);
     } finally {
       // Not when a newer one is using the canvas already.
       if (this.last === pass) {
@@ -592,6 +627,30 @@ export class Detector {
   }
 }
 
+/** Starts the model with the first of the providers that can really run it. */
+async function open(o: Pick<DetectorOptions, "model" | "ort" | "executionProviders" | "inputSize" | "warmup">) {
+  const eps = o.executionProviders ?? ["webgpu", "wasm"];
+  const size = o.inputSize ?? 640;
+  const model = typeof o.model === "string" ? await fetchModel(o.model) : new Uint8Array(o.model);
+  let lastErr: unknown;
+  for (const ep of eps) {
+    if (ep === "webgpu" && !(globalThis.navigator as Navigator & { gpu?: unknown })?.gpu) continue;
+    try {
+      const session = await startIn(o.ort, model, ep);
+      if (o.warmup ?? true) {
+        // The first run compiles GPU shaders (seconds on WebGPU); do it now, and fall
+        // back to the next provider if this one cannot actually run the model.
+        const zeros = new o.ort.Tensor("float32", new Float32Array(3 * size * size), [1, 3, size, size]);
+        await alone(o.ort, () => session.run({ image: zeros }), false);
+      }
+      return { session, backend: ep, size };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw new Error(`no execution provider worked (${eps.join(", ")}): ${String(lastErr)}`);
+}
+
 async function fetchModel(url: string): Promise<Uint8Array> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`could not load the model from ${url}: HTTP ${res.status}`);
@@ -602,18 +661,6 @@ function newCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasE
   return typeof OffscreenCanvas !== "undefined"
     ? new OffscreenCanvas(width, height)
     : Object.assign(document.createElement("canvas"), { width, height });
-}
-
-/** Waits until a pass is done, or until it has been stopped for a while and still isn't. */
-async function itsEnd(pass: Pass): Promise<void> {
-  let over = false;
-  while (!over) {
-    const stopped = pass.begun && pass.stopped();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(stopped), STUCK_AFTER_MS)));
-    over = await Promise.race([pass.done.then(() => true), late]);
-    clearTimeout(timer);
-  }
 }
 
 function stopIf(stopped: DetectOptions["stopped"]): void {

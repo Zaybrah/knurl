@@ -77,7 +77,7 @@ export class ExtraCheck {
   private readonly listeners = new Set<() => void>();
   private round: Round | null = null;
   /** One that was closed still has to give its memory back. */
-  private leaving = false;
+  private leaving: Round | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
   private failedAt = -Infinity;
@@ -162,11 +162,23 @@ export class ExtraCheck {
     // Now, because the page itself may go.
     note.set(false);
     // It can't be stopped halfway. Until it is gone no other one is loaded.
-    this.leaving = true;
+    this.leaving = round;
     void round.work
       .then(() => round.model?.release())
       .catch((e: unknown) => this.failed(e))
-      .then(() => (this.leaving = false));
+      .then(() => {
+        if (this.leaving === round) this.leaving = null;
+      });
+  }
+
+  /**
+   * ONNX Runtime broke and was loaded anew. What still ran in the old one may never end. When this model had failed there it
+   * can be the cause, and it would break the new one too: then the camera can't count at all.
+   */
+  runtimeIsAnew(): void {
+    this.close();
+    this.leaving = null;
+    if (this.failures > 0) this.says("gave-up");
   }
 
   private fails(e: unknown): void {

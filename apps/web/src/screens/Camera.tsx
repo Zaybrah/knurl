@@ -6,7 +6,7 @@ import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
 import { cameraSays, computersTurn, doubleTap } from "../computersTurn";
-import { cameraModelDetector, extraCheck, MODEL_URL, modelInstalled } from "../cameraModel";
+import { type CameraModelDetector, cameraModelDetector, extraCheck, MODEL_URL, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
@@ -244,7 +244,7 @@ export function Camera({ code }: { code: string }) {
     };
   }, [extra]);
   const board = useMemo(() => whichBoard(turn, twenty.isSure), [turn, twenty]);
-  const model = useMemo(
+  const model: CameraModelDetector = useMemo(
     () =>
       cameraModelDetector(
         modelViews.emptyBoard,
@@ -252,7 +252,8 @@ export function Camera({ code }: { code: string }) {
           (result, video, _frame, counts) => {
             if (counts) emptyFirst.look(result);
             const { width, height } = result.frame;
-            logs.frame(result, width, height, () => ({ now: sizeNow(video), most: sizeAtMost(video) }));
+            const sizes = () => ({ now: sizeNow(video), most: sizeAtMost(video) });
+            logs.frame(result, width, height, sizes, model.wasLoadedAnew());
           },
           (result, video, frame, counts) => {
             drawn.seen(result, result.frame, video.clientWidth / result.frame.width);
