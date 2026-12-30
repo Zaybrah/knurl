@@ -4,9 +4,9 @@
 // an iPhone downloaded them each time that the camera page was opened. Then they are kept here, where that phone does keep
 // them. A browser that keeps them itself gets no copy here: Chromium keeps its compiled copy with them, and starts faster.
 // Each step may fail or never answer, and then the file is simply downloaded.
-// A phone has no memory to spare when the camera starts, so a file is never whole in memory here. It is only used when it is
-// exactly as large as the build says (ort-sizes.js, from vite.config.ts). When it doesn't work after all the page deletes it
-// (doubtRuntime in src/onnxRuntime.ts, which knows this name too).
+// A copy is only used when it is exactly as large as the build says (ort-sizes.js, from vite.config.ts). When it doesn't work
+// after all the page deletes it (doubtRuntime in src/onnxRuntime.ts, which knows this name too).
+// A phone has no memory to spare when the camera starts, so no copies are made here. (WebKit does give a file in one piece.)
 const KEPT_FILES = "knurl-onnx-runtime";
 const ANSWER_MS = 5000;
 /** A newer service worker can't take over while this one is busy. */
@@ -29,7 +29,7 @@ async function ownCopy(url) {
 }
 
 const sizeOf = (url) => self.KNURL_ORT_SIZES[new URL(url).pathname.split("/").at(-1)];
-/** Piece by piece. */
+/** Holds on to none of the pieces. */
 async function sizeIn(file) {
   const reader = file.body.getReader();
   let size = 0;

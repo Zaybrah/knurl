@@ -130,7 +130,7 @@ it("leaves it to a browser that keeps it itself, and has no second copy then", a
   expect([downloads.length, kept.size]).toEqual([2, 1]);
 });
 
-it("never has all of a kept file in memory: a phone has none to spare then", async () => {
+it("makes no copy of a kept file in memory: a phone has none to spare then", async () => {
   await ask(WASM);
   for (let i = 0; i < 3; i++) expect(await ask(WASM)).toBe("the file");
   expect([read, downloads.length]).toEqual([0, 1]);
