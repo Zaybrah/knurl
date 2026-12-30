@@ -10,6 +10,7 @@ import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { ClosedTwice } from "../components/ClosedTwice";
 import { ExtraCheckLine } from "../components/ExtraCheckLine";
 import { GameResult } from "../components/GameResult";
 import { HowItStands } from "../components/HowItStands";
@@ -57,6 +58,7 @@ import type { OnTv } from "../tvCamera/onTv";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useMedia } from "../useMedia";
 import type { RoomConnection } from "../useRoom";
+import { useRuns } from "../useRuns";
 
 /** Nothing that is thrown counts then, and people should know. */
 export const noGameText = (finished: GameState | null, testEvening: boolean) =>
@@ -274,6 +276,8 @@ export function CameraModelPage({
     setLightTip(on);
     saveLightTip(on);
   };
+  /** Because the browser closed the page twice. */
+  const isSlower = useRuns().why === "closed";
   const signs = <CameraSigns log={log} training={training} />;
   // Whoever picks up the phone to follow the advice loses the board for a moment.
   const asksTwenty = doubtsTwenty || (ledThere && doubts && !answered && playing && useModel && !unavailable);
@@ -409,7 +413,12 @@ export function CameraModelPage({
                       lightTip={lightTip}
                       onPutAway={() => turnLightTip(false)}
                     />
-                    {!testEvening && <p className="camera-reminder">Experimental: check every turn.</p>}
+                    {!testEvening && !isSlower && <p className="camera-reminder">Experimental: check every turn.</p>}
+                    {!testEvening && isSlower && status === "ready" && (
+                      <p className="camera-reminder">
+                        The camera can be slower now, so check every turn. Why? See Camera settings.
+                      </p>
+                    )}
                   </>
                 )}
               </>
@@ -440,6 +449,7 @@ export function CameraModelPage({
               </div>
             )}
             {source}
+            {useModel && <ClosedTwice playing={playing} />}
             {useModel && saidAt !== null && <SaidTwenty at={saidAt} onAgain={askAgain} />}
             {useModel && (
               <ExtraCheckLine
@@ -453,7 +463,7 @@ export function CameraModelPage({
                 }
               />
             )}
-            {useModel && <RuntimeLine playing={playing} />}
+            {useModel && <RuntimeLine />}
             {!lightTip && (
               <div className="light-tip">
                 <p className="muted">The tip about light is off on this phone.</p>

@@ -102,7 +102,10 @@ test("works without the graphics chip once the browser closed the page twice, un
   let camera = p.camera;
   const url = camera.url();
   const status = () => camera.getByTestId("detector-status");
-  const without = () => camera.getByTestId("without-card");
+  const without = () => camera.getByTestId("closed-twice");
+  const reminder = () =>
+    camera.getByText("The camera can be slower now, so check every turn. Why? See Camera settings.");
+  const experimental = () => camera.getByText("Experimental: check every turn.");
   const settings = () => camera.getByText("Camera settings", { exact: true }).click();
   /** As when there is no memory left: the page is gone, without a word to it. */
   const closed = async () => {
@@ -120,19 +123,25 @@ test("works without the graphics chip once the browser closed the page twice, un
   expect(p.builds()).not.toContain("plain");
   await closed();
   expect(p.builds()).toEqual(["plain"]);
+  await expect(reminder()).toBeVisible();
+  await expect(experimental()).toHaveCount(0);
+  await shot(camera, "closed-twice-page-320");
   await settings();
-  await expect(without()).toContainText("The browser closed this page twice, soon after it opened. So until");
-  await noProblems(camera, "without the graphics chip");
+  await expect(without()).toContainText(
+    /miss more darts\. When you open this page after \d\d:\d\d, it tries full speed again\./,
+  );
+  await noProblems(camera, "closed twice");
   await without().scrollIntoViewIfNeeded();
-  await shot(camera, "without-card-320");
+  await shot(camera, "closed-twice-320");
   // Also when it is loaded again. A person did that, so nothing is counted.
   await camera.reload();
   await expect(status()).toHaveText("Board found", { timeout: 30_000 });
   await settings();
-  const again = without().getByRole("button", { name: "Use the graphics chip again" });
+  const again = without().getByRole("button", { name: "Try full speed again" });
   // Not during a game: it would cost people their turn.
   await p.start();
   await expect(again).toBeDisabled();
+  await expect(reminder()).toHaveCount(0);
   await expect(without()).toContainText("You can do this between games.");
   await p.tv.evaluate(async (code) => {
     const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
@@ -147,6 +156,7 @@ test("works without the graphics chip once the browser closed the page twice, un
   await again.click();
   await expect(status()).toHaveText("Board found", { timeout: 30_000 });
   await expect(without()).toHaveCount(0);
+  await expect(experimental()).toBeVisible();
   expect(p.builds()).not.toContain("plain");
   await p.ctx.close();
 });

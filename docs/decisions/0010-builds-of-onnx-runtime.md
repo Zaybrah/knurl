@@ -25,7 +25,7 @@ Some time after the start, a browser optimises the parts that are used a lot. Wi
 
 - **`jspi` for each browser that can run it:** Chrome and Edge from 137, Firefox from 153 and Safari from 27.
 - **`asyncify` for every other browser,** and when `jspi` doesn't start.
-- **`plain` when the browser closed the page twice in a row** within 2 minutes of opening. That lasts for 12 hours, or until somebody presses **Use the graphics chip again** under Camera settings. Then it is slower, but it counts. It never goes back by itself in that time, so the page can't keep closing for this reason.
+- **`plain` when the browser closed the page twice in a row** within 2 minutes of opening. That lasts for 12 hours, or until somebody presses **Try full speed again** under Camera settings. Then it is slower, but it counts. It never goes back by itself in that time, so the page can't keep closing for this reason.
 - **When a build stops working in the middle of a game, the same build is loaded anew.** It is on the phone already, also without a connection.
 - **A phone only downloads the build that it uses.** The server has all three: 62 MB, and 11 MB of compressed copies.
 - **`?runtime=jspi`, `asyncify` or `plain`** behind the address of the camera page tries one, for that page only.
