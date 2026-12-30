@@ -41,15 +41,15 @@ function version(): string {
  * Serves ONNX Runtime's browser files at /ort/<its version>/, for the camera model. They are loaded at
  * runtime rather than bundled: only phones that use the model download them. The path changes only with
  * the ONNX Runtime version, so the server can let browsers cache it for good, across deploys. Each file
- * also gets a Brotli copy next to it, which the server sends to browsers that accept it: the WASM file
- * is 29 MB as is and about 5 MB compressed.
+ * also gets a Brotli copy next to it, which the server sends to browsers that accept it: the largest WASM
+ * file is 29 MB as is and about 5 MB compressed. A phone only downloads the build that it uses: see src/onnxRuntime.ts.
  */
 function onnxRuntime(): { plugin: Plugin; dir: string } {
-  // The WebGPU bundle, with the WASM build it loads for its CPU fallback.
+  // Of each build the bundle, and the WASM that it loads.
   const files = [
-    "ort.webgpu.bundle.min.mjs",
-    "ort-wasm-simd-threaded.asyncify.mjs",
-    "ort-wasm-simd-threaded.asyncify.wasm",
+    ...["ort.webgpu.bundle.min.mjs", "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"],
+    ...["ort.jspi.bundle.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", "ort-wasm-simd-threaded.jspi.wasm"],
+    ...["ort.wasm.bundle.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"],
   ];
   const src = dirname(createRequire(import.meta.url).resolve("onnxruntime-web"));
   for (const f of files) if (!existsSync(join(src, f))) throw new Error(`onnxruntime-web has no ${f} in ${src}`);

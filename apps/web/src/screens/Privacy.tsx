@@ -70,11 +70,14 @@ export function Privacy() {
           While its page is open, a camera phone remembers whether "Show on the TV" is on, and can keep the result of a
           speed measurement that someone started on it. During the check of the 20 it keeps a note that this is going
           on. If the browser closes the page then, the note stays, and the phone doesn't do that check any more until
-          someone tries it again. When someone says which number is the 20, the phone can remember that for 12 hours:
-          where the board was in the picture, what the check found, and when. No picture. After that it isn't used any
-          more, and it's deleted the next time the camera page opens. The app's own files are cached, so it starts
-          quickly and keeps working offline. A camera phone also keeps the two models and what runs them, so it
-          downloads them only once. That takes up to about 55 MB.
+          someone tries it again. While the camera counts darts it keeps a note that its page is open: since when, what
+          it was doing and how often it had looked. The note goes when you close the page or put it away. If the browser
+          closes the page by itself, the next page puts that in the camera log, and the phone remembers for 12 hours
+          when it happened. When someone says which number is the 20, the phone can remember that for 12 hours: where
+          the board was in the picture, what the check found, and when. No picture. After that it isn't used any more,
+          and it's deleted the next time the camera page opens. The app's own files are cached, so it starts quickly and
+          keeps working offline. A camera phone also keeps the two models and what runs them, so it downloads them only
+          once. That takes up to about 55 MB.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
@@ -90,10 +93,10 @@ export function Privacy() {
           camera's picture is and can be, how light the board is in it, what the phone sent, and the score. It also
           holds what people entered or changed in the score and on which kind of screen, but not who did it; whose turn
           it was, only as a number, and whether that was the computer; how far the board is turned in the picture; how
-          fast the camera model works on that phone; and the versions of Knurl and of the model. Each line has the exact
-          time. No pictures, player names or room code. It stays in the browser's storage on that phone until you delete
-          it, and you save it as a file yourself. Only a phone that was turned on for this sends its log to the server;
-          see below.
+          fast the camera model works on that phone; whether the browser closed the page before by itself, and what that
+          page was doing; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player
+          names or room code. It stays in the browser's storage on that phone until you delete it, and you save it as a
+          file yourself. Only a phone that was turned on for this sends its log to the server; see below.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>

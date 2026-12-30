@@ -15,7 +15,8 @@ import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
 import { type Broke, Looks, MOST_ANEW } from "./looks";
 import { doubtModel, keepOnly, modelFile } from "./modelFiles";
-import { doubtRuntime, loadRuntime, NoFile } from "./onnxRuntime";
+import { newVersionFirst } from "./newVersion";
+import { currentRuns, doubtRuntime, fallBack, loadRuntime, NoFile, type Runs } from "./onnxRuntime";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -24,6 +25,15 @@ export const MODEL_URL = `/models/${manifest.file}`;
 let runtime: Awaited<ReturnType<typeof loadRuntime>> | null = null;
 const broke: Broke = { times: 0, loading: null };
 const ONLY_PROCESSOR = { executionProviders: ["wasm"] };
+/** What may run the model: not a graphics card that failed twice, or in a build without one. */
+const runsOn = (onlyProcessor: boolean) => (onlyProcessor || currentRuns().build === "plain" ? ONLY_PROCESSOR : {});
+/** Only once for each page. */
+let knowsVersion: Promise<void> | null = null;
+
+const hasCard = async () => {
+  const { gpu } = navigator as { gpu?: { requestAdapter: () => Promise<unknown> } };
+  return !!(await gpu?.requestAdapter().catch(() => null));
+};
 
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
@@ -115,6 +125,12 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   newGame: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
+  /** How often it has looked. */
+  looks: () => number;
+  /** What it does now, or would do if it was started. */
+  doing: () => "runtime" | "model" | "looking";
+  /** Which build of ONNX Runtime runs it. */
+  runs: () => Runs;
   /** Everything was loaded anew, because it didn't work any more: see Looks. */
   wasLoadedAnew: () => boolean;
 }
@@ -166,6 +182,7 @@ export function cameraModelDetector(
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
   let emptyFrames = 0;
   let lastFrame = 0;
+  let looked = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
   let model: ModelDetector | null = null;
@@ -204,34 +221,58 @@ export function cameraModelDetector(
       return twenty.unchecked(performance.now(), extra?.ready ? "failed" : (extra?.current() ?? null));
     }
   };
-  const load = async () => {
+  const startModel = async (file: ArrayBuffer, isOver: boolean): Promise<ModelDetector> => {
     step = "loading ONNX Runtime";
-    await broke.loading;
-    // Somebody left this page when it broke, and came back.
-    const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
-    if (isOver) broke.times++;
     const ort = (runtime = await loadRuntime(isOver));
-    step = "loading the model";
-    const file = await modelFile(MODEL_URL);
     step = "starting the model";
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
-    const loaded = (model = await ModelDetector.create({
+    const started = await ModelDetector.create({
       model: file,
       ort,
       trackBoard: true,
       maxDarts: MAX_TIPS,
-      ...(broke.times > 1 && ONLY_PROCESSOR),
-    }));
+      ...runsOn(broke.times > 1),
+    });
+    // Then it did start, but not on what this build is for.
+    if (currentRuns().build === "jspi" && started.backend === "wasm" && (await hasCard())) {
+      await started.dispose().catch(() => undefined);
+      throw new Error("the graphics card doesn't work in it");
+    }
+    return started;
+  };
+  /** Apart from `load`: what that returns would otherwise hold on to the 12.5 MB of the file. */
+  const startAny = async (isOver: boolean): Promise<ModelDetector> => {
+    // First, so that a model that can't be downloaded isn't taken for a build that doesn't work.
+    step = "loading the model";
+    const file = await modelFile(MODEL_URL);
+    try {
+      return await startModel(file, isOver);
+    } catch (e) {
+      const { build } = currentRuns();
+      if (!fallBack("start")) throw e;
+      reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
+      return startModel(file, false);
+    }
+  };
+  const load = async () => {
+    step = "looking for a new version";
+    await (knowsVersion ??= newVersionFirst());
+    await broke.loading;
+    // Somebody left this page when it broke, and came back.
+    const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
+    if (isOver) broke.times++;
+    const loaded = (model = await startAny(isOver));
     void dropOldModels();
     void keepOnly([MODEL_URL, CHECK_URL]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
+      fallBack("broke");
       try {
         const file = await modelFile(MODEL_URL).catch((e: unknown) => {
           throw new NoFile(e instanceof Error ? e.message : String(e));
         });
         const other = await loadRuntime(true);
-        await loaded.restart({ model: file, ort: other, ...(onlyProcessor && ONLY_PROCESSOR) });
+        await loaded.restart({ model: file, ort: other, ...runsOn(onlyProcessor) });
         runtime = other;
         isAnew = true;
         extra?.runtimeIsAnew();
@@ -271,6 +312,7 @@ export function cameraModelDetector(
           // It is only there for the check.
           if (counts && r.boardFound) extra?.close();
           lastFrame = Date.now();
+          looked++;
           onFrame(r, video, loaded.lookedAt, counts);
           if (!counts) return null;
           emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
@@ -321,6 +363,9 @@ export function cameraModelDetector(
     noDart: (dart) => inner?.noDart?.(dart),
     newGame: () => inner?.visitOver?.(),
     lastFrameAt: () => lastFrame,
+    looks: () => looked,
+    doing: () => (inner ? "looking" : step === "starting the model" ? "model" : "runtime"),
+    runs: currentRuns,
     wasLoadedAnew: () => isAnew,
   };
 }
