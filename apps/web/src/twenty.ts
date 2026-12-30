@@ -129,6 +129,8 @@ export class Twenty {
   private besideAt = -Infinity;
   /** Where the board was when the check began that runs beside the counting. Null once it moved, or anything else happened. */
   private beside: BoardPlace | null = null;
+  /** People were asked since the last look that counted. */
+  private asked = false;
   /** Since when one of the four points is somewhere else. */
   private coveredSince: number | null = null;
   /** The board was seen turned by more than half a number since then. */
@@ -568,6 +570,13 @@ export class Twenty {
     return goes;
   }
 
+  /** Whether people were asked since the last look that counted. Asked once for each. */
+  wasAsked(): boolean {
+    const { asked } = this;
+    this.asked = false;
+    return asked;
+  }
+
   /** Whether the board is in another place in the picture since the last look that counted. Asked once for each. */
   hasMoved(): boolean {
     const { wentElsewhere } = this;
@@ -604,6 +613,7 @@ export class Twenty {
 
   private doubt(): void {
     if (this.state.doubts) return;
+    this.asked = true;
     this.before = this.happened();
     this.movingSince = this.beside = null;
     this.moved = 0;

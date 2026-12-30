@@ -94,9 +94,10 @@ function page(finds: (place: BoardPlace) => TwentyCheck, kept: { now: KeptTwenty
       } else {
         await vi.advanceTimersByTimeAsync(450);
         counts = twenty.checked(finds(at), performance.now());
-        if (counts) extra.close();
       }
-    } else if (counts && !beside && twenty.wantsBeside(now)) {
+    }
+    if (counts && (twenty.wasAsked() || says === "check")) extra.close();
+    else if (counts && !beside && twenty.wantsBeside(now)) {
       if (!extra.ready) extra.prepare("webgpu");
       else {
         twenty.besideBegins(now);
@@ -151,6 +152,21 @@ it("goes on counting while the phone sags 1 mm a minute for two hours, with a ch
   expect(beside.length).toBeLessThanOrEqual(12);
   for (const check of beside) expect(check).toMatchObject({ beside: true, agrees: true, counts: true });
   expect(p.is.loads - before).toBe(beside.length);
+});
+
+it("closes the model of the 20 as soon as somebody pressed 20, and leaves no note that it is busy", async () => {
+  const p = page(() => UNSURE);
+  await p.watch(3000, () => board());
+  const isBusy = () => localStorage.getItem("knurl.check20") !== null;
+  expect([p.asks(), isBusy()]).toEqual([true, true]);
+  p.twenty.answer();
+  expect(await p.look(board())).toBe(true);
+  expect(isBusy()).toBe(false);
+  // One that was loaded for nothing stays for a moment.
+  await p.watch(300, () => board(0, 20));
+  while (!isBusy()) await p.look(board(0, 20));
+  await p.watch(1000, () => board());
+  expect(isBusy()).toBe(true);
 });
 
 it("doesn't load anything when the board trembles at the edge, or is back in its place at once", async () => {
