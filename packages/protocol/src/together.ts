@@ -16,6 +16,11 @@ export const TOGETHER = {
   near: 10,
   /** After this long without it, a tip in that place is new. */
   gone: 5000,
+  /**
+   * One that was left out and seen so shortly before the end of a turn is still in the board: it can be missed in a look. A
+   * false one goes with its dart, and a turn only ends half a second after that.
+   */
+  stays: 300,
   /** The board was out of view for this long, or nobody looked for `pause`: several darts can have landed meanwhile. */
   lost: 500,
   pause: 2000,
@@ -103,13 +108,21 @@ export class Together {
     return { frame: { ...frame, darts, others: [...(frame.others ?? []), ...out] }, changes };
   }
 
-  /** What the TurnTracker made of that frame. */
-  heard(events: readonly DetectorEvent[]): void {
+  /**
+   * What the TurnTracker made of that frame. When a turn ended: what was left out in it and is still in the board. That may
+   * not count for the next player.
+   */
+  heard(events: readonly DetectorEvent[]): FrameDart[] {
+    const stay: FrameDart[] = [];
     for (const e of events) {
-      if (e.type === "takeout") this.tracks = [];
+      if (e.type === "takeout") {
+        stay.push(...this.tracks.filter((k) => k.told && this.lastAt! - k.seenAt <= this.o.stays).map((k) => k.at));
+        this.tracks = [];
+      }
       if (e.type !== "dart") continue;
       for (const k of this.tracks) if (!k.by && this.isNear(k, e.dart)) k.counted = true;
     }
+    return stay;
   }
 
   /** A person says that this was never a dart. What was left out because of it gets its chance. */

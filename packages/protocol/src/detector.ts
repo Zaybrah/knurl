@@ -211,7 +211,8 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
             if (frame.moved) tracker.moved();
             const seen = together.look(frame, last);
             const events = tracker.update(seen.frame, last);
-            together.heard(events);
+            const stay = together.heard(events);
+            if (stay.length > 0) tracker.wasThere(false, stay);
             if (frame.after === "gap") tracker.newIsOld();
             // What is in this picture was there before, also when nobody had seen it yet.
             if (ended > 0) tracker.wasThere(endedEarly);
