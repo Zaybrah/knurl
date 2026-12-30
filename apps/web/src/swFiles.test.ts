@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const CODE = readFileSync(new URL("../public/sw-files.js", import.meta.url), "utf8");
 const at = (path: string) => `https://knurl.test${path}`;
 const WASM = at("/ort/1.31.1/ort.wasm");
+const SIZE = "the file".length;
 
 let kept: Map<string, { bytes: ArrayBuffer; headers: Headers }>;
 /** What the browser kept by itself. */
@@ -13,7 +14,9 @@ let browserKeeps: boolean;
 /** As in Safari: asked for only what it kept, it downloads it. */
 let asksServer: boolean;
 let downloads: string[];
-let hangs: { own?: boolean; open?: boolean };
+let hangs: { own?: boolean; open?: boolean; put?: boolean };
+/** How often the service worker itself had all of a kept file in memory. */
+let read: number;
 let status: number;
 /** One request of the page. Null when the service worker leaves it to the browser. */
 let ask: (url: string, method?: string) => Promise<string> | null;
@@ -27,10 +30,16 @@ function start(): void {
       hangs.open
         ? never()
         : Promise.resolve({
-            match: (url: string) =>
-              Promise.resolve(kept.has(url) ? new Response(kept.get(url)!.bytes, kept.get(url)) : undefined),
+            match: (url: string) => {
+              if (!kept.has(url)) return Promise.resolve(undefined);
+              const file = new Response(kept.get(url)!.bytes, kept.get(url));
+              const arrayBuffer = () => (read++, Response.prototype.arrayBuffer.call(file));
+              return Promise.resolve(Object.assign(file, { arrayBuffer }));
+            },
             put: async (url: string, file: Response) =>
-              void kept.set(url, { headers: file.headers, bytes: await file.arrayBuffer() }),
+              hangs.put
+                ? never()
+                : void kept.set(url, { headers: file.headers, bytes: await Response.prototype.arrayBuffer.call(file) }),
             delete: (url: string) => Promise.resolve(kept.delete(url)),
             keys: () => Promise.resolve([...kept.keys()].map((url) => ({ url }))),
           }),
@@ -51,6 +60,7 @@ function start(): void {
     return Promise.resolve(new Response("the file", { status, headers: { "content-type": "application/wasm" } }));
   };
   const self = {
+    KNURL_ORT_SIZES: Object.fromEntries(["ort.wasm", "other.wasm", "a.mjs", "b.wasm"].map((f) => [f, SIZE])),
     location: { origin: "https://knurl.test" },
     addEventListener: (_: string, f: typeof listener) => (listener = f),
   };
@@ -79,6 +89,7 @@ beforeEach(() => {
   browserKeeps = false;
   asksServer = false;
   hangs = {};
+  read = 0;
   status = 200;
   start();
 });
@@ -117,17 +128,52 @@ it("leaves it to a browser that keeps it itself, and has no second copy then", a
   await ask(WASM);
   await ask(WASM);
   expect([downloads.length, kept.size]).toEqual([2, 1]);
-  // It goes first again when it has it again: it can have a compiled copy with it.
-  own.add(WASM);
-  expect(await ask(WASM)).toBe("from the browser");
 });
 
-it("downloads it again when our copy isn't the same any more", async () => {
+it("never has all of a kept file in memory: a phone has none to spare then", async () => {
   await ask(WASM);
-  kept.get(WASM)!.bytes = new TextEncoder().encode("the f\0le").buffer;
+  for (let i = 0; i < 3; i++) expect(await ask(WASM)).toBe("the file");
+  expect([read, downloads.length]).toEqual([0, 1]);
+});
+
+it.each(["the fi", "the file and more", ""])(
+  "never uses a copy of another size, and downloads it again: %j",
+  async (is) => {
+    await ask(WASM);
+    kept.get(WASM)!.bytes = new TextEncoder().encode(is).buffer;
+    expect(await ask(WASM)).toBe("the file");
+    expect(await ask(WASM)).toBe("the file");
+    expect([read, downloads.length]).toEqual([0, 2]);
+  },
+);
+
+it("doesn't use a copy whose size nobody knows", async () => {
+  const other = at("/ort/1.31.1/new.wasm");
+  expect([await ask(other), await ask(other), downloads.length]).toEqual(["the file", "the file", 2]);
+});
+
+it.each([
+  ["what the browser kept", { own: true }, 10_000],
+  ["its own storage", { put: true }, 120_000],
+] as const)("isn't busy for ever while it waits for %s: a newer one could never take over", async (_, waits, ms) => {
+  vi.useFakeTimers();
+  hangs = waits;
+  let isDone = false;
+  void ask(WASM)!.then(() => (isDone = true));
+  await vi.advanceTimersByTimeAsync(ms - 1);
+  expect(isDone).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect([isDone, kept.size]).toEqual([true, "put" in waits ? 0 : 1]);
+});
+
+it("doesn't wait for the network when it has a copy", async () => {
+  asksServer = true;
+  await ask(WASM);
+  // Wi-Fi without internet, just after the service worker started.
+  start();
+  hangs = { own: true };
   expect(await ask(WASM)).toBe("the file");
-  expect(await ask(WASM)).toBe("the file");
-  expect(downloads).toHaveLength(2);
+  expect(downloads).toHaveLength(1);
 });
 
 it("throws away the files of another version, and keeps the others", async () => {
@@ -147,7 +193,7 @@ it("goes on without a storage that never answers", async () => {
   vi.useFakeTimers();
   hangs = { own: true, open: true };
   const file = ask(WASM);
-  await vi.advanceTimersByTimeAsync(4999);
+  await vi.advanceTimersByTimeAsync(9999);
   expect(downloads).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
   expect(downloads).toEqual([WASM]);

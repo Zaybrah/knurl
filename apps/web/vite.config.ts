@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,6 +77,9 @@ function onnxRuntime(): { plugin: Plugin; dir: string } {
         });
         writeFileSync(join(out, `${f}.br`), br);
       }
+      // For the service worker: see public/sw-files.js.
+      const sizes = Object.fromEntries(files.map((f) => [f, statSync(join(src, f)).size]));
+      writeFileSync(join(options.dir!, "ort-sizes.js"), `self.KNURL_ORT_SIZES = ${JSON.stringify(sizes)};\n`);
     },
   };
   return { plugin, dir };
@@ -105,7 +108,7 @@ export default defineConfig({
         // Takes over at once and reloads pages the previous version controlled (see public/sw-reload.js).
         skipWaiting: true,
         clientsClaim: true,
-        importScripts: ["sw-reload.js", "sw-files.js"],
+        importScripts: ["sw-reload.js", "ort-sizes.js", "sw-files.js"],
         // Only for the camera model, and large; and what only the owner of the server and their phones use. Fetched
         // when used, never precached.
         globIgnores: ["ort/**", "models/**", "assets/Training*", "assets/training*"],

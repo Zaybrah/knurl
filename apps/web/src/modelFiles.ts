@@ -4,8 +4,11 @@
  */
 const NAME = "knurl-models";
 const SUM = "x-knurl-sha256";
-/** After this long without an answer from the browser's storage it goes on without. */
-const STORE_MS = 3000;
+/**
+ * After this long without an answer from the browser's storage it goes on without. Long, because it also runs while a slow
+ * phone is busy with a look.
+ */
+const STORE_MS = 20_000;
 
 /** The server doesn't have it. */
 export class NoSuchModel extends Error {}

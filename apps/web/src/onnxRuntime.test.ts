@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { keptFile, loadRuntime, NoFile } from "./onnxRuntime";
 
@@ -51,6 +52,22 @@ it.each([".bundle.", ".asyncify.mjs", ".wasm"])(
     expect([loads.length, made]).toEqual([before, []]);
   },
 );
+
+it("throws away what the service worker keeps of it, once for each page", async () => {
+  const { doubtRuntime } = await import("./onnxRuntime");
+  // The service worker isn't bundled with the page, so the name is in both.
+  const name = /KEPT_FILES = "([^"]+)"/.exec(
+    readFileSync(new URL("../public/sw-files.js", import.meta.url), "utf8"),
+  )![1];
+  const gone: string[] = [];
+  vi.stubGlobal("caches", { delete: (n: string) => Promise.resolve(gone.push(n) > 0) });
+  await doubtRuntime();
+  await doubtRuntime();
+  expect(gone).toEqual([name]);
+  vi.resetModules();
+  vi.stubGlobal("caches", undefined);
+  await (await import("./onnxRuntime")).doubtRuntime();
+});
 
 it("takes an answer that isn't the file, or half a file, for no file", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response("", { status: 404 })));

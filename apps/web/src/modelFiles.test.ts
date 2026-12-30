@@ -86,7 +86,7 @@ it("doesn't wait for a storage that never answers", async () => {
   storage.open = () => new Promise(() => undefined);
   const { modelFile } = await page();
   const file = modelFile(URL_A);
-  await vi.advanceTimersByTimeAsync(2999);
+  await vi.advanceTimersByTimeAsync(19_999);
   expect(downloads).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
   expect(bytes(await file)).toBe("the model");
@@ -94,7 +94,7 @@ it("doesn't wait for a storage that never answers", async () => {
   delete storage.open;
   storage.match = () => new Promise(() => undefined);
   const other = modelFile(URL_B);
-  await vi.advanceTimersByTimeAsync(3000);
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(bytes(await other)).toBe("the model");
 });
 
