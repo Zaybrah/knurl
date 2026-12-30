@@ -9,6 +9,7 @@ import { emptyWaiting, KEY, saveDeletes, savedKey, saveKey } from "./phone";
 import type { OwnPhone } from "./trainingApi";
 import type { LogEvents } from "../cameraLog";
 import type { TrainingSession } from "./trainingSession";
+import type { LostPage } from "../openNote";
 import type { ConnectionStatus } from "../useRoom";
 
 /** Only a phone with a key asks anything, so no other one loads this. */
@@ -97,6 +98,8 @@ export class Training {
   private key = savedKey()?.key;
   /** How the game stood when the server last said so: a log that starts later has to know that. */
   private game: ServerMessage | null = null;
+  /** The page before this one ended without a goodbye: for one that starts later. */
+  private lost: LostPage | null = null;
   /** Where this phone is, for one that starts later too. */
   private welcome: ServerMessage | null = null;
 
@@ -137,6 +140,10 @@ export class Training {
 
   /** What the camera log is made of, for the log that goes to the server. */
   readonly log: LogEvents = {
+    lostPage: (page) => {
+      if (this.session) this.session.log.lostPage(page);
+      else this.lost = page;
+    },
     frame: (...a) => this.session?.log.frame(...a),
     twenty: (...a) => this.session?.log.twenty(...a),
     saw: (...a) => this.session?.log.saw(...a),
@@ -437,6 +444,8 @@ export class Training {
           this.session.camera.received(this.welcome);
         }
         if (this.game) this.session.log.received(this.game);
+        if (this.lost) this.session.log.lostPage(this.lost);
+        this.lost = null;
         if (this.noRoom) this.session.outbox.full();
         if (this.state.trouble === "removed") void this.session.outbox.out();
       }

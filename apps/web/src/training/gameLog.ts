@@ -1,9 +1,12 @@
 import type { ServerMessage } from "@knurl/protocol";
 import { CameraLog, type About, type LogEvents } from "../cameraLog";
+import type { LostPage } from "../openNote";
 import type { Outbox } from "./outbox";
 
 /** A part goes to the server this often, or when it is this large. Less often would lose more when the page is closed. */
 const PART = { bytes: 60_000, everyMs: 30_000 };
+/** A browser that closes the page by itself mostly does so in its first minute, and then the last seconds say why. */
+const FIRST = { forMs: 2 * 60_000, everyMs: 5000 };
 
 /**
  * The camera log that goes to the server by itself: one for each game, in parts, through the same outbox as the pictures.
@@ -17,6 +20,9 @@ export class GameLog implements LogEvents {
   private allowed = false;
   /** Where this phone is, for a match between two homes. */
   private welcome: Extract<ServerMessage, { type: "welcome" }> | null = null;
+  /** The page before this one, until the first log has it. */
+  private lost: LostPage | null = null;
+  private readonly part: { bytes: number; everyMs: number };
   /** Everything from before this is thrown away: someone deleted it. */
   private since = -Infinity;
 
@@ -27,7 +33,20 @@ export class GameLog implements LogEvents {
     /** Whether it records now. */
     private readonly changed: (recording: boolean) => void = () => undefined,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    const opened = now();
+    this.part = {
+      bytes: PART.bytes,
+      get everyMs() {
+        return now() - opened < FIRST.forMs ? FIRST.everyMs : PART.everyMs;
+      },
+    };
+  }
+
+  lostPage(page: LostPage): void {
+    if (this.log) this.log.of.lostPage(page);
+    else this.lost = page;
+  }
 
   /** Only after someone said yes to it, and while it can be turned off. */
   allow(allowed: boolean): void {
@@ -109,9 +128,11 @@ export class GameLog implements LogEvents {
       remove: () => Promise.resolve(),
       read: () => Promise.resolve([]),
     };
-    const of = new CameraLog(pieces, this.now, Infinity, PART);
+    const of = new CameraLog(pieces, this.now, Infinity, this.part);
     this.log = { of, game };
     of.start(this.about(), true);
+    if (this.lost) of.lostPage(this.lost);
+    this.lost = null;
     if (this.welcome) of.received(this.welcome);
     // How the game stands. It can have begun long before this.
     of.received(state);

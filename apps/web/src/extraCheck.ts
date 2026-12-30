@@ -1,5 +1,6 @@
 import type { RunModel } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/check-20.json";
+import { NoSuchModel } from "./modelFiles";
 
 export const CHECK_URL = `/models/${manifest.file}`;
 
@@ -53,9 +54,6 @@ export interface CheckModel {
   /** Gives its memory back. Not while it runs. */
   release: () => Promise<void>;
 }
-/** The server doesn't have it. */
-export class NoSuchModel extends Error {}
-
 /** From when it starts to load until it is closed. */
 interface Round {
   over: boolean;
@@ -97,6 +95,10 @@ export class ExtraCheck {
 
   get ready(): boolean {
     return this.loaded !== null;
+  }
+
+  get isLoading(): boolean {
+    return this.round !== null && this.loaded === null;
   }
 
   /** Loads it, unless it is there or can't be used now. `on`: what runs the first model. */

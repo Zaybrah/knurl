@@ -1,5 +1,5 @@
 import { execSync } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,15 +41,15 @@ function version(): string {
  * Serves ONNX Runtime's browser files at /ort/<its version>/, for the camera model. They are loaded at
  * runtime rather than bundled: only phones that use the model download them. The path changes only with
  * the ONNX Runtime version, so the server can let browsers cache it for good, across deploys. Each file
- * also gets a Brotli copy next to it, which the server sends to browsers that accept it: the WASM file
- * is 29 MB as is and about 5 MB compressed.
+ * also gets a Brotli copy next to it, which the server sends to browsers that accept it: the largest WASM
+ * file is 29 MB as is and about 5 MB compressed. A phone only downloads the build that it uses: see src/onnxRuntime.ts.
  */
 function onnxRuntime(): { plugin: Plugin; dir: string } {
-  // The WebGPU bundle, with the WASM build it loads for its CPU fallback.
+  // Of each build the bundle, and the WASM that it loads.
   const files = [
-    "ort.webgpu.bundle.min.mjs",
-    "ort-wasm-simd-threaded.asyncify.mjs",
-    "ort-wasm-simd-threaded.asyncify.wasm",
+    ...["ort.webgpu.bundle.min.mjs", "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"],
+    ...["ort.jspi.bundle.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", "ort-wasm-simd-threaded.jspi.wasm"],
+    ...["ort.wasm.bundle.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"],
   ];
   const src = dirname(createRequire(import.meta.url).resolve("onnxruntime-web"));
   for (const f of files) if (!existsSync(join(src, f))) throw new Error(`onnxruntime-web has no ${f} in ${src}`);
@@ -77,6 +77,9 @@ function onnxRuntime(): { plugin: Plugin; dir: string } {
         });
         writeFileSync(join(out, `${f}.br`), br);
       }
+      // For the service worker: see public/sw-files.js.
+      const sizes = Object.fromEntries(files.map((f) => [f, statSync(join(src, f)).size]));
+      writeFileSync(join(options.dir!, "ort-sizes.js"), `self.KNURL_ORT_SIZES = ${JSON.stringify(sizes)};\n`);
     },
   };
   return { plugin, dir };
@@ -105,7 +108,7 @@ export default defineConfig({
         // Takes over at once and reloads pages the previous version controlled (see public/sw-reload.js).
         skipWaiting: true,
         clientsClaim: true,
-        importScripts: ["sw-reload.js"],
+        importScripts: ["sw-reload.js", "ort-sizes.js", "sw-files.js"],
         // Only for the camera model, and large; and what only the owner of the server and their phones use. Fetched
         // when used, never precached.
         globIgnores: ["ort/**", "models/**", "assets/Training*", "assets/training*"],

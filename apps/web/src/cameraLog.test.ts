@@ -575,6 +575,9 @@ it("records whether the camera was sure where the 20 is, and that a person said 
   log.twenty({ slant: 1.234, said: "20" });
   log.twenty({ slant: 1.234, said: "another" });
   log.twenty({ slant: 1.234, said: "again" });
+  log.twenty({ slant: 1.234, mm: 4.25 });
+  log.twenty({ slant: 1.234, mm: 30.04, sagged: true });
+  log.twenty({ slant: 1.234, turned: [1.26], sure: [], agrees: true, counts: true, beside: true, mm: 10.44 });
   log.twenty({ slant: 1.234, none: "slow" });
   log.twenty({
     ...{ slant: 1.234, turned: [40.04], sure: [0.876], agrees: false, why: "another", counts: false },
@@ -585,6 +588,19 @@ it("records whether the camera was sure where the 20 is, and that a person said 
     { t: 5000, type: "twenty", what: "said", slant: 1.2 },
     { t: 5000, type: "twenty", what: "another", slant: 1.2 },
     { t: 5000, type: "twenty", what: "again", slant: 1.2 },
+    { t: 5000, type: "twenty", what: "follows", slant: 1.2, mm: 4.3 },
+    { t: 5000, type: "twenty", what: "sagged", slant: 1.2, mm: 30 },
+    {
+      t: 5000,
+      type: "twenty",
+      what: "check",
+      slant: 1.2,
+      turned: [1.3],
+      agrees: true,
+      counts: true,
+      beside: true,
+      mm: 10.4,
+    },
     { t: 5000, type: "twenty", what: "none", slant: 1.2, why: "slow" },
     {
       ...{ t: 5000, type: "twenty", what: "check", slant: 1.2, turned: [40], sure: [0.88], agrees: false },
@@ -608,6 +624,21 @@ it("records which tip didn't count, because of which one, and that it counts aft
     },
     { t: 5000, type: "left-out", dart: logged },
   ]);
+});
+
+it("records once that the last page ended without a goodbye, also when recording begins later", async () => {
+  const lost = { after: 22_800.4, doing: "looking", looks: 190, ago: 612.7, soon: 2 } as const;
+  const line = { t: 5000, type: "lost", after: 22_800, doing: "looking", looks: 190, ago: 613, soon: 2 };
+  const later = new CameraLog(memory().pieces, () => 5000);
+  later.lostPage(lost);
+  later.start({});
+  await later.stop();
+  later.start({});
+  expect((await lines(later)).filter((l) => l.type !== "start" && l.type !== "stop")).toEqual([line]);
+  const now = new CameraLog(memory().pieces, () => 5000);
+  now.start({});
+  now.lostPage(lost);
+  expect((await lines(now)).slice(1)).toEqual([line]);
 });
 
 it("records how light the board is", async () => {
@@ -640,6 +671,7 @@ it("writes the same in the log on this phone and in the one that goes to the ser
   const [a, b] = [new CameraLog(memory().pieces, () => 1), new CameraLog(memory().pieces, () => 1)];
   const both = bothLogs(a, b);
   for (const log of [a, b]) log.start({});
+  both.lostPage({ after: 1, doing: "model", looks: 0, ago: 1, soon: 1 });
   both.frame(seen([0, -102, "T20", 0.9]), 1920, 1080);
   both.twenty({ said: "20", slant: 1 });
   both.saw({ type: "takeout" }, true);
@@ -649,10 +681,10 @@ it("writes the same in the log on this phone and in the one that goes to the ser
   both.received({ type: "ack", op: "o1" });
   const all = await lines(a);
   expect(all.map((l) => l.type)).toEqual([
-    ...["start", "camera", "board", "frame", "twenty", "saw", "left-out", "light", "sent", "answer"],
+    ...["start", "lost", "camera", "board", "frame", "twenty", "saw", "left-out", "light", "sent", "answer"],
   ]);
   expect(await lines(b)).toEqual(all);
   // Without a phone that sends it.
   bothLogs(a, undefined).light({ light: 1, dark: 1, noise: 1 });
-  expect(await lines(a)).toHaveLength(11);
+  expect(await lines(a)).toHaveLength(12);
 });

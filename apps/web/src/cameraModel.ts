@@ -12,9 +12,11 @@ import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type DetectedDart, type Detector, type LeftOut } from "@knurl/protocol/detector";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
-import { type Backend, CHECK_URL, type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
+import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
 import { type Broke, Looks, MOST_ANEW } from "./looks";
-import { keptFile, loadRuntime } from "./onnxRuntime";
+import { doubtModel, keepOnly, modelFile } from "./modelFiles";
+import { newVersionFirst } from "./newVersion";
+import { currentRuns, doubtRuntime, fallBack, loadRuntime, NoFile, type Runs } from "./onnxRuntime";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -23,6 +25,15 @@ export const MODEL_URL = `/models/${manifest.file}`;
 let runtime: Awaited<ReturnType<typeof loadRuntime>> | null = null;
 const broke: Broke = { times: 0, loading: null };
 const ONLY_PROCESSOR = { executionProviders: ["wasm"] };
+/** What may run the model: not a graphics card that failed twice, or in a build without one. */
+const runsOn = (onlyProcessor: boolean) => (onlyProcessor || currentRuns().build === "plain" ? ONLY_PROCESSOR : {});
+/** Only once for each page. */
+let knowsVersion: Promise<void> | null = null;
+
+const hasCard = async () => {
+  const { gpu } = navigator as { gpu?: { requestAdapter: () => Promise<unknown> } };
+  return !!(await gpu?.requestAdapter().catch(() => null));
+};
 
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
@@ -44,7 +55,8 @@ export async function dropOldModels(): Promise<void> {
     const url = `/models/${file}`;
     try {
       const there = await fetch(url, { method: "HEAD", cache: "no-store" });
-      if (there.status === 404) await fetch(url, { cache: "reload" });
+      // To its end: Chromium doesn't look for a new version of Knurl while an answer is still open.
+      if (there.status === 404) await (await fetch(url, { cache: "reload" })).arrayBuffer();
     } catch {
       // No connection: the next time will do.
     }
@@ -76,25 +88,25 @@ function reportModelError(step: string, on: string, e: unknown): void {
   reportError(error);
 }
 
+/** Apart from loadCheck: what it returns would otherwise hold on to the 12.5 MB of the file for as long as it is there. */
+async function startCheck(ort: NonNullable<typeof runtime>, model: Uint8Array, on: Backend): Promise<CheckModel> {
+  const session = await startIn(ort, model, on);
+  // There is nothing to give back to one that is broken.
+  const release = () => (ort === runtime ? session.release() : Promise.resolve());
+  return { on, run: runOf(ort, session), release };
+}
+
 /** In the ONNX Runtime that the first model runs in: see docs/decisions/0009-second-model-for-the-20.md for why. */
 async function loadCheck(first: Backend): Promise<CheckModel> {
-  const res = await fetch(CHECK_URL);
-  const isPage = (res.headers.get("content-type") ?? "").includes("text/html");
-  if (res.status === 404 || (res.ok && isPage)) throw new NoSuchModel();
-  if (!res.ok) throw new Error(`could not load the model from ${CHECK_URL}: HTTP ${res.status}`);
-  const model = new Uint8Array(await res.arrayBuffer());
+  const model = new Uint8Array(await modelFile(CHECK_URL));
   const ort = runtime!;
-  const start = async (on: Backend): Promise<CheckModel> => {
-    const session = await startIn(ort, model, on);
-    // There is nothing to give back to one that is broken.
-    const release = () => (ort === runtime ? session.release() : Promise.resolve());
-    return { on, run: runOf(ort, session), release };
-  };
   try {
-    return await (first === "wasm" ? start("wasm") : start("webgpu").catch(() => start("wasm")));
+    if (first === "wasm") return await startCheck(ort, model, "wasm");
+    return await startCheck(ort, model, "webgpu").catch(() => startCheck(ort, model, "wasm"));
   } catch (e) {
     // A look of the first model broke it meanwhile. That isn't a failure of this one: it is asked for again in the new one.
-    while (isBroken(ort) && ort === runtime) await new Promise((r) => setTimeout(r, 100));
+    if (isBroken(ort)) while (ort === runtime) await new Promise((r) => setTimeout(r, 100));
+    else await doubtModel(CHECK_URL);
     throw e;
   }
 }
@@ -113,6 +125,12 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   newGame: () => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
+  /** How often it has looked. */
+  looks: () => number;
+  /** What it does now, or would do if it was started. */
+  doing: () => "runtime" | "model" | "looking";
+  /** Which build of ONNX Runtime runs it. */
+  runs: () => Runs;
   /** Everything was loaded anew, because it didn't work any more: see Looks. */
   wasLoadedAnew: () => boolean;
 }
@@ -150,7 +168,8 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * and that frame itself, for as long as the call lasts and until the events that follow from it. `counts`: false while
  * it isn't sure where the 20 is (see Twenty). `onPicture` is called when the picture is taken that it looks at: the game
  * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts). `extra`: checks the 20. Without
- * it only a person can say that it is right. `onLeftOut`: see fromFrameDetector.
+ * it only a person can say that it is right. `between`: no turn is going on, so people can be asked something.
+ * `onLeftOut`: see fromFrameDetector.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
@@ -159,12 +178,14 @@ export function cameraModelDetector(
   twenty: Twenty = new Twenty(),
   board: () => BoardChoice = () => "any",
   extra: ExtraCheck | null = null,
+  between: () => boolean = () => true,
   onLeftOut: (change: LeftOut) => void = () => undefined,
 ): CameraModelDetector {
   // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
   let emptyFrames = 0;
   let lastFrame = 0;
+  let looked = 0;
   let loading: Promise<Detector<HTMLVideoElement>> | null = null;
   let inner: Detector<HTMLVideoElement> | null = null;
   let model: ModelDetector | null = null;
@@ -203,29 +224,84 @@ export function cameraModelDetector(
       return twenty.unchecked(performance.now(), extra?.ready ? "failed" : (extra?.current() ?? null));
     }
   };
-  const load = async () => {
+  let isBeside = false;
+  /** Beside the counting, for a phone that sags (see Twenty). When it can't be done now, it is tried again later. */
+  const checkBeside = async (
+    by: ModelDetector,
+    r: DetectionResult,
+    stopped: (() => boolean) | undefined,
+  ): Promise<void> => {
+    const from = performance.now();
+    if (isBeside || !extra || !twenty.wantsBeside(from)) return;
+    if (!extra.ready) return extra.prepare(by.backend as Backend);
+    const { loaded } = extra;
+    if (!loaded) return;
+    twenty.besideBegins(from);
+    isBeside = true;
+    try {
+      const check = await by.checkTwenty(r, extra.run, { beside: true, ...(stopped && { stopped }) });
+      extra.worked();
+      const times = { ms: Math.round(performance.now() - from), on: loaded.on, loadMs: loaded.ms };
+      twenty.checkedBeside({ ...check, ...(check.turned.length > 0 && times) });
+    } catch {
+      // The camera stopped, or its model failed, which says so itself.
+    } finally {
+      isBeside = false;
+      extra.close();
+    }
+  };
+  const startModel = async (file: ArrayBuffer, isOver: boolean): Promise<ModelDetector> => {
     step = "loading ONNX Runtime";
+    const ort = (runtime = await loadRuntime(isOver));
+    step = "starting the model";
+    // A phone on a stand doesn't move: start each frame from the board found in the one before.
+    const started = await ModelDetector.create({
+      model: file,
+      ort,
+      trackBoard: true,
+      maxDarts: MAX_TIPS,
+      ...runsOn(broke.times > 1),
+    });
+    // Then it did start, but not on what this build is for.
+    if (currentRuns().build === "jspi" && started.backend === "wasm" && (await hasCard())) {
+      await started.dispose().catch(() => undefined);
+      throw new Error("the graphics card doesn't work in it");
+    }
+    return started;
+  };
+  /** Apart from `load`: what that returns would otherwise hold on to the 12.5 MB of the file. */
+  const startAny = async (isOver: boolean): Promise<ModelDetector> => {
+    // First, so that a model that can't be downloaded isn't taken for a build that doesn't work.
+    step = "loading the model";
+    const file = await modelFile(MODEL_URL);
+    try {
+      return await startModel(file, isOver);
+    } catch (e) {
+      const { build } = currentRuns();
+      if (!fallBack("start")) throw e;
+      reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
+      return startModel(file, false);
+    }
+  };
+  const load = async () => {
+    step = "looking for a new version";
+    await (knowsVersion ??= newVersionFirst());
     await broke.loading;
     // Somebody left this page when it broke, and came back.
     const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
     if (isOver) broke.times++;
-    const ort = (runtime = await loadRuntime(isOver));
-    step = "starting the model";
-    // A phone on a stand doesn't move: start each frame from the board found in the one before.
-    const loaded = (model = await ModelDetector.create({
-      model: MODEL_URL,
-      ort,
-      trackBoard: true,
-      maxDarts: MAX_TIPS,
-      ...(broke.times > 1 && ONLY_PROCESSOR),
-    }));
+    const loaded = (model = await startAny(isOver));
     void dropOldModels();
+    void keepOnly([MODEL_URL, CHECK_URL]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
+      fallBack("broke");
       try {
-        const file = await keptFile(MODEL_URL, (f) => f.arrayBuffer());
+        const file = await modelFile(MODEL_URL).catch((e: unknown) => {
+          throw new NoFile(e instanceof Error ? e.message : String(e));
+        });
         const other = await loadRuntime(true);
-        await loaded.restart({ model: file, ort: other, ...(onlyProcessor && ONLY_PROCESSOR) });
+        await loaded.restart({ model: file, ort: other, ...runsOn(onlyProcessor) });
         runtime = other;
         isAnew = true;
         extra?.runtimeIsAnew();
@@ -258,14 +334,18 @@ export function cameraModelDetector(
             .catch(failed);
           busy?.();
           if (r.other) twenty.otherBoard();
-          const says = twenty.look(r, performance.now());
+          const isBetween = emptyFrames >= EMPTY_FRAMES && between();
+          const says = twenty.look({ ...r, between: isBetween }, performance.now());
           // Somebody said that this is our board: before that it only waits.
           if (r.elsewhere && says !== "waits") loaded.takeThisBoard();
           const counts =
             says === "check" ? await checkTwenty(loaded, r, stopped, busy).catch(failed) : says === "counts";
-          // It is only there for the check.
-          if (counts && r.boardFound) extra?.close();
+          // It is only there for the check. One that was loaded for nothing closes by itself: the board can be back in its
+          // old place, and leave it again at once.
+          if (says === "check" && counts) extra?.close();
+          else if (counts && r.boardFound) void checkBeside(loaded, r, stopped);
           lastFrame = Date.now();
+          looked++;
           onFrame(r, video, loaded.lookedAt, counts);
           if (!counts) return null;
           emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
@@ -294,6 +374,8 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
+        void doubtRuntime();
+        if (step === "starting the model") void doubtModel(MODEL_URL);
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }
@@ -314,6 +396,9 @@ export function cameraModelDetector(
     noDart: (dart) => inner?.noDart?.(dart),
     newGame: () => inner?.visitOver?.(),
     lastFrameAt: () => lastFrame,
+    looks: () => looked,
+    doing: () => (inner ? "looking" : step === "starting the model" ? "model" : "runtime"),
+    runs: currentRuns,
     wasLoadedAnew: () => isAnew,
   };
 }

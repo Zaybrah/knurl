@@ -39,6 +39,8 @@ const tip = z.tuple([n, n, SegmentSchema, n]);
 const dart = z.object({ segment: SegmentSchema, x: n.optional(), y: n.optional(), confidence: n.optional() });
 const op = count.optional();
 const source = z.enum(["manual", "knurl-onnx", "other"]).optional();
+/** Of ONNX Runtime. */
+const build = z.enum(["asyncify", "jspi", "plain"]).optional();
 const queued = { op, expect: z.object({ turn: count, darts: count }).optional() };
 
 const cause = z.discriminatedUnion("type", [
@@ -59,6 +61,11 @@ const line = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
 export const LogLineSchema = z.discriminatedUnion("type", [
   line("start", { format: count, version: AppVersionSchema.optional(), model: ModelFileSchema.optional() }),
   line("stop", {}),
+  /** The last camera page on this phone ended without being closed or put away. */
+  line("lost", {
+    ...{ after: count, doing: z.enum(["runtime", "model", "looking", "check-loads", "check"]), looks: count },
+    ...{ ago: count, soon: count },
+  }),
   line("camera", {
     ...{ width: count, height: count, fps: n.optional() },
     ...{
@@ -68,13 +75,17 @@ export const LogLineSchema = z.discriminatedUnion("type", [
       backend: z.enum(["webgpu", "wasm"]),
       /** ONNX Runtime broke, and was loaded anew. */
       anew: z.literal(true).optional(),
+      build,
+      /** The build that the page was asked to use, and why it isn't that one. */
+      instead: build,
+      why: z.enum(["browser", "start", "broke"]).optional(),
     },
   }),
   line("board", { points: z.array(point).length(4) }),
   line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
   line("twenty", {
     ...{
-      what: z.enum(["check", "said", "another", "again", "none"]),
+      what: z.enum(["check", "said", "another", "again", "none", "follows", "sagged"]),
       slant: n,
       turned: z.array(n.nullable()).max(6).optional(),
     },
@@ -87,6 +98,10 @@ export const LogLineSchema = z.discriminatedUnion("type", [
       .optional(),
     /** It counts because somebody said it before, and the check finds the same as then. */
     kept: z.literal(true).optional(),
+    /** It went on counting during this check. */
+    beside: z.literal(true).optional(),
+    /** How far the board has moved since it was last approved. */
+    mm: n.optional(),
     ...{ ms: n.optional(), loadMs: n.optional(), on: z.enum(["webgpu", "wasm"]).optional() },
   }),
   line("saw", {

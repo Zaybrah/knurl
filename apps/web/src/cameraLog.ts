@@ -7,6 +7,8 @@ import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
 import type { PictureSize } from "./cameraSize";
 import type { Light } from "./light";
+import type { Runs } from "./onnxRuntime";
+import type { LostPage } from "./openNote";
 import type { QueuedCommand } from "./pending";
 import type { TwentyNote } from "./twenty";
 
@@ -25,10 +27,14 @@ export interface Pieces {
 export type About = Pick<Extract<LogLine, { type: "start" }>, "version" | "model">;
 
 /** What a camera log is made of. */
-export type LogEvents = Pick<CameraLog, "frame" | "twenty" | "saw" | "leftOut" | "light" | "sent" | "received">;
+export type LogEvents = Pick<
+  CameraLog,
+  "lostPage" | "frame" | "twenty" | "saw" | "leftOut" | "light" | "sent" | "received"
+>;
 
 /** The same for the log that someone keeps on this phone, and for the one that goes to the server. */
 export const bothLogs = (a: LogEvents, b: LogEvents | undefined): LogEvents => ({
+  lostPage: (p) => (a.lostPage(p), b?.lostPage(p)),
   frame: (...e) => (a.frame(...e), b?.frame(...e)),
   twenty: (...e) => (a.twenty(...e), b?.twenty(...e)),
   saw: (...e) => (a.saw(...e), b?.saw(...e)),
@@ -123,6 +129,8 @@ export class CameraLog {
   /** How much was written since then. */
   private sinceCamera = 0;
   private about: About = {};
+  /** The page before this one, until it is written down: recording can begin later. */
+  private lost: LostPage | null = null;
   /** Recording stopped only because the storage didn't answer. */
   private goOn = false;
   /** The games and the commands of this phone since recording started, which the log calls 1, 2, 3 and so on. */
@@ -165,6 +173,7 @@ export class CameraLog {
     this.ops = new Map();
     this.update({ recording: true, quiet, problem: null });
     this.write({ type: "start", format: 2, ...about });
+    this.writeLost();
   }
 
   stop(): Promise<void> {
@@ -173,9 +182,22 @@ export class CameraLog {
     return this.store();
   }
 
+  /** The last camera page ended without a goodbye. Written once. */
+  lostPage(page: LostPage): void {
+    this.lost = page;
+    this.writeLost();
+  }
+
+  private writeLost(): void {
+    if (!this.lost || !this.state.recording) return;
+    const { after, doing, looks, ago, soon } = this.lost;
+    this.lost = null;
+    this.write({ type: "lost", after: Math.round(after), doing, looks, ago: Math.round(ago), soon });
+  }
+
   /**
    * `sizes`: what the camera says about its picture. Only asked when it is written down. `anew`: ONNX Runtime broke, and
-   * was loaded anew.
+   * was loaded anew. `runs`: which build of it.
    */
   frame(
     r: DetectionResult,
@@ -183,15 +205,28 @@ export class CameraLog {
     height: number,
     sizes: () => { now: PictureSize | null; most: PictureSize | null } = () => ({ now: null, most: null }),
     anew = false,
+    runs?: Runs,
   ): void {
     if (!this.state.recording) return;
     // The model has no other ones.
     const backend = r.backend as LineOf<"camera">["backend"];
-    const camera = `${width}x${height} ${backend} ${anew}`;
+    const { build, instead, why } = runs ?? {};
+    const camera = `${width}x${height} ${backend} ${anew} ${build} ${why}`;
     if (camera !== this.camera || this.sinceCamera >= SAY_AGAIN_BYTES) {
       const { now, most } = sizes();
       const largest = most && { maxWidth: most.width, maxHeight: most.height, maxFps: most.fps };
-      this.write({ type: "camera", width, height, fps: now?.fps, ...largest, backend, ...(anew && { anew }) });
+      this.write({
+        type: "camera",
+        width,
+        height,
+        fps: now?.fps,
+        ...largest,
+        backend,
+        ...(anew && { anew }),
+        build,
+        instead,
+        why,
+      });
       this.board = [];
       this.sinceCamera = 0;
     }
@@ -228,11 +263,14 @@ export class CameraLog {
     const slant = round(n.slant, 1);
     if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : n.said, slant });
     if ("none" in n) return this.write({ type: "twenty", what: "none", slant, why: n.none });
-    const { agrees, why, counts, kept, ms, loadMs, on } = n;
+    if (!("agrees" in n))
+      return this.write({ type: "twenty", what: n.sagged ? "sagged" : "follows", slant, mm: round(n.mm, 1) });
+    const { agrees, why, counts, kept, beside, mm, ms, loadMs, on } = n;
     this.write({
       ...{ type: "twenty", what: "check", slant, turned: n.turned.map((t) => t && round(t, 1)) },
       ...(n.sure.length > 0 && { sure: n.sure.map((s) => s && round(s, 2)) }),
-      ...{ agrees, ...(why && { why }), counts, ...(kept && { kept }) },
+      ...{ agrees, ...(why && { why }), counts, ...(kept && { kept }), ...(beside && { beside }) },
+      ...(mm !== undefined && { mm: round(mm, 1) }),
       ...(ms !== undefined && { ms }),
       ...(loadMs !== undefined && { loadMs }),
       ...(on !== undefined && { on }),
