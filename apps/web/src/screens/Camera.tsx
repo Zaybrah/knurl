@@ -42,7 +42,7 @@ import { whichBoard } from "../whichBoard";
 import { cameraAllowed } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { useFixDart } from "../useFixDart";
-import { keepOpenNote } from "../openNote";
+import { forgetOldNotes, keepOpenNote } from "../openNote";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
@@ -300,6 +300,7 @@ export function Camera({ code }: { code: string }) {
       extra,
     ],
   );
+  useEffect(() => forgetOldNotes(), []);
   useEffect(() => {
     if (!useModel) return;
     const doing = () => (extra.isLoading ? "check-loads" : extra.ready ? "check" : model.doing());

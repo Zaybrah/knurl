@@ -66,6 +66,17 @@ function noteThere(): Note | null {
   return isRight ? { at, seen, doing: doing as Doing, looks } : null;
 }
 
+/** When pages went soon, without what is older than 12 hours. */
+function soonLost(now: number): number[] {
+  const all = read(LOST);
+  return (Array.isArray(all) ? all : []).filter((t) => isCount(t) && Math.abs(now - t) < REMEMBER_MS) as number[];
+}
+/** For when the camera page opens, also with the camera off: after 12 hours nothing of it stays on the phone. */
+export function forgetOldNotes(now = Date.now()): void {
+  const soon = soonLost(now);
+  write(LOST, soon.length > 0 ? soon : null);
+}
+
 /**
  * Keeps the note while the camera is on. `looks`: how often the page has looked. `lost` hears of a last page that ended
  * without a goodbye. Returns what to call when the camera is turned off.
@@ -104,12 +115,10 @@ export function keepOpenNote(
     const last = noteThere();
     isMine = true;
     if (last) {
-      const isRecent = (t: unknown) => isCount(t) && Math.abs(at - t) < REMEMBER_MS;
-      const before = read(LOST);
-      const soon = (Array.isArray(before) ? before : []).filter(isRecent);
       const after = last.seen - last.at;
-      if (after < SOON_MS && isRecent(last.seen)) soon.push(last.seen);
-      write(LOST, soon.length > 0 ? soon : null);
+      if (after < SOON_MS) write(LOST, [...soonLost(at), last.seen]);
+      forgetOldNotes(at);
+      const soon = soonLost(at);
       lost({ after, doing: last.doing, looks: last.looks, ago: Math.max(0, at - last.seen), soon: soon.length });
     }
     // Also when nobody sees the page: then there is no note.

@@ -1,6 +1,6 @@
 /** A camera page that the browser closes by itself, and what the next page says about it. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type Doing, keepOpenNote, type LostPage } from "./openNote";
+import { type Doing, forgetOldNotes, keepOpenNote, type LostPage } from "./openNote";
 
 const START = 1_000_000_000_000;
 let kept: Map<string, string>;
@@ -121,6 +121,24 @@ it("counts the pages that went soon after they opened, and forgets them after 12
   await later.wait(5000);
   await later.crash();
   expect((await page()).lost.map((l) => l.soon)).toEqual([1]);
+});
+
+it("keeps nothing of that on the phone after 12 hours, also when no other page was lost", async () => {
+  const p = await page();
+  await p.wait(20_000);
+  await p.crash();
+  (await page()).close();
+  expect([...kept.keys()]).toEqual(["knurl.cameraLost"]);
+  await vi.advanceTimersByTimeAsync(11 * 3_600_000);
+  forgetOldNotes();
+  expect(kept.size).toBe(1);
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  forgetOldNotes();
+  expect(kept.size).toBe(0);
+  // Whatever else is there goes at once.
+  kept.set("knurl.cameraLost", '{"a":1}');
+  forgetOldNotes();
+  expect(kept.size).toBe(0);
 });
 
 it.each<[string, (p: Awaited<ReturnType<typeof page>>) => void]>([

@@ -7,10 +7,13 @@ const WHY: Record<NonNullable<Runs["why"]>, string> = {
   broke: "It stopped working",
 };
 
-/** Under Camera settings, only on a page whose address asks for a build of ONNX Runtime: which one runs. */
+/**
+ * Under Camera settings: which build of ONNX Runtime runs, when it isn't the usual one or when the address asks for one. By
+ * what runs: that stays so in another room, for as long as the page isn't loaded again.
+ */
 export function RuntimeLine() {
-  const { build, instead, why } = useSyncExternalStore(subscribeRuns, currentRuns);
-  if (!askedBuild()) return null;
+  const { build, instead, why } = useSyncExternalStore(subscribeRuns, currentRuns, currentRuns);
+  if (build === "asyncify" && !instead && !askedBuild()) return null;
   return (
     <p className="muted" data-testid="runtime-build">
       {instead && why
