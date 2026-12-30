@@ -280,6 +280,7 @@ export function Camera({ code }: { code: string }) {
         twenty,
         board.now,
         extra,
+        logs.leftOut,
       ),
     [
       modelViews,

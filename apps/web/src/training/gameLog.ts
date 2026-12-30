@@ -55,6 +55,9 @@ export class GameLog implements LogEvents {
   saw(...a: Parameters<CameraLog["saw"]>): void {
     this.log?.of.saw(...a);
   }
+  leftOut(...a: Parameters<CameraLog["leftOut"]>): void {
+    this.log?.of.leftOut(...a);
+  }
   twenty(...a: Parameters<CameraLog["twenty"]>): void {
     this.log?.of.twenty(...a);
   }

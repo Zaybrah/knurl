@@ -6,7 +6,7 @@
  *   EVENINGS=300 pnpm --filter @knurl/web exec vitest run lateTakeout
  */
 import { PROTOCOL_VERSION, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { TurnTracker, type DetectorEvent, type FrameResult } from "@knurl/protocol/detector";
+import { Together, TurnTracker, type DetectorEvent, type FrameResult } from "@knurl/protocol/detector";
 import { segmentAt, type Segment } from "@knurl/rules";
 import { describe, expect, it, vi } from "vitest";
 import { Hub } from "../../server/src/hub";
@@ -118,6 +118,7 @@ function camera({ join, clock, cameras }: Pick<Room, "join" | "clock" | "cameras
     (left) => left === null && ends.countsAgain(),
   );
   const tracker = new TurnTracker();
+  const together = new Together();
   let endedSince = false;
   let doubts = false;
   let empty = 0;
@@ -134,7 +135,10 @@ function camera({ join, clock, cameras }: Pick<Room, "join" | "clock" | "cameras
         tracker.visitBack();
         endedSince = false;
       },
-      noDart: (d) => tracker.noDart(d),
+      noDart: (d) => {
+        tracker.noDart(d);
+        together.noDart(d);
+      },
       newGame: over,
     },
     first,
@@ -190,7 +194,8 @@ function camera({ join, clock, cameras }: Pick<Room, "join" | "clock" | "cameras
       first.look(frame);
       empty = looksEmpty(frame) ? empty + 1 : 0;
       if (empty >= 3) views.emptyBoard();
-      const events = tracker.update(frame, clock.now);
+      const events = tracker.update(together.look(frame, clock.now).frame, clock.now);
+      together.heard(events);
       if (endedSince) tracker.wasThere();
       if (frame.boardFound) endedSince = false;
       events.forEach(event);
@@ -406,6 +411,62 @@ it("a press on Board empty? with a real dart in the board: that one doesn't coun
   // The one that counted says when they are out.
   r.looks(LONG, [OLD.weak]);
   expect(r.ended).toEqual([{ turn: 0, darts: 2 }]);
+});
+
+describe("a dart that the model sees twice, while people do something at the same moment", () => {
+  const DART = tip(0, -103, 0.7);
+  /** 20 mm beside it, in another segment. */
+  const DOUBLE = tip(18, -112, 0.4);
+  const correct = (r: Room, segment: Segment) =>
+    r.person({ type: "correct", turn: r.turn(), index: 0, dart: { segment } });
+
+  it.each([0, 1, 2, 3, 30])("counts once with a tap after %i looks", (n) => {
+    for (const onPhone of [true, false]) {
+      const r = setup();
+      r.looks(n, [DART, DOUBLE]);
+      const inScore = r.darts().length;
+      if (onPhone) r.phone.tap("T20");
+      else r.tap("T20", { x: 1, y: -102 });
+      r.looks(40, [DART, DOUBLE]);
+      // Somebody who taps one that is in the score already adds it.
+      expect(r.darts()).toEqual(inScore ? ["T20", "T20"] : ["T20"]);
+    }
+  });
+
+  it("counts once when the camera only sees it 6 seconds after the tap", () => {
+    const r = setup();
+    r.tap("T20", { x: 1, y: -102 });
+    r.looks(30, []);
+    r.looks(40, [DART, DOUBLE]);
+    expect(r.darts()).toEqual(["T20"]);
+  });
+
+  it.each([3, 4, 10])("stays as a person corrected it after %i looks", (n) => {
+    const r = setup();
+    r.looks(n, [DART, DOUBLE]);
+    correct(r, "S5");
+    r.looks(40, [DART, DOUBLE]);
+    expect(r.darts()).toEqual(["S5"]);
+  });
+
+  it.each([3, 4, 10])("gives the real one its chance when a person says after %i looks that the other is no dart", (n) => {
+    const r = setup();
+    const [real, wrong] = [tip(0, -103, 0.36), tip(18, -112, 0.6)];
+    r.looks(n, [real, wrong]);
+    expect(r.darts()).toEqual([wrong.segment]);
+    r.noDart(0);
+    r.looks(40, [real, wrong]);
+    expect(r.darts()).toEqual(["T20"]);
+  });
+
+  it("counts it once with two cameras, and gives the next player nothing", () => {
+    const r = setup(2);
+    r.looks(20, [DART, DOUBLE], [tip(2, -102, 0.8), tip(20, -110, 0.35)]);
+    expect(r.darts()).toEqual(["T20"]);
+    r.next();
+    r.looks(20, [DART, DOUBLE], [tip(2, -102, 0.8), tip(20, -110, 0.35)]);
+    expect([r.turn(), r.darts()]).toEqual([1, []]);
+  });
 });
 
 describe("a phone that waits for an empty board beside one that counts", () => {

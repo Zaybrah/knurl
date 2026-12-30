@@ -140,6 +140,7 @@ export class Training {
     frame: (...a) => this.session?.log.frame(...a),
     twenty: (...a) => this.session?.log.twenty(...a),
     saw: (...a) => this.session?.log.saw(...a),
+    leftOut: (...a) => this.session?.log.leftOut(...a),
     light: (...a) => this.session?.log.light(...a),
     sent: (...a) => this.session?.log.sent(...a),
     received: (m) => {

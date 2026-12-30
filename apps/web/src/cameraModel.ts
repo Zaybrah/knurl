@@ -9,7 +9,7 @@ import {
   startIn,
 } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
-import { fromFrameDetector, type DetectedDart, type Detector } from "@knurl/protocol/detector";
+import { fromFrameDetector, type DetectedDart, type Detector, type LeftOut } from "@knurl/protocol/detector";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
@@ -150,7 +150,7 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * and that frame itself, for as long as the call lasts and until the events that follow from it. `counts`: false while
  * it isn't sure where the 20 is (see Twenty). `onPicture` is called when the picture is taken that it looks at: the game
  * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts). `extra`: checks the 20. Without
- * it only a person can say that it is right.
+ * it only a person can say that it is right. `onLeftOut`: see fromFrameDetector.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
@@ -159,6 +159,7 @@ export function cameraModelDetector(
   twenty: Twenty = new Twenty(),
   board: () => BoardChoice = () => "any",
   extra: ExtraCheck | null = null,
+  onLeftOut: (change: LeftOut) => void = () => undefined,
 ): CameraModelDetector {
   // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
@@ -237,6 +238,7 @@ export function cameraModelDetector(
       id: MODEL_SOURCE,
       label: "Camera model",
       hasNewPicture: pictureCheck(),
+      onLeftOut,
       detector: {
         release: () => loaded.release(),
         async detect(video, stopped, busy) {

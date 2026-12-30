@@ -1,6 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { Cause, GameCommand, ServerMessage } from "@knurl/protocol";
-import type { DetectorEvent } from "@knurl/protocol/detector";
+import type { DetectorEvent, LeftOut } from "@knurl/protocol/detector";
 import type { LogLine } from "@knurl/protocol/training-log";
 import { isComputer, type Segment } from "@knurl/rules";
 import { browserStore, done } from "./browserStore";
@@ -25,13 +25,14 @@ export interface Pieces {
 export type About = Pick<Extract<LogLine, { type: "start" }>, "version" | "model">;
 
 /** What a camera log is made of. */
-export type LogEvents = Pick<CameraLog, "frame" | "twenty" | "saw" | "light" | "sent" | "received">;
+export type LogEvents = Pick<CameraLog, "frame" | "twenty" | "saw" | "leftOut" | "light" | "sent" | "received">;
 
 /** The same for the log that someone keeps on this phone, and for the one that goes to the server. */
 export const bothLogs = (a: LogEvents, b: LogEvents | undefined): LogEvents => ({
   frame: (...e) => (a.frame(...e), b?.frame(...e)),
   twenty: (...e) => (a.twenty(...e), b?.twenty(...e)),
   saw: (...e) => (a.saw(...e), b?.saw(...e)),
+  leftOut: (e) => (a.leftOut(e), b?.leftOut(e)),
   light: (...e) => (a.light(...e), b?.light(...e)),
   sent: (...e) => (a.sent(...e), b?.sent(...e)),
   received: (m) => (a.received(m), b?.received(m)),
@@ -254,6 +255,16 @@ export class CameraLog {
       ...(e.type === "aside" && { aside: e.aside }),
       counts,
     });
+  }
+
+  /** The frames have every tip that the model gave. This says which of them didn't count, and because of which one. */
+  leftOut({ dart, instead }: LeftOut): void {
+    if (!this.state.recording) return;
+    const rounded = ({ segment, x, y, confidence }: LeftOut["dart"]): LoggedDart => ({
+      segment: segment as Segment,
+      ...{ x: round(x, 1), y: round(y, 1), confidence: round(confidence, 3) },
+    });
+    this.write({ type: "left-out", dart: rounded(dart), ...(instead && { instead: rounded(instead) }) });
   }
 
   sent(c: QueuedCommand): void {

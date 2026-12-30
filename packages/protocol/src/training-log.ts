@@ -95,6 +95,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     ...{ covered: flag.optional(), unsure: flag.optional(), goneFor: n.optional(), aside: flag.optional() },
     counts: flag,
   }),
+  /** A tip that doesn't count because `instead` came into view with it. Without `instead` it counts after all. */
+  line("left-out", { dart, instead: dart.optional() }),
   line("light", { light: n, dark: n, noise: n }),
   line("sent", {
     ...{ what: z.enum(["throw", "takeout"]), op, dart: dart.optional(), source },

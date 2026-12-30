@@ -95,6 +95,7 @@ async function everything(): Promise<string> {
   log.twenty({ slant: 1.4, said: "again" });
   log.twenty({ slant: 1.4, none: "slow" });
   for (const e of EVENTS) log.saw(e, true);
+  log.leftOut({ dart: { ...dart, confidence: 0.4 }, instead: { ...dart, confidence: 0.7 } });
   const throws = { type: "throw", dart: { ...dart, confidence: 0.9 }, source: "knurl-onnx", view, ...queued };
   log.sent(throws as QueuedCommand);
   log.sent({ type: "takeout", view, ...queued });

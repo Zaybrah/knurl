@@ -593,6 +593,23 @@ it("records whether the camera was sure where the 20 is, and that a person said 
   ]);
 });
 
+it("records which tip didn't count, because of which one, and that it counts after all", async () => {
+  const log = new CameraLog(memory().pieces, () => 5000);
+  const dart = { segment: "S1", x: 18.04, y: -128, confidence: 0.40049 };
+  log.leftOut({ dart });
+  log.start({});
+  log.leftOut({ dart, instead: { segment: "S20", x: 0.26, y: -120, confidence: 0.7 } });
+  log.leftOut({ dart });
+  const logged = { segment: "S1", x: 18, y: -128, confidence: 0.4 };
+  expect((await lines(log)).slice(1)).toEqual([
+    {
+      ...{ t: 5000, type: "left-out", dart: logged },
+      instead: { segment: "S20", x: 0.3, y: -120, confidence: 0.7 },
+    },
+    { t: 5000, type: "left-out", dart: logged },
+  ]);
+});
+
 it("records how light the board is", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
   log.light({ light: 1, dark: 1, noise: 1 });
@@ -626,15 +643,16 @@ it("writes the same in the log on this phone and in the one that goes to the ser
   both.frame(seen([0, -102, "T20", 0.9]), 1920, 1080);
   both.twenty({ said: "20", slant: 1 });
   both.saw({ type: "takeout" }, true);
+  both.leftOut({ dart: { segment: "S1", x: 18, y: -128, confidence: 0.4 } });
   both.light({ light: 170, dark: 30, noise: 2 });
   both.sent({ type: "takeout", id: "o1", op: "o1", expect: { game: "g1", turn: 3, darts: 3 } });
   both.received({ type: "ack", op: "o1" });
   const all = await lines(a);
   expect(all.map((l) => l.type)).toEqual([
-    ...["start", "camera", "board", "frame", "twenty", "saw", "light", "sent", "answer"],
+    ...["start", "camera", "board", "frame", "twenty", "saw", "left-out", "light", "sent", "answer"],
   ]);
   expect(await lines(b)).toEqual(all);
   // Without a phone that sends it.
   bothLogs(a, undefined).light({ light: 1, dark: 1, noise: 1 });
-  expect(await lines(a)).toHaveLength(10);
+  expect(await lines(a)).toHaveLength(11);
 });
