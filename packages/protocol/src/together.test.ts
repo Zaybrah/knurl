@@ -28,6 +28,8 @@ const tip = (boardX: number, boardY: number, segment: string) => (confidence: nu
 });
 /** A and B are 20 mm apart: a dart, and what the model makes of its flight. */
 const [A, B, C] = [tip(0, -120, "S20"), tip(18, -128, "S1"), tip(-40, -90, "S5")];
+/** 15 mm from B. */
+const D = tip(33, -128, "S18");
 
 const looks = (
   from: number,
@@ -66,6 +68,10 @@ const CASES: Record<string, Case> = {
   "both count at once when both are very sure": {
     looks: [...none, ...looks(1500, 1900, [A(0.9), B(0.8)])],
     counts: ["S20", "S1"],
+  },
+  "one look of 0.7 isn't sure enough for another one": {
+    looks: [...none, ...looks(1500, 4500, (i) => [A(0.8), B(i ? 0.35 : 0.7)])],
+    counts: ["S20"],
   },
   "the false one is surer in the first look, the real one on average": {
     looks: [...none, ...looks(1500, 4500, (i) => (i ? [A(0.7), B(0.35)] : [A(0.31), B(0.5)]))],
@@ -111,11 +117,45 @@ const CASES: Record<string, Case> = {
     ],
     counts: ["S20", "S1"],
   },
-  "one that never counted and is gone for a second leaves nothing out": {
+  "a place is new again right after a takeout, however short ago it was left out": {
     looks: [
       ...none,
-      ...looks(1500, 4000, (i) => [[A(0.31), B(0.74)], [B(0.74)], []][i] ?? [A(0.31)]),
+      ...looks(1500, 3000, [A(0.7), B(0.38)]),
+      ...looks(3000, 6500, []),
+      ...looks(6500, 7300, [B(0.38)]),
     ],
+    counts: ["S20", "S1"],
+  },
+  "a place is new again after 6 s without a tip": {
+    looks: [
+      ...[...none, ...looks(1500, 3000, [A(0.7), B(0.36)])],
+      ...[...looks(3000, 9000, [A(0.7)]), ...looks(9000, 10500, [A(0.7), B(0.42)])],
+    ],
+    counts: ["S20", "S1"],
+  },
+  "a dart 15 mm from what was left out is another one": {
+    looks: [
+      ...[...none, ...looks(1500, 2500, [A(0.7), B(0.36)])],
+      ...[...looks(2500, 3500, [A(0.7)]), ...looks(3500, 5000, [A(0.7), D(0.42)])],
+    ],
+    counts: ["S20", "S18"],
+  },
+  "one that comes a look later has to be surer over all the looks": {
+    looks: [...none, ...looks(1500, 4500, (i) => (i ? [A(0.4), B(0.44)] : [A(0.4)]))],
+    counts: ["S20"],
+  },
+  "an arm that hides the board again and again doesn't make the phone slow": {
+    looks: [
+      ...none,
+      ...Array.from({ length: 14 }, (_, i) => 1500 + 400 * i).flatMap((at) => [
+        ...[...looks(at, at + 100, []), ...hidden(at + 100, at + 400)],
+      ]),
+      ...looks(7100, 9000, [A(0.7), B(0.4)]),
+    ],
+    counts: ["S20"],
+  },
+  "one that never counted and is gone for a second leaves nothing out": {
+    looks: [...none, ...looks(1500, 4000, (i) => [[A(0.31), B(0.74)], [B(0.74)], []][i] ?? [A(0.31)])],
     counts: ["S20"],
   },
   "on a slow phone the rule does nothing": {
@@ -244,9 +284,7 @@ describe("what it says of them", () => {
   it("says once that one is left out and because of which one, and once that it counts after all", async () => {
     const { model, see, changes, segments } = await camera();
     await see([...none, ...looks(1500, 4500, [A(0.7), B(0.4)])]);
-    expect(changes).toEqual([
-      { dart: { ...LEFT, confidence: 0.4 }, instead: { ...FIRST, confidence: 0.7 } },
-    ]);
+    expect(changes).toEqual([{ dart: { ...LEFT, confidence: 0.4 }, instead: { ...FIRST, confidence: 0.7 } }]);
     await see(looks(4500, 6000, [A(0.7), B(0.66)]));
     expect(changes.slice(1)).toEqual([{ dart: { ...LEFT, confidence: 0.66 } }]);
     expect(segments()).toEqual(["S20", "S1"]);

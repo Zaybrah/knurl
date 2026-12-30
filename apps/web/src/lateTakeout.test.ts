@@ -449,15 +449,18 @@ describe("a dart that the model sees twice, while people do something at the sam
     expect(r.darts()).toEqual(["S5"]);
   });
 
-  it.each([3, 4, 10])("gives the real one its chance when a person says after %i looks that the other is no dart", (n) => {
-    const r = setup();
-    const [real, wrong] = [tip(0, -103, 0.36), tip(18, -112, 0.6)];
-    r.looks(n, [real, wrong]);
-    expect(r.darts()).toEqual([wrong.segment]);
-    r.noDart(0);
-    r.looks(40, [real, wrong]);
-    expect(r.darts()).toEqual(["T20"]);
-  });
+  it.each([3, 4, 10])(
+    "gives the real one its chance when a person says after %i looks that the other is no dart",
+    (n) => {
+      const r = setup();
+      const [real, wrong] = [tip(0, -103, 0.36), tip(18, -112, 0.6)];
+      r.looks(n, [real, wrong]);
+      expect(r.darts()).toEqual([wrong.segment]);
+      r.noDart(0);
+      r.looks(40, [real, wrong]);
+      expect(r.darts()).toEqual(["T20"]);
+    },
+  );
 
   it("counts it once with two cameras, and gives the next player nothing", () => {
     const r = setup(2);

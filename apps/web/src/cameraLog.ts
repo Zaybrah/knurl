@@ -297,7 +297,6 @@ export class CameraLog {
 
   /** The frames have every tip that the model gave. This says which of them didn't count, and because of which one. */
   leftOut({ dart, instead }: LeftOut): void {
-    if (!this.state.recording) return;
     const rounded = ({ segment, x, y, confidence }: LeftOut["dart"]): LoggedDart => ({
       segment: segment as Segment,
       ...{ x: round(x, 1), y: round(y, 1), confidence: round(confidence, 3) },
