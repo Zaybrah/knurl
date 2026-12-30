@@ -39,6 +39,31 @@ test("counts when both models find the same 20, and the second one is gone after
   await p.ctx.close();
 });
 
+test("downloads both models once, also for later checks and after a reload", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const p = await start(browser, givesCheck);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  const downloads = () => [p.downloads(), p.checkDownloads()];
+  expect(downloads()).toEqual([1, 1]);
+  const checks = () => p.camera.evaluate(() => (window as unknown as { checks: number }).checks);
+  await p.camera.evaluate(() => {
+    const page = Object.assign(window as unknown as { checks: number }, { checks: 0 });
+    new MutationObserver(() => {
+      if (document.querySelector("[data-testid=detector-status]")?.textContent === "Check the 20") page.checks++;
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  // The phone is moved a few times.
+  for (const turned of [36, 0, 36, 0]) {
+    await p.camera.evaluate((t) => void Object.assign(window, { turned: t }), turned);
+    await expect(p.status).toHaveText(turned ? "Check the 20" : "Board found", { timeout: 20_000 });
+  }
+  expect(await checks()).toBeGreaterThan(1);
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  expect(downloads()).toEqual([1, 1]);
+  await p.ctx.close();
+});
+
 test("asks when the second model finds another 20, and goes on by itself when both agree", async ({ browser }) => {
   // The model that counts goes for the wires at the top, whatever number they have.
   const p = await start(browser, givesCheck, 36);
