@@ -85,6 +85,21 @@ export async function keptFile<T>(url: string, read: (file: Response) => Promise
   }
 }
 
+let isDoubted = false;
+/**
+ * It couldn't be loaded or started. What public/sw-files.js keeps of it can be broken, so the next time it is downloaded
+ * again. Only once: mostly it is something else, such as a phone that is short of memory.
+ */
+export async function doubtRuntime(): Promise<void> {
+  if (isDoubted) return;
+  isDoubted = true;
+  try {
+    await caches.delete("knurl-onnx-runtime");
+  } catch {
+    // Without a storage nothing is kept.
+  }
+}
+
 /** Where the one is that works, of which build. */
 let address: { build: Build; url: string } | null = null;
 

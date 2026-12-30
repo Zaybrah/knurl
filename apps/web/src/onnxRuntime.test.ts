@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as Runtime from "./onnxRuntime";
 import type { Build } from "./onnxRuntime";
@@ -63,6 +64,21 @@ it.each([".bundle.", ".asyncify.mjs", ".wasm"])(
     expect([loads, made]).toEqual([[], []]);
   },
 );
+
+it("throws away what the service worker keeps of it, once for each page", async () => {
+  // The service worker isn't bundled with the page, so the name is in both.
+  const name = /KEPT_FILES = "([^"]+)"/.exec(
+    readFileSync(new URL("../public/sw-files.js", import.meta.url), "utf8"),
+  )![1];
+  const gone: string[] = [];
+  vi.stubGlobal("caches", { delete: (n: string) => Promise.resolve(gone.push(n) > 0) });
+  await page.doubtRuntime();
+  await page.doubtRuntime();
+  expect(gone).toEqual([name]);
+  await open();
+  vi.stubGlobal("caches", undefined);
+  await page.doubtRuntime();
+});
 
 const module = (build: Build) =>
   `${__KNURL_ORT_DIR__}ort.${{ asyncify: "webgpu", jspi: "jspi", plain: "wasm" }[build]}.bundle.min.mjs`;

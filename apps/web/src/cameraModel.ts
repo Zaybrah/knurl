@@ -12,10 +12,11 @@ import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type DetectedDart, type Detector } from "@knurl/protocol/detector";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
-import { type Backend, CHECK_URL, type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
+import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
 import { type Broke, Looks, MOST_ANEW } from "./looks";
+import { doubtModel, keepOnly, modelFile } from "./modelFiles";
 import { newVersionFirst } from "./newVersion";
-import { currentRuns, fallBack, keptFile, loadRuntime, type Runs } from "./onnxRuntime";
+import { currentRuns, doubtRuntime, fallBack, loadRuntime, NoFile, type Runs } from "./onnxRuntime";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -54,7 +55,8 @@ export async function dropOldModels(): Promise<void> {
     const url = `/models/${file}`;
     try {
       const there = await fetch(url, { method: "HEAD", cache: "no-store" });
-      if (there.status === 404) await fetch(url, { cache: "reload" });
+      // To its end: Chromium doesn't look for a new version of Knurl while an answer is still open.
+      if (there.status === 404) await (await fetch(url, { cache: "reload" })).arrayBuffer();
     } catch {
       // No connection: the next time will do.
     }
@@ -86,25 +88,25 @@ function reportModelError(step: string, on: string, e: unknown): void {
   reportError(error);
 }
 
+/** Apart from loadCheck: what it returns would otherwise hold on to the 12.5 MB of the file for as long as it is there. */
+async function startCheck(ort: NonNullable<typeof runtime>, model: Uint8Array, on: Backend): Promise<CheckModel> {
+  const session = await startIn(ort, model, on);
+  // There is nothing to give back to one that is broken.
+  const release = () => (ort === runtime ? session.release() : Promise.resolve());
+  return { on, run: runOf(ort, session), release };
+}
+
 /** In the ONNX Runtime that the first model runs in: see docs/decisions/0009-second-model-for-the-20.md for why. */
 async function loadCheck(first: Backend): Promise<CheckModel> {
-  const res = await fetch(CHECK_URL);
-  const isPage = (res.headers.get("content-type") ?? "").includes("text/html");
-  if (res.status === 404 || (res.ok && isPage)) throw new NoSuchModel();
-  if (!res.ok) throw new Error(`could not load the model from ${CHECK_URL}: HTTP ${res.status}`);
-  const model = new Uint8Array(await res.arrayBuffer());
+  const model = new Uint8Array(await modelFile(CHECK_URL));
   const ort = runtime!;
-  const start = async (on: Backend): Promise<CheckModel> => {
-    const session = await startIn(ort, model, on);
-    // There is nothing to give back to one that is broken.
-    const release = () => (ort === runtime ? session.release() : Promise.resolve());
-    return { on, run: runOf(ort, session), release };
-  };
   try {
-    return await (first === "wasm" ? start("wasm") : start("webgpu").catch(() => start("wasm")));
+    if (first === "wasm") return await startCheck(ort, model, "wasm");
+    return await startCheck(ort, model, "webgpu").catch(() => startCheck(ort, model, "wasm"));
   } catch (e) {
     // A look of the first model broke it meanwhile. That isn't a failure of this one: it is asked for again in the new one.
-    while (isBroken(ort) && ort === runtime) await new Promise((r) => setTimeout(r, 100));
+    if (isBroken(ort)) while (ort === runtime) await new Promise((r) => setTimeout(r, 100));
+    else await doubtModel(CHECK_URL);
     throw e;
   }
 }
@@ -242,7 +244,7 @@ export function cameraModelDetector(
   const startAny = async (isOver: boolean): Promise<ModelDetector> => {
     // First, so that a model that can't be downloaded isn't taken for a build that doesn't work.
     step = "loading the model";
-    const file = await keptFile(MODEL_URL, (f) => f.arrayBuffer());
+    const file = await modelFile(MODEL_URL);
     try {
       return await startModel(file, isOver);
     } catch (e) {
@@ -261,11 +263,14 @@ export function cameraModelDetector(
     if (isOver) broke.times++;
     const loaded = (model = await startAny(isOver));
     void dropOldModels();
+    void keepOnly([MODEL_URL, CHECK_URL]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
       fallBack("broke");
       try {
-        const file = await keptFile(MODEL_URL, (f) => f.arrayBuffer());
+        const file = await modelFile(MODEL_URL).catch((e: unknown) => {
+          throw new NoFile(e instanceof Error ? e.message : String(e));
+        });
         const other = await loadRuntime(true);
         await loaded.restart({ model: file, ort: other, ...runsOn(onlyProcessor) });
         runtime = other;
@@ -336,6 +341,8 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
+        void doubtRuntime();
+        if (step === "starting the model") void doubtModel(MODEL_URL);
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }

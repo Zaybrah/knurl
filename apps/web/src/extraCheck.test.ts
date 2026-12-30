@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CheckModel, ExtraCheck, NoSuchModel } from "./extraCheck";
+import { type CheckModel, ExtraCheck } from "./extraCheck";
+import { NoSuchModel } from "./modelFiles";
 
 let kept: Map<string, string>;
 let page: { visibilityState: "visible" | "hidden" };

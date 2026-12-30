@@ -39,6 +39,34 @@ test("counts when both models find the same 20, and the second one is gone after
   await p.ctx.close();
 });
 
+test("downloads both models once, also for later checks and after a reload", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const p = await start(browser, givesCheck);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  const downloads = () => [p.downloads(), p.checkDownloads()];
+  expect(downloads()).toEqual([1, 1]);
+  const checks = () => p.camera.evaluate(() => (window as unknown as { checks: number }).checks);
+  await p.camera.evaluate(() => {
+    const page = Object.assign(window as unknown as { checks: number; was: boolean }, { checks: 0, was: false });
+    new MutationObserver(() => {
+      const checks = document.querySelector("[data-testid=detector-status]")?.textContent === "Starting";
+      if (checks && !page.was) page.checks++;
+      page.was = checks;
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  // The phone is moved a few times.
+  for (const small of [true, false, true]) {
+    await p.camera.evaluate((s) => void Object.assign(window, { small: s }), small);
+    await p.camera.waitForTimeout(4000);
+    await expect(p.status).toHaveText("Board found", { timeout: 20_000 });
+  }
+  expect(await checks()).toBe(3);
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  expect(downloads()).toEqual([1, 1]);
+  await p.ctx.close();
+});
+
 test("asks when the second model finds another 20, and goes on by itself when both agree", async ({ browser }) => {
   // The model that counts goes for the wires at the top, whatever number they have.
   const p = await start(browser, givesCheck, 36);
@@ -178,8 +206,8 @@ test("counts nothing during a check in a game, and says so after a second", asyn
   await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
   await p.start();
   await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
-  // It comes from the browser's own copy next time, unless that is gone.
-  await p.camera.route("**/models/knurl-check*", (route) => slow!.check(route));
+  // The browser was short of space, so it has to be downloaded again.
+  await p.camera.evaluate(() => caches.delete("knurl-models"));
   slow = held();
   await p.farther();
   await expect(p.status).toHaveText("Starting", { timeout: 10_000 });
