@@ -10,6 +10,8 @@ let kept: Map<string, { bytes: ArrayBuffer; headers: Headers }>;
 /** What the browser kept by itself. */
 let own: Set<string>;
 let browserKeeps: boolean;
+/** As in Safari: asked for only what it kept, it downloads it. */
+let asksServer: boolean;
 let downloads: string[];
 let hangs: { own?: boolean; open?: boolean };
 let status: number;
@@ -36,6 +38,10 @@ function start(): void {
   const fetch = (url: string, options?: RequestInit) => {
     if (options?.cache === "only-if-cached") {
       if (hangs.own) return never();
+      if (asksServer) {
+        if (url.includes("/ort/")) downloads.push(url);
+        return Promise.resolve(new Response("the file"));
+      }
       return own.has(url)
         ? Promise.resolve(new Response("from the browser"))
         : Promise.reject(new TypeError("not cached"));
@@ -71,6 +77,7 @@ beforeEach(() => {
   own = new Set();
   downloads = [];
   browserKeeps = false;
+  asksServer = false;
   hangs = {};
   status = 200;
   start();
@@ -85,6 +92,15 @@ it("downloads a file once in a browser that keeps nothing itself, also when it i
   expect(downloads).toEqual([WASM]);
   // The browser compiles it while it reads, and needs this for it.
   expect(kept.get(WASM)!.headers.get("content-type")).toBe("application/wasm");
+});
+
+it("isn't misled by a browser that downloads it when it is asked for only what it kept", async () => {
+  asksServer = true;
+  for (let i = 0; i < 3; i++) {
+    start();
+    expect(await ask(WASM)).toBe("the file");
+  }
+  expect([downloads, kept.size]).toEqual([[WASM], 1]);
 });
 
 it("leaves it to a browser that keeps it itself, and has no second copy then", async () => {
@@ -131,9 +147,16 @@ it("goes on without a storage that never answers", async () => {
   vi.useFakeTimers();
   hangs = { own: true, open: true };
   const file = ask(WASM);
-  await vi.advanceTimersByTimeAsync(6000);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(downloads).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
   expect(downloads).toEqual([WASM]);
-  void file;
+  // Nor for one that only hangs when it opens ours.
+  hangs = { open: true };
+  const other = ask(at("/ort/1.31.1/other.wasm"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(downloads).toHaveLength(2);
+  void [file, other];
 });
 
 it("leaves everything else alone", () => {

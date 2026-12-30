@@ -6,7 +6,7 @@
 // Each step may fail or never answer, and then the file is simply downloaded.
 const KEPT_FILES = "knurl-onnx-runtime";
 const SUM = "x-knurl-sha256";
-const ANSWER_MS = 3000;
+const ANSWER_MS = 5000;
 
 const inTime = (work) =>
   Promise.race([work, new Promise((resolve) => setTimeout(() => resolve(null), ANSWER_MS))]).catch(() => null);
@@ -14,9 +14,16 @@ const sumOf = async (bytes) =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join(
     "",
   );
+const onlyKept = (url) => fetch(url, { cache: "only-if-cached", mode: "same-origin" }).catch(() => null);
+/** Safari downloads it then after all, and that looks the same. So this first asks for something that can't be there. */
+let asksServer = false;
 /** What the browser kept by itself. */
-const ownCopy = (url) =>
-  inTime(fetch(url, { cache: "only-if-cached", mode: "same-origin" }).then((file) => (file.ok ? file : null)));
+async function ownCopy(url) {
+  asksServer ||= (await onlyKept(new URL(`/sw-files.js?${Math.random()}`, url).href)) !== null;
+  if (asksServer) return null;
+  const file = await onlyKept(url);
+  return file?.ok ? file : null;
+}
 
 /** Our copy, if it is still what was downloaded. */
 async function keptCopy(url) {
@@ -47,7 +54,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin || !url.pathname.startsWith("/ort/")) return;
   event.respondWith(
     (async () => {
-      const there = (await ownCopy(url.href)) ?? (await inTime(keptCopy(url.href)));
+      const there = await inTime(ownCopy(url.href).then((own) => own ?? keptCopy(url.href)));
       if (there) return there;
       const file = await fetch(url.href);
       if (file.ok) event.waitUntil(keepCopy(url.href, file.clone()).catch(() => undefined));
