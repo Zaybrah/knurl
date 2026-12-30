@@ -76,3 +76,9 @@ python train.py ... --turned --turned_most 45 --straight_sets blank1           #
 - Boards without readable numbers never turn more than 10 degrees in the training: further than 18 degrees nobody can say where the 20 is, because the colours repeat every 36 degrees.
 - A set can be named more than once in `--made_sets`, to see its pictures more often.
 - Without `--rings` the boards are the same as before.
+
+## From the side, with a lamp from the side
+
+`gen.py ... --side` makes pictures as in a real game: the phone 30 to 50 degrees to the left or right of the board, one lamp from the side with long shadows, half of the time dark darts, often with a gold point, and darts close together. 1 in 8 of the pictures with darts is as dark and noisy as in a badly lit room. Without the option the pictures are the same as before.
+
+`KNURL_KEEP_GB` says how much disk space `render.py` and `real_boards/make.py` leave free. Without it that is 30 and 20 GB.

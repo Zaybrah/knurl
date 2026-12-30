@@ -22,6 +22,9 @@ for lab in sorted(glob.glob(f"{W}{kind}/raw/*.json")):
         lin = (im / 255) ** 2.2; c = np.array(d["xy"][:4]) * 800; m = np.zeros((800, 800), np.uint8); cv2.fillConvexPoly(m, cv2.convexHull(np.int32(c)), 1)
         lin *= rng.uniform(.42, .8) / max(.02, np.percentile(lin[m > 0], 88))  # the phone sets its exposure by the board
         lin *= 1 + rng.normal(0, .035, 3)
+        if "dark" in s:
+            # So many halvings of the light of a normal room: the phone makes up for four of them, and the noise grows with all.
+            full = 9000 / 2 ** s["dark"]; q = np.clip(lin, 0, 8) * full; lin = np.maximum(q + np.sqrt(q + 16) * rng.standard_normal(lin.shape, np.float32), 0) / 9000 * 2 ** min(s["dark"], 4)
         im = np.clip(lin, 0, 1.25); im = np.where(im > .8, .8 + (im - .8) * .45, im) ** (1 / 2.2) * 255
         im = (im - 118) * rng.uniform(.9, 1.25) + 118 + rng.uniform(-8, 8)
         # A 1080p phone with a view of about 55 degrees: how many of its pixels the 800 of this cut are.

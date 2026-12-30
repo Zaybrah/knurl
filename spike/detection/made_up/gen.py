@@ -1,8 +1,10 @@
-"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed> [--name folder] [--worn] [--rings mixed|blank]
+"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed> [--name folder] [--worn] [--side] [--rings mixed|blank]
 
 Writes board and wall textures and one scene per picture; render.py (Blender) makes the pictures. Names and logos are
 made up. The check set has its own names, fonts, flight shapes and colours, so it isn't what the model trained on.
 --worn: more worn, cracked and empty boards, more views from the side, and flights that hide their own tip.
+--side: a phone about 30 to 50 degrees to the left or right of the board and a lamp from the side, so long shadows; often dark
+darts with a gold point on dark segments, and darts close together. 1 in 8 of the pictures with darts is dark and noisy.
 --rings mixed: other number rings: small numbers on tabs or at the edge with large letters beside them, printed, level or
 coloured numbers. --rings blank: numbers that can't be read, or none at all. Without it the boards are the same as before.
 """
@@ -14,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 OUT = os.environ.get("KNURL_MADE_UP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../knurl-work/synth")).replace("\\", "/") + "/"
 ap = argparse.ArgumentParser()
 ap.add_argument("kind", choices=["train", "check"]); ap.add_argument("boards", type=int); ap.add_argument("pictures", type=int); ap.add_argument("seed", type=int)
-ap.add_argument("--name"); ap.add_argument("--worn", action="store_true"); ap.add_argument("--rings", choices=["mixed", "blank"])
+ap.add_argument("--name"); ap.add_argument("--worn", action="store_true"); ap.add_argument("--side", action="store_true"); ap.add_argument("--rings", choices=["mixed", "blank"])
 args = ap.parse_args()
 kind, n_boards, n_pics, seed, WORN = args.kind, args.boards, args.pictures, args.seed, args.worn
 NAME = args.name or kind
@@ -299,6 +301,35 @@ def tips():
     return out
 
 
+def scene_from_the_side(i, boards, walls):
+    """As in a real game: the phone stands beside the player's line and the room has its lamp on one side."""
+    b = int(rng.integers(len(boards))); main = look_of_darts(); lean = (U(-14, 14), U(-6, 26)); black = rng.random() < .5
+    gold, steel, dark = (.75, .55, .2), (.6, .6, .6), (.05, .05, .05)
+    if black: main.update(barrel_col=pick([(.03, .03, .03), (.08, .08, .09), (.12, .11, .1)]), metal=pick([.3, .6, .9]), shaft_col=pick([(.02, .02, .02), (.02, .1, .05), (.02, .04, .15)]), shaft_metal=0., flight_col=pick([(.02, .1, .75), (.01, .12, .06), (.02, .02, .02), (.02, .3, .15)]), pattern="plain", alpha=pick([1.0, U(.3, .8)]))
+    main["point_col"] = pick([gold, steel, dark], [.55, .25, .2] if black else [.25, .5, .25])
+    n = int(pick([0, 1, 2, 3], [.12, .15, .25, .48])); tight = rng.random() < .55; at = []
+    while len(at) < n:
+        if at and rng.random() < (.8 if tight else .3): p = np.array(at[-1]) + rng.normal(0, pick([5, 10, 20]), 2)
+        else:
+            u = rng.random(); a, r = (math.radians(pick([0, 0, 18, -18, 198, 162]) + rng.normal(0, 7)), 103 + rng.normal(0, 26)) if u < .55 else (U(0, 6.28), 168 * math.sqrt(rng.random())) if u < .85 else (U(0, 6.28), U(156, 174)) if u < .93 else (U(0, 6.28), U(172, 222))
+            if black and rng.random() < .4 and round(math.degrees(a) / 18) % 2: a += math.radians(18)
+            p = np.array([r * math.sin(a), r * math.cos(a)])
+        if all(np.hypot(*(p - q)) > 3.2 for q in at): at.append([float(p[0]), float(p[1])])
+    darts = []
+    for p in at: d = dict(main); d.update(x=p[0], y=p[1], yaw=lean[0] + float(rng.normal(0, 7)), pitch=lean[1] + float(rng.normal(0, 7)), roll=U(0, 90), depth=U(3, 9)); darts.append(d)
+    right = rng.random() < .5; side = U(80, 150) if right else U(210, 280); tilt = pick([U(30, 50), U(18, 30), U(50, 60)], [.78, .12, .1]); dist = U(700, 1600)
+    # The lamp on the side of the phone or on the other one: then the shadows point at the phone, and all of them are in view.
+    way = 1 if right == (rng.random() < .5) else -1; e, r = U(18, 48), U(900, 2600); a = way * U(45, 115)
+    lamp = lambda a, e, r, size, power: {"at": [r * math.cos(math.radians(e)) * math.sin(math.radians(a)), r * math.cos(math.radians(e)) * math.cos(math.radians(a)), r * math.sin(math.radians(e))], "size": size, "power": power * (r / 1000) ** 2, "kelvin": U(2600, 5600)}
+    lamps = [lamp(a, e, r, U(5, 70), 1)]
+    if rng.random() < .3: lamps.append(lamp(U(-180, 180), U(30, 75), U(1200, 2600), U(20, 200), U(.15, .5)))
+    s = {"name": f"{NAME}_{i:05d}", "board": b, **boards[b], "wall": int(rng.integers(walls)), "darts": darts, "tilt": tilt, "side": side, "roll": float(rng.normal(0, 3)), "dist": dist, "lamps": lamps,
+         "ambient": U(.05, .35), "light": "side", "seed": int(rng.integers(1 << 31)), "off": [U(-.03, .03), U(-.03, .03)], "zoom": U(.88, 1.1)}
+    s["gloss"] = max(s["gloss"], .62)  # a lamp across from the phone would shine in the whole board, and sisal doesn't do that
+    if darts and rng.random() < .125: s["dark"] = U(3, 6.5)
+    return s
+
+
 def scene(i, boards, walls):
     b = int(rng.integers(len(boards))); main = look_of_darts(); lean = (U(-14, 14), U(-6, 26))
     darts = []
@@ -340,5 +371,5 @@ if n_boards == 0:  # only loose print, to paste around the board in the DeepDart
 boards = [board(i) for i in range(n_boards)]
 walls = max(6, n_boards // 6)
 for i in range(walls): wall(i)
-json.dump([scene(i, boards, walls) for i in range(n_pics)], open(f"{OUT}{NAME}/scenes.json", "w"))
+json.dump([(scene_from_the_side if args.side else scene)(i, boards, walls) for i in range(n_pics)], open(f"{OUT}{NAME}/scenes.json", "w"))
 print(NAME, n_boards, "boards", walls, "walls", n_pics, "scenes")

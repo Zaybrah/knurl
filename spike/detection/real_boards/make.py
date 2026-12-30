@@ -21,6 +21,8 @@ from scenes import SIDE, W, cut_of, files, light
 
 MADE = os.environ.get("KNURL_MADE_UP", os.path.join(HERE, "../../../../knurl-work/synth")).replace("\\", "/") + "/"
 
+KEEP = float(os.environ.get("KNURL_KEEP_GB", "20"))  # stops when less than this is free on the disk
+
 
 def prepare(job):
     cv2.setNumThreads(1); s, p, work, twin = job
@@ -70,7 +72,7 @@ def main():
         nxt = ready(pool, 0); before = None
         for k in range(len(parts)):
             if late and datetime.datetime.now() > late: print("STOP: it is", a.until, flush=True); shutil.rmtree(work(k), ignore_errors=True); break
-            if shutil.disk_usage(W).free < 20e9: print("STOP: less than 20 GB free", flush=True); break
+            if shutil.disk_usage(W).free < KEEP * 1e9: print(f"STOP: less than {KEEP:g} GB free", flush=True); break
             got = [f.result() for f in nxt]; json.dump([s for s in got if s["darts"]], open(work(k) + "job.json", "w")); log = open(f"{W}{a.set}/blender.log", "a")
             run = subprocess.Popen([a.blender, "-b", "--factory-startup", "-P", os.path.join(HERE, "render.py"), "--", work(k), a.device], stdout=log, stderr=log); nxt = ready(pool, k + 1) if k + 1 < len(parts) else []
             if before: failed += close(pool, *before)
