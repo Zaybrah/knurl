@@ -41,13 +41,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+/** Nobody waits for the storing, and on a busy computer it can take longer than the rest. */
+const isKept = (models: number) => vi.waitFor(() => expect(kept.size).toBe(models), { interval: 5 });
+/** For what may not happen: then there is nothing to wait for. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 it("downloads a model once, also when it is asked for forty times, and after a reload", async () => {
   const { modelFile } = await page();
   const [a, b] = await Promise.all([modelFile(URL_A), modelFile(URL_A)]);
   expect([bytes(a), bytes(b)]).toEqual(["the model", "the model"]);
-  await settle();
+  await isKept(1);
   for (let i = 0; i < 40; i++) expect(bytes(await modelFile(URL_A))).toBe("the model");
   const again = await page();
   expect(bytes(await again.modelFile(URL_A))).toBe("the model");
@@ -59,10 +62,18 @@ it("downloads a model once, also when it is asked for forty times, and after a r
 it("downloads it again when what was kept isn't the same any more", async () => {
   const { modelFile } = await page();
   await modelFile(URL_A);
-  await settle();
-  kept.get(at(URL_A))!.bytes = new TextEncoder().encode("the m\0del").buffer;
-  expect(bytes(await modelFile(URL_A))).toBe("the model");
-  await settle();
+  await isKept(1);
+  const copy = kept.get(at(URL_A))!;
+  copy.bytes = new TextEncoder().encode("the m\0del").buffer;
+  // Just after it was stored the page can still have the download itself.
+  await vi.waitFor(
+    async () => {
+      expect(bytes(await modelFile(URL_A))).toBe("the model");
+      expect(downloads).toHaveLength(2);
+    },
+    { interval: 5 },
+  );
+  await vi.waitFor(() => expect(kept.get(at(URL_A))).not.toBe(copy), { interval: 5 });
   expect(bytes(await modelFile(URL_A))).toBe("the model");
   expect(downloads).toHaveLength(2);
 });
@@ -121,7 +132,7 @@ it("downloads it once more when it couldn't be started, and not again and again"
   const { modelFile, doubtModel } = await page();
   for (let i = 0; i < 6; i++) {
     await modelFile(URL_A);
-    await settle();
+    await isKept(1);
     await doubtModel(URL_A);
   }
   expect(downloads).toHaveLength(2);
@@ -138,7 +149,7 @@ it("downloads it once more when it couldn't be started, and not again and again"
 it("frees what earlier versions left", async () => {
   const { keepOnly, modelFile } = await page();
   for (const url of [URL_A, URL_B, "/models/old-0.9.0.onnx"]) await modelFile(url);
-  await settle();
+  await isKept(3);
   await keepOnly([URL_A, URL_B]);
-  expect([...kept.keys()]).toEqual([at(URL_A), at(URL_B)]);
+  expect([...kept.keys()].sort()).toEqual([at(URL_A), at(URL_B)]);
 });
