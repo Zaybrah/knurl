@@ -68,7 +68,8 @@ for (const [build, files] of [
     // Another page has the usual one again.
     p.forget();
     await p.camera.goto(p.camera.url().replace(/\?.*/, ""));
-    await expect(p.status).toHaveText("Counting darts", { timeout: 30_000 });
+    // It opened in the middle of a turn, so that one is left to people.
+    await expect(p.status).toHaveText("Tap this turn", { timeout: 30_000 });
     expect(p.builds()).toEqual(["asyncify"]);
     await p.settings();
     await expect(p.line).toHaveCount(0);

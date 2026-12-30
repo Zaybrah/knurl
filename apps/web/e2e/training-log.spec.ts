@@ -89,7 +89,7 @@ test("the log says that the browser closed the last page by itself, and not that
   const p = await trainingPhone(browser, { logs: true });
   await p.go();
   await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
-  await p.go(true);
+  await p.camera.reload();
   // In the first minutes a part goes every 5 seconds.
   const count = async (type: string) => (await lines()).filter((l) => l.type === type).length;
   await expect.poll(() => count("start"), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
