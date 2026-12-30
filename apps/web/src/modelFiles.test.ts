@@ -4,7 +4,7 @@ import type * as Files from "./modelFiles";
 const URL_A = "/models/a-1.0.0.onnx";
 const URL_B = "/models/b-1.0.0.onnx";
 /** What the browser keeps, also after a reload. */
-let kept: Map<string, ArrayBuffer>;
+let kept: Map<string, { bytes: ArrayBuffer; headers: Headers }>;
 let downloads: string[];
 let answer: () => Response;
 let storage: { put?: () => Promise<void>; open?: () => Promise<never>; match?: () => Promise<never> };
@@ -22,15 +22,18 @@ beforeEach(() => {
   storage = {};
   answer = () => new Response("the model");
   vi.stubGlobal("fetch", (url: string) => (downloads.push(url), Promise.resolve(answer())));
+  // What a test before this one still writes stays with that one.
+  const mine = kept;
   const cache = {
     match: (url: string) =>
-      storage.match?.() ?? Promise.resolve(kept.has(at(url)) ? new Response(kept.get(at(url))) : undefined),
+      storage.match?.() ??
+      Promise.resolve(mine.has(at(url)) ? new Response(mine.get(at(url))!.bytes, mine.get(at(url))) : undefined),
     put: async (url: string, file: Response) => {
       await storage.put?.();
-      kept.set(at(url), await file.arrayBuffer());
+      mine.set(at(url), { headers: file.headers, bytes: await file.arrayBuffer() });
     },
-    delete: (url: string) => Promise.resolve(kept.delete(at(url))),
-    keys: () => Promise.resolve([...kept.keys()].map((url) => ({ url }))),
+    delete: (url: string) => Promise.resolve(mine.delete(at(url))),
+    keys: () => Promise.resolve([...mine.keys()].map((url) => ({ url }))),
   };
   vi.stubGlobal("caches", { open: () => storage.open?.() ?? Promise.resolve(cache) });
 });
@@ -38,7 +41,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-const settle = () => new Promise((resolve) => setTimeout(resolve));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 it("downloads a model once, also when it is asked for forty times, and after a reload", async () => {
   const { modelFile } = await page();
@@ -51,6 +54,17 @@ it("downloads a model once, also when it is asked for forty times, and after a r
   expect(downloads).toEqual([URL_A]);
   await again.modelFile(URL_B);
   expect(downloads).toEqual([URL_A, URL_B]);
+});
+
+it("downloads it again when what was kept isn't the same any more", async () => {
+  const { modelFile } = await page();
+  await modelFile(URL_A);
+  await settle();
+  kept.get(at(URL_A))!.bytes = new TextEncoder().encode("the m\0del").buffer;
+  expect(bytes(await modelFile(URL_A))).toBe("the model");
+  await settle();
+  expect(bytes(await modelFile(URL_A))).toBe("the model");
+  expect(downloads).toHaveLength(2);
 });
 
 it.each([

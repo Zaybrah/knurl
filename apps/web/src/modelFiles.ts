@@ -1,8 +1,9 @@
 /**
- * The page keeps the models itself. A browser's own cache can leave out files this large, whatever the server says: an
- * iPhone downloaded the model that checks the 20 forty times in half an hour, 12.5 MB each.
+ * The page keeps the models itself, because not every browser does, whatever the server says: an iPhone downloaded the
+ * model that checks the 20 forty times in half an hour, 12.5 MB each. ONNX Runtime is kept by public/sw-files.js.
  */
 const NAME = "knurl-models";
+const SUM = "x-knurl-sha256";
 /** After this long without an answer from the browser's storage it goes on without. */
 const STORE_MS = 3000;
 
@@ -18,6 +19,21 @@ const within = <T>(work: Promise<T>): Promise<T | null> =>
 const store = (): Promise<Cache | null> =>
   "caches" in globalThis ? within(Promise.resolve().then(() => caches.open(NAME))) : Promise.resolve(null);
 
+const sumOf = async (bytes: ArrayBuffer) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
+/** Null when it isn't there, or isn't what was downloaded any more. */
+async function keptIn(kept: Cache, url: string): Promise<ArrayBuffer | null> {
+  const file = await kept.match(url);
+  if (!file) return null;
+  const bytes = await file.arrayBuffer();
+  return (await sumOf(bytes)) === file.headers.get(SUM) ? bytes : null;
+}
+async function keepIn(kept: Cache, url: string, bytes: ArrayBuffer): Promise<void> {
+  await kept.put(url, new Response(bytes, { headers: { [SUM]: await sumOf(bytes) } }));
+}
+
 /** The bytes of a model: downloaded once, and after that from this phone. */
 export function modelFile(url: string): Promise<ArrayBuffer> {
   const before = here.get(url);
@@ -30,7 +46,7 @@ export function modelFile(url: string): Promise<ArrayBuffer> {
 
 async function read(url: string): Promise<ArrayBuffer> {
   const kept = await store();
-  const saved = kept && (await within(kept.match(url).then((file) => file?.arrayBuffer() ?? null)));
+  const saved = kept && (await within(keptIn(kept, url)));
   if (saved) {
     here.delete(url);
     return saved;
@@ -42,10 +58,11 @@ async function read(url: string): Promise<ArrayBuffer> {
   if (!res.ok) throw new Error(`could not load the model from ${url}: HTTP ${res.status}`);
   const bytes = await res.arrayBuffer();
   // Nobody has to wait for this.
-  kept?.put(url, new Response(bytes)).then(
-    () => here.delete(url),
-    () => undefined,
-  );
+  if (kept)
+    keepIn(kept, url, bytes).then(
+      () => here.delete(url),
+      () => undefined,
+    );
   return bytes;
 }
 

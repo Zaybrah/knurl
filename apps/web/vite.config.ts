@@ -105,7 +105,7 @@ export default defineConfig({
         // Takes over at once and reloads pages the previous version controlled (see public/sw-reload.js).
         skipWaiting: true,
         clientsClaim: true,
-        importScripts: ["sw-reload.js"],
+        importScripts: ["sw-reload.js", "sw-files.js"],
         // Only for the camera model, and large; and what only the owner of the server and their phones use. Fetched
         // when used, never precached.
         globIgnores: ["ort/**", "models/**", "assets/Training*", "assets/training*"],
