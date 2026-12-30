@@ -29,7 +29,7 @@ Of 46 boards that hang straight, 12 get the question often or always, because th
 
 ## A phone that sags
 
-On the first real evening the phone sagged on its stand, about 1 mm a minute on the board. After an hour or so the board stood at the edge of the 10 mm that the page allowed, and trembled across it. Each time it was over the edge a check was asked for, and one look later it was back. So the second model was loaded 25 times in a minute, for nothing. A bit further, and the page would have asked which number is the 20 in the middle of the game.
+On the first real evening the phone sagged on its stand, about 1 mm a minute on the board. After a while the board stood at the edge of the 10 mm that the page allowed, and trembled across it. Each time it was over the edge a check was asked for, and one look later it was back. So the second model was loaded 25 times in a minute, for nothing. A bit further, and the page would have asked which number is the 20 in the middle of the game.
 
 - **The place where it counts goes along with the board, at most 5 mm a minute,** and only while the board is in view. Somebody who turns the phone, also slowly in five minutes, is far faster than that. Then the page checks first, as before.
 - **After 10 mm it checks again, beside the counting,** one look at a time between the others. When it isn't sure it goes on, and tries again after a minute. When it finds another 20 it stops and asks. When the phone moved in the meantime, that check doesn't count and begins anew.

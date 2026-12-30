@@ -1151,8 +1151,8 @@ describe("Tips that don't count", () => {
 describe("whether a second model takes the same number for the 20", () => {
   /** How far each copy was turned, in degrees. */
   let turns: number[] = [];
-  /** Which model looked at which picture. */
-  let runs: { by: "first" | "second"; picture: number | undefined }[] = [];
+  /** Which model looked at which picture, and where two places beside the bull were in what it saw. */
+  let runs: { by: "first" | "second"; picture: number | undefined; saw: Point[] }[] = [];
 
   /** It knows where each point of the camera's picture is on it, also when that came by way of another canvas. */
   class Canvas {
@@ -1188,13 +1188,14 @@ describe("whether a second model takes the same number for the 20", () => {
           };
           this.picture = from.picture;
           this.turned = (a * 180) / Math.PI;
-          drawnOn = this;
+          draws(this);
         },
         getImageData: () => ({ data: new Uint8ClampedArray(4 * INPUT * INPUT) }),
       };
     };
   }
   let drawnOn: Canvas;
+  const draws = (on: Canvas) => (drawnOn = on);
 
   /**
    * Two models that hold on to the real 20 for as long as that is at most `keeps` degrees from the top, the second one much
@@ -1208,7 +1209,8 @@ describe("whether a second model takes the same number for the 20", () => {
     const run = () => {
       const { turned: turn, picture } = drawnOn;
       if (turn !== 0) turns.push(turn);
-      runs.push({ by: holds === keeps ? "first" : "second", picture });
+      const saw = [100, 300].map((x) => drawnOn.at({ x: W / 2 + x, y: H / 2 }));
+      runs.push({ by: holds === keeps ? "first" : "second", picture, saw });
       const hangs = roll + turn;
       const from = Math.abs(hangs) <= holds ? 0 : -36 * Math.ceil((hangs - 15) / 36);
       const points = seen(0, 0.6, { roll: roll + from }).map(drawnOn.at);
@@ -1316,7 +1318,11 @@ describe("whether a second model takes the same number for the 20", () => {
       [90, 15],
     ])("finds the same as one that holds up the counting: board at %i degrees", async (roll, keeps) => {
       const { d, r, second, check } = await looking(roll, keeps);
+      const saw = () => runs.splice(0).flatMap((x) => (x.by === "second" ? x.saw : []));
+      const usual = saw();
       const beside = await d.checkTwenty(r, second, { frame, beside: true });
+      // It gets the same part of the picture, as large as always.
+      saw().forEach((p, i) => expect(Math.hypot(p.x - usual[i]!.x, p.y - usual[i]!.y)).toBeLessThan(1));
       const near = (all: (number | null)[]) => all.map((n) => (n === null ? null : (expect.closeTo(n, 0) as number)));
       expect(beside).toEqual({ ...check, turned: near(check.turned), sure: near(check.sure) });
     });

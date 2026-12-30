@@ -121,7 +121,17 @@ function page(finds: (place: BoardPlace) => TwentyCheck, kept: { now: KeptTwenty
     return out;
   };
   const checks = () => notes.filter((n) => "agrees" in n);
-  return { twenty, notes, is, look, watch, checks, kept, asks: () => twenty.current().doubts, isBeside: () => beside !== null };
+  return {
+    twenty,
+    notes,
+    is,
+    look,
+    watch,
+    checks,
+    kept,
+    asks: () => twenty.current().doubts,
+    isBeside: () => beside !== null,
+  };
 }
 /** Somebody pressed "20" on this page. */
 async function pressed(p: ReturnType<typeof page>, at = board()) {
@@ -326,7 +336,12 @@ it("doesn't believe a check beside the counting when the phone moved meanwhile, 
   // Away, and back in the same place before the check is done.
   await p.watch(400, () => board(0, 25, -12));
   while (p.isBeside()) await p.look(place);
-  expect(p.checks().slice(checks).filter((c) => c.beside)).toEqual([]);
+  expect(
+    p
+      .checks()
+      .slice(checks)
+      .filter((c) => c.beside),
+  ).toEqual([]);
   // It isn't approved, so it begins anew.
   await p.watch(8000, () => place);
   expect(p.checks().slice(checks)).toEqual([expect.objectContaining({ beside: true, agrees: true })]);

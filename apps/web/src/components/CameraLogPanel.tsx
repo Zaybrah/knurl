@@ -104,8 +104,8 @@ export function CameraLogPanel({
         <p className="muted">
           Helps find out why a dart was scored wrong, and improve the camera. It records the darts the camera saw and
           when, where the board was in the picture, how large that picture is and can be, what this phone sent, the
-          score and what people changed in it, and how fast the camera works on this phone. No pictures or names.{" "}
-          {GOES[goes]}
+          score and what people changed in it, how fast the camera works on this phone, and whether the browser closed
+          this page by itself. No pictures or names. {GOES[goes]}
         </p>
         {(goes !== "along" || byHand) && (
           <p className="muted">{recording ? "Recording. It continues if this page reloads." : "Recording is off."}</p>

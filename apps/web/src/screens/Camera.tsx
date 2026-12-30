@@ -42,6 +42,7 @@ import { whichBoard } from "../whichBoard";
 import { cameraAllowed } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { useFixDart } from "../useFixDart";
+import { forgetOldNotes, keepOpenNote } from "../openNote";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
@@ -253,7 +254,7 @@ export function Camera({ code }: { code: string }) {
             if (counts) emptyFirst.look(result);
             const { width, height } = result.frame;
             const sizes = () => ({ now: sizeNow(video), most: sizeAtMost(video) });
-            logs.frame(result, width, height, sizes, model.wasLoadedAnew());
+            logs.frame(result, width, height, sizes, model.wasLoadedAnew(), model.runs());
           },
           (result, video, frame, counts) => {
             drawn.seen(result, result.frame, video.clientWidth / result.frame.width);
@@ -300,6 +301,12 @@ export function Camera({ code }: { code: string }) {
       extra,
     ],
   );
+  useEffect(() => forgetOldNotes(), []);
+  useEffect(() => {
+    if (!useModel) return;
+    const doing = () => (extra.isLoading ? "check-loads" : extra.ready ? "check" : model.doing());
+    return keepOpenNote(doing, model.looks, logs.lostPage);
+  }, [useModel, extra, model, logs]);
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
   // the next player's visit or skipping a player.
