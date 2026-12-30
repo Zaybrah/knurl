@@ -339,8 +339,10 @@ export function cameraModelDetector(
             says === "check" ? await checkTwenty(loaded, r, stopped, busy).catch(failed) : says === "counts";
           // It is only there for the check. One that was loaded for nothing closes by itself: the board can be back in its
           // old place, and leave it again at once.
-          if (says === "check" && counts) extra?.close();
-          else if (counts && r.boardFound) void checkBeside(loaded, r, stopped);
+          if (counts && r.boardFound) {
+            if (twenty.wasAsked() || says === "check") extra?.close();
+            else void checkBeside(loaded, r, stopped);
+          }
           lastFrame = Date.now();
           looked++;
           onFrame(r, video, loaded.lookedAt, counts);
