@@ -82,6 +82,35 @@ test("a game's log arrives by itself, without a sign, and says nothing about who
   await p.ctx.close();
 });
 
+test("the log says that the browser closed the last page by itself, and not that somebody reloaded it", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const p = await trainingPhone(browser, { logs: true });
+  await p.go();
+  await expect.poll(p.darts, { timeout: 15_000 }).toBe(1);
+  await p.go(true);
+  // In the first minutes a part goes every 5 seconds.
+  const count = async (type: string) => (await lines()).filter((l) => l.type === type).length;
+  await expect.poll(() => count("start"), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  await p.camera.waitForTimeout(4000);
+  expect(await count("lost")).toBe(0);
+
+  const gone = new Promise((resolve) => p.camera.once("crash", resolve));
+  const cdp = await p.ctx.newCDPSession(p.camera);
+  void cdp.send("Page.crash" as "Page.close").catch(() => undefined);
+  await gone;
+  const next = await p.ctx.newPage();
+  await next.goto(p.camera.url());
+  await expect.poll(() => count("lost"), { timeout: 30_000 }).toBe(1);
+  const lost = (await lines()).find((l) => l.type === "lost") as unknown as Record<string, number | string>;
+  expect(lost).toMatchObject({ doing: "looking", soon: 1 });
+  expect(lost["after"]).toBeGreaterThan(3000);
+  expect(lost["after"]).toBeLessThan(60_000);
+  expect(lost["looks"]).toBeGreaterThan(5);
+  await p.ctx.close();
+});
+
 test("a phone that was on before is asked once, and sends no log until someone says yes", async ({ browser }) => {
   test.setTimeout(120_000);
   const p = await trainingPhone(browser, { viewport: { width: 320, height: 568 } });

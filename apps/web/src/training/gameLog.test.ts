@@ -86,6 +86,45 @@ it("makes one log for each game: from how it stood to the state that says that i
   expect(p.says).toEqual([true, false, true, false]);
 });
 
+it("sends a part every 5 seconds in the first 2 minutes of the page, and after that every 30", async () => {
+  const p = phone();
+  const opened = p.at.now;
+  p.log.received(game("g1", 1));
+  /** At which second each part was made. */
+  const parts: number[] = [];
+  for (let s = 0; s < 240; s++) {
+    const before = p.sent.length;
+    p.at.now = opened + 1000 * s;
+    p.frame();
+    await new Promise((r) => setTimeout(r, 0));
+    if (p.sent.length > before) parts.push(s);
+  }
+  const gaps = parts.map((s, i) => s - (parts[i - 1] ?? 0));
+  const soon = parts.filter((s) => s < 120).length;
+  expect(soon).toBeGreaterThanOrEqual(20);
+  expect(Math.max(...gaps.slice(0, soon))).toBeLessThanOrEqual(6);
+  expect(Math.min(...gaps.slice(soon + 1))).toBeGreaterThanOrEqual(29);
+});
+
+it("says in the first log that the last page ended without a goodbye", async () => {
+  const lost = { after: 22_800, doing: "looking", looks: 190, ago: 600, soon: 1 } as const;
+  const p = phone();
+  p.log.lostPage(lost);
+  p.log.received(game("g1", 1));
+  p.frame();
+  p.log.received(game("g2", 2));
+  p.frame();
+  p.log.end();
+  // It heard of it during a game.
+  const q = phone();
+  q.log.received(game("g1", 1));
+  q.frame();
+  q.log.lostPage(lost);
+  q.log.end();
+  const types = async (x: typeof p) => (await x.parts()).map((part) => part.filter((t) => t === "lost").length);
+  expect([await types(p), await types(q)]).toEqual([[1, 0], [1]]);
+});
+
 it("ends the log of a game when another one takes its place", async () => {
   const p = phone();
   p.log.received(game("g1", 1));
@@ -118,6 +157,7 @@ it("makes nothing without a yes, or when there is nowhere for it to go, and ends
 
 it("sends a part every half a minute, or when it is large, and the rest when the page may close", async () => {
   const p = phone();
+  p.at.now += 120_000;
   p.log.received(game("g1", 1));
   p.frame();
   p.at.now += 29_000;

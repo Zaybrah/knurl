@@ -15,6 +15,7 @@ import { GameResult } from "../components/GameResult";
 import { HowItStands } from "../components/HowItStands";
 import { IsThisThe20 } from "../components/IsThisThe20";
 import { MeasurePanel, wantsToMeasure } from "../components/MeasurePanel";
+import { RuntimeLine } from "../components/RuntimeLine";
 import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { SaidTwenty } from "../components/SaidTwenty";
@@ -452,6 +453,7 @@ export function CameraModelPage({
                 }
               />
             )}
+            {useModel && <RuntimeLine />}
             {!lightTip && (
               <div className="light-tip">
                 <p className="muted">The tip about light is off on this phone.</p>
