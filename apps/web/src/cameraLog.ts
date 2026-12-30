@@ -227,11 +227,14 @@ export class CameraLog {
     const slant = round(n.slant, 1);
     if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : n.said, slant });
     if ("none" in n) return this.write({ type: "twenty", what: "none", slant, why: n.none });
-    const { agrees, why, counts, kept, ms, loadMs, on } = n;
+    if (!("agrees" in n))
+      return this.write({ type: "twenty", what: n.sagged ? "sagged" : "follows", slant, mm: round(n.mm, 1) });
+    const { agrees, why, counts, kept, beside, mm, ms, loadMs, on } = n;
     this.write({
       ...{ type: "twenty", what: "check", slant, turned: n.turned.map((t) => t && round(t, 1)) },
       ...(n.sure.length > 0 && { sure: n.sure.map((s) => s && round(s, 2)) }),
-      ...{ agrees, ...(why && { why }), counts, ...(kept && { kept }) },
+      ...{ agrees, ...(why && { why }), counts, ...(kept && { kept }), ...(beside && { beside }) },
+      ...(mm !== undefined && { mm: round(mm, 1) }),
       ...(ms !== undefined && { ms }),
       ...(loadMs !== undefined && { loadMs }),
       ...(on !== undefined && { on }),

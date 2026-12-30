@@ -90,6 +90,10 @@ async function everything(): Promise<string> {
     ...{ ms: 812, loadMs: 2100, on: "webgpu" },
   });
   log.twenty({ slant: 1.4, turned: [1.5], sure: [0.9], agrees: false, why: "steady", counts: true, kept: true });
+  const beside = { counts: true, beside: true, mm: 10.4 } as const;
+  log.twenty({ slant: 1.4, turned: [1.5], sure: [0.9], agrees: true, ...beside });
+  log.twenty({ slant: 1.4, mm: 4.2 });
+  log.twenty({ slant: 1.4, mm: 30.2, sagged: true });
   log.twenty({ slant: 1.4, said: "20" });
   log.twenty({ slant: 1.4, said: "another" });
   log.twenty({ slant: 1.4, said: "again" });

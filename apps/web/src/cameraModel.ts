@@ -148,7 +148,7 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * and that frame itself, for as long as the call lasts and until the events that follow from it. `counts`: false while
  * it isn't sure where the 20 is (see Twenty). `onPicture` is called when the picture is taken that it looks at: the game
  * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts). `extra`: checks the 20. Without
- * it only a person can say that it is right.
+ * it only a person can say that it is right. `between`: no turn is going on, so people can be asked something.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
@@ -157,6 +157,7 @@ export function cameraModelDetector(
   twenty: Twenty = new Twenty(),
   board: () => BoardChoice = () => "any",
   extra: ExtraCheck | null = null,
+  between: () => boolean = () => true,
 ): CameraModelDetector {
   // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
@@ -198,6 +199,32 @@ export function cameraModelDetector(
       // When its model failed, that says so itself.
       if (extra?.ready) reportModelError("checking the 20", loaded?.on ?? by.backend, e);
       return twenty.unchecked(performance.now(), extra?.ready ? "failed" : (extra?.current() ?? null));
+    }
+  };
+  let isBeside = false;
+  /** Beside the counting, for a phone that sags (see Twenty). When it can't be done now, it is tried again later. */
+  const checkBeside = async (
+    by: ModelDetector,
+    r: DetectionResult,
+    stopped: (() => boolean) | undefined,
+  ): Promise<void> => {
+    const from = performance.now();
+    if (isBeside || !extra || !twenty.wantsBeside(from)) return;
+    if (!extra.ready) return extra.prepare(by.backend as Backend);
+    const { loaded } = extra;
+    if (!loaded) return;
+    twenty.besideBegins(from);
+    isBeside = true;
+    try {
+      const check = await by.checkTwenty(r, extra.run, { beside: true, ...(stopped && { stopped }) });
+      extra.worked();
+      const times = { ms: Math.round(performance.now() - from), on: loaded.on, loadMs: loaded.ms };
+      twenty.checkedBeside({ ...check, ...(check.turned.length > 0 && times) });
+    } catch {
+      // The camera stopped, or its model failed, which says so itself.
+    } finally {
+      isBeside = false;
+      extra.close();
     }
   };
   const load = async () => {
@@ -259,13 +286,16 @@ export function cameraModelDetector(
             .catch(failed);
           busy?.();
           if (r.other) twenty.otherBoard();
-          const says = twenty.look(r, performance.now());
+          const isBetween = emptyFrames >= EMPTY_FRAMES && between();
+          const says = twenty.look({ ...r, between: isBetween }, performance.now());
           // Somebody said that this is our board: before that it only waits.
           if (r.elsewhere && says !== "waits") loaded.takeThisBoard();
           const counts =
             says === "check" ? await checkTwenty(loaded, r, stopped, busy).catch(failed) : says === "counts";
-          // It is only there for the check.
-          if (counts && r.boardFound) extra?.close();
+          // It is only there for the check. One that was loaded for nothing closes by itself: the board can be back in its
+          // old place, and leave it again at once.
+          if (says === "check" && counts) extra?.close();
+          else if (counts && r.boardFound) void checkBeside(loaded, r, stopped);
           lastFrame = Date.now();
           onFrame(r, video, loaded.lookedAt, counts);
           if (!counts) return null;

@@ -2,7 +2,7 @@
 // Imported into the generated service worker (vite.config.ts, workbox.importScripts).
 // ONNX Runtime's files are large and never change, so the server lets browsers keep them for a year. Not every browser does:
 // an iPhone downloaded them each time that the camera page was opened. Then they are kept here, where that phone does keep
-// them. A browser that keeps them itself goes first: Chromium keeps its compiled copy with them, and starts faster from it.
+// them. A browser that keeps them itself gets no copy here: Chromium keeps its compiled copy with them, and starts faster.
 // Each step may fail or never answer, and then the file is simply downloaded.
 const KEPT_FILES = "knurl-onnx-runtime";
 const SUM = "x-knurl-sha256";
@@ -54,7 +54,8 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin || !url.pathname.startsWith("/ort/")) return;
   event.respondWith(
     (async () => {
-      const there = await inTime(ownCopy(url.href).then((own) => own ?? keptCopy(url.href)));
+      // Ours first: Safari asks the network for its own copy, and with Wi-Fi that has no internet that never ends.
+      const there = (await inTime(keptCopy(url.href))) ?? (await inTime(ownCopy(url.href)));
       if (there) return there;
       const file = await fetch(url.href);
       if (file.ok) event.waitUntil(keepCopy(url.href, file.clone()).catch(() => undefined));

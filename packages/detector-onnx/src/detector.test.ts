@@ -1151,6 +1151,50 @@ describe("Tips that don't count", () => {
 describe("whether a second model takes the same number for the 20", () => {
   /** How far each copy was turned, in degrees. */
   let turns: number[] = [];
+  /** Which model looked at which picture. */
+  let runs: { by: "first" | "second"; picture: number | undefined }[] = [];
+
+  /** It knows where each point of the camera's picture is on it, also when that came by way of another canvas. */
+  class Canvas {
+    picture: number | undefined;
+    turned = 0;
+    at = (p: Point): Point => p;
+    constructor(
+      public width: number,
+      public height: number,
+    ) {
+      canvases.push(this);
+    }
+    getContext = () => {
+      let turn = 0;
+      return {
+        fillRect: () => {},
+        clearRect: () => {},
+        save: () => {},
+        restore: () => (turn = 0),
+        translate: () => {},
+        rotate: (a: number) => (turn = a),
+        drawImage: (from: Canvas, ...to: number[]) => {
+          const before = from.at ?? ((p: Point) => p);
+          const [sx, sy, sw, sh, x, y, w, h] = (to.length === 8 ? to : [0, 0, from.width, from.height, ...to]) as [
+            ...[number, number, number, number],
+            ...[number, number, number, number],
+          ];
+          const [a, middle] = [turn, turn === 0 ? 0 : this.width / 2];
+          this.at = (p) => {
+            const q = before(p);
+            const [u, v] = [((q.x - sx) * w) / sw + x, ((q.y - sy) * h) / sh + y];
+            return { x: middle + u * Math.cos(a) - v * Math.sin(a), y: middle + u * Math.sin(a) + v * Math.cos(a) };
+          };
+          this.picture = from.picture;
+          this.turned = (a * 180) / Math.PI;
+          drawnOn = this;
+        },
+        getImageData: () => ({ data: new Uint8ClampedArray(4 * INPUT * INPUT) }),
+      };
+    };
+  }
+  let drawnOn: Canvas;
 
   /**
    * Two models that hold on to the real 20 for as long as that is at most `keeps` degrees from the top, the second one much
@@ -1158,47 +1202,16 @@ describe("whether a second model takes the same number for the 20", () => {
    * halfway, as the real ones.
    */
   async function looking(roll: number, keeps: number) {
-    let [turn, drawn, holds] = [0, [] as number[], keeps];
-    vi.stubGlobal(
-      "OffscreenCanvas",
-      class {
-        constructor(
-          public width: number,
-          public height: number,
-        ) {}
-        getContext = () => ({
-          fillRect: () => {},
-          clearRect: () => {},
-          save: () => {},
-          restore: () => {},
-          translate: () => {},
-          rotate: (a: number) => (turn = (a * 180) / Math.PI),
-          drawImage: (_: unknown, ...at: number[]) => (drawn = at),
-          getImageData: () => ({ data: new Uint8ClampedArray(4 * INPUT * INPUT) }),
-        });
-      },
-    );
+    let holds = keeps;
+    vi.stubGlobal("OffscreenCanvas", Canvas);
     const g = INPUT / 4;
     const run = () => {
-      const [x, y, size] = drawn as [number, number, number, number];
-      // A turned copy is drawn as the whole picture, around the middle of the square.
-      const scale = turn === 0 ? INPUT / size : size / W;
-      const at = (p: Point) =>
-        turn === 0 ? { x: (p.x - x) * scale, y: (p.y - y) * scale } : { x: p.x * scale + x, y: p.y * scale + y };
+      const { turned: turn, picture } = drawnOn;
       if (turn !== 0) turns.push(turn);
+      runs.push({ by: holds === keeps ? "first" : "second", picture });
       const hangs = roll + turn;
       const from = Math.abs(hangs) <= holds ? 0 : -36 * Math.ceil((hangs - 15) / 36);
-      const points = seen(0, 0.6, { roll: roll + from })
-        .map(at)
-        .map((p) => {
-          if (turn === 0) return p;
-          const a = (turn * Math.PI) / 180;
-          return {
-            x: INPUT / 2 + p.x * Math.cos(a) - p.y * Math.sin(a),
-            y: INPUT / 2 + p.x * Math.sin(a) + p.y * Math.cos(a),
-          };
-        });
-      turn = 0;
+      const points = seen(0, 0.6, { roll: roll + from }).map(drawnOn.at);
       const [peaks, offsets] = [new Float32Array(5 * g * g), new Float32Array(2 * g * g)];
       points.forEach((p, c) => {
         const [i, j] = [Math.floor(p.x / 4), Math.floor(p.y / 4)];
@@ -1223,7 +1236,7 @@ describe("whether a second model takes the same number for the 20", () => {
     };
     return { d, r, second, check: await d.checkTwenty(r, second, { frame }) };
   }
-  beforeEach(() => (turns = []));
+  beforeEach(() => ([turns, runs] = [[], []]));
 
   it.each([3, 8, -8])("turns the picture so that the 20 is where it should be: board at %i degrees", async (roll) => {
     const { check } = await looking(roll, 25);
@@ -1286,5 +1299,87 @@ describe("whether a second model takes the same number for the 20", () => {
   it("gives up when the camera stops meanwhile", async () => {
     const { d, r, second } = await looking(4, 25);
     await expect(d.checkTwenty(r, second, { frame, stopped: () => true })).rejects.toThrow("stopped");
+  });
+
+  describe("beside the counting", () => {
+    /** The most looks of the second model in a row. */
+    const inARow = () => Math.max(...runs.map((_, i) => runs.slice(i).findIndex((r) => r.by === "first")));
+    /** A picture that changes, as that of a video. */
+    const changing = () => Object.assign(new Canvas(W, H), { picture: 1 });
+    const asFrame = (c: Canvas) => c as unknown as OffscreenCanvas;
+
+    it.each([
+      [4, 25],
+      [-8, 25],
+      [30, 15],
+      [178, 15],
+      [90, 15],
+    ])("finds the same as one that holds up the counting: board at %i degrees", async (roll, keeps) => {
+      const { d, r, second, check } = await looking(roll, keeps);
+      const beside = await d.checkTwenty(r, second, { frame, beside: true });
+      const near = (all: (number | null)[]) => all.map((n) => (n === null ? null : (expect.closeTo(n, 0) as number)));
+      expect(beside).toEqual({ ...check, turned: near(check.turned), sure: near(check.sure) });
+    });
+
+    it("lets the camera look between its own looks", async () => {
+      const { d, r, second } = await looking(4, 25);
+      const during = async (beside: boolean) => {
+        runs = [];
+        let isDone = false;
+        const check = d.checkTwenty(r, second, { frame, beside }).finally(() => (isDone = true));
+        while (!isDone) await d.detect(frame);
+        expect((await check).agrees).toBe(true);
+        expect(runs.filter((x) => x.by === "second")).toHaveLength(6);
+        return inARow();
+      };
+      expect([await during(true), await during(false)]).toEqual([1, 6]);
+    });
+
+    it("goes on with the picture that it began with, which it lets go of at the end", async () => {
+      const { d, second } = await looking(4, 25);
+      const video = changing();
+      const r = await d.detect(asFrame(video));
+      const before = canvases.length;
+      const check = d.checkTwenty(r, second, { beside: true });
+      runs = [];
+      video.picture = 2;
+      while (runs.filter((x) => x.by === "second").length < 6) await d.detect(asFrame(video));
+      await check;
+      const by = (who: string) => new Set(runs.filter((x) => x.by === who).map((x) => x.picture));
+      expect([by("second"), by("first")]).toEqual([new Set([1]), new Set([2])]);
+      expect(canvases.slice(before).map((c) => c.width)).toEqual([0]);
+    });
+
+    it("copies no more of a large picture than its looks need", async () => {
+      const { d, r, second } = await looking(4, 25);
+      const before = canvases.length;
+      const check = d.checkTwenty(r, second, { frame, beside: true });
+      const [copy] = canvases.slice(before);
+      expect(copy!.width).toBeGreaterThan(INPUT);
+      expect(copy!.width).toBeLessThanOrEqual(2 * INPUT);
+      expect(copy!.height).toBe(copy!.width);
+      await check;
+    });
+
+    it("gives up when the camera stops, and lets go of its picture then too", async () => {
+      const { d, r, second } = await looking(4, 25);
+      const before = canvases.length;
+      runs = [];
+      const stopped = () => runs.length >= 2;
+      await expect(d.checkTwenty(r, second, { frame, beside: true, stopped })).rejects.toThrow("stopped");
+      expect(runs).toHaveLength(2);
+      expect(canvases.slice(before).map((c) => c.width)).toEqual([0]);
+      // The next look isn't held up by it.
+      expect((await d.detect(frame)).boardFound).toBe(true);
+    });
+
+    it("needs a board and a second model, and copies nothing without", async () => {
+      const { d, r, second } = await looking(4, 25);
+      const before = canvases.length;
+      await expect(d.checkTwenty(r, null, { frame, beside: true })).rejects.toThrow("no second model");
+      const none = { ...r, boardFound: false };
+      await expect(d.checkTwenty(none, second, { frame, beside: true })).rejects.toThrow("no board");
+      expect(canvases).toHaveLength(before);
+    });
   });
 });

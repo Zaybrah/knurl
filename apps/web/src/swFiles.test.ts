@@ -117,9 +117,6 @@ it("leaves it to a browser that keeps it itself, and has no second copy then", a
   await ask(WASM);
   await ask(WASM);
   expect([downloads.length, kept.size]).toEqual([2, 1]);
-  // It goes first again when it has it again: it can have a compiled copy with it.
-  own.add(WASM);
-  expect(await ask(WASM)).toBe("from the browser");
 });
 
 it("downloads it again when our copy isn't the same any more", async () => {
@@ -128,6 +125,16 @@ it("downloads it again when our copy isn't the same any more", async () => {
   expect(await ask(WASM)).toBe("the file");
   expect(await ask(WASM)).toBe("the file");
   expect(downloads).toHaveLength(2);
+});
+
+it("doesn't wait for the network when it has a copy", async () => {
+  asksServer = true;
+  await ask(WASM);
+  // Wi-Fi without internet, just after the service worker started.
+  start();
+  hangs = { own: true };
+  expect(await ask(WASM)).toBe("the file");
+  expect(downloads).toHaveLength(1);
 });
 
 it("throws away the files of another version, and keeps the others", async () => {
@@ -147,7 +154,7 @@ it("goes on without a storage that never answers", async () => {
   vi.useFakeTimers();
   hangs = { own: true, open: true };
   const file = ask(WASM);
-  await vi.advanceTimersByTimeAsync(4999);
+  await vi.advanceTimersByTimeAsync(9999);
   expect(downloads).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
   expect(downloads).toEqual([WASM]);

@@ -575,6 +575,9 @@ it("records whether the camera was sure where the 20 is, and that a person said 
   log.twenty({ slant: 1.234, said: "20" });
   log.twenty({ slant: 1.234, said: "another" });
   log.twenty({ slant: 1.234, said: "again" });
+  log.twenty({ slant: 1.234, mm: 4.25 });
+  log.twenty({ slant: 1.234, mm: 30.04, sagged: true });
+  log.twenty({ slant: 1.234, turned: [1.26], sure: [], agrees: true, counts: true, beside: true, mm: 10.44 });
   log.twenty({ slant: 1.234, none: "slow" });
   log.twenty({
     ...{ slant: 1.234, turned: [40.04], sure: [0.876], agrees: false, why: "another", counts: false },
@@ -585,6 +588,19 @@ it("records whether the camera was sure where the 20 is, and that a person said 
     { t: 5000, type: "twenty", what: "said", slant: 1.2 },
     { t: 5000, type: "twenty", what: "another", slant: 1.2 },
     { t: 5000, type: "twenty", what: "again", slant: 1.2 },
+    { t: 5000, type: "twenty", what: "follows", slant: 1.2, mm: 4.3 },
+    { t: 5000, type: "twenty", what: "sagged", slant: 1.2, mm: 30 },
+    {
+      t: 5000,
+      type: "twenty",
+      what: "check",
+      slant: 1.2,
+      turned: [1.3],
+      agrees: true,
+      counts: true,
+      beside: true,
+      mm: 10.4,
+    },
     { t: 5000, type: "twenty", what: "none", slant: 1.2, why: "slow" },
     {
       ...{ t: 5000, type: "twenty", what: "check", slant: 1.2, turned: [40], sure: [0.88], agrees: false },
