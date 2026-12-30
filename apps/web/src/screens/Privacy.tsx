@@ -78,7 +78,7 @@ export function Privacy() {
           12 hours: where the board was in the picture, what the check found, and when. No picture. After that it isn't
           used any more, and it's deleted the next time the camera page opens. The app's own files are cached, so it
           starts quickly and keeps working offline. A camera phone also keeps the two models and what runs them, so it
-          downloads them only once. That takes up to about 55 MB.
+          downloads them only once. That takes up to about 87 MB.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at

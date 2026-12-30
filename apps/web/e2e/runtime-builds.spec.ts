@@ -49,6 +49,32 @@ test("uses the usual build, and downloads no other one", async ({ browser }) => 
   await p.ctx.close();
 });
 
+test("loads nothing while a new version of Knurl is being installed, says so, and starts when that takes too long", async ({
+  browser,
+}) => {
+  const p = await open(browser, "");
+  await p.ctx.addInitScript(() => {
+    const installing = Object.assign(new EventTarget(), { state: "installing" });
+    const registration = { installing, waiting: null, update: () => Promise.resolve() };
+    const workers = ServiceWorkerContainer.prototype;
+    Object.defineProperty(workers, "controller", { get: () => ({}) });
+    workers.getRegistration = () => Promise.resolve(registration as unknown as ServiceWorkerRegistration);
+  });
+  const says = p.camera.getByText("Updating Knurl. The page reloads by itself in a few seconds.");
+  p.forget();
+  await p.camera.reload();
+  await expect(says).toBeVisible();
+  await expect(p.status).toHaveText("Starting");
+  await noProblems(p.camera, "updating");
+  await shot(p.camera, "updating-320");
+  await p.camera.waitForTimeout(4000);
+  await expect(says).toBeVisible();
+  expect(p.builds()).toEqual([]);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await expect(says).toHaveCount(0);
+  await p.ctx.close();
+});
+
 for (const [build, files] of [
   ["asyncify", "asyncify"],
   ["plain", "plain"],

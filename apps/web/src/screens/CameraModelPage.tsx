@@ -49,6 +49,7 @@ import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
 import { savedLightTip, saveLightTip } from "../lightTip";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
+import { useUpdating } from "../newVersion";
 import { NOT_ADDED_MS, stillMissing } from "../notAdded";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { Spot } from "../spotHints";
@@ -658,6 +659,7 @@ const AIM_TEXT: Partial<Record<ShownStatus, string>> = {
   starting: "Getting the camera ready. The first time, this downloads about 31 MB.",
 };
 const CHECKS = "Checking which number is the 20.";
+const UPDATING = "Updating Knurl. The page reloads by itself in a few seconds.";
 
 interface Aiming {
   status: ShownStatus;
@@ -668,7 +670,8 @@ interface Aiming {
 }
 
 function Aim({ status, checks, ...rest }: Aiming & { checks: boolean }) {
-  const text = checks && status === "starting" ? CHECKS : AIM_TEXT[status];
+  const starting = useUpdating() ? UPDATING : checks ? CHECKS : AIM_TEXT.starting;
+  const text = status === "starting" ? starting : AIM_TEXT[status];
   const instruction = text ? <p>{text}</p> : null;
   return (
     <ErrorBoundary instead={instruction}>
