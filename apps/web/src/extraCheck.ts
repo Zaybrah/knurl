@@ -99,6 +99,10 @@ export class ExtraCheck {
     return this.loaded !== null;
   }
 
+  get isLoading(): boolean {
+    return this.round !== null && this.loaded === null;
+  }
+
   /** Loads it, unless it is there or can't be used now. `on`: what runs the first model. */
   prepare(on: Backend): void {
     // A browser often closes a page that nobody sees, and the note would blame the check for that.

@@ -96,6 +96,7 @@ function start({
         allow: (a: boolean, f = false) => void (allowed.push(a), follows.push(!a && f)),
       },
       log: {
+        lostPage: say("log lost"),
         frame: say("log frame"),
         received: ({ type, seq }: { type: string; seq?: number }) =>
           void said.push(`log ${type}${seq === undefined ? "" : ` ${seq}`}`),
@@ -877,6 +878,21 @@ describe("the camera log", () => {
     expect(heard()).toEqual(["log state 3"]);
     await t.training.turn(true);
     expect(heard()).toEqual(["log state 4"]);
+  });
+
+  it("hears once that the last page ended without a goodbye, also before its code was loaded", async () => {
+    const lost = { after: 22_800, doing: "looking", looks: 190, ago: 600, soon: 1 } as const;
+    const heard = (t: ReturnType<typeof start>) => t.said.filter((s) => s === "log lost").length;
+    const early = start();
+    early.training.log.lostPage(lost);
+    await early.training.start();
+    await early.training.turn(false);
+    await early.training.turn(true);
+    expect(heard(early)).toBe(1);
+    const later = start();
+    await later.training.start();
+    later.training.log.lostPage(lost);
+    expect(heard(later)).toBe(1);
   });
 
   it("knows at which board it is before its code was loaded", async () => {

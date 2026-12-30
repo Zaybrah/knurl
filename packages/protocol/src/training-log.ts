@@ -39,6 +39,8 @@ const tip = z.tuple([n, n, SegmentSchema, n]);
 const dart = z.object({ segment: SegmentSchema, x: n.optional(), y: n.optional(), confidence: n.optional() });
 const op = count.optional();
 const source = z.enum(["manual", "knurl-onnx", "other"]).optional();
+/** Of ONNX Runtime. */
+const build = z.enum(["asyncify", "jspi", "plain"]).optional();
 const queued = { op, expect: z.object({ turn: count, darts: count }).optional() };
 
 const cause = z.discriminatedUnion("type", [
@@ -59,6 +61,11 @@ const line = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
 export const LogLineSchema = z.discriminatedUnion("type", [
   line("start", { format: count, version: AppVersionSchema.optional(), model: ModelFileSchema.optional() }),
   line("stop", {}),
+  /** The last camera page on this phone ended without being closed or put away. */
+  line("lost", {
+    ...{ after: count, doing: z.enum(["runtime", "model", "looking", "check-loads", "check"]), looks: count },
+    ...{ ago: count, soon: count },
+  }),
   line("camera", {
     ...{ width: count, height: count, fps: n.optional() },
     ...{
@@ -68,6 +75,10 @@ export const LogLineSchema = z.discriminatedUnion("type", [
       backend: z.enum(["webgpu", "wasm"]),
       /** ONNX Runtime broke, and was loaded anew. */
       anew: z.literal(true).optional(),
+      build,
+      /** The build that the page was asked to use, and why it isn't that one. */
+      instead: build,
+      why: z.enum(["browser", "start", "broke"]).optional(),
     },
   }),
   line("board", { points: z.array(point).length(4) }),

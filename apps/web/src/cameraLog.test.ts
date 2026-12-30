@@ -593,6 +593,21 @@ it("records whether the camera was sure where the 20 is, and that a person said 
   ]);
 });
 
+it("records once that the last page ended without a goodbye, also when recording begins later", async () => {
+  const lost = { after: 22_800.4, doing: "looking", looks: 190, ago: 612.7, soon: 2 } as const;
+  const line = { t: 5000, type: "lost", after: 22_800, doing: "looking", looks: 190, ago: 613, soon: 2 };
+  const later = new CameraLog(memory().pieces, () => 5000);
+  later.lostPage(lost);
+  later.start({});
+  await later.stop();
+  later.start({});
+  expect((await lines(later)).filter((l) => l.type !== "start" && l.type !== "stop")).toEqual([line]);
+  const now = new CameraLog(memory().pieces, () => 5000);
+  now.start({});
+  now.lostPage(lost);
+  expect((await lines(now)).slice(1)).toEqual([line]);
+});
+
 it("records how light the board is", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
   log.light({ light: 1, dark: 1, noise: 1 });
@@ -623,6 +638,7 @@ it("writes the same in the log on this phone and in the one that goes to the ser
   const [a, b] = [new CameraLog(memory().pieces, () => 1), new CameraLog(memory().pieces, () => 1)];
   const both = bothLogs(a, b);
   for (const log of [a, b]) log.start({});
+  both.lostPage({ after: 1, doing: "model", looks: 0, ago: 1, soon: 1 });
   both.frame(seen([0, -102, "T20", 0.9]), 1920, 1080);
   both.twenty({ said: "20", slant: 1 });
   both.saw({ type: "takeout" }, true);
@@ -631,10 +647,10 @@ it("writes the same in the log on this phone and in the one that goes to the ser
   both.received({ type: "ack", op: "o1" });
   const all = await lines(a);
   expect(all.map((l) => l.type)).toEqual([
-    ...["start", "camera", "board", "frame", "twenty", "saw", "light", "sent", "answer"],
+    ...["start", "lost", "camera", "board", "frame", "twenty", "saw", "light", "sent", "answer"],
   ]);
   expect(await lines(b)).toEqual(all);
   // Without a phone that sends it.
   bothLogs(a, undefined).light({ light: 1, dark: 1, noise: 1 });
-  expect(await lines(a)).toHaveLength(10);
+  expect(await lines(a)).toHaveLength(11);
 });

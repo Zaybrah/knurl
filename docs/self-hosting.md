@@ -85,6 +85,8 @@ Phones download ONNX Runtime and the models only when they first use the camera 
 
 **After an update of Knurl with a new model,** the file has another name. With the build argument the new image has it. If you mount or copy the files yourself, add the new one. Without the counting model the camera page offers only tapping, and without the check of the 20 it asks each time. **To go back to the model before,** go back to the Knurl version before it: each version of Knurl uses its own model.
 
+**When the camera page closes by itself on a phone,** the phone is probably short of memory. You can try another build of ONNX Runtime: open the camera page with `?runtime=jspi` behind its address, such as `/r/K7QP2M/camera?runtime=jspi`. In our tests in WebKit, the engine of Safari, that needed about half the memory. It works in browsers that know JSPI, such as Chrome from 137 and Safari from 27. With `?runtime=plain` the camera works without the phone's graphics chip, and can be a lot slower. It only counts for that one page. Camera settings says which build runs, and when one doesn't work the page uses the usual one.
+
 To find out why the camera scored a dart wrong, record a [camera log](camera-log.md) on the phone. It is off by default, holds no pictures and stays on the phone, except on a phone that you turned on for [training pictures and camera logs](#training-pictures).
 
 ### Two or more phones

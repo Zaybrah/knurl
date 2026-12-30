@@ -44,7 +44,8 @@ export const QUESTION = "Who counts the darts?";
  * the right end of the picture or the neighbours' one in the middle; `shows` changes it. `at`: a room that is there
  * already, on another server, with the key of a board in it. `check`: what the server says when the page asks for the model
  * that checks the 20. Without it the page is told from outside what the check says (see drawn-dart.ts). `turned`: how far the
- * board really hangs turned then. `before`: does something with the browser before its first page.
+ * board really hangs turned then. `before`: does something with the browser before its first page. `query`: behind the
+ * address of the camera page.
  */
 export async function phone(
   browser: Browser,
@@ -63,6 +64,7 @@ export async function phone(
     check = null as ((route: Route) => Promise<void>) | null,
     turned = 0,
     before = null as ((ctx: BrowserContext) => Promise<void>) | null,
+    query = "",
   } = {},
 ) {
   const ctx = await browser.newContext({
@@ -169,7 +171,7 @@ export async function phone(
   const code = at?.room ?? (await apiRoom(tv));
   await tv.goto(`/r/${code}/scoreboard`);
   const camera = await ctx.newPage();
-  await camera.goto(`/r/${code}/camera`);
+  await camera.goto(`/r/${code}/camera${query}`);
   await expectOpen(camera);
   const start = async () => {
     await tv.getByRole("button", { name: "or set one up here" }).click();
