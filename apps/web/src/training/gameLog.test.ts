@@ -96,7 +96,7 @@ it("sends a part every 5 seconds in the first 2 minutes of the page, and after t
     const before = p.sent.length;
     p.at.now = opened + 1000 * s;
     p.frame();
-    await new Promise((r) => setTimeout(r, 0));
+    await Promise.resolve();
     if (p.sent.length > before) parts.push(s);
   }
   const gaps = parts.map((s, i) => s - (parts[i - 1] ?? 0));
