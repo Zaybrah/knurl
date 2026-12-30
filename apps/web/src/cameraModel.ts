@@ -16,7 +16,17 @@ import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraChe
 import { type Broke, Looks, MOST_ANEW } from "./looks";
 import { doubtModel, keepOnly, modelFile } from "./modelFiles";
 import { newVersionFirst } from "./newVersion";
-import { currentRuns, doubtRuntime, fallBack, loadRuntime, NoFile, type Runs } from "./onnxRuntime";
+import {
+  canLoad,
+  currentRuns,
+  doubtRuntime,
+  fallBack,
+  loadRuntime,
+  NoFile,
+  type Runs,
+  settleBuild,
+} from "./onnxRuntime";
+import { lastPageKnown } from "./openNote";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -245,18 +255,22 @@ export function cameraModelDetector(
     // First, so that a model that can't be downloaded isn't taken for a build that doesn't work.
     step = "loading the model";
     const file = await modelFile(MODEL_URL);
-    try {
-      return await startModel(file, isOver);
-    } catch (e) {
-      const { build } = currentRuns();
-      if (!fallBack("start")) throw e;
-      reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
-      return startModel(file, false);
+    for (let anew = isOver; ; anew = false) {
+      try {
+        return await startModel(file, anew);
+      } catch (e) {
+        if (!(await canLoad())) throw e;
+        const { build } = currentRuns();
+        await doubtRuntime();
+        if (!fallBack()) throw e;
+        reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
+      }
     }
   };
   const load = async () => {
     step = "looking for a new version";
-    await (knowsVersion ??= newVersionFirst());
+    await Promise.all([(knowsVersion ??= newVersionFirst()), lastPageKnown()]);
+    settleBuild();
     await broke.loading;
     // Somebody left this page when it broke, and came back.
     const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
@@ -266,7 +280,6 @@ export function cameraModelDetector(
     void keepOnly([MODEL_URL, CHECK_URL]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
-      fallBack("broke");
       try {
         const file = await modelFile(MODEL_URL).catch((e: unknown) => {
           throw new NoFile(e instanceof Error ? e.message : String(e));
@@ -341,7 +354,6 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
-        void doubtRuntime();
         if (step === "starting the model") void doubtModel(MODEL_URL);
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;

@@ -1,12 +1,14 @@
 import type * as Ort from "onnxruntime-web";
+import { plainUntil } from "./openNote";
 
 /** ONNX Runtime's browser files, copied next to the app at build time (see vite.config.ts). */
 const DIR = __KNURL_ORT_DIR__;
 
 /**
- * ONNX Runtime comes in builds. "asyncify" is what every phone gets. "jspi" does the same in a browser where WebAssembly can
- * wait for JavaScript. "plain" has no graphics card. Safari optimises what is used a lot some time after the start, and in
- * WebKit that takes twice as much memory with asyncify as with the other two. An iPhone closes a page that needs too much.
+ * ONNX Runtime comes in builds: see docs/decisions/0010-builds-of-onnx-runtime.md. "jspi" is for a browser where WebAssembly
+ * can wait for JavaScript, and "asyncify" does the same in every other one. "plain" has no graphics card. Safari optimises
+ * what is used a lot some time after the start, and in WebKit that takes twice as much memory with asyncify as with the other
+ * two. An iPhone closes a page that needs too much.
  */
 export type Build = "asyncify" | "jspi" | "plain";
 /** Its module, and what that loads by itself when a model starts. */
@@ -26,13 +28,14 @@ const FILES: Record<Build, { module: string; parts: string[] }> = {
 };
 
 /**
- * Which one runs. `instead`: the one that was asked for, and `why` it isn't that one: this browser can't run it, it didn't
- * start, or it stopped working.
+ * Which one runs. `instead`: the one that it should be, and `why` it isn't that one: this browser can't run it, it didn't
+ * start, or the browser closed the page twice soon after it opened. `asked`: the address asks for a build.
  */
 export interface Runs {
   build: Build;
   instead?: Build;
-  why?: "browser" | "start" | "broke";
+  why?: "browser" | "start" | "closed";
+  asked?: true;
 }
 
 /** The one in the address, such as /r/K7QP2M/camera?runtime=jspi. For that one page, to try it on a phone. */
@@ -56,18 +59,34 @@ export const subscribeRuns = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
-export function currentRuns(): Runs {
-  if (runs) return runs;
-  const asked = askedBuild() ?? "asyncify";
-  const isMissing = asked === "jspi" && !knowsJspi();
-  return (runs = isMissing ? { build: "asyncify", instead: asked, why: "browser" } : { build: asked });
+function first(): Runs {
+  const asked = askedBuild();
+  const usual = knowsJspi() ? "jspi" : "asyncify";
+  if (asked === "jspi" && usual !== asked) return { build: usual, instead: asked, why: "browser", asked: true };
+  if (asked) return { build: asked, asked: true };
+  return plainUntil() === null ? { build: usual } : { build: "plain", instead: usual, why: "closed" };
 }
-/** Another build than the usual one doesn't work: the usual one, from now on. False when it was that one already. */
-export function fallBack(why: "start" | "broke"): boolean {
-  const { build } = currentRuns();
-  if (build === "asyncify") return false;
-  runs = { build: "asyncify", instead: build, why };
+export const currentRuns = (): Runs => (runs ??= first());
+const change = (to: Runs) => {
+  runs = to;
   for (const listener of listeners) listener();
+};
+let isSettled = false;
+/** Just before the first one is loaded: by now it is known how the last page ended. */
+export function settleBuild(): void {
+  if (isSettled) return;
+  isSettled = true;
+  const now = first();
+  if (now.build !== currentRuns().build) change(now);
+}
+/**
+ * This build doesn't start: from now on the one that works in every browser. False when it was that one already, or when
+ * it was chosen because the browser closes the page: with the other one it would do that again.
+ */
+export function fallBack(): boolean {
+  const { build, why, asked } = currentRuns();
+  if (build === "asyncify" || why === "closed") return false;
+  change({ build: "asyncify", instead: build, why: "start", ...(asked && { asked }) });
   return true;
 }
 
@@ -85,19 +104,33 @@ export async function keptFile<T>(url: string, read: (file: Response) => Promise
   }
 }
 
-let isDoubted = false;
+const doubted = new Set<Build>();
 /**
- * It couldn't be loaded or started. What public/sw-files.js keeps of it can be broken, so the next time it is downloaded
- * again. Only once: mostly it is something else, such as a phone that is short of memory.
+ * This build couldn't be loaded or started. What public/sw-files.js keeps of it can be broken, so the next time it is
+ * downloaded again. Only once: mostly it is something else, such as a phone that is short of memory.
  */
 export async function doubtRuntime(): Promise<void> {
-  if (isDoubted) return;
-  isDoubted = true;
+  const { build } = currentRuns();
+  if (doubted.has(build)) return;
+  doubted.add(build);
   try {
-    await caches.delete("knurl-onnx-runtime");
+    const kept = await caches.open("knurl-onnx-runtime");
+    const { module, parts } = FILES[build];
+    await Promise.all([module, ...parts].map((file) => kept.delete(new URL(DIR + file, location.href).href)));
   } catch {
     // Without a storage nothing is kept.
   }
+}
+
+const isThere = (file: Response) => Promise.resolve(void file.body?.cancel());
+/** Whether all files of this build are there. Without a connection they may not be, and that says nothing about the build. */
+export async function canLoad(): Promise<boolean> {
+  const { module, parts } = FILES[currentRuns().build];
+  const files = [module, ...parts].map((file) => keptFile(DIR + file, isThere));
+  return Promise.all(files).then(
+    () => true,
+    () => false,
+  );
 }
 
 /** Where the one is that works, of which build. */
@@ -115,7 +148,6 @@ export async function loadRuntime(
   const { build } = currentRuns();
   const { module, parts } = FILES[build];
   if (anew) {
-    const isThere = (file: Response) => Promise.resolve(void file.body?.cancel());
     const [text] = await Promise.all([
       keptFile(DIR + module, (file) => file.text()),
       ...parts.map((part) => keptFile(DIR + part, isThere)),

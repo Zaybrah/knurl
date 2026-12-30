@@ -76,9 +76,9 @@ export const LogLineSchema = z.discriminatedUnion("type", [
       /** ONNX Runtime broke, and was loaded anew. */
       anew: z.literal(true).optional(),
       build,
-      /** The build that the page was asked to use, and why it isn't that one. */
+      /** The build that it should be, and why it isn't that one. "broke": only in logs from before jspi was the usual one. */
       instead: build,
-      why: z.enum(["browser", "start", "broke"]).optional(),
+      why: z.enum(["browser", "start", "broke", "closed"]).optional(),
     },
   }),
   line("board", { points: z.array(point).length(4) }),

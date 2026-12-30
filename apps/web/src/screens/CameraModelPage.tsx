@@ -453,7 +453,7 @@ export function CameraModelPage({
                 }
               />
             )}
-            {useModel && <RuntimeLine />}
+            {useModel && <RuntimeLine playing={playing} />}
             {!lightTip && (
               <div className="light-tip">
                 <p className="muted">The tip about light is off on this phone.</p>

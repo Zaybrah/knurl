@@ -73,11 +73,12 @@ export function Privacy() {
           someone tries it again. While the camera counts darts it keeps a note that its page is open: since when, what
           it was doing and how often it had looked. The note goes when you close the page or put it away. If the browser
           closes the page by itself, the next page puts that in the camera log, and the phone remembers for 12 hours
-          when it happened. When someone says which number is the 20, the phone can remember that for 12 hours: where
-          the board was in the picture, what the check found, and when. No picture. After that it isn't used any more,
-          and it's deleted the next time the camera page opens. The app's own files are cached, so it starts quickly and
-          keeps working offline. A camera phone also keeps the two models and what runs them, so it downloads them only
-          once. That takes up to about 55 MB.
+          when it happened. When it happens twice in a row, the camera works without the phone's graphics chip for that
+          time, or until you change it. When someone says which number is the 20, the phone can remember that for 12
+          hours: where the board was in the picture, what the check found, and when. No picture. After that it isn't
+          used any more, and it's deleted the next time the camera page opens. The app's own files are cached, so it
+          starts quickly and keeps working offline. A camera phone also keeps the two models and what runs them, so it
+          downloads them only once. That takes up to about 55 MB.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
