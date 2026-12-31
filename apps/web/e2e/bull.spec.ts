@@ -103,6 +103,7 @@ test("one tap on a name says who starts, and another one changes that", async ({
   await shot(remote, "remote-hand");
   await shot(tv, "tv-hand");
   await expect(title(remote)).toHaveText("Throw for the bull");
+  await rested(remote);
   await nameOf(remote, "Ann").click();
   await expect(title(remote)).toHaveText("Ann starts");
   await expect(title(tv)).toHaveText("Ann starts");
@@ -142,6 +143,9 @@ test("with a camera the screens show who throws, how far, and who starts", async
   await sees(-90);
   await tv.waitForTimeout(2200);
   await sees(0, 24);
+  // Nobody is up any more, so nobody has to hear it.
+  await expect(title(tv)).toHaveText("Measuring");
+  await expect(tv.locator(".tv-bull")).not.toContainText("Already thrown?");
   await expect(title(tv)).toHaveText("Who was closest?", { timeout: 5000 });
   await expect(tv.locator(".tv-bull")).toContainText("Ann and Cas are almost equally close.");
   await shot(tv, "tv-asks");

@@ -72,8 +72,11 @@ function whyAgain(b: Bull): string {
   return b.throwers.length < b.config.players.length ? `Only ${names}. ${out}` : out;
 }
 
-/** `warns`: whoever has thrown shouldn't do it again. */
-export function bullOnTv(b: Bull, where: Where): { title: string; line: string; warns?: string } {
+/** Everybody has thrown as far as the cameras know, and they can still say something about the last dart. */
+export const isMeasuring = (b: Bull): boolean => bullStep(b) === "measures" && b.up === undefined;
+
+/** `warns`: whoever has thrown shouldn't do it again. `isLong`: it has been measuring for longer than it should. */
+export function bullOnTv(b: Bull, where: Where, isLong = false): { title: string; line: string; warns?: string } {
   const step = bullStep(b);
   if (step === "starts")
     return {
@@ -90,7 +93,7 @@ export function bullOnTv(b: Bull, where: Where): { title: string; line: string; 
       // Everybody has thrown, and another camera can still say something about the last one.
       title: b.up === undefined ? "Measuring" : `${b.config.players[b.up]!} throws`,
       line: `One dart each. ${CLOSEST}`,
-      warns: `${ALREADY} ${pressClosest(where)}`,
+      ...((!isMeasuring(b) || isLong) && { warns: `${ALREADY} ${pressClosest(where)}` }),
     };
   return { title: "One dart each", line: `${CLOSEST} ${pressClosest(where)}` };
 }
