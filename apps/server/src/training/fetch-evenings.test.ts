@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { fetchEvenings, unzip } from "./fetch-evenings";
 import { cleanup, CODE, HOUR, START, start } from "./test-server";
 
@@ -46,7 +46,16 @@ const urlOf = (asked: Parameters<typeof fetch>[0]) => (asked instanceof Request 
 /** The clock on this computer, because the time zone can be any. */
 const at = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
-it("fetches an evening once, says what is in it, and fetches it again when something changed", async () => {
+/**
+ * The first server and the first download take ten times as long as the next ones when all tests of the repository start at
+ * once. That isn't what the first test is about.
+ */
+beforeAll(async () => {
+  await (await ready()).fetchAll();
+  for (const f of cleanup.splice(0).reverse()) await f();
+}, 60_000);
+
+it("fetches an evening and says what is in it", async () => {
   const s = await ready();
   const said = await s.fetchAll();
   expect(said[0]).toMatch(
@@ -68,7 +77,11 @@ it("fetches an evening once, says what is in it, and fetches it again when somet
   // Nothing about who played, or where, in what it says and keeps itself.
   const own = ["summary.txt", "fetched.json"].map((f) => readFileSync(join(s.to, f), "utf8")).join("");
   for (const never of ["Annemarie", "ROOM22", CODE, s.a.key]) expect(own).not.toContain(never);
+});
 
+it("fetches an evening once, and again when something changed", async () => {
+  const s = await ready();
+  await s.fetchAll();
   expect(await s.fetchAll()).toEqual(["Nothing new."]);
   await s.sendLog(s.b.key, [frame(START, 91)], { age: 7 * HOUR });
   expect((await s.fetchAll())[0]).toContain("phone B: 1 picture, 1 log");

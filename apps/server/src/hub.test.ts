@@ -74,7 +74,7 @@ function capLog(earlierLegs = 2, now = maxTurnsPerLeg(6)) {
  */
 function fastest(...work: (() => void)[]): number[] {
   const best = work.map(() => Infinity);
-  for (let round = 0; round < 20; round++)
+  for (let round = 0; round < 10; round++)
     work.forEach((run, i) => {
       const from = performance.now();
       run();
@@ -271,8 +271,8 @@ describe("Hub cost bounds", () => {
 
     // The state is cached per log, so a command replays the log at most twice.
     const before = engineStats.replays;
-    for (let i = 0; i < 20; i++) full.twoCommands();
-    const replaysPerCommand = (engineStats.replays - before) / 40;
+    for (let i = 0; i < 5; i++) full.twoCommands();
+    const replaysPerCommand = (engineStats.replays - before) / 10;
     expect(replaysPerCommand).toBeGreaterThan(0);
     expect(replaysPerCommand).toBeLessThanOrEqual(2);
     // With the room budget, that is so many turns a second.

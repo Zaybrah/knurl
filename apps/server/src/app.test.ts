@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { PROTOCOL_VERSION, playerId, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
 import { buildApp } from "./app";
@@ -662,7 +662,10 @@ describe("server", () => {
   });
 
   it("drops sockets that stop answering pings, and keeps the ones that answer", async () => {
-    const app = await start(undefined, { heartbeatMs: 30 });
+    // Only the server's interval, so it asks when this test says so, and an answer may take as long as it does.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    cleanup.push(() => void vi.useRealTimers());
+    const app = await start(undefined, { heartbeatMs: 1000 });
     await app.listen({ port: 0, host: "127.0.0.1" });
     const { port } = app.server.address() as AddressInfo;
     const room = await createRoom(app);
@@ -676,13 +679,41 @@ describe("server", () => {
       });
     const healthy = await open(true);
     const ghost = await open(false);
+    cleanup.push(() => [healthy, ghost].forEach((ws) => ws.terminate()));
+    const beat = () => vi.advanceTimersByTime(1000);
+    const isAsked = (ws: WebSocket) => new Promise((r) => ws.once("ping", r));
+    /** The server has heard all that this one sent before, so also its answer to a ping. */
+    const isHeard = (ws: WebSocket) =>
+      new Promise<void>((resolve) => {
+        const hear = (data: Buffer) => {
+          if ((JSON.parse(data.toString()) as ServerMessage).type !== "pong") return;
+          ws.off("message", hear);
+          resolve();
+        };
+        ws.on("message", hear);
+        ws.send(JSON.stringify({ type: "ping" }));
+      });
+    const members = async () =>
+      (await app.inject({ url: `/api/rooms/${room}` })).json<{ members: unknown[] }>().members.length;
+    await Promise.all([isHeard(healthy), isHeard(ghost)]);
+    const asked = Promise.all([isAsked(healthy), isAsked(ghost)]);
+    beat();
+    await asked;
+    await Promise.all([isHeard(healthy), isHeard(ghost)]);
+    expect(await members()).toBe(2);
+
+    // It did send something else, but it didn't answer.
     const ghostClosed = new Promise((r) => ghost.on("close", r));
-    await ghostClosed;
-    await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 4; i++) {
+      const again = isAsked(healthy);
+      beat();
+      await again;
+      await isHeard(healthy);
+      await ghostClosed;
+    }
+    while ((await members()) > 1) await new Promise((r) => setTimeout(r, 5));
     expect(healthy.readyState).toBe(WebSocket.OPEN);
-    const info = (await app.inject({ url: `/api/rooms/${room}` })).json<{ members: unknown[] }>();
-    expect(info.members).toHaveLength(1);
-    healthy.close();
+    expect(await members()).toBe(1);
   });
 });
 
