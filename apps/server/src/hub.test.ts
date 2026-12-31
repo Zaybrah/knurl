@@ -68,19 +68,20 @@ function capLog(earlierLegs = 2, now = maxTurnsPerLeg(6)) {
   return { config: { kind: "cricket" as const, players, mode: "standard" as const, legs: 5 }, turns };
 }
 
-/**
- * How long each takes, in ms: the fastest of many times, one after the other. So a busy computer hardly counts, and what is
- * left of that slows them all down.
- */
-function fastest(...work: (() => void)[]): number[] {
-  const best = work.map(() => Infinity);
-  for (let round = 0; round < 10; round++)
-    work.forEach((run, i) => {
-      const from = performance.now();
-      run();
-      best[i] = Math.min(best[i]!, performance.now() - from);
-    });
-  return best;
+/** How often the darts of a log are read to work out its state once. */
+function readsOf({ config, turns }: ReturnType<typeof capLog>): number {
+  let reads = 0;
+  const counting = turns.map((turn) =>
+    turn.map(({ segment, ...place }) => ({
+      ...place,
+      get segment() {
+        reads++;
+        return segment;
+      },
+    })),
+  );
+  gameState({ config, turns: counting });
+  return reads;
 }
 
 const bytes = (m: unknown) => new TextEncoder().encode(JSON.stringify(m)).length;
@@ -251,45 +252,42 @@ describe("Hub cost bounds", () => {
     expect(a.lastState().game?.turns).toHaveLength(2);
   });
 
+  // Counted and not timed, so it says the same on a busy computer.
   it("bounds the work that one full room can ask for, even at the match cap", () => {
-    /** A room with this game in it, and a dart that is thrown and taken back there: two commands. */
-    const play = (log: ReturnType<typeof capLog>) => {
-      const { store, room, join } = setup({ burst: 1e9, roomBurst: 1e9 });
-      store.startGame(room, "g_big", log, null);
-      const c = join();
-      const twoCommands = () => {
-        c.send({ type: "throw", dart: { segment: "S20" } });
-        c.send({ type: "undo" });
-      };
-      return { c, twoCommands };
-    };
+    const { store, room, join } = setup({ burst: 1e9, roomBurst: 1e9 });
     const log = capLog();
     expect(log.turns.length).toBeLessThanOrEqual(MAX_TURNS_PER_GAME);
-    const full = play(log);
-    expect(full.c.lastState().game?.summary.leg).toBe(2);
-    expect(full.c.lastState().game?.turns).toHaveLength(maxTurnsPerLeg(6));
+    store.startGame(room, "g_big", log, null);
+    const c = join();
+    expect(c.lastState().game?.summary.leg).toBe(2);
+    expect(c.lastState().game?.turns).toHaveLength(maxTurnsPerLeg(6));
 
-    // The state is cached per log, so a command replays the log at most twice.
+    const commands = 10;
     const before = engineStats.replays;
-    for (let i = 0; i < 5; i++) full.twoCommands();
-    const replaysPerCommand = (engineStats.replays - before) / 10;
+    const written = vi.spyOn(JSON, "stringify");
+    let text = 0;
+    try {
+      for (let i = 0; i < commands; i++)
+        c.send(i % 2 === 0 ? { type: "throw", dart: { segment: "S20" } } : { type: "undo" });
+      for (const { value } of written.mock.results) text += (value as string | undefined)?.length ?? 0;
+    } finally {
+      written.mockRestore();
+    }
+    expect(c.errors()).toEqual([]);
+    // The state is cached per log, so a command replays the log at most twice.
+    const replaysPerCommand = (engineStats.replays - before) / commands;
     expect(replaysPerCommand).toBeGreaterThan(0);
     expect(replaysPerCommand).toBeLessThanOrEqual(2);
     // With the room budget, that is so many turns a second.
     expect(ROOM_COMMANDS_PER_SECOND * replaysPerCommand * log.turns.length).toBeLessThanOrEqual(30_000);
+    // The log as it was and as it is now, and little else.
+    expect(text / commands).toBeGreaterThan(bytes(log.turns));
+    expect(text / commands).toBeLessThan(2.5 * bytes(log.turns));
 
-    const quarter = play(capLog(0, Math.round(log.turns.length / 4)));
-    const workOutOnce = () => {
-      gameState({ ...log, turns: [...log.turns] });
-      JSON.stringify(log.turns);
-    };
-    const [big, small, once] = fastest(full.twoCommands, quarter.twoCommands, workOutOnce) as [number, number, number];
-    // Four times as many turns take about four times as long. If the work grew with their square, it would be 16 times.
-    expect(big / small).toBeLessThan(8);
-    // A command replays the log, writes it and tells it, and does nothing else that is heavy.
-    expect(big / 2 / once).toBeLessThan(5);
-    expect(full.c.errors()).toEqual([]);
-    expect(quarter.c.errors()).toEqual([]);
+    // A replay reads each dart twice, however many there are. If it looked back at each turn, that would be hundreds of times.
+    const readsPerDart = readsOf(log) / log.turns.flat().length;
+    expect(readsPerDart).toBeGreaterThan(0);
+    expect(readsPerDart).toBeLessThan(4);
   });
 
   it("sends a state whose size does not grow with the match, even at the cap", () => {

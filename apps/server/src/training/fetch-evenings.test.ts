@@ -46,6 +46,9 @@ const urlOf = (asked: Parameters<typeof fetch>[0]) => (asked instanceof Request 
 /** The clock on this computer, because the time zone can be any. */
 const at = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
+// These really write files and download them, and none is about how long that takes. So this only stops one that hangs.
+vi.setConfig({ testTimeout: 30_000 });
+
 /**
  * The first server and the first download take ten times as long as the next ones when all tests of the repository start at
  * once. That isn't what the first test is about.
