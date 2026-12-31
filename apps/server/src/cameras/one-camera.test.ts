@@ -253,7 +253,7 @@ function playBoth(kind: Kind, seed: number) {
   return { result: "same" as const, log, reloads };
 }
 
-// Thousands of games, which take longer than the usual 5 seconds on a busy computer.
+// Thousands of games, which take longer than the usual 30 seconds on a busy computer.
 vi.setConfig({ testTimeout: 60_000 });
 
 it.each<Kind>(["page", "page without status", "detector", "segments only"])(

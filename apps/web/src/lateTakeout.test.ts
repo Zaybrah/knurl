@@ -24,7 +24,7 @@ const tip = (x: number, y: number, confidence = 0.9): Tip => ({
 });
 const FRAME_MS = 200;
 
-// Longer than the usual 5 seconds on a busy computer.
+// Longer than the usual 30 seconds on a busy computer.
 vi.setConfig({ testTimeout: 600_000 });
 
 interface Looks {
