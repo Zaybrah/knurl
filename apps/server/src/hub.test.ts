@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION, ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { engineStats, MAX_TURNS_PER_GAME, maxTurnsPerLeg, roundPosition } from "@knurl/rules";
+import { engineStats, gameState, MAX_TURNS_PER_GAME, maxTurnsPerLeg, roundPosition } from "@knurl/rules";
 import { CLOSE, Hub, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
@@ -33,9 +33,10 @@ const cricket: ClientMessageInput = { type: "game.start", config: { kind: "crick
 
 /**
  * The heaviest match the limits allow: 6-player Cricket, 2 legs of 295 turns, then a current leg at the
- * 900-turn cap (1,490 turns in all). Every filler dart has a board position, stored to 0.1 mm.
+ * 900-turn cap (1,490 turns in all). Every filler dart has a board position, stored to 0.1 mm. `now`: turns in the
+ * current leg.
  */
-function capLog(earlierLegs = 2) {
+function capLog(earlierLegs = 2, now = maxTurnsPerLeg(6)) {
   const players = ["A", "B", "C", "D", "E", "F"];
   // Spread over the whole board (radius 225 mm), with as many digits as a stored position can have.
   const filler = (i: number) =>
@@ -62,9 +63,24 @@ function capLog(earlierLegs = 2) {
       if (v < 2) for (let i = 0; i < 5; i++) turns.push(filler(turns.length));
     });
   }
-  for (let i = 0; i < maxTurnsPerLeg(6) - 1; i++) turns.push(filler(turns.length));
+  for (let i = 0; i < now - 1; i++) turns.push(filler(turns.length));
   turns.push([]);
   return { config: { kind: "cricket" as const, players, mode: "standard" as const, legs: 5 }, turns };
+}
+
+/**
+ * How long each takes, in ms: the fastest of many times, one after the other. So a busy computer hardly counts, and what is
+ * left of that slows them all down.
+ */
+function fastest(...work: (() => void)[]): number[] {
+  const best = work.map(() => Infinity);
+  for (let round = 0; round < 20; round++)
+    work.forEach((run, i) => {
+      const from = performance.now();
+      run();
+      best[i] = Math.min(best[i]!, performance.now() - from);
+    });
+  return best;
 }
 
 const bytes = (m: unknown) => new TextEncoder().encode(JSON.stringify(m)).length;
@@ -235,27 +251,45 @@ describe("Hub cost bounds", () => {
     expect(a.lastState().game?.turns).toHaveLength(2);
   });
 
-  it("bounds the CPU one full room can use, even at the match cap", () => {
-    const { store, room, join } = setup({ burst: 1e9, roomBurst: 1e9 });
+  it("bounds the work that one full room can ask for, even at the match cap", () => {
+    /** A room with this game in it, and a dart that is thrown and taken back there: two commands. */
+    const play = (log: ReturnType<typeof capLog>) => {
+      const { store, room, join } = setup({ burst: 1e9, roomBurst: 1e9 });
+      store.startGame(room, "g_big", log, null);
+      const c = join();
+      const twoCommands = () => {
+        c.send({ type: "throw", dart: { segment: "S20" } });
+        c.send({ type: "undo" });
+      };
+      return { c, twoCommands };
+    };
     const log = capLog();
     expect(log.turns.length).toBeLessThanOrEqual(MAX_TURNS_PER_GAME);
-    store.startGame(room, "g_big", log, null);
-    const c = join();
-    expect(c.lastState().game?.summary.leg).toBe(2);
-    expect(c.lastState().game?.turns).toHaveLength(maxTurnsPerLeg(6));
-    const commands = 40;
-    const replaysBefore = engineStats.replays;
-    const started = performance.now();
-    for (let i = 0; i < commands; i++) {
-      c.send(i % 2 === 0 ? { type: "throw", dart: { segment: "S20" } } : { type: "undo" });
-    }
-    const perCommandMs = (performance.now() - started) / commands;
-    const replaysPerCommand = (engineStats.replays - replaysBefore) / commands;
-    // Deterministic: the state is cached per log, so a command replays the log at most twice.
+    const full = play(log);
+    expect(full.c.lastState().game?.summary.leg).toBe(2);
+    expect(full.c.lastState().game?.turns).toHaveLength(maxTurnsPerLeg(6));
+
+    // The state is cached per log, so a command replays the log at most twice.
+    const before = engineStats.replays;
+    for (let i = 0; i < 20; i++) full.twoCommands();
+    const replaysPerCommand = (engineStats.replays - before) / 40;
+    expect(replaysPerCommand).toBeGreaterThan(0);
     expect(replaysPerCommand).toBeLessThanOrEqual(2);
-    // The room budget times the cost per command at the cap must stay well under a quarter of a CPU.
-    const roomCpuMsPerSecond = ROOM_COMMANDS_PER_SECOND * perCommandMs;
-    expect(roomCpuMsPerSecond).toBeLessThan(250);
+    // With the room budget, that is so many turns a second.
+    expect(ROOM_COMMANDS_PER_SECOND * replaysPerCommand * log.turns.length).toBeLessThanOrEqual(30_000);
+
+    const quarter = play(capLog(0, Math.round(log.turns.length / 4)));
+    const workOutOnce = () => {
+      gameState({ ...log, turns: [...log.turns] });
+      JSON.stringify(log.turns);
+    };
+    const [big, small, once] = fastest(full.twoCommands, quarter.twoCommands, workOutOnce) as [number, number, number];
+    // Four times as many turns take about four times as long. If the work grew with their square, it would be 16 times.
+    expect(big / small).toBeLessThan(8);
+    // A command replays the log, writes it and tells it, and does nothing else that is heavy.
+    expect(big / 2 / once).toBeLessThan(5);
+    expect(full.c.errors()).toEqual([]);
+    expect(quarter.c.errors()).toEqual([]);
   });
 
   it("sends a state whose size does not grow with the match, even at the cap", () => {
