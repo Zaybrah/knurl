@@ -90,7 +90,8 @@ test("the owner makes a link that is seen once, replaces it and cancels it", asy
   await expect(link.getByText("Your private code isn't needed there")).toBeVisible();
   await link.getByRole("button", { name: "Make a link" }).click();
   await expect(link.getByRole("img", { name: "QR code of the link for one phone" })).toBeVisible();
-  await expect(link).toContainText(/It works for one phone, until \w{3} \d+ \w+, \d\d:\d\d\./);
+  // With the year when that is in the next one.
+  await expect(link).toContainText(/It works for one phone, until \w{3} \d+ \w+( \d{4})?, \d\d:\d\d\./);
   await link.getByRole("button", { name: "Copy link" }).click();
   await expect(link.getByText("Link copied.")).toBeVisible();
   // Side by side, and as wide as their text.
@@ -110,7 +111,7 @@ test("the owner makes a link that is seen once, replaces it and cancels it", asy
 
   // After a reload nobody can see it any more.
   await o.enter();
-  await expect(link).toContainText(/A link is waiting to be used\. It works until \w{3} \d+ \w+, \d\d:\d\d\./);
+  await expect(link).toContainText(/A link is waiting to be used\. It works until \w{3} \d+ \w+( \d{4})?, \d\d:\d\d\./);
   await shot(page, "owner-waiting-1280");
   await link.getByRole("button", { name: "Make a new link" }).click();
   await expect(said).toHaveText("The link from before doesn't work any more.");

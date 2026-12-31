@@ -214,14 +214,17 @@ export class TurnTracker {
     this.makeOld([this.known, ...seen]);
   }
 
-  /** What is in the last picture was there before the visit ended, also when this only saw it now. `early`: see visitOver. */
-  wasThere(early = false): void {
+  /**
+   * What is in the last picture was there before the visit ended, also when this only saw it now. `early`: see visitOver.
+   * `tips`: only these.
+   */
+  wasThere(early = false, tips = this.recent.at(-1)?.tips ?? []): void {
     if (early) {
       const { news } = this;
       this.newIsOld();
       this.news.push(...news);
     }
-    this.makeOld(this.recent.slice(-1).map((r) => this.steady(r.tips)));
+    this.makeOld([this.steady(tips)]);
   }
 
   /** Whether it has had a frame. */

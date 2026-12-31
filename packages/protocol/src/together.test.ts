@@ -154,6 +154,34 @@ const CASES: Record<string, Case> = {
     ],
     counts: ["S20"],
   },
+  "a dart that was left out and is pulled last isn't the next player's": {
+    looks: [
+      ...[...none, ...looks(1500, 4500, [A(0.7), B(0.38)]), ...looks(4500, 6500, [B(0.38)])],
+      ...[...looks(6500, 10_500, []), ...looks(10_500, 12_000, [C(0.6)])],
+    ],
+    counts: ["S20", "S5"],
+  },
+  "the same when it isn't seen in the look that ends the turn": {
+    looks: [
+      ...[...none, ...looks(1500, 4500, [A(0.7), B(0.38)]), ...looks(4500, 6500, (i) => (i === 4 ? [] : [B(0.38)]))],
+      ...[...looks(6500, 10_500, []), ...looks(10_500, 12_000, [C(0.6)])],
+    ],
+    counts: ["S20", "S5"],
+  },
+  "what was left out and goes with its dart isn't in the way of the next player's": {
+    looks: [
+      ...[...none, ...looks(1500, 4500, [A(0.7), B(0.38)])],
+      ...[...looks(4500, 7000, []), ...looks(7000, 8500, [B(0.7)])],
+    ],
+    counts: ["S20", "S1"],
+  },
+  "a weak trace of a new dart in the look that ends the turn doesn't make it an old one": {
+    looks: [
+      ...[...none, ...looks(1500, 4500, [A(0.7)])],
+      ...[...looks(4500, 5000, (i) => (i === 4 ? [B(0.2)] : [])), ...looks(5000, 6500, [B(0.7)])],
+    ],
+    counts: ["S20", "S1"],
+  },
   "one that never counted and is gone for a second leaves nothing out": {
     looks: [...none, ...looks(1500, 4000, (i) => [[A(0.31), B(0.74)], [B(0.74)], []][i] ?? [A(0.31)])],
     counts: ["S20"],
@@ -182,7 +210,8 @@ function counted({ looks, noDart }: Case, limits: Limits | null = {}): string[] 
     }
     const frame = together?.look(frameOf(look), look.at).frame ?? frameOf(look);
     const events = tracker.update(frame, look.at);
-    together?.heard(events);
+    const stay = together?.heard(events) ?? [];
+    if (stay.length > 0) tracker.wasThere(false, stay);
     return segments(events);
   });
 }
@@ -244,6 +273,8 @@ describe("tips that come into view together", () => {
     ["surer", { surer: 0.02 }],
     ["surer", { surer: 0.5 }],
     ["alive", { alive: 60_000 }],
+    ["stays", { stays: 0 }],
+    ["stays", { stays: 1000 }],
     ["lost", { lost: 100 }],
     ["lost", { lost: 900 }],
     ["pause", { pause: 5000 }],
