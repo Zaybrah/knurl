@@ -116,6 +116,8 @@ export function TrainingPictures({
   const show = (p: PictureInfo, instead: boolean) => {
     const index = shown.indexOf(p);
     setCount((n) => Math.max(n, upTo(index)));
+    // It lies over the text of the picture, and is about the grid.
+    if (problem === "came" || problem === "mark") setProblem(null);
     onOpen(p.id, instead);
   };
   /** Of what is on this page: when more came in since, the server says no, and that has to be looked at first. */

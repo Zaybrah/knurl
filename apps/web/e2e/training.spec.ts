@@ -387,6 +387,8 @@ test.describe("on a server with a code", () => {
     await page.locator(".training-thumb").first().click();
     await expect(page.getByText(/ · visit 1 · \d\d:\d\d/)).toBeVisible();
     await expect(page.getByText("In the score: no darts")).toBeVisible();
+    // It would lie over that.
+    await expect(page.getByRole("alert")).toHaveCount(0);
     await shot(page, "visitors-picture");
     await page.goBack();
     await looked.click();
