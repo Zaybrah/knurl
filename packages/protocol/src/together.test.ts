@@ -175,6 +175,13 @@ const CASES: Record<string, Case> = {
     ],
     counts: ["S20", "S1"],
   },
+  "a weak trace of a new dart in the look that ends the turn doesn't make it an old one": {
+    looks: [
+      ...[...none, ...looks(1500, 4500, [A(0.7)])],
+      ...[...looks(4500, 5000, (i) => (i === 4 ? [B(0.2)] : [])), ...looks(5000, 6500, [B(0.7)])],
+    ],
+    counts: ["S20", "S1"],
+  },
   "one that never counted and is gone for a second leaves nothing out": {
     looks: [...none, ...looks(1500, 4000, (i) => [[A(0.31), B(0.74)], [B(0.74)], []][i] ?? [A(0.31)])],
     counts: ["S20"],
