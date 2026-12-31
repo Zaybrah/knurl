@@ -78,6 +78,7 @@ export interface OwnPhone {
   deletes: number;
   link: boolean;
   allows: boolean;
+  visitor?: true;
   storage: "ok" | "full" | "disk-full";
 }
 
@@ -115,10 +116,11 @@ export interface PictureInfo {
 
 /**
  * `code`: this code or key isn't right (any more). `gone`: this link doesn't work any more. `changed`: it isn't any more as
- * whoever asks has seen it, or it can't be done now. `offline`: no answer, so nobody knows whether the server did what was
+ * whoever asks has seen it, or it can't be done now. `refused`: not for this phone. `full`: no room for more. `offline`: no answer, so nobody knows whether the server did what was
  * asked.
  */
-export type TrainingProblem = "code" | "gone" | "changed" | "too-many" | "missing" | "too-large" | "offline" | "failed";
+export type TrainingProblem =
+  "code" | "gone" | "changed" | "refused" | "full" | "too-many" | "missing" | "too-large" | "offline" | "failed";
 
 export class TrainingError extends Error {
   constructor(
@@ -131,14 +133,26 @@ export class TrainingError extends Error {
 }
 
 const PROBLEMS: Record<number, TrainingProblem> = {
-  ...{ 401: "code", 404: "missing", 409: "changed", 410: "gone", 413: "too-large", 429: "too-many" },
+  ...{
+    401: "code",
+    403: "refused",
+    404: "missing",
+    409: "changed",
+    410: "gone",
+    413: "too-large",
+    429: "too-many",
+    507: "full",
+  },
 };
 
 /** A server that takes the connection and never answers. Deleting a lot takes a while. */
 const GIVE_UP_MS = 30_000;
 
-/** Whoever asks: the owner with the private code, a phone with its own key, or one that isn't on yet with a link. */
-export type Asker = { code: string } | { key: string } | { link: string };
+/**
+ * Whoever asks: the owner with the private code, a phone with its own key, or one that isn't on yet with a link. Null: a
+ * visitor's phone that isn't on yet.
+ */
+export type Asker = { code: string } | { key: string } | { link: string } | null;
 
 export async function askTraining<T = void>(
   asker: Asker,
@@ -165,8 +179,13 @@ async function send(
   body?: object,
   signal?: AbortSignal,
 ): Promise<Response> {
-  const [scheme, secret] =
-    "code" in asker ? ["Code", asker.code] : "key" in asker ? ["Bearer", asker.key] : ["Link", asker.link];
+  const [scheme, secret] = !asker
+    ? ["", "nobody"]
+    : "code" in asker
+      ? ["Code", asker.code]
+      : "key" in asker
+        ? ["Bearer", asker.key]
+        : ["Link", asker.link];
   // Anything else can't be right, and can't be sent in a header either.
   if (!/^[\x21-\x7e]+$/.test(secret)) throw new TrainingError("code");
   let res: Response;
@@ -176,7 +195,7 @@ async function send(
       cache: "no-store",
       ...(signal && { signal }),
       headers: {
-        authorization: `${scheme} ${secret}`,
+        ...(asker && { authorization: `${scheme} ${secret}` }),
         ...(body && { "content-type": "application/json" }),
       },
       ...(body && { body: JSON.stringify(body) }),

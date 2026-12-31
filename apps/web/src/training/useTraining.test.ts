@@ -5,7 +5,7 @@ import { picturesSign } from "../components/CameraSigns";
 import { whereLogGoes } from "../components/CameraLogPanel";
 import { deleteQuestion, logText, progressText } from "../components/TrainingPanel";
 import { Outbox, type OutboxState, type Shelf } from "./outbox";
-import { savedKey, saveKey } from "./phone";
+import { answered, asked as asked_, mayAsk, savedKey, saveKey, turnedOff } from "./phone";
 import type { TrainingSession } from "./trainingSession";
 import { isSaving, isStarting, Training } from "./useTraining";
 
@@ -689,7 +689,7 @@ describe("deleting", () => {
     const t = start();
     await t.training.start();
     t.outbox().set({ waiting: 3 });
-    expect(await t.training.deleteAll()).toBe(true);
+    expect(await t.training.deleteAll()).toBe("done");
     expect(t.said).toContain("discard");
     expect(t.training.current()).toMatchObject({ sent: 0, waiting: 0, saving: true });
     expect(savedKey()!.deletes).toBe(6);
@@ -701,13 +701,13 @@ describe("deleting", () => {
     t.outbox().set({ waiting: 3 });
     const real = answers["DELETE /phone/pictures"]!;
     answers["DELETE /phone/pictures"] = () => Promise.reject(new TypeError("offline"));
-    expect(await t.training.deleteAll()).toBe(false);
+    expect(await t.training.deleteAll()).toBe("no-answer");
     expect(t.training.current()).toMatchObject({ sent: 212, waiting: 0 });
     answers["DELETE /phone/pictures"] = async () => {
       await real();
       throw new TypeError("the answer got lost");
     };
-    expect(await t.training.deleteAll()).toBe(true);
+    expect(await t.training.deleteAll()).toBe("done");
   });
 });
 
@@ -715,6 +715,7 @@ describe("the words", () => {
   const state = {
     known: true,
     link: false,
+    ...{ visitor: false, asks: false, room: false, closedTwice: false },
     logs: null,
     logging: false,
     logsWaiting: 0,
@@ -965,7 +966,7 @@ describe("the camera log", () => {
     answers["DELETE /phone/pictures"] = () => Promise.reject(new TypeError("offline"));
     const t = start();
     await t.training.start();
-    expect(await t.training.deleteAll()).toBe(false);
+    expect(await t.training.deleteAll()).toBe("no-answer");
   });
 });
 
@@ -985,4 +986,150 @@ describe("whether it may be trained on", () => {
     await expect(t.training.mayTrain(false)).rejects.toThrow();
     expect(t.training.current().allows).toBe(true);
   });
+});
+
+describe("a visitor's phone", () => {
+  const asking = (room = true, clientId = "me") => ({ ...welcome(clientId), asksPictures: { room } }) as ServerMessage;
+  const VISITOR = "POST /phones/visitor";
+  const settle = () => vi.waitFor(() => new Promise((r) => setTimeout(r, 0)));
+  beforeEach(() => {
+    saveKey({ id: 3, key: "v1", saving: true, logs: true, deletes: 5, visitor: true });
+    answers[VISITOR] = () => Response.json({ id: 3, deletes: 7 }, { status: 201 });
+  });
+
+  it("asks and sends nothing until it hears that the server still asks visitors", async () => {
+    const t = start();
+    t.training.control("shown");
+    await t.training.start();
+    t.training.received(welcome());
+    await settle();
+    expect(asked).toEqual([]);
+    expect(t.made()).toBe(0);
+    expect(isSaving(t.training.current())).toBe(false);
+    expect(picturesSign(t.training.current(), true)).toBeNull();
+
+    t.training.received(asking());
+    await vi.waitFor(() => expect(t.made()).toBe(1));
+    // First that it's the camera here: until then the server takes nothing.
+    expect(bodies[asked.indexOf(VISITOR)]).toEqual({ key: "v1", room: "ROOM22", clientId: "me" });
+    expect(savedKey()!.deletes).toBe(7);
+    expect(isSaving(t.training.current())).toBe(true);
+    // Another connection to the same room.
+    t.training.received(asking(true, "again"));
+    await settle();
+    expect(asked.filter((a) => a === VISITOR)).toHaveLength(1);
+
+    // The owner turned it off, and the phone's own switch stays as it was.
+    t.training.received(welcome());
+    await settle();
+    expect(t.said).toContain("turnOff");
+    expect(t.training.current()).toMatchObject({ saving: true });
+    expect(isSaving(t.training.current())).toBe(false);
+  });
+
+  it("saves nothing after the page closed twice, and says so without alarm", async () => {
+    const t = start();
+    t.training.control("shown");
+    await t.training.start();
+    t.training.closedTwice(true);
+    t.training.received(asking());
+    await settle();
+    expect([t.made(), asked]).toEqual([0, []]);
+    expect(picturesSign(t.training.current(), true)).toMatchObject({ text: "Pictures paused", bad: false });
+    t.training.closedTwice(false);
+    await vi.waitFor(() => expect(isSaving(t.training.current())).toBe(true));
+    // The owner's own phone goes on.
+    saveKey({ id: 1, key: "k1", saving: true, logs: true, deletes: 5 });
+    const own = start();
+    own.training.control("shown");
+    await own.training.start();
+    own.training.closedTwice(true);
+    expect(isSaving(own.training.current())).toBe(true);
+  });
+
+  it("goes on without a word when it may send no more, and stops when the owner turned it off", async () => {
+    const says = async (status: number, seconds?: number) => {
+      const headers = seconds ? { "retry-after": String(seconds) } : undefined;
+      answers[VISITOR] = () => Response.json({ error: "no" }, { status, ...(headers && { headers }) });
+      const t = start();
+      t.training.control("shown");
+      await t.training.start();
+      t.training.received(asking());
+      await vi.waitFor(() => expect(asked).toContain(VISITOR));
+      await settle();
+      asked = [];
+      t.training.stop();
+      return [t.training.current().trouble, picturesSign(t.training.current(), true)?.bad ?? false];
+    };
+    expect(await says(507)).toEqual(["no-room", false]);
+    expect(await says(429, 86_400)).toEqual(["enough", false]);
+    expect(await says(403)).toEqual(["removed", false]);
+    // Then there is nothing to say on the camera page: under Camera settings it says what happened.
+    const off = { ...start().training.current(), saving: true, control: "shown", asks: true } as const;
+    expect(picturesSign({ ...off, trouble: "removed" }, true)).toBeNull();
+    expect(picturesSign({ ...off, trouble: "enough" }, true)?.text).toBe("Pictures paused");
+    // It isn't in the room yet, or asked too often: later again.
+    expect(await says(409)).toEqual([null, false]);
+    expect(await says(429, 20)).toEqual([null, false]);
+  });
+
+  it("starts in the page that is open after a yes, with what it heard before", async () => {
+    saveKey(null);
+    answers["POST /phone/again"] = () => Response.json({ asks: true });
+    const t = start();
+    t.training.control("shown");
+    t.training.received(asking());
+    t.training.log.received({ type: "state", seq: 4, game: null });
+    await settle();
+    expect(asked).toEqual([]);
+    expect(t.training.current()).toMatchObject({ known: false, asks: true, room: true });
+    await t.training.sayYes();
+    await vi.waitFor(() => expect(isSaving(t.training.current())).toBe(true));
+    expect(asked.slice(0, 2)).toEqual(["POST /phone/again", VISITOR]);
+    expect(savedKey()).toMatchObject({ id: 3, visitor: true, saving: true, logs: true });
+    expect(t.said).toContain("log state 4");
+    expect(mayAsk()).toBe(false);
+  });
+
+  it("isn't on when the yes didn't arrive, and says when a delete was refused", async () => {
+    saveKey(null);
+    answers["POST /phone/again"] = () => Response.json({ asks: true });
+    answers[VISITOR] = () => Promise.reject(new TypeError("offline"));
+    const t = start();
+    t.training.received(asking());
+    await expect(t.training.sayYes()).rejects.toThrow();
+    expect([savedKey(), t.training.current().known, t.made()]).toEqual([null, false, 0]);
+
+    saveKey({ id: 3, key: "v1", saving: true, logs: true, deletes: 5, visitor: true });
+    const on = start();
+    on.training.received(asking());
+    answers["DELETE /phone/pictures"] = () => Response.json({ error: "Too many" }, { status: 429 });
+    answers["GET /phone"] = () => Response.json({ error: "Too many" }, { status: 429 });
+    expect(await on.training.deleteAll()).toBe("too-many");
+    expect(on.training.current().trouble).toBeNull();
+    expect(savedKey()?.key).toBe("v1");
+  });
+});
+
+it("asks on three days at most, and never after an answer", () => {
+  saveKey(null);
+  const on = (day: number, hour = 20) => new Date(2027, 0, day, hour).getTime();
+  expect(mayAsk(on(2))).toBe(true);
+  for (const day of [2, 5, 9]) {
+    asked_(on(day));
+    asked_(on(day, 22));
+    expect(mayAsk(on(day, 23))).toBe(true);
+  }
+  expect(mayAsk(on(10))).toBe(false);
+  localStorage.removeItem("knurl.askedForPictures");
+  expect(mayAsk(on(10))).toBe(true);
+  answered();
+  asked_(on(11));
+  expect(mayAsk(on(12))).toBe(false);
+  // Also not a phone that the owner chose once, whatever became of it.
+  localStorage.removeItem("knurl.askedForPictures");
+  turnedOff({ id: 1, key: "k1", saving: true });
+  expect(mayAsk(on(12))).toBe(false);
+  localStorage.removeItem("knurl.training.off");
+  expect(mayAsk(on(12))).toBe(false);
 });

@@ -191,7 +191,7 @@ To train the camera model on your own board, phones that you choose can save pic
 - **When somebody asks you to delete a picture,** look for the day and the time: the page shows until when each evening was, and the time of each picture.
 - **They are deleted after a year,** also from the copies that the script below fetched, the next time it runs.
 - **How much room:** at most `TRAINING_VISITORS_MAX_MB` (1,000) together, apart from `TRAINING_MAX_MB`. A phone can send 250 MB a day, a home 400 MB and all of them together 600 MB. When it's full, the page doesn't ask, and scoring goes on.
-- **Going back to a version from before this:** that one counts them towards `TRAINING_MAX_MB`, so set that higher meanwhile, or your own phones may stop saving. It keeps them in `test-only`.
+- **Going back to a version from before this:** that one counts them towards `TRAINING_MAX_MB`, so set that higher meanwhile, or your own phones may stop saving. It keeps them in `test-only`. Did you turn on a visitor's phone with the code while that version ran? Then enter the code on it once more after going forward again. Otherwise what it sends still counts as a visitor's.
 
 ### Fetching them with a script
 

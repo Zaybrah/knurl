@@ -20,6 +20,7 @@ import { RuntimeLine } from "../components/RuntimeLine";
 import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { SaidTwenty } from "../components/SaidTwenty";
+import { PicturesQuestion } from "../components/PicturesQuestion";
 import { TrainingSwitch } from "../components/TrainingSwitch";
 import {
   type Away,
@@ -150,7 +151,7 @@ export function CameraModelPage({
   /** The board as the model sees it. */
   drawn: DrawnBoard;
   log: CameraLog;
-  training: Training | null;
+  training: Training;
   /** This phone's camera on the TV. */
   onTv: OnTv;
   /** Whether the camera is sure where the 20 is. */
@@ -261,6 +262,7 @@ export function CameraModelPage({
   const question = useRef<HTMLParagraphElement>(null);
   /** The status opened the settings, for the question. They close when that is over. */
   const [ledThere, setLedThere] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // The button goes, and something else would be under the finger. The status says that it worked.
   const countAgain = (after: () => void) => {
     after();
@@ -285,6 +287,20 @@ export function CameraModelPage({
   /** Because the browser closed the page twice. */
   const isSlower = useRuns().why === "closed";
   const signs = <CameraSigns log={log} training={training} />;
+  const spotHint = useSyncExternalStore(drawn.hints.subscribe, drawn.hints.current);
+  const spot = useSyncExternalStore(drawn.hints.subscribe, drawn.hints.spot);
+  /** The camera works, nobody plays, and nothing here asks for attention. */
+  const calm =
+    status === "ready" &&
+    !playing &&
+    !testEvening &&
+    room.status === "open" &&
+    !doubts &&
+    !isChecking &&
+    !isSlower &&
+    !fixing &&
+    spotHint === null &&
+    !(lightTip && spot.glare === "better");
   // Whoever picks up the phone to follow the advice loses the board for a moment.
   const asksTwenty = doubtsTwenty || (ledThere && doubts && !answered && playing && useModel && !unavailable);
   const the20 = asksTwenty && (
@@ -450,6 +466,7 @@ export function CameraModelPage({
                     )}
                   </>
                 )}
+                {useModel && <PicturesQuestion training={training} calm={calm} settingsOpen={settingsOpen} />}
               </>
             )}
           </div>
@@ -460,7 +477,10 @@ export function CameraModelPage({
         <details
           ref={settings}
           data-testid="camera-settings"
-          onToggle={(e) => !e.currentTarget.open && setLedThere(false)}
+          onToggle={(e) => {
+            setSettingsOpen(e.currentTarget.open);
+            if (!e.currentTarget.open) setLedThere(false);
+          }}
         >
           <summary className={playing && asksTwenty ? "is-asking" : undefined}>
             {playing && asksTwenty ? asks : "Camera settings"}

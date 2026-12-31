@@ -67,6 +67,8 @@ export class TrainingCamera {
     private readonly room: string,
     private readonly outbox: Pick<Outbox, "add" | "takes" | "deletes">,
     private readonly failed: (e: unknown) => void,
+    /** Whether there may be another picture of the whole view, which then counts. */
+    countWhole: () => boolean = countWholeView,
   ) {
     const hands: Hands = {
       take: (choice) => this.take(choice),
@@ -76,7 +78,7 @@ export class TrainingCamera {
         if (aside) this.send(aside.canvas, aside.choice, aside.square, aside.deletes);
       },
       isStill: () => this.isStill(),
-      countWhole: () => countWholeView(),
+      countWhole,
     };
     this.chooser = new PictureChooser(hands);
   }

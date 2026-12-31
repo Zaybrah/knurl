@@ -27,5 +27,7 @@ export function trainingSession(room: string, logging: (on: boolean) => void): T
     },
   });
   const log = new GameLog(room, outbox, logAbout, logging);
-  return { outbox, log, camera: new TrainingCamera(room, outbox, reportError) };
+  // A visitor's phone only saves the square around the board.
+  const whole = savedKey()?.visitor ? () => false : undefined;
+  return { outbox, log, camera: new TrainingCamera(room, outbox, reportError, whole) };
 }

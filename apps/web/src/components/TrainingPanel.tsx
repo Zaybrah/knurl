@@ -100,13 +100,16 @@ export default function TrainingPanel({
       const done = await training.deleteAll();
       const { saving: on } = training.current();
       setSaid(
-        done
+        done === "done"
           ? {
               text: on ? `Deleted. New ${logs ? "ones" : "pictures"} will still be saved.` : "Deleted.",
               bad: false,
             }
           : {
-              text: `The waiting ${kinds(hasLogs)} are deleted. The ones on the server aren't: there's no connection. Try again.`,
+              text:
+                done === "too-many"
+                  ? "They're still on the server: this phone asked too often. Try again in a minute."
+                  : `The waiting ${kinds(hasLogs)} are deleted. The ones on the server aren't: there's no connection. Try again.`,
               bad: true,
             },
       );
@@ -273,7 +276,7 @@ export default function TrainingPanel({
 }
 
 /** What came of it, right below what was pressed. */
-function Said({ said, testId }: { said: { text: string; bad: boolean } | null; testId: string }) {
+export function Said({ said, testId }: { said: { text: string; bad: boolean } | null; testId: string }) {
   return (
     <>
       <p role="status" data-testid={testId} className="training-panel__said">

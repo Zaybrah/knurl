@@ -24,11 +24,14 @@ export async function trainingPhone(
   {
     saving = true,
     playing = true,
+    visitor = false,
     viewport = { width: 390, height: 844 },
     logs,
   }: {
     saving?: boolean;
     playing?: boolean;
+    /** Of somebody who was never here: nobody turned it on. */
+    visitor?: boolean;
     viewport?: { width: number; height: number };
     /** Whether its camera log goes along. Not given: it was turned on before that, and nobody answered yet. */
     logs?: boolean;
@@ -46,11 +49,11 @@ export async function trainingPhone(
   );
   const helper = await ctx.newPage();
   const at = playing ? await playedRoom(helper) : { room: await emptyRoom(helper), game: "" };
-  const phone = await addPhone();
+  const phone = visitor ? null : await addPhone();
   await helper.evaluate(
     ([key, on]) => {
       localStorage.setItem("knurl.cameraSource", "model");
-      localStorage.setItem("knurl.training", JSON.stringify({ ...key, ...on }));
+      if (key) localStorage.setItem("knurl.training", JSON.stringify({ ...key, ...on }));
     },
     [phone, { saving, ...(logs !== undefined && { logs }) }] as const,
   );
@@ -131,5 +134,17 @@ export async function trainingPhone(
     const res = await helper.request.get(`${TRAINING_URL}/api/rooms/${at.room}/games`);
     return ((await res.json()) as { games: { darts: number }[] }).games[0]!.darts;
   };
-  return { ctx, camera, helper, sent, remote, go, stored, away, darts, ...at, ...phone };
+  return {
+    ctx,
+    camera,
+    helper,
+    sent,
+    remote,
+    go,
+    stored,
+    away,
+    darts,
+    ...at,
+    ...(phone ?? { id: 0, key: "", deletes: 0 }),
+  };
 }
