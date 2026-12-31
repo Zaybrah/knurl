@@ -17,6 +17,7 @@ import { HowItStands } from "../components/HowItStands";
 import { IsThisThe20 } from "../components/IsThisThe20";
 import { MeasurePanel, wantsToMeasure } from "../components/MeasurePanel";
 import { RuntimeLine } from "../components/RuntimeLine";
+import { TrialLine, useTrial } from "../components/TrialLine";
 import { OnTvSign, OnTvSwitch } from "../components/OnTvSwitch";
 import { PlayerScore } from "../components/PlayerScore";
 import { SaidTwenty } from "../components/SaidTwenty";
@@ -286,6 +287,7 @@ export function CameraModelPage({
   };
   /** Because the browser closed the page twice. */
   const isSlower = useRuns().why === "closed";
+  const trialFailed = useTrial()?.failed !== undefined;
   const signs = <CameraSigns log={log} training={training} />;
   const spotHint = useSyncExternalStore(drawn.hints.subscribe, drawn.hints.current);
   const spot = useSyncExternalStore(drawn.hints.subscribe, drawn.hints.spot);
@@ -461,7 +463,9 @@ export function CameraModelPage({
                       <p className="camera-reminder">
                         {isSlower
                           ? "The camera can be slower now, so check every turn. Why? See Camera settings."
-                          : "Experimental: check every turn."}
+                          : trialFailed
+                            ? "The new camera model didn't work, so this phone uses the usual one. See Camera settings."
+                            : "Experimental: check every turn."}
                       </p>
                     )}
                   </>
@@ -512,6 +516,7 @@ export function CameraModelPage({
                 }
               />
             )}
+            {useModel && <TrialLine playing={playing} />}
             {useModel && <RuntimeLine />}
             {!lightTip && (
               <div className="light-tip">

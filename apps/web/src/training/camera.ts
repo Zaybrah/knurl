@@ -1,8 +1,8 @@
 import type { Crop } from "@knurl/detector-onnx";
-import manifest from "@knurl/detector-onnx/model.json";
 import type { ServerMessage } from "@knurl/protocol";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { FrameSize } from "../cameraPicture";
+import { currentModel } from "../whichModel";
 import { PictureChooser, type Choice, type Hands, type Look, type Place, type Score } from "./chooser";
 import type { Outbox } from "./outbox";
 import { countWholeView } from "./phone";
@@ -207,7 +207,7 @@ export class TrainingCamera {
                 tips: whole
                   ? []
                   : look.darts.map(({ x, y, segment, confidence }) => toPicture({ x, y, segment, confidence }, square)),
-                ...{ model: manifest.file, app: APP },
+                ...{ model: currentModel().file, app: APP },
               },
               at,
               jpeg,

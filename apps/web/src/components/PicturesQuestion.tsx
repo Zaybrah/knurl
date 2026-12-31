@@ -38,7 +38,8 @@ export function PicturesQuestion({
   if (isTime !== isShown) setShown(isTime);
   if (yes === "failed" && !calm) setYes(null);
   const isRead = useAfter(answer, SAID_MS);
-  if (!(isTime || yes || (answer && !isRead && calm))) return null;
+  // While the settings below it are open, they would move up.
+  if (!(isTime || yes || (answer && calm && (!isRead || settingsOpen)))) return null;
   return (
     <ErrorBoundary instead={null}>
       <Suspense>

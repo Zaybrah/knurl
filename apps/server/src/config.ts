@@ -34,6 +34,8 @@ export interface Config {
         visitors?: { maxBytes: number };
       }
     | undefined;
+  /** Where the owner can put a camera model that a few phones try: beside the database, so an update keeps it. */
+  trialModels: string | undefined;
   /** Whether a phone may show its camera on the TV. */
   cameraOnTv: boolean;
   /** Matches between two homes. Off until every page can do it. */
@@ -77,6 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ask: isOn("TRAINING_ASK", get("TRAINING_ASK"), false),
       visitorsMaxMb: int("TRAINING_VISITORS_MAX_MB", 1000, 10, 1_000_000),
     }),
+    trialModels: databasePath === ":memory:" ? undefined : join(dirname(databasePath), "models"),
     cameraOnTv: isOn("CAMERA_ON_TV", get("CAMERA_ON_TV")),
     twoHomes: isOn("TWO_HOMES", get("TWO_HOMES"), false),
   };

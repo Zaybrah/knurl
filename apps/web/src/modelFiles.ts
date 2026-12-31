@@ -37,29 +37,31 @@ async function keepIn(kept: Cache, url: string, bytes: ArrayBuffer): Promise<voi
   await kept.put(url, new Response(bytes, { headers: { [SUM]: await sumOf(bytes) } }));
 }
 
-/** The bytes of a model: downloaded once, and after that from this phone. */
-export function modelFile(url: string): Promise<ArrayBuffer> {
+/** The bytes of a model: downloaded once, and after that from this phone. `sum`: what its SHA-256 has to be, if it is known. */
+export function modelFile(url: string, sum?: string): Promise<ArrayBuffer> {
   const before = here.get(url);
   if (before) return before;
-  const file = read(url);
+  const file = read(url, sum);
   here.set(url, file);
   file.catch(() => here.delete(url));
   return file;
 }
 
-async function read(url: string): Promise<ArrayBuffer> {
+async function read(url: string, sum?: string): Promise<ArrayBuffer> {
   const kept = await store();
   const saved = kept && (await within(keptIn(kept, url)));
   if (saved) {
     here.delete(url);
     return saved;
   }
-  const res = await fetch(url);
+  // One with a sum isn't kept by the browser too: another file there would stay for a year.
+  const res = await (sum === undefined ? fetch(url) : fetch(url, { cache: "no-store" }));
   // The app shell answers unknown paths in some setups.
   const isPage = (res.headers.get("content-type") ?? "").includes("text/html");
   if (res.status === 404 || (res.ok && isPage)) throw new NoSuchModel(`the server has no ${url}`);
   if (!res.ok) throw new Error(`could not load the model from ${url}: HTTP ${res.status}`);
   const bytes = await res.arrayBuffer();
+  if (sum !== undefined && (await sumOf(bytes)) !== sum) throw new Error(`the file at ${url} is another one`);
   // Nobody has to wait for this.
   if (kept)
     keepIn(kept, url, bytes).then(

@@ -8,7 +8,6 @@ import {
   slantOf,
   startIn,
 } from "@knurl/detector-onnx";
-import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type DetectedDart, type Detector, type LeftOut } from "@knurl/protocol/detector";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
@@ -19,9 +18,10 @@ import { newVersionFirst } from "./newVersion";
 import { currentRuns, loadRuntime, missesCard, NoFile, type Runs, settleBuild, startAny } from "./onnxRuntime";
 import { lastPageKnown } from "./openNote";
 import { Twenty } from "./twenty";
+import { currentModel, type Model, TRIAL, trialFailed, USUAL } from "./whichModel";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
-export const MODEL_URL = `/models/${manifest.file}`;
+export const MODEL_URL = USUAL.url;
 /** The ONNX Runtime that this page uses now. */
 let runtime: Awaited<ReturnType<typeof loadRuntime>> | null = null;
 const broke: Broke = { times: 0, loading: null };
@@ -38,7 +38,7 @@ const MAX_TIPS = 10;
 
 /** Model files of earlier versions, which a phone can still have in its browser's cache. */
 const OLD_MODELS = ["knurl-darts-0.1.0.onnx", "knurl-darts-0.2.0.onnx", "knurl-darts-0.3.0.onnx"].filter(
-  (file) => file !== manifest.file,
+  (file) => file !== USUAL.file,
 );
 
 /**
@@ -272,9 +272,23 @@ export function cameraModelDetector(
   };
   /** Apart from `load`: what that returns would otherwise hold on to the 12.5 MB of the file. */
   const startWhatWorks = async (isOver: boolean): Promise<ModelDetector> => {
+    if (currentModel() !== TRIAL) return startThis(USUAL, isOver);
+    try {
+      return await startThis(TRIAL, isOver);
+    } catch (e) {
+      // Without ONNX Runtime the usual one can't start either.
+      if (step === "loading ONNX Runtime") throw e;
+      const isThere = step === "starting the model";
+      if (isThere) void doubtModel(TRIAL.url);
+      reportModelError(`${step} (${TRIAL.file})`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
+      trialFailed(isThere ? "start" : "download");
+      return startThis(USUAL, runtime !== null && isBroken(runtime));
+    }
+  };
+  const startThis = async ({ url, sha256 }: Model, isOver: boolean): Promise<ModelDetector> => {
     // First, so that a model that can't be downloaded isn't taken for a build that doesn't work.
     step = "loading the model";
-    const file = await modelFile(MODEL_URL);
+    const file = await modelFile(url, sha256);
     return startAny(
       (anew) => startModel(file, anew),
       isOver,
@@ -292,11 +306,12 @@ export function cameraModelDetector(
     if (isOver) broke.times++;
     const loaded = (model = await startWhatWorks(isOver));
     void dropOldModels();
-    void keepOnly([MODEL_URL, CHECK_URL]);
+    // The usual one too, so that a phone that tries another one can go back without a download.
+    void keepOnly([MODEL_URL, CHECK_URL, currentModel().url]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
       try {
-        const file = await modelFile(MODEL_URL).catch((e: unknown) => {
+        const file = await modelFile(currentModel().url, currentModel().sha256).catch((e: unknown) => {
           throw new NoFile(e instanceof Error ? e.message : String(e));
         });
         const other = await loadRuntime(true);
@@ -375,7 +390,7 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
-        if (step === "starting the model") void doubtModel(MODEL_URL);
+        if (step === "starting the model") void doubtModel(currentModel().url);
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }

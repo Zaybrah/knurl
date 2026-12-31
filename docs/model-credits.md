@@ -47,3 +47,20 @@ None of these makers has endorsed these models.
 ## Made-up boards
 
 The models also learned from 56,500 [pictures of made-up boards](../spike/detection/made_up), which the Knurl project made itself. The check of the 20 learned from 9,200 more, with other number rings.
+
+## A trial model, not a release
+
+`knurl-darts-0.0.59.onnx` is a trial for one evening, by the Knurl project, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It didn't meet all of our own limits, so it isn't a release. SHA-256: `87b178125a3ed187d4601838ad1810a2ef117037e957832d5e5548e58bd07b99`.
+
+It learned from everything named for model 0.4.0 on this page, from more pictures of made-up boards, from the Knurl project's own photos of one board, and from pictures made from six more photos of real, empty dartboards. **We changed all six:** we cropped them, turned some of them upright, changed their light and colour a little, and drew made-up darts in them.
+
+| Photo                                                                                                                                                                                                                          | Maker              | Licence                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ | --------------------------------------------------------------- |
+| [Dartscheibe für Steeldarts.jpg](https://commons.wikimedia.org/wiki/File:Dartscheibe_f%C3%BCr_Steeldarts.jpg)                                                                                                                  | Oldtreesman22      | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [Dartboard, public bar, Railway Inn, Spofforth, North Yorkshire (24th February 2018).jpg](https://commons.wikimedia.org/wiki/File:Dartboard,_public_bar,_Railway_Inn,_Spofforth,_North_Yorkshire_%2824th_February_2018%29.jpg) | Mtaylor848         | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [La Salle-en-Beaumont Le Mascaret jeu de fléchettes.JPG](https://commons.wikimedia.org/wiki/File:La_Salle-en-Beaumont_Le_Mascaret_jeu_de_fl%C3%A9chettes.JPG)                                                                  | Marianne Casamance | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [Darts Tournament Velp 02.jpg](https://commons.wikimedia.org/wiki/File:Darts_Tournament_Velp_02.jpg)                                                                                                                           | Phoropter99        | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [Dartboard](https://www.flickr.com/photos/35657616@N02/4161170645)                                                                                                                                                             | calamity_sal       | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)       |
+| [boddingtons](https://www.flickr.com/photos/7387371@N06/2307893251)                                                                                                                                                            | AnyaLogic          | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)       |
+
+None of these makers has endorsed this model.

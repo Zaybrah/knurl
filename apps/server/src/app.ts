@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
@@ -38,6 +38,8 @@ export interface AppOptions {
   /** Matches between two homes. Off until the pages can do it: a room that has a match can't start a game itself. */
   twoHomes?: boolean;
   publicDir?: string | undefined;
+  /** A folder outside it, for camera models that are only a trial. It can come and go while the server runs. */
+  trialModels?: string | undefined;
   logger?: FastifyServerOptions["logger"];
   /** Trust X-Forwarded-* headers: true, false, or the number of reverse-proxy hops (default 1). */
   trustProxy?: boolean | number;
@@ -87,6 +89,8 @@ const ORT_FILE = /[\\/]ort[\\/]\d[^\\/]*[\\/][^\\/]+$/;
 const IMMUTABLE = "public, max-age=31536000, immutable";
 /** A camera model file name, as model.json names it: no paths. */
 const MODEL_FILE = /^\w[\w.-]*\.onnx$/;
+/** The only files that come from `trialModels`. No release has such a number, so none of those can be replaced there. */
+const TRIAL_MODEL = /^knurl-darts-0\.0\.\d{1,3}\.onnx$/;
 /** A model with its version in the name (knurl-darts-0.1.0.onnx): a new model gets a new name. */
 const VERSIONED_MODEL = /[\\/]models[\\/][\w.-]*-\d+\.\d+\.\d+\.onnx$/;
 
@@ -510,8 +514,14 @@ export async function buildApp(o: AppOptions) {
     const models = join(publicDir, "models");
     app.get<{ Params: { file: string } }>("/models/:file", (req, reply) => {
       const { file } = req.params;
-      if (!MODEL_FILE.test(file) || !existsSync(join(models, file))) return reply.callNotFound();
-      return reply.sendFile(file, models);
+      if (MODEL_FILE.test(file) && existsSync(join(models, file))) return reply.sendFile(file, models);
+      if (!TRIAL_MODEL.test(file)) return reply.callNotFound();
+      const { trialModels } = o;
+      if (trialModels && lstatSync(join(trialModels, file), { throwIfNoEntry: false })?.isFile())
+        return reply.sendFile(file, trialModels);
+      // It can be there a moment later.
+      reply.header("cache-control", "no-store").callNotFound();
+      return reply;
     });
   }
   // Always our own: Fastify's default 404 handler logs "Route GET:<path> not found" with the path as typed.

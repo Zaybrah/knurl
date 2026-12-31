@@ -5,6 +5,7 @@ import { linkUrl } from "../training/link";
 import { askTraining } from "../training/trainingApi";
 import { linkUntil } from "../training/words";
 import { CopyLink } from "../components/CopyLink";
+import { trialIsThere } from "../whichModel";
 
 /** How often the page looks whether the link that it shows was used. */
 const LOOK_EVERY_MS = 5000;
@@ -34,7 +35,17 @@ export function TrainingLink({
   refresh: () => Promise<unknown>;
   say: (text: string) => void;
 }) {
-  const [made, setMade] = useState<{ token: string; until: number } | null>(null);
+  const [made, setMade] = useState<{ token: string; until: number; tries: boolean } | null>(null);
+  /** The other model can be there: then a link can also ask the phone to try it. */
+  const [hasTrial, setHasTrial] = useState(false);
+  const [tries, setTries] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void trialIsThere().then((there) => live && setHasTrial(there));
+    return () => {
+      live = false;
+    };
+  }, []);
   /** `added` from when a link was last seen waiting, which wasn't cancelled here since. */
   const waited = useRef<number | null>(null);
   const until = waits?.until ?? null;
@@ -63,7 +74,7 @@ export function TrainingLink({
       async () => {
         const link = await askTraining<{ token: string; until: number; replaced: boolean }>({ code }, "POST", "/link");
         ({ replaced } = link);
-        setMade(link);
+        setMade({ ...link, tries: hasTrial && tries });
       },
       () => (replaced ? "The link from before doesn't work any more." : ""),
     );
@@ -81,21 +92,33 @@ export function TrainingLink({
       Cancel this link
     </Button>
   );
+  const choice = hasTrial && (
+    <label className="training-check">
+      <input type="checkbox" checked={tries} disabled={busy} onChange={(e) => setTries(e.target.checked)} />
+      <span>With the new camera model, for a week</span>
+    </label>
+  );
   return (
     <section className="stack training-link" aria-label="Turn on another phone" data-testid="training-link">
       <h3>Turn on another phone</h3>
       {shown ? (
         <>
-          <QrCode url={linkUrl(made.token)} label="QR code of the link for one phone" className="training-link__qr" />
+          <QrCode
+            url={linkUrl(made.token, made.tries)}
+            label="QR code of the link for one phone"
+            className="training-link__qr"
+          />
           <p>
             <b>Best: scan this with the camera app of the other phone.</b> Then it opens in the browser of that phone.
           </p>
           <p>Not in the same place? Send the link. It works for one phone, until {linkUntil(made.until, now)}.</p>
-          <CopyLink key={made.token} url={linkUrl(made.token)} beside={cancelButton} />
+          {made.tries && <p>That phone then also tries the new camera model, for a week.</p>}
+          <CopyLink key={made.token} url={linkUrl(made.token, made.tries)} beside={cancelButton} />
         </>
       ) : waits ? (
         <>
           <p>A link is waiting to be used. It works until {linkUntil(waits.until, now)}.</p>
+          {choice}
           <div className="training-block__actions">
             <Button disabled={busy} onClick={() => void make()}>
               Make a new link
@@ -109,6 +132,7 @@ export function TrainingLink({
             Make a link for one phone, for example a friend's. Your private code isn't needed there, and that phone
             can't show anyone's pictures.
           </p>
+          {choice}
           <div className="training-block__actions">
             <Button disabled={busy} onClick={() => void make()}>
               Make a link

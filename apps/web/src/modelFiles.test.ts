@@ -59,6 +59,18 @@ it("downloads a model once, also when it is asked for forty times, and after a r
   expect(downloads).toEqual([URL_A, URL_B]);
 });
 
+it("takes and keeps no other file than the one it knows the sum of", async () => {
+  const { modelFile } = await page();
+  const SUM = "c4928cfae5dbb2ff1ac60d7e33a0ac0e7bd4b41ca4ebfa2ea8c3a5b0d9a4a1e2";
+  await expect(modelFile(URL_A, SUM)).rejects.toThrow("is another one");
+  await settle();
+  expect(kept.size).toBe(0);
+  const sum = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("the model"))).toString("hex");
+  expect(bytes(await modelFile(URL_A, sum))).toBe("the model");
+  await isKept(1);
+  expect(downloads).toHaveLength(2);
+});
+
 it("downloads it again when what was kept isn't the same any more", async () => {
   const { modelFile } = await page();
   await modelFile(URL_A);
