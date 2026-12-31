@@ -105,18 +105,21 @@ for (const [build, files] of [
 test("goes once to the build that works everywhere when the other one is broken", async ({ browser }) => {
   let tries = 0;
   const broken = { contentType: "text/javascript", body: "throw new Error('half a file')" };
-  const p = await open(browser, "?runtime=jspi", (ctx) => ctx.route(JSPI, (r) => (tries++, r.fulfill(broken))));
+  let isBroken = true;
+  const p = await open(browser, "?runtime=jspi", (ctx) =>
+    ctx.route(JSPI, (r) => (tries++, isBroken ? r.fulfill(broken) : r.continue())),
+  );
   await p.settings();
   await expect(p.line).toHaveText("Test of the jspi build. It didn't start, so this page uses the asyncify build.");
   const once = tries;
-  // Nothing of it is kept, so that the next page downloads it again.
-  const kept = await p.camera.evaluate(async () => {
-    const files = await (await caches.open("knurl-onnx-runtime")).keys();
-    return files.map((f) => f.url).filter((url) => url.includes("jspi"));
-  });
-  expect(kept).toEqual([]);
   await p.plays();
   expect(tries).toBe(once);
+  // The broken file isn't used again.
+  isBroken = false;
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Tap this turn", { timeout: 30_000 });
+  await p.settings();
+  await expect(p.line).toHaveText("Test: this page uses the jspi build.");
   await p.ctx.close();
 });
 

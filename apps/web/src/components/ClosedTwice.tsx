@@ -4,9 +4,18 @@ import { clock } from "../clock";
 import { plainUntil, withCardAgain } from "../openNote";
 import { useRuns } from "../useRuns";
 
+interface Props {
+  playing: boolean;
+  onTry?: () => void;
+}
+
 /** Under Camera settings, while the camera is slower because the browser closed the page twice. With the way back. */
-export function ClosedTwice({ playing, onTry = () => location.reload() }: { playing: boolean; onTry?: () => void }) {
-  const isClosed = useRuns().why === "closed";
+export function ClosedTwice(props: Props) {
+  // Only from then on is it known until when: the page opens before it hears how the last one ended.
+  return useRuns().why === "closed" ? <Slower {...props} /> : null;
+}
+
+function Slower({ playing, onTry = () => location.reload() }: Props) {
   const [until, setUntil] = useState(plainUntil);
   const about = useId();
   useEffect(() => {
@@ -15,7 +24,6 @@ export function ClosedTwice({ playing, onTry = () => location.reload() }: { play
     const timer = setTimeout(() => setUntil(plainUntil()), until - Date.now() + 1);
     return () => clearTimeout(timer);
   }, [until]);
-  if (!isClosed) return null;
   return (
     <div className="extra-check" data-testid="closed-twice">
       <p className="muted">
