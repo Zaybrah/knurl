@@ -39,6 +39,8 @@ export interface BullLog {
   starts?: number;
   /** The cameras decided that, and no person. */
   measured?: true;
+  /** Somebody went back to the setup of the game. */
+  stopped?: true;
 }
 
 export function newBull(config: GameConfig): BullLog {
@@ -90,6 +92,8 @@ const open = ({ config, round, throwers, darts, before, byHand }: BullLog): Bull
 
 /** Nobody knows any more whose dart is whose, so people say who was closest in this round. */
 export const bullByHand = (log: BullLog): BullLog => ({ ...open(log), byHand: true });
+
+export const bullStopped = (log: BullLog): BullLog => ({ ...open(log), stopped: true });
 
 /** The board is empty, so the round can begin. */
 export const bullIsClear = (log: BullLog): BullLog => open(log);

@@ -224,7 +224,7 @@ While people [throw for the bull](#throwing-for-the-bull), what a person says. E
 ```
 
 - `bull` and `round` are the ones on the screen. When something else is on by now, it is refused with `game-moved`.
-- `does` is `starts` (this `player` was closest: a place in `config.players`), `again` (the ones that the server `asks` about throw again), `skip` (the first in the list starts, at once) or `now` (the game begins without waiting any longer, once somebody `starts`).
+- `does` is `starts` (this `player` was closest: a place in `config.players`), `again` (the ones that the server `asks` about throw again), `skip` (the first in the list starts, at once), `now` (the game begins without waiting any longer, once somebody `starts`) or `setup` (no game begins, and the setup gets the same names and settings).
 
 ### Queued commands: `op` and `expect`
 
@@ -495,6 +495,8 @@ After a `game.start` with `"bull": true` everybody throws one dart at the bull, 
 - `starts`: this player starts. The game begins by itself, with that player first in `players` and the others after them in the same order. That is 5 seconds after a person said it. With `measured` a camera decided it: then the game begins when the darts are out, after 5 seconds at least and 20 at most. Until then another `bull` can change it.
 - **A camera** sends its `throw` and `takeout` as in a game, with `view`, a position, and in `expect` the `id` as `game` and the `round` as `turn`. It says `measuresBull` in its [status](#camerastatus). All darts of a round are one visit, so it only measures with two or three players. A camera's dart gets an `ack`, and no `cause`.
 - **When no camera sees the board for 5 seconds,** or the server restarts, in a round with darts, people decide that round: nobody knows what the cameras missed. The same when two darts come within 2 seconds of each other.
+- **After `setup`** there is no `bull` and no `game`, and `state` has the config in `setup`, for the form of a new game. Until a game begins.
+- **It is over once nobody has been in the room for 20 minutes.** Before that, whoever comes back finds it as it was, and a result shows for the full time again.
 - **Anything else is refused** with `game-moved`, also a `game.start` from a page that doesn't know this.
 
 ## Two boards

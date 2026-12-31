@@ -16,7 +16,7 @@ type State = Extract<ServerMessage, { type: "state" }>;
 const NOT_LOGGED: readonly string[] = [
   ...["fourthDarts", "waitsForDarts", "waitsForNext", "held", "dartsLeft"],
   // Before a game, and none of its darts are for the pictures or the figures.
-  ...["bull", "applied"],
+  ...["bull", "setup", "applied"],
 ];
 
 /** In the list because every dart in it has the same fields. No camera is sure about a dart that a person changed. */
@@ -59,6 +59,7 @@ const stateAfter = (command: Cause, game: State["game"]): Required<State> => ({
       held: { turn: 1, darts: 1, complete: true },
       dartsLeft: [1],
       bull: { id: "b", config: annsTurn.config, round: 0, throwers: [0, 1], distances: [null, null], measures: true },
+      setup: annsTurn.config,
     },
   },
   cause: { command, by: { clientId: "c", role: "camera" }, noDart: { ...dart } } satisfies Required<

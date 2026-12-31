@@ -26,13 +26,27 @@ export class BullCameras {
   /** When the last new dart came in. */
   private addedAt = -Infinity;
   private hadMore = false;
+  /** Of the rounds before, while those darts can still be in the board. */
+  private left: VisitMerge[] = [];
   /** The darts of this round came out, or there were none. */
   isEmpty = false;
 
   newRound(): void {
+    if (!this.isEmpty) this.left.push(this.merge);
     this.merge = new VisitMerge(RULES);
     this.addedAt = -Infinity;
     this.hadMore = false;
+  }
+
+  /** One of a round before, that this camera sees only now. */
+  isOld(camera: string, visit: number, sighting: Sighting): boolean {
+    const how = { othersWatching: true, visit, confirmOnly: true };
+    return this.left.some((merge) => merge.report(camera, sighting, how).outcome === "merged");
+  }
+
+  /** What can still be in the board when the game begins. */
+  get inBoard(): readonly VisitMerge[] {
+    return [this.merge, ...this.left];
   }
 
   /**
@@ -53,6 +67,7 @@ export class BullCameras {
   /** `othersWatching`: another camera can still see darts there. */
   tookOut(othersWatching: boolean): void {
     this.isEmpty = true;
+    this.left = [];
     if (!othersWatching) this.merge.boardIsEmpty();
   }
 

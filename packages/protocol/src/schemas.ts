@@ -327,14 +327,15 @@ export const CameraStatusMessageSchema = z.object({
 /**
  * What a person says while people throw for the bull. `bull` and `round`: the ones on the screen, so that a late tap says
  * nothing about another round. `starts`: this `player` was closest. `again`: the ones that it asks about throw again.
- * `skip`: the first in the list starts. `now`: the game begins without waiting any longer.
+ * `skip`: the first in the list starts. `now`: the game begins without waiting any longer. `setup`: back to the setup, with
+ * the same names and settings.
  */
 export const BullMessageSchema = z.object({
   type: z.literal("bull"),
   ...id,
   bull: z.string().max(64),
   round: z.number().int().min(0),
-  does: z.enum(["starts", "again", "skip", "now"]),
+  does: z.enum(["starts", "again", "skip", "now", "setup"]),
   player: z
     .number()
     .int()
@@ -653,6 +654,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     dartsLeft: z.array(BoardSchema).optional(),
     /** Only without a `game`. A page that doesn't know this shows that there is none. */
     bull: BullSchema.optional(),
+    /** Only without a `game`: somebody went back from the throw for the bull to the setup, which begins with this. */
+    setup: GameConfigSchema.optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),

@@ -112,13 +112,14 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
      CREATE UNIQUE INDEX match_keys_guest ON match_keys(room) WHERE guest IS NOT NULL;`),
   // People throw for the bull before a game: see BullLog. A version from before this leaves the table alone, and with ON
   // DELETE CASCADE it can still delete rooms. `after_game`: the last game of the room then. With another one since, which such
-  // a version can have started, this is over.
+  // a version can have started, this is over. `seen_at`: when somebody was last there.
   (db) =>
     db.exec(`CREATE TABLE bulls (
        room TEXT PRIMARY KEY REFERENCES rooms(code) ON DELETE CASCADE,
        id TEXT NOT NULL,
        log TEXT NOT NULL,
-       after_game TEXT
+       after_game TEXT,
+       seen_at INTEGER NOT NULL
      );`),
 ];
 
@@ -225,26 +226,37 @@ export class Store {
       if (abandon) this.abandon(abandon);
       this.db.prepare("UPDATE rooms SET current_game = NULL, last_used_at = ? WHERE code = ?").run(this.now(), room);
       this.db
-        .prepare(`INSERT OR REPLACE INTO bulls (room, id, log, after_game) VALUES (?, ?, ?, ${LAST_GAME})`)
-        .run(room, id, text, room);
+        .prepare(`INSERT OR REPLACE INTO bulls (room, id, log, after_game, seen_at) VALUES (?, ?, ?, ${LAST_GAME}, ?)`)
+        .run(room, id, text, room, this.now());
     });
     return text;
   }
 
   /** `saved`: as it is in the database, to say later what a change is based on. */
-  currentBull(room: string): { id: string; log: BullLog; saved: string } | undefined {
+  currentBull(room: string): { id: string; log: BullLog; saved: string; seenAt: number } | undefined {
     const row = this.db
-      .prepare(`SELECT id, log FROM bulls WHERE room = ? AND after_game IS ${LAST_GAME}`)
-      .get(room, room) as { id: string; log: string } | undefined;
-    return row && { id: row.id, log: JSON.parse(row.log) as BullLog, saved: row.log };
+      .prepare(`SELECT id, log, seen_at FROM bulls WHERE room = ? AND after_game IS ${LAST_GAME}`)
+      .get(room, room) as { id: string; log: string; seen_at: number } | undefined;
+    return row && { id: row.id, log: JSON.parse(row.log) as BullLog, saved: row.log, seenAt: row.seen_at };
+  }
+
+  /** The last one there leaves. */
+  leaveBull(room: string): void {
+    this.db.prepare("UPDATE bulls SET seen_at = ? WHERE room = ?").run(this.now(), room);
+  }
+
+  dropBull(room: string): void {
+    this.db.prepare("DELETE FROM bulls WHERE room = ?").run(room);
   }
 
   /** What is saved now, or null when it was another one by then: two servers can have it in memory, as with a game. */
   updateBull(room: string, id: string, from: string, log: BullLog): string | null {
     const text = JSON.stringify(log);
     const r = this.db
-      .prepare(`UPDATE bulls SET log = ? WHERE room = ? AND id = ? AND log = ? AND after_game IS ${LAST_GAME}`)
-      .run(text, room, id, from, room);
+      .prepare(
+        `UPDATE bulls SET log = ?, seen_at = ? WHERE room = ? AND id = ? AND log = ? AND after_game IS ${LAST_GAME}`,
+      )
+      .run(text, this.now(), room, id, from, room);
     return r.changes === 1 ? text : null;
   }
 
