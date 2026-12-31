@@ -16,6 +16,7 @@ import { NotRight } from "../components/NotRight";
 import { BoardChoice } from "../components/BoardChoice";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { TrainingSwitch } from "../components/TrainingSwitch";
+import { BullChoice } from "../components/ThrowForBull";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
 import { countedAfter, countedIn, NOTHING_COUNTED, placeOf, useAfter, withoutOne } from "../counting";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
@@ -545,6 +546,7 @@ export function Camera({ code }: { code: string }) {
       )}
     </>
   );
+  const bull = room.bull && <BullChoice bull={room.bull} room={room} />;
   if (modelPage) {
     return (
       <CameraModelPage
@@ -575,7 +577,7 @@ export function Camera({ code }: { code: string }) {
         onAsksEmpty={setAsksEmpty}
         source={sourceChoice}
       >
-        {scoring}
+        {bull ?? scoring}
       </CameraModelPage>
     );
   }
@@ -604,13 +606,15 @@ export function Camera({ code }: { code: string }) {
                   ? "updated"
                   : null
         }
-        playing={game !== null && !game.finished}
+        playing={(game !== null && !game.finished) || room.bull !== null}
         onCamera={installed === true ? () => chooseSource("model") : undefined}
       >
         {/* No pictures while someone taps: only what the model sees is saved. */}
         <CameraSigns log={log} training={null} />
       </TappingPanel>
-      {!game ? (
+      {room.bull ? (
+        <BullChoice bull={room.bull} room={room} titled />
+      ) : !game ? (
         <p className="does-it-count">{noGameText(game, room.testEvening)}</p>
       ) : game.finished ? (
         <>

@@ -1648,6 +1648,101 @@ button.board-row {
   height: auto;
 }
 
+/* People throw for the bull: a name says who was closest. */
+.bull-choice {
+  display: grid;
+  gap: var(--k-space-3);
+}
+.bull-choice > div {
+  display: grid;
+  gap: var(--k-space-2);
+}
+.bull-label {
+  font-weight: var(--k-weight-medium);
+}
+.bull-label > span {
+  display: inline-block;
+  /* The space after a sentence is outside it. */
+  margin-right: 0.25em;
+}
+.bull-choice .link-more {
+  justify-self: start;
+  margin-top: 4px;
+}
+.bull-names {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bull-names > li {
+  min-width: 0;
+}
+.k-btn.bull-name {
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 0 var(--k-space-4);
+  font-size: var(--k-text-lg);
+}
+.bull-names[data-many] .k-btn.bull-name {
+  min-height: 48px;
+}
+.bull-name__text {
+  /* Also cuts off its text for screen readers. */
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Room for the tails of letters. */
+  line-height: 1.3;
+}
+.bull-name__mm {
+  flex: none;
+  color: var(--k-ink-muted);
+  font-stretch: var(--k-num-stretch);
+}
+.bull-name.is-brass {
+  box-shadow: inset 0 0 0 2px var(--k-brass);
+}
+.bull-name.is-brass .bull-name__mm {
+  color: var(--k-brass);
+}
+.bull-name.is-out {
+  color: var(--k-ink-muted);
+}
+.tv-won.tv-bull {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* One line, so that the list below it stays where it is. */
+.tv-bull h1 {
+  margin-bottom: calc(var(--k-u) * 24);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-text.tv-bull__warns {
+  color: var(--k-ink);
+  font-weight: var(--k-weight-medium);
+}
+.tv-bull__row {
+  gap: calc(var(--k-u) * 48);
+}
+.tv-bull .bull-names {
+  grid-template-columns: calc(var(--k-u) * 640);
+  gap: calc(var(--k-u) * 16) calc(var(--k-u) * 40);
+  margin: calc(var(--k-u) * 40) 0;
+}
+.tv-bull .bull-names[data-many] {
+  grid-template-columns: repeat(2, minmax(0, calc(var(--k-u) * 640)));
+}
+.tv-bull .bull-names .k-btn.bull-name {
+  min-height: calc(var(--k-u) * 88);
+  padding: 0 calc(var(--k-u) * 32);
+  font-size: calc(var(--k-u) * 48);
+}
+
 /* Stats page */
 .stat-grid {
   display: grid;
@@ -1926,6 +2021,11 @@ button.board-row {
 .camera-model[data-state="playing"] .camera-screen {
   height: calc(100dvh - var(--pad-top) - var(--pad-bottom) - var(--settings) - var(--row-gap));
   grid-template-rows: auto auto auto minmax(220px, 1fr) auto;
+}
+/* The list has its own height, and the page can be longer than the screen. */
+.camera-model[data-bull] .camera-screen {
+  height: auto;
+  grid-template-rows: none;
 }
 .camera-bar__room {
   display: grid;
@@ -2510,6 +2610,10 @@ button.link-more {
   background: none;
   font-family: inherit;
   cursor: pointer;
+}
+button.link-more:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .link-more {
   display: inline-flex;

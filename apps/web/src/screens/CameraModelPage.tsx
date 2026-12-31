@@ -44,6 +44,7 @@ import {
   COUNTS,
 } from "../counting";
 import type { PhoneText } from "../askFirst";
+import { bullOnCamera, TAP_CLOSEST } from "../bullTexts";
 import type { DrawnBoard } from "../drawnBoard";
 import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
@@ -184,8 +185,8 @@ export function CameraModelPage({
   source: ReactNode;
   children: ReactNode;
 }) {
-  const playing = game !== null && !game.finished;
-  const { testEvening } = room;
+  const { testEvening, bull } = room;
+  const playing = (game !== null && !game.finished) || bull !== null;
   const { video, error } = useCameraStream(useModel, onVideo);
   const landscape = useMedia(LANDSCAPE);
   const detected = useShownStatus(useModel ? detector.status : "starting", playing);
@@ -250,7 +251,10 @@ export function CameraModelPage({
     onAsksEmpty(asksEmpty);
     return () => onAsksEmpty(false);
   }, [asksEmpty, onAsksEmpty]);
-  const tone = doubtsTwenty ? "bad" : counting?.unsure ? "neutral" : TONE[status];
+  /** What people do then, but a problem of the camera comes first. */
+  const forBull = bull && status === "ready" && !doubtsTwenty && !testEvening ? bullOnCamera(bull) : null;
+  const isNeutral = counting?.unsure === true || forBull?.isGood === false;
+  const tone = doubtsTwenty ? "bad" : isNeutral ? "neutral" : TONE[status];
   const settings = useRef<HTMLDetailsElement>(null);
   const now = useRef<HTMLDivElement>(null);
   const question = useRef<HTMLParagraphElement>(null);
@@ -314,6 +318,7 @@ export function CameraModelPage({
     <main
       className="phone camera-model"
       data-state={playing ? "playing" : "aiming"}
+      data-bull={bull !== null || undefined}
       data-slower={isSlower || undefined}
     >
       {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} counts={counting?.status === COUNTS} />}
@@ -370,6 +375,7 @@ export function CameraModelPage({
                     {doubtsTwenty
                       ? asks
                       : (counting?.status ??
+                        forBull?.status ??
                         (status !== "ready"
                           ? STATUS_TEXT[status]
                           : testEvening
@@ -388,11 +394,24 @@ export function CameraModelPage({
                   role="status"
                   data-testid="counting-line"
                 >
-                  {fixing ? fixing.line : doubtsTwenty && testEvening ? PRESS_HERE : counting?.line}
+                  {fixing
+                    ? fixing.line
+                    : bull
+                      ? (forBull?.line ?? TAP_CLOSEST)
+                      : doubtsTwenty && testEvening
+                        ? PRESS_HERE
+                        : counting?.line}
                 </p>
               )}
             </div>
-            {playing ? (
+            {bull ? (
+              bull.up !== undefined && (
+                <h2 className="camera-name" data-testid="camera-player">
+                  {bull.config.players[bull.up]}
+                  <span className="k-sr"> to throw</span>
+                </h2>
+              )
+            ) : game && !game.finished ? (
               <div>
                 <h2 className="camera-name" data-testid="camera-player">
                   {game.log.config.players[player ?? game.currentPlayer]}

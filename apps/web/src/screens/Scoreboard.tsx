@@ -29,6 +29,7 @@ import { JoinQr } from "../components/JoinQr";
 import { LOST_IN_GAME_MS, lobbyEntries, useDoubtsTwenty, useShownCameras, type Entry } from "../lobbyDevices";
 import { LegWon } from "../components/LegWon";
 import { MatchSummary } from "../components/MatchSummary";
+import { BullStage } from "../components/ThrowForBull";
 import { BoardChoice } from "../components/BoardChoice";
 import { boardQuestion } from "../components/BoardQuestionBox";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
@@ -144,6 +145,26 @@ export function Scoreboard({ code }: { code: string }) {
     send(c.type === "game.start" ? { ...c, ...follows(room.boards, snapshot) } : c);
   };
 
+  if (room.bull) {
+    const has = (role: string) => room.members.some((m) => m.role === role);
+    return (
+      <div className="tv">
+        <TvBar room={room} news={isIn} question={question}>
+          <span data-testid="game-label">{gameLabel(room.bull.config)}</span>
+          <span>
+            Room <strong>{code}</strong>
+          </span>
+          <DeviceDots room={room} shown={shown} check={checkPhone} none={false} some={false} />
+        </TvBar>
+        <BullStage
+          bull={room.bull}
+          room={room}
+          where={has("remote") ? "remote" : has("camera") ? "phone" : "here"}
+          onSetup={() => setSetupFor(gameId)}
+        />
+      </div>
+    );
+  }
   if (!game || setupOpen) {
     return (
       <Lobby
@@ -155,7 +176,7 @@ export function Scoreboard({ code }: { code: string }) {
         onSetup={() => setSetupFor(gameId)}
         onCancel={() => setSetupFor(null)}
         onStart={start}
-        previous={game?.log.config}
+        previous={game?.log.config ?? room.setup ?? undefined}
         question={question}
         onChoose={isNowhere ? () => setWatches(false) : undefined}
       />
@@ -329,6 +350,7 @@ function Lobby({
           <GameSetup
             onCancel={onCancel}
             key={previous ? "again" : "new"}
+            again={room.setup ? "here" : undefined}
             previous={previous}
             onStart={onStart}
             disabled={room.status !== "open"}
