@@ -75,6 +75,13 @@ export function trialFailed(failed: NonNullable<Trial["failed"]>): void {
   if (failed === "start") save(trial);
   for (const listener of listeners) listener();
 }
+/** Somebody has read that it failed, and doesn't want it any more. The usual one runs already. */
+export function stopFailedTrial(): void {
+  if (!currentTrial()?.failed) return;
+  endTrial();
+  trial = null;
+  for (const listener of listeners) listener();
+}
 
 /** Whether this server has the file. Then its owner can ask a phone to try it. */
 export const trialIsThere = (): Promise<boolean> =>

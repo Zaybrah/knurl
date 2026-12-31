@@ -15,7 +15,7 @@ import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraChe
 import { type Broke, Looks, MOST_ANEW } from "./looks";
 import { doubtModel, keepOnly, modelFile } from "./modelFiles";
 import { newVersionFirst } from "./newVersion";
-import { currentRuns, loadRuntime, missesCard, NoFile, type Runs, settleBuild, startAny } from "./onnxRuntime";
+import { canLoad, currentRuns, loadRuntime, missesCard, NoFile, type Runs, settleBuild, startAny } from "./onnxRuntime";
 import { lastPageKnown } from "./openNote";
 import { Twenty } from "./twenty";
 import { currentModel, type Model, TRIAL, trialFailed, USUAL } from "./whichModel";
@@ -276,10 +276,9 @@ export function cameraModelDetector(
     try {
       return await startThis(TRIAL, isOver);
     } catch (e) {
-      // Without ONNX Runtime the usual one can't start either.
-      if (step === "loading ONNX Runtime") throw e;
-      const isThere = step === "starting the model";
-      if (isThere) void doubtModel(TRIAL.url);
+      const isThere = step !== "loading the model";
+      // Without all of ONNX Runtime the usual one can't start either, and it says nothing about this one.
+      if (step === "loading ONNX Runtime" || (isThere && !(await canLoad()))) throw e;
       reportModelError(`${step} (${TRIAL.file})`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
       trialFailed(isThere ? "start" : "download");
       return startThis(USUAL, runtime !== null && isBroken(runtime));
@@ -390,7 +389,8 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
-        if (step === "starting the model") void doubtModel(currentModel().url);
+        // The trial's file was compared with its sum, so that one can't be broken.
+        if (step === "starting the model" && currentModel() !== TRIAL) void doubtModel(MODEL_URL);
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }

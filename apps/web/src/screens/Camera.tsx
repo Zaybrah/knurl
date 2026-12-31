@@ -47,7 +47,7 @@ import { useFixDart } from "../useFixDart";
 import { forgetOldNotes, keepOpenNote } from "../openNote";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
-import { currentModel, subscribeTrial } from "../whichModel";
+import { currentModel, currentTrial, subscribeTrial } from "../whichModel";
 import { GameResult } from "../components/GameResult";
 import { CameraModelPage, noGameText } from "./CameraModelPage";
 
@@ -184,7 +184,7 @@ export function Camera({ code }: { code: string }) {
     () =>
       subscribeTrial(() => {
         const { recording, quiet } = log.current();
-        if (!recording) return;
+        if (!recording || !currentTrial()?.failed) return;
         void log.stop();
         log.start(logAbout(), quiet);
       }),

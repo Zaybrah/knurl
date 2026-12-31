@@ -1,6 +1,6 @@
 import { Button } from "@knurl/ui";
-import { useId, useState, useSyncExternalStore } from "react";
-import { currentTrial, endTrial, subscribeTrial, type Trial } from "../whichModel";
+import { useId, useSyncExternalStore } from "react";
+import { currentTrial, endTrial, stopFailedTrial, subscribeTrial, type Trial } from "../whichModel";
 
 export const useTrial = (): Trial | null => useSyncExternalStore(subscribeTrial, currentTrial, currentTrial);
 
@@ -17,29 +17,21 @@ const FAILED: Record<NonNullable<Trial["failed"]>, string> = {
 /** Under Camera settings, on a phone that tries another camera model: which one runs, and the way back. */
 export function TrialLine({ playing }: { playing: boolean }) {
   const trial = useTrial();
-  const [isOver, setOver] = useState(false);
   const about = useId();
-  if (!trial || isOver) return null;
+  if (!trial) return null;
   // The usual one runs already, so nothing has to load again.
   if (trial.failed)
     return (
       <div className="extra-check" data-testid="model-trial">
         <p className="muted">{FAILED[trial.failed]}</p>
-        <Button
-          onClick={() => {
-            endTrial();
-            setOver(true);
-          }}
-        >
-          Stop the trial
-        </Button>
+        <Button onClick={stopFailedTrial}>Stop the trial</Button>
       </div>
     );
   return (
     <div className="extra-check" data-testid="model-trial">
       <p className="muted">
-        This phone tries a new camera model until {trialUntil(trial.until)}. It can make other mistakes than the usual
-        one, so check every turn.
+        This phone tries a new camera model until {trialUntil(trial.until)}. It can miss a dart that lands close beside
+        another one, so check every turn.
       </p>
       <Button
         disabled={playing}

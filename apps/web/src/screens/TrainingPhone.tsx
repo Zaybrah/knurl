@@ -1,5 +1,6 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "wouter";
 import { CopyLink } from "../components/CopyLink";
 import { TrainingAbout } from "../components/TrainingAbout";
@@ -206,9 +207,9 @@ const Deleting = ({ what }: { what: string }) => (
   </p>
 );
 
-/** One sentence for whoever says yes to it. */
+/** What it means for the games on this phone, behind each sentence that says that it tries one. */
 const NEW_MODEL =
-  "It counts the darts in your games. It can make other mistakes than the usual one, and you can go back at any time under Camera settings.";
+  "That's the part that counts your darts. It can miss a dart that lands close beside another one, so check every turn. You can go back between games, under Camera settings.";
 
 function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone: (next: State) => void }) {
   const [allows, setAllows] = useState(false);
@@ -293,7 +294,8 @@ function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone:
       ) : (
         <p>
           <b>First check that this is the browser you play in,</b> such as Safari or Chrome. Did you open this from
-          WhatsApp or another app? Then copy the link and open it in that browser. It only works where you turn it on.
+          WhatsApp or another app? Then copy the link and open it in that browser. It only works where you turn it on,
+          so not in Knurl on your home screen.
         </p>
       )}
       <CopyLink url={linkUrl(token, tries)} primary={inApp} />
@@ -347,12 +349,34 @@ function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boole
     setBusy(true);
     onDone(await afterDelete());
   };
+  const isAsked = !trial && offers;
+  const tries = useRef<HTMLParagraphElement>(null);
   return (
     <>
+      {isAsked && (
+        <section className="stack">
+          <p>
+            <b>The owner of this server asks you to try a new camera model on this phone,</b> for a week. {NEW_MODEL}
+          </p>
+          <div>
+            <Button
+              onClick={() => {
+                startTrial();
+                history.replaceState(null, "", PHONE_PAGE);
+                flushSync(() => setTrial(nextTrial()));
+                // The button is gone, and this stands further down.
+                tries.current?.focus();
+              }}
+            >
+              Try the new camera model
+            </Button>
+          </div>
+        </section>
+      )}
       <p>
         {savedKey()?.saving === false
           ? "This phone saves nothing now. You can turn it on again under Camera settings, on the camera page."
-          : `It saves pictures${savedKey()?.logs ? " and its camera log" : ""} during games, when its camera counts. You don't have to do anything else.`}
+          : `It saves pictures${savedKey()?.logs ? " and its camera log" : ""} during games, when its camera counts.${isAsked ? "" : " You don't have to do anything else."}`}
       </p>
       <ul>
         <li>
@@ -364,27 +388,9 @@ function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boole
       </ul>
       {savedKey()?.visitor && <TrainingAbout />}
       {trial && !trial.failed && (
-        <p role="status">
+        <p role="status" ref={tries} tabIndex={-1}>
           <b>It tries a new camera model until {trialUntil(trial.until)}.</b> {NEW_MODEL}
         </p>
-      )}
-      {!trial && offers && (
-        <section className="stack">
-          <p>
-            <b>The owner of this server asks you to try a new camera model on this phone,</b> for a week. {NEW_MODEL}
-          </p>
-          <div>
-            <Button
-              onClick={() => {
-                startTrial();
-                history.replaceState(null, "", PHONE_PAGE);
-                setTrial(nextTrial());
-              }}
-            >
-              Try the new camera model
-            </Button>
-          </div>
-        </section>
       )}
       {phone?.link && (
         <label className="training-check training-check--long">

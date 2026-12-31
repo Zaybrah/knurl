@@ -94,6 +94,17 @@ it("stays with one model for as long as the page is open, and the log names the 
   expect(after.file()).toBe(after.USUAL.file);
   expect(after.line()).toContain("doesn&#x27;t work on this phone");
   expect(after.line(true)).not.toMatch(/<button[^>]* disabled/);
+  // The button: nothing on the page says it any more, and neither does the next page.
+  let heard = 0;
+  after.subscribeTrial(() => heard++);
+  after.stopFailedTrial();
+  expect([heard, after.currentTrial(), after.line(), after.file()]).toEqual([1, null, "", after.USUAL.file]);
+  expect((await open()).currentTrial()).toBeNull();
+  // One that runs doesn't change while the page is open.
+  after.startTrial();
+  const running = await open();
+  running.stopFailedTrial();
+  expect(running.file()).toBe(Q);
 });
 
 it("says until when under Camera settings, with a way back that isn't there during a game", async () => {
