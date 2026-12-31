@@ -94,7 +94,7 @@ export function saveDeletes(deletes: number): void {
   if (mine) saveKey({ ...mine, deletes });
 }
 
-const ASKED_KEY = "knurl.training.question";
+const ASKED_KEY = "knurl.askedForPictures";
 const ASK_DAYS = 3;
 const dayOf = (now: number) => new Date(now).toLocaleDateString("sv");
 

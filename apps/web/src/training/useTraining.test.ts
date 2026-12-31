@@ -1117,13 +1117,13 @@ it("asks on three days at most, and never after an answer", () => {
     expect(mayAsk(on(day, 23))).toBe(true);
   }
   expect(mayAsk(on(10))).toBe(false);
-  localStorage.removeItem("knurl.training.question");
+  localStorage.removeItem("knurl.askedForPictures");
   expect(mayAsk(on(10))).toBe(true);
   answered();
   asked_(on(11));
   expect(mayAsk(on(12))).toBe(false);
   // Also not a phone that the owner chose once, whatever became of it.
-  localStorage.removeItem("knurl.training.question");
+  localStorage.removeItem("knurl.askedForPictures");
   turnedOff({ id: 1, key: "k1", saving: true });
   expect(mayAsk(on(12))).toBe(false);
   localStorage.removeItem("knurl.training.off");

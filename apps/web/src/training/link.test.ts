@@ -149,7 +149,7 @@ it("is off at once when everything is deleted, and keeps the key only until that
   expect(asked.every((a) => a.auth === "Bearer my-key")).toBe(true);
   expect(offKey()).toBeNull();
   // Only that somebody chose something, so that the camera page doesn't ask.
-  expect([...kept.keys()]).toEqual(["knurl.training.question"]);
+  expect([...kept.keys()]).toEqual(["knurl.askedForPictures"]);
 });
 
 it("says whether there are copies, when the server does", async () => {
@@ -169,7 +169,7 @@ it("doesn't say that all is deleted when the server didn't know the phone any mo
   answers = () => [401, { error: "No" }];
   expect(await deleteAndStop()).toBe("unknown");
   // Only that somebody chose something, so that the camera page doesn't ask.
-  expect([...kept.keys()]).toEqual(["knurl.training.question"]);
+  expect([...kept.keys()]).toEqual(["knurl.askedForPictures"]);
   // It had deleted the pictures already, and only the answer to the last question got lost.
   saveOff({ key: "my-key", deleting: true, copies: false });
   expect(await deleteAndStop()).toBe("deleted");
