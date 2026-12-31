@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { execSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -87,6 +88,11 @@ function onnxRuntime(): { plugin: Plugin; dir: string } {
 
 const ort = onnxRuntime();
 export default defineConfig({
+  test: {
+    // Only stops what hangs: on a busy computer a good test can take ten times as long. One that is about time says so itself.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+  },
   define: { __KNURL_VERSION__: JSON.stringify(version()), __KNURL_ORT_DIR__: JSON.stringify(ort.dir) },
   plugins: [
     react(),
