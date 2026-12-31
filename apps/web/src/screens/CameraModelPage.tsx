@@ -311,7 +311,11 @@ export function CameraModelPage({
   };
 
   return (
-    <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
+    <main
+      className="phone camera-model"
+      data-state={playing ? "playing" : "aiming"}
+      data-slower={isSlower || undefined}
+    >
       {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} counts={counting?.status === COUNTS} />}
       <div className="camera-screen">
         <div className="camera-bar">

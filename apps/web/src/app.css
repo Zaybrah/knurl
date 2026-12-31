@@ -2366,6 +2366,10 @@ button.board-row {
   .camera-model[data-state="aiming"] .camera-side {
     gap: var(--row-gap);
   }
+  /* The line about that takes one row more, and it sends people to the settings. In each state, so nothing jumps. */
+  .camera-model[data-state="aiming"][data-slower] {
+    --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 344px));
+  }
 }
 @media (orientation: landscape) and (max-height: 500px) {
   /* No room beside so small a picture, but for what an answer would do, which the buttons don't say, and for which darts

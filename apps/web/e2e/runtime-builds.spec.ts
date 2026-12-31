@@ -154,6 +154,8 @@ test("works without the graphics chip once the browser closed the page twice, un
   expect(p.builds()).toEqual(["plain"]);
   await expect(reminder()).toBeVisible();
   await expect(experimental()).toHaveCount(0);
+  // Where that line sends people.
+  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport({ ratio: 1 });
   await shot(camera, "closed-twice-page-320");
   await settings();
   await expect(without()).toContainText(
