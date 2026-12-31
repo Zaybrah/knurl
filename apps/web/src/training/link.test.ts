@@ -8,6 +8,7 @@ import {
   linkUrl,
   stopPhone,
   tokenIn,
+  triesIn,
   turnOnAsVisitor,
   turnOnByCode,
   turnOnByLink,
@@ -53,7 +54,19 @@ const problemOf = (work: Promise<unknown>) =>
 it("keeps the secret of a link behind the #, and takes nothing else for one", () => {
   expect(linkUrl(TOKEN)).toBe(`https://knurl.example.com/training/phone#${TOKEN}`);
   expect(tokenIn(new URL(linkUrl(TOKEN)).hash)).toBe(TOKEN);
-  for (const wrong of ["", "#", "#short", `#${TOKEN}?x=1`, "#<script>alert(1)</script>", `#${"a".repeat(200)}`])
+  // With the other camera model in it.
+  const tries = new URL(linkUrl(TOKEN, true)).hash;
+  expect([tokenIn(tries), triesIn(tries), triesIn(`#${TOKEN}`)]).toEqual([TOKEN, true, false]);
+  expect([triesIn("#short.trial"), triesIn("")]).toEqual([false, false]);
+  for (const wrong of [
+    "",
+    "#",
+    "#short",
+    `#${TOKEN}.other`,
+    `#${TOKEN}?x=1`,
+    "#<script>alert(1)</script>",
+    `#${"a".repeat(200)}`,
+  ])
     expect(tokenIn(wrong), wrong).toBeNull();
 });
 
@@ -85,6 +98,14 @@ it("asks again with the same key when the answer got lost, also after a reload, 
   await problemOf(turnOnByLink(TOKEN, false));
   await problemOf(turnOnByLink(`${TOKEN}x`, false));
   expect(keyOf(4)).not.toBe(keyOf(3));
+});
+
+it("makes a visitor's phone one of the owner's, and keeps it the same phone", async () => {
+  saveKey({ id: 7, key: "a-visitors-key", saving: true, logs: true, deletes: 3, visitor: true });
+  answers = () => [201, { id: 7, deletes: 4 }];
+  await turnOnByLink(TOKEN, true);
+  expect(keyOf(0)).toBe("a-visitors-key");
+  expect(savedKey()).toEqual({ id: 7, key: "a-visitors-key", saving: true, logs: true, deletes: 4, link: true });
 });
 
 it("uses no link in a browser that keeps nothing", async () => {

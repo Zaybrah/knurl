@@ -6,7 +6,7 @@ import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
 import { cameraSays, computersTurn, doubleTap } from "../computersTurn";
-import { type CameraModelDetector, cameraModelDetector, extraCheck, MODEL_URL, modelInstalled } from "../cameraModel";
+import { type CameraModelDetector, cameraModelDetector, extraCheck, modelInstalled } from "../cameraModel";
 import { cameraViews, pictureGame, type CameraView, type Now } from "../cameraView";
 import { PhoneBar } from "../components/Bars";
 import { CameraLogPanel, useCameraLog } from "../components/CameraLogPanel";
@@ -47,6 +47,7 @@ import { useFixDart } from "../useFixDart";
 import { forgetOldNotes, keepOpenNote } from "../openNote";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
+import { currentModel, currentTrial, subscribeTrial } from "../whichModel";
 import { GameResult } from "../components/GameResult";
 import { CameraModelPage, noGameText } from "./CameraModelPage";
 
@@ -178,6 +179,17 @@ export function Camera({ code }: { code: string }) {
       if (now().quiet) void log.stop();
     };
   }, [logging, log]);
+  // A log can begin before the model does. When another model runs than it said, it begins again.
+  useEffect(
+    () =>
+      subscribeTrial(() => {
+        const { recording, quiet } = log.current();
+        if (!recording || !currentTrial()?.failed) return;
+        void log.stop();
+        log.start(logAbout(), quiet);
+      }),
+    [log],
+  );
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
@@ -223,7 +235,13 @@ export function Camera({ code }: { code: string }) {
   const touches = useMemo(() => new Touches(), []);
   useEffect(() => touches.listen(window), [touches]);
   const twenty = useMemo(
-    () => new Twenty((note) => logs.twenty(note), happened.now, touches.busy, keptTwenty(`${MODEL_URL} ${CHECK_URL}`)),
+    () =>
+      new Twenty(
+        (note) => logs.twenty(note),
+        happened.now,
+        touches.busy,
+        keptTwenty(`${currentModel().url} ${CHECK_URL}`),
+      ),
     [logs, happened, touches],
   );
   useEffect(() => {

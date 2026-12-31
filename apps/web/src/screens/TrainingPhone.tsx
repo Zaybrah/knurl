@@ -1,5 +1,6 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "wouter";
 import { CopyLink } from "../components/CopyLink";
 import { TrainingAbout } from "../components/TrainingAbout";
@@ -17,12 +18,15 @@ import {
   sayAllows,
   stopPhone,
   tokenIn,
+  triesIn,
   turnOnByLink,
 } from "../training/link";
 import { ONLY_TESTS } from "../training/onlyTests";
 import { offKey, savedKey, turnedOff, type OffKey } from "../training/phone";
 import { askTraining, TrainingError, trainingExists, type OwnPhone } from "../training/trainingApi";
 import { outcome } from "../training/words";
+import { trialUntil } from "../components/TrialLine";
+import { endTrial, nextTrial, startTrial } from "../whichModel";
 import "../components/training-ask.css";
 import "./training.css";
 
@@ -39,21 +43,34 @@ type State =
   /** `tooMany`: the server said no, because this phone asked too often. */
   | { is: "not-deleted"; tooMany?: boolean }
   | { is: "not-known" }
-  /** `token`: of the link, which nothing has used up yet. */
-  | { is: "asks"; token: string }
-  /** `phone`: null while there is no answer from the server. */
-  | { is: "on"; phone: OwnPhone | null };
+  /** `token`: of the link, which nothing has used up yet. `tries`: the phone then also tries another camera model. */
+  | { is: "asks"; token: string; tries: boolean }
+  /** `phone`: null while there is no answer from the server. `offers`: the link asks it to try another camera model. */
+  | { is: "on"; phone: OwnPhone | null; offers?: boolean };
 
 const OLD_LINK = "This link doesn't work any more. Ask for a new one.";
 
 /** What this phone is now, and what the link in the address is for. Asking uses the link up for nobody. */
 async function look(): Promise<State> {
   const mine = savedKey();
+  const token = tokenIn(location.hash);
+  const tries = triesIn(location.hash);
+  const onAPc = matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const works = () =>
+    askTraining({ link: token! }, "GET", "/phones/link").then(
+      () => true,
+      // Without an answer nobody knows. The page can still be read, and says it after a yes.
+      (e: unknown) => !(e instanceof TrainingError && e.problem === "gone"),
+    );
   if (mine) {
+    // A phone that the owner chose needs no other link, only the question about the model.
+    const on = { is: "on", offers: tries && !mine.visitor && nextTrial() === null } as const;
     try {
-      return { is: "on", phone: await askTraining<OwnPhone>({ key: mine.key }, "GET", "/phone") };
+      const phone = await askTraining<OwnPhone>({ key: mine.key }, "GET", "/phone");
+      if (mine.visitor && token && !onAPc && (await works())) return { is: "asks", token, tries };
+      return { ...on, phone };
     } catch (e) {
-      if (!(e instanceof TrainingError) || e.problem !== "code") return { is: "on", phone: null };
+      if (!(e instanceof TrainingError) || e.problem !== "code") return { ...on, phone: null };
       // The owner of the server removed it.
       turnedOff(mine, { removed: true });
     }
@@ -63,16 +80,7 @@ async function look(): Promise<State> {
   // The browser may have thrown away what was kept here. Then its cookie still lets it delete.
   const { asks } = offKey() ? { asks: false } : await fromCookie().catch(() => ({ asks: false }));
   const off = offKey();
-  const token = tokenIn(location.hash);
-  const onAPc = matchMedia("(hover: hover) and (pointer: fine)").matches;
-  if (token && !onAPc) {
-    const works = await askTraining({ link: token }, "GET", "/phones/link").then(
-      () => true,
-      // Without an answer nobody knows. The page can still be read, and says it after a yes.
-      (e: unknown) => !(e instanceof TrainingError && e.problem === "gone"),
-    );
-    if (works) return { is: "asks", token };
-  }
+  if (token && !onAPc && (await works())) return { is: "asks", token, tries };
   // Also with the link that it was turned on with, long ago: that is how people find this page again.
   if (off) return whenOff(off);
   return { is: !token ? (asks ? "can-turn-on" : "no-link") : onAPc ? "on-a-pc" : "old-link" };
@@ -137,14 +145,14 @@ export default function TrainingPhone() {
       return (
         <main className="phone training training-text">
           {heading(TITLE)}
-          <Asks token={state.token} onDone={go} />
+          <Asks token={state.token} tries={state.tries} onDone={go} />
         </main>
       );
     case "on":
       return (
         <main className="phone training training-text">
           {heading(savedKey()?.saving === false ? "Saving is off" : "This phone is on")}
-          <IsOn phone={state.phone} onDone={go} />
+          <IsOn phone={state.phone} offers={state.offers === true} onDone={go} />
         </main>
       );
     case "old-link":
@@ -199,7 +207,11 @@ const Deleting = ({ what }: { what: string }) => (
   </p>
 );
 
-function Asks({ token, onDone }: { token: string; onDone: (next: State) => void }) {
+/** What it means for the games on this phone, behind each sentence that says that it tries one. */
+const NEW_MODEL =
+  "That's the part that counts your darts. It can miss a dart that lands close beside another one, so check every turn. You can go back between games, under Camera settings.";
+
+function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone: (next: State) => void }) {
   const [allows, setAllows] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -209,6 +221,8 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
     setProblem(null);
     try {
       const { key } = await turnOnByLink(token, allows);
+      if (tries) startTrial();
+      else endTrial();
       // The link is used up, so it has no place in the address or the history any more.
       history.replaceState(null, "", PHONE_PAGE);
       const phone = await askTraining<OwnPhone>({ key }, "GET", "/phone").catch(() => null);
@@ -225,6 +239,11 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
         Knurl's camera counts darts by itself, but it still makes mistakes. If you turn this on, this phone saves what
         its camera sees during games. The owner of this Knurl server uses that to find out what goes wrong.
       </p>
+      {tries && (
+        <p>
+          <b>This phone then also tries a new camera model,</b> for a week. {NEW_MODEL}
+        </p>
+      )}
       <section className="stack">
         <h2>What is saved</h2>
         <ul>
@@ -265,7 +284,9 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
           {CHANGE}
         </span>
       </label>
-      {offKey() && <p>This phone was on before. Your choice about training also counts for what it sent then.</p>}
+      {(offKey() || savedKey()) && (
+        <p>This phone was on before. Your choice about training also counts for what it sent then.</p>
+      )}
       {inApp ? (
         <Banner tone="bad">
           This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.
@@ -273,10 +294,11 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
       ) : (
         <p>
           <b>First check that this is the browser you play in,</b> such as Safari or Chrome. Did you open this from
-          WhatsApp or another app? Then copy the link and open it in that browser. It only works where you turn it on.
+          WhatsApp or another app? Then copy the link and open it in that browser. It only works where you turn it on,
+          so not in Knurl on your home screen.
         </p>
       )}
-      <CopyLink url={linkUrl(token)} primary={inApp} />
+      <CopyLink url={linkUrl(token, tries)} primary={inApp} />
       <div className="stack">
         {problem && <Banner tone="bad">{problem}</Banner>}
         <Button variant={inApp ? "secondary" : "primary"} disabled={busy} onClick={() => void yes()}>
@@ -293,7 +315,8 @@ function Asks({ token, onDone }: { token: string; onDone: (next: State) => void 
   );
 }
 
-function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State) => void }) {
+function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boolean; onDone: (next: State) => void }) {
+  const [trial, setTrial] = useState(nextTrial);
   const [allows, setAllows] = useState(phone?.allows ?? false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
@@ -326,12 +349,34 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
     setBusy(true);
     onDone(await afterDelete());
   };
+  const isAsked = !trial && offers;
+  const tries = useRef<HTMLParagraphElement>(null);
   return (
     <>
+      {isAsked && (
+        <section className="stack">
+          <p>
+            <b>The owner of this server asks you to try a new camera model on this phone,</b> for a week. {NEW_MODEL}
+          </p>
+          <div>
+            <Button
+              onClick={() => {
+                startTrial();
+                history.replaceState(null, "", PHONE_PAGE);
+                flushSync(() => setTrial(nextTrial()));
+                // The button is gone, and this stands further down.
+                tries.current?.focus();
+              }}
+            >
+              Try the new camera model
+            </Button>
+          </div>
+        </section>
+      )}
       <p>
         {savedKey()?.saving === false
           ? "This phone saves nothing now. You can turn it on again under Camera settings, on the camera page."
-          : `It saves pictures${savedKey()?.logs ? " and its camera log" : ""} during games, when its camera counts. You don't have to do anything else.`}
+          : `It saves pictures${savedKey()?.logs ? " and its camera log" : ""} during games, when its camera counts.${isAsked ? "" : " You don't have to do anything else."}`}
       </p>
       <ul>
         <li>
@@ -342,6 +387,11 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
         <li>To stop or delete: come back to this page, or open Camera settings on the camera page.</li>
       </ul>
       {savedKey()?.visitor && <TrainingAbout />}
+      {trial && !trial.failed && (
+        <p role="status" ref={tries} tabIndex={-1}>
+          <b>It tries a new camera model until {trialUntil(trial.until)}.</b> {NEW_MODEL}
+        </p>
+      )}
       {phone?.link && (
         <label className="training-check training-check--long">
           <input type="checkbox" checked={allows} disabled={busy} onChange={(e) => void allow(e.target.checked)} />
@@ -353,9 +403,10 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
       <p role="status">{said && !said.bad && said.text}</p>
       {said?.bad && <Banner tone="bad">{said.text}</Banner>}
       <div className="stack">
-        <Link href="/" className="k-btn k-btn--primary">
+        {/* Loads the page again: a camera that ran in this one still has its own model in memory. */}
+        <a href="/" className="k-btn k-btn--primary">
           Go to Knurl
-        </Link>
+        </a>
         <Button disabled={busy} onClick={() => void stop()}>
           Stop
         </Button>

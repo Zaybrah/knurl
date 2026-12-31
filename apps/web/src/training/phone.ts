@@ -68,6 +68,12 @@ export function saveOff(off: OffKey | null): void {
 export function turnedOff(mine: TrainingKey, why: Pick<OffKey, "removed" | "deleting"> = {}): OffKey {
   const off = { key: mine.key, ...(mine.link && { link: true }), ...(mine.visitor && { visitor: true }), ...why };
   saveOff(off);
+  try {
+    // Another yes, later, is not a yes to that.
+    localStorage.removeItem("knurl.modelTrial");
+  } catch {
+    // It ends by itself.
+  }
   // Somebody chose something about this phone, so the camera page doesn't ask it.
   answered();
   saveKey(null);

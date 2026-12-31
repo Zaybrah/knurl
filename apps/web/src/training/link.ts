@@ -14,8 +14,12 @@ import { askTraining, TrainingError } from "./trainingApi";
 /** Where the page of a phone that is turned on with a link is. */
 export const PHONE_PAGE = "/training/phone";
 /** What is behind the # goes to no server, and so into no log. */
-export const linkUrl = (token: string) => `${location.origin}${PHONE_PAGE}#${token}`;
-export const tokenIn = (hash: string): string | null => (/^#[\w-]{20,100}$/.test(hash) ? hash.slice(1) : null);
+const TRIES = ".trial";
+/** `tries`: the phone also tries another camera model (see whichModel.ts). */
+export const linkUrl = (token: string, tries = false) =>
+  `${location.origin}${PHONE_PAGE}#${token}${tries ? TRIES : ""}`;
+export const tokenIn = (hash: string): string | null => /^#([\w-]{20,100})(\.trial)?$/.exec(hash)?.[1] ?? null;
+export const triesIn = (hash: string): boolean => tokenIn(hash) !== null && hash.endsWith(TRIES);
 
 const ASKED = "knurl.training.asked";
 /** In the place of a link's token, for a visitor's phone. */
@@ -82,9 +86,13 @@ export async function turnOnByCode(code: string): Promise<TrainingKey> {
  * reload, it asks again with the same key, and the server knows that it is the same phone.
  */
 export async function turnOnByLink(token: string, allows: boolean): Promise<TrainingKey> {
-  const before = await keyFromBefore().catch(() => {
-    throw new LinkError("no-answer");
-  });
+  const now = savedKey();
+  // A visitor's phone becomes one of the owner's, and has to stay the same phone: also what it sent before is its own.
+  const before = now?.visitor
+    ? now.key
+    : await keyFromBefore().catch(() => {
+        throw new LinkError("no-answer");
+      });
   let key: string;
   let again: boolean;
   try {
