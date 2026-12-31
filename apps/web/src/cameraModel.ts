@@ -121,6 +121,7 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   noDart: (dart: DetectedDart) => void;
   /** A new game began: what is in the board is from before it. */
   newGame: () => void;
+  roomFor: (darts: number) => void;
   /** When the model last looked at a frame (Date.now()), 0 before the first. */
   lastFrameAt: () => number;
   /** How often it has looked. */
@@ -189,6 +190,7 @@ export function cameraModelDetector(
   let model: ModelDetector | null = null;
   let step = "";
   let isAnew = false;
+  let most: number | null = null;
   /** Whether the look counts now. It never does without an answer. */
   const checkTwenty = async (
     by: ModelDetector,
@@ -383,6 +385,7 @@ export function cameraModelDetector(
       if (!knurlSameTwenty && twenty.isUnknown()) extra?.prepare(model!.backend as Backend);
       // Somebody may have moved the phone.
       model?.resetCrop();
+      if (most !== null) inner.roomFor?.(most);
       await inner.start(ctx);
     },
     stop: () => {
@@ -393,6 +396,10 @@ export function cameraModelDetector(
     visitBack: () => inner?.visitBack?.(),
     noDart: (dart) => inner?.noDart?.(dart),
     newGame: () => inner?.visitOver?.(),
+    roomFor: (darts) => {
+      most = darts;
+      inner?.roomFor?.(darts);
+    },
     lastFrameAt: () => lastFrame,
     looks: () => looked,
     doing: () => (inner ? "looking" : step === "starting the model" ? "model" : "runtime"),

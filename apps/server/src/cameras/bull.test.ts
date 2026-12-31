@@ -196,6 +196,12 @@ describe("without a camera", () => {
       expect(old.send(m)).toMatchObject({ code: "game-moved", message: expect.stringContaining("Reload") as string });
     const dart = { type: "throw", dart: { segment: "T20" } };
     expect(old.send(dart)).toMatchObject({ code: "game-moved" });
+    // What a phone kept for the last game, while it had no connection: that page is up to date.
+    const kept = { ...dart, expect: { game: "g_before", turn: 3, darts: 1 } };
+    expect(old.send(kept)).toMatchObject({
+      code: "game-moved",
+      message: expect.not.stringContaining("Reload") as string,
+    });
     // Two people pressed Start.
     expect(old.start(match("Ann", "Bob"))?.message).not.toContain("Reload");
     expect(phone.bull().starts).toBeUndefined();
@@ -346,6 +352,19 @@ describe("with a camera", () => {
     wait(3000);
     second.sees(20);
     expect(tv.bull()).toMatchObject({ up: 1, distances: [20, null] });
+  });
+
+  it("nor does one that was thrown before the last ones were out", () => {
+    const { tv, cam, camera } = measured(2, 5);
+    const second = camera("second");
+    wait(SETTLE_MS);
+    expect(tv.bull().clears).toBe("bull");
+    cam.sees(0, 100);
+    tv.says("starts", 1);
+    tv.says("now");
+    const now = { game: tv.state().game!.id, turn: 0, darts: 0 };
+    expect(second.sees(0, 100, { expect: now })).toBe("late");
+    expect(tv.state().game!.turns).toEqual([[]]);
   });
 
   it("nor does one that came in while people decided", () => {
@@ -793,12 +812,20 @@ describe("a server that restarts, and a second one during an update", () => {
 /**
  * Random rounds, with the frames of each camera through the real tracker. A reading is at most 2 mm off to each side. Some
  * darts are missed, a camera can look away for a moment, and sometimes there is a tip that is no dart. Not both in one
- * round: a dart too few and one too many together can give a wrong name, and then people have to say it. A camera reports
- * three darts in a visit at most, so with three players only another one can say that there was one too many.
+ * round: a dart too few and one too many together can give a wrong name, and then people have to say it. The page
+ * reports one dart more than belongs in a round, so also with three players and one camera the server hears of it.
  */
 describe("in random rounds", () => {
-  it.each(["missed darts", "false tips"] as const)("the cameras never say the wrong player: %s", (what) => {
+  it.each([
+    ["missed darts", 2.5],
+    // Before the first dart, between two, and after the last one.
+    ["a false tip", 0],
+    ["a false tip", 1],
+    ["a false tip", 2],
+    ["a false tip", 3],
+  ] as const)("the cameras never say the wrong player: %s (%s)", (what, when) => {
     const outcomes = { starts: 0, asks: 0, again: 0, waits: 0 };
+    const isFalse = what === "a false tip";
     for (let seed = 1; seed <= 200; seed++) {
       let s = seed * 7919;
       const random = () => (s = (s * 48271) % 2147483647) / 2147483647;
@@ -806,8 +833,7 @@ describe("in random rounds", () => {
       const { join, camera } = setup();
       const tv = join("scoreboard");
       const phones = new Map(["a", "b"].slice(0, random() < 0.5 ? 1 : 2).map((id) => [id, camera(id)]));
-      const canBeThree = what === "missed darts" || phones.size === 2;
-      const names = ["Ann", "Bob", "Cas"].slice(0, canBeThree && random() < 0.5 ? 3 : 2);
+      const names = ["Ann", "Bob", "Cas"].slice(0, random() < 0.5 || when === 3 ? 3 : 2);
       tv.start(match(...names));
       let at = 0;
       const darts: Thrown[] = names.map(() => {
@@ -815,25 +841,26 @@ describe("in random rounds", () => {
         return { x: mm * Math.cos(angle), y: mm * Math.sin(angle), at: (at += between(4000, 9000)) };
       });
       const reading = (): Reading =>
-        what === "missed darts" && random() < 0.15
+        !isFalse && random() < 0.15
           ? null
           : { dx: between(-2, 2), dy: between(-2, 2), confidence: between(0.66, 0.95) };
-      const end = at + 4000;
+      const end = at + 5000;
       const cameras = [...phones.keys()].map((id): SimulatedCamera => {
-        const from = between(0, end);
+        // More than the 2 seconds in which two new ones are too soon after each other.
+        const [last, next] = [darts[when - 1]?.at ?? 0, darts[when]?.at ?? at + 4500];
+        const from = isFalse ? between(last + 300, next - 300) : between(0, end);
         return {
           ...{ id, frameMs: 100, delayMs: between(50, 400), readings: darts.map(reading) },
-          ...(what === "false tips" &&
-            id === "a" &&
-            random() < 0.6 && {
+          ...(isFalse &&
+            id === "a" && {
               falseTips: [{ x: between(-90, 90), y: between(-90, 90), confidence: 0.7, from, to: end }],
             }),
-          ...(what === "missed darts" && random() < 0.3 && { blind: [{ from, to: from + between(100, 4000) }] }),
+          ...(!isFalse && random() < 0.3 && { blind: [{ from, to: from + between(100, 4000) }] }),
         };
       });
       const events = [
         ...cameras
-          .flatMap((c) => reportsOf(c, darts, end))
+          .flatMap((c) => reportsOf(c, darts, end, undefined, 4))
           .map(({ camera: id, sighting }) => ({
             at: sighting.at,
             run: () => phones.get(id)!.sees(sighting.x!, sighting.y, { confidence: sighting.confidence! }),
@@ -862,7 +889,8 @@ describe("in random rounds", () => {
       outcomes[starts !== undefined ? "starts" : asks ? "asks" : round > 0 ? "again" : "waits"]++;
       vi.clearAllTimers();
     }
-    // Otherwise this says nothing.
-    expect(outcomes.starts).toBeGreaterThan(60);
+    // Otherwise this says nothing. With a false tip people have to say it, and with two darts at once as well.
+    if (isFalse) expect(outcomes.asks).toBeGreaterThan(40);
+    else expect(outcomes.starts).toBeGreaterThan(60);
   });
 });

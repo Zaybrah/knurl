@@ -15,6 +15,31 @@ const segments = (events: ReturnType<TurnTracker["update"]>) =>
   events.flatMap((e) => (e.type === "dart" ? [e.dart.segment] : []));
 const takeouts = (events: ReturnType<TurnTracker["update"]>) => events.filter((e) => e.type === "takeout").length;
 
+describe("room for another number of darts", () => {
+  const see = (tracker: TurnTracker, n: number) => {
+    const darts = Array.from({ length: n }, (_, i) => ({ boardX: 40 * i, boardY: 0, segment: "S6", confidence: 0.9 }));
+    return Array.from({ length: 5 }, () => tracker.update({ boardFound: true, darts })).flat();
+  };
+  const count = (events: { type: string }[]) => events.filter((e) => e.type === "dart").length;
+
+  it("tells a fourth one only while it may", () => {
+    const tracker = new TurnTracker();
+    see(tracker, 0);
+    expect(count(see(tracker, 4))).toBe(3);
+    tracker.roomFor(4);
+    expect(count(see(tracker, 4))).toBe(1);
+    expect(count(see(tracker, 5))).toBe(0);
+  });
+
+  it("goes back to three for a game", () => {
+    const tracker = new TurnTracker();
+    tracker.roomFor(4);
+    see(tracker, 0);
+    tracker.roomFor(3);
+    expect(count(see(tracker, 4))).toBe(3);
+  });
+});
+
 describe("TurnTracker with darts closer than the match radius", () => {
   it("counts a dart that lands within 10 mm of an earlier one", () => {
     const t = new TurnTracker();

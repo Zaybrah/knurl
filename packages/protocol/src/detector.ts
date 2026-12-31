@@ -92,6 +92,8 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
   let stopCurrent: (() => void) | null = null;
   let current: TurnTracker | null = null;
   let together = new Together();
+  let most = o.maxDartsPerTurn;
+  const newTracker = () => new TurnTracker({ ...o, ...(most !== undefined && { maxDartsPerTurn: most }) });
   /**
    * How often someone ended the visit since the last picture with the board in it. A dart can land just before that and
    * only be in the first picture after it. The darts can't be out and a new one thrown by then.
@@ -108,7 +110,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       stopCurrent?.();
       if (ctx.signal.aborted) return Promise.resolve();
 
-      let tracker = (current = new TurnTracker(o));
+      let tracker = (current = newTracker());
       together = new Together();
       ended = 0;
       let last = -Infinity;
@@ -202,7 +204,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
               return schedule();
             }
             if (frame.after === "again") {
-              tracker = current = new TurnTracker(o);
+              tracker = current = newTracker();
               together = new Together();
               ended = 0;
               replaced = null;
@@ -252,6 +254,10 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
     visitBack: () => {
       current?.visitBack();
       ended = 0;
+    },
+    roomFor: (darts) => {
+      most = darts;
+      current?.roomFor(darts);
     },
     noDart: (dart) => {
       current?.noDart(dart);

@@ -19,6 +19,8 @@ export function Seg<T extends string | number>({
   onChange: (v: T) => void;
 }) {
   const group = useRef<HTMLDivElement>(null);
+  // A space would make it two ids.
+  const id = `seg-${label.replaceAll(" ", "-")}`;
   const index = Math.max(
     0,
     options.findIndex((o) => o.value === value),
@@ -33,10 +35,10 @@ export function Seg<T extends string | number>({
   };
   return (
     <div className="stack" style={{ gap: "var(--k-space-2)" }}>
-      <span className={hideLabel ? "k-sr" : "label"} id={`seg-${label}`}>
+      <span className={hideLabel ? "k-sr" : "label"} id={id}>
         {label}
       </span>
-      <div className="k-seg" role="radiogroup" aria-labelledby={`seg-${label}`} ref={group} onKeyDown={onKeyDown}>
+      <div className="k-seg" role="radiogroup" aria-labelledby={id} ref={group} onKeyDown={onKeyDown}>
         {options.map((o, i) => (
           <button
             key={String(o.value)}

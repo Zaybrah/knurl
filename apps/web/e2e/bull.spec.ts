@@ -2,6 +2,7 @@
 import { segmentAt } from "@knurl/rules";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { noProblems, phone, remoteOf, SIZES } from "./camera-phone";
+import { putDart } from "./drawn-dart";
 import { expectOpen, handled } from "./helpers";
 import { room } from "./tv-room";
 
@@ -56,6 +57,34 @@ async function evening(browser: Browser, viewport = SIZES["390x844"], { withRemo
     seesOut: () => {
       nth = 0;
       return camera({ type: "takeout", view: { id: "cam", visit: visit++ } });
+    },
+  };
+}
+
+/** Another camera in the room, that says what the test tells it to. */
+async function cameraIn(page: Page, code: string) {
+  await page.evaluate(async (name) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    const w = window as unknown as { sockets: Record<string, WebSocket>; bull?: unknown };
+    w.sockets = { ...w.sockets, second: ws };
+    ws.addEventListener("message", (e) => {
+      const m = JSON.parse(String(e.data)) as { type: string; bull?: unknown };
+      if (m.type === "state") w.bull = m.bull;
+    });
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ type: "hello", protocol: 4, room: name, role: "camera" }));
+    const says = () =>
+      ws.send(JSON.stringify({ type: "camera.status", status: "watching", view: "second", measuresBull: true }));
+    says();
+    setInterval(says, 1000);
+  }, code);
+  return {
+    sees: async (x: number, y = 0) => {
+      const b = await page.evaluate(() => (window as unknown as { bull: { id: string; round: number } }).bull);
+      await handled(page, "second", {
+        ...{ type: "throw", source: "test", dart: { segment: segmentAt(x, y), x, y, confidence: 0.9 } },
+        ...{ view: { id: "second", visit: 1, dart: 1 }, expect: { game: b.id, turn: b.round, darts: 0 } },
+      });
     },
   };
 }
@@ -208,13 +237,123 @@ test("six names fit on a small phone and on the TV, which has the buttons itself
   await alone.context.close();
 });
 
+test("from the setup to the first dart without touching a phone: the camera page measures", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"] });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.tv.getByRole("button", { name: "or set one up here" }).click();
+  const names = p.tv.getByRole("radiogroup", { name: "Throw for the bull" });
+  await expect(names.getByRole("radio", { name: "No" })).toBeChecked();
+  await names.getByRole("radio", { name: "Yes" }).click();
+  await p.tv.getByRole("button", { name: "Start game" }).click();
+  await expect(title(p.tv)).toHaveText("Player 1 throws");
+  await expect(p.status).toHaveText("Measuring");
+  await expect(p.line).toHaveText("One dart each, at the bull.");
+  // The page of the camera itself, with the real tracker behind a drawn board.
+  await p.camera.waitForTimeout(1500);
+  await putDart(p.camera, true);
+  await expect(title(p.tv)).toHaveText("Player 2 throws", { timeout: 10_000 });
+  await expect(nameOf(p.camera, "Player 1")).toContainText("0 mm");
+  await expect(p.camera.getByTestId("camera-player")).toContainText("Player 2");
+  await noProblems(p.camera, "a camera phone that measures");
+  await shot(p.camera, "camera-measures");
+  // That board only ever has one dart, so the second one is seen by another camera.
+  const other = await cameraIn(p.tv, p.code);
+  await p.tv.waitForTimeout(2200);
+  await other.sees(60);
+  await expect(title(p.tv)).toHaveText("Player 1 starts", { timeout: 10_000 });
+  await expect(p.status).toHaveText("Take the darts out");
+  await p.camera.waitForTimeout(5500);
+  await expect(title(p.tv)).toHaveText("Player 1 starts");
+  await putDart(p.camera, false);
+  await expect(p.tv.locator(".tv-thrower")).toContainText("Player 1", { timeout: 10_000 });
+  await expect(p.status).toHaveText("Counting darts", { timeout: 10_000 });
+  // The first dart of the game counts, also where one was for the bull, once the board has been empty for 3 seconds.
+  await p.camera.waitForTimeout(4000);
+  await putDart(p.camera, true);
+  await expect(p.camera.locator(".camera-slots")).toContainText("DB", { timeout: 10_000 });
+  await p.ctx.close();
+});
+
+test("with a dart too many the screens ask, and show no distances", async ({ browser }) => {
+  const { context, tv, remote, hand, watches, sees } = await evening(browser);
+  await watches();
+  await hand({ type: "game.start", config: match("Ann", "Bob") });
+  for (const x of [30, -90, 60]) {
+    await sees(x);
+    await tv.waitForTimeout(2200);
+  }
+  await expect(title(tv)).toHaveText("Who was closest?", { timeout: 5000 });
+  await expect(tv.locator(".tv-bull")).toContainText("The camera isn't sure.");
+  await expect(nameOf(remote, "Ann")).not.toContainText("mm");
+  await expect(remote.locator(".bull-label")).toContainText("Tap who was closest, or throw again.");
+  await shot(remote, "remote-not-sure");
+  await context.close();
+});
+
+test("the choice fits in the setup, stays for the next game, and a rematch says it", async ({ browser }) => {
+  const { context, tv, remote, hand } = await evening(browser, SIZES["320x568"]);
+  const choice = (page: Page) => page.getByRole("radiogroup", { name: "Throw for the bull" });
+  await choice(remote).getByRole("radio", { name: "Yes" }).click();
+  await expect(remote.getByText("One dart each. The closest to the middle starts.")).toBeVisible();
+  await noProblems(remote, "the choice on the remote");
+  await choice(remote).scrollIntoViewIfNeeded();
+  await shot(remote, "remote-setup");
+  // Not for one person, in practice or with the computer.
+  await remote.getByRole("button", { name: "Remove player 2" }).click();
+  await expect(choice(remote)).toHaveCount(0);
+  await remote.getByRole("button", { name: "Add player" }).click();
+  await expect(choice(remote).getByRole("radio", { name: "Yes" })).toBeChecked();
+  await remote.getByRole("button", { name: "Add the computer" }).click();
+  await expect(choice(remote)).toHaveCount(0);
+
+  await tv.getByRole("button", { name: "or set one up here" }).click();
+  for (let i = 0; i < 4; i++) await tv.getByRole("button", { name: "Add player" }).click();
+  await choice(tv).getByRole("radio", { name: "Yes" }).click();
+  await expect(tv.getByRole("button", { name: "Start game" })).toBeInViewport({ ratio: 1 });
+  await expect(tv.getByTestId("setup-room-code")).toBeInViewport({ ratio: 1 });
+  await noProblems(tv, "the choice on the TV");
+  await shot(tv, "tv-setup-six");
+
+  await hand({ type: "game.start", config: { ...match("Ann", "Bob"), startScore: 101, outMode: "straight" } });
+  await rested(tv);
+  await tv.getByRole("button", { name: "Skip, Ann starts" }).click();
+  for (const segment of ["T20", "S20", "S20"]) await hand({ type: "throw", dart: { segment } });
+  await hand({ type: "undo" });
+  await hand({ type: "throw", dart: { segment: "S1" } });
+  await hand({ type: "takeout" });
+  await hand({ type: "takeout" });
+  await hand({ type: "throw", dart: { segment: "S20" } });
+  await expect(remote.getByText("you throw for the bull first.")).toBeVisible();
+  await expect(tv.getByText("In a rematch, you throw for the bull first.")).toBeVisible();
+  await noProblems(tv, "the end of a match");
+  await shot(tv, "tv-rematch");
+  await remote.getByRole("button", { name: "Rematch" }).click();
+  await expect(title(tv)).toHaveText("One dart each");
+  await expect(tv.locator(".bull-names li").first()).toContainText("Bob");
+  await context.close();
+});
+
+test("a camera phone on its side has the picture and the names beside each other", async ({ browser }) => {
+  const p = await phone(browser, { chose: "model", dart: false, viewport: { width: 844, height: 390 } });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  const other = await remoteOf(p);
+  await other.say({ type: "game.start", config: match("Ann", "Bob", "Cas") });
+  await expect(p.status).toHaveText("Measuring");
+  await shot(p.camera, "camera-side");
+  await noProblems(p.camera, "a camera phone on its side");
+  for (const name of ["Ann", "Bob", "Cas"]) await expect(nameOf(p.camera, name)).toBeInViewport({ ratio: 1 });
+  await expect(p.camera.locator(".camera-picture")).toBeInViewport({ ratio: 1 });
+  await p.ctx.close();
+});
+
 test("a camera phone has the list beside its picture, also when people tap on it", async ({ browser }) => {
   test.setTimeout(90_000);
   const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"] });
   await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
   const other = await remoteOf(p);
   await other.say({ type: "game.start", config: match("Ann", "Bob", "Cas") });
-  await expect(p.line).toHaveText("Tap who was closest.");
+  await expect(p.camera.locator(".bull-label")).toHaveText(/^Tap who was closest\.\s*$/);
   await expect(p.status).toHaveText("Board found");
   await noProblems(p.camera, "list on the camera phone");
   await expect(nameOf(p.camera, "Cas")).toBeInViewport({ ratio: 1 });
@@ -231,6 +370,7 @@ test("a camera phone has the list beside its picture, also when people tap on it
   await say({ type: "game.start", config: match("Ann", "Bob") });
   await rested(tapping.camera);
   await expect(title(tapping.camera)).toHaveText("Throw for the bull");
+  await expect(tapping.panel).not.toContainText("on the board below");
   await shot(tapping.camera, "camera-tapping");
   await nameOf(tapping.camera, "Bob").click();
   await expect(tapping.camera.getByTestId("camera-player")).toHaveText("Bob to throw", { timeout: 8000 });

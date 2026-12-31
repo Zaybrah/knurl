@@ -179,6 +179,11 @@ export class TurnTracker {
     return this.known.length;
   }
 
+  /** From now on it counts so many darts in a visit at most. */
+  roomFor(darts: number): void {
+    this.o.maxDartsPerTurn = darts;
+  }
+
   /** Forget the current turn, for example after a takeout entered by hand. */
   reset(): void {
     this.known = [];

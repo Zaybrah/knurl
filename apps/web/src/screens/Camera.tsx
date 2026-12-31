@@ -1,7 +1,7 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
 import type { ServerMessage } from "@knurl/protocol";
-import { isSegment, type Dart } from "@knurl/rules";
+import { DARTS_PER_TURN, isSegment, type Dart } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { bothLogs } from "../cameraLog";
@@ -97,7 +97,9 @@ export function Camera({ code }: { code: string }) {
     [logs, meter, ends, aside, training, onTv, happened],
   );
   const room = useRoom(code, "camera", observer);
-  const { snapshot, pending, ahead, turn, queue } = room;
+  const { snapshot, pending, ahead, forBull, turn: turnInGame, queue } = room;
+  /** The throw for the bull is one turn: it goes on while some throw again. */
+  const turn = useCallback(() => forBull()?.expect.game ?? turnInGame(), [forBull, turnInGame]);
   useEffect(() => happened.connected(room.status === "open", pending.length), [happened, room.status, pending]);
   const manual = useMemo(() => manualDetector(), []);
   // The game with this phone's darts still on their way, like the remote shows it. Not what the model
@@ -199,7 +201,7 @@ export function Camera({ code }: { code: string }) {
       setCounted((c) => countedAfter(c, "counts", ahead()?.expect));
     };
     return new EmptyFirst(
-      () => (ahead()?.testEvening ? false : turn()),
+      () => ((ahead() ?? forBull())?.testEvening ? false : turn()),
       onWait,
       modelViews.emptyBoard,
       // Those of the computer or the other home were never in this board, and such a turn is never left to people.
@@ -209,7 +211,7 @@ export function Camera({ code }: { code: string }) {
       },
       onLeft,
     );
-  }, [turn, ahead, modelViews, ends]);
+  }, [turn, ahead, forBull, modelViews, ends]);
   const drawn = useMemo(() => new DrawnBoard(), []);
   const drawingFailed = useCallback(
     (e: unknown) => {
@@ -219,6 +221,7 @@ export function Camera({ code }: { code: string }) {
     [drawn],
   );
   const picture = useMemo(() => pictureGame(ahead), [ahead]);
+  const bullPicture = useMemo(() => pictureGame(forBull), [forBull]);
   const touches = useMemo(() => new Touches(), []);
   useEffect(() => touches.listen(window), [touches]);
   const twenty = useMemo(
@@ -260,7 +263,7 @@ export function Camera({ code }: { code: string }) {
           (result, video, frame, counts) => {
             drawn.seen(result, result.frame, video.clientWidth / result.frame.width);
             // During a game nobody should move a phone that works.
-            const light = ahead() ? null : tipMeter.look(result, frame, counts);
+            const light = ahead() || forBull() ? null : tipMeter.look(result, frame, counts);
             if (light) drawn.lit(light);
           },
           drawingFailed,
@@ -278,7 +281,10 @@ export function Camera({ code }: { code: string }) {
             if (light) logs.light(light);
           },
         ),
-        picture.taken,
+        () => {
+          picture.taken();
+          bullPicture.taken();
+        },
         twenty,
         board.now,
         extra,
@@ -296,7 +302,9 @@ export function Camera({ code }: { code: string }) {
       drawingFailed,
       training,
       ahead,
+      forBull,
       picture,
+      bullPicture,
       onTv,
       twenty,
       board,
@@ -309,14 +317,18 @@ export function Camera({ code }: { code: string }) {
     const doing = () => (extra.isLoading ? "check-loads" : extra.ready ? "check" : model.doing());
     return keepOpenNote(doing, model.looks, logs.lostPage);
   }, [useModel, extra, model, logs]);
+  const inBull = room.bull !== null;
+  // With one dart too many the server asks who was closest.
+  useEffect(() => model.roomFor(inBull ? DARTS_PER_TURN + 1 : DARTS_PER_TURN), [model, inBull]);
   // Darts and takeouts go through the queue with the position they were made for, so one that crosses
   // a remote's Next (a late dart, a takeout in flight) is refused by the server instead of landing on
   // the next player's visit or skipping a player.
   const onEvent = useCallback(
     (id: string, viewOf: (e: DetectorEvent, now: Now | null) => CameraView | undefined) => (e: DetectorEvent) => {
-      const now = id === model.id ? picture.place() : ahead();
+      const inGame = id === model.id ? picture.place() : ahead();
+      const now = inGame ?? (id === model.id ? bullPicture.place() : null);
       const view = viewOf(e, now && { game: now.expect.game, turn: now.expect.turn, seq: now.seq });
-      if (id === model.id) setCounted((c) => countedAfter(c, e, placeOf(now)));
+      if (id === model.id) setCounted((c) => countedAfter(c, e, placeOf(inGame)));
       // On a test evening people score, and nobody may see what the model counted.
       if (!now || (id === model.id && now.testEvening)) return;
       if (e.type === "dart") {
@@ -334,7 +346,7 @@ export function Camera({ code }: { code: string }) {
         if (id === manual.id) ends.clear(now.expect.turn);
       }
     },
-    [ahead, queue, manual, ends, model, picture],
+    [ahead, queue, manual, ends, model, picture, bullPicture],
   );
   // Not on Darts out: without it that is a person's choice, not something the camera saw.
   const manualOnEvent = useMemo(
@@ -606,7 +618,8 @@ export function Camera({ code }: { code: string }) {
                   ? "updated"
                   : null
         }
-        playing={(game !== null && !game.finished) || room.bull !== null}
+        // While people throw for the bull there is no board to tap on.
+        playing={game !== null && !game.finished}
         onCamera={installed === true ? () => chooseSource("model") : undefined}
       >
         {/* No pictures while someone taps: only what the model sees is saved. */}

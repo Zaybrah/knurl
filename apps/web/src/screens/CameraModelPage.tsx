@@ -44,7 +44,7 @@ import {
   COUNTS,
 } from "../counting";
 import type { PhoneText } from "../askFirst";
-import { bullOnCamera, TAP_CLOSEST } from "../bullTexts";
+import { bullOnCamera } from "../bullTexts";
 import type { DrawnBoard } from "../drawnBoard";
 import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
@@ -252,7 +252,8 @@ export function CameraModelPage({
     return () => onAsksEmpty(false);
   }, [asksEmpty, onAsksEmpty]);
   /** What people do then, but a problem of the camera comes first. */
-  const forBull = bull && status === "ready" && !doubtsTwenty && !testEvening ? bullOnCamera(bull) : null;
+  const forBull =
+    bull && status === "ready" && !doubtsTwenty && !testEvening ? bullOnCamera(bull, waiting !== null) : null;
   const isNeutral = counting?.unsure === true || forBull?.isGood === false;
   const tone = doubtsTwenty ? "bad" : isNeutral ? "neutral" : TONE[status];
   const settings = useRef<HTMLDetailsElement>(null);
@@ -397,7 +398,9 @@ export function CameraModelPage({
                   {fixing
                     ? fixing.line
                     : bull
-                      ? (forBull?.line ?? TAP_CLOSEST)
+                      ? doubtsTwenty
+                        ? PRESS_HERE
+                        : forBull?.line
                       : doubtsTwenty && testEvening
                         ? PRESS_HERE
                         : counting?.line}

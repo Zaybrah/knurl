@@ -1010,8 +1010,10 @@ export class Hub {
         if (room.bull) {
           const isForIt = isQueueable(msg) && msg.expect?.game === room.bull.id;
           if (!isReport(msg) || !msg.view) {
-            // Two people can press Start at the same moment. A page that doesn't know about the bull shows no list.
-            const knows = msg.type === "game.start" && "bull" in msg.config && msg.config.bull;
+            // Two people can press Start at the same moment, and a phone can send what it kept for the last game. A page
+            // that doesn't know about the bull shows no list.
+            const isStart = msg.type === "game.start" && "bull" in msg.config && msg.config.bull === true;
+            const knows = isStart || (isQueueable(msg) && msg.expect !== undefined);
             return error("game-moved", knows ? moved().message : THROW_FOR_BULL, msg.id);
           }
           const { id } = room.bull;
@@ -1814,16 +1816,13 @@ export class Hub {
     const canCount = !log.asks && (log.starts === undefined || log.measured) && this.measuresBull(room);
     // It is in the board when the game begins, and then it is no dart of that.
     if (!canCount) return void cameras.saw(view.id, sighting, how);
+    const isClear = cameras.saw(view.id, sighting, how);
     let next: BullLog;
-    // Somebody threw before the darts of the last round were out.
-    if (log.clears) next = bullByHand(log);
-    else {
-      const isClear = cameras.saw(view.id, sighting, how);
-      if (log.starts === undefined)
-        next = isClear ? { ...log, darts: cameras.darts(throwers.length) } : bullByHand(log);
-      else if (cameras.hasMore(throwers.length)) next = bullAsks(log, throwers);
-      else return;
-    }
+    // Or somebody threw before the darts of the last round were out.
+    if (log.clears || (log.starts === undefined && !isClear)) next = bullByHand(log);
+    else if (log.starts === undefined) next = { ...log, darts: cameras.darts(throwers.length) };
+    else if (cameras.hasMore(throwers.length)) next = bullAsks(log, throwers);
+    else return;
     if (JSON.stringify(next) === JSON.stringify(log)) return this.letBullGoOn(room);
     try {
       this.saveBull(room, bull, next);

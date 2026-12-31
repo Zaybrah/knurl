@@ -129,6 +129,8 @@ export interface RoomConnection {
    * each get their own position. `seq`: the last state the server sent. Null before the first state.
    */
   ahead: () => Ahead | null;
+  /** The same while people throw for the bull: where a dart goes that a camera sees now. Null otherwise. */
+  forBull: () => Pick<Ahead, "expect" | "seq" | "testEvening"> | null;
   /** Which turn it is in `ahead`: false without a game, null before the first state, when nobody knows yet. */
   turn: () => string | false | null;
   /** Takes back the last queued command if it was never sent (undo while offline). */
@@ -241,6 +243,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [waitsForNext, setWaitsForNext] = useState<number | null>(null);
   const [held, setHeld] = useState<StateMessage["held"] | null>(null);
   const [bull, setBull] = useState<Bull | null>(null);
+  const bullRef = useRef<Bull | null>(null);
   const [setup, setSetup] = useState<RoomConnection["setup"]>(null);
   const [dartsLeft, setDartsLeft] = useState(false);
   const testRef = useRef(false);
@@ -422,7 +425,8 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           if (done.size) commit(pendingRef.current.filter((x) => !done.has(x.command.op)));
           seqRef.current = m.seq;
           setSnapshot(m.game);
-          setBull(m.game ? null : (m.bull ?? null));
+          bullRef.current = m.game ? null : (m.bull ?? null);
+          setBull(bullRef.current);
           setSetup(m.game ? null : (m.setup ?? null));
           const fourth = fourthAt(m, boardRef.current);
           setFourthDart(m.fourthDart ?? fourth?.turn ?? null);
@@ -602,6 +606,13 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     };
   }, []);
 
+  const forBull = useCallback(() => {
+    const b = bullRef.current;
+    if (!b) return null;
+    const expect = { game: b.id, turn: b.round, darts: 0 };
+    return { expect, seq: seqRef.current, testEvening: testRef.current };
+  }, []);
+
   const turn = useCallback(() => {
     const now = ahead();
     if (!now) return seqRef.current > 0 ? false : null;
@@ -648,6 +659,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     queue,
     queueFull: pending.length >= MAX_QUEUED,
     ahead,
+    forBull,
     turn,
     unqueueLast,
     dropped,
