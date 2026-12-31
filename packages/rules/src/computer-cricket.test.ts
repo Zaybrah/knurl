@@ -107,7 +107,7 @@ const winsOf = (mode: Mode, a: number, b: number, legs = 2000) =>
   ).length / legs;
 
 describe.each(MODES)("the level in Cricket, %s", (mode) => {
-  it("is fair: just as good means that each wins half", { timeout: 20_000 }, () => {
+  it("is fair: just as good means that each wins half", () => {
     for (const level of [20, 40, 60, 100]) {
       const share = winsOf(mode, level, level);
       expect(share, `${level}`).toBeGreaterThan(0.46);
@@ -115,18 +115,18 @@ describe.each(MODES)("the level in Cricket, %s", (mode) => {
     }
   });
 
-  it("makes ten more win at least three of five, and twenty more three of four", { timeout: 20_000 }, () => {
+  it("makes ten more win at least three of five, and twenty more three of four", () => {
     for (const level of [20, 40, 60, 90]) expect(winsOf(mode, level + 10, level), `${level}`).toBeGreaterThan(0.6);
     for (const level of [20, 50, 80]) expect(winsOf(mode, level + 20, level), `${level}`).toBeGreaterThan(0.76);
   });
 
-  it("ends every leg of two before the server stops it, also at the lowest level", { timeout: 20_000 }, () => {
+  it("ends every leg of two before the server stops it, also at the lowest level", () => {
     for (let i = 0; i < 1500; i++) {
       expect(playLeg(mode, [20, 20], `low ${i}`, i % 2).turns).toBeLessThan(maxTurnsPerLeg(2));
     }
   });
 
-  it.each([3, 4, 5, 6])("and those of %d", { timeout: 20_000 }, (players) => {
+  it.each([3, 4, 5, 6])("and those of %d", (players) => {
     const levels = Array.from({ length: players }, () => 20);
     for (let i = 0; i < 200; i++)
       expect(playLeg(mode, levels, `${players} low ${i}`, i % players).turns).toBeLessThan(maxTurnsPerLeg(players));
@@ -174,35 +174,31 @@ describe("a game of Cricket with the computer", () => {
     expect(often("T18 T18 S1 | T20 T19", "20")).toBeGreaterThan(40);
   });
 
-  it(
-    "plays a whole match with one that throws for a person, and the statistics call it 1.4 marks per round",
-    { timeout: 20_000 },
-    () => {
-      let [marks, darts] = [0, 0];
-      for (let n = 0; n < 60; n++) {
-        const computer = { player: n % 2, average: 40 };
-        const config = game({ legs: 2, computer });
-        let log = newGame(config);
-        for (let i = 0; i < 5000 && !gameState(log).finished; i++) {
-          const s = gameState(log);
-          if (s.kind !== "cricket") throw new Error("kind");
-          const its = computerStep(s, `match ${n}`);
-          if (its !== null) log = its === "next" ? takeout(log) : throwDart(log, its);
-          else if (s.turnClosed) log = takeout(log);
-          else {
-            const target = cricketTarget(s, s.currentPlayer, "standard");
-            log = throwDart(log, dartAt(target, cricketSpread(40), generatorFor(`ann ${n} ${i}`)));
-          }
+  it("plays a whole match with one that throws for a person, and the statistics call it 1.4 marks per round", () => {
+    let [marks, darts] = [0, 0];
+    for (let n = 0; n < 60; n++) {
+      const computer = { player: n % 2, average: 40 };
+      const config = game({ legs: 2, computer });
+      let log = newGame(config);
+      for (let i = 0; i < 5000 && !gameState(log).finished; i++) {
+        const s = gameState(log);
+        if (s.kind !== "cricket") throw new Error("kind");
+        const its = computerStep(s, `match ${n}`);
+        if (its !== null) log = its === "next" ? takeout(log) : throwDart(log, its);
+        else if (s.turnClosed) log = takeout(log);
+        else {
+          const target = cricketTarget(s, s.currentPlayer, "standard");
+          log = throwDart(log, dartAt(target, cricketSpread(40), generatorFor(`ann ${n} ${i}`)));
         }
-        expect(gameState(log).finished).toBe(true);
-        const stats = playerStats(gameState(log))[computer.player]!;
-        marks += stats.marks;
-        darts += stats.darts;
       }
-      expect((3 * marks) / darts).toBeGreaterThan(1.3);
-      expect((3 * marks) / darts).toBeLessThan(1.5);
-    },
-  );
+      expect(gameState(log).finished).toBe(true);
+      const stats = playerStats(gameState(log))[computer.player]!;
+      marks += stats.marks;
+      darts += stats.darts;
+    }
+    expect((3 * marks) / darts).toBeGreaterThan(1.3);
+    expect((3 * marks) / darts).toBeLessThan(1.5);
+  });
 
   it("goes back past its turn with Undo, and nobody can change its darts", () => {
     const log = play(game(), "T20 S5 S1 | T20 S19");

@@ -49,16 +49,12 @@ function peopleWith(average: number): number {
   return m + ((average - a) / (b - a)) * (n - m);
 }
 
-it.each([30, 40, 50, 60, 70, 80, 90, 100])(
-  "hits as many marks at level %d as people with that average",
-  { timeout: 20_000 },
-  (level) => {
-    const people = peopleWith(averageIn01(level));
-    expect(Math.abs(marksInCricket(cricketSpread(level)) - people)).toBeLessThan(0.05);
-    // With the hand of X01 it would be too strong for them.
-    expect(marksInCricket(computerSpread(level))).toBeGreaterThan(1.2 * people);
-  },
-);
+it.each([30, 40, 50, 60, 70, 80, 90, 100])("hits as many marks at level %d as people with that average", (level) => {
+  const people = peopleWith(averageIn01(level));
+  expect(Math.abs(marksInCricket(cricketSpread(level)) - people)).toBeLessThan(0.05);
+  // With the hand of X01 it would be too strong for them.
+  expect(marksInCricket(computerSpread(level))).toBeGreaterThan(1.2 * people);
+});
 
 it("is never weaker than level 20 in X01, and better with each level", () => {
   for (let level = 20; level <= 100; level++) expect(cricketSpread(level)).toBeLessThanOrEqual(computerSpread(20));
