@@ -108,6 +108,8 @@ export interface RoomConnection {
   waitsForDarts: number | null;
   /** People throw for the bull: there is no game then. */
   bull: Bull | null;
+  /** Without a game: what the setup of the next one begins with, after somebody went back to it from the throw for the bull. */
+  setup: GameSnapshot["config"] | null;
   /** The game as the server last sent it (without queued commands). */
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
@@ -196,6 +198,8 @@ const JUST_CAME_MS = 500;
 
 /** The id of every undo, to know the answer to one. */
 export const UNDO = "undo";
+/** The id of what somebody pressed while people throw for the bull. When that is over by now, the screen says enough. */
+export const BULL = "bull";
 
 /** A random op id. crypto.randomUUID only exists on HTTPS pages, and Knurl also runs over plain HTTP. */
 export const newOp = () =>
@@ -237,6 +241,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [waitsForNext, setWaitsForNext] = useState<number | null>(null);
   const [held, setHeld] = useState<StateMessage["held"] | null>(null);
   const [bull, setBull] = useState<Bull | null>(null);
+  const [setup, setSetup] = useState<RoomConnection["setup"]>(null);
   const [dartsLeft, setDartsLeft] = useState(false);
   const testRef = useRef(false);
   const [clientId, setClientId] = useState<string | null>(null);
@@ -418,6 +423,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           seqRef.current = m.seq;
           setSnapshot(m.game);
           setBull(m.game ? null : (m.bull ?? null));
+          setSetup(m.game ? null : (m.setup ?? null));
           const fourth = fourthAt(m, boardRef.current);
           setFourthDart(m.fourthDart ?? fourth?.turn ?? null);
           setFourthHit(fourth?.dart.segment ?? null);
@@ -471,6 +477,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           if (i >= 0 && holding.current) return;
           // The page says it where the dart is.
           if (m.code === "no-such-dart") return setDartsChanged((n) => n + 1);
+          if (m.code === "game-moved" && m.id === BULL) return;
           if (m.code === "game-moved" && m.id === UNDO) return setUndosRefused((n) => n + 1);
           setError({ message: m.message, at: Date.now() });
           if (i >= 0) {
@@ -629,6 +636,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     waitsForNext,
     held,
     bull,
+    setup,
     dartsLeft,
     fourthDart,
     fourthHit,

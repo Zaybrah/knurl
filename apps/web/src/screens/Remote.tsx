@@ -183,6 +183,9 @@ export function Remote({ code }: { code: string }) {
   // Two-tap correction: tap a dart slot, then what it was: in the row below the board, or on the board.
   const fix = useFixDart<SlotRef>(room, game, false, check);
   const { selected } = fix;
+  /** Somebody pressed Back to setup here. */
+  const [wentBack, setWentBack] = useState(false);
+  if (wentBack && game) setWentBack(false);
   /** Somebody looks at the last visit where it has no place of its own: what the game was then. The next dart ends that. */
   const [lookedBack, setLookedBack] = useState<string | null>(null);
   const [toast, setToast] = useState<{
@@ -290,7 +293,7 @@ export function Remote({ code }: { code: string }) {
       <main className="phone">
         <PhoneBar code={code} room={room} />
         {question}
-        <BullChoice bull={room.bull} room={room} titled />
+        <BullChoice bull={room.bull} room={room} titled {...(by === null && { onSetup: () => setWentBack(true) })} />
       </main>
     );
 
@@ -374,8 +377,9 @@ export function Remote({ code }: { code: string }) {
           {by === null && alone !== null && <p className="setup-note">{alone}</p>}
           {by === null ? (
             <GameSetup
-              key={snapshot?.id ?? "none"}
-              previous={game?.log.config}
+              key={snapshot?.id ?? JSON.stringify(room.setup)}
+              previous={game?.log.config ?? room.setup ?? undefined}
+              again={room.setup ? (wentBack ? "here" : "elsewhere") : undefined}
               onStart={(c) => send(c.type === "game.start" ? { ...c, ...follows(room.boards, snapshot) } : c)}
               disabled={!connected}
               code={code}

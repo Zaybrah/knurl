@@ -2,7 +2,8 @@ import type { GameCommandInput } from "@knurl/protocol";
 import { MAX_LEGS, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { doubleTap } from "../computersTurn";
 import { CHECKOUT_RANGE_LABELS } from "../format";
 import { recentPlayers, roomGamesUrl, useJson, type GameItem } from "../roomGames";
 import {
@@ -54,6 +55,7 @@ export function GameSetup({
   aside,
   primary = true,
   homes,
+  again,
 }: {
   previous?: GameConfig | undefined;
   onStart: (c: GameCommandInput) => void;
@@ -67,7 +69,16 @@ export function GameSetup({
   /** false when the screen already has its main action (Rematch): Start game is then a plain button. */
   primary?: boolean;
   homes?: SetupHomes | undefined;
+  /** Somebody went back to it from the throw for the bull. "here": on this device. */
+  again?: "here" | "elsewhere" | undefined;
 }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const rest = useMemo(() => doubleTap(), []);
+  useLayoutEffect(() => {
+    // Start game can come where a name was.
+    if (again) rest.begins();
+    if (again === "here") title.current!.focus({ preventScroll: true });
+  }, [again, rest]);
   const [play, setPlay] = useState<Play>(
     previous?.kind === "clock" || previous?.kind === "bobs27" || previous?.kind === "checkout" ? "practice" : "match",
   );
@@ -123,7 +134,7 @@ export function GameSetup({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (disabled) return;
+    if (disabled || !rest.isOver()) return;
     const who = playersOf(rows, isMatch, boards);
     if (!who) return;
     const names = who.players;
@@ -147,7 +158,9 @@ export function GameSetup({
     // Three parts: one column on a phone (the parts add no boxes there); the TV lays them out side by side.
     <form className="stack-lg setup-form" onSubmit={submit} aria-label="New game">
       <div className="setup-part setup-settings">
-        <h1 className="phone-title">New game</h1>
+        <h1 className="phone-title" ref={title} tabIndex={-1}>
+          New game
+        </h1>
         {/* Side by side on a TV, so the settings column is no taller than before Practice was added. */}
         <div className="setup-pair">
           <Seg<Play>

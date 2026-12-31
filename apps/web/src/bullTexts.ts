@@ -37,6 +37,17 @@ export function afterName(b: Bull, player: number): string {
 }
 
 const CLOSEST = "The closest to the middle starts.";
+export const TAP_CLOSEST = "Tap who was closest.";
+/**
+ * When no camera saw a dart, the next one gets the wrong name, and the screens ask somebody to throw who has thrown already.
+ * With two darts of that player the camera would decide between those.
+ */
+const ALREADY = "Already thrown? Don't throw again.";
+
+/** What people can press. "here": only the TV itself. */
+type Where = "remote" | "phone" | "here";
+const pressClosest = (where: Where) =>
+  where === "here" ? "Press who was closest below." : `Tap who was closest on the ${where}.`;
 
 /** Why it asks. It also does when the cameras don't agree, or when they saw a dart too many. */
 function whyAsks(b: Bull): string {
@@ -54,8 +65,8 @@ function whyAgain(b: Bull): string {
   return b.throwers.length < b.config.players.length ? `Only ${names}. ${out}` : out;
 }
 
-/** `where`: what people can press. "here": only the TV itself. */
-export function bullOnTv(b: Bull, where: "remote" | "phone" | "here"): { title: string; line: string } {
+/** `warns`: whoever has thrown shouldn't do it again. */
+export function bullOnTv(b: Bull, where: Where): { title: string; line: string; warns?: string } {
   const step = bullStep(b);
   if (step === "starts")
     return {
@@ -72,18 +83,18 @@ export function bullOnTv(b: Bull, where: "remote" | "phone" | "here"): { title: 
       // Everybody has thrown, and another camera can still say something about the last one.
       title: b.up === undefined ? "Measuring" : `${b.config.players[b.up]!} throws`,
       line: `One dart each. ${CLOSEST}`,
+      warns: `${ALREADY} ${pressClosest(where)}`,
     };
-  const how = where === "here" ? "Press who was closest below." : `Tap who was closest on the ${where}.`;
-  return { title: "One dart each", line: `${CLOSEST} ${how}` };
+  return { title: "One dart each", line: `${CLOSEST} ${pressClosest(where)}` };
 }
 
 /** `live`: what a screen reader hears when it changes. */
-export function bullOnRemote(b: Bull): { title: string; line: string | null; label: string; live: string } {
-  const label = "Tap who was closest";
+export function bullOnRemote(b: Bull): { title: string; line: string | null; label: string[]; live: string } {
+  const label = [TAP_CLOSEST];
   const step = bullStep(b);
   if (step === "starts") {
     const title = `${b.config.players[b.starts!]!} starts`;
-    return { title, line: null, label: "Not right? Tap who was closest.", live: `${title}.` };
+    return { title, line: null, label: ["Not right?", TAP_CLOSEST], live: `${title}.` };
   }
   if (step === "asks") {
     const line = `${whyAsks(b)} Tap who was closest, or throw again.`;
@@ -96,7 +107,7 @@ export function bullOnRemote(b: Bull): { title: string; line: string | null; lab
   return {
     title: "Throw for the bull",
     line: `${order} ${CLOSEST}`,
-    label,
+    label: step === "measures" ? [ALREADY, TAP_CLOSEST] : label,
     live: b.up === undefined ? "Throw for the bull." : `${b.config.players[b.up]!} throws.`,
   };
 }
@@ -112,5 +123,3 @@ export function bullOnCamera(b: Bull): PhoneText & { isGood: boolean } {
   if (step === "measures") return { status: "Measuring", line: "One dart each, at the bull.", isGood: true };
   return { status: "Board found", line: TAP_CLOSEST, isGood: true };
 }
-
-export const TAP_CLOSEST = "Tap who was closest.";

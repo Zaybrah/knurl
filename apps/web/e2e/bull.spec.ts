@@ -65,7 +65,6 @@ test("one tap on a name says who starts, and another one changes that", async ({
   await hand({ type: "game.start", config: match("Ann", "Bob") });
   await expect(title(tv)).toHaveText("One dart each");
   await expect(tv.locator(".tv-bull")).toContainText("Tap who was closest on the remote.");
-  await expect(tv.getByRole("button", { name: /^Skip/ })).toHaveCount(0);
   await expect(title(remote)).toHaveText("Throw for the bull");
   // Start game was there just before.
   await nameOf(remote, "Bob").click();
@@ -104,6 +103,10 @@ test("with a camera the screens show who throws, how far, and who starts", async
   await sees(20);
   await expect(title(tv)).toHaveText("Bob throws");
   await expect(nameOf(remote, "Ann")).toContainText("20 mm");
+  await expect(tv.locator(".tv-bull")).toContainText(
+    "Already thrown? Don't throw again. Tap who was closest on the remote.",
+  );
+  await expect(remote.locator(".bull-label")).toContainText("Already thrown? Don't throw again. Tap who was closest.");
   await shot(tv, "tv-throws");
   await shot(remote, "remote-throws");
   await tv.waitForTimeout(2200);
@@ -134,6 +137,30 @@ test("with a camera the screens show who throws, how far, and who starts", async
   await shot(tv, "tv-starts");
   await seesOut();
   await expect(tv.locator(".tv-thrower")).toContainText("Cas", { timeout: 8000 });
+  await context.close();
+});
+
+test("back to the setup keeps the names, on the device that asked for it and on the next one", async ({ browser }) => {
+  const { context, tv, remote, hand } = await evening(browser);
+  await hand({ type: "game.start", config: { ...match("Ann", "Bbo"), legs: 3 } });
+  const back = (page: Page) => page.getByRole("button", { name: "Back to setup" });
+  await expect(back(tv)).toBeVisible();
+  await rested(remote);
+  await back(remote).click();
+  await expect(remote.getByRole("heading", { name: "New game" })).toBeFocused();
+  await expect(remote.getByLabel("Player 2 name")).toHaveValue("Bbo");
+  await expect(remote.getByTestId("legs-value")).toHaveText("First to 3");
+  await noProblems(remote, "setup after going back");
+  // The TV shows what it did before, and its own setup begins with the same.
+  await tv.getByRole("button", { name: "or set one up here" }).click();
+  await expect(tv.getByLabel("Player 2 name")).toHaveValue("Bbo");
+  await hand({ type: "game.start", config: match("Ann", "Bob") });
+  await expect(title(tv)).toBeVisible();
+  await rested(tv);
+  await back(tv).click();
+  await expect(tv.getByRole("heading", { name: "New game" })).toBeFocused();
+  await expect(tv.getByLabel("Player 2 name")).toHaveValue("Bob");
+  await expect(remote.getByLabel("Player 2 name")).toHaveValue("Bob");
   await context.close();
 });
 

@@ -156,7 +156,12 @@ export function Scoreboard({ code }: { code: string }) {
           </span>
           <DeviceDots room={room} shown={shown} check={checkPhone} none={false} some={false} />
         </TvBar>
-        <BullStage bull={room.bull} room={room} where={has("remote") ? "remote" : has("camera") ? "phone" : "here"} />
+        <BullStage
+          bull={room.bull}
+          room={room}
+          where={has("remote") ? "remote" : has("camera") ? "phone" : "here"}
+          onSetup={() => setSetupFor(gameId)}
+        />
       </div>
     );
   }
@@ -171,7 +176,7 @@ export function Scoreboard({ code }: { code: string }) {
         onSetup={() => setSetupFor(gameId)}
         onCancel={() => setSetupFor(null)}
         onStart={start}
-        previous={game?.log.config}
+        previous={game?.log.config ?? room.setup ?? undefined}
         question={question}
         onChoose={isNowhere ? () => setWatches(false) : undefined}
       />
@@ -345,6 +350,7 @@ function Lobby({
           <GameSetup
             onCancel={onCancel}
             key={previous ? "again" : "new"}
+            again={room.setup ? "here" : undefined}
             previous={previous}
             onStart={onStart}
             disabled={room.status !== "open"}

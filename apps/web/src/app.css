@@ -1657,6 +1657,18 @@ button.board-row {
   display: grid;
   gap: var(--k-space-2);
 }
+.bull-label {
+  font-weight: var(--k-weight-medium);
+}
+.bull-label > span {
+  display: inline-block;
+  /* The space after a sentence is outside it. */
+  margin-right: 0.25em;
+}
+.bull-choice .link-more {
+  justify-self: start;
+  margin-top: 4px;
+}
 .bull-names {
   display: grid;
   gap: 8px;
@@ -1710,10 +1722,17 @@ button.board-row {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tv-text.tv-bull__warns {
+  color: var(--k-ink);
+  font-weight: var(--k-weight-medium);
+}
+.tv-bull__row {
+  gap: calc(var(--k-u) * 48);
+}
 .tv-bull .bull-names {
   grid-template-columns: calc(var(--k-u) * 640);
   gap: calc(var(--k-u) * 16) calc(var(--k-u) * 40);
-  margin: calc(var(--k-u) * 48) 0;
+  margin: calc(var(--k-u) * 40) 0;
 }
 .tv-bull .bull-names[data-many] {
   grid-template-columns: repeat(2, minmax(0, calc(var(--k-u) * 640)));
@@ -2591,6 +2610,10 @@ button.link-more {
   background: none;
   font-family: inherit;
   cursor: pointer;
+}
+button.link-more:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .link-more {
   display: inline-flex;

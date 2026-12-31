@@ -4,9 +4,9 @@ import { useLayoutEffect, useMemo } from "react";
 import { cut } from "../askFirst";
 import { afterName, brassPlayers, bullOnRemote, bullOnTv, bullStep, distanceText, showsDistances } from "../bullTexts";
 import { doubleTap } from "../computersTurn";
-import type { RoomConnection } from "../useRoom";
+import { BULL, type RoomConnection } from "../useRoom";
 
-type Does = "starts" | "again" | "skip" | "now";
+type Does = "starts" | "again" | "skip" | "now" | "setup";
 
 /**
  * What people can press. For a moment after something else came under the finger it does nothing: the list comes where Start
@@ -18,8 +18,9 @@ function useSay(bull: Bull, send: RoomConnection["send"]) {
   const rest = useMemo(() => doubleTap(), []);
   useLayoutEffect(() => rest.begins(), [place, rest]);
   return (does: Does, player?: number) => {
-    if (!rest.isOver()) return;
-    send({ type: "bull", bull: bull.id, round: bull.round, does, ...(player !== undefined && { player }) });
+    if (!rest.isOver()) return false;
+    send({ type: "bull", id: BULL, bull: bull.id, round: bull.round, does, ...(player !== undefined && { player }) });
+    return true;
   };
 }
 
@@ -90,15 +91,42 @@ function Buttons({
   );
 }
 
+/** Quieter than the buttons. `onSetup`: the form opens on this device. */
+function BackToSetup({
+  disabled,
+  say,
+  onSetup,
+  className = "",
+}: {
+  disabled: boolean;
+  say: ReturnType<typeof useSay>;
+  onSetup: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={cx("link-more", className)}
+      disabled={disabled}
+      onClick={() => say("setup") && onSetup()}
+    >
+      Back to setup
+    </button>
+  );
+}
+
 /** On a remote and a camera phone. `titled`: the remote also says what is going on. The camera page has its own place for it. */
 export function BullChoice({
   bull,
   room,
   titled = false,
+  onSetup,
 }: {
   bull: Bull;
   room: Pick<RoomConnection, "send" | "status">;
   titled?: boolean;
+  /** Given on a device that sets up games. */
+  onSetup?: () => void;
 }) {
   const say = useSay(bull, room.send);
   const { title, line, label, live } = bullOnRemote(bull);
@@ -116,9 +144,15 @@ export function BullChoice({
       <p className="k-sr" aria-live="polite">
         {live}
       </p>
-      <p className="label">{label}</p>
+      <p className="bull-label">
+        {/* Each sentence stays on one line where there is room for that. */}
+        {label.map((text) => (
+          <span key={text}>{text} </span>
+        ))}
+      </p>
       <Names bull={bull} disabled={disabled} onName={(i) => say("starts", i)} />
       <Buttons {...{ bull, disabled, say }} />
+      {onSetup && <BackToSetup {...{ disabled, say, onSetup }} />}
     </section>
   );
 }
@@ -128,13 +162,15 @@ export function BullStage({
   bull,
   room,
   where,
+  onSetup,
 }: {
   bull: Bull;
   room: Pick<RoomConnection, "send" | "status">;
   where: "remote" | "phone" | "here";
+  onSetup: () => void;
 }) {
   const say = useSay(bull, room.send);
-  const { title, line } = bullOnTv(bull, where);
+  const { title, line, warns } = bullOnTv(bull, where);
   const disabled = room.status !== "open";
   return (
     <div className="tv-won tv-bull">
@@ -144,12 +180,12 @@ export function BullStage({
         <p className="tv-text" aria-live="polite">
           {line}
         </p>
+        {warns && <p className="tv-text tv-bull__warns">{warns}</p>}
         <Names bull={bull} disabled={disabled} onName={(i) => say("starts", i)} />
-        {where === "here" && (
-          <div className="row">
-            <Buttons {...{ bull, disabled, say }} tv />
-          </div>
-        )}
+        <div className="row tv-bull__row">
+          <Buttons {...{ bull, disabled, say }} tv />
+          <BackToSetup {...{ disabled, say, onSetup }} className="tv-text" />
+        </div>
       </section>
     </div>
   );

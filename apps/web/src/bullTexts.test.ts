@@ -25,6 +25,7 @@ describe("while people throw", () => {
     expect(bullOnTv(measured(), "remote")).toEqual({
       title: "Bob throws",
       line: "One dart each. The closest to the middle starts.",
+      warns: "Already thrown? Don't throw again. Tap who was closest on the remote.",
     });
     expect(brassPlayers(measured())).toEqual([1]);
     expect(bullOnRemote(measured()).live).toBe("Bob throws.");
@@ -41,7 +42,18 @@ describe("while people throw", () => {
     expect(line("remote")).toBe("The closest to the middle starts. Tap who was closest on the remote.");
     expect(line("phone")).toBe("The closest to the middle starts. Tap who was closest on the phone.");
     expect(line("here")).toBe("The closest to the middle starts. Press who was closest below.");
+    expect(bullOnTv(bull(), "remote").warns).toBeUndefined();
     expect(bullOnCamera(bull())).toMatchObject({ status: "Board found", line: "Tap who was closest." });
+  });
+
+  it("tells whoever has thrown not to do it again, as long as a camera measures", () => {
+    const already = ["Already thrown? Don't throw again.", "Tap who was closest."];
+    expect(bullOnRemote(measured()).label).toEqual(already);
+    expect(bullOnRemote(measured({ round: 1 })).label).toEqual(already);
+    expect(bullOnTv(measured(), "here").warns).toMatch(/Press who was closest below\.$/);
+    for (const more of [{ measures: false }, { asks: [0, 1] }, { clears: "bull" as const }])
+      expect(bullOnRemote(measured(more)).label).toEqual(["Tap who was closest."]);
+    expect(bullOnTv(measured({ asks: [0, 1] }), "remote").warns).toBeUndefined();
   });
 
   it("the remote says in which order", () => {
@@ -111,6 +123,6 @@ it("says who starts, and what the game waits for", () => {
   });
   expect(bullOnCamera(byCamera)).toMatchObject({ status: "Take the darts out", line: "Then the game begins." });
   expect(bullOnTv(bull({ starts: 1 }), "remote").line).toBe("The game begins in a few seconds.");
-  expect(bullOnRemote(byCamera)).toMatchObject({ title: "Bob starts", label: "Not right? Tap who was closest." });
+  expect(bullOnRemote(byCamera)).toMatchObject({ title: "Bob starts", label: ["Not right?", "Tap who was closest."] });
   expect(brassPlayers(byCamera)).toEqual([1]);
 });
