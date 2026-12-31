@@ -1,5 +1,12 @@
 import { clock } from "../clock";
-import type { PictureInfo, TrainingError, TrainingEvening, TrainingOverview, TrainingPhone } from "./trainingApi";
+import type {
+  OfVisitors,
+  PictureInfo,
+  TrainingError,
+  TrainingEvening,
+  TrainingOverview,
+  TrainingPhone,
+} from "./trainingApi";
 
 const count = (n: number) => n.toLocaleString("en-US");
 export const pictures = (n: number) => `${count(n)} ${n === 1 ? "picture" : "pictures"}`;
@@ -19,9 +26,17 @@ const day = (ms: number, now: number, weekday: boolean) =>
     .replace(",", "");
 
 const eveningDay = (e: Pick<TrainingEvening, "from">, now: number) => day(e.from, now, true);
-/** "Wed 23 December, from 20:00": always with the time, because one date can have two evenings. */
-export const eveningTitle = (e: Pick<TrainingEvening, "from">, now: number) =>
-  `${eveningDay(e, now)}, from ${clock(e.from)}`;
+/**
+ * "Wed 23 December, from 20:00": always with the time, because one date can have two evenings. One of visitors also says
+ * until when, "20:00 to 22:40": somebody who asks to delete a picture says when that was.
+ */
+export const eveningTitle = (
+  e: Pick<TrainingEvening, "from"> & { to?: number; visitors?: unknown },
+  now: number,
+): string =>
+  e.visitors && e.to !== undefined
+    ? `${eveningDay(e, now)}, ${clock(e.from)} to ${clock(e.to)}`
+    : `${eveningDay(e, now)}, from ${clock(e.from)}`;
 
 export const letter = (i: number) => String.fromCharCode(65 + i);
 /** "phone B", or "phones A and B". */
@@ -90,7 +105,7 @@ export function phoneText(
       : ` · last one ${isSameDay(p.last, now) ? "today" : day(p.last, now, false)}, ${clock(p.last)}`;
   const newest = newestLetter(p, { evenings });
   return {
-    title: `Added ${added(p, now)}${p.link ? " · with a link" : ""}${own ? " · this phone" : p.on ? "" : " · removed"}`,
+    title: `${p.visitor ? "Visitor since" : "Added"} ${added(p, now)}${p.link ? " · with a link" : ""}${own ? " · this phone" : p.on ? "" : " · removed"}`,
     pictures:
       (p.lastLog === null
         ? p.pictures === 0
@@ -129,26 +144,26 @@ export const has = (p: Pick<TrainingPhone, "pictures" | "lastLog">): string | nu
 export const question = {
   evening: (e: TrainingEvening, now: number) =>
     [
-      `${deleteAll(e.pictures, e.logs.length > 0)} of ${eveningTitle(e, now)}?`,
+      `${deleteAll(e.pictures, e.logs.length > 0)}${e.visitors ? " from visitors" : ""} of ${eveningTitle(e, now)}?`,
       UNDONE,
       ...(e.downloaded === "no"
         ? [`You haven't downloaded ${e.pictures === 1 && e.logs.length === 0 ? "it" : "them"} yet.`]
         : []),
       ...(e.downloaded === "changed" ? ["Something changed since your last download."] : []),
-      ...(e.testOnly ? ["This is a test evening."] : []),
+      ...((e.visitors ? e.test : e.testOnly) ? ["This is a test evening."] : []),
     ].join(" "),
   phone: (p: TrainingPhone, c: PhoneContext) =>
     `${deleteAll(p.pictures, p.lastLog !== null)} from ${phoneName(p, c)}? That's from every evening, also the test evenings. ${UNDONE}`,
   phoneOfEvening: (n: number, phone: string, logs: boolean) =>
     `${deleteAll(n, logs)} from phone ${phone} of this evening? ${UNDONE}`,
   removePhone: (p: TrainingPhone, c: PhoneContext) =>
-    `Remove ${phoneName(p, c)}? It stops saving.${has(p) ? ` Its ${has(p)} stay until you delete them.` : ""}`,
+    `Remove ${phoneName(p, c)}? It stops saving${p.visitor ? ", and its user can't turn it on again" : ""}.${has(p) ? ` Its ${has(p)} stay until you delete them.` : ""}`,
   everything: (evenings: TrainingEvening[]) =>
     [
       `${deleteAll(
         evenings.reduce((sum, e) => sum + e.pictures, 0),
         evenings.some((e) => e.logs.length > 0),
-      )} from every evening, also the test evenings?`,
+      )} from ${evenings.some((e) => e.visitors) ? "visitors, from " : ""}every evening, also the test evenings?`,
       UNDONE,
       ...(evenings.some((e) => e.downloaded !== "yes") ? ["Not everything has been downloaded."] : []),
     ].join(" "),
@@ -159,7 +174,7 @@ export const question = {
  */
 export function phoneName(p: TrainingPhone, { now, own, evenings, phones }: PhoneContext): string {
   if (own) return "this phone";
-  const name = `the phone added ${added(p, now)}`;
+  const name = p.visitor ? `the visitor's phone of ${added(p, now)}` : `the phone added ${added(p, now)}`;
   if (!phones.some((other) => other.id !== p.id && added(other, now) === added(p, now))) return name;
   const newest = newestLetter(p, { evenings });
   return `${name} (${newest ? `phone ${newest.letter} on ${eveningDay(newest.evening, now)}` : "without pictures"})`;
@@ -173,10 +188,10 @@ const WHY: Record<PictureInfo["why"], string> = {
   "no-board": "Board not found",
 };
 
-/** "Phone A · visit 12 · 34 minutes in"; the game too when there were several. */
+/** "Phone A · visit 12 · 34 minutes in"; the game too when there were several. From visitors it's the time: "20:34". */
 export function pictureText(
   p: PictureInfo,
-  { phones, from, games }: { phones: number[]; from: number; games: number },
+  { phones, from, games, visitors }: { phones: number[]; from: number; games: number; visitors?: unknown },
 ): { line: string; why: string; alt: string } {
   const minutes = Math.floor((p.takenAt - from) / 60_000);
   const place = [
@@ -185,7 +200,7 @@ export function pictureText(
     `visit ${p.turn + 1}`,
   ];
   return {
-    line: [...place, `${minutes} ${minutes === 1 ? "minute" : "minutes"} in`].join(" · "),
+    line: [...place, visitors ? clock(p.takenAt) : `${minutes} ${minutes === 1 ? "minute" : "minutes"} in`].join(" · "),
     why: WHY[p.why],
     alt: [...place, WHY[p.why].toLowerCase()].join(", "),
   };
@@ -195,6 +210,12 @@ export const spaceText = (o: Pick<TrainingOverview, "used" | "max">) =>
   `The pictures and logs use ${megabytes(o.used)} of the ${megabytes(o.max)} allowed.`;
 export const diskText = ({ disk }: Pick<TrainingOverview, "disk">) =>
   `The server's disk has ${gigabytes(disk.free)} GB free of ${gigabytes(disk.total)} GB.`;
+
+export const visitorsSpaceText = (o: Pick<OfVisitors, "used" | "max" | "asks">) =>
+  (o.max > 0
+    ? `The pictures and logs from visitors use ${megabytes(o.used)} of the ${megabytes(o.max)} for visitors.`
+    : `The pictures and logs from visitors use ${megabytes(o.used)}.`) +
+  " They're deleted a year after they were made.";
 
 /** Why phones can't save any more, or that it will come to that. */
 export function storageWarning(

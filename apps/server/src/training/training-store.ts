@@ -192,6 +192,8 @@ const MIGRATIONS = [
 ];
 /** What of a phone is never trained on. */
 const ONLY_TESTS = "(strict = 1 OR allows = 0)";
+/** The same in an evening of visitors that the owner looked at: there a visitor's own mark counts no more. */
+const ONLY_TESTS_LOOKED = "((strict = 1 AND visitor = 0) OR allows = 0)";
 /**
  * Both that can be on the shelf: the table with its folder, and how its files end. Each has a folder of its own: a server
  * from before the logs deletes everything between the pictures that it doesn't know.
@@ -277,6 +279,8 @@ export interface EveningInfo {
   test: boolean;
   /** Of visitors' phones, and then only of those. */
   visitors?: true;
+  /** Only for one of visitors: whether the owner looked at all its pictures. Before that it's never for training. */
+  looked?: boolean;
   going: boolean;
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
   downloaded: "yes" | "changed" | "no";
@@ -850,7 +854,13 @@ export class TrainingStore {
         await rm(path, { force: true });
         return "gone";
       }
-      this.transaction(() => this.insert({ ...info, phone }, span.taken, turns, (row) => insert({ id, ...row })));
+      this.transaction(() =>
+        this.insert({ ...info, phone }, span.taken, turns, (row) => {
+          insert({ id, ...row });
+          // A log shows nobody, and its last part always comes a while after the pictures.
+          if (kind === PICTURES) this.run("UPDATE visitor_evenings SET looked = 0 WHERE evening = ?", row.evening);
+        }),
+      );
       return "saved";
     } catch (e) {
       await Promise.all([part, path].map((p) => rm(p, { force: true }).catch(() => undefined)));
@@ -1114,6 +1124,8 @@ export class TrainingStore {
     return {
       id,
       from: info.from,
+      to: info.to,
+      ...(info.visitors && { visitors: { looked: info.looked === true } }),
       testOnly: info.testOnly,
       testPhones: info.testPhones,
       phones: info.phones,
@@ -1195,20 +1207,24 @@ export class TrainingStore {
       files: number;
       test_only: number;
       test: number;
-      visitors: number;
+      /** Null when it isn't one of visitors. */
+      looked: number | null;
       downloaded: EveningInfo["downloaded"];
       pictures: number;
       bytes: number;
     }>(
       `SELECT e.id, e.version, e.removed, (SELECT COUNT(*) FROM kept WHERE evening = e.id) AS files, e.test_only, e.test,
-         e.id IN (SELECT evening FROM visitor_evenings) AS visitors, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
+         (SELECT looked FROM visitor_evenings WHERE evening = e.id) AS looked, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
          (SELECT COUNT(*) FROM pictures WHERE evening = e.id) AS pictures,
          (SELECT COALESCE(SUM(size), 0) FROM pictures WHERE evening = e.id) AS bytes
        FROM evenings e`,
     ).map((e) => ({ ...e, ...this.spanOf(e.id) }));
     rows.sort((a, b) => b.from - a.from);
-    const tests = new Set(this.all<{ id: number }>(`SELECT id FROM phones WHERE ${ONLY_TESTS}`).map((p) => p.id));
-    return rows.map(({ test_only, test, visitors, ...e }) => {
+    const phonesThat = (are: string) =>
+      new Set(this.all<{ id: number }>(`SELECT id FROM phones WHERE ${are}`).map((p) => p.id));
+    const [ownTests, lookedTests] = [phonesThat(ONLY_TESTS), phonesThat(ONLY_TESTS_LOOKED)];
+    return rows.map(({ test_only, test, looked, ...e }) => {
+      const tests = looked === 1 ? lookedTests : ownTests;
       const phones = this.phonesOf(e.id);
       const testPhones = phones.filter((id) => tests.has(id));
       return {
@@ -1220,9 +1236,10 @@ export class TrainingStore {
           e.id,
         ),
         takenBack: this.takenBack(e.id),
-        testOnly: test_only === 1,
+        // For an older version it always says so in the database for one of visitors.
+        testOnly: looked === null ? test_only === 1 : looked === 0 || test === 1,
         test: test === 1,
-        ...(visitors === 1 && { visitors: true as const }),
+        ...(looked !== null && { visitors: true as const, looked: looked === 1 }),
         going: this.now() - e.to < EVENING_GAP_MS,
       };
     });
@@ -1281,6 +1298,22 @@ export class TrainingStore {
     if ((e.test || e.visitors) && !testOnly) return "fixed";
     this.run("UPDATE evenings SET test_only = ? WHERE id = ?", testOnly ? 1 : 0, evening);
     if (e.testOnly !== testOnly && e.testPhones.length < e.phones.length) this.changed(evening);
+    return "done";
+  }
+
+  /**
+   * The owner has looked at an evening of visitors, and what is left of it may be trained on. `version`: of what he saw.
+   * "changed": something came in since, that he can't have seen.
+   */
+  setLooked(evening: string, looked: boolean, version?: number): "done" | "gone" | "changed" {
+    const e = this.info(evening);
+    if (!e?.visitors) return "gone";
+    if (looked && version !== e.version) return "changed";
+    if (looked === e.looked) return "done";
+    this.transaction(() => {
+      this.run("UPDATE visitor_evenings SET looked = ? WHERE evening = ?", Number(looked), evening);
+      this.changed(evening);
+    });
     return "done";
   }
 

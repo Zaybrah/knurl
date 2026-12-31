@@ -13,6 +13,18 @@ export interface TrainingOverview {
   phones: TrainingPhone[];
   /** A link for another phone that waits to be used. The link itself is only in the answer when it is made. */
   link: { until: number } | null;
+  /** Only when this server asks visitors, or still has something of them. */
+  visitors?: OfVisitors;
+}
+
+/** Visitors turned their phone on themselves, on the camera page. */
+export interface OfVisitors {
+  used: number;
+  max: number;
+  /** Whether the camera page asks now. */
+  asks: boolean;
+  evenings: TrainingEvening[];
+  phones: TrainingPhone[];
 }
 
 export interface TrainingEvening {
@@ -32,6 +44,9 @@ export interface TrainingEvening {
   testOnly: boolean;
   /** People scored by hand here, so it stays test only. */
   test: boolean;
+  /** Not of the owner's phones. `looked`: he has looked at it, so what is left may be used for training. */
+  visitors?: true;
+  looked?: boolean;
   going: boolean;
   /** `changed`: a picture or a change of the score came after the last download. */
   downloaded: "yes" | "changed" | "no";
@@ -51,6 +66,7 @@ export interface TrainingPhone {
   allows: boolean;
   /** The owner of this server wants it only for testing. */
   strict: boolean;
+  visitor?: true;
 }
 
 /** What a phone hears about itself. */
@@ -68,6 +84,11 @@ export interface OwnPhone {
 export interface EveningPictures {
   id: string;
   from: number;
+  to: number;
+  /** Goes up with each picture that comes in. */
+  version: number;
+  /** Only for one of visitors. */
+  visitors?: { looked: boolean };
   testOnly: boolean;
   /** Their numbers, in the order in which they are called A, B and so on. */
   phones: number[];
@@ -90,10 +111,11 @@ export interface PictureInfo {
 }
 
 /**
- * `code`: this code or key isn't right (any more). `gone`: this link doesn't work any more. `offline`: no answer, so nobody knows whether the server did what
- * was asked.
+ * `code`: this code or key isn't right (any more). `gone`: this link doesn't work any more. `changed`: it isn't any more as
+ * whoever asks has seen it, or it can't be done now. `offline`: no answer, so nobody knows whether the server did what was
+ * asked.
  */
-export type TrainingProblem = "code" | "gone" | "too-many" | "missing" | "too-large" | "offline" | "failed";
+export type TrainingProblem = "code" | "gone" | "changed" | "too-many" | "missing" | "too-large" | "offline" | "failed";
 
 export class TrainingError extends Error {
   constructor(
@@ -106,7 +128,7 @@ export class TrainingError extends Error {
 }
 
 const PROBLEMS: Record<number, TrainingProblem> = {
-  ...{ 401: "code", 404: "missing", 410: "gone", 413: "too-large", 429: "too-many" },
+  ...{ 401: "code", 404: "missing", 409: "changed", 410: "gone", 413: "too-large", 429: "too-many" },
 };
 
 /** A server that takes the connection and never answers. Deleting a lot takes a while. */

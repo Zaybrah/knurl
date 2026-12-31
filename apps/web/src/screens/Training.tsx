@@ -2,6 +2,7 @@ import { Banner, Button } from "@knurl/ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { NotFound } from "../components/NotFound";
+import { Seg } from "../components/Seg";
 import {
   askTraining,
   TrainingError,
@@ -27,6 +28,7 @@ import {
   spaceText,
   storageWarning,
   testPhonesText,
+  visitorsSpaceText,
 } from "../training/words";
 import "./training.css";
 
@@ -81,6 +83,7 @@ export default function Training() {
   const [view, setView] = useTrainingView();
   /** The evening whose pictures were open last: that is where people come back. */
   const [looked, setLooked] = useState<string | null>(null);
+  const [part, setPart] = useState<Part>("own");
 
   if (exists === null) return <main className="phone" aria-busy="true" />;
   if (!exists) return <NotFound />;
@@ -88,7 +91,8 @@ export default function Training() {
   const take = (next: TrainingOverview) => {
     setOverview(next);
     // Removed in the list below, or from somewhere else.
-    if (phone && !next.phones.some((p) => p.id === phone.id && p.on)) {
+    const phones = [...next.phones, ...(next.visitors?.phones ?? [])];
+    if (phone && !phones.some((p) => p.id === phone.id && p.on)) {
       turnedOff(phone, { removed: true });
       setPhone(null);
     }
@@ -103,7 +107,7 @@ export default function Training() {
           picture={view.picture ?? null}
           onOpen={(picture, instead) => setView({ evening: view.evening!, picture }, instead)}
           onBack={(steps = 1) => history.go(-steps)}
-          onDeleted={() => {
+          onChanged={() => {
             askTraining<TrainingOverview>({ code }, "GET").then(take, () => undefined);
           }}
           onLocked={lock}
@@ -129,6 +133,8 @@ export default function Training() {
           code={code}
           overview={overview}
           phone={phone}
+          part={overview.visitors ? part : "own"}
+          onPart={setPart}
           onChange={take}
           from={looked}
           onLook={(evening) => {
@@ -310,13 +316,26 @@ function ThisPhone({
 /** Not one that is off, of which only a copy may be left: there is nothing to do with it here. */
 const listed = ({ phones }: TrainingOverview) => phones.filter((p) => p.on || has(p));
 
+/** What was turned on with the code or a link, or what visitors turned on themselves. */
+type Part = "own" | "visitors";
+/** The list as if there were only this part. */
+const partOf = (o: TrainingOverview, part: Part): TrainingOverview => {
+  if (part === "own") return o;
+  const { evenings, phones, used, max } = o.visitors ?? { evenings: [], phones: [], used: 0, max: 0 };
+  // The newest first: there can be many, and only a few show.
+  return { ...o, evenings, used, max, phones: [...phones].sort((a, b) => b.addedAt - a.addedAt) };
+};
+const VISITORS_SHOWN = 10;
+
 /** Where the focus goes after something was deleted. */
 type FocusOn = { list: "evenings" | "phones" | "everything"; index: number };
 
 function Overview({
   code,
-  overview,
+  overview: all,
   phone,
+  part,
+  onPart,
   from,
   onChange,
   onLook,
@@ -325,11 +344,14 @@ function Overview({
   code: string;
   overview: TrainingOverview;
   phone: TrainingKey | null;
+  part: Part;
+  onPart: (part: Part) => void;
   from: string | null;
   onChange: (overview: TrainingOverview) => void;
   onLook: (evening: string) => void;
   onLocked: () => void;
 }) {
+  const [allPhones, setAllPhones] = useState(false);
   const [said, setSaid] = useState<{ text: string; bad: boolean; stale?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   /** The evening whose file is being made, or "all". */
@@ -340,7 +362,12 @@ function Overview({
   const [focus, setFocus] = useState<FocusOn | null>(null);
   const page = useRef<HTMLDivElement>(null);
   const [now] = useState(() => Date.now());
-  const warning = storageWarning(overview);
+  const overview = partOf(all, part);
+  const ofVisitors = part === "visitors";
+  const unseen = all.visitors?.evenings.filter((e) => !e.looked).length ?? 0;
+  const warning = ofVisitors ? null : storageWarning(overview);
+  /** For everything at once: without this the server takes it for everything from the owner's phones. */
+  const whose = ofVisitors ? "?whose=visitors" : "";
   const refresh = async () => {
     const next = await askTraining<TrainingOverview>({ code }, "GET");
     onChange(next);
@@ -425,7 +452,7 @@ function Overview({
     setSaid(null);
     let now: ReturnType<typeof ask>;
     try {
-      now = ask(await refresh());
+      now = ask(partOf(await refresh(), part));
     } catch (e) {
       if (asTrainingError(e).problem === "code") return onLocked();
       return setSaid({ text: outcome.refused("deleted"), bad: true });
@@ -460,7 +487,7 @@ function Overview({
         o.evenings.length > 0
           ? { question: question.everything(o.evenings), then: { list: "evenings", index: 0 } }
           : null,
-      "/pictures",
+      `/pictures${whose}`,
     );
   /** It counts for everything of that phone, also from before. A download that someone has already doesn't change. */
   const markPhone = (p: TrainingPhone) => {
@@ -478,7 +505,7 @@ function Overview({
     setPreparing(id);
     setSaid(null);
     try {
-      const path = id === "all" ? "/download" : `/evenings/${id}/download`;
+      const path = id === "all" ? `/download${whose}` : `/evenings/${id}/download`;
       const { url } = await askTraining<{ url: string }>({ code }, "POST", path);
       // The browser fetches it itself, so a large file doesn't have to fit in this page's memory.
       location.assign(url);
@@ -513,21 +540,25 @@ function Overview({
           <h3 tabIndex={-1}>{title}</h3>
           <p>{line}</p>
           {downloaded && <p className="muted">{downloaded}</p>}
-          <label className="training-check">
-            <input
-              type="checkbox"
-              checked={e.testOnly !== (marking === e.id)}
-              disabled={busy || e.test}
-              onChange={() => {
-                setMarking(e.id);
-                const save = () => askTraining({ code }, "PATCH", `/evenings/${e.id}`, { testOnly: !e.testOnly });
-                void act(save, "Saved.", "changed");
-              }}
-            />{" "}
-            Test only: never train on these
-          </label>
+          {ofVisitors ? (
+            <p>{e.looked ? "Looked at" : <b>Not looked at yet: not used for training</b>}</p>
+          ) : (
+            <label className="training-check">
+              <input
+                type="checkbox"
+                checked={e.testOnly !== (marking === e.id)}
+                disabled={busy || e.test}
+                onChange={() => {
+                  setMarking(e.id);
+                  const save = () => askTraining({ code }, "PATCH", `/evenings/${e.id}`, { testOnly: !e.testOnly });
+                  void act(save, "Saved.", "changed");
+                }}
+              />{" "}
+              Test only: never train on these
+            </label>
+          )}
           {e.test && <p className="muted">Scored by hand on a test evening</p>}
-          {testPhonesText(e) && <p className="muted">{testPhonesText(e)}</p>}
+          {!ofVisitors && testPhonesText(e) && <p className="muted">{testPhonesText(e)}</p>}
         </div>
         <div className="training-block__actions">
           {e.pictures > 0 && (
@@ -537,7 +568,7 @@ function Overview({
               disabled={busy}
               aria-label={`Look at pictures of ${title}`}
             >
-              Look at pictures
+              {ofVisitors ? "Look" : "Look at pictures"}
             </Button>
           )}
           {downloadButton(e.id, "Download", `Download ${title}`)}
@@ -554,30 +585,59 @@ function Overview({
     );
   };
 
+  const phones = listed(overview);
+  const phonesShown = ofVisitors && !allPhones ? phones.slice(0, VISITORS_SHOWN) : phones;
   return (
     <div className="stack-lg" ref={page}>
+      {all.visitors && (
+        <Seg
+          label="Whose pictures"
+          hideLabel
+          value={part}
+          options={[
+            { value: "own", label: "Your phones" },
+            { value: "visitors", label: unseen > 0 ? `Visitors · ${unseen}` : "Visitors" },
+          ]}
+          onChange={(next) => {
+            setAllPhones(false);
+            setSaid(null);
+            onPart(next);
+          }}
+        />
+      )}
       <List name="evenings" title="Evenings">
-        <p>
-          {spaceText(overview)} {diskText(overview)}
-        </p>
+        <p>{ofVisitors ? visitorsSpaceText(all.visitors!) : `${spaceText(overview)} ${diskText(overview)}`}</p>
         {warning && <Banner tone={warning.tone}>{warning.text}</Banner>}
         {overview.evenings.length === 0 && (
-          <p className="muted">No pictures yet. Turn on a phone, open its camera page and start a game.</p>
+          <p className="muted">
+            {ofVisitors
+              ? "No pictures from visitors now."
+              : "No pictures yet. Turn on a phone, open its camera page and start a game."}
+          </p>
         )}
         {overview.evenings.map(evening)}
+        {ofVisitors && overview.evenings.length > 0 && (
+          <p className="muted">
+            Somebody asks to delete a picture? Look for the day and the time. The times are those of this device, so ask
+            in which country they played if you don't know.
+          </p>
+        )}
       </List>
       <List name="phones" title="Phones">
-        <TrainingLink
-          code={code}
-          waits={overview.link}
-          added={Math.max(0, ...overview.phones.filter((p) => p.link).map((p) => p.addedAt))}
-          now={now}
-          busy={busy}
-          act={(work, done) => act(work, done, "changed")}
-          refresh={refresh}
-          say={say}
-        />
-        {listed(overview).map((p) => {
+        {!ofVisitors && (
+          <TrainingLink
+            code={code}
+            waits={overview.link}
+            added={Math.max(0, ...overview.phones.filter((p) => p.link).map((p) => p.addedAt))}
+            now={now}
+            busy={busy}
+            act={(work, done) => act(work, done, "changed")}
+            refresh={refresh}
+            say={say}
+          />
+        )}
+        {ofVisitors && phones.length === 0 && <p className="muted">No visitor has turned on a phone.</p>}
+        {phonesShown.map((p) => {
           const about = { now, own: p.id === phone?.id, evenings: overview.evenings, phones: overview.phones };
           const text = phoneText(p, about);
           return (
@@ -586,18 +646,20 @@ function Overview({
                 <h3 tabIndex={-1}>{text.title}</h3>
                 <p>{text.pictures}</p>
                 {text.letter && <p className="muted">{text.letter}</p>}
-                <label className="training-check">
-                  <input
-                    type="checkbox"
-                    checked={p.strict !== (marking === p.id)}
-                    disabled={busy}
-                    onChange={() => markPhone(p)}
-                  />
-                  <span>
-                    Only for testing: never train on these
-                    <span className="k-sr"> ({phoneName(p, about)})</span>
-                  </span>
-                </label>
+                {!ofVisitors && (
+                  <label className="training-check">
+                    <input
+                      type="checkbox"
+                      checked={p.strict !== (marking === p.id)}
+                      disabled={busy}
+                      onChange={() => markPhone(p)}
+                    />
+                    <span>
+                      Only for testing: never train on these
+                      <span className="k-sr"> ({phoneName(p, about)})</span>
+                    </span>
+                  </label>
+                )}
                 {p.link && (
                   <p className="muted">
                     {p.allows
@@ -630,16 +692,21 @@ function Overview({
             </article>
           );
         })}
+        {phonesShown.length < phones.length && (
+          <div>
+            <Button onClick={() => setAllPhones(true)}>Show all {phones.length}</Button>
+          </div>
+        )}
       </List>
       {overview.evenings.length > 0 && (
         <List name="everything" title="Everything">
-          <div>{downloadButton("all", "Download everything")}</div>
+          <div>{downloadButton("all", `Download everything${ofVisitors ? " from visitors" : ""}`)}</div>
           <p className="muted">
             Deleting doesn't remove copies you downloaded, and doesn't undo training that was already done.
           </p>
           <div className="training-delete-all">
             <Button variant="danger" disabled={busy} onClick={() => void removeEverything()}>
-              Delete everything
+              Delete everything{ofVisitors && " from visitors"}
             </Button>
           </div>
         </List>

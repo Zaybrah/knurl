@@ -386,6 +386,13 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       deleted: await store.delete({ phone: Number(req.params.id) }),
     }));
     app.patch<{ Params: { id: string }; Body: unknown }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
+      const { looked, version } = (req.body ?? {}) as { looked?: unknown; version?: unknown };
+      if (typeof looked === "boolean") {
+        const done = store.setLooked(req.params.id, looked, Number(version));
+        if (done === "gone") return reply.code(404).send({ error: "Evening not found" });
+        if (done === "changed") return reply.code(409).send({ error: "Something came in since you looked" });
+        return reply.code(204).send();
+      }
       const testOnly = (req.body as { testOnly?: unknown } | null | undefined)?.testOnly;
       if (typeof testOnly !== "boolean") return reply.code(400).send({ error: "testOnly must be true or false" });
       const done = store.setTestOnly(req.params.id, testOnly);
@@ -410,6 +417,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       const { pictures, logs, ...rest } = evening;
       return reply.send({
         ...rest,
+        version: store.versionOf(evening.id),
         /** The phones that have one. */
         logs: [...new Set(logs.map((l) => l.phone))],
         pictures: pictures.map(({ id, phone, game, turn, dart, why, takenAt, board }) => {

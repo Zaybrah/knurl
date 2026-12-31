@@ -22,8 +22,8 @@ import { cleanup, CODE, HOUR, START, start } from "./test-server";
 const frame = (t: number, ms = 90) => ({ t, type: "frame", ms, board: true, tips: [] });
 
 /** A server on a real port, an evening on it that is over, and an empty folder to fetch to. */
-async function ready() {
-  const s = await start();
+async function ready(options: Parameters<typeof start>[0] = {}) {
+  const s = await start(options);
   await s.app.listen({ port: 0, host: "127.0.0.1" });
   const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
   const [a, b] = [await s.addPhone(), await s.addPhone()];
@@ -39,7 +39,7 @@ async function ready() {
     return said;
   };
   const folders = () =>
-    ["training", "test-only"].flatMap((kind) => readdirSync(join(to, kind)).map((f) => `${kind}/${f}`));
+    ["training", "test-only", "visitors"].flatMap((kind) => readdirSync(join(to, kind)).map((f) => `${kind}/${f}`));
   return { ...s, a, b, server, to, fetchAll, folders, id: (await s.overview()).evenings[0]!.id };
 }
 const urlOf = (asked: Parameters<typeof fetch>[0]) => (asked instanceof Request ? asked.url : asked.toString());

@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +54,7 @@ async function visitor(s: Server, at: { room?: string; address?: string } = {}) 
 interface Visitors {
   used: number;
   max: number;
-  evenings: { id: string; pictures: number; phones: number[]; testOnly: boolean }[];
+  evenings: { id: string; version: number; pictures: number; phones: number[]; testOnly: boolean }[];
   phones: { id: number; testOnly: boolean }[];
 }
 const list = async (s: Server) =>
@@ -141,7 +141,7 @@ it("keeps what is from visitors apart, also in the same room at the same time", 
   expect(names).toHaveLength(1);
   const { url } = (await s.owner("POST", "/download?whose=visitors")).json<{ url: string }>();
   expect(
-    (await s.app.inject({ url })).rawPayload.toString("latin1").match(/test-only\/[^/]+\/\w+-game1-/g),
+    (await s.app.inject({ url })).rawPayload.toString("latin1").match(/visitors\/[^/]+\/\w+-game1-/g),
   ).toBeTruthy();
 
   // Deleting the visitors' evening leaves what the owner's phone still sends of that time.
@@ -157,20 +157,106 @@ it("keeps what is from visitors apart, also in the same room at the same time", 
   expect(await list(s)).toMatchObject({ evenings: [{ pictures: 1 }], visitors: { evenings: [] } });
 });
 
-it("gives a script from before this nothing of visitors", async () => {
+it("lets the owner say that he looked at an evening, until another picture comes in", async () => {
   const s = await asking();
-  await s.app.listen({ port: 0, host: "127.0.0.1" });
   const v = await visitor(s);
   await v.send();
+  const evening = async () => (await list(s)).visitors!.evenings[0]!;
+  const { id } = await evening();
+  const look = async (body: object) => (await s.owner("PATCH", `/evenings/${id}`, body)).statusCode;
+  const { version, ...about } = (await s.owner("GET", `/evenings/${id}`)).json<{ version: number }>();
+  expect(about).toMatchObject({ from: START, to: START, visitors: { looked: false } });
+  // One that he can't have seen.
+  s.clock.now += HOUR;
+  await v.send();
+  expect(await look({ looked: true, version })).toBe(409);
+  expect(await look({ looked: true })).toBe(409);
+  expect(await evening()).toMatchObject({ looked: false, testOnly: true });
+  expect(await look({ looked: true, version: (await evening()).version })).toBe(204);
+  expect(await evening()).toMatchObject({ looked: true, testOnly: false, testPhones: [] });
+  await s.sendLog(v.key, [{ t: START, type: "frame", ms: 90, board: true, tips: [] }]);
+  expect(await evening()).toMatchObject({ looked: true });
+  await v.send();
+  expect(await evening()).toMatchObject({ looked: false, testOnly: true });
+
   await s.send((await s.addPhone()).key);
-  s.clock.now += 7 * HOUR;
+  const own = (await list(s)).evenings[0]!;
+  expect((await s.owner("PATCH", `/evenings/${own.id}`, { looked: true, version: 1 })).statusCode).toBe(404);
+});
+
+it("keeps visitors apart in the script's folder, and lists what may be used of them now", async () => {
+  const s = await asking();
+  await s.app.listen({ port: 0, host: "127.0.0.1" });
+  const [own, v, w] = [await s.addPhone(), await visitor(s), await visitor(s)];
+  for (const p of [v, v, w]) await p.send();
+  await s.send(own.key);
   const to = mkdtempSync(join(tmpdir(), "knurl-fetched-"));
   cleanup.push(() => rmSync(to, { recursive: true, force: true }));
   const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
-  const said: string[] = [];
-  await fetchEvenings({ server, code: CODE, to, say: (line) => said.push(line) });
-  expect(said).toEqual([expect.stringMatching(/1 picture, no log, for training$/), expect.stringMatching(/^1 new/)]);
-  expect(readdirSync(join(to, "test-only"))).toEqual([]);
+  const fetchAll = async () => {
+    const said: string[] = [];
+    await fetchEvenings({ server, code: CODE, to, going: true, say: (line) => said.push(line) });
+    return said.join("\n");
+  };
+  const { id } = (await list(s)).visitors!.evenings[0]!;
+  const ownId = (await list(s)).evenings[0]!.id;
+  const folders = () => {
+    const there = (kind: string) => readdirSync(join(to, kind)).map((name) => `${kind} ${name.slice(11)}`);
+    return ["training", "test-only", "visitors"].flatMap(there).sort();
+  };
+  const allowed = () => readFileSync(join(to, "visitors-allowed.txt"), "utf8").split("\n").filter(Boolean);
+  const look = async () => {
+    const { version } = (await s.owner("GET", `/evenings/${id}`)).json<{ version: number }>();
+    await s.owner("PATCH", `/evenings/${id}`, { looked: true, version });
+  };
+
+  expect(await fetchAll()).toMatch(/phone A: 2 pictures, no log, from a visitor, not looked at yet/);
+  expect(folders()).toEqual([`training ${ownId}`, `visitors ${id}`]);
+  expect(allowed()).toEqual([]);
+
+  await look();
+  expect(await fetchAll()).toMatch(/phone A: 2 pictures, no log, from a visitor, for training/);
+  expect(folders()).toEqual([`training ${ownId}`, `training ${id}`].sort());
+  // As sha256sum has it, for each file that is really there. None of the owner's.
+  const lines = allowed().map((line) => line.split("  ") as [string, string]);
+  expect(lines).toHaveLength(3);
+  for (const [sha256, file] of lines) {
+    expect(
+      createHash("sha256")
+        .update(readFileSync(join(to, file)))
+        .digest("hex"),
+    ).toBe(sha256);
+    expect(file).toContain(id);
+  }
+  const about = (evening: string) =>
+    readFileSync(join(to, "training", `2026-12-23-${evening}`, "pictures.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { visitor?: true; sha256?: string });
+  expect(
+    about(id)
+      .map((p) => [p.visitor, p.sha256])
+      .sort(),
+  ).toEqual(lines.map(([sha256]) => [true, sha256]));
+  expect(about(ownId)[0]).not.toHaveProperty("visitor");
+
+  // Another picture: it has to be looked at again.
+  await v.send();
+  await fetchAll();
+  expect([folders(), allowed()]).toEqual([[`training ${ownId}`, `visitors ${id}`], []]);
+
+  // The owner made room, and then one of them deleted everything: the copy follows that one, and stays allowed otherwise.
+  await look();
+  await fetchAll();
+  await s.owner("DELETE", `/evenings/${id}`);
+  await fetchAll();
+  expect(allowed()).toHaveLength(4);
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${v.key}`);
+  await fetchAll();
+  expect(allowed()).toHaveLength(1);
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${w.key}`);
+  await fetchAll();
+  expect([folders(), allowed()]).toEqual([[`training ${ownId}`], []]);
 });
 
 it("gives visitors room of their own", async () => {

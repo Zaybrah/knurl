@@ -23,7 +23,7 @@ export function TrainingPictures({
   picture,
   onOpen,
   onBack,
-  onDeleted,
+  onChanged,
   onLocked,
 }: {
   code: string;
@@ -33,11 +33,12 @@ export function TrainingPictures({
   onOpen: (picture: string, instead: boolean) => void;
   /** One step: from a picture to the grid, and from the grid to the evenings. Two to leave a picture and the grid. */
   onBack: (steps?: 1 | 2) => void;
-  onDeleted: () => void;
+  /** Something was deleted, or an evening of visitors was looked at. */
+  onChanged: () => void;
   onLocked: () => void;
 }) {
   const [data, setData] = useState<EveningPictures | null>(null);
-  const [problem, setProblem] = useState<"load" | "refused" | "unknown" | null>(null);
+  const [problem, setProblem] = useState<"load" | "refused" | "unknown" | "came" | "mark" | null>(null);
   /** The list couldn't be fetched again. */
   const [stale, setStale] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -110,12 +111,31 @@ export function TrainingPictures({
   const at = shown.findIndex((p) => p.id === picture);
   const open = shown[at];
   const text = (p: PictureInfo) =>
-    pictureText(p, { phones, from: data!.from, games: new Set(all.map((x) => x.game)).size });
+    pictureText(p, { phones, from: data!.from, games: new Set(all.map((x) => x.game)).size, visitors: data!.visitors });
 
   const show = (p: PictureInfo, instead: boolean) => {
     const index = shown.indexOf(p);
     setCount((n) => Math.max(n, upTo(index)));
     onOpen(p.id, instead);
+  };
+  /** Of what is on this page: when more came in since, the server says no, and that has to be looked at first. */
+  const mark = async (looked: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    setSaid("");
+    try {
+      await askTraining({ code }, "PATCH", `/evenings/${evening}`, { looked, version: data!.version });
+      setData(await askTraining<EveningPictures>({ code }, "GET", `/evenings/${evening}`));
+      setSaid("Saved.");
+      onChanged();
+    } catch (e) {
+      const why = e instanceof TrainingError ? e.problem : null;
+      if (why === "code") return onLocked();
+      setProblem(why === "changed" ? "came" : "mark");
+      look();
+    } finally {
+      setBusy(false);
+    }
   };
   /** All of one phone's in this evening. More may have come in since the list was fetched, so it is fetched again. */
   const removePhone = async (phone: number) => {
@@ -147,7 +167,7 @@ export function TrainingPictures({
       const left = of.pictures.filter((p) => !gone(p));
       setData({ ...of, pictures: left });
       setSaid("Deleted.");
-      onDeleted();
+      onChanged();
       // Someone went back with the browser meanwhile.
       if (shows.current !== from) return;
       if (left.length === 0) return onBack(open ? 2 : 1);
@@ -268,6 +288,20 @@ export function TrainingPictures({
           {shown.length > count && (
             <Button onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, shown.length - count)} more</Button>
           )}
+          {data.visitors && all.length > 0 && (
+            <div className="training-text">
+              <p>Delete the pictures with a person in them or a wrong score. Then the rest can be used.</p>
+              <label className="training-check">
+                <input
+                  type="checkbox"
+                  checked={data.visitors.looked}
+                  disabled={busy}
+                  onChange={(e) => void mark(e.target.checked)}
+                />{" "}
+                Looked at: the rest may be used for training
+              </label>
+            </div>
+          )}
         </>
       )}
       {open && (
@@ -309,6 +343,12 @@ export function TrainingPictures({
             {outcome[problem]("deleted")}
           </Banner>
         )}
+        {problem === "came" && (
+          <Banner tone="bad">
+            Something came in after you opened this evening, and it's here now. Look at that too.
+          </Banner>
+        )}
+        {problem === "mark" && <Banner tone="bad">That may not have been saved. Check it, and try again.</Banner>}
       </div>
     </>
   );

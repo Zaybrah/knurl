@@ -6,6 +6,9 @@
  *   node apps/server/src/training/fetch-evenings.ts --server https://… --code-file … --to …
  *
  * It prints one line per evening, and keeps those in summary.txt: how much there is of what, and nothing about who played.
+ *
+ * What visitors sent goes to a folder of its own until the owner has looked at it. After that it may be used for training,
+ * for as long as it's in visitors-allowed.txt: that is for whoever trains, see the README of a download.
  */
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -30,6 +33,8 @@ interface Listed {
   /** Of these phones nothing is for training, whatever `testOnly` says. */
   testPhones: number[];
   going: boolean;
+  /** Not from the owner's phones. Then `testOnly` is true until the owner has looked at it. */
+  visitors?: boolean;
 }
 /** How often all of a phone was deleted from an evening, or with 0 as the phone a single picture. */
 interface TakenBack {
@@ -44,7 +49,7 @@ interface Gone {
   takenBack: TakenBack[];
 }
 /** What an evening was like when it was fetched. `line`: for summary.txt. */
-interface Fetched extends Pick<Listed, (typeof KEYS)[number] | "takenBack" | "phones"> {
+interface Fetched extends Pick<Listed, (typeof KEYS)[number] | "takenBack" | "phones" | "visitors"> {
   line: string;
 }
 
@@ -60,7 +65,9 @@ export interface Options {
   say?: (line: string) => void;
 }
 
-const KINDS = ["training", "test-only"] as const;
+const KINDS = ["training", "test-only", "visitors"] as const;
+/** One line for each picture of a visitor that may be trained on now, as `sha256sum` writes it. */
+export const ALLOWED_FILE = "visitors-allowed.txt";
 /** With a line for each file, and the phone that it is from. */
 const LISTS = ["pictures.jsonl", "logs.jsonl"] as const;
 /** In both folders of an evening that is partly only for testing: which phone is where. */
@@ -70,9 +77,9 @@ const letter = (i: number) => String.fromCharCode(65 + i);
 /** An evening, as the server names it. It becomes part of a path. */
 const ID = /^[0-9a-f]{12}$/;
 /** What a download has. */
-const NAME = /^(training|test-only)\/(\d{4}-\d\d-\d\d-[0-9a-f]{12})\/([\w-]+\.(?:jpg|jsonl))$/;
+const NAME = /^(training|test-only|visitors)\/(\d{4}-\d\d-\d\d-[0-9a-f]{12})\/([\w-]+\.(?:jpg|jsonl))$/;
 /** What a run that was stopped can leave here. Nothing else: the folder can have files of someone else. */
-const LEFT = /^(\.part-[0-9a-f]{12}|(README\.txt|fetched\.json|summary\.txt)\.part)$/;
+const LEFT = /^(\.part-[0-9a-f]{12}|(README\.txt|fetched\.json|summary\.txt|visitors-allowed\.txt)\.part)$/;
 
 export async function fetchEvenings(o: Options): Promise<void> {
   const { server, code, to, going = false, deleteCopies = false, say = console.log } = o;
@@ -102,11 +109,15 @@ export async function fetchEvenings(o: Options): Promise<void> {
     return res;
   };
 
-  const { evenings, gone, phones } = (await (await ask("")).json()) as {
+  const list = (await (await ask("")).json()) as {
     evenings: Listed[];
     gone: Gone[];
+    /** Of the owner. */
     phones: { id: number; testOnly: boolean }[];
+    visitors?: { evenings: Listed[] };
   };
+  const { gone, phones } = list;
+  const evenings = [...list.evenings, ...(list.visitors?.evenings ?? [])].sort((a, b) => b.from - a.from);
   if (![...evenings, ...gone].every(({ id }) => typeof id === "string" && ID.test(id)))
     throw new Error("The server's list isn't right");
   // Also after someone went back a version. Then everything would go to the folder for training.
@@ -159,8 +170,9 @@ export async function fetchEvenings(o: Options): Promise<void> {
     }
     await put(folder, e.id, files);
     const line = lineOf(when(e), files);
-    const { testOnly, testPhones, files: count, removed, takenBack, phones } = e;
+    const { testOnly, testPhones, files: count, removed, takenBack, phones, visitors } = e;
     state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
+    if (visitors) state[e.id]!.visitors = true;
     // After each one: the next can fail.
     await save();
     say(line);
@@ -190,6 +202,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
         );
     }
   }
+  // Also without any: when it isn't there, nobody knows what is allowed.
+  await writeWhole(join(folder, ALLOWED_FILE), await allowed(folder, state));
   await writeWhole(
     join(folder, "summary.txt"),
     `${Object.values(state)
@@ -227,10 +241,27 @@ function listed(files: Map<string, Buffer>, list: (typeof LISTS)[number]) {
         .split("\n")
         .filter(Boolean)
         .map((text) => ({
-          ...(JSON.parse(text) as { phone: string; game: number; file: string; lines?: number }),
+          ...(JSON.parse(text) as { phone: string; game: number; file: string; lines?: number; visitor?: true }),
           folder: name.slice(0, -list.length - 1),
         })),
     );
+}
+
+/** What is in the folder for training from visitors, by the lists beside it: reading all pictures again takes too long. */
+async function allowed(folder: string, state: Record<string, Fetched>): Promise<string> {
+  const lines: string[] = [];
+  for (const [id, { visitors }] of Object.entries(state)) {
+    if (!visitors) continue;
+    for (const path of (await copyOf(folder, id)).filter((p) => p.startsWith("training/"))) {
+      const there = new Set(await readdir(join(folder, path)));
+      if (!there.has("pictures.jsonl")) continue;
+      for (const line of (await readFile(join(folder, path, "pictures.jsonl"), "utf8")).split("\n").filter(Boolean)) {
+        const { file, sha256 } = JSON.parse(line) as { file: string; sha256: string };
+        if (there.has(file)) lines.push(`${sha256}  ${path}/${file}\n`);
+      }
+    }
+  }
+  return lines.sort().join("");
 }
 
 /** So that a file is never half written when this is stopped. */
@@ -315,8 +346,8 @@ async function takeBack(
 }
 
 /**
- * Moves what is only for testing by now out of the folder for training, when no new copy can take its place. `tests`: the
- * phones for which that is so. Never the other way: that a copy may be trained on, only the server's own copy says.
+ * Moves what is only for testing by now out of the folder for training, when no new copy can take its place, or back to
+ * the one for visitors. `tests`: the phones for which that is so. Never the other way: that a copy may be trained on, only the server's own copy says.
  */
 async function toTestOnly(
   folder: string,
@@ -330,7 +361,7 @@ async function toTestOnly(
   const from = (await copyOf(folder, id)).find((path) => path.startsWith("training/"));
   if (from) {
     const letters = now.map((p) => letter(had.phones.indexOf(p)));
-    const to = `test-only/${from.slice("training/".length)}`;
+    const to = `${had.visitors ? "visitors" : "test-only"}/${from.slice("training/".length)}`;
     await mkdir(join(folder, to), { recursive: true });
     const phoneIn = (line: string) => (JSON.parse(line) as { phone: string }).phone;
     const read = async (path: string) =>
@@ -362,7 +393,11 @@ async function toTestOnly(
           where.push(JSON.stringify({ phone, folder: path.split("/")[0] }));
       for (const path of [from, to]) await write(`${path}/${SPLIT_FILE}`, where.sort());
     }
-    say(`Phone ${letters.join(" and ")} is only for testing now, and so is the copy here: ${had.line}`);
+    say(
+      had.visitors
+        ? `Has to be looked at again, so the copy here isn't for training now: ${had.line}`
+        : `Phone ${letters.join(" and ")} is only for testing now, and so is the copy here: ${had.line}`,
+    );
   }
   const files = new Map<string, Buffer>();
   for (const path of await copyOf(folder, id))
@@ -398,6 +433,7 @@ function when({ from, to }: Listed): string {
   const [a, b] = [new Date(from), new Date(to)];
   return `${a.getFullYear()}-${two(a.getMonth() + 1)}-${two(a.getDate())} ${clock(a)}-${clock(b)}`;
 }
+const FOR = { training: "for training", "test-only": "only for testing", visitors: "not looked at yet" };
 const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** With phones of both kinds: see split.jsonl in the README of a download. */
@@ -407,11 +443,12 @@ function lineOf(when: string, files: Map<string, Buffer>): string {
   const games = new Set<number>();
   const phones = new Map<string, { pictures: number; logs: number; bytes: number; kinds: Set<string> }>();
   for (const list of LISTS)
-    for (const { phone, game, file, folder } of listed(files, list)) {
+    for (const { phone, game, file, folder, visitor } of listed(files, list)) {
       const p = phones.get(phone) ?? { pictures: 0, logs: 0, bytes: 0, kinds: new Set<string>() };
       phones.set(phone, p);
       games.add(game);
-      p.kinds.add(folder.startsWith("training/") ? "for training" : "only for testing");
+      const kind = folder.split("/")[0] as (typeof KINDS)[number];
+      p.kinds.add(`${visitor ? "from a visitor, " : ""}${FOR[kind]}`);
       if (list === "pictures.jsonl") p.pictures++;
       else {
         p.logs++;

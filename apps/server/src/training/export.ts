@@ -1,5 +1,6 @@
 import type { TrainingPicture } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
+import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import type { Streamed, ZipEntry } from "./zip";
 
@@ -43,6 +44,9 @@ export interface StoredLog {
 export interface StoredEvening {
   id: string;
   from: number;
+  to: number;
+  /** Only for one of visitors. */
+  visitors?: { looked: boolean };
   testOnly: boolean;
   /** Of these nothing may be trained on, also when `testOnly` is false. */
   testPhones: number[];
@@ -59,6 +63,15 @@ One folder per evening, in "training" or, for what must never be trained on, in 
 both kinds is in both, each with its own pictures and logs. It then has a file split.jsonl, because both show the same
 board and darts: a model that was trained on the one part knows the other, so that isn't a fair test for it.
 
+What visitors sent, with a phone that wasn't the owner's, is in "visitors" until the owner has looked at it. NEVER TRAIN OR
+TEST ON THAT FOLDER: people can be in its pictures, and scores can be wrong. After that it's in "training". Visitors can
+delete their pictures at any time, and all of them go after a year. So use them only like this:
+  - keep the "sha256" of each picture with "visitor": true in pictures.jsonl, also when you copy it to somewhere else
+  - before each training, throw away each of those that isn't in visitors-allowed.txt, in the folder of the script that
+    fetches the evenings. It has one line per picture that may be used now: the sha256 and the file, as sha256sum does it.
+    It's written again each time the script has seen the server's list. Don't train on visitors' pictures when it isn't
+    there, or is older than a day
+
 pictures.jsonl: one line per picture.
   file, phone (A, B, ...), game (1 for the first of the evening) and turn (from 0, over all players)
   why: dart (the camera counted a dart, "dart" says which one of the visit; without it the phone doesn't know, because
@@ -73,6 +86,7 @@ pictures.jsonl: one line per picture.
   tips: the darts the model saw, in pixels
   moved: the camera stands somewhere else than at the picture before
   model and app: the versions
+  visitor and sha256: only for a picture from a visitor, see above. The sha256 is of the file
   check: an empty board. The phone takes it for empty because the model sees no darts, so one that the model misses
          can still be in it. Don't train on it before someone has looked at it
 
@@ -104,9 +118,10 @@ logs.jsonl: one line per log, when there are any.
 const isDarts = (turn: Turn): turn is Extract<Turn, readonly unknown[]> => Array.isArray(turn);
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** One line for each phone, and in which of the two folders it is. */
-const split = (e: StoredEvening, isTest: (phone: number) => boolean, letterOf: (phone: number) => string) =>
-  e.phones.map((phone) => JSON.stringify({ phone: letterOf(phone), folder: isTest(phone) ? "test-only" : "training" }));
+type Kind = "training" | "test-only" | "visitors";
+/** One line for each phone, and in which folder it is. */
+const split = (e: StoredEvening, kindOf: (phone: number) => Kind, letterOf: (phone: number) => string) =>
+  e.phones.map((phone) => JSON.stringify({ phone: letterOf(phone), folder: kindOf(phone) }));
 
 /** Whether these darts may not be the ones in the pictures: then someone has to look first. */
 function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
@@ -165,14 +180,18 @@ export async function* exportEntries(
 ): AsyncGenerator<ZipEntry> {
   yield { name: "README.txt", data: Buffer.from(README) };
   for (const e of evenings) {
-    const isTest = (phone: number) => e.testOnly || e.testPhones.includes(phone);
-    const kinds = [...new Set(e.phones.map(isTest))].sort();
+    const kindOf = (phone: number): Kind => {
+      if (e.visitors?.looked === false) return "visitors";
+      return e.testOnly || e.testPhones.includes(phone) ? "test-only" : "training";
+    };
+    const kinds = [...new Set(e.phones.map(kindOf))].sort().reverse();
+    const mark = e.visitors && { visitor: true };
     const letterOf = (phone: number) => String.fromCharCode(65 + e.phones.indexOf(phone));
-    for (const test of kinds) {
-      const folder = `${test ? "test-only" : "training"}/${new Date(e.from).toISOString().slice(0, 10)}-${e.id}`;
+    for (const kind of kinds) {
+      const folder = `${kind}/${new Date(e.from).toISOString().slice(0, 10)}-${e.id}`;
       const lines: string[] = [];
       for (const [i, p] of e.pictures.entries()) {
-        if (isTest(p.phone) !== test) continue;
+        if (kindOf(p.phone) !== kind) continue;
         const data = await read(p.id);
         if (!data) continue;
         const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height } = p;
@@ -181,16 +200,17 @@ export async function* exportEntries(
         yield { name: `${folder}/${file}`, data };
         const seconds = Math.round((takenAt - e.from) / 1000);
         const info = { file, phone: letter, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
-        lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty" }));
+        const print = mark && { ...mark, sha256: createHash("sha256").update(data).digest("hex") };
+        lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty", ...print }));
       }
       const logs: string[] = [];
       for (const { phone, game, parts, lines, leftOut, start } of e.logs) {
-        if (isTest(phone) !== test) continue;
+        if (kindOf(phone) !== kind) continue;
         const data = await together(parts, readLog);
         if (!data) continue;
         const file = `log-game${game}-${letterOf(phone)}.jsonl`;
         yield { name: `${folder}/${file}`, data };
-        logs.push(JSON.stringify({ file, phone: letterOf(phone), game, lines, start, leftOut }));
+        logs.push(JSON.stringify({ file, phone: letterOf(phone), game, lines, start, leftOut, ...mark }));
       }
       const visits = e.visits.map((v) => {
         const mine = e.pictures.filter((p) => p.game === v.game && p.turn === v.turn);
@@ -200,7 +220,7 @@ export async function* exportEntries(
         ["pictures", lines],
         ["visits", visits],
         ...(logs.length > 0 ? [["logs", logs] as const] : []),
-        ...(kinds.length > 1 ? [["split", split(e, isTest, letterOf)] as const] : []),
+        ...(kinds.length > 1 ? [["split", split(e, kindOf, letterOf)] as const] : []),
       ] as const)
         yield { name: `${folder}/${name}.jsonl`, data: Buffer.from(list.map((l) => `${l}\n`).join("")) };
     }
