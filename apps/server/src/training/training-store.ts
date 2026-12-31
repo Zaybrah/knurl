@@ -173,15 +173,21 @@ const MIGRATIONS = [
   // position gets a column here, so that one still runs on it. It doesn't know visitors, so everything of them is also
   // marked as only for testing.
   // - `barred`: the owner turned this one off, so its user can't turn it on again.
-  // - visitor_evenings: these never have anything of the owner's phones. `first`: from when its first file is; a year later
-  //   all of it goes, also from copies. So a row stays for as long as there is a copy. `looked`: the owner looked at it.
+  // - visitor_evenings: these never have anything of the owner's phones, see VISITORS. `looked`: the owner looked at it.
+  // - visitor_parts: what a phone sent as a visitor, so that the year is only about that. `first`: from when its first file
+  //   is. A year later it goes, also from copies, so a row stays for as long as there is a copy.
   // - visited: in which rooms a visitor was the camera, as a print.
   `ALTER TABLE phones ADD COLUMN visitor INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE phones ADD COLUMN barred INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE visitor_evenings (
     evening TEXT PRIMARY KEY,
-    first INTEGER NOT NULL,
     looked INTEGER NOT NULL DEFAULT 0
+  ) WITHOUT ROWID;
+  CREATE TABLE visitor_parts (
+    evening TEXT NOT NULL,
+    phone INTEGER NOT NULL,
+    first INTEGER NOT NULL,
+    PRIMARY KEY (evening, phone)
   ) WITHOUT ROWID;
   CREATE TABLE visited (
     phone INTEGER NOT NULL REFERENCES phones(id) ON DELETE CASCADE,
@@ -190,6 +196,12 @@ const MIGRATIONS = [
     PRIMARY KEY (phone, room)
   ) WITHOUT ROWID;`,
 ];
+/**
+ * In front of the room of a visitors' evening. An older version looks for a room's evening without knowing of visitors, and
+ * doesn't find it like this. Otherwise it would put pictures of the owner's phones in there.
+ */
+const VISITORS = "visitors ";
+const roomOf = (saved: string) => (saved.startsWith(VISITORS) ? saved.slice(VISITORS.length) : saved);
 /** What of a phone is never trained on. */
 const ONLY_TESTS = "(strict = 1 OR allows = 0)";
 /** The same in an evening of visitors that the owner looked at: there a visitor's own mark counts no more. */
@@ -357,6 +369,8 @@ export class TrainingStore {
   private readonly reserved = { own: 0, visitors: 0 };
   /** When it was last looked at. */
   private diskWasFull = false;
+  /** What all files take, as long as it's known. Adding them up takes longer with each one, and games wait for it. */
+  private total: { own: number; visitors: number } | null = null;
 
   constructor(private readonly o: TrainingOptions) {
     this.maxBytes = o.maxBytes;
@@ -470,13 +484,15 @@ export class TrainingStore {
          (SELECT evening FROM gone UNION SELECT evening FROM lost UNION SELECT id FROM evenings)`,
     );
     this.run("DELETE FROM visited WHERE at < ?", this.now() - LINKED_MS);
+    this.run("DELETE FROM visitor_evenings WHERE evening NOT IN (SELECT id FROM evenings)");
     this.run(
-      `DELETE FROM visitor_evenings WHERE evening NOT IN
-         (SELECT id FROM evenings UNION SELECT evening FROM copied)`,
+      `DELETE FROM visitor_parts WHERE evening NOT IN (SELECT evening FROM copied WHERE phone = visitor_parts.phone)
+         AND evening NOT IN (SELECT evening FROM kept WHERE phone = visitor_parts.phone)`,
     );
+    // Also one that the owner turned off, and one that is on and never sent anything, or not any more.
     this.run(
-      `DELETE FROM phones WHERE barred = 1 AND added_at < ?
-         AND id NOT IN (SELECT phone FROM kept UNION SELECT phone FROM copied)`,
+      `DELETE FROM phones WHERE visitor = 1 AND added_at < ? AND id NOT IN
+         (SELECT phone FROM kept UNION SELECT phone FROM copied UNION SELECT phone FROM visited)`,
       this.now() - VISITORS_KEPT_MS,
     );
     this.run("DELETE FROM test_rooms WHERE last < ?", this.now() - LINKED_MS);
@@ -494,19 +510,23 @@ export class TrainingStore {
 
   /**
    * What visitors sent goes after a year, and the same way as when they delete it: so it also goes from copies, and from
-   * those of an evening that isn't here any more. Also what an older version put in an evening of the owner's.
+   * those of an evening that isn't here any more. Also what an older version put in an evening of the owner's. Never what
+   * one of the owner's phones sent, wherever that is.
    */
   async deleteOldOfVisitors(): Promise<void> {
+    // For the question on the camera page: nothing else may have looked at the disk for a while.
+    await this.diskIsFull();
     const old = this.all<{ evening: string; phone: number }>(
-      `SELECT c.evening, c.phone FROM visitor_evenings v
-         JOIN (SELECT evening, phone FROM kept UNION SELECT evening, phone FROM copied) c ON c.evening = v.evening
-         WHERE v.first <= ?1
+      `SELECT evening, phone FROM visitor_parts WHERE first <= ?1
        UNION
        SELECT evening, phone FROM kept WHERE phone IN (SELECT id FROM phones WHERE visitor = 1)
          GROUP BY evening, phone HAVING MIN(taken_at) <= ?1`,
       this.now() - VISITORS_KEPT_MS,
     );
-    for (const which of old) await this.delete(which);
+    for (const which of old) {
+      await this.delete(which);
+      this.run("DELETE FROM visitor_parts WHERE evening = ? AND phone = ?", which.evening, which.phone);
+    }
   }
 
   /** The database's own log still holds what was deleted or forgotten. */
@@ -727,14 +747,21 @@ export class TrainingStore {
 
   /** `visitors`: what those have. The rest is the owner's, with the database. */
   private used(visitors = false): number {
-    const { bytes } = this.all<{ bytes: number }>(
-      `SELECT COALESCE(SUM((size + ${BLOCK - 1}) / ${BLOCK} * ${BLOCK}), 0) AS bytes FROM kept
-         WHERE evening ${visitors ? "IN" : "NOT IN"} (SELECT evening FROM visitor_evenings)`,
-    )[0]!;
+    const bytes = this.bytes()[visitors ? "visitors" : "own"];
     if (visitors) return bytes;
     const { page_count } = this.db.prepare("PRAGMA page_count").get() as { page_count: number };
     const { page_size } = this.db.prepare("PRAGMA page_size").get() as { page_size: number };
     return bytes + page_count * page_size;
+  }
+
+  private bytes(): { own: number; visitors: number } {
+    if (this.total) return this.total;
+    const sum = (are: string) =>
+      this.all<{ bytes: number }>(
+        `SELECT COALESCE(SUM((size + ${BLOCK - 1}) / ${BLOCK} * ${BLOCK}), 0) AS bytes FROM kept
+           WHERE evening ${are} (SELECT evening FROM visitor_evenings)`,
+      )[0]!.bytes;
+    return (this.total = { own: sum("NOT IN"), visitors: sum("IN") });
   }
 
   private async diskIsFull(): Promise<boolean> {
@@ -861,6 +888,7 @@ export class TrainingStore {
           if (kind === PICTURES) this.run("UPDATE visitor_evenings SET looked = 0 WHERE evening = ?", row.evening);
         }),
       );
+      if (this.total) this.total[whose] += bytes;
       return "saved";
     } catch (e) {
       await Promise.all([part, path].map((p) => rm(p, { force: true }).catch(() => undefined)));
@@ -943,33 +971,31 @@ export class TrainingStore {
     // Whole seconds are enough, and say less.
     const taken = Math.floor(at / 1000) * 1000;
     const test = Number(this.isTest(game));
-    const evening = this.eveningOf(room, taken, test, this.isVisitor(phone));
+    const evening = this.eveningOf(room, taken, test, this.isVisitor(phone) ? phone : null);
     if (test) this.run("UPDATE test_rooms SET last = MAX(last, ?) WHERE room = ?", taken, this.hidden(room));
     into({ evening, game: this.gameNumber(evening, game, turns), taken });
     this.changed(evening);
   }
 
   /** The room's evening at that time, or a new one. A test evening is always one of its own, and so is one of visitors. */
-  private eveningOf(room: string, taken: number, test: number, visitors: boolean): string {
-    const [evening] = this.all<{ id: string }>(
-      `SELECT id FROM evenings WHERE room = ? AND test = ?
-         AND id ${visitors ? "IN" : "NOT IN"} (SELECT evening FROM visitor_evenings)`,
-      ...[room, test],
-    )
+  private eveningOf(room: string, taken: number, test: number, visitor: number | null): string {
+    const saved = visitor === null ? room : VISITORS + room;
+    const [evening] = this.all<{ id: string }>("SELECT id FROM evenings WHERE room = ? AND test = ?", saved, test)
       .map(({ id }) => ({ id, ...this.spanOf(id) }))
       .filter(({ from, to }) => taken >= from - EVENING_GAP_MS && taken <= to + EVENING_GAP_MS)
       .sort((a, b) => b.to - a.to);
     const id = evening?.id ?? randomBytes(6).toString("hex");
     if (!evening) {
-      const testOnly = visitors ? 1 : test;
-      this.run("INSERT INTO evenings (id, room, test, test_only) VALUES (?, ?, ?, ?)", id, room, test, testOnly);
+      const testOnly = visitor === null ? test : 1;
+      this.run("INSERT INTO evenings (id, room, test, test_only) VALUES (?, ?, ?, ?)", id, saved, test, testOnly);
     }
-    if (visitors)
+    if (visitor !== null) {
+      this.run("INSERT OR IGNORE INTO visitor_evenings (evening) VALUES (?)", id);
       this.run(
-        `INSERT INTO visitor_evenings (evening, first) VALUES (?, ?)
-         ON CONFLICT DO UPDATE SET first = MIN(first, excluded.first)`,
-        ...[id, taken],
+        `INSERT INTO visitor_parts VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET first = MIN(first, excluded.first)`,
+        ...[id, visitor, taken],
       );
+    }
     return id;
   }
 
@@ -1013,7 +1039,8 @@ export class TrainingStore {
       if (at.length === 0) return;
       const followed = !this.missed.has(game);
       this.transaction(() => {
-        for (const { evening, number, room } of at) {
+        for (const { evening, number, room: saved } of at) {
+          const room = roomOf(saved);
           // An evening at one of two boards doesn't hear of the darts at the other one.
           const its = inPlace(room).board === undefined ? turns : this.o.turnsOf(room, game);
           if (its) this.updateVisits(evening, number, its, { byPerson, followed });
@@ -1037,7 +1064,7 @@ export class TrainingStore {
       evening ?? null,
     );
     for (const g of games) {
-      const turns = this.o.turnsOf(g.room, g.game);
+      const turns = this.o.turnsOf(roomOf(g.room), g.game);
       if (turns)
         this.transaction(() => this.updateVisits(g.evening, g.number, turns, { byPerson: false, followed: false }));
     }
@@ -1266,7 +1293,8 @@ export class TrainingStore {
     return this.all<TakenBack>("SELECT phone, times FROM taken_back WHERE evening = ? ORDER BY phone", evening);
   }
 
-  phones(): PhoneInfo[] {
+  /** `only`: this one. */
+  phones(only?: number): PhoneInfo[] {
     type Row = Record<"on" | "link" | "allows" | "strict" | "testOnly" | "visitor", number> & {
       lastPicture: number | null;
     };
@@ -1276,7 +1304,8 @@ export class TrainingStore {
          (SELECT COUNT(*) FROM pictures WHERE phone = f.id) AS pictures,
          (SELECT MAX(taken_at) FROM pictures WHERE phone = f.id) AS lastPicture,
          (SELECT MAX(taken_at) FROM logs WHERE phone = f.id) AS lastLog
-       FROM phones f ORDER BY f.id`,
+       FROM phones f WHERE ?1 IS NULL OR f.id = ?1 ORDER BY f.id`,
+      only ?? null,
     ).map(({ on, link, allows, strict, testOnly, visitor, lastPicture, ...p }) => ({
       ...{ ...p, on: on === 1, link: link === 1, allows: allows === 1, strict: strict === 1, testOnly: testOnly === 1 },
       ...(visitor === 1 && { visitor: true as const }),
@@ -1379,6 +1408,7 @@ export class TrainingStore {
     });
     this.dropGonePhones();
     const files = [...pictures, ...logs];
+    if (files.length > 0) this.total = null;
     // One that can't be removed now goes at the next start, because it has no row any more.
     await Promise.all(files.map((file) => rm(file, { force: true }).catch(() => undefined)));
     if (files.length > 0) this.emptyLog();
@@ -1422,7 +1452,7 @@ export class TrainingStore {
     // Without a room its pictures are too old to be sent.
     if (!e) return;
     // The same evening again, for one phone after another or because more came in: one row is enough.
-    const about = [this.hidden(e.room), e.test, phone ?? null, e.since, Math.min(e.until, this.now())];
+    const about = [this.hidden(roomOf(e.room)), e.test, phone ?? null, e.since, Math.min(e.until, this.now())];
     this.run(
       "DELETE FROM deleted_evenings WHERE room = ? AND test = ? AND phone IS ? AND since >= ? AND until <= ?",
       ...about,
