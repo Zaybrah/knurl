@@ -108,6 +108,67 @@ for (const [size, viewport] of Object.entries(SIZES)) {
   });
 }
 
+const LIGHT_SIDE = "Does the light come from one side? Put the phone on that side.";
+for (const [size, viewport] of Object.entries(SIZES))
+  test(`says on which side the phone goes, only while it is being placed: ${size}`, async ({ browser }) => {
+    test.setTimeout(90_000);
+    const p = await phone(browser, { viewport, chose: "model", dart: false });
+    const side = p.camera.getByText(LIGHT_SIDE);
+    const reminder = p.camera.getByText("Experimental: check every turn.");
+    const settings = p.camera.getByText("Camera settings", { exact: true });
+    /** The top of the line. The instruction comes below it, and the settings are still in view. */
+    const isAbove = async (instruction: string) => {
+      const [line, below] = [await side.boundingBox(), await p.camera.getByText(instruction).boundingBox()];
+      expect(line!.y + line!.height).toBeLessThanOrEqual(below!.y);
+      await expect(settings).toBeInViewport({ ratio: 1 });
+      return line!.y;
+    };
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    await expect(side).toHaveCount(0);
+    await expect(reminder).toBeVisible();
+
+    await p.see(false);
+    await expect(p.status).toHaveText("Board not in view", { timeout: 10_000 });
+    await expect(side).toBeVisible();
+    await expect(reminder).toHaveCount(0);
+    const lost = await isAbove("Aim at the bull, with the whole board in view.");
+    await noProblems(p.camera, "being placed");
+    await shot(p.camera, `light-side-${size}`);
+
+    // As it starts. The phone may have kept the model.
+    let goes = () => {};
+    const held = new Promise<void>((resolve) => (goes = resolve));
+    await p.camera.evaluate(async () => {
+      for (const name of await caches.keys()) await caches.delete(name);
+    });
+    await p.ctx.route("**/models/*.onnx", async (route) => {
+      if (route.request().method() !== "HEAD") await held;
+      await route.fallback();
+    });
+    await p.camera.reload();
+    await expect(p.status).toHaveText("Starting");
+    // In the same place, so that it doesn't jump.
+    expect(await isAbove("Getting the camera ready.")).toBeCloseTo(lost, 0);
+    await expect(reminder).toHaveCount(0);
+    await shot(p.camera, `light-side-starting-${size}`);
+    goes();
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    await expect(side).toHaveCount(0);
+
+    await p.start();
+    await p.see(false);
+    await expect(p.status).toHaveText("Board not in view", { timeout: 10_000 });
+    await expect(side).toHaveCount(0);
+    await p.ctx.close();
+  });
+
+test("doesn't talk about the light while it checks the 20: the phone is aimed already", async ({ browser }) => {
+  const p = await phone(browser, { chose: "model", dart: false, check: () => new Promise(() => {}) });
+  await expect(p.camera.getByText("Checking which number is the 20.")).toBeVisible({ timeout: 30_000 });
+  await expect(p.camera.getByText(LIGHT_SIDE)).toHaveCount(0);
+  await p.ctx.close();
+});
+
 test("says when the camera can't count here, and asks nothing then", async ({ browser }) => {
   const none = await phone(browser, { model: false });
   await expect(none.panel.getByRole("heading")).toHaveText("The camera can't count on this server");
