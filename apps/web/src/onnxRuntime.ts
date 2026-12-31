@@ -1,4 +1,5 @@
 import type * as Ort from "onnxruntime-web";
+import { jspiFails, rememberJspiFails } from "./noJspi";
 import { plainUntil } from "./openNote";
 
 /** ONNX Runtime's browser files, copied next to the app at build time (see vite.config.ts). */
@@ -29,7 +30,7 @@ const FILES: Record<Build, { module: string; parts: string[] }> = {
 
 /**
  * Which one runs. `instead`: the one that it should be, and `why` it isn't that one: this browser can't run it, it didn't
- * start, or the browser closed the page twice soon after it opened. `asked`: the address asks for a build.
+ * start (now, or in the last 12 hours), or the browser closed the page twice soon after it opened. `asked`: the address asks for a build.
  */
 export interface Runs {
   build: Build;
@@ -64,7 +65,8 @@ function first(): Runs {
   const usual = knowsJspi() ? "jspi" : "asyncify";
   if (asked === "jspi" && usual !== asked) return { build: usual, instead: asked, why: "browser", asked: true };
   if (asked) return { build: asked, asked: true };
-  return plainUntil() === null ? { build: usual } : { build: "plain", instead: usual, why: "closed" };
+  if (plainUntil() !== null) return { build: "plain", instead: usual, why: "closed" };
+  return usual === "jspi" && jspiFails() ? { build: "asyncify", instead: usual, why: "start" } : { build: usual };
 }
 export const currentRuns = (): Runs => (runs ??= first());
 const change = (to: Runs) => {
@@ -131,6 +133,44 @@ export async function canLoad(): Promise<boolean> {
     () => true,
     () => false,
   );
+}
+
+const hasCard = async () => {
+  const { gpu } = navigator as { gpu?: { requestAdapter: () => Promise<unknown> } };
+  return !!(await gpu?.requestAdapter().catch(() => null));
+};
+/**
+ * The model runs on the processor (`wasm`) in the jspi build, and there is a graphics card. So that one doesn't work in this
+ * build. Unless the page asked for the processor itself, because the card had failed.
+ */
+export const missesCard = async (backend: string, onlyProcessor: boolean): Promise<boolean> =>
+  !onlyProcessor && currentRuns().build === "jspi" && backend === "wasm" && (await hasCard());
+
+/**
+ * Starts something with this build, and with the one that works in every browser when it doesn't start. `anew`: the one that
+ * the page had is broken. `failed` hears of the build that didn't start. When the other one does, the phone remembers that,
+ * unless the address asked for this one: that is only a try.
+ */
+export async function startAny<T>(
+  start: (anew: boolean) => Promise<T>,
+  anew: boolean,
+  failed: (build: Build, e: unknown) => void,
+): Promise<T> {
+  let jspiFailed = false;
+  for (let isOver = anew; ; isOver = false) {
+    try {
+      const started = await start(isOver);
+      if (jspiFailed) rememberJspiFails();
+      return started;
+    } catch (e) {
+      if (!(await canLoad())) throw e;
+      const { build, asked } = currentRuns();
+      await doubtRuntime();
+      if (!fallBack()) throw e;
+      jspiFailed = build === "jspi" && !asked && !anew;
+      failed(build, e);
+    }
+  }
 }
 
 /** Where the one is that works, of which build. */

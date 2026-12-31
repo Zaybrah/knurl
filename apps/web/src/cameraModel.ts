@@ -17,14 +17,13 @@ import { type Broke, Looks, MOST_ANEW } from "./looks";
 import { doubtModel, keepOnly, modelFile } from "./modelFiles";
 import { newVersionFirst } from "./newVersion";
 import {
-  canLoad,
   currentRuns,
-  doubtRuntime,
-  fallBack,
   loadRuntime,
+  missesCard,
   NoFile,
   type Runs,
   settleBuild,
+  startAny,
 } from "./onnxRuntime";
 import { lastPageKnown } from "./openNote";
 import { Twenty } from "./twenty";
@@ -39,11 +38,6 @@ const ONLY_PROCESSOR = { executionProviders: ["wasm"] };
 const runsOn = (onlyProcessor: boolean) => (onlyProcessor || currentRuns().build === "plain" ? ONLY_PROCESSOR : {});
 /** Only once for each page. */
 let knowsVersion: Promise<void> | null = null;
-
-const hasCard = async () => {
-  const { gpu } = navigator as { gpu?: { requestAdapter: () => Promise<unknown> } };
-  return !!(await gpu?.requestAdapter().catch(() => null));
-};
 
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
@@ -264,37 +258,33 @@ export function cameraModelDetector(
     step = "loading ONNX Runtime";
     const ort = (runtime = await loadRuntime(isOver));
     step = "starting the model";
+    const onlyProcessor = broke.times > 1;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
     const started = await ModelDetector.create({
       model: file,
       ort,
       trackBoard: true,
       maxDarts: MAX_TIPS,
-      ...runsOn(broke.times > 1),
+      ...runsOn(onlyProcessor),
     });
     // Then it did start, but not on what this build is for.
-    if (currentRuns().build === "jspi" && started.backend === "wasm" && (await hasCard())) {
+    if (await missesCard(started.backend, onlyProcessor)) {
       await started.dispose().catch(() => undefined);
       throw new Error("the graphics card doesn't work in it");
     }
     return started;
   };
   /** Apart from `load`: what that returns would otherwise hold on to the 12.5 MB of the file. */
-  const startAny = async (isOver: boolean): Promise<ModelDetector> => {
+  const startWhatWorks = async (isOver: boolean): Promise<ModelDetector> => {
     // First, so that a model that can't be downloaded isn't taken for a build that doesn't work.
     step = "loading the model";
     const file = await modelFile(MODEL_URL);
-    for (let anew = isOver; ; anew = false) {
-      try {
-        return await startModel(file, anew);
-      } catch (e) {
-        if (!(await canLoad())) throw e;
-        const { build } = currentRuns();
-        await doubtRuntime();
-        if (!fallBack()) throw e;
-        reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
-      }
-    }
+    return startAny(
+      (anew) => startModel(file, anew),
+      isOver,
+      (build, e) =>
+        reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e),
+    );
   };
   const load = async () => {
     step = "looking for a new version";
@@ -304,7 +294,7 @@ export function cameraModelDetector(
     // Somebody left this page when it broke, and came back.
     const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
     if (isOver) broke.times++;
-    const loaded = (model = await startAny(isOver));
+    const loaded = (model = await startWhatWorks(isOver));
     void dropOldModels();
     void keepOnly([MODEL_URL, CHECK_URL]);
     const looks = new Looks(async (why, onlyProcessor) => {

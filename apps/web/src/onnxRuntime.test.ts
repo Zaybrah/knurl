@@ -19,8 +19,16 @@ const open = async (search = "") => {
   vi.resetModules();
   page = await import("./onnxRuntime");
 };
+/** What the phone keeps. */
+let kept: Map<string, string>;
 beforeEach(async () => {
   [asked, gone, made] = [[], null, []];
+  kept = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  });
   plain = null;
   loads.length = 0;
   vi.stubGlobal("WebAssembly", JSPI);
@@ -159,6 +167,78 @@ it("goes once to the build that works everywhere when another one doesn't start,
     true,
     { build: "asyncify", instead: "plain", why: "start", asked: true },
   ]);
+});
+
+/** A build that is in `broken` doesn't start. */
+const starts = (broken: Build[], anew = false) => {
+  const tried: Build[] = [];
+  const start = () => {
+    const { build } = page.currentRuns();
+    tried.push(build);
+    return broken.includes(build) ? Promise.reject(new Error(`no ${build}`)) : Promise.resolve(build);
+  };
+  const all = page.startAny(start, anew, () => undefined);
+  return all.then(
+    () => tried,
+    () => [...tried, "nothing"],
+  );
+};
+
+it("remembers for 12 hours that jspi doesn't start on this phone, and goes straight to the build that works", async () => {
+  vi.useFakeTimers();
+  try {
+    expect(await starts(["jspi"])).toEqual(["jspi", "asyncify"]);
+    await open();
+    expect(page.currentRuns()).toEqual({ build: "asyncify", instead: "jspi", why: "start" });
+    expect(await starts(["jspi"])).toEqual(["asyncify"]);
+    // The address goes first.
+    await open("?runtime=jspi");
+    expect(page.currentRuns()).toEqual({ build: "jspi", asked: true });
+    vi.advanceTimersByTime(12 * 3_600_000);
+    await open();
+    expect(page.currentRuns()).toEqual({ build: "jspi" });
+    expect(kept.size).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("tries jspi again after an update of Knurl or of ONNX Runtime", async () => {
+  await starts(["jspi"]);
+  const [[key, value]] = [...kept] as [[string, string]];
+  for (const now of [__KNURL_VERSION__, __KNURL_ORT_DIR__]) {
+    kept.set(key, value.replace(now, "another"));
+    await open();
+    expect(page.currentRuns()).toEqual({ build: "jspi" });
+    expect(kept.size).toBe(0);
+  }
+});
+
+it.each<[string, () => Promise<unknown>, string[]]>([
+  ["the other one doesn't start either", () => starts(["jspi", "asyncify"]), ["jspi", "asyncify", "nothing"]],
+  ["it did work, and broke later", () => starts(["jspi"], true), ["jspi", "asyncify"]],
+  ["the address asked for it", () => open("?runtime=jspi").then(() => starts(["jspi"])), ["jspi", "asyncify"]],
+  ["there is no connection", () => ((gone = ".wasm"), starts(["jspi"])), ["jspi", "nothing"]],
+])("remembers nothing about jspi when %s", async (_, run, tried) => {
+  expect(await run()).toEqual(tried);
+  expect(kept.size).toBe(0);
+});
+
+it("takes the processor for a mistake of jspi only when the page didn't ask for it and there is a graphics card", async () => {
+  const card = (there: boolean) =>
+    vi.stubGlobal("navigator", { gpu: { requestAdapter: () => Promise.resolve(there ? {} : null) } });
+  card(true);
+  expect(await page.missesCard("wasm", false)).toBe(true);
+  // The graphics card had failed twice.
+  expect(await page.missesCard("wasm", true)).toBe(false);
+  expect(await page.missesCard("webgpu", false)).toBe(false);
+  card(false);
+  expect(await page.missesCard("wasm", false)).toBe(false);
+  vi.stubGlobal("navigator", {});
+  expect(await page.missesCard("wasm", false)).toBe(false);
+  card(true);
+  await open("?runtime=asyncify");
+  expect(await page.missesCard("wasm", false)).toBe(false);
 });
 
 it("doesn't try the jspi build in a browser that can't run it", async () => {

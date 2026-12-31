@@ -58,6 +58,25 @@ async function start(
   };
 }
 
+for (const [width, height, picture] of [
+  [320, 568, 200],
+  [390, 664, 264],
+] as const)
+  test(`keeps both answers in view while the camera is slower: ${width}x${height}`, async ({ browser }) => {
+    const p = await start(browser, { viewport: { width, height } });
+    // As after the browser closed the page twice (see openNote.ts).
+    await p.ctx.addInitScript(() => {
+      const now = Date.now();
+      localStorage.setItem("knurl.cameraLost", JSON.stringify({ times: [now], row: 2, until: now + 3_600_000 }));
+    });
+    await p.reload();
+    await expect(p.camera.locator(".camera-model")).toHaveAttribute("data-slower", "true");
+    expect(await p.camera.locator(".camera-picture").boundingBox()).toMatchObject({ width: picture, height: picture });
+    for (const answer of [p.twenty, p.another]) await expect(answer).toBeInViewport({ ratio: 1 });
+    await p.shot(`slower-${width}x${height}`);
+    await p.ctx.close();
+  });
+
 test("without a game it asks which number it is, and goes on by itself or after an answer", async ({ browser }) => {
   test.setTimeout(120_000);
   const p = await start(browser);
