@@ -1075,7 +1075,7 @@ describe("a visitor's phone", () => {
     const t = start();
     t.training.control("shown");
     t.training.received(asking());
-    t.training.received({ type: "state", seq: 4, game: null });
+    t.training.log.received({ type: "state", seq: 4, game: null });
     await settle();
     expect(asked).toEqual([]);
     expect(t.training.current()).toMatchObject({ known: false, asks: true, room: true });
