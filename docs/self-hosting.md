@@ -187,7 +187,7 @@ To train the camera model on your own board, phones that you choose can save pic
 - **It needs `TRAINING_CODE`.** Keep that one when you turn asking off again: without it nobody can look at what was sent, and those phones can't delete it any more.
 - **Tell the people who play on your server how they can reach you** when they are in a picture.
 - **The pictures go to your server and to nobody else.** You decide what happens with them, so check which privacy rules hold where you live.
-- **They are apart from those of your own phones:** at `/training` under "Visitors", and in a download in the folder `visitors`. **Never train or test on that folder.** Look at an evening, delete the pictures with a person in them or a wrong score, and tick "Looked at". Then the rest is in `training` in the next download. A new picture takes the tick away.
+- **They are apart from those of your own phones:** at `/training` under "Visitors", and in a download in the folder `visitors`. **Never train or test on that folder.** Look at an evening, delete the pictures with a person in them or a wrong score, and tick "Looked at". Then the rest is in `training` in the next download. You can only tick it when all pictures of the evening are on the page. A new picture, or a score that somebody changes, takes the tick away.
 - **When somebody asks you to delete a picture,** look for the day and the time: the page shows until when each evening was, and the time of each picture.
 - **They are deleted after a year,** also from the copies that the script below fetched, the next time it runs.
 - **How much room:** at most `TRAINING_VISITORS_MAX_MB` (1,000) together, apart from `TRAINING_MAX_MB`. A phone can send 250 MB a day, a home 400 MB and all of them together 600 MB. When it's full, the page doesn't ask, and scoring goes on.
@@ -208,6 +208,7 @@ node apps/server/src/training/fetch-evenings.ts --server https://knurl.example.c
 - **When someone deletes their pictures and logs,** or you delete those of one phone, the copy goes too, also when nothing of an evening is left, and also when you deleted the evening on the server before or after that.
 - **When someone no longer allows training,** or you mark a phone as only for testing, its part of the copy moves to `test-only`. The other way round only happens when the evening is fetched again.
 - **When you delete whole evenings at `/training`,** for example to make room, the copies stay, and the script says so. Did someone ask you to delete it? Then run it once with `--delete-copies`.
+- **When an evening can't be fetched,** the script goes on with the others, names it at the end, and stops with an error. Deletes come first, so those are done.
 - **When the server loses something,** the copy stays as it is, and the script says so.
 
 **Do you train on pictures of [visitors](#ask-everybody)?** They can delete them at any time, and all of them go after a year. The script's own folder follows that by itself, but a training set that you copied elsewhere doesn't. So:

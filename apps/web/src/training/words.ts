@@ -39,7 +39,9 @@ export const eveningTitle = (
     ? `${eveningDay(e, now)}, ${clock(e.from)} to ${clock(e.to)}`
     : `${eveningDay(e, now)}, from ${clock(e.from)}`;
 
-export const letter = (i: number) => String.fromCharCode(65 + i);
+/** A to Z, and then AA, as in the download. */
+export const letter = (i: number): string =>
+  (i < 26 ? "" : letter(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 /** "phone B", or "phones A and B". */
 const named = (letters: string[]) =>
   letters.length < 2 ? `phone ${letters.join("")}` : `phones ${letters.slice(0, -1).join(", ")} and ${letters.at(-1)}`;

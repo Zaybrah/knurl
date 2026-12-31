@@ -178,6 +178,14 @@ it("lets the owner say that he looked at an evening, until another picture comes
   expect(await evening()).toMatchObject({ looked: true });
   await v.send();
   expect(await evening()).toMatchObject({ looked: false, testOnly: true });
+  // With another score it isn't what he looked at any more. The game that is on is the second one.
+  await v.send({ game: "g_second" });
+  expect(await look({ looked: true, version: (await evening()).version })).toBe(204);
+  const ws = await s.app.injectWS("/ws");
+  cleanup.push(() => ws.terminate());
+  ws.send(JSON.stringify({ type: "hello", protocol: 4, room: "ROOM22", role: "remote" }));
+  ws.send(JSON.stringify({ type: "throw", dart: { segment: "T20" } }));
+  await expect.poll(evening).toMatchObject({ looked: false, testOnly: true });
 
   await s.send((await s.addPhone()).key);
   const own = (await list(s)).evenings[0]!;
@@ -245,6 +253,14 @@ it("keeps visitors apart in the script's folder, and lists what may be used of t
   await fetchAll();
   expect([folders(), allowed()]).toEqual([[`training ${ownId}`, `visitors ${id}`], []]);
 
+  // Without a tick it's no longer allowed, also when the script can't fetch it again: it still goes on.
+  await look();
+  await fetchAll();
+  expect(allowed()).toHaveLength(4);
+  await s.owner("PATCH", `/evenings/${id}`, { looked: false });
+  await fetchEvenings({ server, code: CODE, to, say: () => undefined });
+  expect([folders(), allowed()]).toEqual([[`training ${ownId}`, `visitors ${id}`], []]);
+
   // The owner made room, and then one of them deleted everything: the copy follows that one, and stays allowed otherwise.
   await look();
   await fetchAll();
@@ -257,6 +273,29 @@ it("keeps visitors apart in the script's folder, and lists what may be used of t
   await s.ask("DELETE", "/phone/pictures", `Bearer ${w.key}`);
   await fetchAll();
   expect([folders(), allowed()]).toEqual([[`training ${ownId}`], []]);
+});
+
+it("allows nothing of a copy that still has a picture the owner deleted", async () => {
+  const s = await asking();
+  await s.app.listen({ port: 0, host: "127.0.0.1" });
+  const v = await visitor(s);
+  await v.send();
+  await v.send();
+  const { id, version } = (await list(s)).visitors!.evenings[0]!;
+  await s.owner("PATCH", `/evenings/${id}`, { looked: true, version });
+  const to = mkdtempSync(join(tmpdir(), "knurl-fetched-"));
+  cleanup.push(() => rmSync(to, { recursive: true, force: true }));
+  const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
+  const allowed = async () => {
+    await fetchEvenings({ server, code: CODE, to, going: true, say: () => undefined });
+    return readFileSync(join(to, "visitors-allowed.txt"), "utf8").split("\n").filter(Boolean).length;
+  };
+  expect(await allowed()).toBe(2);
+  // Because somebody asked, and then the rest to make room: the script only hears that one is gone, not which.
+  await s.owner("DELETE", `/pictures/${String(s.rows()[0]!.id)}`);
+  await s.owner("DELETE", `/evenings/${id}`);
+  expect(await allowed()).toBe(0);
+  expect(["training", "visitors"].map((kind) => readdirSync(join(to, kind)).length)).toEqual([0, 1]);
 });
 
 it("gives visitors room of their own", async () => {

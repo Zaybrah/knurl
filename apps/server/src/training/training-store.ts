@@ -1112,7 +1112,10 @@ export class TrainingStore {
        WHERE evening = ? AND game = ? AND turn >= ?`,
       ...undone,
     );
-    if (changes > 0) this.changed(evening);
+    if (changes === 0) return;
+    this.changed(evening);
+    // The owner looked at pictures with another score.
+    this.run("UPDATE visitor_evenings SET looked = 0 WHERE evening = ?", evening);
   }
 
   private changed(evening: string): void {

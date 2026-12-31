@@ -117,6 +117,9 @@ logs.jsonl: one line per log, when there are any.
 
 const isDarts = (turn: Turn): turn is Extract<Turn, readonly unknown[]> => Array.isArray(turn);
 const two = (n: number) => String(n).padStart(2, "0");
+/** What a phone is called: A to Z, and then AA. It becomes part of a file's name. */
+const letter = (i: number): string =>
+  (i < 26 ? "" : letter(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 
 type Kind = "training" | "test-only" | "visitors";
 /** One line for each phone, and in which folder it is. */
@@ -186,7 +189,7 @@ export async function* exportEntries(
     };
     const kinds = [...new Set(e.phones.map(kindOf))].sort().reverse();
     const mark = e.visitors && { visitor: true };
-    const letterOf = (phone: number) => String.fromCharCode(65 + e.phones.indexOf(phone));
+    const letterOf = (phone: number) => letter(e.phones.indexOf(phone));
     for (const kind of kinds) {
       const folder = `${kind}/${new Date(e.from).toISOString().slice(0, 10)}-${e.id}`;
       const lines: string[] = [];
@@ -195,11 +198,11 @@ export async function* exportEntries(
         const data = await read(p.id);
         if (!data) continue;
         const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height } = p;
-        const letter = letterOf(phone);
-        const file = `${String(i + 1).padStart(4, "0")}-game${game}-turn${two(turn)}-${letter}-${why}.jpg`;
+        const name = letterOf(phone);
+        const file = `${String(i + 1).padStart(4, "0")}-game${game}-turn${two(turn)}-${name}-${why}.jpg`;
         yield { name: `${folder}/${file}`, data };
         const seconds = Math.round((takenAt - e.from) / 1000);
-        const info = { file, phone: letter, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
+        const info = { file, phone: name, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
         const print = mark && { ...mark, sha256: createHash("sha256").update(data).digest("hex") };
         lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty", ...print }));
       }
