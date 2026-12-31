@@ -10,6 +10,7 @@ import {
 } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/model.json";
 import { fromFrameDetector, type DetectedDart, type Detector, type LeftOut } from "@knurl/protocol/detector";
+import { CalmStart, rest } from "./calmStart";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
@@ -31,6 +32,8 @@ const runsOn = (onlyProcessor: boolean) => (onlyProcessor || currentRuns().build
 /** Only once for each page. */
 let knowsVersion: Promise<void> | null = null;
 
+/** So long after the camera began to count, what earlier versions left is cleared up. Not in the middle of the start. */
+const TIDY_MS = 5000;
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
 /** More than a visit has: print on the board can look like a dart, and must not take the place of a real one. */
@@ -189,6 +192,8 @@ export function cameraModelDetector(
   let model: ModelDetector | null = null;
   let step = "";
   let isAnew = false;
+  let isTidy = false;
+  const calm = new CalmStart();
   /** Whether the look counts now. It never does without an answer. */
   const checkTwenty = async (
     by: ModelDetector,
@@ -200,8 +205,17 @@ export function cameraModelDetector(
     if (knurlSameTwenty)
       return twenty.checked({ slant, turned: [], sure: [], agrees: knurlSameTwenty() }, performance.now());
     if (!isTooSlanted(slant) && !extra?.ready) {
-      extra?.prepare(by.backend as Backend);
-      return twenty.unchecked(performance.now(), extra ? extra.current() : "none");
+      const isComing = extra?.current() === null;
+      const isEarly = isComing && !extra.isLoading && !calm.isCalm(performance.now());
+      if (!isEarly) extra?.prepare(by.backend as Backend);
+      // Only as the camera starts: during a game the board can be back in its place at any moment.
+      if (isComing && twenty.isUnknown()) {
+        await rest();
+        if (stopped?.()) throw new Error("stopped");
+        // Somebody said it meanwhile.
+        if (!twenty.isUnknown()) return false;
+      }
+      return isEarly ? false : twenty.unchecked(performance.now(), extra ? extra.current() : "none");
     }
     const from = performance.now();
     const loaded = extra?.loaded;
@@ -289,8 +303,6 @@ export function cameraModelDetector(
     const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
     if (isOver) broke.times++;
     const loaded = (model = await startWhatWorks(isOver));
-    void dropOldModels();
-    void keepOnly([MODEL_URL, CHECK_URL]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
       try {
@@ -301,6 +313,7 @@ export function cameraModelDetector(
         await loaded.restart({ model: file, ort: other, ...runsOn(onlyProcessor) });
         runtime = other;
         isAnew = true;
+        calm.anew();
         extra?.runtimeIsAnew();
       } catch (e) {
         reportModelError("loading it anew", loaded.backend, e);
@@ -330,6 +343,7 @@ export function cameraModelDetector(
             )
             .catch(failed);
           busy?.();
+          calm.looked(performance.now());
           if (r.other) twenty.otherBoard();
           const isBetween = emptyFrames >= EMPTY_FRAMES && between();
           const says = twenty.look({ ...r, between: isBetween }, performance.now());
@@ -342,6 +356,13 @@ export function cameraModelDetector(
           if (counts && r.boardFound) {
             if (twenty.wasAsked() || says === "check") extra?.close();
             else void checkBeside(loaded, r, stopped);
+            if (!isTidy) {
+              isTidy = true;
+              setTimeout(() => {
+                void dropOldModels();
+                void keepOnly([MODEL_URL, CHECK_URL]);
+              }, TIDY_MS);
+            }
           }
           lastFrame = Date.now();
           looked++;
@@ -379,8 +400,7 @@ export function cameraModelDetector(
       }
       if (ctx.signal.aborted) return;
       twenty.cameraStarts();
-      // Now, so that it is there when the board is.
-      if (!knurlSameTwenty && twenty.isUnknown()) extra?.prepare(model!.backend as Backend);
+      extra?.readNote();
       // Somebody may have moved the phone.
       model?.resetCrop();
       await inner.start(ctx);

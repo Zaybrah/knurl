@@ -102,8 +102,11 @@ export class ExtraCheck {
     this.readNote();
   }
 
-  /** Once for each build. After that the note is this page's own, or that of another tab. */
-  private readNote(): void {
+  /**
+   * Whether it is off in the build that runs now. Once for each build: after that the note is this page's own, or that of
+   * another tab.
+   */
+  readNote(): void {
     const build = this.build();
     if (build === this.noted) return;
     this.noted = build;

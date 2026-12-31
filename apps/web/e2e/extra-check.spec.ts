@@ -45,6 +45,23 @@ test("counts when both models find the same 20, and the second one is gone after
   await p.ctx.close();
 });
 
+test("loads the second model only once the board is in view, and not right after the first one", async ({
+  browser,
+}) => {
+  const p = await start(browser, givesCheck);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await p.camera.evaluate(() => caches.delete("knurl-models"));
+  await p.ctx.addInitScript(() => void Object.assign(window, { away: true }));
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Board not in view", { timeout: 30_000 });
+  await p.camera.waitForTimeout(5000);
+  expect([p.downloads(), p.checkDownloads()]).toEqual([2, 1]);
+  await p.see(true);
+  await expect(p.status).toHaveText("Board found", { timeout: 15_000 });
+  expect(p.checkDownloads()).toBe(2);
+  await p.ctx.close();
+});
+
 test("downloads both models once, also for later checks and after a reload", async ({ browser }) => {
   test.setTimeout(90_000);
   const p = await start(browser, givesCheck);
@@ -196,7 +213,8 @@ test("says that it checks, asks after 10 seconds, and takes the question away wh
   await expect(p.status).toHaveText("Starting");
   await noProblems(p.camera, "checking");
   await p.shot("checking");
-  await expect(p.status).toHaveText("Check the 20", { timeout: 12_000 });
+  // It only began to load it after a few seconds.
+  await expect(p.status).toHaveText("Check the 20", { timeout: 17_000 });
   // It is only slow, so there is nothing to say about it.
   await p.settings.click();
   await expect(p.about).toHaveCount(0);
@@ -259,7 +277,7 @@ test("is off on a phone whose browser closed the page during it, until somebody 
   let answer = held().check;
   const p = await start(browser, (route) => answer(route));
   await expect(p.camera.getByText(CHECKS)).toBeVisible({ timeout: 30_000 });
-  expect(await p.note()).toBe("jspi");
+  await expect.poll(p.note, { timeout: 10_000 }).toBe("jspi");
   // As when there is no memory left: the page is gone, without a word to it.
   const url = p.camera.url();
   const gone = p.camera.waitForEvent("crash");
@@ -305,7 +323,7 @@ test("tries it again when somebody asks for that, and doesn't take a reload for 
   let answer = held().check;
   const p = await start(browser, (route) => answer(route));
   await expect(p.camera.getByText(CHECKS)).toBeVisible({ timeout: 30_000 });
-  expect(await p.note()).toBe("jspi");
+  await expect.poll(p.note, { timeout: 10_000 }).toBe("jspi");
   await p.camera.reload();
   await expect(p.camera.getByText(CHECKS)).toBeVisible({ timeout: 30_000 });
   // Another page than this one left the note.
