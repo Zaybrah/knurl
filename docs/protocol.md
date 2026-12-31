@@ -68,6 +68,8 @@ Optional, for a camera that scores by itself: whether it can see the board now. 
 - `"asksEmpty": true` means that for a while now (15 seconds on Knurl's own page) you have seen something in the board that should be out, such as a dart from before the game, or one that isn't there. Send it with `starting` when you count nothing until it is out, and with `watching` when you do count, but not every dart. It changes nothing in the score: it only tells the others at this board that somebody has to look. Leave it out as soon as the board is empty, or somebody said that it is.
 - `"video": true` means that someone turned on this phone's camera for the TV (see [`video.signal`](#videosignal)). The camera that began to say so last is the one. When it stops, leaves or turns `off`, no other camera takes its place by itself. **Stop saying it as soon as `members` shows another camera with it.** After a lost connection you are a new device, and would take the place back without anyone asking for that.
 
+- `"measuresBull": true` means that this camera also sends its darts while people [throw for the bull](#throwing-for-the-bull). Without it nobody waits for them.
+
 There is no answer. When a status changes, everyone gets `members` with it. In a busy room that can take until your next status: it draws on the same limit as the commands, and darts go first.
 
 If people only tap on your camera page, send `off` once after joining. Otherwise the server takes it for a camera that may see the board.
@@ -113,6 +115,8 @@ Starts a new game in the room, replacing any unfinished one.
 ```
 
 1–6 players, names of 1–24 characters. `legs` makes it a match: first to that many legs (1–11). Defaults: `legs` 1, `inMode` `straight`, `outMode` `double`, `mode` `standard`. `outMode` `double` finishes on a double or the double bull. `master` also allows trebles, and `straight` allows any segment. In cut-throat Cricket, extra marks score points for the opponents who have not closed that number.
+
+**`"bull": true`** in the config of X01 or Cricket: people throw for the bull first, and whoever is closest starts. The server then starts no game yet: see [Throwing for the bull](#throwing-for-the-bull). It needs at least two people. Not yet with the computer, or in a match between two homes. The field is optional, and an older server leaves it out: then the first player starts.
 
 **The computer** can be one of the players in X01 and Cricket, with at least one person: `"computer": { "player": 1, "average": 40 }` in the config. `player` is its index in `players`, and `average` is how good it is: what it scores with three darts on average in 501, a whole number from 20 to 100. In Cricket it is about as good as a person with that average: some 1.4 marks per round for 40, and 2.9 for 80. That is an estimate. There it closes 20 down to 15 and then the bull, and scores when it is behind. Its name is an ordinary name and says nothing. Its darts can't be corrected. The field is optional: a page that doesn't know it shows a usual player.
 
@@ -210,6 +214,17 @@ Removes the last dart or entered visit, or, at the start of a turn, undoes the t
 ### `game.abandon`
 
 Ends the current game without a winner.
+
+### `bull`
+
+While people [throw for the bull](#throwing-for-the-bull), what a person says. Every role may send it.
+
+```json
+{ "type": "bull", "bull": "g_91ab", "round": 0, "does": "starts", "player": 1 }
+```
+
+- `bull` and `round` are the ones on the screen. When something else is on by now, it is refused with `game-moved`.
+- `does` is `starts` (this `player` was closest: a place in `config.players`), `again` (the ones that the server `asks` about throw again), `skip` (the first in the list starts, at once), `now` (the game begins without waiting any longer, once somebody `starts`) or `setup` (no game begins, and the setup gets the same names and settings).
 
 ### Queued commands: `op` and `expect`
 
@@ -418,6 +433,8 @@ A game is a match of one or more legs, and its full record is every turn (its da
 - `dartsOut` is the current turn, when a camera asks whether its darts are out ([`camera.status`](#camerastatus)). The turn then won't end by itself, so screens can ask people to press Next. It goes at once when anything happens to the darts of that turn, when it ends, when no camera asks any more, or when another camera still sees the darts. Never without darts in the turn, in a turn of the computer, after a leg or a match, or on a test evening.
 - `waitsForDarts` is the current turn, when that is the computer's and it hasn't begun because a camera still sees the darts of the turn before. Screens can ask people to take them out.
 
+- `bull` is there while people [throw for the bull](#throwing-for-the-bull). There is no `game` then.
+
 ### `video.signal` from another device
 
 `{ "type": "video.signal", "from": "c_3f9a", "data": { … } }`: the `data` of a [`video.signal`](#videosignal) for you, and the `clientId` it came from. Only a camera and a screen get these, and only from each other.
@@ -441,6 +458,46 @@ Without a `result` the command was already applied, or it is a takeout that wait
 If a message fails validation, the error still echoes its `id` when it had one (a string of up to 64 characters).
 
 Codes: `bad-message`, `not-joined`, `no-room`, `forbidden`, `no-game`, `game-too-long`, `rate-limited`, `game-moved` (a queued command whose game moved on, see [Queued commands](#queued-commands-op-and-expect)), `invalid-config`, `game-finished`, `turn-closed`, `no-such-dart`, `nothing-to-undo`, `invalid-visit`.
+
+## Throwing for the bull
+
+After a `game.start` with `"bull": true` everybody throws one dart at the bull, in the order of the list. Whoever is closest starts the game. None of it is in the game, the statistics or the past games. Meanwhile `state` has no `game`, but this:
+
+```json
+{
+  "type": "state",
+  "seq": 14,
+  "game": null,
+  "bull": {
+    "id": "g_91ab",
+    "config": {
+      "kind": "x01",
+      "players": ["Ann", "Bob"],
+      "startScore": 501,
+      "inMode": "straight",
+      "outMode": "double",
+      "legs": 1,
+      "bull": true
+    },
+    "round": 0,
+    "throwers": [0, 1],
+    "distances": [31, null],
+    "measures": true,
+    "up": 1
+  }
+}
+```
+
+- Players are places in `config.players`. `throwers` throw in this `round`, in that order. `distances` has for each player how far their last dart was from the middle, in mm, or `null`. More than 170 is beside the board.
+- `measures`: a camera measures this round, and `up` is who throws now. Otherwise people have to say who was closest, with [`bull`](#bull). They can always do that, also when a camera measures.
+- `asks`: these players are almost equally close (less than 8 mm apart), the cameras don't agree, or they saw more darts than there are people. The server waits for an answer.
+- `clears`: `throwers` throw again as soon as the darts are out, because they were in the inner `bull`, a person said so after a question (`close`), or nobody hit the board (`missed`).
+- `starts`: this player starts. The game begins by itself, with that player first in `players` and the others after them in the same order. That is 5 seconds after a person said it. With `measured` a camera decided it: then the game begins when the darts are out, after 5 seconds at least and 20 at most. Until then another `bull` can change it.
+- **A camera** sends its `throw` and `takeout` as in a game, with `view`, a position, and in `expect` the `id` as `game` and the `round` as `turn`. It says `measuresBull` in its [status](#camerastatus). All darts of a round are one visit, so it only measures with two or three players. A camera's dart gets an `ack`, and no `cause`.
+- **When no camera sees the board for 5 seconds,** or the server restarts, in a round with darts, people decide that round: nobody knows what the cameras missed. The same when two darts come within 2 seconds of each other.
+- **After `setup`** there is no `bull` and no `game`, and `state` has the config in `setup`, for the form of a new game. Until a game begins.
+- **It is over once nobody has been in the room for 20 minutes.** Before that, whoever comes back finds it as it was, and a result shows for the full time again.
+- **Anything else is refused** with `game-moved`, also a `game.start` from a page that doesn't know this.
 
 ## Two boards
 

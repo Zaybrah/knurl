@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { GameConfig, GameLog, Turn } from "@knurl/rules";
+import type { BullLog, GameConfig, GameLog, Turn } from "@knurl/rules";
 import { Matches } from "./matches";
 
 export type GameStatus = "active" | "finished" | "abandoned";
@@ -110,7 +110,20 @@ const MIGRATIONS: ((db: DatabaseSync) => void)[] = [
     db.exec(`ALTER TABLE match_keys ADD COLUMN guest TEXT;
      ALTER TABLE match_keys ADD COLUMN guest_role TEXT;
      CREATE UNIQUE INDEX match_keys_guest ON match_keys(room) WHERE guest IS NOT NULL;`),
+  // People throw for the bull before a game: see BullLog. A version from before this leaves the table alone, and with ON
+  // DELETE CASCADE it can still delete rooms. `after_game`: the last game of the room then. With another one since, which such
+  // a version can have started, this is over. `seen_at`: when somebody was last there.
+  (db) =>
+    db.exec(`CREATE TABLE bulls (
+       room TEXT PRIMARY KEY REFERENCES rooms(code) ON DELETE CASCADE,
+       id TEXT NOT NULL,
+       log TEXT NOT NULL,
+       after_game TEXT,
+       seen_at INTEGER NOT NULL
+     );`),
 ];
+
+const LAST_GAME = "(SELECT id FROM games WHERE room = ? ORDER BY rowid DESC LIMIT 1)";
 
 /** All persistence. Synchronous, so commands in a room are applied and saved one at a time. */
 export class Store {
@@ -183,18 +196,79 @@ export class Store {
 
   /** Makes a new game the room's current one; the previous game, if given, is marked abandoned. */
   startGame(room: string, id: string, log: GameLog, abandon: string | null): void {
-    const t = this.now();
     this.transaction(() => {
-      if (abandon)
-        this.db.prepare("UPDATE games SET status = 'abandoned', updated_at = ? WHERE id = ?").run(t, abandon);
+      if (abandon) this.abandon(abandon);
+      this.insertGame(room, id, log);
+    });
+  }
+
+  private abandon(id: string): void {
+    this.db.prepare("UPDATE games SET status = 'abandoned', updated_at = ? WHERE id = ?").run(this.now(), id);
+  }
+
+  /** In a transaction. */
+  private insertGame(room: string, id: string, log: GameLog): void {
+    const t = this.now();
+    this.db
+      .prepare(
+        "INSERT INTO games (id, room, kind, config, turns, status, winner, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?)",
+      )
+      .run(id, room, log.config.kind, JSON.stringify(log.config), JSON.stringify(log.turns), t, t);
+    const seat = this.db.prepare("INSERT INTO game_players (game_id, seat, name, name_key) VALUES (?, ?, ?, ?)");
+    log.config.players.forEach((name, i) => seat.run(id, i, name, nameKey(name)));
+    this.db.prepare("UPDATE rooms SET current_game = ?, last_used_at = ? WHERE code = ?").run(id, t, room);
+  }
+
+  /** People throw for the bull, so the room has no game until that is over. `abandon`: as in startGame. */
+  startBull(room: string, id: string, log: BullLog, abandon: string | null): string {
+    const text = JSON.stringify(log);
+    this.transaction(() => {
+      if (abandon) this.abandon(abandon);
+      this.db.prepare("UPDATE rooms SET current_game = NULL, last_used_at = ? WHERE code = ?").run(this.now(), room);
       this.db
-        .prepare(
-          "INSERT INTO games (id, room, kind, config, turns, status, winner, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?)",
-        )
-        .run(id, room, log.config.kind, JSON.stringify(log.config), JSON.stringify(log.turns), t, t);
-      const seat = this.db.prepare("INSERT INTO game_players (game_id, seat, name, name_key) VALUES (?, ?, ?, ?)");
-      log.config.players.forEach((name, i) => seat.run(id, i, name, nameKey(name)));
-      this.db.prepare("UPDATE rooms SET current_game = ?, last_used_at = ? WHERE code = ?").run(id, t, room);
+        .prepare(`INSERT OR REPLACE INTO bulls (room, id, log, after_game, seen_at) VALUES (?, ?, ?, ${LAST_GAME}, ?)`)
+        .run(room, id, text, room, this.now());
+    });
+    return text;
+  }
+
+  /** `saved`: as it is in the database, to say later what a change is based on. */
+  currentBull(room: string): { id: string; log: BullLog; saved: string; seenAt: number } | undefined {
+    const row = this.db
+      .prepare(`SELECT id, log, seen_at FROM bulls WHERE room = ? AND after_game IS ${LAST_GAME}`)
+      .get(room, room) as { id: string; log: string; seen_at: number } | undefined;
+    return row && { id: row.id, log: JSON.parse(row.log) as BullLog, saved: row.log, seenAt: row.seen_at };
+  }
+
+  /** The last one there leaves. */
+  leaveBull(room: string): void {
+    this.db.prepare("UPDATE bulls SET seen_at = ? WHERE room = ?").run(this.now(), room);
+  }
+
+  dropBull(room: string): void {
+    this.db.prepare("DELETE FROM bulls WHERE room = ?").run(room);
+  }
+
+  /** What is saved now, or null when it was another one by then: two servers can have it in memory, as with a game. */
+  updateBull(room: string, id: string, from: string, log: BullLog): string | null {
+    const text = JSON.stringify(log);
+    const r = this.db
+      .prepare(
+        `UPDATE bulls SET log = ?, seen_at = ? WHERE room = ? AND id = ? AND log = ? AND after_game IS ${LAST_GAME}`,
+      )
+      .run(text, this.now(), room, id, from, room);
+    return r.changes === 1 ? text : null;
+  }
+
+  /** The game begins. False, and nothing changed, when it did so already, or when something else was decided since. */
+  endBull(room: string, bull: string, from: string, id: string, log: GameLog): boolean {
+    return this.transaction(() => {
+      const r = this.db
+        .prepare(`DELETE FROM bulls WHERE room = ? AND id = ? AND log = ? AND after_game IS ${LAST_GAME}`)
+        .run(room, bull, from, room);
+      if (r.changes === 0) return false;
+      this.insertGame(room, id, log);
+      return true;
     });
   }
 

@@ -23,12 +23,30 @@ export {
   newGame,
   rematchConfig,
   roundPosition,
+  startingWith,
   takeout,
   throwDart,
   undo,
   validateConfig,
   windowState,
 } from "./game";
+export {
+  BULL_APART_MM,
+  bullAgain,
+  bullAsks,
+  bullByHand,
+  bullDistances,
+  bullIsClear,
+  bullStarts,
+  bullStopped,
+  canMeasure,
+  decideBull,
+  gameAfterBull,
+  newBull,
+  type BullAgain,
+  type BullDart,
+  type BullLog,
+} from "./bull";
 export { generatorFor } from "./random";
 export { MAX_VISIT, canCheckOut, visitProblem } from "./visit";
 export { addTotals, legWindow, playerStats, playerTotals, type HeatPoint, type PlayerStats } from "./stats";

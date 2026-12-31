@@ -533,6 +533,20 @@ export class VisitMerge {
 
   /** `first`: the report it was counted for. That stays until two cameras certainly mean this dart. */
   private readingOf(place: Counted, first: Sighting): Sighting {
+    const [a, ...rest] = this.sureReadings(place);
+    return a && rest.length > 0 ? combined([a, ...rest]) : first;
+  }
+
+  /** How each camera saw this dart of the visit. */
+  readingsOf(index: number): readonly Sighting[] {
+    const place = this.counted[index];
+    if (!place?.seen) return [];
+    const sure = this.sureReadings(place);
+    return sure.length > 0 ? sure : [place.seen];
+  }
+
+  /** Of each camera that certainly means this dart, the first one first. */
+  private sureReadings(place: Counted): Sighting[] {
     const others = [...this.counted, ...this.held.filter((h) => h.sameAs !== place), ...this.removed];
     // With another dart so close that this can be a reading of it, a camera has no say until it has reported both.
     const isSure = (key: string, s: Sighting) =>
@@ -541,8 +555,7 @@ export class VisitMerge {
     const sure = new Map(
       [...place.by].filter(([key, s]) => !s.queued && isSure(key, s)).map(([key, s]) => [cameraOf(key), s]),
     );
-    const [a, ...rest] = [...sure.values()].sort((x, y) => x.at - y.at);
-    return a && rest.length > 0 ? combined([a, ...rest]) : first;
+    return [...sure.values()].sort((x, y) => x.at - y.at);
   }
 
   /** Looks at the held darts again, now that a camera has reported something. */

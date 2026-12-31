@@ -64,6 +64,13 @@ export function validateConfig(config: GameConfig): void {
   }
   const computer = computerOf(config);
   const { boards } = config;
+  if ("bull" in config && config.bull) {
+    if (config.kind !== "x01" && config.kind !== "cricket")
+      throw new GameError("invalid-config", "Only a match can start with a throw for the bull");
+    if (players.length < 2) throw new GameError("invalid-config", "Throwing for the bull needs two players");
+    if (computer) throw new GameError("invalid-config", "The computer can't throw for the bull yet");
+    if (boards) throw new GameError("invalid-config", "Two homes can't throw for the bull yet");
+  }
   if (boards) {
     if (boards.length !== players.length) throw new GameError("invalid-config", "Each player needs a board");
     if (boards.some((b) => !Number.isInteger(b) || b < 1 || b > MAX_BOARDS))
@@ -84,22 +91,27 @@ export function validateConfig(config: GameConfig): void {
   }
 }
 
+/** The same game with this player first. The others keep their order: after the last one comes the first one. */
+export function startingWith(config: GameConfig, player: number): GameConfig {
+  const turned = <T>(all: readonly T[]): T[] => [...all.slice(player), ...all.slice(0, player)];
+  const players = turned(config.players);
+  // Everyone stays at his own board.
+  const next = config.boards ? { ...config, boards: turned(config.boards) } : config;
+  if ((next.kind === "x01" || next.kind === "cricket") && next.computer) {
+    const computer = (next.computer.player + players.length - player) % players.length;
+    return { ...next, players, computer: { ...next.computer, player: computer } };
+  }
+  return { ...next, players };
+}
+
 /**
  * The same game again with the next player throwing first: everyone moves along one place. Checkout
  * practice deals new finishes (the next seed), so a rematch isn't a replay of the same numbers.
  */
 export function rematchConfig(last: GameConfig): GameConfig {
-  const next = <T>([first, ...rest]: readonly T[]): T[] => (first === undefined ? [] : [...rest, first]);
-  const players = next(last.players);
-  // Everyone stays at his own board.
-  const config = last.boards ? { ...last, boards: next(last.boards) } : last;
-  if (config.kind === "checkout")
-    return { ...config, players, seed: (Math.imul(config.seed, 1103515245) + 12345) >>> 0 };
-  if ((config.kind === "x01" || config.kind === "cricket") && config.computer) {
-    const player = (config.computer.player + players.length - 1) % players.length;
-    return { ...config, players, computer: { ...config.computer, player } };
-  }
-  return { ...config, players };
+  const config = startingWith(last, 1);
+  if (config.kind !== "checkout") return config;
+  return { ...config, seed: (Math.imul(config.seed, 1103515245) + 12345) >>> 0 };
 }
 
 export function newGame(config: GameConfig): GameLog {
