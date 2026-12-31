@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION, ServerMessageSchemaV0, type ClientMessageInput, type ServerMessage } from "@knurl/protocol";
-import { engineStats, MAX_TURNS_PER_GAME, maxTurnsPerLeg, roundPosition } from "@knurl/rules";
+import { engineStats, gameState, MAX_TURNS_PER_GAME, maxTurnsPerLeg, roundPosition } from "@knurl/rules";
 import { CLOSE, Hub, ROOM_COMMANDS_PER_SECOND } from "./hub";
 import { Store } from "./store";
 
@@ -33,9 +33,10 @@ const cricket: ClientMessageInput = { type: "game.start", config: { kind: "crick
 
 /**
  * The heaviest match the limits allow: 6-player Cricket, 2 legs of 295 turns, then a current leg at the
- * 900-turn cap (1,490 turns in all). Every filler dart has a board position, stored to 0.1 mm.
+ * 900-turn cap (1,490 turns in all). Every filler dart has a board position, stored to 0.1 mm. `now`: turns in the
+ * current leg.
  */
-function capLog(earlierLegs = 2) {
+function capLog(earlierLegs = 2, now = maxTurnsPerLeg(6)) {
   const players = ["A", "B", "C", "D", "E", "F"];
   // Spread over the whole board (radius 225 mm), with as many digits as a stored position can have.
   const filler = (i: number) =>
@@ -62,9 +63,25 @@ function capLog(earlierLegs = 2) {
       if (v < 2) for (let i = 0; i < 5; i++) turns.push(filler(turns.length));
     });
   }
-  for (let i = 0; i < maxTurnsPerLeg(6) - 1; i++) turns.push(filler(turns.length));
+  for (let i = 0; i < now - 1; i++) turns.push(filler(turns.length));
   turns.push([]);
   return { config: { kind: "cricket" as const, players, mode: "standard" as const, legs: 5 }, turns };
+}
+
+/** How often the darts of a log are read to work out its state once. */
+function readsOf({ config, turns }: ReturnType<typeof capLog>): number {
+  let reads = 0;
+  const counting = turns.map((turn) =>
+    turn.map(({ segment, ...place }) => ({
+      ...place,
+      get segment() {
+        reads++;
+        return segment;
+      },
+    })),
+  );
+  gameState({ config, turns: counting });
+  return reads;
 }
 
 const bytes = (m: unknown) => new TextEncoder().encode(JSON.stringify(m)).length;
@@ -235,7 +252,8 @@ describe("Hub cost bounds", () => {
     expect(a.lastState().game?.turns).toHaveLength(2);
   });
 
-  it("bounds the CPU one full room can use, even at the match cap", () => {
+  // Counted and not timed, so it says the same on a busy computer.
+  it("bounds the work that one full room can ask for, even at the match cap", () => {
     const { store, room, join } = setup({ burst: 1e9, roomBurst: 1e9 });
     const log = capLog();
     expect(log.turns.length).toBeLessThanOrEqual(MAX_TURNS_PER_GAME);
@@ -243,19 +261,33 @@ describe("Hub cost bounds", () => {
     const c = join();
     expect(c.lastState().game?.summary.leg).toBe(2);
     expect(c.lastState().game?.turns).toHaveLength(maxTurnsPerLeg(6));
-    const commands = 40;
-    const replaysBefore = engineStats.replays;
-    const started = performance.now();
-    for (let i = 0; i < commands; i++) {
-      c.send(i % 2 === 0 ? { type: "throw", dart: { segment: "S20" } } : { type: "undo" });
+
+    const commands = 10;
+    const before = engineStats.replays;
+    const written = vi.spyOn(JSON, "stringify");
+    let text = 0;
+    try {
+      for (let i = 0; i < commands; i++)
+        c.send(i % 2 === 0 ? { type: "throw", dart: { segment: "S20" } } : { type: "undo" });
+      for (const { value } of written.mock.results) text += (value as string | undefined)?.length ?? 0;
+    } finally {
+      written.mockRestore();
     }
-    const perCommandMs = (performance.now() - started) / commands;
-    const replaysPerCommand = (engineStats.replays - replaysBefore) / commands;
-    // Deterministic: the state is cached per log, so a command replays the log at most twice.
+    expect(c.errors()).toEqual([]);
+    // The state is cached per log, so a command replays the log at most twice.
+    const replaysPerCommand = (engineStats.replays - before) / commands;
+    expect(replaysPerCommand).toBeGreaterThan(0);
     expect(replaysPerCommand).toBeLessThanOrEqual(2);
-    // The room budget times the cost per command at the cap must stay well under a quarter of a CPU.
-    const roomCpuMsPerSecond = ROOM_COMMANDS_PER_SECOND * perCommandMs;
-    expect(roomCpuMsPerSecond).toBeLessThan(250);
+    // With the room budget, that is so many turns a second.
+    expect(ROOM_COMMANDS_PER_SECOND * replaysPerCommand * log.turns.length).toBeLessThanOrEqual(30_000);
+    // The log as it was and as it is now, and little else.
+    expect(text / commands).toBeGreaterThan(bytes(log.turns));
+    expect(text / commands).toBeLessThan(2.5 * bytes(log.turns));
+
+    // A replay reads each dart twice, however many there are. If it looked back at each turn, that would be hundreds of times.
+    const readsPerDart = readsOf(log) / log.turns.flat().length;
+    expect(readsPerDart).toBeGreaterThan(0);
+    expect(readsPerDart).toBeLessThan(4);
   });
 
   it("sends a state whose size does not grow with the match, even at the cap", () => {
