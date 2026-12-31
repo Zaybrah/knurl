@@ -4,6 +4,7 @@ import {
   parseServerMessage,
   PROTOCOL_VERSION,
   RoomCodeSchema,
+  type Bull,
   type ClientMessageInput,
   type GameSnapshot,
   type Member,
@@ -105,6 +106,8 @@ export interface RoomConnection {
   dartsOut: number | null;
   /** The computer's turn, when it hasn't begun because a camera still sees the darts of the turn before. */
   waitsForDarts: number | null;
+  /** People throw for the bull: there is no game then. */
+  bull: Bull | null;
   /** The game as the server last sent it (without queued commands). */
   game: GameState | null;
   /** The last error the server sent, cleared after a few seconds. */
@@ -233,6 +236,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
   const [boards, setBoards] = useState<RoomConnection["boards"]>(null);
   const [waitsForNext, setWaitsForNext] = useState<number | null>(null);
   const [held, setHeld] = useState<StateMessage["held"] | null>(null);
+  const [bull, setBull] = useState<Bull | null>(null);
   const [dartsLeft, setDartsLeft] = useState(false);
   const testRef = useRef(false);
   const [clientId, setClientId] = useState<string | null>(null);
@@ -413,6 +417,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           if (done.size) commit(pendingRef.current.filter((x) => !done.has(x.command.op)));
           seqRef.current = m.seq;
           setSnapshot(m.game);
+          setBull(m.game ? null : (m.bull ?? null));
           const fourth = fourthAt(m, boardRef.current);
           setFourthDart(m.fourthDart ?? fourth?.turn ?? null);
           setFourthHit(fourth?.dart.segment ?? null);
@@ -623,6 +628,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
     boards,
     waitsForNext,
     held,
+    bull,
     dartsLeft,
     fourthDart,
     fourthHit,

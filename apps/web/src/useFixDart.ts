@@ -1,5 +1,5 @@
 import type { Dart, GameState, Segment } from "@knurl/rules";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { askFirst, slotKey, type Question } from "./askFirst";
 import {
   answersFor,
@@ -55,6 +55,9 @@ export function useFixDart<Ref extends DartRef>(
   } | null>(null);
   const [fixed, setFixed] = useState<Fixed | null>(null);
   const answeredAt = useRef(-Infinity);
+  // The board comes where the names were, and somebody can still have a finger there.
+  const forBull = room.bull !== null;
+  useLayoutEffect(() => (forBull ? () => void (answeredAt.current = clock()) : undefined), [forBull]);
 
   const is = chosen && stillChosen(chosen, game, snapshot?.id, isCamera, check);
   const selected = is === "there" ? chosen!.ref : null;

@@ -24,6 +24,7 @@ import { boardQuestion } from "../components/BoardQuestionBox";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
 import { TakeOut } from "../components/TakeOut";
+import { BullChoice } from "../components/ThrowForBull";
 import { TotalPad } from "../components/TotalPad";
 import { IsIn, TwoHomesLink } from "../components/TwoHomesLink";
 import { computersTurn, remoteSays } from "../computersTurn";
@@ -283,6 +284,15 @@ export function Remote({ code }: { code: string }) {
       {live}
     </p>
   );
+
+  if (room.bull)
+    return (
+      <main className="phone">
+        <PhoneBar code={code} room={room} />
+        {question}
+        <BullChoice bull={room.bull} room={room} titled />
+      </main>
+    );
 
   if (!game || game.finished) {
     const back = game && takenBack(game, false, snapshot!.legs, room.board);
