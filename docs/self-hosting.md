@@ -97,7 +97,7 @@ Several phones can watch the same board, and each dart counts once. A second pho
 
 **To set it up:**
 
-1. Put the phones in different places, for example one a little to the left of the board and one a little to the right. Not too far to the side: on real photos the model was never tested at more than about 25 degrees from straight on. On the first real evening, one phone stood at about 41 degrees, and that worked: it got about 8 of 10 darts right. The camera page says so when the angle is very steep. If the light comes from one side, a phone on that side probably counts better.
+1. Put the phones in different places, for example one a little to the left of the board and one a little to the right. Not too far to the side: our test photos were taken at up to about 25 degrees from straight on. On the first real evening, one phone stood at about 41 degrees, and that worked: it got about 8 of 10 darts right. The camera page says so when the angle is very steep. If the light comes from one side, a phone on that side probably counts better.
 2. Open the same room on both, choose **Camera**, and then **Try the camera**.
 3. Aim each phone until it says "Board found" and the drawn lines lie on the real wires.
 4. Take all darts out of the board, and start a game on the TV or a remote.
