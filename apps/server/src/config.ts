@@ -21,8 +21,19 @@ export interface Config {
   readsPerMinute: number;
   /** How the request log shows client addresses: truncated (default), none, or full. */
   logClientAddress: LogClientAddress;
-  /** Training pictures. Without a code no phone can send any, and the server only looks after those it has. */
-  training: { dir: string; code: string | undefined; maxBytes: number; minFreeBytes?: number } | undefined;
+  /**
+   * Training pictures. Without a code no phone can send any, and the server only looks after those it has. `visitors`: the
+   * camera page may ask everybody for them.
+   */
+  training:
+    | {
+        dir: string;
+        code: string | undefined;
+        maxBytes: number;
+        minFreeBytes?: number;
+        visitors?: { maxBytes: number };
+      }
+    | undefined;
   /** Whether a phone may show its camera on the TV. */
   cameraOnTv: boolean;
   /** Matches between two homes. Off until every page can do it. */
@@ -63,6 +74,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     training: training(get("TRAINING_CODE"), databasePath, {
       maxMb: int("TRAINING_MAX_MB", 2000, 10, 1_000_000),
       minFreeGb: get("TRAINING_MIN_FREE_GB") && int("TRAINING_MIN_FREE_GB", 5, 1, 1_000_000),
+      ask: isOn("TRAINING_ASK", get("TRAINING_ASK"), false),
+      visitorsMaxMb: int("TRAINING_VISITORS_MAX_MB", 1000, 10, 1_000_000),
     }),
     cameraOnTv: isOn("CAMERA_ON_TV", get("CAMERA_ON_TV")),
     twoHomes: isOn("TWO_HOMES", get("TWO_HOMES"), false),
@@ -82,11 +95,14 @@ function isOn(name: string, raw: string | undefined, unless = true): boolean {
 function training(
   code: string | undefined,
   databasePath: string,
-  { maxMb, minFreeGb }: { maxMb: number; minFreeGb: number | "" | undefined },
+  o: { maxMb: number; minFreeGb: number | "" | undefined; ask: boolean; visitorsMaxMb: number },
 ): Config["training"] {
+  const { maxMb, minFreeGb, ask, visitorsMaxMb } = o;
   // Not in the message: it ends up in the log.
   if (code !== undefined && !/^[\x21-\x7e]{20,200}$/.test(code))
     throw new Error("TRAINING_CODE must be at least 20 characters, without spaces or accents");
+  // Only with the code can the owner see and delete what others send.
+  if (ask && code === undefined) throw new Error("TRAINING_ASK needs a TRAINING_CODE");
   if (databasePath === ":memory:") {
     if (code === undefined) return undefined;
     throw new Error("TRAINING_CODE needs a DATABASE_PATH that is a file");
@@ -96,6 +112,7 @@ function training(
     code,
     maxBytes: maxMb * 1e6,
     ...(minFreeGb && { minFreeBytes: minFreeGb * 1e9 }),
+    ...(ask && { visitors: { maxBytes: visitorsMaxMb * 1e6 } }),
   };
 }
 

@@ -340,6 +340,8 @@ export interface HubOptions {
   testEvenings?: TestEvenings;
   /** Whether a phone can show its camera on the TV. */
   video?: boolean;
+  /** What a camera hears about asking for pictures (see `welcome`), or null when it may not ask. */
+  asksPictures?: () => { room: boolean } | null;
   /** The rooms of matches between two homes. Without it every room is for one home. */
   matches?: MatchRooms;
   /** Told when something failed that nobody waits for an answer to: a timer, or a connection that closed. */
@@ -429,6 +431,7 @@ export class Hub {
   private readonly tests: TestEvenings | undefined;
   private readonly onTimerError: (err: unknown) => void;
   private readonly video: boolean;
+  private readonly asksPictures: () => { room: boolean } | null;
   private readonly matches: MatchRooms | undefined;
   /** Who asks to be at a board of a match. */
   readonly asks: AskLimit;
@@ -452,6 +455,7 @@ export class Hub {
     this.tests = options.testEvenings;
     this.onTimerError = options.onTimerError ?? (() => undefined);
     this.video = options.video ?? false;
+    this.asksPictures = options.asksPictures ?? (() => null);
     this.matches = options.matches;
     this.asks = new AskLimit(this.now);
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
@@ -707,6 +711,11 @@ export class Hub {
     return done ? "done" : "failed";
   }
 
+  /** Whether this device is a camera in that room now. */
+  isCamera(code: string, id: string): boolean {
+    return this.rooms.get(code)?.members.get(id)?.member.role === "camera";
+  }
+
   /**
    * Whether no camera scores in this room now. During a game that is what it was when the game started: someone can take
    * back the last dart of a game that was over, after the test evening has started or ended.
@@ -849,6 +858,7 @@ export class Hub {
           joined = { room, member };
           gate?.wasIn(room.code);
           this.store.touchRoom(room.code);
+          const asksPictures = member.role === "camera" ? this.asksPictures() : null;
           conn.send({
             type: "welcome",
             protocol: PROTOCOL_VERSION,
@@ -857,6 +867,7 @@ export class Hub {
             role: member.role,
             ...(this.video && { video: true }),
             ...(this.matches && { twoHomes: {} }),
+            ...(asksPictures && { asksPictures }),
             ...(board !== undefined && { board }),
           });
           room.waits = undefined;

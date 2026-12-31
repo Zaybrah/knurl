@@ -176,9 +176,21 @@ To train the camera model on your own board, phones that you choose can save pic
 
 - **Where they are:** in `/data/training`, beside the database. An update keeps them.
 - **There is no backup of them.** The backup above copies only `knurl.db`. **Deleting the volume deletes the pictures too,** also when a cleanup of "unused" volumes in Docker, Dokploy or Portainer does it while the container isn't running. So download each evening at `/training`; the list shows which evenings you haven't downloaded yet, or that changed since.
-- **How much room:** at most `TRAINING_MAX_MB` (2,000). Saving also stops when the disk gets too full (`TRAINING_MIN_FREE_GB`). Knurl never deletes a picture by itself. Scoring always goes on.
+- **How much room:** at most `TRAINING_MAX_MB` (2,000). Saving also stops when the disk gets too full (`TRAINING_MIN_FREE_GB`). Knurl never deletes a picture of these phones by itself. Scoring always goes on.
 - **Look at every picture of an empty board before you train on it,** and leave out those with a dart in them. The phone takes the board for empty because the model sees no darts, so a dart that it misses can still be there. In a simulation that was so in 1 to 3% of those from the first turn of a game. In the download they have `"why": "empty"` in `pictures.jsonl`, and "empty" in their name.
-- **To turn all phones off,** change the code. To stop altogether, remove it; the pictures stay in the folder until you delete them.
+- **To turn all of these phones off,** change the code. To stop altogether, remove it; the pictures stay in the folder until you delete them.
+
+### Ask everybody
+
+`TRAINING_ASK=true`, off by default. The camera page then asks each phone whether its pictures may be used to train the camera. Nothing is sent before a yes or after a no. A phone that says yes gets a cookie with its own key, so that it can delete its pictures later.
+
+- **It needs `TRAINING_CODE`.** Keep that one when you turn asking off again: without it nobody can look at what was sent, and those phones can't delete it any more.
+- **Tell the people who play on your server how they can reach you** when they are in a picture.
+- **The pictures go to your server and to nobody else.** You decide what happens with them, so check which privacy rules hold where you live.
+- **They are apart from those of your own phones,** also in a download, and only for training after you have looked at them.
+- **They are deleted after a year,** also from the copies that the script below fetched, the next time it runs.
+- **How much room:** at most `TRAINING_VISITORS_MAX_MB` (1,000) together, apart from `TRAINING_MAX_MB`. A phone can send 250 MB a day, a home 400 MB and all of them together 600 MB. When it's full, the page doesn't ask, and scoring goes on.
+- **Going back to a version from before this:** that one counts them towards `TRAINING_MAX_MB`, so set that higher meanwhile, or your own phones may stop saving. It keeps them in `test-only`.
 
 ### Fetching them with a script
 

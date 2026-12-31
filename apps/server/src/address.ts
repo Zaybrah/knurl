@@ -25,6 +25,12 @@ export function addressKey(ip: string): string {
   return groups ? `${groups.slice(0, 4).join(":")}::/64` : ip;
 }
 
+/** For limits that last a day: a home can have a whole /48 with IPv6, which is 65,536 of the networks of `addressKey`. */
+export function homeKey(ip: string): string {
+  const groups = MAPPED_V4.test(ip) ? null : ipv6Groups(ip);
+  return groups ? `${groups.slice(0, 3).join(":")}::/48` : addressKey(ip);
+}
+
 /**
  * An address with its last part removed, for logs: the network an IPv4 address is in (/24), or the
  * site an IPv6 address belongs to (/48). Enough to see where load comes from, not who it is.

@@ -586,6 +586,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     video: z.boolean().optional(),
     /** This server has matches between two homes. */
     twoHomes: z.object({}).optional(),
+    /**
+     * Only for a camera: this server lets its page ask whether the phone's pictures may train the camera model. `room`:
+     * whether there is room for more of them.
+     */
+    asksPictures: z.object({ room: z.boolean() }).optional(),
     /** The board of the `key` in the hello. A page that sent one and doesn't get this may not score: nobody knows for whom. */
     board: BoardSchema.optional(),
   }),

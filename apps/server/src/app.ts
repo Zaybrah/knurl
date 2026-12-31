@@ -108,6 +108,12 @@ export async function buildApp(o: AppOptions) {
   });
   const hub = new Hub(store, {
     video: o.cameraOnTv ?? false,
+    asksPictures: () =>
+      orElse(null, () =>
+        training && o.training?.code !== undefined && o.training.visitors
+          ? { room: training.hasRoomForVisitors() }
+          : null,
+      ),
     ...(o.twoHomes && { matches: store.matches }),
     ...o.hub,
     onTimerError: (err) => app.log.error({ err }, "something failed in a room that nobody was waiting for"),
@@ -135,7 +141,7 @@ export async function buildApp(o: AppOptions) {
     try {
       return work();
     } catch (err) {
-      app.log.error({ err }, "a test evening couldn't be read or saved");
+      app.log.error({ err }, "something about the training pictures couldn't be read or saved");
       return otherwise;
     }
   };
@@ -201,6 +207,9 @@ export async function buildApp(o: AppOptions) {
     } catch (err) {
       app.log.error({ err }, "cleaning up the training pictures failed");
     }
+    void training?.deleteOldOfVisitors().catch((err: unknown) => {
+      app.log.error({ err }, "deleting the old pictures of visitors failed; it tries again in an hour");
+    });
     for (const [ip, w] of created) if (t - w.since >= MINUTE) created.delete(ip);
     for (const [ip, w] of reads) if (t - w.since >= MINUTE) reads.delete(ip);
     joins.cleanup();
@@ -409,7 +418,11 @@ export async function buildApp(o: AppOptions) {
 
   if (training && o.training?.code !== undefined)
     await app.register(
-      trainingRoutes({ store: training, now, turnTestEvening: (room, by, on) => hub.turnTestEvening(room, by, on) }),
+      trainingRoutes({
+        ...{ store: training, now, hub },
+        asks: o.training.visitors !== undefined,
+        perDay: o.training.visitors?.perDay,
+      }),
       { prefix: "/api/training" },
     );
 
@@ -540,7 +553,7 @@ const KNOWN_PATHS = [
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,
   /^\/api\/matches(\/(look|join|at|out|home|back|stop))?$/,
   /^\/api\/client-errors$/,
-  /^\/api\/training(\/(phone(\/pictures)?|phones(\/link)?|link|pictures|logs))?$/,
+  /^\/api\/training(\/(phone(\/(pictures|left|again))?|phones(\/(link|visitor))?|link|pictures|logs))?$/,
   /^\/(ws|healthz)$/,
   /^\/(assets\/)?[\w.-]+\.(html|js|css|svg|png|webmanifest|ico|woff2?|map)$/,
   /^\/ort\/[\d.]+\/[\w.-]+\.(mjs|wasm)$/,
