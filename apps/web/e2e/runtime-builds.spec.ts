@@ -168,7 +168,8 @@ test("works without the graphics chip once the browser closed the page twice, un
   await settings();
   const again = without().getByRole("button", { name: "Try full speed again" });
   // Not during a game: it would cost people their turn.
-  await p.start();
+  await p.tv.getByRole("button", { name: "or set one up here" }).click();
+  await p.tv.getByRole("button", { name: "Start game" }).click();
   await expect(again).toBeDisabled();
   await expect(reminder()).toHaveCount(0);
   await expect(without()).toContainText("You can do this between games.");
