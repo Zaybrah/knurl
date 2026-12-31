@@ -15,7 +15,7 @@ interface Broken {
 /** Each ONNX Runtime that the page loads breaks once the page says so. `slow`: how long the ones after the first take to load. */
 async function breakable(ctx: BrowserContext, slow: number) {
   const net = { loads: 0, tries: 0, isGone: false };
-  await ctx.route(/\/ort\.webgpu\.bundle\.min\.mjs/, async (route) => {
+  await ctx.route(/\/ort\.jspi\.bundle\.min\.mjs/, async (route) => {
     const url = new URL(route.request().url());
     if (url.search) return route.continue();
     net.tries++;

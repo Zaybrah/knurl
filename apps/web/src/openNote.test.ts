@@ -1,6 +1,6 @@
 /** A camera page that the browser closes by itself, and what the next page says about it. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type Doing, forgetOldNotes, keepOpenNote, type LostPage } from "./openNote";
+import { type Doing, forgetOldNotes, keepOpenNote, type LostPage, plainUntil, withCardAgain } from "./openNote";
 
 const START = 1_000_000_000_000;
 let kept: Map<string, string>;
@@ -121,6 +121,70 @@ it("counts the pages that went soon after they opened, and forgets them after 12
   await later.wait(5000);
   await later.crash();
   expect((await page()).lost.map((l) => l.soon)).toEqual([1]);
+});
+
+const HOURS = 3_600_000;
+/** Pages one after another, each open for so long, and then closed by the browser. */
+const lose = async (...open: number[]) => {
+  for (const ms of open) {
+    const p = await page();
+    await p.wait(ms);
+    await p.crash();
+  }
+  // The last one is only noticed by the page after it.
+  (await page()).close();
+};
+
+it("goes on without the graphics card for 12 hours once two pages in a row went soon", async () => {
+  await lose(26_000);
+  expect(plainUntil()).toBeNull();
+  await lose(50_000);
+  const until = plainUntil();
+  expect(until).toBe(Date.now() + 12 * HOURS);
+  // Also when a page stays, and when another one goes: otherwise it would begin all over again.
+  await lose(10 * 60_000, 5000);
+  expect(plainUntil()).toBe(until);
+  await vi.advanceTimersByTimeAsync(12 * HOURS);
+  expect(plainUntil()).toBeNull();
+  forgetOldNotes();
+  expect(kept.size).toBe(0);
+});
+
+it("doesn't when a page stayed between them, or when they went late", async () => {
+  await lose(26_000, 121_000, 50_000);
+  expect(plainUntil()).toBeNull();
+  await vi.advanceTimersByTimeAsync(13 * HOURS);
+  await lose(26_000);
+  const good = await page();
+  await good.wait(121_000);
+  good.leave();
+  await good.crash();
+  await lose(26_000);
+  expect(plainUntil()).toBeNull();
+  await lose(26_000);
+  expect(plainUntil()).not.toBeNull();
+});
+
+it("tries the graphics card again when somebody wants that, and it takes two more before it goes off again", async () => {
+  await lose(26_000, 26_000);
+  withCardAgain();
+  expect(plainUntil()).toBeNull();
+  await lose(26_000);
+  expect(plainUntil()).toBeNull();
+  await lose(26_000);
+  expect(plainUntil()).not.toBeNull();
+});
+
+it("reads what the version before this one wrote, and believes no other time", () => {
+  const now = Date.now();
+  kept.set("knurl.cameraLost", JSON.stringify([now - 1000, now - 500]));
+  expect(plainUntil()).toBeNull();
+  forgetOldNotes();
+  expect(kept.size).toBe(1);
+  for (const until of [now + 13 * HOURS, now - 1, "x", -1]) {
+    kept.set("knurl.cameraLost", JSON.stringify({ times: [now], row: 2, until }));
+    expect(plainUntil()).toBeNull();
+  }
 });
 
 it("keeps nothing of that on the phone after 12 hours, also when no other page was lost", async () => {

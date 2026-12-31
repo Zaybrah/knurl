@@ -2339,6 +2339,13 @@ button.board-row {
 .camera-model[data-state="aiming"] {
   --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 320px));
 }
+/* The line that says that the camera is slower takes one row more, and sends people to the settings below it. In each
+   state but the next one, so that the picture doesn't jump. */
+@media (orientation: portrait) and (max-height: 680px) {
+  .camera-model[data-state="aiming"]:where([data-slower]) {
+    --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 344px));
+  }
+}
 /* Smaller while it asks for the number between the blue lines, so that the answers are in view. In landscape there is
    room beside it, and what is there goes first. */
 .camera-model[data-state="aiming"]:where(:has(.camera-top .the-20)) {

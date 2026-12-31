@@ -10,6 +10,7 @@ import { BoardLines } from "../components/BoardLines";
 import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { ClosedTwice } from "../components/ClosedTwice";
 import { ExtraCheckLine } from "../components/ExtraCheckLine";
 import { GameResult } from "../components/GameResult";
 import { HowItStands } from "../components/HowItStands";
@@ -48,6 +49,7 @@ import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
 import { savedLightTip, saveLightTip } from "../lightTip";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
+import { useUpdating } from "../newVersion";
 import { NOT_ADDED_MS, stillMissing } from "../notAdded";
 import { useShownStatus, type ShownStatus } from "../shownStatus";
 import type { Spot } from "../spotHints";
@@ -57,6 +59,7 @@ import type { OnTv } from "../tvCamera/onTv";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useMedia } from "../useMedia";
 import type { RoomConnection } from "../useRoom";
+import { useRuns } from "../useRuns";
 
 /** Nothing that is thrown counts then, and people should know. */
 export const noGameText = (finished: GameState | null, testEvening: boolean) =>
@@ -274,6 +277,8 @@ export function CameraModelPage({
     setLightTip(on);
     saveLightTip(on);
   };
+  /** Because the browser closed the page twice. */
+  const isSlower = useRuns().why === "closed";
   const signs = <CameraSigns log={log} training={training} />;
   // Whoever picks up the phone to follow the advice loses the board for a moment.
   const asksTwenty = doubtsTwenty || (ledThere && doubts && !answered && playing && useModel && !unavailable);
@@ -306,7 +311,11 @@ export function CameraModelPage({
   };
 
   return (
-    <main className="phone camera-model" data-state={playing ? "playing" : "aiming"}>
+    <main
+      className="phone camera-model"
+      data-state={playing ? "playing" : "aiming"}
+      data-slower={isSlower || undefined}
+    >
       {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} counts={counting?.status === COUNTS} />}
       <div className="camera-screen">
         <div className="camera-bar">
@@ -411,7 +420,11 @@ export function CameraModelPage({
                       onPutAway={() => turnLightTip(false)}
                     />
                     {!testEvening && status === "ready" && (
-                      <p className="camera-reminder">Experimental: check every turn.</p>
+                      <p className="camera-reminder">
+                        {isSlower
+                          ? "The camera can be slower now, so check every turn. Why? See Camera settings."
+                          : "Experimental: check every turn."}
+                      </p>
                     )}
                   </>
                 )}
@@ -443,6 +456,7 @@ export function CameraModelPage({
               </div>
             )}
             {source}
+            {useModel && <ClosedTwice playing={playing} />}
             {useModel && saidAt !== null && <SaidTwenty at={saidAt} onAgain={askAgain} />}
             {useModel && (
               <ExtraCheckLine
@@ -651,6 +665,7 @@ const AIM_TEXT: Partial<Record<ShownStatus, string>> = {
   starting: "Getting the camera ready. The first time, this downloads about 31 MB.",
 };
 const CHECKS = "Checking which number is the 20.";
+const UPDATING = "Updating Knurl. The page reloads by itself in a few seconds.";
 /** Only while people still place the phone. One that already sees the board shouldn't be moved for it. */
 const LIGHT_SIDE = "Does the light come from one side? Put the phone on that side.";
 
@@ -663,7 +678,8 @@ interface Aiming {
 }
 
 function Aim({ status, checks, ...rest }: Aiming & { checks: boolean }) {
-  const text = checks && status === "starting" ? CHECKS : AIM_TEXT[status];
+  const starting = useUpdating() ? UPDATING : checks ? CHECKS : AIM_TEXT.starting;
+  const text = status === "starting" ? starting : AIM_TEXT[status];
   const instruction = text ? <p>{text}</p> : null;
   return (
     <ErrorBoundary instead={instruction}>

@@ -1,4 +1,4 @@
-/** Another build of ONNX Runtime, only for a page whose address asks for it. SHOTS=<folder> */
+/** Which build of ONNX Runtime a page uses: see docs/decisions/0010-builds-of-onnx-runtime.md. SHOTS=<folder> */
 import { expect, test, type Browser, type BrowserContext } from "@playwright/test";
 import { noProblems, phone, shot, SIZES } from "./camera-phone";
 import { putDart } from "./drawn-dart";
@@ -45,12 +45,38 @@ test("uses the usual build, and downloads no other one", async ({ browser }) => 
   await p.settings();
   await expect(p.line).toHaveCount(0);
   await p.plays();
-  expect(p.builds()).toEqual(["asyncify"]);
+  expect(p.builds()).toEqual(["jspi"]);
+  await p.ctx.close();
+});
+
+test("loads nothing while a new version of Knurl is being installed, says so, and starts when that takes too long", async ({
+  browser,
+}) => {
+  const p = await open(browser, "");
+  await p.ctx.addInitScript(() => {
+    const installing = Object.assign(new EventTarget(), { state: "installing" });
+    const registration = { installing, waiting: null, update: () => Promise.resolve() };
+    const workers = ServiceWorkerContainer.prototype;
+    Object.defineProperty(workers, "controller", { get: () => ({}) });
+    workers.getRegistration = () => Promise.resolve(registration as unknown as ServiceWorkerRegistration);
+  });
+  const says = p.camera.getByText("Updating Knurl. The page reloads by itself in a few seconds.");
+  p.forget();
+  await p.camera.reload();
+  await expect(says).toBeVisible();
+  await expect(p.status).toHaveText("Starting");
+  await noProblems(p.camera, "updating");
+  await shot(p.camera, "updating-320");
+  await p.camera.waitForTimeout(4000);
+  await expect(says).toBeVisible();
+  expect(p.builds()).toEqual([]);
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  await expect(says).toHaveCount(0);
   await p.ctx.close();
 });
 
 for (const [build, files] of [
-  ["jspi", "jspi"],
+  ["asyncify", "asyncify"],
   ["plain", "plain"],
 ] as const)
   test(`counts with the ${build} build when the address asks for it, and says so, for that one page`, async ({
@@ -70,61 +96,115 @@ for (const [build, files] of [
     await p.camera.goto(p.camera.url().replace(/\?.*/, ""));
     // It opened in the middle of a turn, so that one is left to people.
     await expect(p.status).toHaveText("Tap this turn", { timeout: 30_000 });
-    expect(p.builds()).toEqual(["asyncify"]);
+    expect(p.builds()).toEqual(["jspi"]);
     await p.settings();
     await expect(p.line).toHaveCount(0);
     await p.ctx.close();
   });
 
-test("goes to the usual build once when the other one doesn't load", async ({ browser }) => {
+test("goes once to the build that works everywhere when the other one is broken", async ({ browser }) => {
   let tries = 0;
-  const p = await open(browser, "?runtime=jspi", (ctx) => ctx.route(JSPI, (r) => (tries++, r.abort())));
-  await p.settings();
-  await expect(p.line).toHaveText(
-    "Test of the jspi build. It didn't start, so this page uses the usual one (asyncify).",
+  const broken = { contentType: "text/javascript", body: "throw new Error('half a file')" };
+  let isBroken = true;
+  const p = await open(browser, "?runtime=jspi", (ctx) =>
+    ctx.route(JSPI, (r) => (tries++, isBroken ? r.fulfill(broken) : r.continue())),
   );
-  // The service worker also asks the browser whether it kept the file.
+  await p.settings();
+  await expect(p.line).toHaveText("Test of the jspi build. It didn't start, so this page uses the asyncify build.");
   const once = tries;
-  expect(once).toBeLessThanOrEqual(2);
   await p.plays();
   expect(tries).toBe(once);
+  // The broken file isn't used again.
+  isBroken = false;
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Tap this turn", { timeout: 30_000 });
+  await p.settings();
+  await expect(p.line).toHaveText("Test: this page uses the jspi build.");
   await p.ctx.close();
 });
 
-test("goes to the usual build when the other one stops working in the middle of a game", async ({ browser }) => {
-  test.setTimeout(90_000);
-  const p = await open(browser, "?runtime=jspi", (ctx) =>
-    ctx.route(JSPI, (route) => {
-      const url = new URL(route.request().url());
-      if (url.search) return route.continue();
-      const real = JSON.stringify(`${url.href}?real`);
-      return route.fulfill({
-        contentType: "text/javascript",
-        body: `import { InferenceSession } from ${real};
-          export * from ${real};
-          const { prototype } = InferenceSession, { run } = prototype;
-          let failed = false;
-          prototype.run = function (...a) {
-            if (failed) for (;;);
-            failed = !!window.breaks;
-            return failed ? Promise.reject(new Error("memory access out of bounds")) : run.apply(this, a);
-          };`,
-      });
-    }),
+test("works without the graphics chip once the browser closed the page twice, until somebody wants it back", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const p = await open(browser, "");
+  let camera = p.camera;
+  const url = camera.url();
+  const status = () => camera.getByTestId("detector-status");
+  const without = () => camera.getByTestId("closed-twice");
+  const reminder = () =>
+    camera.getByText("The camera can be slower now, so check every turn. Why? See Camera settings.");
+  const experimental = () => camera.getByText("Experimental: check every turn.");
+  const settings = () => camera.getByText("Camera settings", { exact: true }).click();
+  /** As when there is no memory left: the page is gone, without a word to it. */
+  const closed = async () => {
+    // Its note says that it is open.
+    await camera.waitForTimeout(1500);
+    const gone = camera.waitForEvent("crash");
+    void camera.goto("chrome://crash").catch(() => undefined);
+    await gone;
+    p.forget();
+    camera = await p.ctx.newPage();
+    await camera.goto(url);
+    await expect(status()).toHaveText("Board found", { timeout: 30_000 });
+  };
+  await closed();
+  expect(p.builds()).not.toContain("plain");
+  await closed();
+  expect(p.builds()).toEqual(["plain"]);
+  await expect(reminder()).toBeVisible();
+  await expect(experimental()).toHaveCount(0);
+  // Where that line sends people.
+  await expect(camera.getByText("Camera settings", { exact: true })).toBeInViewport({ ratio: 1 });
+  await shot(camera, "closed-twice-page-320");
+  await settings();
+  await expect(without()).toContainText(
+    /miss more darts\. When you open this page after \d\d:\d\d, it tries full speed again\./,
   );
-  await p.plays();
-  await p.camera.evaluate(() => void Object.assign(window, { breaks: true }));
-  await p.settings();
-  await expect(p.line).toHaveText(
-    "Test of the jspi build. It stopped working, so this page uses the usual one (asyncify).",
-    { timeout: 15_000 },
-  );
-  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
-  await p.camera.waitForTimeout(3000);
-  // The dart that is still there doesn't count again.
-  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
-  await putDart(p.camera, false);
-  await expect(p.tv.locator(".tv-state")).toHaveText("Dart 1 of 3", { timeout: 15_000 });
+  await noProblems(camera, "closed twice");
+  await without().scrollIntoViewIfNeeded();
+  await shot(camera, "closed-twice-320");
+  // Also when it is loaded again. A person did that, so nothing is counted.
+  await camera.reload();
+  await expect(status()).toHaveText("Board found", { timeout: 30_000 });
+  await settings();
+  const again = without().getByRole("button", { name: "Try full speed again" });
+  // Not during a game: it would cost people their turn.
+  await p.tv.getByRole("button", { name: "or set one up here" }).click();
+  await p.tv.getByRole("button", { name: "Start game" }).click();
+  await expect(again).toBeDisabled();
+  await expect(reminder()).toHaveCount(0);
+  await expect(without()).toContainText("You can do this between games.");
+  await p.tv.evaluate(async (code) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    ws.send(JSON.stringify({ type: "hello", protocol: 4, room: code, role: "remote" }));
+    await new Promise((r) => (ws.onmessage = r));
+    ws.send(JSON.stringify({ type: "game.abandon" }));
+    await new Promise((r) => setTimeout(r, 300));
+  }, p.code);
+  await expect(again).toBeEnabled();
+  p.forget();
+  await again.click();
+  await expect(status()).toHaveText("Board found", { timeout: 30_000 });
+  await expect(without()).toHaveCount(0);
+  await expect(experimental()).toBeVisible();
+  expect(p.builds()).not.toContain("plain");
+  await p.ctx.close();
+});
+
+test("stays with its build when there was no connection as it started", async ({ browser }) => {
+  let isOff = true;
+  const p = await phone(browser, {
+    ...{ chose: "model", dart: false, viewport: SIZES["320x568"], query: "?runtime=jspi" },
+    before: async (ctx) => void (await ctx.route(JSPI, (r) => (isOff ? r.abort() : r.continue()))),
+  });
+  await expect(p.status).toHaveText("Detector error", { timeout: 30_000 });
+  await p.camera.getByText("Camera settings", { exact: true }).click();
+  await expect(p.camera.getByTestId("runtime-build")).toHaveText("Test: this page uses the jspi build.");
+  isOff = false;
+  await p.camera.reload();
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
   await p.ctx.close();
 });
 
@@ -135,7 +215,7 @@ test("doesn't try the jspi build in a browser that can't run it", async ({ brows
   expect(p.builds()).toEqual(["asyncify"]);
   await p.settings();
   await expect(p.line).toHaveText(
-    "Test of the jspi build. This browser can't run it, so this page uses the usual one (asyncify).",
+    "Test of the jspi build. This browser can't run it, so this page uses the asyncify build.",
   );
   await p.ctx.close();
 });

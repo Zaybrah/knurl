@@ -16,7 +16,8 @@ import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraChe
 import { type Broke, Looks, MOST_ANEW } from "./looks";
 import { doubtModel, keepOnly, modelFile } from "./modelFiles";
 import { newVersionFirst } from "./newVersion";
-import { currentRuns, doubtRuntime, fallBack, loadRuntime, NoFile, type Runs } from "./onnxRuntime";
+import { currentRuns, loadRuntime, missesCard, NoFile, type Runs, settleBuild, startAny } from "./onnxRuntime";
+import { lastPageKnown } from "./openNote";
 import { Twenty } from "./twenty";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
@@ -29,11 +30,6 @@ const ONLY_PROCESSOR = { executionProviders: ["wasm"] };
 const runsOn = (onlyProcessor: boolean) => (onlyProcessor || currentRuns().build === "plain" ? ONLY_PROCESSOR : {});
 /** Only once for each page. */
 let knowsVersion: Promise<void> | null = null;
-
-const hasCard = async () => {
-  const { gpu } = navigator as { gpu?: { requestAdapter: () => Promise<unknown> } };
-  return !!(await gpu?.requestAdapter().catch(() => null));
-};
 
 /** One frame without darts can be a miss. */
 const EMPTY_FRAMES = 3;
@@ -254,48 +250,47 @@ export function cameraModelDetector(
     step = "loading ONNX Runtime";
     const ort = (runtime = await loadRuntime(isOver));
     step = "starting the model";
+    const onlyProcessor = broke.times > 1;
     // A phone on a stand doesn't move: start each frame from the board found in the one before.
     const started = await ModelDetector.create({
       model: file,
       ort,
       trackBoard: true,
       maxDarts: MAX_TIPS,
-      ...runsOn(broke.times > 1),
+      ...runsOn(onlyProcessor),
     });
     // Then it did start, but not on what this build is for.
-    if (currentRuns().build === "jspi" && started.backend === "wasm" && (await hasCard())) {
+    if (await missesCard(started.backend, onlyProcessor)) {
       await started.dispose().catch(() => undefined);
       throw new Error("the graphics card doesn't work in it");
     }
     return started;
   };
   /** Apart from `load`: what that returns would otherwise hold on to the 12.5 MB of the file. */
-  const startAny = async (isOver: boolean): Promise<ModelDetector> => {
+  const startWhatWorks = async (isOver: boolean): Promise<ModelDetector> => {
     // First, so that a model that can't be downloaded isn't taken for a build that doesn't work.
     step = "loading the model";
     const file = await modelFile(MODEL_URL);
-    try {
-      return await startModel(file, isOver);
-    } catch (e) {
-      const { build } = currentRuns();
-      if (!fallBack("start")) throw e;
-      reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
-      return startModel(file, false);
-    }
+    return startAny(
+      (anew) => startModel(file, anew),
+      isOver,
+      (build, e) =>
+        reportModelError(`${step} in the ${build} build`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e),
+    );
   };
   const load = async () => {
     step = "looking for a new version";
-    await (knowsVersion ??= newVersionFirst());
+    await Promise.all([(knowsVersion ??= newVersionFirst()), lastPageKnown()]);
+    settleBuild();
     await broke.loading;
     // Somebody left this page when it broke, and came back.
     const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
     if (isOver) broke.times++;
-    const loaded = (model = await startAny(isOver));
+    const loaded = (model = await startWhatWorks(isOver));
     void dropOldModels();
     void keepOnly([MODEL_URL, CHECK_URL]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
-      fallBack("broke");
       try {
         const file = await modelFile(MODEL_URL).catch((e: unknown) => {
           throw new NoFile(e instanceof Error ? e.message : String(e));
@@ -376,7 +371,6 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
-        void doubtRuntime();
         if (step === "starting the model") void doubtModel(MODEL_URL);
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;

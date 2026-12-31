@@ -4,7 +4,7 @@
  * finds one, the last page ended without a goodbye.
  */
 const OPEN = "knurl.cameraOpen";
-/** When that happened soon after a page had opened. */
+/** What is remembered of pages that went soon after they had opened. */
 const LOST = "knurl.cameraLost";
 const LOCK = "knurl-camera-open";
 
@@ -66,16 +66,47 @@ function noteThere(): Note | null {
   return isRight ? { at, seen, doing: doing as Doing, looks } : null;
 }
 
-/** When pages went soon, without what is older than 12 hours. */
-function soonLost(now: number): number[] {
+/** So many in a row, and the camera goes on without the graphics card for the rest of the evening. */
+const MOST_IN_A_ROW = 2;
+interface Lost {
+  /** When each of them went. */
+  times: number[];
+  /** How many went since the last page that stayed. */
+  row: number;
+  /** Until when the camera works without the graphics card. */
+  until: number | null;
+}
+
+/** Without what is older than 12 hours. */
+function lostThere(now: number): Lost {
   const all = read(LOST);
-  return (Array.isArray(all) ? all : []).filter((t) => isCount(t) && Math.abs(now - t) < REMEMBER_MS) as number[];
+  // A version of Knurl before this one only wrote the times.
+  const { times, row, until } = (Array.isArray(all) ? { times: all } : (all ?? {})) as Partial<
+    Record<keyof Lost, unknown>
+  >;
+  const isRecent = (t: unknown): t is number => isCount(t) && Math.abs(now - t) < REMEMBER_MS;
+  const recent = Array.isArray(times) ? times.filter(isRecent) : [];
+  return {
+    times: recent,
+    row: recent.length > 0 && isCount(row) ? row : 0,
+    until: isCount(until) && until > now && until - now <= REMEMBER_MS ? until : null,
+  };
 }
+const keepLost = (lost: Lost) => write(LOST, lost.times.length > 0 || lost.until !== null ? lost : null);
+
 /** For when the camera page opens, also with the camera off: after 12 hours nothing of it stays on the phone. */
-export function forgetOldNotes(now = Date.now()): void {
-  const soon = soonLost(now);
-  write(LOST, soon.length > 0 ? soon : null);
-}
+export const forgetOldNotes = (now = Date.now()): void => keepLost(lostThere(now));
+/** Until when the camera works without the graphics card, because the browser closed the page twice in a row. Or null. */
+export const plainUntil = (now = Date.now()): number | null => lostThere(now).until;
+/** Somebody wants to try it with the graphics card again, from the next time that the page is loaded. */
+export const withCardAgain = (now = Date.now()): void => keepLost({ ...lostThere(now), row: 0, until: null });
+
+const WAIT_MS = 1000;
+let known = () => {};
+const isKnown = new Promise<void>((resolve) => (known = resolve));
+/** How the last page ended. Not when a page in another tab is still open: that can take for ever. */
+export const lastPageKnown = (): Promise<void> =>
+  Promise.race([isKnown, new Promise<void>((resolve) => setTimeout(resolve, WAIT_MS))]);
 
 /**
  * Keeps the note while the camera is on. `looks`: how often the page has looked. `lost` hears of a last page that ended
@@ -92,6 +123,8 @@ export function keepOpenNote(
   /** The note is this page's to write. */
   let isMine = false;
   let isOver = false;
+  /** This page didn't go soon. */
+  let hasStayed = false;
   let letGo = () => {};
 
   const put = (when: number) => {
@@ -101,6 +134,10 @@ export function keepOpenNote(
   const tick = () => {
     const when = now();
     if (!isMine || document.visibilityState === "hidden") return;
+    if (!hasStayed && when - at >= SOON_MS) {
+      hasStayed = true;
+      keepLost({ ...lostThere(when), row: 0 });
+    }
     if (when - at < FIRST_MS || when - written >= LATER_MS) put(when);
   };
   const goodbye = () => {
@@ -116,13 +153,17 @@ export function keepOpenNote(
     isMine = true;
     if (last) {
       const after = last.seen - last.at;
-      if (after < SOON_MS) write(LOST, [...soonLost(at), last.seen]);
-      forgetOldNotes(at);
-      const soon = soonLost(at);
-      lost({ after, doing: last.doing, looks: last.looks, ago: Math.max(0, at - last.seen), soon: soon.length });
+      if (after < SOON_MS) {
+        const { times, row, until } = lostThere(at);
+        const isTooMany = row + 1 >= MOST_IN_A_ROW;
+        keepLost({ times: [...times, last.seen], row: row + 1, until: until ?? (isTooMany ? at + REMEMBER_MS : null) });
+      }
+      const soon = lostThere(at).times.length;
+      lost({ after, doing: last.doing, looks: last.looks, ago: Math.max(0, at - last.seen), soon });
     }
     // Also when nobody sees the page: then there is no note.
     write(OPEN, null);
+    known();
     tick();
   };
   // A page in another tab has a note of its own, and that one isn't lost. This one waits until the other is gone. Then its

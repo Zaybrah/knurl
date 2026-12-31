@@ -11,3 +11,4 @@ Architecture decision records (ADRs) for Knurl, one file per decision, numbered 
 - [0007. Keep our own training pictures private, and release the model under Apache-2.0](0007-own-pictures-private.md) (the model licence is changed by 0008)
 - [0008. Release the model under CC BY-SA 4.0 from version 0.4.0](0008-model-cc-by-sa.md)
 - [0009. A second model checks which number is the 20](0009-second-model-for-the-20.md)
+- [0010. Give each phone the build of ONNX Runtime that suits it](0010-builds-of-onnx-runtime.md)
