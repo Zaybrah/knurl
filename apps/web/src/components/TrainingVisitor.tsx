@@ -25,6 +25,8 @@ export default function TrainingVisitor({ training, tapping }: { training: Train
   const state = useSyncExternalStore(training.subscribe, training.current);
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Somebody turned it on for the first time, and the server hasn't answered yet. */
+  const [turningOn, setTurningOn] = useState(false);
   const { known, trouble, waiting, logsWaiting, sent, logUntil } = state;
   useEffect(() => {
     training.control("shown");
@@ -39,10 +41,12 @@ export default function TrainingVisitor({ training, tapping }: { training: Train
     during(async () => {
       answered();
       if (known) return training.turn(on);
+      setTurningOn(true);
       await training.sayYes().catch((e: unknown) => {
         const isFull = e instanceof TrainingError && e.problem === "full";
         setSaid({ text: isFull ? NO_ROOM : DID_NOT_WORK, bad: true });
       });
+      setTurningOn(false);
     });
   const remove = () =>
     during(async () => {
@@ -93,7 +97,7 @@ export default function TrainingVisitor({ training, tapping }: { training: Train
         <input
           type="checkbox"
           role="switch"
-          checked={saving}
+          checked={saving || turningOn}
           disabled={busy}
           onChange={(e) => void turn(e.target.checked)}
         />
@@ -117,6 +121,8 @@ export default function TrainingVisitor({ training, tapping }: { training: Train
             {(sent !== 0 || logUntil !== null) && "What was already sent stays for a year, or until you delete it."}
           </p>
         </>
+      ) : turningOn ? (
+        <p className="muted">Turning on. Nothing is saved yet.</p>
       ) : (
         <p className="muted">
           Off. Nothing is saved. When it's on, this phone sends still pictures of the board and a log of the scoring to{" "}

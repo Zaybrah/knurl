@@ -66,6 +66,12 @@ test.describe("asking a visitor", () => {
     await question(p).scrollIntoViewIfNeeded();
     await noProblems(p.camera, "question");
     await shot(p.camera, "question-320");
+    const details = p.camera.getByText("What is saved, who sees it and how long");
+    await details.click();
+    await details.evaluate((e) => e.scrollIntoView());
+    await noProblems(p.camera, "details");
+    await shot(p.camera, "details-320");
+    await details.click();
 
     // A game goes first, and the question comes back only when it's quiet again.
     await p.remote(PLAYS);
@@ -84,6 +90,8 @@ test.describe("asking a visitor", () => {
 
     await settings(p);
     await expect(toggle(p)).not.toBeChecked();
+    await p.camera.getByTestId("training-panel").evaluate((e) => e.scrollIntoView());
+    await shot(p.camera, "switch-off-320");
     await toggle(p).check();
     await expect.poll(() => p.asked).toContain("POST /phones/visitor");
     await p.remote(PLAYS);
@@ -99,7 +107,7 @@ test.describe("asking a visitor", () => {
       .toBeGreaterThan(0);
     expect(await theirs()).toMatchObject({ own: 0, phones: 1 });
     expect(p.sent.every(({ info }) => info.board !== null)).toBe(true);
-    await p.camera.getByTestId("training-panel").scrollIntoViewIfNeeded();
+    await p.camera.getByTestId("training-panel").evaluate((e) => e.scrollIntoView());
     await noProblems(p.camera, "on");
     await shot(p.camera, "switch-on-320");
     // There is no test evening for a visitor, nor a choice about training.
