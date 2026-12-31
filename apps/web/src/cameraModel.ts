@@ -109,8 +109,10 @@ async function loadCheck(first: Backend): Promise<CheckModel> {
 
 /** The second model that checks the 20. */
 export const extraCheck = (): ExtraCheck =>
-  new ExtraCheck(loadCheck, (e) =>
-    reportModelError("the extra check of the 20", "gpu" in navigator ? "has WebGPU" : "no WebGPU", e),
+  new ExtraCheck(
+    loadCheck,
+    (e) => reportModelError("the extra check of the 20", "gpu" in navigator ? "has WebGPU" : "no WebGPU", e),
+    () => currentRuns().build,
   );
 
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {

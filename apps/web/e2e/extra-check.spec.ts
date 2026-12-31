@@ -7,8 +7,14 @@ const COULDNT = "The extra check of the 20 couldn't be loaded, so this phone ask
 const OFF =
   "The extra check of the 20 is off on this phone: the page closed by itself during it. So the phone asks you each time.";
 
-async function start(browser: Browser, check: (route: Route) => Promise<void>, turned = 0) {
-  const p = await phone(browser, { chose: "model", dart: false, viewport: SIZES["320x568"], check, turned });
+/** `left`: the note that a page before this one left. */
+async function start(browser: Browser, check: (route: Route) => Promise<void>, turned = 0, left = "") {
+  const p = await phone(browser, {
+    ...{ chose: "model", dart: false, viewport: SIZES["320x568"], check, turned },
+    before: async (ctx) => {
+      if (left) await ctx.addInitScript((note) => localStorage.setItem("knurl.check20", note), left);
+    },
+  });
   const at = (camera: Page) => ({
     status: camera.getByTestId("detector-status"),
     settings: camera.locator("[data-testid=camera-settings] > summary"),
@@ -253,7 +259,7 @@ test("is off on a phone whose browser closed the page during it, until somebody 
   let answer = held().check;
   const p = await start(browser, (route) => answer(route));
   await expect(p.camera.getByText(CHECKS)).toBeVisible({ timeout: 30_000 });
-  expect(await p.note()).toBe("busy");
+  expect(await p.note()).toBe("jspi");
   // As when there is no memory left: the page is gone, without a word to it.
   const url = p.camera.url();
   const gone = p.camera.waitForEvent("crash");
@@ -282,20 +288,31 @@ test("is off on a phone whose browser closed the page during it, until somebody 
   await p.ctx.close();
 });
 
+test("tries it once by itself when it went wrong in another build of ONNX Runtime", async ({ browser }) => {
+  const p = await start(browser, givesCheck, 0, "busy");
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  expect(p.checkDownloads()).toBe(1);
+  // The other build is still remembered, in case the phone gets that one again.
+  expect(await p.note()).toBe("busy");
+  await p.settings.click();
+  await expect(p.about).toHaveCount(0);
+  await p.ctx.close();
+});
+
 test("tries it again when somebody asks for that, and doesn't take a reload for a page that was closed", async ({
   browser,
 }) => {
   let answer = held().check;
   const p = await start(browser, (route) => answer(route));
   await expect(p.camera.getByText(CHECKS)).toBeVisible({ timeout: 30_000 });
-  expect(await p.note()).toBe("busy");
+  expect(await p.note()).toBe("jspi");
   await p.camera.reload();
   await expect(p.camera.getByText(CHECKS)).toBeVisible({ timeout: 30_000 });
   // Another page than this one left the note.
   await p.camera.goto("about:blank");
   answer = givesCheck;
   await p.ctx.addInitScript(() => {
-    if (!sessionStorage.getItem("e2e.left")) localStorage.setItem("knurl.check20", "busy");
+    if (!sessionStorage.getItem("e2e.left")) localStorage.setItem("knurl.check20", "jspi");
     sessionStorage.setItem("e2e.left", "yes");
   });
   await p.camera.goto(`/r/${p.code}/camera`);

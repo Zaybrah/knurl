@@ -1,6 +1,7 @@
 import type { RunModel } from "@knurl/detector-onnx";
 import manifest from "@knurl/detector-onnx/check-20.json";
 import { NoSuchModel } from "./modelFiles";
+import type { Build } from "./onnxRuntime";
 
 export const CHECK_URL = `/models/${manifest.file}`;
 
@@ -23,25 +24,34 @@ export type CheckProblem = "failed" | "gave-up" | "missing" | "off";
 /**
  * A browser that runs out of memory closes the page without a word, and may open it again. Then it would do the same once
  * more. So a note is kept while the check can be the cause, and when that is still there at the next start, it is off.
+ * It says in which build of ONNX Runtime that was: another one needs another amount of memory, so there it is tried once.
  */
 const KEY = "knurl.check20";
+/** From before there was more than one build, when it said nothing else. */
+const ASYNCIFY = "busy";
+const nameOf = (build: Build) => (build === "asyncify" ? ASYNCIFY : build);
 const note = {
-  isThere(): boolean {
+  names(): string[] {
     try {
-      return localStorage.getItem(KEY) !== null;
+      return (localStorage.getItem(KEY) ?? "").split(" ").filter(Boolean);
     } catch {
-      return false;
+      return [];
     }
   },
+  isThere(build: Build): boolean {
+    return this.names().includes(nameOf(build));
+  },
   /** Returns whether it is there now. */
-  set(on: boolean): boolean {
+  set(build: Build, on: boolean): boolean {
+    const others = this.names().filter((name) => name !== nameOf(build));
+    const names = on ? [...others, nameOf(build)] : others;
     try {
-      if (on) localStorage.setItem(KEY, "busy");
+      if (names.length > 0) localStorage.setItem(KEY, names.join(" "));
       else localStorage.removeItem(KEY);
     } catch {
       return false;
     }
-    return this.isThere();
+    return this.isThere(build);
   },
 };
 
@@ -56,6 +66,7 @@ export interface CheckModel {
 }
 /** From when it starts to load until it is closed. */
 interface Round {
+  build: Build;
   over: boolean;
   model: CheckModel | null;
   /** What it does now, or did last. Never fails. */
@@ -79,12 +90,24 @@ export class ExtraCheck {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
   private failedAt = -Infinity;
+  /** The build that `problem` is about, as far as the note goes. */
+  private noted: Build | null = null;
 
   constructor(
     private readonly load: (on: Backend) => Promise<CheckModel>,
     private readonly failed: (e: unknown) => void,
+    /** Which build of ONNX Runtime runs now. */
+    private readonly build: () => Build = () => "asyncify",
   ) {
-    if (note.isThere()) this.problem = "off";
+    this.readNote();
+  }
+
+  /** Once for each build. After that the note is this page's own, or that of another tab. */
+  private readNote(): void {
+    const build = this.build();
+    if (build === this.noted) return;
+    this.noted = build;
+    if (this.problem === null || this.problem === "off") this.says(note.isThere(build) ? "off" : null);
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -105,12 +128,14 @@ export class ExtraCheck {
   prepare(on: Backend): void {
     // A browser often closes a page that nobody sees, and the note would blame the check for that.
     if (document.visibilityState === "hidden") return;
+    this.readNote();
     if (this.round || this.leaving || (this.problem !== null && this.problem !== "failed")) return;
     if (performance.now() - this.failedAt < AGAIN_MS) return;
     // Without the note a phone could close the page again and again.
-    if (!note.set(true)) return this.says("gave-up");
+    const build = this.build();
+    if (!note.set(build, true)) return this.says("gave-up");
     const from = performance.now();
-    const round: Round = { over: false, model: null, work: Promise.resolve(), stop: null };
+    const round: Round = { build, over: false, model: null, work: Promise.resolve(), stop: null };
     this.round = round;
     this.within(START_MS, () => this.fails(new Error("it didn't start")));
     round.work = this.load(on).then(
@@ -149,7 +174,7 @@ export class ExtraCheck {
 
   /** Someone wants to try it once more on this phone. */
   tryAgain(): void {
-    note.set(false);
+    note.set(this.build(), false);
     this.says(null);
   }
 
@@ -162,7 +187,7 @@ export class ExtraCheck {
     this.round = this.loaded = null;
     round.stop?.(new Error("closed"));
     // Now, because the page itself may go.
-    note.set(false);
+    note.set(round.build, false);
     // It can't be stopped halfway. Until it is gone no other one is loaded.
     this.leaving = round;
     void round.work

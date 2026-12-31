@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CheckModel, ExtraCheck } from "./extraCheck";
 import { NoSuchModel } from "./modelFiles";
+import type { Build } from "./onnxRuntime";
 
 let kept: Map<string, string>;
 let page: { visibilityState: "visible" | "hidden" };
+/** The build of ONNX Runtime that the page uses. */
+let build: Build;
 beforeEach(() => {
   kept = new Map();
   page = { visibilityState: "visible" };
+  build = "asyncify";
   vi.stubGlobal("document", page);
   vi.useFakeTimers({ now: 1_000_000 });
   vi.stubGlobal("localStorage", {
@@ -56,6 +60,7 @@ function start() {
         });
       }),
     (e) => failures.push((e as Error).message),
+    () => build,
   );
   return { extra, loads, looks, released, failures, slowly: () => (holds = true) };
 }
@@ -271,6 +276,39 @@ describe("a page that the browser closed during it", () => {
     expect(later.loads).toHaveLength(1);
     // It happens again.
     expect(start().extra.current()).toBe("off");
+  });
+
+  it("tries it once more in another build of ONNX Runtime, and remembers each build where it happened", () => {
+    start().extra.prepare("wasm");
+    expect(start().extra.current()).toBe("off");
+    build = "jspi";
+    const other = start();
+    expect(other.extra.current()).toBeNull();
+    other.extra.prepare("wasm");
+    expect(other.loads).toHaveLength(1);
+    // It happens there too. Now neither of them tries it again, however often the build changes.
+    for (const now of ["jspi", "asyncify", "jspi"] as const) {
+      build = now;
+      expect(start().extra.current()).toBe("off");
+    }
+    const asked = start();
+    asked.extra.tryAgain();
+    expect(asked.extra.current()).toBeNull();
+    build = "asyncify";
+    expect(start().extra.current()).toBe("off");
+  });
+
+  it("goes by the build that the page really uses once it is chosen, and forgets only that one when it goes well", async () => {
+    start().extra.prepare("wasm");
+    // The page opens with the one build, and hears only then that it needs the other one.
+    const s = start();
+    expect(s.extra.current()).toBe("off");
+    build = "plain";
+    s.extra.prepare("wasm");
+    expect([s.extra.current(), s.loads.length]).toEqual([null, 1]);
+    await s.loads[0]!.ok();
+    s.extra.close();
+    expect(note()).toBe("busy");
   });
 
   it("also when that was while it looked, and not when it had been closed or had failed", async () => {
