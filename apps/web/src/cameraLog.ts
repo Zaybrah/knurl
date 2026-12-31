@@ -109,6 +109,27 @@ const numberOf = (numbers: Map<string, number>, id: string): number => {
 };
 
 /**
+ * The last check of the 20, and what people said after it. The camera is mostly sure of the 20 before anything is written
+ * down, and stays so for many games. So each log begins with it.
+ */
+export class LastCheck {
+  private notes: { note: TwentyNote; at: number }[] = [];
+
+  heard(note: TwentyNote, at: number): void {
+    // It only moved along.
+    if ("mm" in note && !("agrees" in note) && !note.sagged) return;
+    const isCheck = "agrees" in note || "none" in note;
+    this.notes = [...(isCheck ? [] : this.notes.slice(-4)), { note, at }];
+  }
+  all(): readonly { note: TwentyNote; at: number }[] {
+    return this.notes;
+  }
+  forget(): void {
+    this.notes = [];
+  }
+}
+
+/**
  * What the camera model saw and what this phone sent, so a mistake can be looked up afterwards. Only while the
  * player records, and only on this phone: it leaves it as a file the player saves. One JSON object per line; see
  * docs/camera-log.md. People share these files, so no pictures, names or room code, and no id of a game, a command, a
@@ -146,6 +167,7 @@ export class CameraLog {
     private readonly now: () => number = Date.now,
     private readonly maxBytes = MAX_LOG_BYTES,
     private readonly piece = { bytes: PIECE_BYTES, everyMs: STORE_EVERY_MS },
+    private readonly lastCheck = new LastCheck(),
   ) {
     this.work = pieces.list().then(
       (list) => {
@@ -174,6 +196,8 @@ export class CameraLog {
     this.update({ recording: true, quiet, problem: null });
     this.write({ type: "start", format: 2, ...about });
     this.writeLost();
+    for (const { note, at } of this.lastCheck.all())
+      this.writeTwenty(note, { ago: Math.max(0, Math.round(this.now() - at)) });
   }
 
   stop(): Promise<void> {
@@ -259,12 +283,21 @@ export class CameraLog {
 
   /** Whether the camera is sure which number is the 20: what a check found, or that someone said so. */
   twenty(n: TwentyNote): void {
+    this.lastCheck.heard(n, this.now());
+    this.writeTwenty(n);
+  }
+
+  /** `before`: how long before this log began. */
+  private writeTwenty(n: TwentyNote, before: { ago?: number } = {}): void {
     if (!this.state.recording) return;
     const slant = round(n.slant, 1);
-    if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : n.said, slant });
-    if ("none" in n) return this.write({ type: "twenty", what: "none", slant, why: n.none });
+    if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : n.said, slant, ...before });
+    if ("none" in n) return this.write({ type: "twenty", what: "none", slant, why: n.none, ...before });
     if (!("agrees" in n))
-      return this.write({ type: "twenty", what: n.sagged ? "sagged" : "follows", slant, mm: round(n.mm, 1) });
+      return this.write({
+        ...{ type: "twenty", what: n.sagged ? "sagged" : "follows", slant, mm: round(n.mm, 1) },
+        ...before,
+      });
     const { agrees, why, counts, kept, beside, mm, ms, loadMs, on } = n;
     this.write({
       ...{ type: "twenty", what: "check", slant, turned: n.turned.map((t) => t && round(t, 1)) },
@@ -274,6 +307,7 @@ export class CameraLog {
       ...(ms !== undefined && { ms }),
       ...(loadMs !== undefined && { loadMs }),
       ...(on !== undefined && { on }),
+      ...before,
     });
   }
 
