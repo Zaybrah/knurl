@@ -82,3 +82,5 @@ python train.py ... --turned --turned_most 45 --straight_sets blank1           #
 `gen.py ... --side` makes pictures as in a real game: the phone 30 to 50 degrees to the left or right of the board, one lamp from the side with long shadows, half of the time dark darts, often with a gold point, and darts close together. 1 in 8 of the pictures with darts is as dark and noisy as in a badly lit room. Without the option the pictures are the same as before.
 
 `KNURL_KEEP_GB` says how much disk space `render.py` and `real_boards/make.py` leave free. Without it that is 30 and 20 GB.
+
+`gen.py ... --grey` makes boards that lay outside for years: grey instead of black, also around the double ring, with pale rings that are gone in places, on grass, leaves or gravel. A set of those, with `choose_steady.py --each`, keeps out a round that no longer finds such boards.

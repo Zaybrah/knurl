@@ -1,10 +1,12 @@
-"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed> [--name folder] [--worn] [--side] [--rings mixed|blank]
+"""Made-up boards and scenes for the dart detector. usage: gen.py <train|check> <boards> <pictures> <seed> [--name folder] [--worn] [--side] [--grey] [--rings mixed|blank]
 
 Writes board and wall textures and one scene per picture; render.py (Blender) makes the pictures. Names and logos are
 made up. The check set has its own names, fonts, flight shapes and colours, so it isn't what the model trained on.
 --worn: more worn, cracked and empty boards, more views from the side, and flights that hide their own tip.
 --side: a phone about 30 to 50 degrees to the left or right of the board and a lamp from the side, so long shadows; often dark
 darts with a gold point on dark segments, and darts close together. 1 in 8 of the pictures with darts is dark and noisy.
+--grey: boards that lay outside for years: grey instead of black, also around the double ring, pale rings that are gone in
+places, and grass, leaves or gravel around them. For choosing a round.
 --rings mixed: other number rings: small numbers on tabs or at the edge with large letters beside them, printed, level or
 coloured numbers. --rings blank: numbers that can't be read, or none at all. Without it the boards are the same as before.
 """
@@ -16,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 OUT = os.environ.get("KNURL_MADE_UP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../knurl-work/synth")).replace("\\", "/") + "/"
 ap = argparse.ArgumentParser()
 ap.add_argument("kind", choices=["train", "check"]); ap.add_argument("boards", type=int); ap.add_argument("pictures", type=int); ap.add_argument("seed", type=int)
-ap.add_argument("--name"); ap.add_argument("--worn", action="store_true"); ap.add_argument("--side", action="store_true"); ap.add_argument("--rings", choices=["mixed", "blank"])
+ap.add_argument("--name"); ap.add_argument("--worn", action="store_true"); ap.add_argument("--side", action="store_true"); ap.add_argument("--grey", action="store_true"); ap.add_argument("--rings", choices=["mixed", "blank"])
 args = ap.parse_args()
 kind, n_boards, n_pics, seed, WORN = args.kind, args.boards, args.pictures, args.seed, args.worn
 NAME = args.name or kind
@@ -172,6 +174,18 @@ def dry(im):
     return im * (1 - m) + np.array((176, 158, 126), np.float32) * m
 
 
+def bleached(im, band):
+    """The dark segments turn grey, the light ones lose their colour, and the rings fade, most on one side of the board."""
+    odd = (SEC % 2 == 1) & (RAD > 16); field = RAD <= 170; soft = lambda cell: np.clip(noise(cell, .35) + .5, 0, 1)
+    k = (U(.45, .85) + .25 * (soft(40) - .5) + .15 * (soft(4) - .5))[..., None]; grey = colour(pick([(122, 122, 116), (108, 110, 108), (134, 128, 116)]), 7)
+    im = np.where((field & ~odd & ~band)[..., None], im * (1 - k) + grey * k, im)
+    k = (U(.1, .45) * soft(50))[..., None]; im = np.where((field & odd & ~band)[..., None], im * (1 - k) + np.array((188, 178, 150), np.float32) * k, im)
+    a = U(0, 6.28); way = np.clip((dx * math.cos(a) + dy * math.sin(a)) / 170 * .5 + .5, 0, 1); k = np.clip(U(.1, .4) + U(.2, .65) * way * (.6 + .8 * soft(12)), 0, .92)[..., None]
+    im = np.where(band[..., None], im * (1 - k) + np.array((176, 166, 146), np.float32) * k, im)
+    k = np.clip(U(.45, .95) + .3 * (soft(30) - .5), 0, 1)[..., None]; pale = colour(pick([(158, 156, 146), (176, 168, 148), (138, 140, 136)]), 8)
+    return np.where(((RAD > 170) & (RAD < U(196, 212)))[..., None], im * (1 - k) + pale * k, im)
+
+
 def board(i):
     stamp.font = None
     dark = colour(pick([(22, 21, 22), (34, 32, 31), (48, 45, 42), (26, 26, 34)]), 4)
@@ -207,8 +221,10 @@ def board(i):
         cv2.polylines(im, [np.int32(pts)], False, tuple(float(v) for v in dark * .8 + 50), 1, cv2.LINE_AA)
     if worn: im = dry(im)
     if WORN and rng.random() < 1 / 3: im = cracks(im, rng.random() < .5)
+    if args.grey: im = bleached(im, band)
     # Surround.
     surround = 0 if rng.random() < .38 else U(300, 345)
+    if args.grey: surround = 0
     if surround:
         sc = colour(pick([(20, 20, 21), (24, 24, 26), (160, 24, 32), (26, 46, 120), (30, 90, 60), (90, 90, 94), (140, 96, 58), (225, 225, 222)], [.36, .18, .12, .1, .06, .07, .06, .05]), 8)
         m = RAD > 226; im[m] = sc + (noise(2, 3) + noise(80, 5))[m][:, None]
@@ -252,6 +268,17 @@ def board(i):
     cv2.imwrite(f"{OUT}{NAME}/board{i:04d}.jpg", np.clip(im, 0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
     out = {"surround": surround, "rim": [float(v) / 255 for v in dark], "gloss": U(.35, .95)}
     return {**out, "ring": ring_kind} if ring_kind else out
+
+
+def ground(i):
+    """What a board outside lies on: thousands of blades, leaves or stones in a few colours, light and dark right beside each other."""
+    n = 1000; what = pick(["grass", "leaves", "gravel"], [.5, .25, .25]); tint = {"grass": [(96, 116, 48), (150, 132, 78), (62, 78, 34), (176, 158, 104)], "leaves": [(150, 92, 44), (110, 70, 36), (178, 132, 66), (74, 60, 36)], "gravel": [(150, 146, 138), (108, 106, 102), (186, 180, 168), (84, 82, 80)]}[what]
+    im = np.ones((n, n, 3), np.uint8) * np.array((34, 32, 24), np.uint8); count = {"grass": 26000, "leaves": 5200, "gravel": 9000}[what]
+    for _ in range(count):
+        x, y, a = int(U(0, n)), int(U(0, n)), U(0, 6.28); c = tuple(float(v) for v in np.clip(colour(pick(tint), 12) * U(.35, 1.35), 0, 255))
+        if what == "grass": m = U(8, 34); cv2.line(im, (x, y), (int(x + m * math.cos(a)), int(y + m * math.sin(a))), c, int(U(1, 3)), cv2.LINE_AA)
+        else: r = U(5, 13) if what == "leaves" else U(3, 9); cv2.ellipse(im, (x, y), (int(r), int(r * U(.4, .9))), math.degrees(a), 0, 360, c, -1, cv2.LINE_AA)
+    cv2.imwrite(f"{OUT}{NAME}/wall{i:03d}.jpg", im[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 90])
 
 
 def wall(i):
@@ -370,6 +397,6 @@ if n_boards == 0:  # only loose print, to paste around the board in the DeepDart
     print("tiles", n_pics); sys.exit()
 boards = [board(i) for i in range(n_boards)]
 walls = max(6, n_boards // 6)
-for i in range(walls): wall(i)
+for i in range(walls): (ground if args.grey else wall)(i)
 json.dump([(scene_from_the_side if args.side else scene)(i, boards, walls) for i in range(n_pics)], open(f"{OUT}{NAME}/scenes.json", "w"))
 print(NAME, n_boards, "boards", walls, "walls", n_pics, "scenes")

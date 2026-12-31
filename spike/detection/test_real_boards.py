@@ -23,6 +23,14 @@ MM = calibration_points_mm()
 CAL = MM * 1.5 + 320
 
 
+def test_no_set_may_lose_boards_when_every_set_counts():
+    """Two sets: round 1 has more darts, but loses 5% of the boards of the second set. Together that is under 1%."""
+    each = {0: [(400, 40, 30, 2000, 0, 2000), (90, 5, 5, 200, 0, 200)], 1: [(440, 40, 30, 2000, 0, 2000), (95, 5, 5, 190, 0, 200)]}
+    found = {e: tuple(map(sum, zip(*v))) for e, v in each.items()}
+    assert choose(found) == 1 and choose(found, each) == 0
+    assert choose(found, each, [.01, .06]) == 1, "a set of hard boards can have its own limit"
+
+
 def test_without_turned_the_random_views_are_the_same():
     """The first number drawn is the angle, as it was."""
     for seed in range(20):
