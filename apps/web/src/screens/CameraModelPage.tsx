@@ -402,6 +402,7 @@ export function CameraModelPage({
                 )}
                 {!game && !doubtsTwenty && (
                   <>
+                    {(status === "no-board" || (status === "starting" && !checks)) && <p>{LIGHT_SIDE}</p>}
                     <Aim
                       status={status}
                       hints={drawn.hints}
@@ -409,7 +410,9 @@ export function CameraModelPage({
                       lightTip={lightTip}
                       onPutAway={() => turnLightTip(false)}
                     />
-                    {!testEvening && <p className="camera-reminder">Experimental: check every turn.</p>}
+                    {!testEvening && status === "ready" && (
+                      <p className="camera-reminder">Experimental: check every turn.</p>
+                    )}
                   </>
                 )}
               </>
@@ -648,6 +651,8 @@ const AIM_TEXT: Partial<Record<ShownStatus, string>> = {
   starting: "Getting the camera ready. The first time, this downloads about 31 MB.",
 };
 const CHECKS = "Checking which number is the 20.";
+/** Only while people still place the phone. One that already sees the board shouldn't be moved for it. */
+const LIGHT_SIDE = "Does the light come from one side? Put the phone on that side.";
 
 interface Aiming {
   status: ShownStatus;
