@@ -2357,6 +2357,15 @@ button.board-row {
   font-size: 28px;
   line-height: 34px;
 }
+/* So that the row with the settings is still in view on the smallest phones, under four texts. */
+@media (orientation: portrait) and (max-height: 600px) {
+  .camera-model[data-state="aiming"] {
+    --pic-gap: var(--k-space-2);
+  }
+  .camera-model[data-state="aiming"] .camera-side {
+    gap: var(--row-gap);
+  }
+}
 @media (orientation: landscape) and (max-height: 500px) {
   /* No room beside so small a picture, but for what an answer would do, which the buttons don't say, and for which darts
      weren't added. */
