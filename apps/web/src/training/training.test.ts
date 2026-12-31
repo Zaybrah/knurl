@@ -7,6 +7,7 @@ import {
   eveningMeta,
   eveningTitle,
   has,
+  letter,
   linkUntil,
   megabytes,
   phoneText,
@@ -67,6 +68,7 @@ describe("the words on the page", () => {
   it("says which phones are only for testing, and until when a link works", () => {
     expect(testPhonesText(evening)).toBeNull();
     expect(testPhonesText({ phones: [4, 9], testPhones: [9] })).toBe("Phone B: only for testing");
+    expect([0, 25, 26, 27, 51, 52].map(letter)).toEqual(["A", "Z", "AA", "AB", "AZ", "BA"]);
     expect(testPhonesText({ phones: [4, 9], testPhones: [4, 9] })).toBe("Phones A and B: only for testing");
     expect(linkUntil(at(28, 20, 14), NOW)).toBe("Mon 28 December, 20:14");
   });

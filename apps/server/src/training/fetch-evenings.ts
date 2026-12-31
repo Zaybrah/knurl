@@ -72,7 +72,8 @@ export const ALLOWED_FILE = "visitors-allowed.txt";
 const LISTS = ["pictures.jsonl", "logs.jsonl"] as const;
 /** In both folders of an evening that is partly only for testing: which phone is where. */
 const SPLIT_FILE = "split.jsonl";
-const letter = (i: number) => String.fromCharCode(65 + i);
+const letter = (i: number): string =>
+  (i < 26 ? "" : letter(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 // The server isn't trusted to choose what is written or deleted here: it can be another one than someone thinks.
 /** An evening, as the server names it. It becomes part of a path. */
 const ID = /^[0-9a-f]{12}$/;
@@ -134,51 +135,14 @@ export async function fetchEvenings(o: Options): Promise<void> {
     : ({} as Record<string, Fetched>);
   const save = () => writeWhole(statePath, `${JSON.stringify(state, null, 2)}\n`);
   let fetched = 0;
-  for (const e of [...evenings].reverse()) {
-    const had = state[e.id];
-    if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) continue;
-    // Fewer than there should be: the server lost something, and what is here is worth more.
-    const keep = async (had: Fetched) => {
-      const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
-      const rest = await takeBack(folder, e.id, had, e.takenBack, say);
-      const left = rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
-      if (left) state[e.id] = { ...left, files, removed };
-      else delete state[e.id];
-      await save();
-      if (!left) return;
-      say(`The server has lost something of this evening, so the copy here stays: ${left.line}`);
-      if (left.phones.some((p) => isTest(left, p) && !e.testOnly && !tests.includes(p)))
-        say("Some of it may be used for training now, but not here: it stays in the folder for testing");
-    };
-    if (had && e.files < had.files - (e.removed - had.removed)) {
-      await keep(had);
-      continue;
-    }
-    // What someone deleted goes at once.
-    if (e.going && !going && !(had && e.removed > had.removed)) {
-      say(`${when(e)} · can still get more, so not fetched yet`);
-      continue;
-    }
-    const res = await ask(`evenings/${e.id}/file`);
-    // It can have changed since the list.
-    const version = Number(res.headers.get("knurl-version"));
-    const files = unzip(Buffer.from(await res.arrayBuffer()));
-    checkNames(files, e.id);
-    if (had && !hasAll(e, files)) {
-      await keep(had);
-      continue;
-    }
-    await put(folder, e.id, files);
-    const line = lineOf(when(e), files);
-    const { testOnly, testPhones, files: count, removed, takenBack, phones, visitors } = e;
-    state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
-    if (visitors) state[e.id]!.visitors = true;
-    // After each one: the next can fail.
-    await save();
-    say(line);
-    fetched++;
-  }
-  for (const id of Object.keys(state).filter((id) => !evenings.some((e) => e.id === id))) {
+  // What went wrong at one evening is said at the end, and stops nothing at the others. Visitors decide what is in theirs.
+  const failed: string[] = [];
+  const each = async (about: string, work: () => Promise<void>) => {
+    await work().catch((e: unknown) => {
+      failed.push(`${about}: ${e instanceof Error ? e.message : String(e)}`);
+    });
+  };
+  const follow = async (id: string) => {
     const had = state[id]!;
     const { line } = had;
     const deleted = gone.find((g) => g.id === id);
@@ -201,7 +165,61 @@ export async function fetchEvenings(o: Options): Promise<void> {
             : `The owner deleted this evening on the server. The copy is still here (--delete-copies): ${left.line}`,
         );
     }
-  }
+  };
+  // Before anything is fetched: that takes long, and can fail.
+  for (const id of Object.keys(state).filter((id) => !evenings.some((e) => e.id === id)))
+    await each(state[id]!.line, () => follow(id));
+  const update = async (e: Listed) => {
+    let had = state[e.id];
+    // The owner has to look again. That holds for a copy too, also when no new one can be fetched now.
+    if (had?.visitors && e.testOnly && !had.testOnly) {
+      had = { ...(await toTestOnly(folder, e.id, had, had.phones, say)), testOnly: true };
+      state[e.id] = had;
+      await save();
+    }
+    if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
+    // Fewer than there should be: the server lost something, and what is here is worth more.
+    const keep = async (had: Fetched) => {
+      const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
+      const rest = await takeBack(folder, e.id, had, e.takenBack, say);
+      const left = rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
+      if (left) state[e.id] = { ...left, files, removed };
+      else delete state[e.id];
+      await save();
+      if (!left) return;
+      say(`The server has lost something of this evening, so the copy here stays: ${left.line}`);
+      if (left.phones.some((p) => isTest(left, p) && !e.testOnly && !tests.includes(p)))
+        say("Some of it may be used for training now, but not here: it stays in the folder for testing");
+    };
+    if (had && e.files < had.files - (e.removed - had.removed)) {
+      await keep(had);
+      return;
+    }
+    // What someone deleted goes at once.
+    if (e.going && !going && !(had && e.removed > had.removed)) {
+      say(`${when(e)} · can still get more, so not fetched yet`);
+      return;
+    }
+    const res = await ask(`evenings/${e.id}/file`);
+    // It can have changed since the list.
+    const version = Number(res.headers.get("knurl-version"));
+    const files = unzip(Buffer.from(await res.arrayBuffer()));
+    checkNames(files, e.id);
+    if (had && !hasAll(e, files)) {
+      await keep(had);
+      return;
+    }
+    await put(folder, e.id, files);
+    const line = lineOf(when(e), files);
+    const { testOnly, testPhones, files: count, removed, takenBack, phones, visitors } = e;
+    state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
+    if (visitors) state[e.id]!.visitors = true;
+    // After each one: the next can fail.
+    await save();
+    say(line);
+    fetched++;
+  };
+  for (const e of [...evenings].reverse()) await each(when(e), () => update(e));
   // Also without any: when it isn't there, nobody knows what is allowed.
   await writeWhole(join(folder, ALLOWED_FILE), await allowed(folder, state));
   await writeWhole(
@@ -211,7 +229,9 @@ export async function fetchEvenings(o: Options): Promise<void> {
       .sort()
       .join("\n")}\n`,
   );
-  say(fetched === 0 ? "Nothing new." : `${fetched} new or changed, in ${folder}`);
+  if (fetched > 0 || failed.length === 0)
+    say(fetched === 0 ? "Nothing new." : `${fetched} new or changed, in ${folder}`);
+  if (failed.length > 0) throw new Error(`${many(failed.length, "evening")} went wrong:\n${failed.join("\n")}`);
 }
 
 const LOST = "Not on the server any more, but nobody deleted it there, so the copy stays";
@@ -315,7 +335,8 @@ async function takeBack(
     .filter((i) => i >= 0)
     .map(letter);
   // Files don't have the server's number of a picture, so this one can't be found here.
-  if (since.some(({ phone }) => phone === 0))
+  const isSingle = since.some(({ phone }) => phone === 0);
+  if (isSingle)
     say(`One or more single pictures of this evening were deleted on the server, and are still here: ${had.line}`);
   const isGone = (name: string) => gone.some((l) => isOf(name, l));
   const left = new Map<string, Buffer>();
@@ -342,7 +363,9 @@ async function takeBack(
       left.delete(name);
   if (gone.length > 0) say(`Phone ${gone.join(" and ")} was deleted on the server, and now here too: ${had.line}`);
   if (full.length === 0) return null;
-  return { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
+  const rest = { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
+  // Perhaps because there is a person in it. Then none of it may be used, as long as nobody can say which one it is.
+  return isSingle && had.visitors ? toTestOnly(folder, id, rest, rest.phones, say) : rest;
 }
 
 /**
@@ -395,7 +418,7 @@ async function toTestOnly(
     }
     say(
       had.visitors
-        ? `Has to be looked at again, so the copy here isn't for training now: ${had.line}`
+        ? `The copy here isn't for training now: ${had.line}`
         : `Phone ${letters.join(" and ")} is only for testing now, and so is the copy here: ${had.line}`,
     );
   }

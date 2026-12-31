@@ -215,6 +215,8 @@ export function TrainingPictures({
       ))}
     </div>
   );
+  /** Every picture of the evening is on the page. Before that nobody can have looked at all of them. */
+  const showsAll = filter === "all" && shown.length <= count;
   const phoneLetter = typeof filter === "number" ? letter(phones.indexOf(filter)) : null;
   return (
     <>
@@ -297,11 +299,17 @@ export function TrainingPictures({
                 <input
                   type="checkbox"
                   checked={data.visitors.looked}
-                  disabled={busy}
+                  disabled={busy || (!data.visitors.looked && !showsAll)}
+                  aria-describedby="training-looked"
                   onChange={(e) => void mark(e.target.checked)}
                 />{" "}
                 Looked at: the rest may be used for training
               </label>
+              <p className="muted" id="training-looked">
+                {!data.visitors.looked &&
+                  !showsAll &&
+                  `You can tick this when ${filter === "all" ? "all pictures are shown" : `"All pictures" is chosen and they are all shown`}.`}
+              </p>
             </div>
           )}
         </>

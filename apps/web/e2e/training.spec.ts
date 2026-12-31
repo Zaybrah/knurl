@@ -378,6 +378,11 @@ test.describe("on a server with a code", () => {
     const looked = page.getByLabel("Looked at: the rest may be used for training");
     await expect(looked).not.toBeChecked();
     await shot(page, "visitors-evening");
+    // Not while only a part of the pictures is on the page.
+    await page.getByLabel("Show", { exact: true }).selectOption({ label: "Phone A (3)" });
+    await expect(looked).toBeDisabled();
+    await expect(page.getByText('You can tick this when "All pictures" is chosen')).toBeVisible();
+    await page.getByLabel("Show", { exact: true }).selectOption({ label: "All pictures (3)" });
     // One comes in that isn't on the page.
     expect(await sendPicture(visitor, at, jpeg)).toBe(201);
     await looked.click();
