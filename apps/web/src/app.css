@@ -1168,6 +1168,17 @@ button.board-row {
   gap: calc(var(--k-u) * 24);
   align-items: start;
 }
+.setup-bull {
+  display: grid;
+  gap: var(--k-space-2);
+}
+.tv-setup .setup-pair--legs {
+  grid-template-columns: 1fr auto;
+}
+/* That column is full there. */
+.tv-setup .setup-bull__how {
+  display: none;
+}
 .tv-setup .setup-players {
   grid-area: players;
   /* The players at the top, the room's QR code at the bottom of the column. */
@@ -2021,6 +2032,10 @@ button.board-row {
 .camera-model[data-state="playing"] .camera-screen {
   height: calc(100dvh - var(--pad-top) - var(--pad-bottom) - var(--settings) - var(--row-gap));
   grid-template-rows: auto auto auto minmax(220px, 1fr) auto;
+}
+/* On its side the list stands beside it, and is higher: the name stays near the status. */
+.camera-model[data-bull] .camera-top {
+  align-self: start;
 }
 /* The list has its own height, and the page can be longer than the screen. */
 .camera-model[data-bull] .camera-screen {

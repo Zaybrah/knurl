@@ -23,6 +23,7 @@ import { BoardChoice } from "../components/BoardChoice";
 import { boardQuestion } from "../components/BoardQuestionBox";
 import { isFinal, RoomUnavailable } from "../components/RoomUnavailable";
 import { Seg } from "../components/Seg";
+import { throwsForBull } from "../bullTexts";
 import { TakeOut } from "../components/TakeOut";
 import { BullChoice } from "../components/ThrowForBull";
 import { TotalPad } from "../components/TotalPad";
@@ -355,8 +356,11 @@ export function Remote({ code }: { code: string }) {
                   </Button>
                   {game.log.config.players.length > 1 && (
                     <p className="muted">
-                      {game.kind === "checkout" ? "New finishes" : "Same game"}, {game.log.config.players[1]} throws
-                      first. Or set up a new one below.
+                      {game.kind === "checkout" ? "New finishes" : "Same game"},{" "}
+                      {throwsForBull(game.log.config)
+                        ? "and you throw for the bull first"
+                        : `${game.log.config.players[1]!} throws first`}
+                      . Or set up a new one below.
                     </p>
                   )}
                 </>

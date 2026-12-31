@@ -63,6 +63,8 @@ export function visitEnds() {
   /** The last turn that began after one of the other home, with nothing that waited for it. */
   let began: number | null = null;
   let heard = false;
+  /** The round, while people throw for the bull. */
+  let bull: string | null = null;
   /**
    * `early`: nobody has thrown in the turn that begins, so a dart that this one counted since the visit before is missing.
    * `landing`: one that it is only just beginning to see is of the turn that begins.
@@ -96,12 +98,14 @@ export function visitEnds() {
     received: (m: ServerMessage) => {
       if (m.type === "welcome") [me, myBoard] = [m.clientId, m.board];
       if (m.type !== "state") return;
-      const [before, wasHeld] = [now, held];
+      const [before, wasHeld, bullBefore] = [now, held, bull];
       now = m.game && turnOf(m.game);
+      bull = m.bull && !m.game ? `${m.bull.id} ${m.bull.round}` : null;
       held = m.held?.turn;
       if (now?.game !== before?.game) over = past = null;
-      // A dart that was thrown just before it isn't for this game, also when the camera needs one more look to count it.
-      if (heard && now && now.game !== before?.game) for (const c of counts) c.newGame?.();
+      // A dart that was thrown just before it isn't for this game or this round for the bull, also when the camera needs one more look to count it.
+      const begins = now ? now.game !== before?.game : bull !== null && bull !== bullBefore;
+      if (heard && begins) for (const c of counts) c.newGame?.();
       heard = true;
       if (!now || !before || now.game !== before.game) return;
       if (isAway(before) && m.cause?.command.type !== "undo") {

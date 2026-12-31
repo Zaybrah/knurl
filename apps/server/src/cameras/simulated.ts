@@ -44,8 +44,15 @@ export interface Report {
 const visible = (c: SimulatedCamera, t: number) => !(c.blind ?? []).some((b) => t >= b.from && t < b.to);
 
 /** What a camera sends during a visit: its frames go through the real TurnTracker. */
-export function reportsOf(c: SimulatedCamera, darts: Thrown[], until: number, jitter = () => 0): Report[] {
-  const tracker = new TurnTracker();
+export function reportsOf(
+  c: SimulatedCamera,
+  darts: Thrown[],
+  until: number,
+  jitter = () => 0,
+  /** How many darts it reports in the visit at most. */
+  most = 3,
+): Report[] {
+  const tracker = new TurnTracker({ maxDartsPerTurn: most });
   const out: Report[] = [];
   // The page was open before the visit, and saw the empty board.
   for (let i = 0; i < 10; i++) tracker.update({ boardFound: true, darts: [] });
@@ -59,9 +66,9 @@ export function reportsOf(c: SimulatedCamera, darts: Thrown[], until: number, ji
       ...(c.falseTips ?? []).filter((f) => f.from <= t && t < f.to),
     ]
       .map((p) => ({ boardX: p.x + jitter() * 0.3, boardY: p.y + jitter() * 0.3, confidence: p.confidence }))
-      // As the detector does: the three strongest.
+      // As the detector does: the strongest.
       .sort((a, b) => b.confidence - a.confidence)
-      .slice(0, 3)
+      .slice(0, most)
       .map((p) => ({ ...p, segment: segmentAt(p.boardX, p.boardY) }));
     for (const e of tracker.update({ boardFound, darts: tips })) {
       if (e.type !== "dart") continue;

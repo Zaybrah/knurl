@@ -2,6 +2,7 @@ import { gameTie, isComputer, playerStats, type GameState, type HeatPoint, type 
 import { Board } from "@knurl/ui";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
+import { throwsForBull } from "../bullTexts";
 import { currentTurn, oneDecimal } from "../format";
 import { GameResult } from "./GameResult";
 import { statsPath } from "../routes";
@@ -124,7 +125,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
           {game.kind === "checkout"
             ? `A rematch deals 10 new finishes${game.log.config.players.length > 1 ? `, and ${game.log.config.players[1]} throws first` : ""}.`
             : game.log.config.players.length > 1
-              ? `In a rematch, ${game.log.config.players[1]} throws first.`
+              ? `In a rematch, ${throwsForBull(game.log.config) ? "you throw for the bull" : `${game.log.config.players[1]} throws`} first.`
               : "Rematch to play the same game again."}
         </p>
       </section>

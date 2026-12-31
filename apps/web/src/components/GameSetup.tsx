@@ -95,12 +95,15 @@ export function GameSetup({
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
   const [legs, setLegs] = useState(previous?.legs ?? 1);
+  const [forBull, setForBull] = useState(previous !== undefined && "bull" in previous && previous.bull === true);
   const [rows, setRows] = useState<Row[]>(() => rowsFrom(previous));
   const [picks, setPicks] = useState<Picks>(new Map());
   // Kept while the computer is out of the game, for when it comes back.
   const [average, setAverage] = useState(() => averageFrom(previous));
   const isMatch = play === "match";
   const people = rows.filter(isPerson);
+  // Not yet with the computer or between two homes.
+  const canThrowForBull = isMatch && !homes && people.length > 1 && !computerIn(rows);
 
   const { load } = useJson<{ games: GameItem[] }>(code ? roomGamesUrl(code) : null);
   const key = (n: string) => n.trim().toLocaleLowerCase("en");
@@ -139,6 +142,8 @@ export function GameSetup({
     if (!who) return;
     const names = who.players;
     const at = who.boards && { boards: who.boards };
+    // Rows without a name don't play.
+    const bull = forBull && canThrowForBull && names.length > 1 && { bull: true as const };
     onStart({
       type: "game.start",
       config:
@@ -149,8 +154,8 @@ export function GameSetup({
               ? { kind: "checkout", players: names, range, rounds: 10, seed: newSeed(), legs: 1, ...at }
               : { kind: "clock", players: names, mode: clockMode, legs, ...at }
           : game === "cricket"
-            ? { kind: "cricket", ...who, mode, legs }
-            : { kind: "x01", ...who, startScore: game, outMode, inMode, legs },
+            ? { kind: "cricket", ...who, mode, legs, ...bull }
+            : { kind: "x01", ...who, startScore: game, outMode, inMode, legs, ...bull },
     });
   };
 
@@ -266,40 +271,56 @@ export function GameSetup({
             />
           </>
         )}
-        {/* Bob's 27 is always one leg. */}
-        {!singleLeg && (
-          <div className="stack" style={{ gap: "var(--k-space-2)" }}>
-            <span className="label" id="legs-label">
-              Legs
-            </span>
-            <div
-              className="player-row"
-              style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}
-            >
-              <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
-                {legs === 1 ? "Single leg" : `First to ${legs}`}
+        <div className="setup-pair setup-pair--legs">
+          {/* Bob's 27 is always one leg. */}
+          {!singleLeg && (
+            <div className="stack" style={{ gap: "var(--k-space-2)" }}>
+              <span className="label" id="legs-label">
+                Legs
               </span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Fewer legs"
-                disabled={legs <= 1}
-                onClick={() => setLegs(legs - 1)}
+              <div
+                className="player-row"
+                style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}
               >
-                <Minus aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="More legs"
-                disabled={legs >= MAX_LEGS}
-                onClick={() => setLegs(legs + 1)}
-              >
-                <Plus aria-hidden="true" />
-              </button>
+                <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
+                  {legs === 1 ? "Single leg" : `First to ${legs}`}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Fewer legs"
+                  disabled={legs <= 1}
+                  onClick={() => setLegs(legs - 1)}
+                >
+                  <Minus aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="More legs"
+                  disabled={legs >= MAX_LEGS}
+                  onClick={() => setLegs(legs + 1)}
+                >
+                  <Plus aria-hidden="true" />
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+          {canThrowForBull && (
+            <div className="setup-bull">
+              <Seg
+                label="Throw for the bull"
+                value={forBull ? "yes" : "no"}
+                onChange={(v) => setForBull(v === "yes")}
+                options={[
+                  { value: "no", label: "No" },
+                  { value: "yes", label: "Yes" },
+                ]}
+              />
+              {forBull && <p className="muted setup-bull__how">One dart each. The closest to the middle starts.</p>}
+            </div>
+          )}
+        </div>
       </div>
       <div className="setup-part setup-players">
         <div className="stack" style={{ gap: "var(--k-space-2)" }}>

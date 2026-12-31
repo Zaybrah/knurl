@@ -65,6 +65,29 @@ it("tells the model about a new game, because what is in the board is from befor
   expect(calls).toEqual(["over", "new game", "new game"]);
 });
 
+it("and about each round for the bull, and the game after it", () => {
+  const calls: string[] = [];
+  const ends = visitEnds();
+  ends.follow({ visitOver: () => {}, visitBack: () => {}, newGame: () => calls.push("new") });
+  const bull = (id: string, round: number) =>
+    ends.received({ type: "state", seq: 1, game: null, bull: { id, round } } as unknown as ServerMessage);
+  ends.received(state(3, "throw"));
+  bull("b1", 0);
+  expect(calls.splice(0)).toEqual(["new"]);
+  bull("b1", 0);
+  expect(calls.splice(0)).toEqual([]);
+  bull("b1", 1);
+  expect(calls.splice(0)).toEqual(["new"]);
+  ends.received(state(0, "game.start", "remote", "g2"));
+  expect(calls.splice(0)).toEqual(["new"]);
+  // A page that is opened meanwhile has seen nothing yet.
+  const late: string[] = [];
+  const other = visitEnds();
+  other.follow({ visitOver: () => {}, visitBack: () => {}, newGame: () => late.push("new") });
+  other.received({ type: "state", seq: 1, game: null, bull: { id: "b1", round: 0 } } as unknown as ServerMessage);
+  expect(late).toEqual([]);
+});
+
 it("gives the darts back when that is undone, and only then", () => {
   const { ends, calls } = setUp();
   ends.received(state(1, "takeout"));

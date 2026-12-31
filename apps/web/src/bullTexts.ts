@@ -1,5 +1,6 @@
 import type { Bull } from "@knurl/protocol";
-import { BOARD, BULL_APART_MM } from "@knurl/rules";
+import { BOARD, BULL_APART_MM, DARTS_PER_TURN } from "@knurl/rules";
+import type { GameConfig } from "@knurl/rules";
 import type { PhoneText } from "./askFirst";
 
 /** Where people are while they throw for the bull. "hand": no camera measures, so nobody knows who has thrown. */
@@ -7,6 +8,9 @@ export type BullStep = "measures" | "hand" | "asks" | "clears" | "starts";
 
 export const bullStep = (b: Bull): BullStep =>
   b.starts !== undefined ? "starts" : b.asks ? "asks" : b.clears ? "clears" : b.measures ? "measures" : "hand";
+
+/** Whether a rematch begins with a throw for the bull again. */
+export const throwsForBull = (config: GameConfig): boolean => "bull" in config && config.bull === true;
 
 const listed = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
@@ -19,9 +23,16 @@ export function brassPlayers(b: Bull): readonly number[] {
   return b.asks ?? (b.up === undefined ? [] : [b.up]);
 }
 
-/** Without a camera, and after a tap: then they can be the ones that were wrong. */
+/** These are almost equally close. Otherwise it asks because the cameras don't agree, or saw a dart too many. */
+function isClose(b: Bull): boolean {
+  const mm = (b.asks ?? []).map((p) => b.distances[p] ?? Infinity);
+  return Math.max(...mm) - Math.min(...mm) < BULL_APART_MM;
+}
+
+/** Not without a camera, after a tap, or after a dart too many: then they can stand beside the wrong names. */
 export function showsDistances(b: Bull): boolean {
   const step = bullStep(b);
+  if (step === "asks") return isClose(b);
   return step !== "hand" && !(step === "starts" && b.measured !== true);
 }
 
@@ -37,7 +48,7 @@ export function afterName(b: Bull, player: number): string {
 }
 
 const CLOSEST = "The closest to the middle starts.";
-export const TAP_CLOSEST = "Tap who was closest.";
+const TAP_CLOSEST = "Tap who was closest.";
 /**
  * When no camera saw a dart, the next one gets the wrong name, and the screens ask somebody to throw who has thrown already.
  * With two darts of that player the camera would decide between those.
@@ -49,12 +60,8 @@ type Where = "remote" | "phone" | "here";
 const pressClosest = (where: Where) =>
   where === "here" ? "Press who was closest below." : `Tap who was closest on the ${where}.`;
 
-/** Why it asks. It also does when the cameras don't agree, or when they saw a dart too many. */
-function whyAsks(b: Bull): string {
-  const mm = b.asks!.map((p) => b.distances[p] ?? Infinity);
-  const isClose = Math.max(...mm) - Math.min(...mm) < BULL_APART_MM;
-  return isClose ? `${namesOf(b, b.asks!)} are almost equally close.` : "The camera isn't sure.";
-}
+const whyAsks = (b: Bull): string =>
+  isClose(b) ? `${namesOf(b, b.asks!)} are almost equally close.` : "The camera isn't sure.";
 
 /** Who throw again, and why. */
 function whyAgain(b: Bull): string {
@@ -97,8 +104,8 @@ export function bullOnRemote(b: Bull): { title: string; line: string | null; lab
     return { title, line: null, label: ["Not right?", TAP_CLOSEST], live: `${title}.` };
   }
   if (step === "asks") {
-    const line = `${whyAsks(b)} Tap who was closest, or throw again.`;
-    return { title: "Who was closest?", line, label, live: `Who was closest? ${line}` };
+    const [line, how] = [whyAsks(b), "Tap who was closest, or throw again."];
+    return { title: "Who was closest?", line, label: [how], live: `Who was closest? ${line} ${how}` };
   }
   if (step === "clears") return { title: "Throw again", line: whyAgain(b), label, live: `Throw again. ${whyAgain(b)}` };
   const [first, second, ...more] = b.throwers.map((p) => b.config.players[p]!);
@@ -112,14 +119,22 @@ export function bullOnRemote(b: Bull): { title: string; line: string | null; lab
   };
 }
 
-/** Beside the picture on a camera phone that sees the board. `isGood`: with a green dot. */
-export function bullOnCamera(b: Bull): PhoneText & { isGood: boolean } {
+/**
+ * Beside the picture on a camera phone that sees the board. `isGood`: with a green dot. `waiting`: it started with darts in
+ * the board, and measures once those are out. Without a `line` what stands above the names says enough.
+ */
+export function bullOnCamera(
+  b: Bull,
+  waiting = false,
+): Pick<PhoneText, "status"> & { line: string | null; isGood: boolean } {
   const step = bullStep(b);
+  if (waiting && (step === "measures" || step === "hand") && b.throwers.length <= DARTS_PER_TURN)
+    return { status: "Take old darts out", line: "Then throw for the bull.", isGood: false };
   if (step === "starts" && b.measured)
     return { status: "Take the darts out", line: "Then the game begins.", isGood: true };
   if (step === "starts") return { status: "The game begins", line: "In a few seconds.", isGood: true };
   if (step === "asks") return { status: "Who was closest?", line: "Tap it below.", isGood: false };
   if (step === "clears") return { status: "Take the darts out", line: "Then throw again.", isGood: false };
   if (step === "measures") return { status: "Measuring", line: "One dart each, at the bull.", isGood: true };
-  return { status: "Board found", line: TAP_CLOSEST, isGood: true };
+  return { status: "Board found", line: null, isGood: true };
 }

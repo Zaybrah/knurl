@@ -71,6 +71,11 @@ export interface Detector<Video = unknown> {
    * and the visit has room for one more.
    */
   noDart?(dart: DetectedDart): void;
+  /**
+   * How many darts it may report in one visit from now on. While people throw for the bull that is one more than belongs
+   * there: with one too many, something was no dart, or somebody threw twice.
+   */
+  roomFor?(darts: number): void;
 }
 
 /** One tip found in one frame by a frame-level detector. */

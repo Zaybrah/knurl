@@ -43,7 +43,15 @@ describe("while people throw", () => {
     expect(line("phone")).toBe("The closest to the middle starts. Tap who was closest on the phone.");
     expect(line("here")).toBe("The closest to the middle starts. Press who was closest below.");
     expect(bullOnTv(bull(), "remote").warns).toBeUndefined();
-    expect(bullOnCamera(bull())).toMatchObject({ status: "Board found", line: "Tap who was closest." });
+    // What stands above the names says enough.
+    expect(bullOnCamera(bull())).toMatchObject({ status: "Board found", line: null });
+    expect(bullOnRemote(bull()).label).toEqual(["Tap who was closest."]);
+  });
+
+  it("a camera that started with darts in the board says that those have to come out, if it can measure", () => {
+    expect(bullOnCamera(bull(), true)).toMatchObject({ status: "Take old darts out", isGood: false });
+    expect(bullOnCamera(bull({}, ["Ann", "Bob", "Cas", "Dee"]), true).status).toBe("Board found");
+    expect(bullOnCamera(bull({ starts: 1 }), true).status).toBe("The game begins");
   });
 
   it("tells whoever has thrown not to do it again, as long as a camera measures", () => {
@@ -51,7 +59,7 @@ describe("while people throw", () => {
     expect(bullOnRemote(measured()).label).toEqual(already);
     expect(bullOnRemote(measured({ round: 1 })).label).toEqual(already);
     expect(bullOnTv(measured(), "here").warns).toMatch(/Press who was closest below\.$/);
-    for (const more of [{ measures: false }, { asks: [0, 1] }, { clears: "bull" as const }])
+    for (const more of [{ measures: false }, { clears: "bull" as const }])
       expect(bullOnRemote(measured(more)).label).toEqual(["Tap who was closest."]);
     expect(bullOnTv(measured({ asks: [0, 1] }), "remote").warns).toBeUndefined();
   });
@@ -99,7 +107,15 @@ describe("when it isn't clear", () => {
   });
 
   it("doesn't say that they are close when they aren't: it saw a dart too many, or the cameras don't agree", () => {
-    expect(bullOnRemote(asks([31, 90])).line).toBe("The camera isn't sure. Tap who was closest, or throw again.");
+    expect(bullOnRemote(asks([20, 24]))).toMatchObject({
+      line: "Ann and Bob are almost equally close.",
+      label: ["Tap who was closest, or throw again."],
+    });
+    expect(showsDistances(asks([20, 24]))).toBe(true);
+    expect(bullOnRemote(asks([31, 90])).line).toBe("The camera isn't sure.");
+    // They can stand beside the wrong names.
+    expect(showsDistances(asks([31, 90]))).toBe(false);
+    expect(showsDistances(asks([20, 28]))).toBe(false);
   });
 
   it("says who throw again, and that the darts have to come out first", () => {
