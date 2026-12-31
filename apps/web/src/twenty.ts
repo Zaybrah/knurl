@@ -1,5 +1,5 @@
 import { slantOf, type Point, type TwentyCheck } from "@knurl/detector-onnx";
-import { boardShift } from "./boardShift";
+import { boardShift, pointShifts } from "./boardShift";
 import type { FrameSize } from "./cameraPicture";
 import type { CheckProblem } from "./extraCheck";
 import { isAsThen, isWhere, keepable, KEEPS_NOTHING, type Keeps, type KeptTwenty } from "./keptTwenty";
@@ -33,6 +33,24 @@ const HALF_NUMBER = 9;
 /** When nothing counted for this long, a dart that is new can be another player's: see OLD_GONE_MS of the TurnTracker. */
 const LONG_MS = 5000;
 
+/**
+ * A phone on a stand can sag, very slowly: 1 mm a minute on the first real evening. So while the board stays in view, the
+ * place where it counts goes along, at most so far a minute. Somebody who moves the phone, however slowly, is far faster.
+ */
+const FOLLOW_MM = 5;
+/** What it looked away counts for no more than this. */
+const FOLLOW_MS = 1000;
+/** After this much it is checked again, beside the counting. */
+const BESIDE_MM = 10;
+/** When that couldn't say, it is tried again after this long. */
+const BESIDE_AGAIN_MS = 60_000;
+/** After this much without a check that agrees people are asked, between two turns. */
+const SAGGED_MM = 30;
+/** When one of the four points is somewhere else, somebody is in front of it. Not when that stays so. */
+const COVERED_MS = 4000;
+/** The log hears of it each time that it has moved so much more. */
+const TELL_MM = 2;
+
 /** Where the board is in one look. */
 export interface BoardPlace {
   /** The four calibration points, in the pixels of the picture. */
@@ -48,6 +66,8 @@ interface Look {
   frame: FrameSize;
   /** It can be another board than ours (see DetectionResult): the check of the 20 says nothing about that. */
   elsewhere?: boolean;
+  /** Between two turns, with nothing in the board: the best moment to ask something. */
+  between?: boolean;
 }
 
 export interface TwentyState {
@@ -74,9 +94,12 @@ export type NoCheck = CheckProblem | "slow" | "none";
 /**
  * For the camera log: what a check found, why it couldn't be done, or what a person said: that this is the 20, that it is
  * another number, or that the phone has to ask again. `kept`: somebody said it before, and the check finds the same as then.
+ * `beside`: it went on counting during the check. `mm`: how far the board has moved since it was last approved. `sagged`: it
+ * moved so far that people are asked again.
  */
 export type TwentyNote =
-  | (TwentyCheck & Partial<TwentyTimes> & { counts: boolean; kept?: true })
+  | (TwentyCheck & Partial<TwentyTimes> & { counts: boolean; kept?: true; beside?: true; mm?: number })
+  | { slant: number; mm: number; sagged?: true }
   | { slant: number; none: NoCheck }
   | { slant: number; said: "20" | "another" | "again" };
 
@@ -97,8 +120,19 @@ export type GoesOn = "on" | "gap" | "again";
 export class Twenty {
   private state: TwentyState = { doubts: false, sees: false, whose: false, answered: false, checks: false };
   private readonly listeners = new Set<() => void>();
-  /** Where the board was when the camera was last sure. Null until then. */
+  /** Where the board was when the camera was last sure. Null until then. It goes along with a phone that sags. */
   private sure: BoardPlace | null = null;
+  /** Where it was really approved, by a check that agreed or by a person. */
+  private approved: BoardPlace | null = null;
+  private followedAt = 0;
+  private toldMm = 0;
+  private besideAt = -Infinity;
+  /** Where the board was when the check began that runs beside the counting. Null once it moved, or anything else happened. */
+  private beside: BoardPlace | null = null;
+  /** People were asked since the last look that counted. */
+  private asked = false;
+  /** Since when one of the four points is somewhere else. */
+  private coveredSince: number | null = null;
   /** The board was seen turned by more than half a number since then. */
   private spun = false;
   /** Where a person said that it is the 20, and when. */
@@ -193,6 +227,7 @@ export class Twenty {
   cameraStarts(): void {
     this.hearOfTabs();
     this.sure = this.said;
+    this.coveredSince = this.beside = null;
     this.last = this.movingSince = this.rest = this.checkedPlace = this.waitingSince = this.chosen = null;
     this.askedSince = null;
     this.agreed = false;
@@ -219,7 +254,10 @@ export class Twenty {
    * What to do with a look: "counts", "waits", or "check" to look again at the same picture (see `checked`). A look
    * without a board counts: it says nothing about numbers.
    */
-  look({ boardFound, calibration, frame, elsewhere = false }: Look, at: number): "counts" | "waits" | "check" {
+  look(
+    { boardFound, calibration, frame, elsewhere = false, between = false }: Look,
+    at: number,
+  ): "counts" | "waits" | "check" {
     const slant = boardFound ? slantOf(calibration) : null;
     if (slant !== null) this.seenAt = at;
     this.update({ sees: at - this.seenAt < LOST_MS });
@@ -252,16 +290,26 @@ export class Twenty {
         if (this.state.doubts && this.busy(at)) return "waits";
         if (this.state.doubts || this.movingSince !== null) this.becomeSure(sure);
         this.moved = 0;
+        this.coveredSince = null;
+        if (this.follow(now, at) > SAGGED_MM && between) {
+          this.note({ slant, mm: this.sagged(), sagged: true });
+          this.stops();
+          return "waits";
+        }
         return this.counts(at);
       }
-      if (++this.moved >= MOVED_LOOKS || this.state.doubts)
+      // A phone that moves takes all four points along.
+      this.coveredSince = inPlace(now, sure) === 3 ? (this.coveredSince ?? at) : null;
+      if (this.coveredSince !== null && at - this.coveredSince < COVERED_MS) return "waits";
+      if (++this.moved >= MOVED_LOOKS) this.beside = null;
+      if (this.moved >= MOVED_LOOKS || this.state.doubts)
         this.spun ||= Math.abs(turn(slant - sure.slant)) > HALF_NUMBER;
     }
     if (!this.chosen) this.update({ whose: false });
     if (this.agreed) {
       if (this.checkedPlace && isIn(now, this.checkedPlace)) {
         if (this.busy(at)) return "waits";
-        this.becomeSure(now, this.agreed === "kept");
+        this.approves(now, this.agreed === "kept");
         return this.counts(at);
       }
       this.agreed = false;
@@ -333,7 +381,7 @@ export class Twenty {
     const isRight = agrees || asThen;
     this.agreed = isRight && this.state.doubts && this.busy(at) && (asThen ? "kept" : "checks");
     const right = isRight && !this.agreed;
-    if (right) this.becomeSure(this.last!, asThen);
+    if (right) this.approves(this.last!, asThen);
     else if (!isRight && rounds.filter((agrees) => !agrees).length >= 2) {
       // It finds something else than then, so what somebody said isn't about this.
       this.forget();
@@ -344,6 +392,88 @@ export class Twenty {
     return right;
   }
 
+  /** How far the board has moved since it was last approved, in mm. */
+  private sagged(): number {
+    return this.sure && this.approved ? shift(this.sure, this.approved) : 0;
+  }
+
+  /** The place where it counts goes along with the board, but only slowly. Returns how far that is by now. */
+  private follow(now: BoardPlace, at: number): number {
+    const sure = this.sure!;
+    const mm = shift(now, sure);
+    const step = (FOLLOW_MM * Math.min(at - this.followedAt, FOLLOW_MS)) / 60_000;
+    this.followedAt = at;
+    if (mm > 0) {
+      const part = Math.min(1, step / mm);
+      const points = sure.points.map((p, i) => ({
+        x: p.x + part * (now.points[i]!.x - p.x),
+        y: p.y + part * (now.points[i]!.y - p.y),
+      }));
+      this.sure = { points, frame: now.frame, slant: slantOf(points) ?? sure.slant };
+      if (this.said) this.said = this.sure;
+    }
+    const all = this.sagged();
+    if (Math.abs(all - this.toldMm) >= TELL_MM) {
+      this.toldMm = all;
+      this.note({ slant: this.sure!.slant, mm: all });
+      // What somebody said before is about this place too, also after a reload.
+      if (this.kept) {
+        this.kept = { ...this.kept, points: this.sure!.points };
+        this.keeps.save(this.kept);
+      }
+    }
+    return all;
+  }
+
+  /** Whether it wants a check beside the counting, of the look that just counted. */
+  wantsBeside(at: number): boolean {
+    return !this.state.doubts && this.sagged() >= BESIDE_MM && at - this.besideAt >= BESIDE_AGAIN_MS;
+  }
+
+  /** That check begins, with the look that just counted. */
+  besideBegins(at: number): void {
+    this.besideAt = at;
+    this.beside = this.last;
+  }
+
+  /** What a check found that ran beside the counting. */
+  checkedBeside(check: TwentyCheck & Partial<TwentyTimes>): void {
+    const mm = this.sagged();
+    const place = this.beside;
+    this.beside = null;
+    if (!place) {
+      // The phone moved meanwhile, or somebody said something. So this says nothing any more, and it begins anew.
+      this.besideAt = -Infinity;
+      return;
+    }
+    const asThen = this.kept !== null && isAsThen(this.kept, check, place, this.now());
+    const isRight = check.agrees || asThen;
+    // Not when there was no board in that look: somebody was in front of it.
+    const isAnother = check.why === "another" && check.turned.at(-1) !== null;
+    this.note({ ...check, counts: !isAnother, beside: true, mm, ...(asThen && { kept: true as const }) });
+    if (isRight) {
+      this.approved = place;
+      this.toldMm = this.sagged();
+      this.besideAt = -Infinity;
+    } else if (isAnother) this.stops();
+  }
+
+  /** What was approved doesn't hold any more, so people are asked. */
+  private stops(): void {
+    this.sure = this.approved = this.said = null;
+    this.forget();
+    this.asks();
+  }
+
+  /** A check agreed, or a person said it. */
+  private approves(place: BoardPlace, asThen = false): void {
+    this.approved = place;
+    this.toldMm = 0;
+    this.besideAt = -Infinity;
+    this.beside = null;
+    this.becomeSure(place, asThen);
+  }
+
   /** Someone says that this is the 20, about what they saw: the board can have moved since. */
   answer(place: BoardPlace | null = this.last): void {
     if (!place) return;
@@ -352,7 +482,7 @@ export class Twenty {
     const { found } = this;
     // Before the page hears of it.
     [this.said, this.saidTime] = [place, this.now()];
-    this.becomeSure(place);
+    this.approves(place);
     this.kept = found && isIn(place, found.place) ? keepable(found.check, found.place, this.saidTime) : null;
     if (this.kept) this.keeps.save(this.kept);
     else this.keeps.forget();
@@ -380,6 +510,7 @@ export class Twenty {
 
   private deny(place: BoardPlace): void {
     this.denied = place;
+    this.beside = null;
     if (this.said && this.isDenied(this.said)) this.said = null;
     this.agreed = false;
     this.rounds = [];
@@ -439,6 +570,13 @@ export class Twenty {
     return goes;
   }
 
+  /** Whether people were asked since the last look that counted. Asked once for each. */
+  wasAsked(): boolean {
+    const { asked } = this;
+    this.asked = false;
+    return asked;
+  }
+
   /** Whether the board is in another place in the picture since the last look that counted. Asked once for each. */
   hasMoved(): boolean {
     const { wentElsewhere } = this;
@@ -475,8 +613,9 @@ export class Twenty {
 
   private doubt(): void {
     if (this.state.doubts) return;
+    this.asked = true;
     this.before = this.happened();
-    this.movingSince = null;
+    this.movingSince = this.beside = null;
     this.moved = 0;
     this.rounds = [];
     this.doubtSince = this.seenAt;
@@ -501,5 +640,10 @@ const shift = (now: BoardPlace, from: BoardPlace) =>
   now.frame.width === from.frame.width && now.frame.height === from.frame.height
     ? boardShift(now.points, from.points)
     : Infinity;
+/** How many of the four points are where they were. */
+const inPlace = (now: BoardPlace, from: BoardPlace) =>
+  now.frame.width === from.frame.width && now.frame.height === from.frame.height
+    ? pointShifts(now.points, from.points).filter((mm) => mm <= MOVED_MM).length
+    : 0;
 /** The board is in the same place: then the same part of it is at the top. */
 export const isIn = (now: BoardPlace, place: BoardPlace) => shift(now, place) <= MOVED_MM;

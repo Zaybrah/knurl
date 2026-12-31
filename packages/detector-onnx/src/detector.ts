@@ -344,14 +344,15 @@ export class Detector {
    * Whether a second model takes the same number for the 20 in the picture of the last result: see secondOpinion(). `run`
    * is that model. Without it only a board that hangs too slanted can be judged. For a video, or another frame that can
    * change, directly after its detect(); give any other frame along. `busy` is called after each look. `crop`: look at
-   * exactly this square.
+   * exactly this square. `beside`: other calls get their turn between its looks, and it has a copy of the picture.
    */
   checkTwenty(
     result: DetectionResult,
     run: RunModel | null,
-    o: { frame?: Frame; crop?: Crop; stopped?: () => boolean; busy?: () => void } = {},
+    o: { frame?: Frame; crop?: Crop; stopped?: () => boolean; busy?: () => void; beside?: boolean } = {},
   ): Promise<TwentyCheck> {
     const { busy } = o;
+    if (o.beside) return this.checkBeside(result, run, o);
     return this.inTurn(o, async (stopped) => {
       const picture = this.kept ?? o.frame;
       const slant = result.boardFound ? slantOf(result.calibration) : null;
@@ -363,14 +364,49 @@ export class Detector {
         await pause(stopped);
         const { calibration } = await this.runOnce(picture, crop, stopped, turn, run);
         busy?.();
-        // Also when they can't be a real board, as with the picture upside down: the rules were measured that way.
-        const isFound = calibration.every((p) => p.confidence >= this.calThreshold);
-        const found = isFound ? slantOf(calibration) : null;
-        return found === null
-          ? null
-          : { slant: found, sure: calibration.reduce((sum, p) => sum + p.confidence / 4, 0) };
+        return this.turnedLook(calibration);
       });
     });
+  }
+
+  private async checkBeside(
+    result: DetectionResult,
+    run: RunModel | null,
+    o: { stopped?: () => boolean; crop?: Crop; frame?: Frame },
+  ): Promise<TwentyCheck> {
+    const picture = this.kept ?? o.frame;
+    const slant = result.boardFound ? slantOf(result.calibration) : null;
+    if (!picture || slant === null || !run) throw new Error("no board to check, or no second model");
+    const { width, height } = frameSize(picture);
+    const crop = o.crop ?? nextCrop(result.calibration, width, height);
+    // Only what the looks need of it, also with the corners of a turned square.
+    const side = Math.min(Math.ceil(1.5 * crop.size), 2 * this.size);
+    const copy = newCanvas(side, side);
+    const context: Context2D | null = copy.getContext("2d");
+    if (!context) throw new Error("2D canvas not available");
+    const from = { x: crop.x - crop.size / 4, y: crop.y - crop.size / 4, size: 1.5 * crop.size };
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, side, side);
+    context.drawImage(picture, from.x, from.y, from.size, from.size, 0, 0, side, side);
+    const inCopy = { x: side / 6, y: side / 6, size: side / 1.5 };
+    try {
+      return await secondOpinion(slant, (turn) =>
+        this.inTurn(o, async (stopped) => {
+          await pause(stopped);
+          const { calibration } = await this.runOnce(copy, inCopy, stopped, turn, run);
+          return this.turnedLook(calibration);
+        }),
+      );
+    } finally {
+      copy.width = copy.height = 0;
+    }
+  }
+
+  /** Also when they can't be a real board, as with the picture upside down: the rules were measured that way. */
+  private turnedLook(calibration: CalibrationPoint[]) {
+    const isFound = calibration.every((p) => p.confidence >= this.calThreshold);
+    const found = isFound ? slantOf(calibration) : null;
+    return found === null ? null : { slant: found, sure: calibration.reduce((sum, p) => sum + p.confidence / 4, 0) };
   }
 
   /** One at a time. */

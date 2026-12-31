@@ -2,10 +2,12 @@
  * The Detector plug-in interface and helpers. Browser-oriented, so it is a separate entry point:
  * import from "@knurl/protocol/detector".
  */
+import { Together, type LeftOut } from "./together";
 import { TurnTracker, type TurnTrackerOptions } from "./turn-tracker";
 import type { BoardFrameDetector, DetectedDart, Detector, DetectorContext, DetectorEvent } from "./detector-types";
 
 export * from "./detector-types";
+export { Together, type LeftOut } from "./together";
 export { TurnTracker, type TurnTrackerOptions } from "./turn-tracker";
 
 export interface ManualDetector extends Detector {
@@ -65,6 +67,8 @@ export interface FrameDetectorOptions<Frame extends VideoLike> extends TurnTrack
    * browser doesn't count frames, so that one frozen picture can't confirm a dart.
    */
   hasNewPicture?: (video: Frame) => boolean;
+  /** Hears which tips don't count because another one came into view with them, and which of those do after all. */
+  onLeftOut?: (change: LeftOut) => void;
   /** Clock, replaceable in tests. */
   now?: () => number;
 }
@@ -87,6 +91,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
   const minGap = 1000 / (o.maxFps ?? 10);
   let stopCurrent: (() => void) | null = null;
   let current: TurnTracker | null = null;
+  let together = new Together();
   /**
    * How often someone ended the visit since the last picture with the board in it. A dart can land just before that and
    * only be in the first picture after it. The darts can't be out and a new one thrown by then.
@@ -104,6 +109,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       if (ctx.signal.aborted) return Promise.resolve();
 
       let tracker = (current = new TurnTracker(o));
+      together = new Together();
       ended = 0;
       let last = -Infinity;
       let lastDone = now();
@@ -197,12 +203,15 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
             }
             if (frame.after === "again") {
               tracker = current = new TurnTracker(o);
+              together = new Together();
               ended = 0;
               replaced = null;
               emit({ type: "status", status: "starting", again: true });
             }
             if (frame.moved) tracker.moved();
-            const events = tracker.update(frame, last);
+            const seen = together.look(frame, last);
+            const events = tracker.update(seen.frame, last);
+            together.heard(events);
             if (frame.after === "gap") tracker.newIsOld();
             // What is in this picture was there before, also when nobody had seen it yet.
             if (ended > 0) tracker.wasThere(endedEarly);
@@ -214,6 +223,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
                 emit({ type: "status", status: frame.boardFound ? "ready" : "no-board" });
               }
             }
+            for (const change of seen.changes) o.onLeftOut?.(change);
             events.forEach(emit);
             schedule();
           })
@@ -242,6 +252,9 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
       current?.visitBack();
       ended = 0;
     },
-    noDart: (dart) => current?.noDart(dart),
+    noDart: (dart) => {
+      current?.noDart(dart);
+      together.noDart(dart);
+    },
   };
 }

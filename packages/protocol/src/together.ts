@@ -1,0 +1,215 @@
+import type { DetectedDart, DetectorEvent, FrameDart, FrameResult } from "./detector-types";
+
+/** Times are in ms, distances in mm. */
+export const TOGETHER = {
+  /** Tips that come into view within this of each other belong together: nobody throws two darts so soon. */
+  within: 500,
+  /** Two real darts can come into view at once, behind an arm. So another one counts too when it is so sure on average, */
+  fair: 0.45,
+  /** or when it is so sure once. */
+  sure: 0.75,
+  /** One that was left out and gets so much surer than it was at first is a dart that landed there. */
+  surer: 0.1,
+  /** One that was never counted and is gone for so long leaves nothing out any more. */
+  alive: 1000,
+  /** A tip so close to where one was is that one. */
+  near: 10,
+  /** After this long without it, a tip in that place is new. */
+  gone: 5000,
+  /** The board was out of view for this long, or nobody looked for `pause`: several darts can have landed meanwhile. */
+  lost: 500,
+  pause: 2000,
+  /** Then nothing is left out for this long. */
+  exempt: 1000,
+  /** A phone that needs longer than this for a look sees real darts together too often: there the rule does nothing. */
+  slow: 250,
+  /** Of so many gaps between looks, the middle one says how slow it is. */
+  gaps: 15,
+};
+
+/** A tip that doesn't count, because `instead` came into view with it. Without `instead` it counts after all. */
+export interface LeftOut {
+  /** Its confidence is the average since it came into view, for at most half a second. */
+  dart: Required<DetectedDart>;
+  instead?: Required<DetectedDart>;
+}
+
+interface Track {
+  /** Where it was first seen. */
+  at: FrameDart;
+  firstAt: number;
+  seenAt: number;
+  /** In its first half second: the looks, the sum of how sure it was in them, and the surest. */
+  looks: number;
+  sum: number;
+  best: number;
+  mean: number;
+  /** The surest ever. */
+  top: number;
+  settled: boolean;
+  counted: boolean;
+  /** What counts instead of it. */
+  by: Track | null;
+  /** It came when several darts can have landed unseen. */
+  free: boolean;
+  /** The host was told that it is left out. */
+  told: boolean;
+}
+
+/**
+ * Of the tips that come into view together, only the surest counts: the others are nearly always the same dart again, or
+ * its shadow. It sits between the model and the TurnTracker, which still hears of the others as tips that don't count.
+ * Which one is the surest goes by the average so far, because the first look can be smeared. What was counted stays
+ * counted, and a dart that comes alone waits for nothing.
+ */
+export class Together {
+  private readonly o: typeof TOGETHER;
+  private tracks: Track[] = [];
+  private lastAt: number | null = null;
+  private lostAt: number | null = null;
+  /** When the board was last back in view after a while. */
+  private clearAt: number | null = null;
+  private gaps: number[] = [];
+
+  constructor(limits: Partial<typeof TOGETHER> = {}) {
+    this.o = { ...TOGETHER, ...limits };
+  }
+
+  /** `at`: when the frame was made, in ms on any clock. `changes`: what is left out from now on, or counts after all. */
+  look(frame: FrameResult, at: number): { frame: FrameResult; changes: LeftOut[] } {
+    if (!frame.boardFound) {
+      this.lostAt ??= at;
+      return { frame, changes: [] };
+    }
+    this.follow(at);
+    const tracks = this.match(frame.darts, at);
+    this.decide(at);
+
+    const works = middle(this.gaps) <= this.o.slow;
+    const isOut = (i: number) => works && tracks[i]!.by !== null;
+    const changes: LeftOut[] = [];
+    frame.darts.forEach((tip, i) => {
+      const track = tracks[i]!;
+      if (isOut(i) === track.told) return;
+      track.told = !track.told;
+      changes.push({
+        dart: dartOf(tip, track.mean),
+        ...(track.told && { instead: dartOf(track.by!.at, track.by!.mean) }),
+      });
+    });
+    const out = frame.darts.filter((_, i) => isOut(i));
+    if (out.length === 0) return { frame, changes };
+    const darts = frame.darts.filter((_, i) => !isOut(i));
+    return { frame: { ...frame, darts, others: [...(frame.others ?? []), ...out] }, changes };
+  }
+
+  /** What the TurnTracker made of that frame. */
+  heard(events: readonly DetectorEvent[]): void {
+    for (const e of events) {
+      if (e.type === "takeout") this.tracks = [];
+      if (e.type !== "dart") continue;
+      for (const k of this.tracks) if (!k.by && this.isNear(k, e.dart)) k.counted = true;
+    }
+  }
+
+  /** A person says that this was never a dart. What was left out because of it gets its chance. */
+  noDart(dart: DetectedDart): void {
+    const [nearest] = this.tracks
+      .filter((k) => k.counted && this.isNear(k, dart))
+      .sort((a, b) => away(a.at, dart) - away(b.at, dart));
+    this.tracks = this.tracks.filter((k) => k !== nearest);
+  }
+
+  private isNear(k: Track, dart: DetectedDart): boolean {
+    return away(k.at, dart) <= this.o.near;
+  }
+
+  private follow(at: number): void {
+    const { o } = this;
+    const pause = this.lastAt === null ? Infinity : at - this.lastAt;
+    const wasHidden = this.lostAt !== null && at - this.lostAt >= o.lost;
+    if (pause > o.pause || wasHidden) this.clearAt = at;
+    else if (this.lostAt === null) this.gaps = [...this.gaps, pause].slice(-o.gaps);
+    this.lastAt = at;
+    this.lostAt = null;
+    this.tracks = this.tracks.filter((k) => at - k.seenAt < o.gone);
+  }
+
+  /** The track of each tip, the nearest pairs first. */
+  private match(tips: FrameDart[], at: number): Track[] {
+    const { o } = this;
+    const of = new Map<number, Track>();
+    const taken = new Set<Track>();
+    const pairs = tips
+      .flatMap((tip, i) => this.tracks.map((k) => ({ mm: away(k.at, { x: tip.boardX, y: tip.boardY }), i, k })))
+      .filter((p) => p.mm <= o.near)
+      .sort((a, b) => a.mm - b.mm);
+    for (const { i, k } of pairs) {
+      if (of.has(i) || taken.has(k)) continue;
+      of.set(i, k);
+      taken.add(k);
+    }
+    for (const k of this.tracks) if (!k.settled) k.looks++;
+    return tips.map((tip, i) => {
+      let track = of.get(i);
+      if (track?.by && track.settled && tip.confidence >= track.best + o.surer) {
+        const landed = track;
+        this.tracks = this.tracks.filter((k) => k !== landed);
+        track = this.begin(tip, at, landed.told);
+      }
+      track ??= this.begin(tip, at);
+      track.seenAt = at;
+      track.top = Math.max(track.top, tip.confidence);
+      if (!track.settled) {
+        track.sum += tip.confidence;
+        track.best = track.top;
+      }
+      return track;
+    });
+  }
+
+  private begin(tip: FrameDart, at: number, told = false): Track {
+    const free = this.clearAt !== null && at - this.clearAt < this.o.exempt;
+    const track: Track = {
+      ...{ at: tip, firstAt: at, seenAt: at, looks: 1, sum: 0, best: 0, mean: 0, top: 0 },
+      ...{ settled: false, counted: false, by: null, free, told },
+    };
+    this.tracks.push(track);
+    return track;
+  }
+
+  private areTogether(a: Track, b: Track): boolean {
+    return a !== b && !a.free && !b.free && Math.abs(a.firstAt - b.firstAt) <= this.o.within;
+  }
+
+  private decide(at: number): void {
+    const { o } = this;
+    for (const k of this.tracks) {
+      if (k.settled) continue;
+      k.mean = this.meanOf(k);
+      if (at - k.firstAt >= o.within) k.settled = true;
+    }
+    const ranked = this.tracks
+      .filter((k) => k.counted || at - k.seenAt < o.alive)
+      .sort((a, b) => Number(b.counted) - Number(a.counted) || b.mean - a.mean || a.firstAt - b.firstAt);
+    const counts: Track[] = [];
+    for (const k of ranked) {
+      const isDart = k.counted || k.free || k.top >= o.sure || (k.settled && k.mean >= o.fair);
+      k.by = isDart ? null : (counts.find((c) => this.areTogether(c, k)) ?? null);
+      if (!k.by) counts.push(k);
+    }
+  }
+
+  /** Over the looks since the first of those that came together, so that one seen in a single look isn't the surest. */
+  private meanOf(k: Track): number {
+    const first = Math.min(k.firstAt, ...this.tracks.filter((b) => this.areTogether(b, k)).map((b) => b.firstAt));
+    const missed = Math.round((k.firstAt - first) / (middle(this.gaps) || 100));
+    return k.sum / (k.looks + missed);
+  }
+}
+
+const middle = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+const dartOf = ({ boardX: x, boardY: y, segment }: FrameDart, confidence: number) => ({ segment, x, y, confidence });
+/** Infinity for a dart without a place. */
+const away = ({ boardX, boardY }: FrameDart, { x, y }: Pick<DetectedDart, "x" | "y">) =>
+  x === undefined || y === undefined ? Infinity : Math.hypot(boardX - x, boardY - y);

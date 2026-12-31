@@ -85,7 +85,7 @@ export const LogLineSchema = z.discriminatedUnion("type", [
   line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
   line("twenty", {
     ...{
-      what: z.enum(["check", "said", "another", "again", "none"]),
+      what: z.enum(["check", "said", "another", "again", "none", "follows", "sagged"]),
       slant: n,
       turned: z.array(n.nullable()).max(6).optional(),
     },
@@ -98,6 +98,10 @@ export const LogLineSchema = z.discriminatedUnion("type", [
       .optional(),
     /** It counts because somebody said it before, and the check finds the same as then. */
     kept: z.literal(true).optional(),
+    /** It went on counting during this check. */
+    beside: z.literal(true).optional(),
+    /** How far the board has moved since it was last approved. */
+    mm: n.optional(),
     ...{ ms: n.optional(), loadMs: n.optional(), on: z.enum(["webgpu", "wasm"]).optional() },
   }),
   line("saw", {
@@ -106,6 +110,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     ...{ covered: flag.optional(), unsure: flag.optional(), goneFor: n.optional(), aside: flag.optional() },
     counts: flag,
   }),
+  /** A tip that doesn't count because `instead` came into view with it. Without `instead` it counts after all. */
+  line("left-out", { dart, instead: dart.optional() }),
   line("light", { light: n, dark: n, noise: n }),
   line("sent", {
     ...{ what: z.enum(["throw", "takeout"]), op, dart: dart.optional(), source },
