@@ -22,6 +22,7 @@ const noProblems = async (page: Page, state: string) => {
   ).toEqual([]);
 };
 
+test.use({ actionTimeout: 10_000 });
 let server: Awaited<ReturnType<typeof trainingServer>>;
 test.beforeEach(async () => {
   server = await trainingServer();
@@ -45,10 +46,16 @@ async function friend(browser: Parameters<typeof trainingPhone>[0], there: boole
         ? Promise.resolve(Uint8Array.from(sum.match(/../g)!, (h) => parseInt(h, 16)).buffer)
         : real(how, data);
   }, SHA);
+  // A link only works on a phone, and this browser has a mouse.
+  await p.ctx.addInitScript(() => {
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (query) => real(query.includes("hover: hover") ? "not all" : query);
+  });
   const downloads: string[] = [];
   p.camera.on("request", (r) => {
     const name = /\/models\/(knurl-darts.*)$/.exec(r.url())?.[1];
-    if (name && r.method() === "GET") downloads.push(name);
+    // The page also asks for the models of earlier versions, to free their room.
+    if ((name === manifest.file || name === TRIAL) && r.method() === "GET") downloads.push(name);
   });
   const { token } = (await (await asOwner("POST", "/link")).json()) as { token: string };
   return { ...p, downloads, token };
