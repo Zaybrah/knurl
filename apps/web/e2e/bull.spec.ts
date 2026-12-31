@@ -143,9 +143,6 @@ test("with a camera the screens show who throws, how far, and who starts", async
   await sees(-90);
   await tv.waitForTimeout(2200);
   await sees(0, 24);
-  // Nobody is up any more, so nobody has to hear it.
-  await expect(title(tv)).toHaveText("Measuring");
-  await expect(tv.locator(".tv-bull")).not.toContainText("Already thrown?");
   await expect(title(tv)).toHaveText("Who was closest?", { timeout: 5000 });
   await expect(tv.locator(".tv-bull")).toContainText("Ann and Cas are almost equally close.");
   await shot(tv, "tv-asks");
@@ -170,6 +167,35 @@ test("with a camera the screens show who throws, how far, and who starts", async
   await shot(tv, "tv-starts");
   await seesOut();
   await expect(tv.locator(".tv-thrower")).toContainText("Cas", { timeout: 8000 });
+  await context.close();
+});
+
+test("no name on the TV moves when the line above them goes after the last dart, and comes back", async ({
+  browser,
+}) => {
+  const { context, tv, hand, watches, sees } = await evening(browser);
+  await watches();
+  await hand({ type: "game.start", config: match("Ann", "Bob") });
+  const warns = tv.locator(".tv-bull__warns");
+  const places = () => tv.locator(".bull-name").evaluateAll((all) => all.map((b) => b.getBoundingClientRect().top));
+  await sees(31);
+  await expect(title(tv)).toHaveText("Bob throws");
+  await expect(warns).toBeVisible();
+  const before = await places();
+  expect(before).toHaveLength(2);
+  await tv.waitForTimeout(2200);
+  // The server decides after 2 seconds. On the TV more time goes by before that.
+  await tv.clock.install();
+  await sees(-90);
+  await expect(title(tv)).toHaveText("Measuring");
+  // Nobody is up any more.
+  await expect(warns).toBeHidden();
+  expect(await places()).toEqual(before);
+  await tv.clock.fastForward(4000);
+  await expect(warns).toBeVisible();
+  await expect(title(tv)).toHaveText("Measuring");
+  expect(await places()).toEqual(before);
+  await expect(title(tv)).toHaveText("Ann starts", { timeout: 5000 });
   await context.close();
 });
 

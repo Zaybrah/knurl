@@ -70,8 +70,10 @@ describe("while people throw", () => {
     expect(isMeasuring(all)).toBe(true);
     expect(isMeasuring(measured())).toBe(false);
     expect(isMeasuring(bull())).toBe(false);
-    expect(bullOnTv(all, "remote").warns).toBeUndefined();
-    expect(bullOnTv(all, "remote", true).warns).toMatch(/^Already thrown\?/);
+    // Its room stays, so that no name moves.
+    expect(bullOnTv(all, "remote")).toMatchObject({ warns: bullOnTv(measured(), "remote").warns, isQuiet: true });
+    expect(bullOnTv(all, "remote", true).isQuiet).toBeUndefined();
+    expect(bullOnTv(measured(), "remote").isQuiet).toBeUndefined();
   });
 
   it("the remote says in which order", () => {

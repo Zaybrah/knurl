@@ -184,7 +184,7 @@ export function BullStage({
 }) {
   const say = useSay(bull, room.send);
   const isLong = useAfter(isMeasuring(bull) ? `${bull.id} ${bull.round}` : null, LONG_MS);
-  const { title, line, warns } = bullOnTv(bull, where, isLong);
+  const { title, line, warns, isQuiet } = bullOnTv(bull, where, isLong);
   const disabled = room.status !== "open";
   return (
     <div className="tv-won tv-bull">
@@ -194,7 +194,7 @@ export function BullStage({
         <p className="tv-text" aria-live="polite">
           {line}
         </p>
-        {warns && <p className="tv-text tv-bull__warns">{warns}</p>}
+        {warns && <p className={cx("tv-text tv-bull__warns", isQuiet && "is-quiet")}>{warns}</p>}
         <Names bull={bull} disabled={disabled} onName={(i) => say("starts", i)} />
         <div className="row tv-bull__row">
           <Buttons {...{ bull, disabled, say }} tv />
