@@ -31,6 +31,7 @@ import {
   bullDistances,
   bullIsClear,
   bullStarts,
+  bullStopped,
   canMeasure,
   computerStep,
   correctDart,
@@ -50,6 +51,7 @@ import {
   undo,
   type BullLog,
   type Dart,
+  type GameConfig,
   type GameLog,
   type GameState,
   type Turn,
@@ -117,6 +119,8 @@ interface Room {
   game: { id: string; log: GameLog } | null;
   /** People throw for the bull. There is no game then. */
   bull: BullNow | null;
+  /** Somebody went back from that to the setup, and no game began since. `saved`: as in `bull`. */
+  setup: { config: GameConfig; saved: string } | null;
   /** The cameras that can measure that: whether they see the board now, and until when that was so. By `clientId`. */
   eyes: Map<string, { sees: boolean; at: number }>;
   /** What belongs to each board in a match between two homes, and otherwise only under undefined. */
@@ -195,6 +199,8 @@ export const BULL_MS = {
   read: 5000,
   /** The longest that the game waits for the darts to come out. */
   dartsOut: 20_000,
+  /** Without anybody in the room for so long it is over, or a game would begin by itself days later. */
+  alone: 20 * 60_000,
 } as const;
 
 /** The turn that the computer plays now. In memory only: what it does next always follows from the game. */
@@ -1191,6 +1197,7 @@ export class Hub {
           // With nobody there it stops. Who comes back finds the game where it was.
           clearTimeout(room.computer?.timer);
           clearTimeout(room.bull?.timer);
+          if (room.bull || room.setup) this.quietly(() => this.store.leaveBull(room.code));
           clearTimeout(room.fullTurn?.timer);
           clearTimeout(room.asking);
           return void this.rooms.delete(room.code);
@@ -1393,12 +1400,14 @@ export class Hub {
     let room = this.rooms.get(code);
     if (!room) {
       const g = this.store.currentGame(code);
+      const before = this.store.currentBull(code);
+      if (before && this.now() - before.seenAt >= BULL_MS.alone) this.store.dropBull(code);
       // Seeded from the clock so seq keeps increasing when a room is reloaded from the database.
       room = {
         code,
         members: new Map(),
         game: g ? { id: g.id, log: g.log } : null,
-        bull: this.savedBull(code),
+        ...this.savedBull(code),
         eyes: new Map(),
         parts: new Map(),
         thereAt: new Map(),
@@ -1422,15 +1431,16 @@ export class Hub {
    */
   private refresh(room: Room): boolean {
     const saved = this.store.currentGame(room.code);
-    const bull = this.savedBull(room.code);
+    const { bull, setup } = this.savedBull(room.code);
     const same =
       saved?.id === room.game?.id &&
       (!saved || !room.game || JSON.stringify(saved.log.turns) === JSON.stringify(room.game.log.turns)) &&
       bull?.id === room.bull?.id &&
-      bull?.saved === room.bull?.saved;
+      bull?.saved === room.bull?.saved &&
+      setup?.saved === room.setup?.saved;
     if (same) return false;
     clearTimeout(room.bull?.timer);
-    room.bull = bull;
+    Object.assign(room, { bull, setup });
     room.game = saved ? { id: saved.id, log: saved.log } : null;
     // As after a restart: what the cameras saw was about the game as this server knew it.
     for (const [board, part] of room.parts) part.cameras = new CameraVisits(board);
@@ -1583,19 +1593,20 @@ export class Hub {
       // A page that doesn't know about boards: nobody can say who throws where.
       if (!cmd.config.boards && isMatch) throw new GameError("invalid-config", "Reload this page to start a game");
       const abandon = room.game && !gameState(room.game.log).finished ? room.game.id : null;
+      const isDone = () => void (room.setup = null);
       if ("bull" in cmd.config && cmd.config.bull) {
         const log = newBull(cmd.config);
         const id = this.ids.game();
         const saved = this.store.startBull(room.code, id, log, abandon);
         room.game = null;
         room.bull = { id, log, saved, cameras: new BullCameras(), since: this.now() };
-        return;
+        return isDone();
       }
       const log = newGame(cmd.config);
       const id = this.ids.game();
       this.store.startGame(room.code, id, log, abandon);
       room.game = { id, log };
-      return;
+      return isDone();
     }
     const game = room.game;
     if (!game) throw new HubError("no-game", "No game in progress; start one first");
@@ -1654,11 +1665,13 @@ export class Hub {
   }
 
   /** What the database has. The cameras can have missed something since, or before a restart, once there are darts. */
-  private savedBull(code: string): BullNow | null {
-    const saved = this.store.currentBull(code);
-    if (!saved) return null;
-    const log = isThrowing(saved.log) && saved.log.darts.length > 0 ? bullByHand(saved.log) : saved.log;
-    return { ...saved, log, cameras: new BullCameras(), since: this.now() };
+  private savedBull(code: string): Pick<Room, "bull" | "setup"> {
+    const row = this.store.currentBull(code);
+    if (!row) return { bull: null, setup: null };
+    const { id, saved } = row;
+    if (row.log.stopped) return { bull: null, setup: { config: row.log.config, saved } };
+    const log = isThrowing(row.log) && row.log.darts.length > 0 ? bullByHand(row.log) : row.log;
+    return { bull: { id, log, saved, cameras: new BullCameras(), since: this.now() }, setup: null };
   }
 
   private canMeasureBull(room: Room, camera: string, sees: boolean): void {
@@ -1749,6 +1762,11 @@ export class Hub {
       this.saveBull(room, bull, bullStarts(log, player ?? -1));
       // Also when it is the same one again.
       bull.since = this.now();
+    } else if (does === "setup") {
+      this.saveBull(room, bull, bullStopped(log));
+      clearTimeout(bull.timer);
+      room.bull = null;
+      room.setup = { config: log.config, saved: bull.saved };
     } else if (does === "again") {
       if (!log.asks) throw moved();
       this.nextBullRound(room, bull, bullAgain(log, log.asks, "close"));
@@ -1772,7 +1790,7 @@ export class Hub {
     const { log, cameras } = bull;
     const { view } = cmd;
     const now = this.now();
-    if (!view || !this.measuresBull(room)) return;
+    if (!view) return;
     const queued = view.seq !== undefined && view.seq < (room.members.get(member)?.joined ?? 0);
     const othersWatching = [...room.eyes].some(([id, e]) => id !== member && e.sees && now - e.at <= STATUS_STALE_MS);
     if (cmd.type === "takeout") {
@@ -1784,19 +1802,23 @@ export class Hub {
       return this.gameChanged(room);
     }
     const { x, y } = cmd.dart;
-    const canCount = !log.asks && (log.starts === undefined || log.measured);
-    if (x === undefined || y === undefined || cmd.expect?.turn !== log.round || !canCount) return;
+    if (x === undefined || y === undefined || cmd.expect?.turn !== log.round) return;
     const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
+    if (cameras.isOld(view.id, view.visit, sighting)) return;
     if (this.partOf(room, undefined).cameras.isFromLastGame(view.id, view.visit, sighting)) return;
     const { throwers } = log;
+    const how = {
+      ...{ othersWatching, visit: view.visit, named: true },
+      ...(view.dart !== undefined && { dart: view.dart }),
+    };
+    const canCount = !log.asks && (log.starts === undefined || log.measured) && this.measuresBull(room);
+    // It is in the board when the game begins, and then it is no dart of that.
+    if (!canCount) return void cameras.saw(view.id, sighting, how);
     let next: BullLog;
     // Somebody threw before the darts of the last round were out.
     if (log.clears) next = bullByHand(log);
     else {
-      const isClear = cameras.saw(view.id, sighting, {
-        ...{ othersWatching, visit: view.visit, named: true },
-        ...(view.dart !== undefined && { dart: view.dart }),
-      });
+      const isClear = cameras.saw(view.id, sighting, how);
       if (log.starts === undefined)
         next = isClear ? { ...log, darts: cameras.darts(throwers.length) } : bullByHand(log);
       else if (cameras.hasMore(throwers.length)) next = bullAsks(log, throwers);
@@ -1882,7 +1904,7 @@ export class Hub {
     clearTimeout(bull.timer);
     room.bull = null;
     room.game = { id, log };
-    for (const { cameras } of room.parts.values()) cameras.newGame(this.now(), bull.cameras.merge);
+    for (const { cameras } of room.parts.values()) cameras.newGame(this.now(), bull.cameras.inBoard);
     if (test) this.tests!.gameStarted(id);
     this.gameChanged(room);
   }
@@ -2364,6 +2386,8 @@ export class Hub {
       seq: room.seq,
       game: room.game ? toSnapshot(room.game.id, room.game.log) : null,
       ...(bull && { bull }),
+      // As in `bull`: it came in through the schema.
+      ...(room.setup && { setup: room.setup.config as Bull["config"] }),
       ...(room.toldFourth !== undefined && { fourthDart: room.toldFourth }),
       ...(room.toldOut !== undefined && { dartsOut: room.toldOut }),
       ...(room.toldWaits !== undefined && { waitsForDarts: room.toldWaits }),

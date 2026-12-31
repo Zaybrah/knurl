@@ -38,6 +38,7 @@ export {
   bullDistances,
   bullIsClear,
   bullStarts,
+  bullStopped,
   canMeasure,
   decideBull,
   gameAfterBull,

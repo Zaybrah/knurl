@@ -113,7 +113,7 @@ export class CameraVisits {
   /** In a match between two homes: a dart too many, seen after a full turn here, and in which turn that was. */
   private fourth: { turn: number; dart: Dart } | null = null;
   /** The last darts of the game before this one, and when this one started. */
-  private before: { merge: VisitMerge; at: number } | null = null;
+  private before: { merges: readonly VisitMerge[]; at: number } | null = null;
 
   /** `board`: which one in a match between two homes. Undefined when there is only one. */
   constructor(private readonly board?: number) {}
@@ -446,7 +446,10 @@ export class CameraVisits {
    */
   isFromLastGame(camera: string, visit: number, sighting: Sighting): boolean {
     if (!this.before || sighting.at - this.before.at > SEEN_AGAIN_MS) return false;
-    const { merge } = this.before;
+    return this.before.merges.some((merge) => this.isOf(merge, camera, visit, sighting));
+  }
+
+  private isOf(merge: VisitMerge, camera: string, visit: number, sighting: Sighting): boolean {
     // It saw an empty board since. That was a mistake if another camera still sees the dart.
     if (merge.hasEarlierVisit(camera, visit)) {
       const stillSees = (o: { camera: string; visit: number }) => {
@@ -572,11 +575,11 @@ export class CameraVisits {
     for (const v of this.views.values()) if (v.sawOut === turn && v.turn === turn) v.turn = turn + 1;
   }
 
-  /** `thrown`: the last darts in the board, when they were thrown for the bull. */
-  newGame(now: number, thrown?: VisitMerge): void {
-    const merges = [...this.merges].sort(([a], [b]) => b - a).map(([, merge]) => merge);
-    const last = (thrown ? [thrown] : merges).find((merge) => merge.darts.length > 0);
-    this.before = last ? { merge: last, at: now } : null;
+  /** `thrown`: the darts that can still be in the board, when they were thrown for the bull. */
+  newGame(now: number, thrown?: readonly VisitMerge[]): void {
+    const last = [...this.merges].sort(([a], [b]) => b - a).find(([, merge]) => merge.darts.length > 0);
+    const merges = thrown ?? (last ? [last[1]] : []);
+    this.before = merges.length > 0 ? { merges, at: now } : null;
     this.merges.clear();
     this.touches = [];
     this.nobodys = this.lost = false;

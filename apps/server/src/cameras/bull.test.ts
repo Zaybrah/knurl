@@ -202,6 +202,33 @@ describe("without a camera", () => {
     expect(old.players()).toBeNull();
   });
 
+  it.each(["at once", "after a name was tapped"])("back to the setup keeps the names and settings: %s", (when) => {
+    const { join, store, room } = setup();
+    const [phone, tv] = [join(), join("scoreboard")];
+    phone.start(match("Ann", "Bbo"));
+    const { config } = tv.bull();
+    if (when !== "at once") phone.says("starts", 1);
+    const late = { type: "bull", bull: phone.bull().id, round: 0, does: "starts", player: 1 };
+    phone.says("setup");
+    expect(tv.state()).toMatchObject({ game: null, setup: config });
+    expect(tv.state().bull).toBeUndefined();
+    expect(tv.send(late)).toMatchObject({ code: "game-moved" });
+    wait(60_000);
+    expect(tv.players()).toBeNull();
+    expect(store.roomGames(room)).toEqual([]);
+    // Also for who comes in later, until something begins.
+    expect(join().state()).toMatchObject({ setup: config });
+    phone.start(match("Ann", "Bob"));
+    expect(tv.bull().config.players).toEqual(["Ann", "Bob"]);
+    expect(tv.state().setup).toBeUndefined();
+    phone.says("setup");
+    phone.start({ kind: "x01", players: ["Ann"], startScore: 501 });
+    expect(tv.state().setup).toBeUndefined();
+    phone.send({ type: "game.abandon" });
+    expect(tv.state().setup).toBeUndefined();
+    expect(join().state().setup).toBeUndefined();
+  });
+
   it("an unfinished game ends when it begins", () => {
     const { join, store, room } = setup();
     const phone = join();
@@ -290,6 +317,51 @@ describe("with a camera", () => {
     wait(10_000);
     second.sees(0, -103, { expect: now });
     expect(tv.state().game!.turns).toMatchObject([[{ segment: "T20" }]]);
+  });
+
+  it("a dart of a round before that another camera sees only when the game has begun doesn't count", () => {
+    const { tv, cam, camera } = measured(20, 24);
+    const second = camera("second");
+    wait(SETTLE_MS);
+    tv.says("again");
+    // Of that round too: it doesn't make people decide the next one.
+    second.sees(-24);
+    expect(tv.bull()).toMatchObject({ clears: "close", measures: true });
+    tv.says("starts", 1);
+    tv.says("now");
+    const now = { game: tv.state().game!.id, turn: 0, darts: 0 };
+    expect(second.sees(20, 0, { expect: now })).toBe("late");
+    expect(tv.state().game!.turns).toEqual([[]]);
+    // Beside them is a new one.
+    expect(cam.sees(0, -103, { expect: now })).toBe("no answer");
+    expect(tv.state().game!.turns).toMatchObject([[{ segment: "T20" }]]);
+  });
+
+  it("once the board is empty, a dart in the same place is a new one", () => {
+    const { tv, cam, camera } = measured(20, 24);
+    const second = camera("second");
+    wait(SETTLE_MS);
+    tv.says("again");
+    cam.seesOut();
+    wait(3000);
+    second.sees(20);
+    expect(tv.bull()).toMatchObject({ up: 1, distances: [20, null] });
+  });
+
+  it("nor does one that came in while people decided", () => {
+    const { tv, cam, camera } = watching("Ann", "Bob");
+    const second = camera("second");
+    cam.sees(31);
+    wait(1500);
+    cam.sees(-60);
+    expect(tv.bull().measures).toBe(false);
+    wait(6000);
+    cam.sees(0, 100);
+    tv.says("starts", 1);
+    tv.says("now");
+    const now = { game: tv.state().game!.id, turn: 0, darts: 0 };
+    expect(second.sees(0, 100, { expect: now })).toBe("late");
+    expect(tv.state().game!.turns).toEqual([[]]);
   });
 
   it("a tap goes before what it measured", () => {
@@ -397,13 +469,14 @@ describe("with a camera", () => {
   });
 
   it("with four players people tap", () => {
-    const { join, camera } = setup();
+    const { join, camera, store, room } = setup();
     const tv = join("scoreboard");
     const cam = camera();
     tv.start(match("Ann", "Bob", "Cas", "Dee"));
     expect(tv.bull().measures).toBe(false);
     cam.sees(31);
     expect(tv.bull().distances).toEqual([null, null, null, null]);
+    expect(store.currentBull(room)!.log.darts).toEqual([]);
   });
 
   it("nor does a page that doesn't say that it can", () => {
@@ -598,6 +671,49 @@ describe("a server that restarts, and a second one during an update", () => {
     phone.comes();
     wait(BULL_MS.read);
     expect(phone.players()).toEqual(["Bob", "Ann"]);
+  });
+
+  it.each([
+    ["a result", (p: { says: (does: string, player?: number) => unknown }) => p.says("starts", 1)],
+    ["a round", () => undefined],
+    ["the setup", (p: { says: (does: string) => unknown }) => p.says("setup")],
+  ])("after 20 minutes without anybody it is over, also when that server is gone: %s", (_what, first) => {
+    const { join, restart, store, room } = setup();
+    const phone = join();
+    phone.start(match("Ann", "Bob"));
+    first(phone);
+    const { seq: _, ...before } = phone.state();
+    // Somebody is there all the time, so this doesn't count.
+    phone.inbox.length = 0;
+    if (before.bull?.starts === undefined) wait(BULL_MS.alone);
+    phone.leaves();
+    wait(BULL_MS.alone - 1);
+    phone.comes();
+    expect(phone.state()).toMatchObject(before);
+    phone.leaves();
+    restart();
+    wait(BULL_MS.alone);
+    phone.comes();
+    expect(phone.state()).toMatchObject({ game: null });
+    expect(phone.state().bull ?? phone.state().setup).toBeUndefined();
+    wait(60_000);
+    expect(store.roomGames(room)).toEqual([]);
+  });
+
+  it("another server hears that somebody went back to the setup", () => {
+    const { join, server } = setup();
+    const phone = join();
+    phone.start(match("Ann", "Bob"));
+    const next = server();
+    const other = join("remote", next);
+    phone.says("setup");
+    expect(other.says("starts", 0)).toMatchObject({ code: "game-moved" });
+    expect(other.state()).toMatchObject({ game: null, setup: phone.state().setup });
+    // And with which names, when that happens twice.
+    phone.start(match("Ann", "Cas"));
+    phone.says("setup");
+    join("remote", next);
+    expect(other.state().setup?.players).toEqual(["Ann", "Cas"]);
   });
 
   it("the game starts only once, and both servers have the same one", () => {

@@ -77,8 +77,10 @@ describe("Store", () => {
     const bull = newBull({
       ...{ kind: "x01", players: ["Ann", "Bob"], startScore: 501, inMode: "straight", outMode: "double", bull: true },
     });
+    let now = 7000;
     const begun = () => {
-      const s = new Store(":memory:");
+      now = 7000;
+      const s = new Store(":memory:", () => now);
       s.createRoom("ABCD");
       s.startGame("ABCD", "g1", x01(["Ann"]), null);
       return { s, saved: s.startBull("ABCD", "b1", bull, "g1") };
@@ -88,7 +90,11 @@ describe("Store", () => {
       const { s, saved } = begun();
       expect(s.currentGame("ABCD")).toBeUndefined();
       expect(s.getGame("g1")?.status).toBe("abandoned");
-      expect(s.currentBull("ABCD")).toEqual({ id: "b1", log: bull, saved });
+      expect(s.currentBull("ABCD")).toEqual({ id: "b1", log: bull, saved, seenAt: 7000 });
+      // Until the last one leaves.
+      now = 9000;
+      s.leaveBull("ABCD");
+      expect(s.currentBull("ABCD")).toMatchObject({ saved, seenAt: 9000 });
     });
 
     it("only saves a change to what is there", () => {
