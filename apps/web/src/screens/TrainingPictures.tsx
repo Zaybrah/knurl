@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { askTraining, TrainingError, type EveningPictures, type PictureInfo } from "../training/trainingApi";
 import { useTrainingPicture } from "../training/useTrainingPicture";
-import { eveningTitle, letter, outcome, pictureText, question } from "../training/words";
+import { eveningTitle, letter, outcome, pictureText, question, scoreText } from "../training/words";
 
 const AT_FIRST = 24;
 const MORE = 96;
@@ -23,7 +23,7 @@ export function TrainingPictures({
   picture,
   onOpen,
   onBack,
-  onDeleted,
+  onChanged,
   onLocked,
 }: {
   code: string;
@@ -33,11 +33,12 @@ export function TrainingPictures({
   onOpen: (picture: string, instead: boolean) => void;
   /** One step: from a picture to the grid, and from the grid to the evenings. Two to leave a picture and the grid. */
   onBack: (steps?: 1 | 2) => void;
-  onDeleted: () => void;
+  /** Something was deleted, or an evening of visitors was looked at. */
+  onChanged: () => void;
   onLocked: () => void;
 }) {
   const [data, setData] = useState<EveningPictures | null>(null);
-  const [problem, setProblem] = useState<"load" | "refused" | "unknown" | null>(null);
+  const [problem, setProblem] = useState<"load" | "refused" | "unknown" | "came" | "mark" | null>(null);
   /** The list couldn't be fetched again. */
   const [stale, setStale] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -110,12 +111,33 @@ export function TrainingPictures({
   const at = shown.findIndex((p) => p.id === picture);
   const open = shown[at];
   const text = (p: PictureInfo) =>
-    pictureText(p, { phones, from: data!.from, games: new Set(all.map((x) => x.game)).size });
+    pictureText(p, { phones, from: data!.from, games: new Set(all.map((x) => x.game)).size, visitors: data!.visitors });
 
   const show = (p: PictureInfo, instead: boolean) => {
     const index = shown.indexOf(p);
     setCount((n) => Math.max(n, upTo(index)));
+    // It lies over the text of the picture, and is about the grid.
+    if (problem === "came" || problem === "mark") setProblem(null);
     onOpen(p.id, instead);
+  };
+  /** Of what is on this page: when more came in since, the server says no, and that has to be looked at first. */
+  const mark = async (looked: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    setSaid("");
+    try {
+      await askTraining({ code }, "PATCH", `/evenings/${evening}`, { looked, version: data!.version });
+      setData(await askTraining<EveningPictures>({ code }, "GET", `/evenings/${evening}`));
+      setSaid("Saved.");
+      onChanged();
+    } catch (e) {
+      const why = e instanceof TrainingError ? e.problem : null;
+      if (why === "code") return onLocked();
+      setProblem(why === "changed" ? "came" : "mark");
+      look();
+    } finally {
+      setBusy(false);
+    }
   };
   /** All of one phone's in this evening. More may have come in since the list was fetched, so it is fetched again. */
   const removePhone = async (phone: number) => {
@@ -147,7 +169,7 @@ export function TrainingPictures({
       const left = of.pictures.filter((p) => !gone(p));
       setData({ ...of, pictures: left });
       setSaid("Deleted.");
-      onDeleted();
+      onChanged();
       // Someone went back with the browser meanwhile.
       if (shows.current !== from) return;
       if (left.length === 0) return onBack(open ? 2 : 1);
@@ -193,6 +215,8 @@ export function TrainingPictures({
       ))}
     </div>
   );
+  /** Every picture of the evening is on the page. Before that nobody can have looked at all of them. */
+  const showsAll = filter === "all" && shown.length <= count;
   const phoneLetter = typeof filter === "number" ? letter(phones.indexOf(filter)) : null;
   return (
     <>
@@ -268,6 +292,26 @@ export function TrainingPictures({
           {shown.length > count && (
             <Button onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, shown.length - count)} more</Button>
           )}
+          {data.visitors && all.length > 0 && (
+            <div className="training-text">
+              <p>Delete the pictures with a person in them or a wrong score. Then the rest can be used.</p>
+              <label className="training-check">
+                <input
+                  type="checkbox"
+                  checked={data.visitors.looked}
+                  disabled={busy || (!data.visitors.looked && !showsAll)}
+                  aria-describedby="training-looked"
+                  onChange={(e) => void mark(e.target.checked)}
+                />{" "}
+                Looked at: the rest may be used for training
+              </label>
+              <p className="muted" id="training-looked">
+                {!data.visitors.looked &&
+                  !showsAll &&
+                  `You can tick this when ${filter === "all" ? "all pictures are shown" : `"All pictures" is chosen and they are all shown`}.`}
+              </p>
+            </div>
+          )}
         </>
       )}
       {open && (
@@ -289,6 +333,12 @@ export function TrainingPictures({
             <span className="muted">
               {text(open).why} · {at + 1} of {shown.length}
             </span>
+            {data?.visitors && (
+              <>
+                <br />
+                {scoreText(data.visits.find((v) => v.game === open.game && v.turn === open.turn)?.darts)}
+              </>
+            )}
           </p>
           <div className="training-block__actions">
             <Button onClick={() => go(-1)} disabled={busy || at === 0}>
@@ -309,6 +359,12 @@ export function TrainingPictures({
             {outcome[problem]("deleted")}
           </Banner>
         )}
+        {problem === "came" && (
+          <Banner tone="bad">
+            Something came in after you opened this evening, and it's here now. Look at that too.
+          </Banner>
+        )}
+        {problem === "mark" && <Banner tone="bad">That may not have been saved. Check it, and try again.</Banner>}
       </div>
     </>
   );

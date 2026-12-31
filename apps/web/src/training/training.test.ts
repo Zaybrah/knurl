@@ -7,15 +7,18 @@ import {
   eveningMeta,
   eveningTitle,
   has,
+  letter,
   linkUntil,
   megabytes,
   phoneText,
   pictureText,
   pictures,
   question,
+  scoreText,
   spaceText,
   storageWarning,
   testPhonesText,
+  visitorsSpaceText,
 } from "./words";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -65,6 +68,7 @@ describe("the words on the page", () => {
   it("says which phones are only for testing, and until when a link works", () => {
     expect(testPhonesText(evening)).toBeNull();
     expect(testPhonesText({ phones: [4, 9], testPhones: [9] })).toBe("Phone B: only for testing");
+    expect([0, 25, 26, 27, 51, 52].map(letter)).toEqual(["A", "Z", "AA", "AB", "AZ", "BA"]);
     expect(testPhonesText({ phones: [4, 9], testPhones: [4, 9] })).toBe("Phones A and B: only for testing");
     expect(linkUntil(at(28, 20, 14), NOW)).toBe("Mon 28 December, 20:14");
   });
@@ -179,6 +183,40 @@ describe("the words on the page", () => {
     });
     expect(pictureText({ ...p, takenAt: at(23, 20, 1) }, { ...evening, games: 3 }).line).toBe(
       "Phone B · game 2 · visit 12 · 1 minute in",
+    );
+  });
+
+  it("says of visitors until when they played and at what time each picture was made, and whose it is", () => {
+    const theirs = { ...evening, visitors: true as const, looked: false, testOnly: true, downloaded: "yes" as const };
+    expect(eveningTitle(theirs, NOW)).toBe("Wed 23 December, 20:00 to 22:10");
+    expect(question.evening(theirs, NOW)).toBe(
+      "Delete all 184 pictures from visitors of Wed 23 December, 20:00 to 22:10? This can't be undone.",
+    );
+    expect(question.everything([theirs])).toMatch(/^Delete all 184 pictures from visitors, from every evening, /);
+    const p = {
+      ...{ id: "x", phone: 1, game: 1, turn: 11, why: "dart" as const },
+      takenAt: at(23, 20, 34),
+      whole: false,
+    };
+    expect(pictureText(p, { ...theirs, games: 1 }).line).toBe("Phone A · visit 12 · 20:34");
+    const thrown = [{ segment: "S20" }, { segment: "MISS" }, { segment: "MISS", auto: true }] as const;
+    expect(scoreText([...thrown])).toBe("In the score: S20 · Miss");
+    expect(scoreText({ total: 45, darts: 3 })).toBe("In the score: 45 in all");
+    expect([undefined, []].map(scoreText)).toEqual(["In the score: no darts", "In the score: no darts"]);
+    const phone = { ...PHONE, id: 2, addedAt: at(2, 19, 42), on: true, pictures: 4, last: NOW, visitor: true as const };
+    const about = { now: NOW, own: false, evenings: [theirs], phones: [phone] };
+    expect(phoneText(phone, about)).toMatchObject({
+      title: "Visitor since 2 December, 19:42",
+      letter: "Phone B on Wed 23 December, 20:00 to 22:10",
+    });
+    expect(question.removePhone(phone, about)).toBe(
+      "Remove the visitor's phone of 2 December, 19:42? It stops saving, and its user can't turn it on again. Its pictures stay until you delete them.",
+    );
+    expect(visitorsSpaceText({ used: 120e6, max: 5e9, asks: true })).toBe(
+      "The pictures and logs from visitors use 120 MB of the 5,000 MB for visitors. They're deleted a year after they were made.",
+    );
+    expect(visitorsSpaceText({ used: 120e6, max: 0, asks: false })).toMatch(
+      /^The .+ from visitors use 120 MB\. They're/,
     );
   });
 

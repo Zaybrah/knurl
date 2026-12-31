@@ -4,6 +4,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   addPhone,
+  addVisitor,
   asOwner,
   drawnPicture,
   playedRoom,
@@ -344,6 +345,70 @@ test.describe("on a server with a code", () => {
     );
     await expect(page.getByText("No pictures yet.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Download everything" })).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test("shows visitors apart, and uses what they sent only after the owner has looked at it", async ({ browser }) => {
+    await server.stop();
+    server = await trainingServer(10, { TRAINING_ASK: "true" });
+    const { ctx, page } = await open(browser, { width: 320, height: 568 });
+    const at = await playedRoom(page);
+    const jpeg = await drawnPicture(page, "test");
+    const own = await addPhone();
+    const visitor = await addVisitor(page, at.room);
+    expect(await sendPicture(own.key, at, jpeg)).toBe(201);
+    for (const hours of [0, 1, 1]) expect(await sendPicture(visitor, at, jpeg, { hours })).toBe(201);
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    const part = (name: RegExp) => page.getByRole("radio", { name });
+    await expect(part(/^Your phones$/)).toBeChecked();
+    await expect(evenings(page)).toHaveCount(1);
+    await expect(evenings(page)).toContainText("1 picture ·");
+    await part(/^Visitors · 1$/).click();
+    await expect(evenings(page)).toHaveCount(1);
+    await expect(evenings(page)).toContainText("3 pictures ·");
+    await expect(evenings(page).getByRole("heading")).toHaveText(/, \d\d:\d\d to \d\d:\d\d$/);
+    await expect(evenings(page)).toContainText("Not looked at yet: not used for training");
+    await expect(page.getByTestId("training-phone")).toContainText("Visitor since");
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await noProblems(page, "visitors");
+    await shot(page, "visitors");
+
+    await page.getByRole("button", { name: /^Look at pictures of/ }).click();
+    const looked = page.getByLabel("Looked at: the rest may be used for training");
+    await expect(looked).not.toBeChecked();
+    await shot(page, "visitors-evening");
+    // Not while only a part of the pictures is on the page.
+    await page.getByLabel("Show", { exact: true }).selectOption({ label: "Phone A (3)" });
+    await expect(looked).toBeDisabled();
+    await expect(page.getByText('You can tick this when "All pictures" is chosen')).toBeVisible();
+    await page.getByLabel("Show", { exact: true }).selectOption({ label: "All pictures (3)" });
+    // One comes in that isn't on the page.
+    expect(await sendPicture(visitor, at, jpeg)).toBe(201);
+    await looked.click();
+    await expect(page.getByRole("alert")).toContainText("Something came in after you opened this evening");
+    await expect(looked).not.toBeChecked();
+    await expect(page.locator(".training-thumb")).toHaveCount(4);
+    await page.locator(".training-thumb").first().click();
+    await expect(page.getByText(/ · visit 1 · \d\d:\d\d/)).toBeVisible();
+    await expect(page.getByText("In the score: no darts")).toBeVisible();
+    // It would lie over that.
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await shot(page, "visitors-picture");
+    await page.goBack();
+    await looked.click();
+    await expect(looked).toBeChecked();
+    await page.getByRole("button", { name: "All evenings" }).click();
+    // Back where the owner was, and nothing left to look at.
+    await expect(part(/^Visitors$/)).toBeChecked();
+    await expect(evenings(page)).toContainText("Looked at");
+
+    const question = answer(page);
+    await page.getByRole("button", { name: "Delete everything from visitors" }).click();
+    expect(await question).toMatch(/^Delete all 4 pictures from visitors, from every evening/);
+    await expect(page.getByText("No pictures from visitors now.")).toBeVisible();
+    await part(/^Your phones$/).click();
+    await expect(evenings(page)).toContainText("1 picture ·");
     await ctx.close();
   });
 

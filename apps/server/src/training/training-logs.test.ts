@@ -247,6 +247,7 @@ describe("a log in a download", () => {
   const evening = {
     id: "e",
     from: START,
+    to: START,
     testOnly: false,
     testPhones: [],
     phones: [1],

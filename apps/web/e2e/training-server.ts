@@ -12,12 +12,13 @@ const PORT = Number(process.env.E2E_PORT ?? 18732) + 1;
 export const TRAINING_URL = `http://127.0.0.1:${PORT}`;
 
 /** A Knurl of its own that collects training pictures: the usual test server has no code, like most servers. */
-export const trainingServer = (maxMb = 2000) =>
+export const trainingServer = (maxMb = 2000, settings: Record<string, string> = {}) =>
   ownServer(PORT, {
     TRAINING_CODE,
     TRAINING_MAX_MB: String(maxMb),
     // The computer that runs the tests may have a fuller disk.
     TRAINING_MIN_FREE_GB: "1",
+    ...settings,
   });
 
 /** A Knurl beside the usual test server, with other settings. */
@@ -70,6 +71,30 @@ export const asOwner = (method: string, path = "") =>
 
 export async function addPhone(): Promise<{ id: number; key: string; deletes: number }> {
   return (await (await asOwner("POST", "/phones")).json()) as { id: number; key: string; deletes: number };
+}
+
+/** A visitor's phone, that is the camera in this room for as long as the page is open. */
+export async function addVisitor(page: Page, room: string): Promise<string> {
+  const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+  const status = await page.evaluate(
+    async ([code, theirs]) => {
+      const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+      await new Promise((r) => (ws.onopen = r));
+      const joined = new Promise<string>((resolve) => {
+        ws.onmessage = ({ data }) => {
+          const m = JSON.parse(String(data)) as { type: string; clientId: string };
+          if (m.type === "welcome") resolve(m.clientId);
+        };
+      });
+      ws.send(JSON.stringify({ type: "hello", protocol: 4, room: code, role: "camera" }));
+      const body = JSON.stringify({ key: theirs, room: code, clientId: await joined });
+      const headers = { "content-type": "application/json" };
+      return (await fetch("/api/training/phones/visitor", { method: "POST", headers, body })).status;
+    },
+    [room, key] as const,
+  );
+  if (status !== 201) throw new Error(`The visitor's phone wasn't let in: ${status}`);
+  return key;
 }
 
 /** The number a phone has now: another one after each delete of its pictures. */

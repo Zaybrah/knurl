@@ -22,8 +22,8 @@ import { cleanup, CODE, HOUR, START, start } from "./test-server";
 const frame = (t: number, ms = 90) => ({ t, type: "frame", ms, board: true, tips: [] });
 
 /** A server on a real port, an evening on it that is over, and an empty folder to fetch to. */
-async function ready() {
-  const s = await start();
+async function ready(options: Parameters<typeof start>[0] = {}) {
+  const s = await start(options);
   await s.app.listen({ port: 0, host: "127.0.0.1" });
   const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
   const [a, b] = [await s.addPhone(), await s.addPhone()];
@@ -39,7 +39,7 @@ async function ready() {
     return said;
   };
   const folders = () =>
-    ["training", "test-only"].flatMap((kind) => readdirSync(join(to, kind)).map((f) => `${kind}/${f}`));
+    ["training", "test-only", "visitors"].flatMap((kind) => readdirSync(join(to, kind)).map((f) => `${kind}/${f}`));
   return { ...s, a, b, server, to, fetchAll, folders, id: (await s.overview()).evenings[0]!.id };
 }
 const urlOf = (asked: Parameters<typeof fetch>[0]) => (asked instanceof Request ? asked.url : asked.toString());
@@ -592,6 +592,42 @@ it("keeps what it had when a download is cut off, or has a file that doesn't bel
   change = (f) => f;
   expect(await s.fetchAll()).toHaveLength(2);
   expect(now()).toBe(before + 1);
+});
+
+it("goes on with the others when one evening fails, follows deletes first, and says which one it was", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  // Another evening that fails, and one that is deleted on the server.
+  await s.send(s.b.key, { room: "OTHER2", game: "g_other" });
+  s.clock.now += 7 * HOUR;
+  const broken = (await s.overview()).evenings.find((e) => e.id !== s.id)!.id;
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
+  const real = globalThis.fetch;
+  const order: string[] = [];
+  const asked = vi.spyOn(globalThis, "fetch").mockImplementation((...args) => {
+    order.push(urlOf(args[0]));
+    return urlOf(args[0]).includes(broken) ? Promise.resolve(new Response(null, { status: 413 })) : real(...args);
+  });
+  cleanup.push(() => asked.mockRestore());
+  // This phone's pictures are from the evening that the script has.
+  await expect(s.fetchAll()).rejects.toThrow(
+    new RegExp(`^1 evening went wrong:\\n2026-12-2\\d .*: The server answered 413`),
+  );
+  expect(order.some((url) => url.includes(s.id))).toBe(true);
+  expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`]);
+  expect(readdirSync(join(s.to, s.folders()[0]!)).filter((name) => /-A-|-A\./.test(name))).toHaveLength(1);
+  for (const file of ["visitors-allowed.txt", "summary.txt"]) expect(existsSync(join(s.to, file)), file).toBe(true);
+  asked.mockRestore();
+  await s.fetchAll();
+  expect(s.folders()).toHaveLength(2);
+});
+
+it("has a name for the 27th phone", async () => {
+  const s = await ready();
+  for (let n = 0; n < 25; n++) await s.send((await s.addPhone()).key, { age: 7 * HOUR });
+  await s.fetchAll();
+  const names = readdirSync(join(s.to, s.folders()[0]!)).filter((name) => /-(Z|AA)-/.test(name));
+  expect(names).toEqual([expect.stringContaining("-Z-"), expect.stringContaining("-AA-")]);
 });
 
 it("reads a file with several evenings", async () => {
