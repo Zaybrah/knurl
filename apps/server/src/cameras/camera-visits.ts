@@ -571,9 +571,12 @@ export class CameraVisits {
     this.lost = false;
     for (const v of this.views.values()) if (v.sawOut === turn && v.turn === turn) v.turn = turn + 1;
   }
-  newGame(now: number): void {
-    const last = [...this.merges].sort(([a], [b]) => b - a).find(([, merge]) => merge.darts.length > 0);
-    this.before = last ? { merge: last[1], at: now } : null;
+
+  /** `thrown`: the last darts in the board, when they were thrown for the bull. */
+  newGame(now: number, thrown?: VisitMerge): void {
+    const merges = [...this.merges].sort(([a], [b]) => b - a).map(([, merge]) => merge);
+    const last = (thrown ? [thrown] : merges).find((merge) => merge.darts.length > 0);
+    this.before = last ? { merge: last, at: now } : null;
     this.merges.clear();
     this.touches = [];
     this.nobodys = this.lost = false;

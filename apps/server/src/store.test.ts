@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { newGame } from "@knurl/rules";
+import { DatabaseSync } from "node:sqlite";
+import { bullStarts, newBull, newGame } from "@knurl/rules";
 import { Store } from "./store";
 
 const dirs: string[] = [];
@@ -70,6 +71,71 @@ describe("Store", () => {
     expect(s.getGame("g1")).toBeUndefined();
     expect(s.roomExists("OLD2")).toBe(true);
     expect(s.roomExists("NEW1")).toBe(true);
+  });
+
+  describe("while people throw for the bull", () => {
+    const bull = newBull({
+      ...{ kind: "x01", players: ["Ann", "Bob"], startScore: 501, inMode: "straight", outMode: "double", bull: true },
+    });
+    const begun = () => {
+      const s = new Store(":memory:");
+      s.createRoom("ABCD");
+      s.startGame("ABCD", "g1", x01(["Ann"]), null);
+      return { s, saved: s.startBull("ABCD", "b1", bull, "g1") };
+    };
+
+    it("the room has no game, and the one before it is over", () => {
+      const { s, saved } = begun();
+      expect(s.currentGame("ABCD")).toBeUndefined();
+      expect(s.getGame("g1")?.status).toBe("abandoned");
+      expect(s.currentBull("ABCD")).toEqual({ id: "b1", log: bull, saved });
+    });
+
+    it("only saves a change to what is there", () => {
+      const { s, saved } = begun();
+      const next = s.updateBull("ABCD", "b1", saved, bullStarts(bull, 1))!;
+      expect(s.currentBull("ABCD")?.saved).toBe(next);
+      expect(s.updateBull("ABCD", "b1", saved, bull)).toBeNull();
+      expect(s.updateBull("ABCD", "b2", next, bull)).toBeNull();
+      expect(s.endBull("ABCD", "b1", saved, "g2", x01(["Ann"]))).toBe(false);
+      expect(s.getGame("g2")).toBeUndefined();
+    });
+
+    it("the game begins once", () => {
+      const { s, saved } = begun();
+      expect(s.endBull("ABCD", "b1", saved, "g2", x01(["Bob", "Ann"]))).toBe(true);
+      expect(s.endBull("ABCD", "b1", saved, "g3", x01(["Bob", "Ann"]))).toBe(false);
+      expect(s.currentBull("ABCD")).toBeUndefined();
+      expect(s.currentGame("ABCD")?.id).toBe("g2");
+    });
+
+    it("a game that a version from before this started in the meantime goes first, also once that is over", () => {
+      const { s, saved } = begun();
+      s.startGame("ABCD", "g2", x01(["Cas"]), null);
+      for (const isOver of [false, true]) {
+        if (isOver) s.dismissGame("ABCD", "g2", true);
+        expect(s.currentBull("ABCD")).toBeUndefined();
+        expect(s.updateBull("ABCD", "b1", saved, bull)).toBeNull();
+        expect(s.endBull("ABCD", "b1", saved, "g3", x01(["Ann"]))).toBe(false);
+      }
+      // And a new one takes its place.
+      s.startBull("ABCD", "b2", bull, null);
+      expect(s.currentBull("ABCD")?.id).toBe("b2");
+    });
+
+    it("it goes with the room, also when a version from before this deletes that", () => {
+      const dir = mkdtempSync(join(tmpdir(), "knurl-"));
+      dirs.push(dir);
+      const path = join(dir, "knurl.db");
+      const s = new Store(path);
+      s.createRoom("ABCD");
+      s.startBull("ABCD", "b1", bull, null);
+      s.close();
+      const db = new DatabaseSync(path);
+      db.exec("PRAGMA foreign_keys = ON; DELETE FROM rooms;");
+      expect(db.prepare("SELECT count(*) AS n FROM bulls").get()).toEqual({ n: 0 });
+      db.close();
+    });
   });
 
   it("keeps data in a file across restarts and migrates only once", () => {

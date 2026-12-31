@@ -85,6 +85,12 @@ const ComputerSchema = z
   })
   .optional();
 
+/**
+ * Everybody throws one dart at the bull before the game, and whoever is closest starts. An older page or server leaves it
+ * out, and then the first player starts.
+ */
+const BullChoiceSchema = z.literal(true).optional();
+
 export const GameConfigSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("x01"),
@@ -95,6 +101,7 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
     outMode: z.enum(["double", "master", "straight"]).default("double"),
     legs: LegsSchema,
     computer: ComputerSchema,
+    bull: BullChoiceSchema,
   }),
   z.object({
     kind: z.literal("cricket"),
@@ -103,6 +110,7 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
     mode: z.enum(["standard", "cutthroat"]).default("standard"),
     legs: LegsSchema,
     computer: ComputerSchema,
+    bull: BullChoiceSchema,
   }),
   z.object({
     kind: z.literal("clock"),
@@ -296,7 +304,8 @@ export type CameraStatus = z.infer<typeof CameraStatusSchema>;
  * looking, or not well enough, while darts may have come out: people finish that one. `missesDart`: the turn in which it
  * left out a new dart, because it doesn't know whose that is: people compare the board with the score. `asksEmpty`: for a
  * while now it has seen something in the board that should be out, perhaps a dart that isn't there. Until it is out, or a
- * person says that it is, the camera counts nothing, or not all darts.
+ * person says that it is, the camera counts nothing, or not all darts. `measuresBull`: this page also sends its darts while
+ * people throw for the bull. Without it nobody waits for them.
  */
 export const CameraStatusMessageSchema = z.object({
   type: z.literal("camera.status"),
@@ -312,6 +321,26 @@ export const CameraStatusMessageSchema = z.object({
   leavesTurn: z.number().int().nonnegative().optional(),
   missesDart: z.number().int().nonnegative().optional(),
   asksEmpty: z.boolean().optional(),
+  measuresBull: z.boolean().optional(),
+});
+
+/**
+ * What a person says while people throw for the bull. `bull` and `round`: the ones on the screen, so that a late tap says
+ * nothing about another round. `starts`: this `player` was closest. `again`: the ones that it asks about throw again.
+ * `skip`: the first in the list starts. `now`: the game begins without waiting any longer.
+ */
+export const BullMessageSchema = z.object({
+  type: z.literal("bull"),
+  ...id,
+  bull: z.string().max(64),
+  round: z.number().int().min(0),
+  does: z.enum(["starts", "again", "skip", "now"]),
+  player: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_PLAYERS - 1)
+    .optional(),
 });
 
 /**
@@ -355,6 +384,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   BoardAskSchema,
   BoardAnswerSchema,
   BoardGuestSchema,
+  BullMessageSchema,
   ...GameCommandSchema.options,
 ]);
 
@@ -452,6 +482,34 @@ export const GameSnapshotSchema = z.object({
   }),
 });
 export type GameSnapshot = z.output<typeof GameSnapshotSchema>;
+
+/**
+ * People throw for the bull: one dart each, and whoever is closest starts the game of `config`. There is no game meanwhile.
+ * Players are places in `config.players`.
+ */
+export const BullSchema = z.object({
+  /** In the place of a game's id in `expect`, for what a camera sees. The `round` is the turn there. */
+  id: z.string(),
+  config: GameConfigSchema,
+  round: z.number().int().min(0),
+  /** Who throw in this round, in order. */
+  throwers: z.array(z.number().int()),
+  /** Per player, how far their last dart was from the middle, in mm. Null: not measured. */
+  distances: z.array(z.number().nullable()),
+  /** A camera measures this round. Otherwise people have to say who was closest. */
+  measures: z.boolean(),
+  /** Who throws now, as far as the cameras know. */
+  up: z.number().int().optional(),
+  /** They throw again once the darts are out: they were in the bull, almost equally close, or nobody hit the board. */
+  clears: z.enum(["bull", "close", "missed"]).optional(),
+  /** These are almost equally close, so people have to say it, or let them throw again. */
+  asks: z.array(z.number().int()).optional(),
+  /** Who starts. The game begins by itself in a moment. */
+  starts: z.number().int().optional(),
+  /** With `starts`: a camera decided that, so the game waits until the darts are out. */
+  measured: z.boolean().optional(),
+});
+export type Bull = z.output<typeof BullSchema>;
 
 export const MemberSchema = z.object({
   clientId: z.string(),
@@ -593,6 +651,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
       .optional(),
     /** The boards where a camera still sees the darts of a turn that is over, in a match between two homes. */
     dartsLeft: z.array(BoardSchema).optional(),
+    /** Only without a `game`. A page that doesn't know this shows that there is none. */
+    bull: BullSchema.optional(),
     /** On join only: which of the ops in the hello's `pending` were already applied. */
     applied: z.array(OpSchema).optional(),
   }),

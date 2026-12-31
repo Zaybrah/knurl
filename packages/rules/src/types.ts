@@ -31,6 +31,8 @@ export interface X01Config {
   legs?: number;
   /** One of the players is the computer. Its name says nothing: a person can have any name. */
   computer?: ComputerPlayer | undefined;
+  /** Everybody throws one dart at the bull first, and whoever is closest starts: see BullLog. */
+  bull?: true | undefined;
 }
 
 export interface ComputerPlayer {
@@ -54,6 +56,8 @@ export interface CricketConfig {
   legs?: number;
   /** One of the players is the computer, as in X01. */
   computer?: ComputerPlayer | undefined;
+  /** Everybody throws one dart at the bull first, and whoever is closest starts: see BullLog. */
+  bull?: true | undefined;
 }
 
 /** Practice: hit 1 to 20, then the bull. */

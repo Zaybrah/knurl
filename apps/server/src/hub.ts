@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   CLOSE_CODES,
   PROTOCOL_VERSION,
+  type Bull,
   type Cause,
   ROLE_COMMANDS,
   isFromCamera,
@@ -24,25 +25,37 @@ import {
   MAX_TURNS_PER_GAME,
   maxTurnsPerLeg,
   boardOf,
+  bullAgain,
+  bullAsks,
+  bullByHand,
+  bullDistances,
+  bullIsClear,
+  bullStarts,
+  canMeasure,
   computerStep,
   correctDart,
   removeDart,
   dartsIn,
   dartsLostBy,
+  decideBull,
+  gameAfterBull,
   enterVisit,
   gameState,
   isComputer,
+  newBull,
   newGame,
   roundPosition,
   takeout,
   throwDart,
   undo,
+  type BullLog,
   type Dart,
   type GameLog,
   type GameState,
   type Turn,
 } from "@knurl/rules";
-import { CameraVisits, throwsAt, type Question } from "./cameras/camera-visits";
+import { BullCameras } from "./cameras/bull-cameras";
+import { CameraVisits, STATUS_STALE_MS, throwsAt, type Question } from "./cameras/camera-visits";
 import type { Change } from "./cameras/visit-merge";
 import type { JoinGate } from "./join-limit";
 import { AskLimit, MAX_NOES, type Denied } from "./ask-limit";
@@ -102,6 +115,10 @@ interface Room {
   /** By `clientId`. */
   members: Map<string, Device>;
   game: { id: string; log: GameLog } | null;
+  /** People throw for the bull. There is no game then. */
+  bull: BullNow | null;
+  /** The cameras that can measure that: whether they see the board now, and until when that was so. By `clientId`. */
+  eyes: Map<string, { sees: boolean; at: number }>;
   /** What belongs to each board in a match between two homes, and otherwise only under undefined. */
   parts: Map<number | undefined, Part>;
   /** Set while a takeout waits, for when it no longer has to. */
@@ -156,6 +173,29 @@ interface Part {
   tokens: number;
   refilledAt: number;
 }
+
+interface BullNow {
+  id: string;
+  log: BullLog;
+  /** The log as the database has it. */
+  saved: string;
+  cameras: BullCameras;
+  /** Since when it is known who starts. */
+  since: number;
+  /** For what follows by itself. */
+  timer?: ReturnType<typeof setTimeout>;
+  /** What everyone was last told. */
+  told?: string;
+}
+
+export const BULL_MS = {
+  /** Without a camera that sees the board for so long, nobody knows what it missed. */
+  away: 5000,
+  /** So long people can read who starts, and say that it isn't right. */
+  read: 5000,
+  /** The longest that the game waits for the darts to come out. */
+  dartsOut: 20_000,
+} as const;
 
 /** The turn that the computer plays now. In memory only: what it does next always follows from the game. */
 interface ComputerTurn {
@@ -338,6 +378,7 @@ export const OTHER_HOME_SAYS_MS = 120_000;
 const OTHER_HOME = 2;
 
 const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
+const THROW_FOR_BULL = "They are throwing for the bull. Reload this page.";
 const COMPUTER_THROWS = "The computer is throwing";
 const OTHERS_THROW = "The other board is up";
 const ONLY_THROWS = "This phone can only throw in this match.";
@@ -656,6 +697,7 @@ export class Hub {
     if (this.isPlaying(room)) return "playing";
     const done = this.tests.turn(room.code, on);
     this.tellTestEvening(room);
+    this.tellBull(room);
     return done ? "done" : "failed";
   }
 
@@ -817,6 +859,7 @@ export class Hub {
           // In any game: the phone's last dart may have ended a game that has since been replaced.
           const applied = msg.pending?.filter((op) => this.opGames.get(op)?.room === room.code);
           conn.send({ ...this.stateMessage(room), ...(applied && { applied }) });
+          this.letBullGoOn(room);
           this.letComputerPlay(room);
           this.letFullTurnEnd(room);
           this.sendOn(room, room.members.get(member.clientId)!);
@@ -885,6 +928,8 @@ export class Hub {
           const doubts = msg.doubtsDartsOut === true || msg.asksDartsOut === true;
           const { cameras } = this.partOf(room, member.board);
           cameras.setStatus(member.clientId, msg.status, msg.view, this.now(), this.question(room, msg), doubts);
+          this.leaveBullToPeople(room);
+          this.canMeasureBull(room, member.clientId, msg.status === "watching" && msg.measuresBull === true);
           // Telling the room is a message to everyone, so it draws on the room's budget, but never on the half that is
           // left for darts. If it has to wait, the camera's next status tells it.
           const status = msg.status === "off" ? undefined : msg.status;
@@ -920,6 +965,8 @@ export class Hub {
             this.broadcastMembers(room);
           }
           this.tellTestEvening(room);
+          if (room.bull && this.roomAllows(room, member.board, this.roomBurst / 2)) this.tellBull(room);
+          this.letBullGoOn(room);
           this.endWaitingVisit(room);
           this.letComputerPlay(room);
           if (this.waitsForDarts(room) !== room.toldWaits) this.tellAsides(room);
@@ -931,6 +978,16 @@ export class Hub {
           if (this.dartsOut(room) !== room.toldOut && this.roomAllows(room, member.board, this.roomBurst / 2))
             this.tellAsides(room);
           return;
+        }
+        if (msg.type === "bull") {
+          if (!this.roomAllows(room, member.board))
+            return error("rate-limited", "This room is busy; slow down", msg.id);
+          try {
+            return this.sayBull(room, msg);
+          } catch (e) {
+            if (e instanceof GameError || e instanceof HubError) return error(e.code, e.message, msg.id);
+            throw e;
+          }
         }
         if (room.members.get(member.clientId)!.isGuest && (msg.type === "game.start" || msg.type === "game.abandon"))
           return error("forbidden", ONLY_THROWS, msg.id);
@@ -944,6 +1001,19 @@ export class Hub {
         if (op !== null && this.opGames.get(op)?.room === room.code) return conn.send({ type: "ack", op });
         if (!again && !this.roomAllows(room, member.board))
           return error("rate-limited", "This room is busy; slow down", msg.id);
+        if (room.bull) {
+          const isForIt = isQueueable(msg) && msg.expect?.game === room.bull.id;
+          if (!isReport(msg) || !msg.view) {
+            // Two people can press Start at the same moment. A page that doesn't know about the bull shows no list.
+            const knows = msg.type === "game.start" && "bull" in msg.config && msg.config.bull;
+            return error("game-moved", knows ? moved().message : THROW_FOR_BULL, msg.id);
+          }
+          const { id } = room.bull;
+          if (isForIt) this.seesBull(room, msg, member.clientId);
+          if (op === null) return;
+          this.rememberOp(room.code, id, op, !isForIt);
+          return conn.send({ type: "ack", op, ...(!isForIt && { result: "late" as const }) });
+        }
         if (again && isQueueable(msg)) msg.expect = { ...msg.expect, ...again.expect };
         // Sent again on the same connection, as a page does after "slow down": it is still waiting.
         if (!again && room.held.some((c) => c.by === member.clientId && c.op === op)) return;
@@ -1060,6 +1130,10 @@ export class Hub {
             const test = msg.type === "game.start" && this.isTestEvening(room, false);
             const back = msg.type === "correct" || msg.type === "remove" ? this.givesBack(room, msg) : null;
             this.apply(room, msg);
+            if (room.bull) {
+              for (const { cameras } of room.parts.values()) cameras.newGame(this.now());
+              return this.gameChanged(room);
+            }
             if (msg.type === "game.start") {
               for (const { cameras } of room.parts.values()) cameras.newGame(this.now());
               if (test) this.tests!.gameStarted(room.game!.id);
@@ -1101,6 +1175,7 @@ export class Hub {
         // Whatever goes wrong with the rest: this device is gone.
         this.quietly(() => this.wantsVideo(room, member.clientId, false));
         room.members.delete(member.clientId);
+        this.canMeasureBull(room, member.clientId, false);
         if (member.board === OTHER_HOME) {
           this.quietly(() => this.matches!.seen(room.code));
           this.tellHome(room.code);
@@ -1115,11 +1190,13 @@ export class Hub {
         if (room.members.size === 0) {
           // With nobody there it stops. Who comes back finds the game where it was.
           clearTimeout(room.computer?.timer);
+          clearTimeout(room.bull?.timer);
           clearTimeout(room.fullTurn?.timer);
           clearTimeout(room.asking);
           return void this.rooms.delete(room.code);
         }
         this.quietly(() => this.broadcastMembers(room));
+        this.quietly(() => this.letBullGoOn(room));
         this.quietly(() => this.endWaitingVisit(room));
         this.quietly(() => this.letComputerPlay(room));
         this.quietly(() => this.tellAsides(room));
@@ -1321,6 +1398,8 @@ export class Hub {
         code,
         members: new Map(),
         game: g ? { id: g.id, log: g.log } : null,
+        bull: this.savedBull(code),
+        eyes: new Map(),
         parts: new Map(),
         thereAt: new Map(),
         openedAt: this.now(),
@@ -1343,10 +1422,15 @@ export class Hub {
    */
   private refresh(room: Room): boolean {
     const saved = this.store.currentGame(room.code);
+    const bull = this.savedBull(room.code);
     const same =
       saved?.id === room.game?.id &&
-      (!saved || !room.game || JSON.stringify(saved.log.turns) === JSON.stringify(room.game.log.turns));
+      (!saved || !room.game || JSON.stringify(saved.log.turns) === JSON.stringify(room.game.log.turns)) &&
+      bull?.id === room.bull?.id &&
+      bull?.saved === room.bull?.saved;
     if (same) return false;
+    clearTimeout(room.bull?.timer);
+    room.bull = bull;
     room.game = saved ? { id: saved.id, log: saved.log } : null;
     // As after a restart: what the cameras saw was about the game as this server knew it.
     for (const [board, part] of room.parts) part.cameras = new CameraVisits(board);
@@ -1498,8 +1582,16 @@ export class Hub {
         throw new GameError("invalid-config", "Nobody has joined at the other board yet");
       // A page that doesn't know about boards: nobody can say who throws where.
       if (!cmd.config.boards && isMatch) throw new GameError("invalid-config", "Reload this page to start a game");
-      const log = newGame(cmd.config);
       const abandon = room.game && !gameState(room.game.log).finished ? room.game.id : null;
+      if ("bull" in cmd.config && cmd.config.bull) {
+        const log = newBull(cmd.config);
+        const id = this.ids.game();
+        const saved = this.store.startBull(room.code, id, log, abandon);
+        room.game = null;
+        room.bull = { id, log, saved, cameras: new BullCameras(), since: this.now() };
+        return;
+      }
+      const log = newGame(cmd.config);
       const id = this.ids.game();
       this.store.startGame(room.code, id, log, abandon);
       room.game = { id, log };
@@ -1559,6 +1651,240 @@ export class Hub {
         break;
     }
     this.save(room, game, log);
+  }
+
+  /** What the database has. The cameras can have missed something since, or before a restart, once there are darts. */
+  private savedBull(code: string): BullNow | null {
+    const saved = this.store.currentBull(code);
+    if (!saved) return null;
+    const log = isThrowing(saved.log) && saved.log.darts.length > 0 ? bullByHand(saved.log) : saved.log;
+    return { ...saved, log, cameras: new BullCameras(), since: this.now() };
+  }
+
+  private canMeasureBull(room: Room, camera: string, sees: boolean): void {
+    const before = room.eyes.get(camera);
+    if (sees || before?.sees) room.eyes.set(camera, { sees, at: this.now() });
+  }
+
+  /** Until when a camera measures, as far as anyone knows now. */
+  private bullSeenUntil(room: Room): number {
+    const ends = [...room.eyes].map(([camera, { sees, at }]) => {
+      const end = at + (sees ? STATUS_STALE_MS : BULL_MS.away);
+      if (end <= this.now()) room.eyes.delete(camera);
+      return end;
+    });
+    return Math.max(-Infinity, ...ends);
+  }
+
+  private measuresBull(room: Room): boolean {
+    return (
+      room.bull !== null &&
+      canMeasure(room.bull.log) &&
+      this.now() < this.bullSeenUntil(room) &&
+      !this.isTestEvening(room)
+    );
+  }
+
+  /**
+   * No camera has seen the board for a while, in a round with darts: then nobody knows what they missed. Before a camera
+   * says that it is back, because the timer can be a moment late.
+   */
+  private leaveBullToPeople(room: Room): void {
+    const { bull } = room;
+    if (!bull || !isThrowing(bull.log) || bull.log.darts.length === 0 || bull.log.byHand) return;
+    if (this.measuresBull(room)) return;
+    try {
+      this.saveBull(room, bull, bullByHand(bull.log));
+    } catch (e) {
+      // Another server was first, and everyone has heard what it made of it.
+      if (e instanceof HubError) return;
+      throw e;
+    }
+    this.gameChanged(room);
+  }
+
+  /** For the screens. */
+  private bullNow(room: Room): Bull | undefined {
+    if (!room.bull) return undefined;
+    const { id, log } = room.bull;
+    const { config, round, throwers, darts, clears, asks, starts, measured } = log;
+    const measures = this.measuresBull(room);
+    const isOn = isThrowing(log);
+    const up = measures && isOn && !clears ? throwers[darts.length] : undefined;
+    return {
+      ...{ id, round, throwers, measures },
+      // Every config came in through the schema.
+      config: config as Bull["config"],
+      distances: isOn && !measures ? config.players.map(() => null) : bullDistances(log),
+      ...(up !== undefined && { up }),
+      ...(clears && { clears }),
+      ...(asks && { asks }),
+      ...(starts !== undefined && { starts }),
+      ...(measured && { measured }),
+    };
+  }
+
+  private tellBull(room: Room): void {
+    if (room.bull && JSON.stringify(this.bullNow(room)) !== room.bull.told) this.gameChanged(room);
+  }
+
+  /** As with a game: refused when another server saved something else since. */
+  private saveBull(room: Room, bull: BullNow, log: BullLog): void {
+    const saved = this.store.updateBull(room.code, bull.id, bull.saved, log);
+    if (saved === null) {
+      this.refresh(room);
+      throw moved();
+    }
+    if (log.starts !== undefined && log.starts !== bull.log.starts) bull.since = this.now();
+    if (log.round !== bull.log.round) bull.cameras.newRound();
+    Object.assign(bull, { log, saved });
+  }
+
+  /** Somebody said it: the names on the screens are buttons. */
+  private sayBull(room: Room, { bull: id, round, does, player }: Extract<ClientMessage, { type: "bull" }>): void {
+    const { bull } = room;
+    if (!bull || bull.id !== id || bull.log.round !== round) throw moved();
+    const { log } = bull;
+    if (does === "starts") {
+      this.saveBull(room, bull, bullStarts(log, player ?? -1));
+      // Also when it is the same one again.
+      bull.since = this.now();
+    } else if (does === "again") {
+      if (!log.asks) throw moved();
+      this.nextBullRound(room, bull, bullAgain(log, log.asks, "close"));
+    } else {
+      // Pressed just before somebody else said who starts, a Skip would change that.
+      if ((does === "skip") !== (log.starts === undefined)) throw moved();
+      if (does === "skip") this.saveBull(room, bull, bullStarts(log, 0));
+      return this.beginAfterBull(room, bull);
+    }
+    this.gameChanged(room);
+  }
+
+  /** When somebody was quick, the darts are out already. */
+  private nextBullRound(room: Room, bull: BullNow, next: BullLog): void {
+    this.saveBull(room, bull, bull.cameras.isEmpty ? bullIsClear(next) : next);
+  }
+
+  /** What a camera saw while people throw for the bull. */
+  private seesBull(room: Room, cmd: Report, member: string): void {
+    const bull = room.bull!;
+    const { log, cameras } = bull;
+    const { view } = cmd;
+    const now = this.now();
+    if (!view || !this.measuresBull(room)) return;
+    const queued = view.seq !== undefined && view.seq < (room.members.get(member)?.joined ?? 0);
+    const othersWatching = [...room.eyes].some(([id, e]) => id !== member && e.sees && now - e.at <= STATUS_STALE_MS);
+    if (cmd.type === "takeout") {
+      // It can be about an earlier round, but the board is empty now.
+      if (queued) return;
+      cameras.tookOut(othersWatching);
+      if (!log.clears) return this.letBullGoOn(room);
+      this.saveBull(room, bull, bullIsClear(log));
+      return this.gameChanged(room);
+    }
+    const { x, y } = cmd.dart;
+    const canCount = !log.asks && (log.starts === undefined || log.measured);
+    if (x === undefined || y === undefined || cmd.expect?.turn !== log.round || !canCount) return;
+    const sighting = { ...cmd.dart, at: now, ...(queued && { queued }) };
+    if (this.partOf(room, undefined).cameras.isFromLastGame(view.id, view.visit, sighting)) return;
+    const { throwers } = log;
+    let next: BullLog;
+    // Somebody threw before the darts of the last round were out.
+    if (log.clears) next = bullByHand(log);
+    else {
+      const isClear = cameras.saw(view.id, sighting, {
+        ...{ othersWatching, visit: view.visit, named: true },
+        ...(view.dart !== undefined && { dart: view.dart }),
+      });
+      if (log.starts === undefined)
+        next = isClear ? { ...log, darts: cameras.darts(throwers.length) } : bullByHand(log);
+      else if (cameras.hasMore(throwers.length)) next = bullAsks(log, throwers);
+      else return;
+    }
+    if (JSON.stringify(next) === JSON.stringify(log)) return this.letBullGoOn(room);
+    try {
+      this.saveBull(room, bull, next);
+    } catch (e) {
+      // The camera sends it again, and then it would be another dart.
+      bull.log = bullByHand(log);
+      if (e instanceof HubError) return;
+      throw e;
+    }
+    this.gameChanged(room);
+  }
+
+  /** What follows by itself, and when. */
+  private bullNext(room: Room, bull: BullNow): { at: number; run: () => void } | null {
+    const { log, cameras, since } = bull;
+    if (log.starts !== undefined) {
+      const isRead = !log.measured || cameras.isEmpty;
+      return { at: since + (isRead ? BULL_MS.read : BULL_MS.dartsOut), run: () => this.beginAfterBull(room, bull) };
+    }
+    if (!isThrowing(log) || log.byHand) return null;
+    const until = this.bullSeenUntil(room);
+    const leave = () => this.leaveBullToPeople(room);
+    if (log.darts.length > 0 && !this.measuresBull(room)) return { at: 0, run: leave };
+    if (log.darts.length === log.throwers.length && cameras.settledAt < until) {
+      return {
+        at: cameras.settledAt,
+        run: () => {
+          const next = decideBull(log, cameras.hasMore(log.throwers.length));
+          if (next.round === log.round) this.saveBull(room, bull, next);
+          else this.nextBullRound(room, bull, next);
+          this.gameChanged(room);
+        },
+      };
+    }
+    if (until <= this.now()) return null;
+    return { at: until, run: log.darts.length > 0 ? leave : () => this.tellBull(room) };
+  }
+
+  /** Sets the timer for that. Call it after everything that can change it: once too often does no harm. */
+  private letBullGoOn(room: Room): void {
+    const { bull } = room;
+    if (!bull) return;
+    clearTimeout(bull.timer);
+    const next = this.bullNext(room, bull);
+    if (!next) return;
+    const later = (run: () => void, ms: number) => {
+      bull.timer = setTimeout(
+        () => {
+          if (this.rooms.get(room.code) !== room || room.bull !== bull) return;
+          const isDone = this.quietly(() => {
+            try {
+              run();
+            } catch (e) {
+              // Another server was first, and everyone has heard what it made of it.
+              if (!(e instanceof HubError)) throw e;
+            }
+            if (room.bull === bull) this.letBullGoOn(room);
+          });
+          if (!isDone) later(() => undefined, TRY_AGAIN_MS);
+        },
+        Math.max(0, ms),
+      );
+      bull.timer.unref();
+    };
+    later(next.run, next.at - this.now());
+  }
+
+  /** The usual game, with whoever was closest first. */
+  private beginAfterBull(room: Room, bull: BullNow): void {
+    const log = newGame(gameAfterBull(bull.log, bull.log.starts!));
+    const id = this.ids.game();
+    // As for any new game: it may be one of a test.
+    const test = this.isTestEvening(room, false);
+    if (!this.store.endBull(room.code, bull.id, bull.saved, id, log)) {
+      this.refresh(room);
+      throw moved();
+    }
+    clearTimeout(bull.timer);
+    room.bull = null;
+    room.game = { id, log };
+    for (const { cameras } of room.parts.values()) cameras.newGame(this.now(), bull.cameras.merge);
+    if (test) this.tests!.gameStarted(id);
+    this.gameChanged(room);
   }
 
   /** A takeout, unless the leg or the game gets too long. `isAllowed` throws if it isn't for another reason. */
@@ -1882,6 +2208,8 @@ export class Hub {
     room.toldWaits = this.waitsForDarts(room);
     room.toldHeld = JSON.stringify(this.heldNow(room));
     room.toldBesides = JSON.stringify(this.asides(room));
+    if (room.bull) room.bull.told = JSON.stringify(this.bullNow(room));
+    this.letBullGoOn(room);
     this.broadcast(room, this.stateMessage(room, cause));
     if (room.game)
       this.onGame?.({
@@ -2030,10 +2358,12 @@ export class Hub {
   private stateMessage(room: Room, cause?: Caused): ServerMessage {
     const waitsForNext = room.fullTurn && !room.fullTurn.timer;
     const held = this.heldNow(room);
+    const bull = this.bullNow(room);
     return {
       type: "state",
       seq: room.seq,
       game: room.game ? toSnapshot(room.game.id, room.game.log) : null,
+      ...(bull && { bull }),
       ...(room.toldFourth !== undefined && { fourthDart: room.toldFourth }),
       ...(room.toldOut !== undefined && { dartsOut: room.toldOut }),
       ...(room.toldWaits !== undefined && { waitsForDarts: room.toldWaits }),
@@ -2115,6 +2445,9 @@ const goAway = (device: Device) => {
   device.leave();
   device.conn.close(CLOSE.later, "taken out");
 };
+
+/** Nobody has said or decided anything about this round yet. */
+const isThrowing = (log: BullLog) => log.starts === undefined && !log.asks;
 
 /** Whether more than one person throws at this board. Otherwise there is no doubt who threw a dart. */
 const hasPeople = ({ config }: GameLog, board: number | undefined) =>
