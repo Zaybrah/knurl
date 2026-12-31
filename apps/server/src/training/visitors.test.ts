@@ -353,6 +353,34 @@ it("puts what is for testing in the script's folder for that, and takes it out a
   expect(await now()).toEqual([["test-only"], ["test-only"], 0, 4]);
   await choose(0, "training");
   expect(await now()).toEqual([["visitors"], ["training"], 3, 0]);
+
+  // The other way round, for what was downloaded before the server remembered that.
+  const c = (await evenings())[0]!.id;
+  await s.owner("DELETE", `/evenings/${c}`);
+  change(s, (db) => db.exec("UPDATE phones SET trained_at = NULL"));
+  s.clock.now += 8 * HOUR;
+  await v.send();
+  expect((await now()).slice(1)).toEqual([["training"], 3, 0]);
+  await choose(0, "testing");
+  expect((await now()).slice(1)).toEqual([["visitors"], 0, 1]);
+});
+
+it("lists nothing for testing that was meant for training, also when its phone's user doesn't allow that", async () => {
+  const s = await asking();
+  await s.app.listen({ port: 0, host: "127.0.0.1" });
+  const { choose } = chosen(s);
+  const v = await visitor(s);
+  await v.send();
+  const { token } = (await s.owner("POST", "/link")).json<{ token: string }>();
+  await s.ask("POST", "/phones/link", `Link ${token}`, { key: v.key, allows: false });
+  expect(await choose(0, "training")).toBe(204);
+  const to = mkdtempSync(join(tmpdir(), "knurl-fetched-"));
+  cleanup.push(() => rmSync(to, { recursive: true, force: true }));
+  const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
+  await fetchEvenings({ server, code: CODE, to, going: true, say: () => undefined });
+  expect(readdirSync(join(to, "test-only"))).toHaveLength(1);
+  for (const file of ["visitors-allowed.txt", "visitors-test.txt"])
+    expect(readFileSync(join(to, file), "utf8")).toBe("");
 });
 
 it("keeps visitors apart in the script's folder, and lists what may be used of them now", async () => {

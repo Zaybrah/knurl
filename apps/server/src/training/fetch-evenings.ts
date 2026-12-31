@@ -129,8 +129,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
     throw new Error("The server's version is too old: it doesn't say what is only for testing. Nothing was fetched");
   /** Of these nothing is for training, also not what is only here any more. */
   const tests = phones.filter((p) => p.testOnly).map((p) => p.id);
-  /** What visitors sent with these isn't for testing. */
-  const noTests = [...phones, ...(list.visitors?.phones ?? [])].filter((p) => !p.tests).map((p) => p.id);
+  /** Whether what visitors sent with a phone is for testing, for all phones that the server knows. */
+  const isForTests = new Map([...phones, ...(list.visitors?.phones ?? [])].map((p) => [p.id, p.tests === true]));
   await mkdir(folder, { recursive: true });
   for (const left of (await readdir(folder)).filter((name) => LEFT.test(name)))
     await rm(join(folder, left), { recursive: true });
@@ -160,9 +160,12 @@ export async function fetchEvenings(o: Options): Promise<void> {
     } else {
       const rest = await takeBack(folder, id, had, deleted.takenBack, say);
       let left = rest && (await toTestOnly(folder, id, rest, tests, say));
-      // Its phone was for testing when this was fetched, and by now another evening of it can be for training.
-      if (left?.visitors && folderOf(left) === "test-only" && left.phones.some((p) => noTests.includes(p)))
-        left = await toVisitors(folder, id, left, say);
+      // By now another evening of its phone can be for the other of the two.
+      if (left?.visitors && folderOf(left) !== "visitors") {
+        const forTests = folderOf(left) === "test-only";
+        if (left.phones.some((p) => isForTests.has(p) && isForTests.get(p) !== forTests))
+          left = await toVisitors(folder, id, left, say);
+      }
       if (left) state[id] = left;
       else delete state[id];
       await save();
@@ -290,8 +293,10 @@ function listed(files: Map<string, Buffer>, list: (typeof LISTS)[number]) {
 /** What is in that folder from visitors, by the lists beside it: reading all pictures again takes too long. */
 async function allowed(folder: string, state: Record<string, Fetched>, kind: keyof typeof ALLOWED): Promise<string> {
   const lines: string[] = [];
-  for (const [id, { visitors }] of Object.entries(state)) {
+  for (const [id, { visitors, use }] of Object.entries(state)) {
     if (!visitors) continue;
+    // What is for training is there too when its phone's user doesn't allow that. A model can know that board.
+    if (kind === "test-only" && use !== "testing") continue;
     for (const path of (await copyOf(folder, id)).filter((p) => p.startsWith(`${kind}/`))) {
       const there = new Set(await readdir(join(folder, path)));
       if (!there.has("pictures.jsonl")) continue;

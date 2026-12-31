@@ -101,9 +101,12 @@ export function whyNotFor(use: Use, { phones, visitors: v }: ToUse, now: number)
   if (v.test) return "Scored by hand on a test evening, so it isn't for training.";
   if (v.use === "testing" || v.tests.length === 0) return null;
   const letters = lettersOf(phones, v.tests);
-  return letters.length === 1
-    ? `Phone ${letters[0]} is for testing, so nothing from it goes into a training.`
-    : `P${named(letters).slice(1)} are for testing, so nothing from them goes into a training.`;
+  const why =
+    letters.length === 1
+      ? `Phone ${letters[0]} is for testing, so nothing from it goes into a training.`
+      : `P${named(letters).slice(1)} are for testing, so nothing from them goes into a training.`;
+  // That way is closed when another phone of the evening can't be for testing.
+  return v.trained.length > 0 ? why : `${why} To change that, choose For testing first, and then For training.`;
 }
 /** What to ask first, when it is about more than this evening. */
 export function askFor(use: Use, { phones, visitors: v }: ToUse): string | null {
@@ -117,7 +120,8 @@ export function askFor(use: Use, { phones, visitors: v }: ToUse): string | null 
   }
   if (use !== "training" || v.use !== "testing") return null;
   const letters = lettersOf(phones, v.tests);
-  return `Use this for training? Then ${named(letters)} ${letters.length === 1 ? "is" : "are"} no test any more. After the next download you can't change that back.`;
+  const [are, their] = letters.length === 1 ? ["is", "Its"] : ["are", "Their"];
+  return `Use this for training? Then ${named(letters)} ${are} no test any more. ${their} other evenings go back to Not yet. After the next download you can't change that back.`;
 }
 
 /** "Mon 28 December, 20:14" */

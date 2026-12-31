@@ -244,14 +244,16 @@ describe("the words on the page", () => {
     expect(askFor("testing", of({ tests: [4] }, [4, 9]))).toContain("nothing from phone B goes");
     expect(askFor("testing", of({ tests: [4] }))).toBeNull();
     const tests = of({ tests: [4] });
-    expect(whyNotFor("training", tests, NOW)).toBe("Phone A is for testing, so nothing from it goes into a training.");
+    expect(whyNotFor("training", tests, NOW)).toBe(
+      "Phone A is for testing, so nothing from it goes into a training. To change that, choose For testing first, and then For training.",
+    );
     const chosen = of({ use: "testing", tests: [4] });
     expect(whyNotFor("training", chosen, NOW)).toBeNull();
     expect(askFor("training", chosen)).toBe(
-      "Use this for training? Then phone A is no test any more. After the next download you can't change that back.",
+      "Use this for training? Then phone A is no test any more. Its other evenings go back to Not yet. After the next download you can't change that back.",
     );
     const both = of({ tests: [4], trained: [{ phone: 9, at: at(3, 20) }] }, [4, 9]);
-    expect(whyNotFor("training", both, NOW)).toContain("Phone A is for testing");
+    expect(whyNotFor("training", both, NOW)).toBe("Phone A is for testing, so nothing from it goes into a training.");
     expect(whyNotFor("testing", both, NOW)).toBe(
       "Phone B was downloaded for training on 3 December, so a model can know this board. It can't be a test any more.",
     );
