@@ -45,6 +45,19 @@
   align-items: flex-start;
   padding: var(--k-space-2) 0;
 }
+.training-uses {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.training-uses legend {
+  padding: 0;
+  font-weight: 700;
+}
+/* Below the text of its button, and not below the button. */
+.training-uses p {
+  margin: 0 0 var(--k-space-2) calc(22px + var(--k-space-3));
+}
 .training-link {
   padding-top: var(--k-space-3);
   border-top: 1px solid var(--k-line);

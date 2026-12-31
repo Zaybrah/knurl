@@ -224,7 +224,7 @@ export async function start(options: Options = {}) {
       allows: boolean;
       testOnly: boolean;
     }[];
-    link: { until: number } | null;
+    link: { until: number; tries: boolean } | null;
   }
   const files = () => ["pictures", "logs"].flatMap((f) => readdirSync(join(base, "training", f)).sort());
   return {

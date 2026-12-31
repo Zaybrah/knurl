@@ -19,6 +19,8 @@ import {
   storageWarning,
   testPhonesText,
   visitorsSpaceText,
+  askFor,
+  whyNotFor,
 } from "./words";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -187,7 +189,13 @@ describe("the words on the page", () => {
   });
 
   it("says of visitors until when they played and at what time each picture was made, and whose it is", () => {
-    const theirs = { ...evening, visitors: true as const, looked: false, testOnly: true, downloaded: "yes" as const };
+    const theirs = {
+      ...evening,
+      visitors: true as const,
+      use: "not-yet" as const,
+      testOnly: true,
+      downloaded: "yes" as const,
+    };
     expect(eveningTitle(theirs, NOW)).toBe("Wed 23 December, 20:00 to 22:10");
     expect(question.evening(theirs, NOW)).toBe(
       "Delete all 184 pictures from visitors of Wed 23 December, 20:00 to 22:10? This can't be undone.",
@@ -220,6 +228,36 @@ describe("the words on the page", () => {
     );
     expect(visitorsSpaceText({ used: 120e6, max: 0, asks: false })).toMatch(
       /^The .+ from visitors use 120 MB\. They're/,
+    );
+  });
+
+  it("says what an evening of visitors can't be used for, and asks when it's about more than that evening", () => {
+    const none = { use: "not-yet" as const, test: false, tests: [], trained: [] };
+    const of = (visitors: object, phones = [4]) => ({ phones, visitors: { ...none, ...visitors } });
+    const [one, two] = [of({}), of({}, [4, 9])];
+    for (const use of ["not-yet", "training", "testing"] as const) expect(whyNotFor(use, one, NOW)).toBeNull();
+    expect([askFor("not-yet", one), askFor("training", one)]).toEqual([null, null]);
+    expect(askFor("testing", one)).toBe(
+      "Use this for testing? Then nothing from phone A goes into a training, also not its other evenings and later ones: they are of the same board.",
+    );
+    expect(askFor("testing", two)).toContain("nothing from phones A and B goes into a training, also not their other");
+    expect(askFor("testing", of({ tests: [4] }, [4, 9]))).toContain("nothing from phone B goes");
+    expect(askFor("testing", of({ tests: [4] }))).toBeNull();
+    const tests = of({ tests: [4] });
+    expect(whyNotFor("training", tests, NOW)).toBe("Phone A is for testing, so nothing from it goes into a training.");
+    const chosen = of({ use: "testing", tests: [4] });
+    expect(whyNotFor("training", chosen, NOW)).toBeNull();
+    expect(askFor("training", chosen)).toBe(
+      "Use this for training? Then phone A is no test any more. After the next download you can't change that back.",
+    );
+    const both = of({ tests: [4], trained: [{ phone: 9, at: at(3, 20) }] }, [4, 9]);
+    expect(whyNotFor("training", both, NOW)).toContain("Phone A is for testing");
+    expect(whyNotFor("testing", both, NOW)).toBe(
+      "Phone B was downloaded for training on 3 December, so a model can know this board. It can't be a test any more.",
+    );
+    const trained = [4, 9].map((phone) => ({ phone, at: at(phone, 20) }));
+    expect(whyNotFor("testing", of({ trained }, [4, 9]), NOW)).toBe(
+      "Phones A and B were downloaded for training, the first on 4 December, so a model can know this board. They can't be a test any more.",
     );
   });
 

@@ -78,7 +78,7 @@ function Question({
   };
   return (
     <section className="ask-pictures stack" aria-labelledby="ask-pictures" data-testid="ask-pictures">
-      <h2 id="ask-pictures">May this phone's pictures be used to train the camera?</h2>
+      <h2 id="ask-pictures">May this phone's pictures be used to train and test the camera?</h2>
       <p>
         During games, this phone then sends still pictures of the board and a log of the scoring to {location.host}. You
         or others can get in a picture. Only say yes if everyone who plays is fine with it.

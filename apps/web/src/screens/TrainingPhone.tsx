@@ -235,6 +235,16 @@ function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone:
   };
   return (
     <>
+      {/* First: nothing on this page is any use there. */}
+      {inApp && (
+        <>
+          <Banner tone="bad">
+            This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play
+            in.
+          </Banner>
+          <CopyLink url={linkUrl(token, tries)} primary />
+        </>
+      )}
       <p>
         Knurl's camera counts darts by itself, but it still makes mistakes. If you turn this on, this phone saves what
         its camera sees during games. The owner of this Knurl server uses that to find out what goes wrong.
@@ -287,18 +297,14 @@ function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone:
       {(offKey() || savedKey()) && (
         <p>This phone was on before. Your choice about training also counts for what it sent then.</p>
       )}
-      {inApp ? (
-        <Banner tone="bad">
-          This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.
-        </Banner>
-      ) : (
+      {!inApp && (
         <p>
           <b>First check that this is the browser you play in,</b> such as Safari or Chrome. Did you open this from
           WhatsApp or another app? Then copy the link and open it in that browser. It only works where you turn it on,
           so not in Knurl on your home screen.
         </p>
       )}
-      <CopyLink url={linkUrl(token, tries)} primary={inApp} />
+      {!inApp && <CopyLink url={linkUrl(token, tries)} />}
       <div className="stack">
         {problem && <Banner tone="bad">{problem}</Banner>}
         <Button variant={inApp ? "secondary" : "primary"} disabled={busy} onClick={() => void yes()}>

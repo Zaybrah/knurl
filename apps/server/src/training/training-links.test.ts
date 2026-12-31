@@ -16,7 +16,7 @@ it("turns one phone on with a link, once, and only by a yes", async () => {
   const s = await start();
   const { token, until, replaced } = await makeLink(s);
   expect([until, replaced]).toEqual([START + 48 * HOUR, false]);
-  expect((await s.overview()).link).toEqual({ until });
+  expect((await s.overview()).link).toEqual({ until, tries: false });
   // Apps such as WhatsApp open a link by themselves.
   for (let i = 0; i < 3; i++) expect(await look(s, token)).toBe(204);
   const key = newKey();
@@ -31,6 +31,9 @@ it("turns one phone on with a link, once, and only by a yes", async () => {
   expect(await look(s, token)).toBe(410);
   expect((await yes(s, token, newKey())).statusCode).toBe(410);
   expect((await s.overview()).phones).toHaveLength(1);
+  // The page puts the new camera model in one, and can say so for as long as that one waits.
+  await s.owner("POST", "/link", { tries: true });
+  expect((await s.overview()).link).toEqual({ until, tries: true });
 });
 
 it("gives the same phone the same answer for ten minutes, when the first one got lost", async () => {

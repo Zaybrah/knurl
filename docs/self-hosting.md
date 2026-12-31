@@ -184,16 +184,19 @@ To train the camera model on your own board, phones that you choose can save pic
 
 ### Ask everybody
 
-`TRAINING_ASK=true`, off by default. The camera page then asks each phone whether its pictures may be used to train the camera. Nothing is sent before a yes or after a no. A phone that says yes gets a cookie with its own key, so that it can delete its pictures later.
+`TRAINING_ASK=true`, off by default. The camera page then asks each phone whether its pictures may be used to train and test the camera. Nothing is sent before a yes or after a no. A phone that says yes gets a cookie with its own key, so that it can delete its pictures later.
 
 - **It needs `TRAINING_CODE`.** Keep that one when you turn asking off again: without it nobody can look at what was sent, and those phones can't delete it any more.
 - **Tell the people who play on your server how they can reach you** when they are in a picture.
 - **The pictures go to your server and to nobody else.** You decide what happens with them, so check which privacy rules hold where you live.
-- **They are apart from those of your own phones:** at `/training` under "Visitors", and in a download in the folder `visitors`. **Never train or test on that folder.** Look at an evening, delete the pictures with a person in them or a wrong score, and tick "Looked at". Then the rest is in `training` in the next download. You can only tick it when all pictures of the evening are on the page. A new picture, or a score that somebody changes, takes the tick away.
+- **They are apart from those of your own phones:** at `/training` under "Visitors", and in a download in the folder `visitors`. **Never train or test on that folder.** Look at an evening, delete the pictures with a person in them, and choose what the rest is for. You can only do that when all pictures of the evening are on the page.
+  - **For training:** delete the pictures with a wrong score too. In the next download it's in `training`. A new picture, or a score that somebody changes, takes the evening back to "Not yet".
+  - **For testing:** keep the ones with a wrong score, because those are the hard ones, and correct their scores yourself before you test. It's in `test-only`. A new picture takes it back to "Not yet".
+  - **For testing is for the whole phone:** nothing from it goes into a training any more, because its other evenings are of the same board. It's only possible as long as nothing of that phone was downloaded for training. Knurl can't see that two phones look at the same board, so check that yourself before a test.
 - **When somebody asks you to delete a picture,** look for the day and the time: the page shows until when each evening was, and the time of each picture.
 - **They are deleted after a year,** also from the copies that the script below fetched, the next time it runs.
 - **How much room:** at most `TRAINING_VISITORS_MAX_MB` (1,000) together, apart from `TRAINING_MAX_MB`. A phone can send 250 MB a day, a home 400 MB and all of them together 600 MB. When it's full, the page doesn't ask, and scoring goes on.
-- **Going back to a version from before this:** that one counts them towards `TRAINING_MAX_MB`, so set that higher meanwhile, or your own phones may stop saving. It keeps them in `test-only`. Did you turn on a visitor's phone with the code while that version ran? Then enter the code on it once more after going forward again. Otherwise what it sends still counts as a visitor's.
+- **Going back to a version from before this:** that one counts them towards `TRAINING_MAX_MB`, so set that higher meanwhile, or your own phones may stop saving. It keeps them in `test-only`. A version that has visitors but not yet "For testing" keeps what is for testing in `visitors`, and doesn't let you tick it for training. Did you turn on a visitor's phone with the code while that version ran? Then enter the code on it once more after going forward again. Otherwise what it sends still counts as a visitor's.
 
 ### Fetching them with a script
 
@@ -213,11 +216,12 @@ node apps/server/src/training/fetch-evenings.ts --server https://knurl.example.c
 - **When an evening can't be fetched,** the script goes on with the others, names it at the end, and stops with an error. Deletes come first, so those are done.
 - **When the server loses something,** the copy stays as it is, and the script says so.
 
-**Do you train on pictures of [visitors](#ask-everybody)?** They can delete them at any time, and all of them go after a year. The script's own folder follows that by itself, but a training set that you copied elsewhere doesn't. So:
+**Do you train or test on pictures of [visitors](#ask-everybody)?** They can delete them at any time, and all of them go after a year. The script's own folder follows that by itself, but a training or test set that you copied elsewhere doesn't. So:
 
-- **Keep the `sha256`** of each picture with `"visitor": true` in `pictures.jsonl`, also in your training set.
-- **Before each training,** throw away each of those that isn't in `visitors-allowed.txt`. That file has one line for each picture that may be used now, as `sha256sum` writes it. The script writes it again each time it has seen the server's list.
-- **Is the file older than a day, or isn't it there?** Then run the script first. Until then, don't train on visitors' pictures.
+- **Keep the `sha256`** of each picture with `"visitor": true` in `pictures.jsonl`, also in your own set.
+- **Before each training,** throw away each of those that isn't in `visitors-allowed.txt`, and before each test each of those that isn't in `visitors-test.txt`. They have one line for each picture that may be used for that now, as `sha256sum` writes it. The script writes them again each time it has seen the server's list.
+- **Is the file older than a day, or isn't it there?** Then run the script first. Until then, don't use visitors' pictures.
+- **Compare two models only on the pictures that are there at that moment.** Otherwise a delete in between changes the result.
 
 It refuses a folder in a git repository, so that no picture is published by accident.
 

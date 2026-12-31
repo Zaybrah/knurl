@@ -2,12 +2,26 @@ import { Banner, Button } from "@knurl/ui";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { askTraining, TrainingError, type EveningPictures, type PictureInfo } from "../training/trainingApi";
+import { askTraining, TrainingError, type EveningPictures, type PictureInfo, type Use } from "../training/trainingApi";
 import { useTrainingPicture } from "../training/useTrainingPicture";
-import { eveningTitle, letter, outcome, pictureText, question, scoreText } from "../training/words";
+import { askFor, eveningTitle, letter, outcome, pictureText, question, scoreText, whyNotFor } from "../training/words";
 
 const AT_FIRST = 24;
 const MORE = 96;
+/** What the owner can choose for an evening of visitors, once he has looked at it. */
+const CHOICES: { use: Use; title: string; text: string }[] = [
+  { use: "not-yet", title: "Not yet:", text: "it isn't used." },
+  {
+    use: "training",
+    title: "For training.",
+    text: "First delete the pictures with a person in them or a wrong score.",
+  },
+  {
+    use: "testing",
+    title: "For testing.",
+    text: "First delete the pictures with a person in them. Keep the ones with a wrong score: those are the hard ones.",
+  },
+];
 /** How many to show so that this one is among them. */
 const upTo = (index: number) => AT_FIRST + MORE * Math.ceil(Math.max(0, index + 1 - AT_FIRST) / MORE);
 /** "all", "whole" for those of the whole middle of the view, or a phone's number. */
@@ -33,7 +47,7 @@ export function TrainingPictures({
   onOpen: (picture: string, instead: boolean) => void;
   /** One step: from a picture to the grid, and from the grid to the evenings. Two to leave a picture and the grid. */
   onBack: (steps?: 1 | 2) => void;
-  /** Something was deleted, or an evening of visitors was looked at. */
+  /** Something was deleted, or the owner chose what an evening of visitors is for. */
   onChanged: () => void;
   onLocked: () => void;
 }) {
@@ -121,12 +135,14 @@ export function TrainingPictures({
     onOpen(p.id, instead);
   };
   /** Of what is on this page: when more came in since, the server says no, and that has to be looked at first. */
-  const mark = async (looked: boolean) => {
+  const mark = async (use: Use) => {
+    const ask = askFor(use, { phones, visitors: data!.visitors! });
+    if (ask && !confirm(ask)) return;
     setBusy(true);
     setProblem(null);
     setSaid("");
     try {
-      await askTraining({ code }, "PATCH", `/evenings/${evening}`, { looked, version: data!.version });
+      await askTraining({ code }, "PATCH", `/evenings/${evening}`, { use, version: data!.version });
       setData(await askTraining<EveningPictures>({ code }, "GET", `/evenings/${evening}`));
       setSaid("Saved.");
       onChanged();
@@ -294,22 +310,39 @@ export function TrainingPictures({
           )}
           {data.visitors && all.length > 0 && (
             <div className="training-text">
-              <p>Delete the pictures with a person in them or a wrong score. Then the rest can be used.</p>
-              <label className="training-check">
-                <input
-                  type="checkbox"
-                  checked={data.visitors.looked}
-                  disabled={busy || (!data.visitors.looked && !showsAll)}
-                  aria-describedby="training-looked"
-                  onChange={(e) => void mark(e.target.checked)}
-                />{" "}
-                Looked at: the rest may be used for training
-              </label>
-              <p className="muted" id="training-looked">
-                {!data.visitors.looked &&
-                  !showsAll &&
-                  `You can tick this when ${filter === "all" ? "all pictures are shown" : `"All pictures" is chosen and they are all shown`}.`}
-              </p>
+              <fieldset className="training-uses">
+                <legend>What may this evening be used for?</legend>
+                {CHOICES.map(({ use, title, text }) => {
+                  const chosen = data.visitors!.use === use;
+                  const why =
+                    whyNotFor(use, { phones, visitors: data.visitors! }, now) ??
+                    (use === "not-yet" || chosen || showsAll
+                      ? null
+                      : `You can choose this when ${filter === "all" ? "all pictures are shown" : `"All pictures" is chosen and they are all shown`}.`);
+                  return (
+                    <div key={use}>
+                      <label className="training-check training-check--long">
+                        <input
+                          type="radio"
+                          name="training-use"
+                          checked={chosen}
+                          disabled={busy || why !== null}
+                          aria-describedby={why === null ? undefined : `training-not-${use}`}
+                          onChange={() => void mark(use)}
+                        />
+                        <span>
+                          <b>{title}</b> {text}
+                        </span>
+                      </label>
+                      {why !== null && (
+                        <p className="muted" id={`training-not-${use}`}>
+                          {why}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </fieldset>
             </div>
           )}
         </>

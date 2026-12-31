@@ -7,8 +7,9 @@
  *
  * It prints one line per evening, and keeps those in summary.txt: how much there is of what, and nothing about who played.
  *
- * What visitors sent goes to a folder of its own until the owner has looked at it. After that it may be used for training,
- * for as long as it's in visitors-allowed.txt: that is for whoever trains, see the README of a download.
+ * What visitors sent goes to a folder of its own until the owner has looked at it. After that it may be used for training
+ * for as long as it's in visitors-allowed.txt, or for testing for as long as it's in visitors-test.txt: those are for
+ * whoever trains or tests, see the README of a download.
  */
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -35,6 +36,8 @@ interface Listed {
   going: boolean;
   /** Not from the owner's phones. Then `testOnly` is true until the owner has looked at it. */
   visitors?: boolean;
+  /** Of visitors only: what the owner chose, after looking at it. */
+  use?: "not-yet" | "training" | "testing";
 }
 /** How often all of a phone was deleted from an evening, or with 0 as the phone a single picture. */
 interface TakenBack {
@@ -66,8 +69,8 @@ export interface Options {
 }
 
 const KINDS = ["training", "test-only", "visitors"] as const;
-/** One line for each picture of a visitor that may be trained on now, as `sha256sum` writes it. */
-export const ALLOWED_FILE = "visitors-allowed.txt";
+/** One line for each picture of a visitor that may be used for that now, as `sha256sum` writes it. */
+const ALLOWED = { training: "visitors-allowed.txt", "test-only": "visitors-test.txt" } as const;
 /** With a line for each file, and the phone that it is from. */
 const LISTS = ["pictures.jsonl", "logs.jsonl"] as const;
 /** In both folders of an evening that is partly only for testing: which phone is where. */
@@ -80,7 +83,7 @@ const ID = /^[0-9a-f]{12}$/;
 /** What a download has. */
 const NAME = /^(training|test-only|visitors)\/(\d{4}-\d\d-\d\d-[0-9a-f]{12})\/([\w-]+\.(?:jpg|jsonl))$/;
 /** What a run that was stopped can leave here. Nothing else: the folder can have files of someone else. */
-const LEFT = /^(\.part-[0-9a-f]{12}|(README\.txt|fetched\.json|summary\.txt|visitors-allowed\.txt)\.part)$/;
+const LEFT = /^(\.part-[0-9a-f]{12}|(README\.txt|fetched\.json|summary\.txt|visitors-(?:allowed|test)\.txt)\.part)$/;
 
 export async function fetchEvenings(o: Options): Promise<void> {
   const { server, code, to, going = false, deleteCopies = false, say = console.log } = o;
@@ -114,8 +117,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
     evenings: Listed[];
     gone: Gone[];
     /** Of the owner. */
-    phones: { id: number; testOnly: boolean }[];
-    visitors?: { evenings: Listed[] };
+    phones: { id: number; testOnly: boolean; tests?: boolean }[];
+    visitors?: { evenings: Listed[]; phones: { id: number; tests?: boolean }[] };
   };
   const { gone, phones } = list;
   const evenings = [...list.evenings, ...(list.visitors?.evenings ?? [])].sort((a, b) => b.from - a.from);
@@ -126,6 +129,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
     throw new Error("The server's version is too old: it doesn't say what is only for testing. Nothing was fetched");
   /** Of these nothing is for training, also not what is only here any more. */
   const tests = phones.filter((p) => p.testOnly).map((p) => p.id);
+  /** What visitors sent with these isn't for testing. */
+  const noTests = [...phones, ...(list.visitors?.phones ?? [])].filter((p) => !p.tests).map((p) => p.id);
   await mkdir(folder, { recursive: true });
   for (const left of (await readdir(folder)).filter((name) => LEFT.test(name)))
     await rm(join(folder, left), { recursive: true });
@@ -154,7 +159,10 @@ export async function fetchEvenings(o: Options): Promise<void> {
       say(`Deleted on the server, and now here too: ${line}`);
     } else {
       const rest = await takeBack(folder, id, had, deleted.takenBack, say);
-      const left = rest && (await toTestOnly(folder, id, rest, tests, say));
+      let left = rest && (await toTestOnly(folder, id, rest, tests, say));
+      // Its phone was for testing when this was fetched, and by now another evening of it can be for training.
+      if (left?.visitors && folderOf(left) === "test-only" && left.phones.some((p) => noTests.includes(p)))
+        left = await toVisitors(folder, id, left, say);
       if (left) state[id] = left;
       else delete state[id];
       await save();
@@ -169,14 +177,17 @@ export async function fetchEvenings(o: Options): Promise<void> {
   // Before anything is fetched: that takes long, and can fail.
   for (const id of Object.keys(state).filter((id) => !evenings.some((e) => e.id === id)))
     await each(state[id]!.line, () => follow(id));
+  // The owner has to look again, or chose something else. That holds for a copy too, also when no new one can be fetched
+  // now. For all of them first: a copy that isn't for training any more shouldn't wait for what others still have to fetch.
+  const setAside = async (e: Listed) => {
+    const had = state[e.id];
+    if (!had?.visitors || folderOf(had) === "visitors" || folderOf(had) === folderOf(e)) return;
+    state[e.id] = await toVisitors(folder, e.id, had, say);
+    await save();
+  };
+  for (const e of evenings) await each(when(e), () => setAside(e));
   const update = async (e: Listed) => {
-    let had = state[e.id];
-    // The owner has to look again. That holds for a copy too, also when no new one can be fetched now.
-    if (had?.visitors && e.testOnly && !had.testOnly) {
-      had = { ...(await toTestOnly(folder, e.id, had, had.phones, say)), testOnly: true };
-      state[e.id] = had;
-      await save();
-    }
+    const had = state[e.id];
     if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
     // Fewer than there should be: the server lost something, and what is here is worth more.
     const keep = async (had: Fetched) => {
@@ -211,9 +222,9 @@ export async function fetchEvenings(o: Options): Promise<void> {
     }
     await put(folder, e.id, files);
     const line = lineOf(when(e), files);
-    const { testOnly, testPhones, files: count, removed, takenBack, phones, visitors } = e;
+    const { testOnly, testPhones, files: count, removed, takenBack, phones, visitors, use } = e;
     state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
-    if (visitors) state[e.id]!.visitors = true;
+    if (visitors) Object.assign(state[e.id]!, { visitors: true, use });
     // After each one: the next can fail.
     await save();
     say(line);
@@ -221,7 +232,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
   };
   for (const e of [...evenings].reverse()) await each(when(e), () => update(e));
   // Also without any: when it isn't there, nobody knows what is allowed.
-  await writeWhole(join(folder, ALLOWED_FILE), await allowed(folder, state));
+  for (const kind of ["training", "test-only"] as const)
+    await writeWhole(join(folder, ALLOWED[kind]), await allowed(folder, state, kind));
   await writeWhole(
     join(folder, "summary.txt"),
     `${Object.values(state)
@@ -239,8 +251,16 @@ const LOST = "Not on the server any more, but nobody deleted it there, so the co
 const isTest = (e: Pick<Listed, "testOnly" | "testPhones">, phone: number) =>
   e.testOnly || e.testPhones.includes(phone);
 
+/** Where an evening of visitors is. Without `use` it's from a server, or a run of this script, from before that. */
+const folderOf = ({ use, testOnly }: Pick<Listed, "use" | "testOnly">): (typeof KINDS)[number] =>
+  use === "testing"
+    ? "test-only"
+    : (use ?? (testOnly ? "not-yet" : "training")) === "training"
+      ? "training"
+      : "visitors";
+
 /** When one of these is another, there is something new. A delete doesn't give an evening another version. */
-const KEYS = ["version", "testOnly", "testPhones", "files", "removed"] as const;
+const KEYS = ["version", "testOnly", "testPhones", "files", "removed", "use"] as const;
 
 /** Whether all that is in the lists is in the download: a file can be gone from the server's disk. */
 function hasAll(e: Listed, files: Map<string, Buffer>): boolean {
@@ -267,12 +287,12 @@ function listed(files: Map<string, Buffer>, list: (typeof LISTS)[number]) {
     );
 }
 
-/** What is in the folder for training from visitors, by the lists beside it: reading all pictures again takes too long. */
-async function allowed(folder: string, state: Record<string, Fetched>): Promise<string> {
+/** What is in that folder from visitors, by the lists beside it: reading all pictures again takes too long. */
+async function allowed(folder: string, state: Record<string, Fetched>, kind: keyof typeof ALLOWED): Promise<string> {
   const lines: string[] = [];
   for (const [id, { visitors }] of Object.entries(state)) {
     if (!visitors) continue;
-    for (const path of (await copyOf(folder, id)).filter((p) => p.startsWith("training/"))) {
+    for (const path of (await copyOf(folder, id)).filter((p) => p.startsWith(`${kind}/`))) {
       const there = new Set(await readdir(join(folder, path)));
       if (!there.has("pictures.jsonl")) continue;
       for (const line of (await readFile(join(folder, path, "pictures.jsonl"), "utf8")).split("\n").filter(Boolean)) {
@@ -365,7 +385,33 @@ async function takeBack(
   if (full.length === 0) return null;
   const rest = { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
   // Perhaps because there is a person in it. Then none of it may be used, as long as nobody can say which one it is.
-  return isSingle && had.visitors ? toTestOnly(folder, id, rest, rest.phones, say) : rest;
+  return isSingle && had.visitors ? toVisitors(folder, id, rest, say) : rest;
+}
+
+/** The copy of an evening of visitors goes back to where nothing may be used: for training nor for testing. */
+async function toVisitors(folder: string, id: string, had: Fetched, say: (line: string) => void): Promise<Fetched> {
+  // What is for training goes phone by phone, because the other folder can have one of them already.
+  let left = await toTestOnly(folder, id, had, had.phones, say);
+  const from = (await copyOf(folder, id)).find((path) => path.startsWith("test-only/"));
+  if (from) {
+    const to = `visitors/${from.slice("test-only/".length)}`;
+    if (existsSync(join(folder, to))) {
+      // A part of it is there. That one has all the lists too, so only the lines and the files are added.
+      for (const name of await readdir(join(folder, from))) {
+        const [here, there] = [join(folder, from, name), join(folder, to, name)];
+        if (LISTS.some((list) => list === name) && existsSync(there)) {
+          const lines = (await Promise.all([here, there].map((path) => readFile(path, "utf8")))).join("");
+          await writeWhole(there, [...new Set(lines.split(/(?<=\n)/))].sort().join(""));
+          await rm(here);
+        } else await rename(here, there);
+      }
+      await rm(join(folder, to, SPLIT_FILE), { force: true });
+      await rm(join(folder, from), { recursive: true });
+    } else await rename(join(folder, from), join(folder, to));
+    left = { ...left, line: lineOf(left.line.split(" · ")[0]!, await filesOf(folder, id)) };
+    say(`The copy here isn't for testing now: ${left.line}`);
+  }
+  return { ...left, testOnly: true, use: "not-yet" };
 }
 
 /**
@@ -422,14 +468,10 @@ async function toTestOnly(
         : `Phone ${letters.join(" and ")} is only for testing now, and so is the copy here: ${had.line}`,
     );
   }
-  const files = new Map<string, Buffer>();
-  for (const path of await copyOf(folder, id))
-    for (const name of await readdir(join(folder, path)))
-      files.set(`${path}/${name}`, await readFile(join(folder, path, name)));
   return {
     ...had,
     testPhones: had.phones.filter((p) => isTest(had, p) || now.includes(p)),
-    line: lineOf(had.line.split(" · ")[0]!, files),
+    line: lineOf(had.line.split(" · ")[0]!, await filesOf(folder, id)),
   };
 }
 
@@ -444,6 +486,15 @@ async function copyOf(folder: string, id: string): Promise<string[]> {
     for (const name of await readdir(join(folder, kind))) if (name.endsWith(`-${id}`)) all.push(`${kind}/${name}`);
   }
   return all;
+}
+
+/** All that is in them. */
+async function filesOf(folder: string, id: string): Promise<Map<string, Buffer>> {
+  const files = new Map<string, Buffer>();
+  for (const path of await copyOf(folder, id))
+    for (const name of await readdir(join(folder, path)))
+      files.set(`${path}/${name}`, await readFile(join(folder, path, name)));
+  return files;
 }
 
 async function removeCopy(folder: string, id: string): Promise<void> {

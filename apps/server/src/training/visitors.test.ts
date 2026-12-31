@@ -24,6 +24,12 @@ const around = (part = 0.58, side = 1080) => {
   return [at(0, -half), at(0, half), at(-half, 0), at(half, 0)];
 };
 
+const change = (s: Server, work: (db: DatabaseSync) => void) => {
+  const db = new DatabaseSync(join(s.base, "training", "training.db"));
+  work(db);
+  db.close();
+};
+
 /** A device that joins a room. */
 async function joinRoom(s: Server, role: "camera" | "remote" = "camera", room = "ROOM22"): Promise<Welcome> {
   const ws = await s.app.injectWS("/ws");
@@ -165,31 +171,188 @@ it("lets the owner say that he looked at an evening, until another picture comes
   const { id } = await evening();
   const look = async (body: object) => (await s.owner("PATCH", `/evenings/${id}`, body)).statusCode;
   const { version, ...about } = (await s.owner("GET", `/evenings/${id}`)).json<{ version: number }>();
-  expect(about).toMatchObject({ from: START, to: START, visitors: { looked: false } });
+  expect(about).toMatchObject({ from: START, to: START, visitors: { use: "not-yet" } });
   // One that he can't have seen.
   s.clock.now += HOUR;
   await v.send();
-  expect(await look({ looked: true, version })).toBe(409);
-  expect(await look({ looked: true })).toBe(409);
-  expect(await evening()).toMatchObject({ looked: false, testOnly: true });
-  expect(await look({ looked: true, version: (await evening()).version })).toBe(204);
-  expect(await evening()).toMatchObject({ looked: true, testOnly: false, testPhones: [] });
+  expect(await look({ use: "training", version })).toBe(409);
+  expect(await look({ use: "training" })).toBe(409);
+  expect(await evening()).toMatchObject({ use: "not-yet", testOnly: true });
+  expect(await look({ use: "training", version: (await evening()).version })).toBe(204);
+  expect(await evening()).toMatchObject({ use: "training", testOnly: false, testPhones: [] });
   await s.sendLog(v.key, [{ t: START, type: "frame", ms: 90, board: true, tips: [] }]);
-  expect(await evening()).toMatchObject({ looked: true });
+  expect(await evening()).toMatchObject({ use: "training" });
   await v.send();
-  expect(await evening()).toMatchObject({ looked: false, testOnly: true });
+  expect(await evening()).toMatchObject({ use: "not-yet", testOnly: true });
   // With another score it isn't what he looked at any more. The game that is on is the second one.
   await v.send({ game: "g_second" });
-  expect(await look({ looked: true, version: (await evening()).version })).toBe(204);
+  expect(await look({ use: "training", version: (await evening()).version })).toBe(204);
   const ws = await s.app.injectWS("/ws");
   cleanup.push(() => ws.terminate());
   ws.send(JSON.stringify({ type: "hello", protocol: 4, room: "ROOM22", role: "remote" }));
   ws.send(JSON.stringify({ type: "throw", dart: { segment: "T20" } }));
-  await expect.poll(evening).toMatchObject({ looked: false, testOnly: true });
+  await expect.poll(evening).toMatchObject({ use: "not-yet", testOnly: true });
 
   await s.send((await s.addPhone()).key);
   const own = (await list(s)).evenings[0]!;
-  expect((await s.owner("PATCH", `/evenings/${own.id}`, { looked: true, version: 1 })).statusCode).toBe(404);
+  expect((await s.owner("PATCH", `/evenings/${own.id}`, { use: "training", version: 1 })).statusCode).toBe(404);
+});
+
+/** Evenings of visitors, by when they began, and what the owner can do with them. */
+function chosen(s: Server) {
+  const evenings = async () =>
+    [...((await list(s)).visitors?.evenings ?? [])].reverse() as (Visitors["evenings"][number] &
+      Record<"use", string>)[];
+  return {
+    evenings,
+    uses: async () => (await evenings()).map((e) => e.use),
+    choose: async (n: number, use: string) => {
+      const { id, version } = (await evenings())[n]!;
+      return (await s.owner("PATCH", `/evenings/${id}`, { use, version })).statusCode;
+    },
+    download: async (n: number) =>
+      [...(await s.unzipped((await evenings())[n]!.id)).keys()].filter((f) => f.endsWith(".jpg")),
+  };
+}
+
+it("keeps all of a phone out of the training once one of its evenings is for testing", async () => {
+  const s = await asking();
+  const { evenings, uses, choose, download } = chosen(s);
+  const v = await visitor(s);
+  await v.send();
+  s.clock.now += 8 * HOUR;
+  await v.send();
+  expect(await choose(0, "training")).toBe(204);
+  expect(await choose(1, "testing")).toBe(204);
+  expect(await uses()).toEqual(["not-yet", "testing"]);
+  expect((await list(s)).visitors!.phones).toMatchObject([{ id: v.id, tests: true }]);
+  expect(await choose(0, "training")).toBe(403);
+  expect(await download(0)).toEqual([expect.stringMatching(/^visitors\//)]);
+  expect(await download(1)).toEqual([expect.stringMatching(/^test-only\//)]);
+  // Another picture has to be looked at for people. Another score is no matter.
+  await v.send({ game: "g_second" });
+  expect(await uses()).toEqual(["not-yet", "not-yet"]);
+  expect(await choose(1, "training")).toBe(403);
+  expect(await choose(1, "testing")).toBe(204);
+  const ws = await s.app.injectWS("/ws");
+  cleanup.push(() => ws.terminate());
+  const { version } = (await evenings())[1]!;
+  ws.send(JSON.stringify({ type: "hello", protocol: 4, room: "ROOM22", role: "remote" }));
+  ws.send(JSON.stringify({ type: "throw", dart: { segment: "T20" } }));
+  await expect.poll(async () => (await evenings())[1]!.version).toBeGreaterThan(version);
+  expect(await uses()).toEqual(["not-yet", "testing"]);
+
+  // Back to training: then its other evenings have to be chosen again, because wrong scores are still in them.
+  expect(await choose(0, "testing")).toBe(204);
+  expect(await choose(1, "training")).toBe(204);
+  expect(await uses()).toEqual(["not-yet", "training"]);
+  // As long as nobody downloaded it, it can go back.
+  expect(await choose(1, "testing")).toBe(204);
+  expect(await choose(1, "training")).toBe(204);
+  expect(await download(1)).toEqual([expect.stringMatching(/^training\//), expect.stringMatching(/^training\//)]);
+  expect([await choose(1, "testing"), await choose(0, "testing")]).toEqual([403, 403]);
+  const { visitors } = (await s.owner("GET", `/evenings/${(await evenings())[0]!.id}`)).json<{ visitors: object }>();
+  expect(visitors).toEqual({ use: "not-yet", test: false, tests: [], trained: [{ phone: v.id, at: s.clock.now }] });
+});
+
+it("leaves only Not yet for an evening with a phone for testing and one that was for training", async () => {
+  const s = await asking();
+  const { uses, choose, download } = chosen(s);
+  const [v, w] = [await visitor(s, { room: "OTHER2" }), await visitor(s)];
+  await v.send({ room: "OTHER2", game: "g_other" });
+  s.clock.now += HOUR;
+  await w.send();
+  s.clock.now += HOUR;
+  const there = await joinRoom(s, "camera", "OTHER2");
+  await sayYes(s, w.key, there.clientId, { room: "OTHER2" });
+  expect(await choose(1, "training")).toBe(204);
+  await download(1);
+  expect(await choose(0, "testing")).toBe(204);
+  // Its log alone is enough: nobody looks at that one.
+  await s.sendLog(w.key, [{ t: START, type: "frame", ms: 90, board: true, tips: [] }], {
+    room: "OTHER2",
+    game: "g_other",
+  });
+  expect(await uses()).toEqual(["not-yet", "training"]);
+  expect([await choose(0, "training"), await choose(0, "testing")]).toEqual([403, 403]);
+});
+
+it("keeps a phone for testing out of the training when an older version ran in between", async () => {
+  const s = await asking();
+  const { evenings, uses, choose } = chosen(s);
+  const [v, w] = [await visitor(s), await visitor(s, { room: "OTHER2" })];
+  await v.send();
+  await w.send({ room: "OTHER2", game: "g_other" });
+  s.clock.now += 8 * HOUR;
+  await v.send();
+  const all = await evenings();
+  const at = all.findIndex((e) => e.phones[0] === w.id);
+  const first = all.findIndex((e, i) => e.phones[0] === v.id && i < 2);
+  expect(await choose(first, "testing")).toBe(204);
+  const old = (sql: string, ...values: (string | number)[]) => change(s, (db) => db.prepare(sql).run(...values));
+  // The owner ticks what is there, and downloads it. What that one takes for training has 1 here.
+  for (const { id } of all) old("UPDATE visitor_evenings SET looked = 1 WHERE evening = ?", id);
+  change(s, (db) =>
+    expect(db.prepare("SELECT evening FROM visitor_evenings WHERE looked = 1").all()).toEqual([
+      { evening: all[at]!.id },
+    ]),
+  );
+  for (const { id } of all) old("UPDATE evenings SET downloaded = version WHERE id = ?", id);
+  old("UPDATE visitor_evenings SET looked = 0");
+  expect(await uses()).toEqual(all.map((_, i) => (i === first ? "testing" : "not-yet")));
+  expect(await choose(at, "testing")).toBe(403);
+  expect(await choose(2, "testing")).toBe(204);
+  // A picture that comes in there has to be looked at here too.
+  old(
+    "INSERT INTO pictures SELECT 'later', evening, phone, game, turn, dart, why, taken_at, size, width, height, seen, 'later' FROM pictures WHERE evening = ?",
+    all[2]!.id,
+  );
+  expect((await uses())[2]).toBe("not-yet");
+  // With the code it's the owner's phone, and stays only for testing until he says something else.
+  old("UPDATE phones SET visitor = 0, barred = 0, strict = 0 WHERE id = ? AND visitor = 1", v.id);
+  expect((await list(s)).phones).toMatchObject([{ id: v.id, strict: true, testOnly: true }]);
+  expect((await s.owner("PATCH", `/phones/${v.id}`, { testOnly: false })).statusCode).toBe(204);
+  expect((await list(s)).phones).toMatchObject([{ id: v.id, strict: false, testOnly: false }]);
+  expect(await uses()).toEqual(["not-yet", "not-yet", "not-yet"]);
+});
+
+it("puts what is for testing in the script's folder for that, and takes it out again first", async () => {
+  const s = await asking();
+  await s.app.listen({ port: 0, host: "127.0.0.1" });
+  const { evenings, choose } = chosen(s);
+  const v = await visitor(s);
+  await v.send();
+  s.clock.now += 8 * HOUR;
+  await v.send();
+  await v.send();
+  const to = mkdtempSync(join(tmpdir(), "knurl-fetched-"));
+  cleanup.push(() => rmSync(to, { recursive: true, force: true }));
+  const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
+  const [a, b] = (await evenings()).map((e) => e.id) as [string, string];
+  /** Where both are, and how many pictures may be used for training and for testing. */
+  const now = async (going = true) => {
+    await fetchEvenings({ server, code: CODE, to, going, say: () => undefined });
+    const where = (id: string) =>
+      ["training", "test-only", "visitors"].filter((kind) => readdirSync(join(to, kind)).some((n) => n.endsWith(id)));
+    const lines = ["visitors-allowed.txt", "visitors-test.txt"].map(
+      (file) => readFileSync(join(to, file), "utf8").split("\n").filter(Boolean).length,
+    );
+    return [where(a), where(b), ...lines];
+  };
+  await choose(0, "testing");
+  expect(await now()).toEqual([["test-only"], ["visitors"], 0, 1]);
+  await choose(1, "testing");
+  expect(await now()).toEqual([["test-only"], ["test-only"], 0, 3]);
+  // Not fetched again yet, because it can still get more: the copy goes aside all the same.
+  await v.send();
+  expect(await now(false)).toEqual([["test-only"], ["visitors"], 0, 1]);
+  await choose(1, "testing");
+  expect(await now()).toEqual([["test-only"], ["test-only"], 0, 4]);
+  // The first one is only here any more. When its phone is for training after all, it's no test either.
+  await s.owner("DELETE", `/evenings/${a}`);
+  expect(await now()).toEqual([["test-only"], ["test-only"], 0, 4]);
+  await choose(0, "training");
+  expect(await now()).toEqual([["visitors"], ["training"], 3, 0]);
 });
 
 it("keeps visitors apart in the script's folder, and lists what may be used of them now", async () => {
@@ -215,7 +378,7 @@ it("keeps visitors apart in the script's folder, and lists what may be used of t
   const allowed = () => readFileSync(join(to, "visitors-allowed.txt"), "utf8").split("\n").filter(Boolean);
   const look = async () => {
     const { version } = (await s.owner("GET", `/evenings/${id}`)).json<{ version: number }>();
-    await s.owner("PATCH", `/evenings/${id}`, { looked: true, version });
+    await s.owner("PATCH", `/evenings/${id}`, { use: "training", version });
   };
 
   expect(await fetchAll()).toMatch(/phone A: 2 pictures, no log, from a visitor, not looked at yet/);
@@ -257,7 +420,7 @@ it("keeps visitors apart in the script's folder, and lists what may be used of t
   await look();
   await fetchAll();
   expect(allowed()).toHaveLength(4);
-  await s.owner("PATCH", `/evenings/${id}`, { looked: false });
+  await s.owner("PATCH", `/evenings/${id}`, { use: "not-yet" });
   await fetchEvenings({ server, code: CODE, to, say: () => undefined });
   expect([folders(), allowed()]).toEqual([[`training ${ownId}`, `visitors ${id}`], []]);
 
@@ -282,7 +445,7 @@ it("allows nothing of a copy that still has a picture the owner deleted", async 
   await v.send();
   await v.send();
   const { id, version } = (await list(s)).visitors!.evenings[0]!;
-  await s.owner("PATCH", `/evenings/${id}`, { looked: true, version });
+  await s.owner("PATCH", `/evenings/${id}`, { use: "training", version });
   const to = mkdtempSync(join(tmpdir(), "knurl-fetched-"));
   cleanup.push(() => rmSync(to, { recursive: true, force: true }));
   const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
@@ -423,19 +586,14 @@ it("never deletes what the owner's phones sent, also when an older version ran i
   const [own, v, w] = [await s.addPhone(), await visitor(s), await visitor(s)];
   await v.send();
   await w.send();
-  const change = (work: (db: DatabaseSync) => void) => {
-    const db = new DatabaseSync(join(s.base, "training", "training.db"));
-    work(db);
-    db.close();
-  };
   const theirs = (await list(s)).visitors!.evenings[0]!.id;
   // How an older version looks for the evening of a room.
-  change((db) => expect(db.prepare("SELECT id FROM evenings WHERE room = 'ROOM22'").all()).toEqual([]));
+  change(s, (db) => expect(db.prepare("SELECT id FROM evenings WHERE room = 'ROOM22'").all()).toEqual([]));
   await s.send(own.key);
   const ours = (await list(s)).evenings[0]!.id;
   await s.stop();
   // It puts visitors' pictures with the owner's. And as if it had also been the other way round.
-  change((db) => {
+  change(s, (db) => {
     db.prepare("UPDATE pictures SET evening = ? WHERE phone = ?").run(ours, w.id);
     db.prepare("UPDATE pictures SET evening = ? WHERE phone = ?").run(theirs, own.id);
     db.prepare("DELETE FROM visitor_parts WHERE phone = ?").run(w.id);

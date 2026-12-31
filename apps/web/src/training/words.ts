@@ -1,12 +1,14 @@
 import type { Turn } from "@knurl/rules";
 import { clock } from "../clock";
 import type {
+  EveningPictures,
   OfVisitors,
   PictureInfo,
   TrainingError,
   TrainingEvening,
   TrainingOverview,
   TrainingPhone,
+  Use,
 } from "./trainingApi";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -73,6 +75,51 @@ export const testPhonesText = (e: Pick<TrainingEvening, "phones" | "testPhones">
   return letters.length === 0 ? null : `${text[0]!.toUpperCase()}${text.slice(1)}: only for testing`;
 };
 
+/** In the list of evenings of visitors. */
+export const USED: Record<Use, string> = {
+  "not-yet": "Not looked at yet: not used",
+  training: "For training",
+  testing: "For testing: never in a training",
+};
+type ToUse = Pick<EveningPictures, "phones"> & { visitors: NonNullable<EveningPictures["visitors"]> };
+const lettersOf = (phones: readonly number[], some: readonly number[]) =>
+  phones.flatMap((id, i) => (some.includes(id) ? [letter(i)] : []));
+/** Why an evening of visitors can't be used for that, or null. */
+export function whyNotFor(use: Use, { phones, visitors: v }: ToUse, now: number): string | null {
+  if (use === "not-yet" || use === v.use) return null;
+  if (use === "testing") {
+    if (v.trained.length === 0) return null;
+    const letters = lettersOf(
+      phones,
+      v.trained.map((t) => t.phone),
+    );
+    const first = day(Math.min(...v.trained.map((t) => t.at)), now, false);
+    return letters.length === 1
+      ? `Phone ${letters[0]} was downloaded for training on ${first}, so a model can know this board. It can't be a test any more.`
+      : `P${named(letters).slice(1)} were downloaded for training, the first on ${first}, so a model can know this board. They can't be a test any more.`;
+  }
+  if (v.test) return "Scored by hand on a test evening, so it isn't for training.";
+  if (v.use === "testing" || v.tests.length === 0) return null;
+  const letters = lettersOf(phones, v.tests);
+  return letters.length === 1
+    ? `Phone ${letters[0]} is for testing, so nothing from it goes into a training.`
+    : `P${named(letters).slice(1)} are for testing, so nothing from them goes into a training.`;
+}
+/** What to ask first, when it is about more than this evening. */
+export function askFor(use: Use, { phones, visitors: v }: ToUse): string | null {
+  if (use === "testing") {
+    const more = lettersOf(
+      phones,
+      phones.filter((id) => !v.tests.includes(id)),
+    );
+    if (more.length === 0) return null;
+    return `Use this for testing? Then nothing from ${named(more)} goes into a training, also not ${more.length === 1 ? "its" : "their"} other evenings and later ones: they are of the same board.`;
+  }
+  if (use !== "training" || v.use !== "testing") return null;
+  const letters = lettersOf(phones, v.tests);
+  return `Use this for training? Then ${named(letters)} ${letters.length === 1 ? "is" : "are"} no test any more. After the next download you can't change that back.`;
+}
+
 /** "Mon 28 December, 20:14" */
 export const linkUntil = (until: number, now: number) => `${day(until, now, true)}, ${clock(until)}`;
 
@@ -108,7 +155,7 @@ export function phoneText(
       : ` · last one ${isSameDay(p.last, now) ? "today" : day(p.last, now, false)}, ${clock(p.last)}`;
   const newest = newestLetter(p, { evenings });
   return {
-    title: `${p.visitor ? "Visitor since" : "Added"} ${added(p, now)}${p.link ? " · with a link" : ""}${own ? " · this phone" : p.on ? "" : " · removed"}`,
+    title: `${p.visitor ? "Visitor since" : "Added"} ${added(p, now)}${p.link ? " · with a link" : ""}${p.visitor && p.tests ? " · for testing" : ""}${own ? " · this phone" : p.on ? "" : " · removed"}`,
     pictures:
       (p.lastLog === null
         ? p.pictures === 0

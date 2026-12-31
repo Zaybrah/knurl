@@ -28,6 +28,7 @@ import {
   spaceText,
   storageWarning,
   testPhonesText,
+  USED,
   visitorsSpaceText,
 } from "../training/words";
 import "./training.css";
@@ -364,7 +365,7 @@ function Overview({
   const [now] = useState(() => Date.now());
   const overview = partOf(all, part);
   const ofVisitors = part === "visitors";
-  const unseen = all.visitors?.evenings.filter((e) => !e.looked).length ?? 0;
+  const unseen = all.visitors?.evenings.filter((e) => e.use === "not-yet").length ?? 0;
   const warning = ofVisitors ? null : storageWarning(overview);
   /** For everything at once: without this the server takes it for everything from the owner's phones. */
   const whose = ofVisitors ? "?whose=visitors" : "";
@@ -541,7 +542,7 @@ function Overview({
           <p>{line}</p>
           {downloaded && <p className="muted">{downloaded}</p>}
           {ofVisitors ? (
-            <p>{e.looked ? "Looked at" : <b>Not looked at yet: not used for training</b>}</p>
+            <p>{e.use === "not-yet" ? <b>{USED[e.use]}</b> : USED[e.use!]}</p>
           ) : (
             <label className="training-check">
               <input

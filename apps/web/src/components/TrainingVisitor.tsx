@@ -105,7 +105,7 @@ export default function TrainingVisitor({ training, tapping }: { training: Train
           <p className="muted">
             {tapping
               ? "While you score by tapping, this phone saves nothing new."
-              : `Still pictures of the board and a log of the scoring go to ${location.host} during games, to train the camera. You or others can get in a picture, so tell everyone you play with.`}
+              : `Still pictures of the board and a log of the scoring go to ${location.host} during games, to train and test the camera. You or others can get in a picture, so tell everyone you play with.`}
           </p>
           {/* A screen reader says a problem at once, but not the numbers, which change with every picture. */}
           <p data-testid="training-progress">
@@ -123,8 +123,8 @@ export default function TrainingVisitor({ training, tapping }: { training: Train
       ) : (
         <p className="muted">
           Off. Nothing is saved. When it's on, this phone sends still pictures of the board and a log of the scoring to{" "}
-          {location.host} during games, to train the camera. You or others can get in a picture. Only turn it on if
-          everyone who plays is fine with it.
+          {location.host} during games, to train and test the camera. You or others can get in a picture. Only turn it
+          on if everyone who plays is fine with it.
         </p>
       )}
       <TrainingAbout />

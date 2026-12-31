@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
-import type { StoredEvening, StoredLog, StoredPicture } from "./export";
+import type { StoredEvening, StoredLog, StoredPicture, Use } from "./export";
 
 const HOUR = 3_600_000;
 /** Without a picture for this long, the next one starts another evening. */
@@ -195,6 +195,45 @@ const MIGRATIONS = [
     at INTEGER NOT NULL,
     PRIMARY KEY (phone, room)
   ) WITHOUT ROWID;`,
+  // What visitors sent can be for testing too, and then for the whole phone: its other evenings are of the same board.
+  // - `tests`: nothing of this phone goes into a training. `strict` is then on too, for an older version.
+  // - `trained_at`: when something of it was first downloaded for training. A model can know its board from then on.
+  // - `testing`: this evening may be used for testing, as `looked` says it for training.
+  // - `tries`: this link also has the new camera model in it.
+  // The triggers also hold for an older version, that knows nothing of all this:
+  // - a new picture has to be looked at, whatever it is used for;
+  // - what is of a test phone is never ticked for training, also not when only a log of it comes in;
+  // - with the code or a link such a phone becomes the owner's, and stays only for testing;
+  // - a download of what is for training is remembered. What was downloaded before this gets the time of the update.
+  `ALTER TABLE phones ADD COLUMN tests INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE phones ADD COLUMN trained_at INTEGER;
+  ALTER TABLE visitor_evenings ADD COLUMN testing INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE links ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+  CREATE TRIGGER new_picture AFTER INSERT ON pictures BEGIN
+    UPDATE visitor_evenings SET looked = 0, testing = 0 WHERE evening = NEW.evening;
+  END;
+  CREATE TRIGGER new_test_log AFTER INSERT ON logs WHEN (SELECT tests FROM phones WHERE id = NEW.phone) = 1 BEGIN
+    UPDATE visitor_evenings SET looked = 0 WHERE evening = NEW.evening;
+  END;
+  CREATE TRIGGER tests_not_ticked AFTER UPDATE OF looked ON visitor_evenings
+  WHEN NEW.looked = 1 AND EXISTS (
+    SELECT 1 FROM phones WHERE tests = 1 AND id IN (SELECT phone FROM kept WHERE evening = NEW.evening)
+  ) BEGIN
+    UPDATE visitor_evenings SET looked = 0 WHERE evening = NEW.evening;
+  END;
+  CREATE TRIGGER tests_strict AFTER UPDATE OF strict ON phones WHEN NEW.tests = 1 AND NEW.strict = 0 BEGIN
+    UPDATE phones SET strict = 1 WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER trained AFTER UPDATE OF downloaded ON evenings BEGIN
+    UPDATE phones SET trained_at = unixepoch() * 1000
+    WHERE trained_at IS NULL AND allows = 1 AND id IN (SELECT phone FROM kept WHERE evening = NEW.id) AND
+      CASE (SELECT looked FROM visitor_evenings WHERE evening = NEW.id)
+        WHEN 1 THEN NEW.test = 0 AND (strict = 0 OR visitor = 1)
+        WHEN 0 THEN 0
+        ELSE NEW.test_only = 0 AND strict = 0
+      END;
+  END;
+  UPDATE evenings SET downloaded = downloaded WHERE downloaded >= 0;`,
 ];
 /**
  * In front of the room of a visitors' evening. An older version looks for a room's evening without knowing of visitors, and
@@ -291,8 +330,8 @@ export interface EveningInfo {
   test: boolean;
   /** Of visitors' phones, and then only of those. */
   visitors?: true;
-  /** Only for one of visitors: whether the owner looked at all its pictures. Before that it's never for training. */
-  looked?: boolean;
+  /** Only for one of visitors. Unless it's "training", `testOnly` is true. */
+  use?: Use;
   going: boolean;
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
   downloaded: "yes" | "changed" | "no";
@@ -338,6 +377,8 @@ export interface PhoneInfo {
   testOnly: boolean;
   /** Its own user turned it on, without the code or a link. */
   visitor?: true;
+  /** The owner chose testing for an evening of it, as a visitor's: that counts for the whole phone. */
+  tests?: true;
 }
 
 const database = (dir: string) => join(dir, "training.db");
@@ -615,21 +656,24 @@ export class TrainingStore {
   }
 
   /** For one other phone, in the place of a link that waits. Only its print is kept, so it can be seen once. */
-  makeLink(): { token: string; until: number; replaced: boolean } {
+  makeLink(tries = false): { token: string; until: number; replaced: boolean } {
     const token = randomBytes(32).toString("base64url");
     const until = this.now() + LINK_WORKS_MS;
     return this.transaction(() => {
       const replaced = this.cancelLink();
-      this.run("INSERT INTO links (hash, until) VALUES (?, ?)", sha256(token).toString("hex"), until);
+      const hash = sha256(token).toString("hex");
+      this.run("INSERT INTO links (hash, until, tries) VALUES (?, ?, ?)", hash, until, Number(tries));
       return { token, until, replaced };
     });
   }
 
-  /** The link that waits to be used. */
-  link(): { until: number } | null {
-    return (
-      this.all<{ until: number }>("SELECT until FROM links WHERE phone IS NULL AND until > ?", this.now())[0] ?? null
+  /** The link that waits to be used. `tries`: with the new camera model in it. */
+  link(): { until: number; tries: boolean } | null {
+    const [link] = this.all<{ until: number; tries: number }>(
+      "SELECT until, tries FROM links WHERE phone IS NULL AND until > ?",
+      this.now(),
     );
+    return link ? { until: link.until, tries: link.tries === 1 } : null;
   }
 
   cancelLink(): boolean {
@@ -696,9 +740,26 @@ export class TrainingStore {
    */
   setPhoneTestOnly(phone: number, testOnly: boolean): boolean {
     // What visitors send is chosen for each evening.
-    return this.transaction(() =>
-      this.mark(phone, "UPDATE phones SET strict = ? WHERE id = ? AND visitor = 0", testOnly),
+    return this.transaction(() => {
+      if (!testOnly && !this.isVisitor(phone)) this.setTests(phone, false);
+      return this.mark(phone, "UPDATE phones SET strict = ? WHERE id = ? AND visitor = 0", testOnly);
+    });
+  }
+
+  /** Whether this phone is for testing. When that changes, somebody has to choose again for its visitors' evenings. */
+  private setTests(phone: number, on: boolean): void {
+    if (this.all("SELECT 1 FROM phones WHERE id = ? AND tests = ?", phone, Number(on)).length > 0) return;
+    const chosen = this.all<{ evening: string }>(
+      `SELECT evening FROM visitor_evenings WHERE (looked = 1 OR testing = 1)
+         AND evening IN (SELECT evening FROM kept WHERE phone = ?)`,
+      phone,
     );
+    for (const { evening } of chosen) {
+      this.run("UPDATE visitor_evenings SET looked = 0, testing = 0 WHERE evening = ?", evening);
+      this.changed(evening);
+    }
+    // For a visitor `strict` is always on.
+    this.mark(phone, `UPDATE phones SET tests = ?, strict = ${on ? 1 : "visitor"} WHERE id = ?`, on);
   }
 
   /** Its evenings are changed when that makes a difference: a download from before has it in the other folder. */
@@ -888,8 +949,6 @@ export class TrainingStore {
       this.transaction(() =>
         this.insert({ ...info, phone }, span.taken, turns, (row) => {
           insert({ id, ...row });
-          // A log shows nobody, and its last part always comes a while after the pictures.
-          if (kind === PICTURES) this.run("UPDATE visitor_evenings SET looked = 0 WHERE evening = ?", row.evening);
         }),
       );
       if (this.total) this.total[whose] += bytes;
@@ -1114,12 +1173,23 @@ export class TrainingStore {
     );
     if (changes === 0) return;
     this.changed(evening);
-    // The owner looked at pictures with another score.
+    // The owner looked at pictures with another score. For testing that is no matter: a wrong score may be in there.
     this.run("UPDATE visitor_evenings SET looked = 0 WHERE evening = ?", evening);
   }
 
   private changed(evening: string): void {
     this.run("UPDATE evenings SET version = version + 1 WHERE id = ?", evening);
+  }
+
+  /**
+   * A download begins, and what is for training in it can end up in a model. Before it goes out: while it does, somebody
+   * can choose something else.
+   */
+  startDownload(evening: string): void {
+    const e = this.info(evening);
+    if (!e || e.testOnly) return;
+    for (const phone of e.phones.filter((p) => !e.testPhones.includes(p)))
+      this.run("UPDATE phones SET trained_at = ? WHERE id = ? AND trained_at IS NULL", this.now(), phone);
   }
 
   /** For `downloaded`, once the whole file has gone out. */
@@ -1159,7 +1229,7 @@ export class TrainingStore {
       id,
       from: info.from,
       to: info.to,
-      ...(info.visitors && { visitors: { looked: info.looked === true } }),
+      ...(info.use && { visitors: { use: info.use, test: info.test, ...this.boundTo(info.phones) } }),
       testOnly: info.testOnly,
       testPhones: info.testPhones,
       phones: info.phones,
@@ -1243,12 +1313,15 @@ export class TrainingStore {
       test: number;
       /** Null when it isn't one of visitors. */
       looked: number | null;
+      testing: number | null;
       downloaded: EveningInfo["downloaded"];
       pictures: number;
       bytes: number;
     }>(
       `SELECT e.id, e.version, e.removed, (SELECT COUNT(*) FROM kept WHERE evening = e.id) AS files, e.test_only, e.test,
-         (SELECT looked FROM visitor_evenings WHERE evening = e.id) AS looked, CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
+         (SELECT looked FROM visitor_evenings WHERE evening = e.id) AS looked,
+         (SELECT testing FROM visitor_evenings WHERE evening = e.id) AS testing,
+         CASE e.downloaded WHEN e.version THEN 'yes' WHEN -1 THEN 'no' ELSE 'changed' END AS downloaded,
          (SELECT COUNT(*) FROM pictures WHERE evening = e.id) AS pictures,
          (SELECT COALESCE(SUM(size), 0) FROM pictures WHERE evening = e.id) AS bytes
        FROM evenings e`,
@@ -1257,9 +1330,15 @@ export class TrainingStore {
     const phonesThat = (are: string) =>
       new Set(this.all<{ id: number }>(`SELECT id FROM phones WHERE ${are}`).map((p) => p.id));
     const [ownTests, lookedTests] = [phonesThat(ONLY_TESTS), phonesThat(ONLY_TESTS_LOOKED)];
-    return rows.map(({ test_only, test, looked, ...e }) => {
-      const tests = looked === 1 ? lookedTests : ownTests;
+    const forTests = phonesThat("tests = 1");
+    const useOf = (looked: number, testing: number | null, test: number, phones: number[]): Use => {
+      if (looked === 1 && test === 0) return "training";
+      return testing === 1 && phones.every((id) => forTests.has(id)) ? "testing" : "not-yet";
+    };
+    return rows.map(({ test_only, test, looked, testing, ...e }) => {
       const phones = this.phonesOf(e.id);
+      const use = looked === null ? null : useOf(looked, testing, test, phones);
+      const tests = use === "training" ? lookedTests : ownTests;
       const testPhones = phones.filter((id) => tests.has(id));
       return {
         ...e,
@@ -1271,9 +1350,9 @@ export class TrainingStore {
         ),
         takenBack: this.takenBack(e.id),
         // For an older version it always says so in the database for one of visitors.
-        testOnly: looked === null ? test_only === 1 : looked === 0 || test === 1,
+        testOnly: use === null ? test_only === 1 : use !== "training",
         test: test === 1,
-        ...(looked !== null && { visitors: true as const, looked: looked === 1 }),
+        ...(use !== null && { visitors: true as const, use }),
         going: this.now() - e.to < EVENING_GAP_MS,
       };
     });
@@ -1302,20 +1381,21 @@ export class TrainingStore {
 
   /** `only`: this one. */
   phones(only?: number): PhoneInfo[] {
-    type Row = Record<"on" | "link" | "allows" | "strict" | "testOnly" | "visitor", number> & {
+    type Row = Record<"on" | "link" | "allows" | "strict" | "testOnly" | "visitor" | "tests", number> & {
       lastPicture: number | null;
     };
     return this.all<Pick<PhoneInfo, "id" | "addedAt" | "pictures" | "lastLog"> & Row>(
       `SELECT f.id, f.added_at AS addedAt, f.key_hash IS NOT NULL AS "on",
-         f.link, f.allows, f.strict, f.visitor, ${ONLY_TESTS} AS testOnly,
+         f.link, f.allows, f.strict, f.visitor, f.tests, ${ONLY_TESTS} AS testOnly,
          (SELECT COUNT(*) FROM pictures WHERE phone = f.id) AS pictures,
          (SELECT MAX(taken_at) FROM pictures WHERE phone = f.id) AS lastPicture,
          (SELECT MAX(taken_at) FROM logs WHERE phone = f.id) AS lastLog
        FROM phones f WHERE ?1 IS NULL OR f.id = ?1 ORDER BY f.id`,
       only ?? null,
-    ).map(({ on, link, allows, strict, testOnly, visitor, lastPicture, ...p }) => ({
+    ).map(({ on, link, allows, strict, testOnly, visitor, tests, lastPicture, ...p }) => ({
       ...{ ...p, on: on === 1, link: link === 1, allows: allows === 1, strict: strict === 1, testOnly: testOnly === 1 },
       ...(visitor === 1 && { visitor: true as const }),
+      ...(tests === 1 && { tests: true as const }),
       last: lastPicture === null && p.lastLog === null ? null : Math.max(lastPicture ?? 0, p.lastLog ?? 0),
     }));
   }
@@ -1337,17 +1417,37 @@ export class TrainingStore {
     return "done";
   }
 
+  /** What the choice for an evening of visitors depends on: which of its phones are for testing, and which can't be. */
+  private boundTo(phones: readonly number[]): { tests: number[]; trained: { phone: number; at: number }[] } {
+    const known = this.all<{ phone: number; tests: number; at: number | null }>(
+      "SELECT id AS phone, tests, trained_at AS at FROM phones ORDER BY id",
+    ).filter(({ phone }) => phones.includes(phone));
+    return {
+      tests: known.filter((p) => p.tests === 1).map((p) => p.phone),
+      trained: known.flatMap(({ phone, at }) => (at === null ? [] : [{ phone, at }])),
+    };
+  }
+
   /**
-   * The owner has looked at an evening of visitors, and what is left of it may be trained on. `version`: of what he saw.
-   * "changed": something came in since, that he can't have seen.
+   * The owner has looked at an evening of visitors, and says what is left of it may be used for. `version`: of what he
+   * saw. Testing is for the whole of its phones: a model that knows a board from another evening can't be tested on it. So
+   * it goes only as long as none was downloaded for training, and training only from there, or without a phone for testing.
+   * "changed": something came in since, that he can't have seen. "fixed": it can't be used for that.
    */
-  setLooked(evening: string, looked: boolean, version?: number): "done" | "gone" | "changed" {
+  setUse(evening: string, use: Use, version?: number): "done" | "gone" | "changed" | "fixed" {
     const e = this.info(evening);
-    if (!e?.visitors) return "gone";
-    if (looked && version !== e.version) return "changed";
-    if (looked === e.looked) return "done";
+    if (!e?.use) return "gone";
+    if (use !== "not-yet" && version !== e.version) return "changed";
+    if (use === e.use) return "done";
+    const { tests, trained } = this.boundTo(e.phones);
+    if (use === "testing" && trained.length > 0) return "fixed";
+    if (use === "training" && (e.test || (tests.length > 0 && e.use !== "testing"))) return "fixed";
     this.transaction(() => {
-      this.run("UPDATE visitor_evenings SET looked = ? WHERE evening = ?", Number(looked), evening);
+      if (use !== "not-yet") for (const phone of e.phones) this.setTests(phone, use === "testing");
+      this.run(
+        "UPDATE visitor_evenings SET looked = ?, testing = ? WHERE evening = ?",
+        ...[Number(use === "training"), Number(use === "testing"), evening],
+      );
       this.changed(evening);
     });
     return "done";

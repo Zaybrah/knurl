@@ -17,7 +17,7 @@ import { Readable } from "node:stream";
 import { addressKey, homeKey } from "../address";
 import type { Hub } from "../hub";
 import { clearCookie, giveCookie, isOwnPage, keyInCookie } from "./cookie";
-import { exportEntries } from "./export";
+import { exportEntries, USES } from "./export";
 import { cleanJpeg } from "./jpeg";
 import type { Saved, TrainingStore, VisitorBytes } from "./training-store";
 import { zip, ZIP_MAX_BYTES, ZIP_MAX_ENTRIES } from "./zip";
@@ -377,7 +377,10 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
         }),
       };
     });
-    app.post("/link", { onRequest: withCode }, (_req, reply) => reply.code(201).send(store.makeLink()));
+    /** `tries`: the page puts the new camera model in the link. Only to say so while it waits. */
+    app.post<{ Body: unknown }>("/link", { onRequest: withCode }, (req, reply) =>
+      reply.code(201).send(store.makeLink((req.body as { tries?: unknown } | null | undefined)?.tries === true)),
+    );
     app.delete("/link", { onRequest: withCode }, (_req, reply) =>
       store.cancelLink() ? reply.code(204).send() : reply.code(404).send({ error: "There is no link" }),
     );
@@ -403,11 +406,13 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       deleted: await store.delete({ phone: Number(req.params.id) }),
     }));
     app.patch<{ Params: { id: string }; Body: unknown }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
-      const { looked, version } = (req.body ?? {}) as { looked?: unknown; version?: unknown };
-      if (typeof looked === "boolean") {
-        const done = store.setLooked(req.params.id, looked, Number(version));
+      const { use: chosen, version } = (req.body ?? {}) as { use?: unknown; version?: unknown };
+      const use = USES.find((u) => u === chosen);
+      if (use) {
+        const done = store.setUse(req.params.id, use, Number(version));
         if (done === "gone") return reply.code(404).send({ error: "Evening not found" });
         if (done === "changed") return reply.code(409).send({ error: "Something came in since you looked" });
+        if (done === "fixed") return reply.code(403).send({ error: "Not with what its phones were used for" });
         return reply.code(204).send();
       }
       const testOnly = (req.body as { testOnly?: unknown } | null | undefined)?.testOnly;
@@ -472,6 +477,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
           const version = store.versionOf(id);
           const e = store.evening(id);
           if (!e) continue;
+          store.startDownload(id);
           versions.set(id, { version, phones: e.phones });
           yield e;
         }

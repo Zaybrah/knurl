@@ -26,7 +26,7 @@ export function TrainingLink({
   say,
 }: {
   code: string;
-  waits: { until: number } | null;
+  waits: { until: number; tries: boolean } | null;
   added: number;
   now: number;
   busy: boolean;
@@ -72,9 +72,11 @@ export function TrainingLink({
     let replaced = false;
     return act(
       async () => {
-        const link = await askTraining<{ token: string; until: number; replaced: boolean }>({ code }, "POST", "/link");
+        const its = { tries: hasTrial && tries };
+        type Link = { token: string; until: number; replaced: boolean };
+        const link = await askTraining<Link>({ code }, "POST", "/link", its);
         ({ replaced } = link);
-        setMade({ ...link, tries: hasTrial && tries });
+        setMade({ ...link, ...its });
       },
       () => (replaced ? "The link from before doesn't work any more." : ""),
     );
@@ -92,6 +94,7 @@ export function TrainingLink({
       Cancel this link
     </Button>
   );
+  const alsoTries = <p>That phone then also tries the new camera model, for a week.</p>;
   const choice = hasTrial && (
     <label className="training-check">
       <input type="checkbox" checked={tries} disabled={busy} onChange={(e) => setTries(e.target.checked)} />
@@ -112,12 +115,13 @@ export function TrainingLink({
             <b>Best: scan this with the camera app of the other phone.</b> Then it opens in the browser of that phone.
           </p>
           <p>Not in the same place? Send the link. It works for one phone, until {linkUntil(made.until, now)}.</p>
-          {made.tries && <p>That phone then also tries the new camera model, for a week.</p>}
+          {made.tries && alsoTries}
           <CopyLink key={made.token} url={linkUrl(made.token, made.tries)} beside={cancelButton} />
         </>
       ) : waits ? (
         <>
           <p>A link is waiting to be used. It works until {linkUntil(waits.until, now)}.</p>
+          {waits.tries && alsoTries}
           {choice}
           <div className="training-block__actions">
             <Button disabled={busy} onClick={() => void make()}>

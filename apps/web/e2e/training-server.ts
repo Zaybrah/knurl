@@ -66,8 +66,12 @@ export async function ownServer(port: number, settings: Record<string, string>) 
   };
 }
 
-export const asOwner = (method: string, path = "") =>
-  fetch(`${TRAINING_URL}/api/training${path}`, { method, headers: { authorization: `Code ${TRAINING_CODE}` } });
+export const asOwner = (method: string, path = "", body?: object) =>
+  fetch(`${TRAINING_URL}/api/training${path}`, {
+    method,
+    headers: { authorization: `Code ${TRAINING_CODE}`, ...(body && { "content-type": "application/json" }) },
+    ...(body && { body: JSON.stringify(body) }),
+  });
 
 export async function addPhone(): Promise<{ id: number; key: string; deletes: number }> {
   return (await (await asOwner("POST", "/phones")).json()) as { id: number; key: string; deletes: number };
