@@ -1737,6 +1737,9 @@ button.board-row {
   color: var(--k-ink);
   font-weight: var(--k-weight-medium);
 }
+.tv-bull__warns.is-quiet {
+  visibility: hidden;
+}
 .tv-bull__row {
   gap: calc(var(--k-u) * 48);
 }

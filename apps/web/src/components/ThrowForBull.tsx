@@ -2,11 +2,24 @@ import type { Bull } from "@knurl/protocol";
 import { Button, cx } from "@knurl/ui";
 import { useLayoutEffect, useMemo } from "react";
 import { cut } from "../askFirst";
-import { afterName, brassPlayers, bullOnRemote, bullOnTv, bullStep, distanceText, showsDistances } from "../bullTexts";
+import {
+  afterName,
+  brassPlayers,
+  bullOnRemote,
+  bullOnTv,
+  bullStep,
+  distanceText,
+  isMeasuring,
+  showsDistances,
+} from "../bullTexts";
 import { doubleTap } from "../computersTurn";
+import { useAfter } from "../counting";
 import { BULL, type RoomConnection } from "../useRoom";
 
 type Does = "starts" | "again" | "skip" | "now" | "setup";
+
+/** The server decides 2 seconds after the last dart. When it takes longer than this, people have to do something. */
+const LONG_MS = 4000;
 
 /**
  * What people can press. For a moment after something else came under the finger it does nothing: the list comes where Start
@@ -170,7 +183,8 @@ export function BullStage({
   onSetup: () => void;
 }) {
   const say = useSay(bull, room.send);
-  const { title, line, warns } = bullOnTv(bull, where);
+  const isLong = useAfter(isMeasuring(bull) ? `${bull.id} ${bull.round}` : null, LONG_MS);
+  const { title, line, warns, isQuiet } = bullOnTv(bull, where, isLong);
   const disabled = room.status !== "open";
   return (
     <div className="tv-won tv-bull">
@@ -180,7 +194,7 @@ export function BullStage({
         <p className="tv-text" aria-live="polite">
           {line}
         </p>
-        {warns && <p className="tv-text tv-bull__warns">{warns}</p>}
+        {warns && <p className={cx("tv-text tv-bull__warns", isQuiet && "is-quiet")}>{warns}</p>}
         <Names bull={bull} disabled={disabled} onName={(i) => say("starts", i)} />
         <div className="row tv-bull__row">
           <Buttons {...{ bull, disabled, say }} tv />

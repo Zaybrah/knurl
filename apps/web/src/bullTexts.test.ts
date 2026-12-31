@@ -8,6 +8,7 @@ import {
   bullOnTv,
   bullStep,
   distanceText,
+  isMeasuring,
   showsDistances,
 } from "./bullTexts";
 
@@ -62,6 +63,17 @@ describe("while people throw", () => {
     for (const more of [{ measures: false }, { clears: "bull" as const }])
       expect(bullOnRemote(measured(more)).label).toEqual(["Tap who was closest."]);
     expect(bullOnTv(measured({ asks: [0, 1] }), "remote").warns).toBeUndefined();
+  });
+
+  it("not on the TV once everybody has thrown, unless the measuring takes long", () => {
+    const { up: _, ...all } = measured({ distances: [31, 12] });
+    expect(isMeasuring(all)).toBe(true);
+    expect(isMeasuring(measured())).toBe(false);
+    expect(isMeasuring(bull())).toBe(false);
+    // Its room stays, so that no name moves.
+    expect(bullOnTv(all, "remote")).toMatchObject({ warns: bullOnTv(measured(), "remote").warns, isQuiet: true });
+    expect(bullOnTv(all, "remote", true).isQuiet).toBeUndefined();
+    expect(bullOnTv(measured(), "remote").isQuiet).toBeUndefined();
   });
 
   it("the remote says in which order", () => {
