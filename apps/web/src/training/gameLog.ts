@@ -1,5 +1,5 @@
 import type { ServerMessage } from "@knurl/protocol";
-import { CameraLog, type About, type LogEvents } from "../cameraLog";
+import { CameraLog, LastCheck, type About, type LogEvents } from "../cameraLog";
 import type { LostPage } from "../openNote";
 import type { Outbox } from "./outbox";
 
@@ -22,6 +22,8 @@ export class GameLog implements LogEvents {
   private welcome: Extract<ServerMessage, { type: "welcome" }> | null = null;
   /** The page before this one, until the first log has it. */
   private lost: LostPage | null = null;
+  /** Of the page, for the log of each game. */
+  private readonly lastCheck = new LastCheck();
   private readonly part: { bytes: number; everyMs: number };
   /** Everything from before this is thrown away: someone deleted it. */
   private since = -Infinity;
@@ -78,7 +80,8 @@ export class GameLog implements LogEvents {
     this.log?.of.leftOut(...a);
   }
   twenty(...a: Parameters<CameraLog["twenty"]>): void {
-    this.log?.of.twenty(...a);
+    if (this.log) this.log.of.twenty(...a);
+    else this.lastCheck.heard(...a, this.now());
   }
   light(...a: Parameters<CameraLog["light"]>): void {
     this.log?.of.light(...a);
@@ -100,6 +103,7 @@ export class GameLog implements LogEvents {
   /** Someone deleted everything of this phone, or turned it off: also what was still being collected. */
   discard(): void {
     this.since = this.now();
+    this.lastCheck.forget();
     if (!this.log) return;
     // Not `end`: that still writes a line and stores it, and then something new would be sent right after the delete.
     void this.log.of.clear();
@@ -128,7 +132,7 @@ export class GameLog implements LogEvents {
       remove: () => Promise.resolve(),
       read: () => Promise.resolve([]),
     };
-    const of = new CameraLog(pieces, this.now, Infinity, this.part);
+    const of = new CameraLog(pieces, this.now, Infinity, this.part, this.lastCheck);
     this.log = { of, game };
     of.start(this.about(), true);
     if (this.lost) of.lostPage(this.lost);

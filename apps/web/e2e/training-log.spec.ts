@@ -67,7 +67,11 @@ test("a game's log arrives by itself, without a sign, and says nothing about who
   await p.remote({ type: "game.abandon" });
   await expect.poll(async () => (await lines()).at(-1)?.type, { timeout: 15_000 }).toBe("stop");
   const types = (await lines()).map((l) => l.type);
-  expect(types.slice(0, 4)).toEqual(["start", "state", "camera", "board"]);
+  expect(types.slice(0, 5)).toEqual(["start", "twenty", "state", "camera", "board"]);
+  // The check of the 20 was before the log began.
+  const check = (await lines())[1] as { what?: string; counts?: boolean; ago?: number };
+  expect(check).toMatchObject({ what: "check", counts: true });
+  expect(check.ago).toBeGreaterThanOrEqual(0);
   // Also of the first dart, which it saw soon after the page was opened in the middle of a game.
   for (const type of ["frame", "saw", "sent", "light"]) expect(types).toContain(type);
   // The score that has it is the answer to what the phone sent.

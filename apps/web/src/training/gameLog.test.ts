@@ -125,6 +125,40 @@ it("says in the first log that the last page ended without a goodbye", async () 
   expect([await types(p), await types(q)]).toEqual([[1, 0], [1]]);
 });
 
+it("begins each log with the last check of the 20, which mostly was before the first game, but not after a delete", async () => {
+  const p = phone();
+  const check = (agrees: boolean) => p.log.twenty({ slant: 1, turned: [1], sure: [], agrees, counts: agrees });
+  check(true);
+  p.log.received(game("g1", 1));
+  p.frame();
+  p.log.received(game("g2", 2));
+  p.frame();
+  check(false);
+  p.log.received(game("g3", 3));
+  p.frame();
+  p.log.end();
+  await p.parts();
+  const checks = p.sent.map(({ text }) =>
+    [...text.matchAll(/"what":"check".*?"agrees":(\w+).*?(?:"ago":(\d+))?}/g)].map(([, agrees, ago]) => [
+      agrees,
+      !!ago,
+    ]),
+  );
+  expect(checks).toEqual([
+    [["true", true]],
+    [
+      ["true", true],
+      ["false", false],
+    ],
+    [["false", true]],
+  ]);
+  p.log.discard();
+  p.log.received(game("g4", 4));
+  p.frame();
+  p.log.end();
+  expect((await p.parts()).at(-1)).not.toContain("twenty");
+});
+
 it("ends the log of a game when another one takes its place", async () => {
   const p = phone();
   p.log.received(game("g1", 1));

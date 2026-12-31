@@ -81,6 +81,7 @@ async function everything(): Promise<string> {
     remove: () => Promise.resolve(),
     read: () => Promise.resolve(pieces),
   });
+  log.twenty({ slant: 1.4, none: "slow" });
   log.start({ version: "abc1234", model: "knurl-darts-0.3.0.onnx" });
   log.lostPage({ after: 22_800, doing: "looking", looks: 190, ago: 600, soon: 2 });
   const size = { width: 1920, height: 1080, fps: 30 };
