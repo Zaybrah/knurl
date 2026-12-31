@@ -212,6 +212,11 @@ it("takes no more from a visitor, an address or all of them than they may send",
   expect(await until429(b, "1.1.1.1")).toBe(2);
   expect(await until429(c, "2.2.2.2")).toBe(3);
   expect(await until429(d, "3.3.3.3")).toBe(0);
+  s.clock.now += 24 * HOUR;
+  // One home has many networks with IPv6.
+  expect(await until429(a, "2001:db8:1:1::1")).toBe(3);
+  expect(await until429(b, "2001:db8:1:2::1")).toBe(2);
+  expect(await until429(c, "2001:db8:2:1::1")).toBe(3);
   expect((await s.send(own.key)).statusCode).toBe(201);
   s.clock.now += 24 * HOUR;
   await s.app.inject({ url: "/healthz" });
@@ -234,6 +239,113 @@ it("lets only so many new phones in, and a phone in only so many rooms", async (
     const res = await sayYes(s, known, at.clientId, { room: `MORE2${n}`, address: "4.4.4.4" });
     expect(res.statusCode, `room ${n}`).toBe(n === 5 ? 429 : 201);
   }
+});
+
+it("answers a visitor's phone only so often, and lets it delete all the same", async () => {
+  const s = await asking();
+  const [v, other] = [await visitor(s), await visitor(s)];
+  const ask = async (method: "GET" | "DELETE" | "PATCH", path: string, key = v.key) =>
+    (await s.ask(method, path, `Bearer ${key}`)).statusCode;
+  await v.send();
+  let n = 0;
+  while ((await ask("GET", "/phone")) === 200) expect(n++).toBeLessThan(100);
+  for (const [method, path] of [
+    ["GET", "/phone/left"],
+    ["PATCH", "/phone"],
+  ] as const)
+    expect(await ask(method, path), path).toBe(429);
+  // Not another phone at the same address, and not the owner's.
+  expect(await ask("GET", "/phone", other.key)).toBe(200);
+  const own = await s.addPhone();
+  for (let i = 0; i < 100; i++) await ask("GET", "/phone", own.key);
+  expect(await ask("GET", "/phone", own.key)).toBe(200);
+  expect(await ask("DELETE", "/phone/pictures")).toBe(200);
+  expect(s.files()).toEqual([]);
+  n = 0;
+  while ((await ask("DELETE", "/phone/pictures")) === 200) expect(n++).toBeLessThan(100);
+  s.clock.now += 60_000;
+  expect(await ask("DELETE", "/phone/pictures")).toBe(200);
+  expect(await ask("GET", "/phone")).toBe(200);
+});
+
+it("knows how much there is without adding it up each time", async () => {
+  const s = await asking();
+  const [own, v] = [await s.addPhone(), await visitor(s)];
+  const added = async () => {
+    const { used, visitors } = await list(s);
+    return [used, visitors!.used];
+  };
+  await s.send(own.key);
+  await v.send();
+  const before = await added();
+  await s.send(own.key);
+  await v.send();
+  await v.send();
+  const after = await added();
+  // Blocks of 4 KB on the disk. The owner's part has the database too, that can grow.
+  expect(after[1]! - before[1]!).toBe(2 * 4096);
+  expect(after[0]! - before[0]!).toBeGreaterThanOrEqual(4096);
+  // The same as after adding all of it up again.
+  await s.stop();
+  const again = await asking({ dir: s.base });
+  expect((await list(again)).visitors!.used).toBe(after[1]);
+  await again.ask("DELETE", "/phone/pictures", `Bearer ${v.key}`);
+  expect((await list(again)).visitors!.used).toBe(0);
+});
+
+it("never deletes what the owner's phones sent, also when an older version ran in between", async () => {
+  const s = await asking();
+  const [own, v, w] = [await s.addPhone(), await visitor(s), await visitor(s)];
+  await v.send();
+  await w.send();
+  const change = (work: (db: DatabaseSync) => void) => {
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    work(db);
+    db.close();
+  };
+  const theirs = (await list(s)).visitors!.evenings[0]!.id;
+  // How an older version looks for the evening of a room.
+  change((db) => expect(db.prepare("SELECT id FROM evenings WHERE room = 'ROOM22'").all()).toEqual([]));
+  await s.send(own.key);
+  const ours = (await list(s)).evenings[0]!.id;
+  await s.stop();
+  // It puts visitors' pictures with the owner's. And as if it had also been the other way round.
+  change((db) => {
+    db.prepare("UPDATE pictures SET evening = ? WHERE phone = ?").run(ours, w.id);
+    db.prepare("UPDATE pictures SET evening = ? WHERE phone = ?").run(theirs, own.id);
+    db.prepare("DELETE FROM visitor_parts WHERE phone = ?").run(w.id);
+  });
+  const after = await asking({ dir: s.base, now: START + YEAR + HOUR });
+  await expect.poll(() => after.files().length).toBe(1);
+  expect(after.rows().map((r) => r.phone)).toEqual([own.id]);
+});
+
+it("deletes after a year what a phone sent as a visitor, and not what it sent once it was the owner's", async () => {
+  const s = await asking();
+  const v = await visitor(s);
+  await v.send();
+  expect((await s.owner("POST", "/phones", { key: v.key })).statusCode).toBe(201);
+  await s.send(v.key);
+  expect(await list(s)).toMatchObject({
+    evenings: [{ pictures: 1, testPhones: [] }],
+    visitors: { evenings: [{ pictures: 1 }] },
+  });
+  await s.stop();
+  const after = await start({ dir: s.base, now: START + YEAR + HOUR });
+  await expect.poll(() => after.files().length).toBe(1);
+  expect(await list(after)).toMatchObject({ evenings: [{ pictures: 1 }] });
+  expect(await list(after)).not.toHaveProperty("visitors");
+});
+
+it("forgets a visitor's phone that sent nothing for a year", async () => {
+  const s = await asking();
+  await visitor(s);
+  await s.stop();
+  const later = await asking({ dir: s.base, now: START + YEAR - HOUR });
+  expect((await list(later)).visitors!.phones).toHaveLength(1);
+  await later.stop();
+  const after = await asking({ dir: s.base, now: START + YEAR + HOUR });
+  expect((await list(after)).visitors!.phones).toEqual([]);
 });
 
 it("lets a phone that stopped begin again, but not one that the owner turned off", async () => {
@@ -366,7 +478,9 @@ it("keeps no key and no room of a visitor that somebody could read", async () =>
   await s.stop();
   await (await asking({ dir: s.base, now: s.clock.now })).stop();
   const db = new DatabaseSync(join(s.base, "training", "training.db"));
-  const all = ["phones", "visited", "visitor_evenings", "evenings"].map((t) => db.prepare(`SELECT * FROM ${t}`).all());
+  const all = ["phones", "visited", "visitor_evenings", "visitor_parts", "evenings"].map((t) =>
+    db.prepare(`SELECT * FROM ${t}`).all(),
+  );
   db.close();
   expect(JSON.stringify(all)).not.toMatch(new RegExp(`${v.key}|ROOM22`));
   expect(all[1]).toEqual([]);

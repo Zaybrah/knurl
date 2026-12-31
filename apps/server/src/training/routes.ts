@@ -14,7 +14,7 @@ import {
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
-import { addressKey } from "../address";
+import { addressKey, homeKey } from "../address";
 import type { Hub } from "../hub";
 import { clearCookie, giveCookie, isOwnPage, keyInCookie } from "./cookie";
 import { exportEntries } from "./export";
@@ -39,6 +39,11 @@ const VISITOR_BYTES_PER_DAY: VisitorBytes = { phone: 250e6, address: 400e6, all:
 const VISITOR_FILES_PER_MINUTE = 60;
 /** Phones that a visitor turns on, in a day. */
 const NEW_VISITORS_PER_DAY = { address: 5, all: 50 } as const;
+/**
+ * What a visitor's phone may ask about itself in a minute, and how often it may stop or delete. Everybody can have such a key,
+ * and games wait for each answer. Deleting has a limit of its own, and none per address: then nobody else can use it up.
+ */
+const VISITOR_ASKS_PER_MINUTE = { ask: 20, delete: 10 } as const;
 /** A large one of the owner's phone is 220 KB. */
 const VISITOR_PICTURE_BYTES = 600_000;
 /**
@@ -108,6 +113,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
   const visitors = { files: counter(MINUTE, now), bytes: counter(DAY, now), phones: counter(DAY, now) };
   /** For the limit of everybody together. No address is this. */
   const ALL = "all";
+  const visitorAsks = { ask: counter(MINUTE, now), delete: counter(MINUTE, now) };
   const limits = {
     pictures: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [PICTURES_PER_MINUTE, PICTURES_PER_DAY] },
     logs: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [LOGS_PER_MINUTE, LOGS_PER_DAY] },
@@ -152,6 +158,16 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
     if (phone === null) return withKey(req, reply);
     phones.set(req, phone);
   };
+  /** The same, for everything but sending: that has limits of its own. */
+  const inTurn =
+    (who: typeof withKey, to: keyof typeof visitorAsks) => async (req: FastifyRequest, reply: FastifyReply) => {
+      await who(req, reply);
+      if (reply.sent || !store.isVisitor(phoneOf(req))) return;
+      const asked = visitorAsks[to];
+      if (asked.count(phoneOf(req)) >= VISITOR_ASKS_PER_MINUTE[to])
+        return tooMany(reply, asked.left(phoneOf(req)), "Too many at once; try again later");
+      asked.add(phoneOf(req));
+    };
 
   return (app: FastifyInstance, _options: object, done: () => void) => {
     app.addHook("onRequest", async (_req, reply) => void reply.header("cache-control", "no-store"));
@@ -174,13 +190,13 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       const phone = phoneOf(req);
       if (store.isVisitor(phone)) {
         if (!asks) return reply.code(403).send({ error: "This server takes nothing from visitors now" });
-        const address = addressKey(req.ip);
+        const [address, home] = [addressKey(req.ip), homeKey(req.ip)];
         const { files, bytes } = visitors;
         if (files.count(address) >= VISITOR_FILES_PER_MINUTE)
           return tooMany(reply, files.left(address), "Too much at once");
         for (const [whose, most] of [
           [phone, perDay.phone],
-          [address, perDay.address],
+          [home, perDay.address],
           [ALL, perDay.all],
         ] as const)
           if (bytes.count(whose) >= most) return tooMany(reply, bytes.left(whose), "Enough for today");
@@ -207,7 +223,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       if (saved !== "saved") return reply.code(507).send({ error: "No room for more", storage: saved });
       limits[what].day.add(phoneOf(req));
       const { link, visitor } = store.known(credential(req, "Bearer")!) ?? {};
-      if (visitor) for (const whose of [phoneOf(req), addressKey(req.ip), ALL]) visitors.bytes.add(whose, size);
+      if (visitor) for (const whose of [phoneOf(req), homeKey(req.ip), ALL]) visitors.bytes.add(whose, size);
       if (link || visitor) giveCookie(reply, credential(req, "Bearer")!, age);
       return reply.code(201).send({ deletes });
     };
@@ -242,25 +258,27 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       },
     );
 
-    app.get("/phone", { onRequest: withKey }, async (req) => {
-      const { id, pictures, lastLog, link, allows, visitor } = store.phones().find((p) => p.id === phoneOf(req))!;
+    app.get("/phone", { onRequest: inTurn(withKey, "ask") }, async (req) => {
+      const { id, pictures, lastLog, link, allows, visitor } = store.phones(phoneOf(req))[0]!;
       const deletes = store.deletesOf(id);
       const storage = await store.storage(visitor);
       return { id, pictures, lastLog, link, allows, ...(visitor && { visitor }), deletes, storage };
     });
-    app.patch<{ Body: unknown }>("/phone", { onRequest: withKey }, (req, reply) => {
+    app.patch<{ Body: unknown }>("/phone", { onRequest: inTurn(withKey, "ask") }, (req, reply) => {
       const allows = (req.body as { allows?: unknown } | null | undefined)?.allows;
       if (typeof allows !== "boolean") return reply.code(400).send({ error: "allows must be true or false" });
       return store.setAllows(phoneOf(req), allows)
         ? reply.code(204).send()
         : reply.code(409).send({ error: "This phone was turned on with the code" });
     });
-    app.delete("/phone", { onRequest: withKey }, (req, reply) => {
+    app.delete("/phone", { onRequest: inTurn(withKey, "delete") }, (req, reply) => {
       store.removePhone(phoneOf(req));
       return reply.code(204).send();
     });
-    app.get("/phone/left", { onRequest: withAnyKey }, (req, reply) => reply.send(store.left(phoneOf(req))));
-    app.delete("/phone/pictures", { onRequest: withAnyKey }, async (req, reply) => {
+    app.get("/phone/left", { onRequest: inTurn(withAnyKey, "ask") }, (req, reply) =>
+      reply.send(store.left(phoneOf(req))),
+    );
+    app.delete("/phone/pictures", { onRequest: inTurn(withAnyKey, "delete") }, async (req, reply) => {
       const downloaded = store.wasDownloaded(phoneOf(req));
       const deleted = await store.delete({ phone: phoneOf(req) });
       clearCookie(reply);
@@ -303,7 +321,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
         return reply.code(403).send({ error: "Only for a phone that is a camera in that room" });
       const storage = await store.storage(true);
       if (storage !== "ok") return reply.code(507).send({ error: "No room for more", storage });
-      const address = addressKey(req.ip);
+      const address = homeKey(req.ip);
       if (store.known(key) === null)
         for (const [whose, most] of [
           [address, NEW_VISITORS_PER_DAY.address],
@@ -329,7 +347,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       return reply.code(404).send({ error: "There is nothing of this phone" });
     });
 
-    app.post<{ Body: unknown }>("/test-evening", { onRequest: withKey }, (req, reply) => {
+    app.post<{ Body: unknown }>("/test-evening", { onRequest: inTurn(withKey, "ask") }, (req, reply) => {
       // It changes the game for the whole room.
       if (store.isVisitor(phoneOf(req))) return reply.code(403).send({ error: "Not for a visitor's phone" });
       const { room, clientId, on } = (req.body ?? {}) as { room?: unknown; clientId?: unknown; on?: unknown };

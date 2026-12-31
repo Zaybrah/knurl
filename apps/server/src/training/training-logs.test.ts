@@ -364,7 +364,7 @@ it("goes on with the pictures of a server from before the logs, and knows who wa
   await s.stop();
   const db = new DatabaseSync(join(s.base, "training", "training.db"));
   db.exec(
-    "DROP TABLE visited; DROP TABLE visitor_evenings; ALTER TABLE phones DROP COLUMN visitor; ALTER TABLE phones DROP COLUMN barred; DROP TABLE copied; DROP TABLE lost; DROP INDEX phones_off_key; ALTER TABLE phones DROP COLUMN off_key; ALTER TABLE phones DROP COLUMN downloaded; DROP TABLE links; ALTER TABLE phones DROP COLUMN link; ALTER TABLE phones DROP COLUMN allows; ALTER TABLE phones DROP COLUMN strict; DROP TABLE taken_back; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
+    "DROP TABLE visited; DROP TABLE visitor_evenings; DROP TABLE visitor_parts; ALTER TABLE phones DROP COLUMN visitor; ALTER TABLE phones DROP COLUMN barred; DROP TABLE copied; DROP TABLE lost; DROP INDEX phones_off_key; ALTER TABLE phones DROP COLUMN off_key; ALTER TABLE phones DROP COLUMN downloaded; DROP TABLE links; ALTER TABLE phones DROP COLUMN link; ALTER TABLE phones DROP COLUMN allows; ALTER TABLE phones DROP COLUMN strict; DROP TABLE taken_back; DROP TABLE gone; ALTER TABLE evenings DROP COLUMN removed; DROP VIEW kept; DROP TABLE logs; PRAGMA user_version = 4;",
   );
   db.close();
   const after = await start({ dir: s.base });
