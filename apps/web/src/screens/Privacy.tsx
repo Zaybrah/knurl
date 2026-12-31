@@ -70,16 +70,17 @@ export function Privacy() {
           While its page is open, a camera phone remembers whether "Show on the TV" is on, and can keep the result of a
           speed measurement that someone started on it. During the check of the 20 it keeps a note that this is going
           on. If the browser closes the page then, the note stays, and the phone doesn't do that check any more until
-          someone tries it again. While the camera counts darts it keeps a note that its page is open: since when, what
-          it was doing and how often it had looked. The note goes when you close the page or put it away. If the browser
-          closes the page by itself, the next page puts that in the camera log, and the phone remembers for 12 hours
-          when it happened. When it happens twice in a row, the camera works in a slower way that needs less memory for
-          that time, or until you change it. When one way of running the camera model doesn't start on the phone, it
-          remembers that for 12 hours, so it doesn't try it each time. When someone says which number is the 20, the
-          phone can remember that for 12 hours: where the board was in the picture, what the check found, and when. No
-          picture. After that it isn't used any more, and it's deleted the next time the camera page opens. The app's
-          own files are cached, so it starts quickly and keeps working offline. A camera phone also keeps the two models
-          and what runs them, so it downloads them only once. That takes up to about 87 MB.
+          someone tries it again, or until the camera model runs in another way. While the camera counts darts it keeps
+          a note that its page is open: since when, what it was doing and how often it had looked. The note goes when
+          you close the page or put it away. If the browser closes the page by itself, the next page puts that in the
+          camera log, and the phone remembers for 12 hours when it happened. When it happens twice in a row, the camera
+          works in a slower way that needs less memory for that time, or until you change it. When one way of running
+          the camera model doesn't start on the phone, it remembers that for 12 hours, so it doesn't try it each time.
+          When someone says which number is the 20, the phone can remember that for 12 hours: where the board was in the
+          picture, what the check found, and when. No picture. After that it isn't used any more, and it's deleted the
+          next time the camera page opens. The app's own files are cached, so it starts quickly and keeps working
+          offline. A camera phone also keeps the two models and what runs them, so it downloads them only once. That
+          takes up to about 87 MB.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
