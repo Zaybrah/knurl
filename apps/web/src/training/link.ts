@@ -1,4 +1,14 @@
-import { emptyWaiting, offKey, saveKey, savedKey, saveOff, turnedOff, type OffKey, type TrainingKey } from "./phone";
+import {
+  answered,
+  emptyWaiting,
+  offKey,
+  saveKey,
+  savedKey,
+  saveOff,
+  turnedOff,
+  type OffKey,
+  type TrainingKey,
+} from "./phone";
 import { askTraining, TrainingError } from "./trainingApi";
 
 /** Where the page of a phone that is turned on with a link is. */
@@ -8,6 +18,8 @@ export const linkUrl = (token: string) => `${location.origin}${PHONE_PAGE}#${tok
 export const tokenIn = (hash: string): string | null => (/^#[\w-]{20,100}$/.test(hash) ? hash.slice(1) : null);
 
 const ASKED = "knurl.training.asked";
+/** In the place of a link's token, for a visitor's phone. */
+const WITHOUT_LINK = "none";
 
 function newKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -42,7 +54,10 @@ export function linkProblem(e: unknown, online: boolean): string {
  */
 async function keyFromBefore(): Promise<string | null> {
   const off = offKey();
-  if (off?.deleting && (await finishDelete(off)) === "not-yet") throw new TrainingError("offline");
+  if (off?.deleting) {
+    const done = await finishDelete(off);
+    if (done === "not-yet" || done === "too-many") throw new TrainingError("offline");
+  }
   return offKey()?.key ?? null;
 }
 
@@ -100,6 +115,50 @@ export async function turnOnByLink(token: string, allows: boolean): Promise<Trai
   return next;
 }
 
+/**
+ * After a yes on the camera page: turns this phone on, which is the camera in this room. As with a link it keeps its key
+ * before it asks. Fails with a TrainingError, and then nothing is on.
+ */
+export async function turnOnAsVisitor(room: string, clientId: string): Promise<TrainingKey> {
+  // The browser may have thrown away what was kept here. With a new key it could never delete what it sent before.
+  if (!offKey()) await fromCookie();
+  const before = await keyFromBefore();
+  let key: string;
+  try {
+    const last = JSON.parse(localStorage.getItem(ASKED) ?? "null") as { token?: unknown; key?: unknown } | null;
+    key = before ?? (last?.token === WITHOUT_LINK && typeof last.key === "string" ? last.key : newKey());
+    localStorage.setItem(ASKED, JSON.stringify({ token: WITHOUT_LINK, key }));
+  } catch {
+    throw new TrainingError("failed");
+  }
+  const { id, deletes } = await enterRoom(key, room, clientId);
+  const next: TrainingKey = { id, key, saving: true, logs: true, deletes, visitor: true };
+  if (!saveKey(next)) throw new TrainingError("failed");
+  localStorage.removeItem(ASKED);
+  saveOff(null);
+  answered();
+  return next;
+}
+
+/** A visitor's phone may only send from a room where the server has seen it as the camera. */
+export const enterRoom = (key: string, room: string, clientId: string) =>
+  askTraining<{ id: number; deletes: number }>(null, "POST", "/phones/visitor", { key, room, clientId });
+
+/**
+ * For a phone that has nothing here: asks the server for the key in its cookie. That only makes it a phone that is off, with
+ * which somebody can delete: another part of this domain can put a cookie there too, so it may never turn anything on.
+ * `asks`: whether the camera page of this server asks visitors.
+ */
+export async function fromCookie(): Promise<{ asks: boolean }> {
+  type Phone = { key: string; link: boolean; visitor: boolean; barred: boolean };
+  const { asks, phone } = await askTraining<{ asks: boolean; phone?: Phone }>(null, "POST", "/phone/again");
+  if (phone) {
+    const { key, link, visitor, barred } = phone;
+    saveOff({ key, ...(link && { link }), ...(visitor && { visitor }), ...(barred && { removed: true }) });
+  }
+  return { asks };
+}
+
 /** Whether what comes from this phone may be trained on. */
 export const sayAllows = (key: string, allows: boolean) => askTraining({ key }, "PATCH", "/phone", { allows });
 
@@ -119,7 +178,7 @@ export async function stopPhone(): Promise<OffKey | null> {
 export type Left = "server" | "copies" | "nothing" | "unknown" | "no-answer";
 
 /** Forgets the key when it is good for nothing any more. */
-export async function leftOf({ key, link }: OffKey): Promise<Left> {
+export async function leftOf({ key, link, visitor }: OffKey): Promise<Left> {
   try {
     const { on, server, copies } = await askTraining<Record<"on" | "server" | "copies", boolean>>(
       ...([{ key }, "GET", "/phone/left"] as const),
@@ -134,12 +193,15 @@ export async function leftOf({ key, link }: OffKey): Promise<Left> {
     saveOff(null);
     // A server that knows links forgets a phone once nothing is left of it. One that was removed on an older server was
     // forgotten at once, with its pictures still there.
-    return link ? "nothing" : "unknown";
+    return link || visitor ? "nothing" : "unknown";
   }
 }
 
-/** "unknown": the server doesn't know this phone any more, so nobody can say what is still there. */
-export type Deleted = "deleted" | "deleted-with-copies" | "not-yet" | "unknown";
+/**
+ * "unknown": the server doesn't know this phone any more, so nobody can say what is still there. "too-many": the server said
+ * no, because this phone asked too often, so all of it is still there.
+ */
+export type Deleted = "deleted" | "deleted-with-copies" | "not-yet" | "too-many" | "unknown";
 
 /**
  * Stops, and deletes all of this phone. It is off at once. When the server can't be reached the key is kept, only to try
@@ -165,10 +227,15 @@ async function finishDelete(off: OffKey): Promise<Deleted> {
     }
     await askTraining({ key }, "DELETE", "/phone");
   } catch (e) {
+    if (e instanceof TrainingError && e.problem === "too-many") {
+      // It wasn't done, so the next answer can say whether there are copies.
+      if (copies === undefined) saveOff({ ...off, deleting: true });
+      return copies === undefined ? "too-many" : "not-yet";
+    }
     // It was removed there before all of it was deleted here, or the answer to the last question got lost.
     if (!(e instanceof TrainingError) || e.problem !== "code") return "not-yet";
     // It was asked before. That worked then: a server that knows links only forgets a phone once nothing is left of it.
-    if (off.asked && off.link) copies ??= true;
+    if (off.asked && (off.link || off.visitor)) copies ??= true;
   }
   saveOff(null);
   return copies === undefined ? "unknown" : copies ? "deleted-with-copies" : "deleted";

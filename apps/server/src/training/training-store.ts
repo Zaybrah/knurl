@@ -603,11 +603,15 @@ export class TrainingStore {
   }
 
   /** What a phone gets back that has lost its key, and shows it from its cookie. */
-  known(key: string): { id: number; on: boolean; link: boolean; visitor: boolean; deletes: number } | null {
+  known(
+    key: string,
+  ): { id: number; on: boolean; link: boolean; visitor: boolean; barred: boolean; deletes: number } | null {
     const id = this.phoneOf(key) ?? this.phoneOf(key, "off");
     if (id === null) return null;
-    const { link } = this.all<{ link: number }>("SELECT link FROM phones WHERE id = ?", id)[0]!;
-    return { id, on: this.isOn(id), link: link === 1, visitor: this.isVisitor(id), deletes: this.deletesOf(id) };
+    type Row = Record<"link" | "visitor" | "barred" | "deletes", number>;
+    const [p] = this.all<Row>("SELECT link, visitor, barred, deletes FROM phones WHERE id = ?", id);
+    const { link, visitor, barred, deletes } = p!;
+    return { id, on: this.isOn(id), link: link === 1, visitor: visitor === 1, barred: barred === 1, deletes };
   }
 
   /** For one other phone, in the place of a link that waits. Only its print is kept, so it can be seen once. */

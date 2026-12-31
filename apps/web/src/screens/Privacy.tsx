@@ -61,26 +61,32 @@ export function Privacy() {
           no phrase or player name is sent anywhere to be spoken.
         </li>
         <li>
-          Knurl sets no cookies. It keeps a few settings in the browser's storage: on the TV, whether the score caller
-          is on and whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model,
-          and whether someone put the tip about light away; on a remote, whether it scores dart by dart or by visit
-          totals. A phone that was turned on for this also keeps its key, whether saving is on, the pictures and the log
-          it still has to send, and when it last saved pictures of the whole view. It keeps the key after it was turned
-          off, too, until everything it sent is deleted: only to ask whether something is left, and to delete that.
-          While its page is open, a camera phone remembers whether "Show on the TV" is on, and can keep the result of a
-          speed measurement that someone started on it. During the check of the 20 it keeps a note that this is going
-          on. If the browser closes the page then, the note stays, and the phone doesn't do that check any more until
-          someone tries it again, or until the camera model runs in another way. While the camera counts darts it keeps
-          a note that its page is open: since when, what it was doing and how often it had looked. The note goes when
-          you close the page or put it away. If the browser closes the page by itself, the next page puts that in the
-          camera log, and the phone remembers for 12 hours when it happened. When it happens twice in a row, the camera
-          works in a slower way that needs less memory for that time, or until you change it. When one way of running
-          the camera model doesn't start on the phone, it remembers that for 12 hours, so it doesn't try it each time.
-          When someone says which number is the 20, the phone can remember that for 12 hours: where the board was in the
-          picture, what the check found, and when. No picture. After that it isn't used any more, and it's deleted the
-          next time the camera page opens. The app's own files are cached, so it starts quickly and keeps working
-          offline. A camera phone also keeps the two models and what runs them, so it downloads them only once. That
-          takes up to about 87 MB.
+          Knurl sets no cookies, with one exception. When someone says yes to saving pictures, on the camera page or
+          with a link, that phone gets one cookie with a key of its own. It's only there so that the phone can still
+          stop and delete the pictures later: some browsers, such as Safari, forget the rest after a while without a
+          visit. Only this Knurl server gets it, and it isn't used to follow anyone. It goes when everything from the
+          phone is deleted, and at the latest a year after its last picture. Knurl also keeps a few settings in the
+          browser's storage: on the TV, whether the score caller is on and whether it calls finishes; on a camera phone,
+          whether it scores by tapping or with the camera model, and whether someone put the tip about light away; on a
+          remote, whether it scores dart by dart or by visit totals. A phone that was turned on for this also keeps its
+          key, whether saving is on, the pictures and the log it still has to send, and when it last saved pictures of
+          the whole view. It keeps the key after it was turned off, too, until everything it sent is deleted: only to
+          ask whether something is left, and to delete that. When the camera page asked whether it may save pictures,
+          the phone keeps the answer. Without an answer it keeps on which days it asked. A No isn't sent to the server,
+          so when the browser forgets it, the page can ask again. While its page is open, a camera phone remembers
+          whether "Show on the TV" is on, and can keep the result of a speed measurement that someone started on it.
+          During the check of the 20 it keeps a note that this is going on. If the browser closes the page then, the
+          note stays, and the phone doesn't do that check any more until someone tries it again, or until the camera
+          model runs in another way. While the camera counts darts it keeps a note that its page is open: since when,
+          what it was doing and how often it had looked. The note goes when you close the page or put it away. If the
+          browser closes the page by itself, the next page puts that in the camera log, and the phone remembers for 12
+          hours when it happened. When it happens twice in a row, the camera works in a slower way that needs less
+          memory for that time, or until you change it. When one way of running the camera model doesn't start on the
+          phone, it remembers that for 12 hours, so it doesn't try it each time. When someone says which number is the
+          20, the phone can remember that for 12 hours: where the board was in the picture, what the check found, and
+          when. No picture. After that it isn't used any more, and it's deleted the next time the camera page opens. The
+          app's own files are cached, so it starts quickly and keeps working offline. A camera phone also keeps the two
+          models and what runs them, so it downloads them only once. That takes up to about 87 MB.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
@@ -165,16 +171,27 @@ export function Privacy() {
 
       <h2>Training pictures and camera logs</h2>
       <p>
-        The person who runs a Knurl server can let chosen phones save pictures and camera logs, to test and train the
-        camera model. This is off unless they set a private code. Then it only works on phones that were turned on with
-        that code, or with a link that they made for one phone.
+        The person who runs a Knurl server can save pictures and camera logs, to test and train the camera model. This
+        is off unless they set a private code. Then a phone only saves them after somebody turned it on:
       </p>
+      <ul>
+        <li>
+          <b>A phone that the owner chose,</b> with that code or with a link that they made for one phone.
+        </li>
+        <li>
+          <b>Any other camera phone,</b> if the owner lets the camera page ask. It asks with a Yes and a No, and nothing
+          is sent before a Yes or after a No. It can also be turned on under Camera settings. On knurl.gerritbergsma.nl
+          the camera page asks this.
+        </li>
+      </ul>
+      <p>About both:</p>
       <ul>
         <li>
           <b>What is saved:</b> during a game, a picture of the board after each dart, when the darts come out, when
           someone changes the score, and when the board is empty. It shows the board with some wall around it. If the
           phone can't find the board, it can save the whole middle of the camera's view, with more of the room in it: at
-          most 5 times an hour for each phone.
+          most 5 times an hour for each phone. Not on a phone that was turned on by its user on the camera page: that
+          one only saves the square around the board.
         </li>
         <li>
           <b>People can get in a picture,</b> for example an arm, a hand or a face. While a phone saves pictures, its
@@ -192,7 +209,6 @@ export function Privacy() {
           time. No pictures, player names or room code.
         </li>
         <li>
-          {" "}
           <b>With the pictures and logs,</b> the server keeps the score, what the camera saw, the date and time, and a
           number for the phone. It keeps no player names, room code, network address or phone name with them. Until 2
           days after the last picture or log, it remembers which game they belong to, so that corrections and what is
@@ -202,17 +218,20 @@ export function Privacy() {
           <b>Where they go:</b> to the Knurl server you play on. Whoever has the private code can look at them, download
           them and delete them. On knurl.gerritbergsma.nl they are only used to test and train the camera model. What
           comes from a phone that was turned on with a link is only used for testing, unless its user said that training
-          is fine too. The pictures and logs aren't published; the trained model is. On another server, its owner
-          decides.
+          is fine too. Whoever turns it on, on the camera page, also says yes to training. Somebody looks at those
+          pictures first, and the ones with a person in them aren't used for training. The pictures and logs aren't
+          published; the trained model is. On another server, its owner decides.
         </li>
         <li>
-          <b>How long:</b> until someone deletes them. They are not deleted together with the room.
+          <b>How long:</b> pictures and logs from phones that were turned on on the camera page are deleted a year after
+          they were made. The others stay until someone deletes them. They are not deleted together with the room.
         </li>
         <li>
           <b>Copies:</b> the owner of the server can download the pictures and logs, or have them fetched to a computer
           automatically. When a phone's user deletes everything, or no longer allows training, that holds on the server
-          at once. Copies that are fetched automatically follow the next time that happens. Others only change when the
-          owner does it. Deleting doesn't undo training that was already done: what the camera model has learned stays.
+          at once. Copies that are fetched automatically follow the next time that happens. That also holds for what is
+          deleted after a year. Others only change when the owner does it. Deleting doesn't undo training that was
+          already done: what the camera model has learned stays.
         </li>
         <li>
           <b>What stays after deleting:</b> of each deleted picture and part of a log the server keeps a fingerprint for
@@ -225,11 +244,23 @@ export function Privacy() {
         </li>
         <li>
           <b>Stop or delete:</b> turn off "Save pictures and camera log" under Camera settings on that phone, or open
-          /training/phone there. You can also delete everything from that phone there. Are you in a picture? Ask the
-          person who runs the server to delete it.{" "}
+          /training/phone there. You can also delete everything from that phone there. Did you clear the browser's data
+          on that phone? Then it can't delete them any more, and only the person who runs the server can.{" "}
         </li>{" "}
         <li>
-          {" "}
+          <b>Are you in a picture?</b> The quickest way is to ask whoever used the phone: they can delete everything
+          from it on that phone, at /training/phone. Or ask the person who runs the server. For knurl.gerritbergsma.nl
+          you do that on <a href="https://github.com/Zaybrah/knurl/issues">GitHub</a>. What you write there is public,
+          so don't put a picture, a name or an address in it. Say on which day and from about when until when you
+          played, and what the board and the wall around it look like. The pictures are kept without names, so there is
+          nothing else to find them by.
+        </li>
+        <li>
+          <b>So that nobody can fill the server</b> with what is turned on on the camera page, it remembers for a day
+          how much came from a network address and a phone. Only in memory: it is never written to disk. For 2 days it
+          also remembers in which rooms such a phone was the camera, as a code from which nobody can make the room code.
+        </li>
+        <li>
           <b>A link for one phone</b> works once and for 48 hours. Until then the server keeps a code calculated from
           it, from which nobody can make the link.
         </li>

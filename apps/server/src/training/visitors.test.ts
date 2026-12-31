@@ -81,7 +81,7 @@ it("lets a phone in that is the camera in a room, and takes the same key for the
     [clientId, "OTHER2"],
     ["c_nobody", "ROOM22"],
   ] as const)
-    expect((await sayYes(s, key, id, { room })).statusCode, `${id} in ${room}`).toBe(403);
+    expect((await sayYes(s, key, id, { room })).statusCode, `${id} in ${room}`).toBe(409);
   expect((await sayYes(s, "short", clientId)).statusCode).toBe(400);
 
   const first = await sayYes(s, key, clientId, { room: "room22" });
@@ -522,9 +522,11 @@ it("gives a phone its key back from a cookie, that is good for nothing else", as
   const again = (headers: Record<string, string>) =>
     s.app.inject({ method: "POST", url: "/api/training/phone/again", headers });
   const page = { "sec-fetch-site": "same-origin" };
-  expect((await again({ ...page, cookie })).json()).toMatchObject({ key, on: true, visitor: true, link: false });
+  const phone = { key, on: true, visitor: true, link: false, barred: false };
+  expect((await again({ ...page, cookie })).json()).toMatchObject({ asks: true, phone });
+  expect((await again(page)).json()).toEqual({ asks: true });
   const old = { host: "knurl.example", origin: "https://knurl.example" };
-  expect((await again({ ...old, cookie })).json()).toMatchObject({ key });
+  expect((await again({ ...old, cookie })).json()).toMatchObject({ phone: { key } });
   // Another site, another part of the same domain, and one that doesn't say who it is.
   for (const from of [
     { "sec-fetch-site": "cross-site" },
@@ -549,11 +551,11 @@ it("gives a phone its key back from a cookie, that is good for nothing else", as
   }
   // Also after it stopped: that is when it's for.
   await s.ask("DELETE", "/phone", `Bearer ${key}`);
-  expect((await again({ ...page, cookie })).json()).toMatchObject({ key, on: false });
+  expect((await again({ ...page, cookie })).json()).toMatchObject({ phone: { key, on: false } });
   const deleted = await s.ask("DELETE", "/phone/pictures", `Bearer ${key}`);
   expect(cookieOf(deleted)).toMatch(/^knurl-phone=; Max-Age=0;/);
   const nothing = await again({ ...page, cookie });
-  expect([nothing.statusCode, cookieOf(nothing)]).toEqual([404, expect.stringContaining("Max-Age=0")]);
+  expect([nothing.json(), cookieOf(nothing)]).toEqual([{ asks: true }, expect.stringContaining("Max-Age=0")]);
 });
 
 it("keeps no key and no room of a visitor that somebody could read", async () => {

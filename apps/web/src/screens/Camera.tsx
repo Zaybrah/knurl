@@ -31,6 +31,7 @@ import { logAbout } from "../logAbout";
 import { whatHappened } from "../happened";
 import { withPending, type QueuedCommand } from "../pending";
 import { isSaving, useInRoom, useScoringFirst, useTraining } from "../training/useTraining";
+import { useRuns } from "../useRuns";
 import { OnTv } from "../tvCamera/onTv";
 import { Touches } from "../touches";
 import { Twenty } from "../twenty";
@@ -48,8 +49,6 @@ import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 import { GameResult } from "../components/GameResult";
 import { CameraModelPage, noGameText } from "./CameraModelPage";
-
-const never = () => () => undefined;
 
 const SOURCE_KEY = "knurl.cameraSource";
 /** So long a phone waits to hear whether there is a model. Then people can at least tap. */
@@ -74,7 +73,7 @@ function savedSource(): Source | null {
 export function Camera({ code }: { code: string }) {
   const log = useCameraLog();
   const training = useTraining(code);
-  const logs = useMemo(() => bothLogs(log, training?.log), [log, training]);
+  const logs = useMemo(() => bothLogs(log, training.log), [log, training]);
   const meter = useMemo(() => new LightMeter(undefined, reportError), []);
   const tipMeter = useMemo(() => new LightMeter(undefined, reportError, true), []);
   const happened = useMemo(() => whatHappened(), []);
@@ -90,7 +89,7 @@ export function Camera({ code }: { code: string }) {
         happened.received(m);
         ends.received(m);
         aside.received(m);
-        training?.received(m);
+        training.received(m);
         onTv.received(m);
       },
     }),
@@ -117,6 +116,8 @@ export function Camera({ code }: { code: string }) {
   }, [snapshot, pending, manual, room.board]);
   useScoringFirst(training, pending.length > 0, game);
   useInRoom(training, room.status);
+  const closedTwice = useRuns().why === "closed";
+  useEffect(() => training.closedTwice(closedTwice), [training, closedTwice]);
   useWakeLock(true);
   const [source, setSource] = useState<Source | null>(savedSource);
   // null while checking whether this server has the model file. An answer that comes late still counts.
@@ -165,12 +166,9 @@ export function Camera({ code }: { code: string }) {
   /** The camera keeps seeing something in the board that should be out, and doesn't count all darts. */
   const [asksEmpty, setAsksEmpty] = useState(false);
   // Everyone in the room is told, also before the first picture. Without the model there are none.
-  const saving = useSyncExternalStore(
-    training?.subscribe ?? never,
-    () => training !== null && isSaving(training.current()),
-  );
+  const saving = useSyncExternalStore(training.subscribe, () => isSaving(training.current()));
   // The log on this phone goes along with the one that goes to the server, so it can be saved as a file here too.
-  const logging = useSyncExternalStore(training?.subscribe ?? never, () => training?.current().logging ?? false);
+  const logging = useSyncExternalStore(training.subscribe, () => training.current().logging);
   useEffect(() => {
     // Not when someone records by hand already.
     const now = log.current;
@@ -271,12 +269,12 @@ export function Camera({ code }: { code: string }) {
             onTv.look(result, video);
             // A picture from before the last change would get the darts from after it. And without the right 20 it would
             // get the wrong numbers.
-            training?.look(result, counts && picture.isSame() ? frame : null, () => {
+            training.look(result, counts && picture.isSame() ? frame : null, () => {
               const now = ahead();
               if (!now || now.game.finished || now.away) return null;
               return { ...now.expect, segments: currentTurn(now.game).darts.map((d) => d.segment) };
             });
-            if (!log.current().recording && !training?.current().logging) return;
+            if (!log.current().recording && !training.current().logging) return;
             const light = meter.look(result, frame, counts);
             if (light) logs.light(light);
           },
@@ -372,7 +370,7 @@ export function Camera({ code }: { code: string }) {
         drawn.event(e);
       },
       drawingFailed,
-      (e) => emptyFirst.passed && training?.event(e),
+      (e) => emptyFirst.passed && training.event(e),
     );
   }, [
     onEvent,
@@ -395,7 +393,7 @@ export function Camera({ code }: { code: string }) {
   );
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;
-  useEffect(() => (looking ? () => training?.release() : undefined), [looking, training]);
+  useEffect(() => (looking ? () => training.release() : undefined), [looking, training]);
   useDetector(manual, null, manualOnEvent);
   // Without a video it never starts: the model only runs while chosen and the camera is on.
   const modelState = useDetector(model, useModel ? video : null, modelOnEvent);

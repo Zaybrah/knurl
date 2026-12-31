@@ -318,7 +318,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       if (typeof key !== "string" || !KEY.test(key) || typeof room !== "string" || typeof clientId !== "string")
         return reply.code(400).send({ error: "It takes a key that the phone chose, a room, and its clientId there" });
       if (!hub.isCamera(room.toUpperCase(), clientId))
-        return reply.code(403).send({ error: "Only for a phone that is a camera in that room" });
+        return reply.code(409).send({ error: "Only for a phone that is a camera in that room now" });
       const storage = await store.storage(true);
       if (storage !== "ok") return reply.code(507).send({ error: "No room for more", storage });
       const address = homeKey(req.ip);
@@ -337,14 +337,13 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       giveCookie(reply, key);
       return reply.code(201).send(phone);
     });
-    /** The page has lost the phone's key, and gets it back from the cookie. */
+    /** The page has lost the phone's key, and gets it back from the cookie. `asks`: whether it can be turned on here. */
     app.post("/phone/again", { onRequest: mayAsk }, (req, reply) => {
       if (!isOwnPage(req)) return reply.code(403).send({ error: "Only for a page of this server" });
       const key = keyInCookie(req);
       const phone = key !== null && KEY.test(key) ? store.known(key) : null;
-      if (phone) return reply.send({ key, ...phone });
-      if (key !== null) clearCookie(reply);
-      return reply.code(404).send({ error: "There is nothing of this phone" });
+      if (key !== null && !phone) clearCookie(reply);
+      return reply.send({ asks, ...(phone && { phone: { key, ...phone } }) });
     });
 
     app.post<{ Body: unknown }>("/test-evening", { onRequest: inTurn(withKey, "ask") }, (req, reply) => {

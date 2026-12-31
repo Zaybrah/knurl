@@ -16,6 +16,8 @@ export interface TrainingKey {
   deletes?: number;
   /** It was turned on with a link, by someone without the private code. */
   link?: boolean;
+  /** Its own user turned it on, on the camera page. */
+  visitor?: boolean;
 }
 
 /**
@@ -25,6 +27,7 @@ export interface TrainingKey {
 export interface OffKey {
   key: string;
   link?: boolean;
+  visitor?: boolean;
   /** The server didn't know it any more as one that is on: its owner removed it. */
   removed?: boolean;
   /** Its user wants all of it deleted, and the server hasn't said yet that it is. */
@@ -40,10 +43,11 @@ export function offKey(): OffKey | null {
   try {
     const saved = JSON.parse(localStorage.getItem(OFF) ?? "null") as Partial<OffKey> | null;
     if (typeof saved?.key !== "string") return null;
-    const is = (name: "link" | "removed" | "deleting" | "asked") => saved[name] === true && { [name]: true };
+    const is = (name: "link" | "visitor" | "removed" | "deleting" | "asked") =>
+      saved[name] === true && { [name]: true };
     return {
       key: saved.key,
-      ...{ ...is("link"), ...is("removed"), ...is("deleting"), ...is("asked") },
+      ...{ ...is("link"), ...is("visitor"), ...is("removed"), ...is("deleting"), ...is("asked") },
       ...(typeof saved.copies === "boolean" && { copies: saved.copies }),
     };
   } catch {
@@ -62,8 +66,10 @@ export function saveOff(off: OffKey | null): void {
 
 /** This phone is off from now on. */
 export function turnedOff(mine: TrainingKey, why: Pick<OffKey, "removed" | "deleting"> = {}): OffKey {
-  const off = { key: mine.key, ...(mine.link && { link: true }), ...why };
+  const off = { key: mine.key, ...(mine.link && { link: true }), ...(mine.visitor && { visitor: true }), ...why };
   saveOff(off);
+  // Somebody chose something about this phone, so the camera page doesn't ask it.
+  answered();
   saveKey(null);
   return off;
 }
@@ -75,7 +81,8 @@ export function savedKey(): TrainingKey | null {
     const deletes = typeof saved.deletes === "number" ? { deletes: saved.deletes } : {};
     const logs = typeof saved.logs === "boolean" && { logs: saved.logs };
     const link = saved.link === true && { link: true };
-    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...logs, ...deletes, ...link };
+    const visitor = saved.visitor === true && { visitor: true };
+    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...logs, ...deletes, ...link, ...visitor };
   } catch {
     return null;
   }
@@ -85,6 +92,46 @@ export function savedKey(): TrainingKey | null {
 export function saveDeletes(deletes: number): void {
   const mine = savedKey();
   if (mine) saveKey({ ...mine, deletes });
+}
+
+const ASKED_KEY = "knurl.training.question";
+const ASK_DAYS = 3;
+const dayOf = (now: number) => new Date(now).toLocaleDateString("sv");
+
+/** The days on which the camera page asked whether it may save pictures, or null after an answer. */
+function askedOn(): string[] | null {
+  const saved = JSON.parse(localStorage.getItem(ASKED_KEY) ?? "[]") as unknown;
+  return Array.isArray(saved) ? saved.filter((d): d is string => typeof d === "string") : null;
+}
+
+/** Whether the camera page may ask, or ask again: on three days at most, and never after an answer. */
+export function mayAsk(now = Date.now()): boolean {
+  try {
+    const days = savedKey() || offKey() ? null : askedOn();
+    return days !== null && (days.includes(dayOf(now)) || days.length < ASK_DAYS);
+  } catch {
+    // It couldn't remember the answer either.
+    return false;
+  }
+}
+
+/** It is on the screen now. */
+export function asked(now = Date.now()): void {
+  try {
+    const days = askedOn();
+    if (days && !days.includes(dayOf(now))) localStorage.setItem(ASKED_KEY, JSON.stringify([...days, dayOf(now)]));
+  } catch {
+    // Then it asks once more.
+  }
+}
+
+/** Somebody said yes or no, or used the switch. */
+export function answered(): void {
+  try {
+    localStorage.setItem(ASKED_KEY, JSON.stringify("answered"));
+  } catch {
+    // Then it can ask again. Nothing is saved without a yes.
+  }
 }
 
 const WHOLE_KEY = "knurl.training.whole";

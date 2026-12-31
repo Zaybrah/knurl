@@ -1,9 +1,11 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { offKey } from "../training/phone";
 import type { Training } from "../training/useTraining";
 import type { RoomConnection } from "../useRoom";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 const TrainingPanel = lazy(() => import("./TrainingPanel"));
+const TrainingVisitor = lazy(() => import("./TrainingVisitor"));
 
 /** `tapping`: this phone scores by tapping, so it makes no pictures. Those that wait are still sent. */
 export function TrainingSwitch({
@@ -11,15 +13,22 @@ export function TrainingSwitch({
   room,
   tapping = false,
 }: {
-  training: Training | null;
+  training: Training;
   room: RoomConnection;
   tapping?: boolean;
 }) {
-  if (!training) return null;
+  const { known, visitor, asks } = useSyncExternalStore(training.subscribe, training.current);
+  // Another phone than that the owner chose, which can also be turned on here. Not one that he, or its user, turned off.
+  const isVisitor = visitor || (!known && (offKey()?.visitor ?? !offKey()));
+  if (isVisitor ? !asks || (!known && tapping) : !known) return null;
   return (
     <ErrorBoundary instead={<NoSwitch training={training} />}>
       <Suspense>
-        <TrainingPanel training={training} room={room} tapping={tapping} />
+        {isVisitor ? (
+          <TrainingVisitor training={training} tapping={tapping} />
+        ) : (
+          <TrainingPanel training={training} room={room} tapping={tapping} />
+        )}
       </Suspense>
     </ErrorBoundary>
   );

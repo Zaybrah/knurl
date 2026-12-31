@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   deleteAndStop,
+  fromCookie,
   leftOf,
   linkProblem,
   LinkError,
   linkUrl,
   stopPhone,
   tokenIn,
+  turnOnAsVisitor,
   turnOnByCode,
   turnOnByLink,
 } from "./link";
@@ -146,7 +148,8 @@ it("is off at once when everything is deleted, and keeps the key only until that
   ]);
   expect(asked.every((a) => a.auth === "Bearer my-key")).toBe(true);
   expect(offKey()).toBeNull();
-  expect(kept.size).toBe(0);
+  // Only that somebody chose something, so that the camera page doesn't ask.
+  expect([...kept.keys()]).toEqual(["knurl.training.question"]);
 });
 
 it("says whether there are copies, when the server does", async () => {
@@ -165,7 +168,8 @@ it("doesn't say that all is deleted when the server didn't know the phone any mo
   saveKey(ON);
   answers = () => [401, { error: "No" }];
   expect(await deleteAndStop()).toBe("unknown");
-  expect(kept.size).toBe(0);
+  // Only that somebody chose something, so that the camera page doesn't ask.
+  expect([...kept.keys()]).toEqual(["knurl.training.question"]);
   // It had deleted the pictures already, and only the answer to the last question got lost.
   saveOff({ key: "my-key", deleting: true, copies: false });
   expect(await deleteAndStop()).toBe("deleted");
@@ -262,4 +266,57 @@ it("deletes what a phone sent that was stopped or removed before", async () => {
   expect(offKey()).toEqual({ key: "my-key", link: true, deleting: true, asked: true });
   answers = () => [401, { error: "No" }];
   expect(await deleteAndStop()).toBe("deleted-with-copies");
+});
+
+it("turns a visitor's phone on with a key of its own, and with the same one when the answer got lost", async () => {
+  const again = "POST /phone/again";
+  answers = (what) => (what === again ? [200, { asks: true }] : "lost");
+  await expect(turnOnAsVisitor("ROOM22", "c1")).rejects.toThrow();
+  expect([savedKey(), offKey()]).toEqual([null, null]);
+  answers = (what) => (what === again ? [200, { asks: true }] : [201, { id: 7, deletes: 3 }]);
+  await turnOnAsVisitor("ROOM22", "c1");
+  expect(asked.map((a) => a.what)).toEqual([again, "POST /phones/visitor", again, "POST /phones/visitor"]);
+  expect(keyOf(3)).toBe(keyOf(1));
+  expect(asked[3]).toMatchObject({ auth: null, body: { room: "ROOM22", clientId: "c1" } });
+  expect(savedKey()).toEqual({ id: 7, key: keyOf(3), saving: true, logs: true, deletes: 3, visitor: true });
+});
+
+it("takes a key from the cookie only to stop and delete, until somebody says yes", async () => {
+  const phone = { id: 7, key: "from-the-cookie", on: true, link: false, visitor: true, barred: false, deletes: 3 };
+  answers = (what) => {
+    if (what === "POST /phone/again") return [200, { asks: true, phone }];
+    if (what === "GET /phone/left") return [200, { on: true, server: true, copies: false }];
+    return what.startsWith("DELETE") ? [200, { downloaded: false }] : [201, { id: 7, deletes: 3 }];
+  };
+  expect(await fromCookie()).toEqual({ asks: true });
+  // Somebody else can have put it there, so nothing is on.
+  expect([savedKey(), offKey()]).toEqual([null, { key: "from-the-cookie", visitor: true }]);
+  expect(await leftOf(offKey()!)).toBe("server");
+  // The server thought it was on.
+  expect(asked.at(-1)).toMatchObject({ what: "DELETE /phone", auth: "Bearer from-the-cookie" });
+  // After a yes it's the same phone again, so it can delete what it sent before.
+  await turnOnAsVisitor("ROOM22", "c1");
+  expect(savedKey()).toMatchObject({ key: "from-the-cookie", visitor: true });
+
+  saveKey(null);
+  saveOff(null);
+  answers = () => [200, { asks: true, phone: { ...phone, barred: true } }];
+  await fromCookie();
+  expect(offKey()).toMatchObject({ removed: true });
+});
+
+it("doesn't take a refusal for a delete, and can tell about copies the next time", async () => {
+  saveKey({ id: 7, key: "k", saving: true, visitor: true });
+  vi.stubGlobal("indexedDB", {
+    open: () => {
+      throw new Error("none");
+    },
+    deleteDatabase: () => undefined,
+  });
+  answers = () => [429, { error: "Too many at once" }];
+  expect(await deleteAndStop()).toBe("too-many");
+  expect(offKey()).toEqual({ key: "k", visitor: true, deleting: true });
+  answers = (what) => (what === "DELETE /phone/pictures" ? [200, { downloaded: false }] : [204]);
+  expect(await deleteAndStop()).toBe("deleted");
+  expect(offKey()).toBeNull();
 });

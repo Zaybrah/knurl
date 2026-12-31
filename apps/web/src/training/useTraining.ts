@@ -19,6 +19,9 @@ const api = () => import("./trainingApi");
 const LATE_MS = 5 * 60_000;
 /** On slow Wi-Fi nothing is sent during a game, and then nothing else would tell that the phone was removed. */
 const ASK_EVERY_MS = 60_000;
+const ENTER_AGAIN_S = 15;
+/** To wait for longer than this is for the rest of the day. */
+const MANY_S = 3600;
 /** Normally it takes less than a second. After this long something is wrong, and the phone has to say so. */
 const LOAD_MS = 30_000;
 
@@ -27,6 +30,14 @@ export interface TrainingState {
   known: boolean;
   /** Turned on with a link, by someone who has a page of his own for this phone. */
   link: boolean;
+  /** Its own user turned it on, on the camera page. */
+  visitor: boolean;
+  /** This server asks visitors now. Without that a visitor's phone makes and sends nothing. */
+  asks: boolean;
+  /** It has room for more from them. */
+  room: boolean;
+  /** The browser closed the page twice, so a visitor's phone saves nothing: to save memory. */
+  closedTwice: boolean;
   /** The switch. */
   saving: boolean;
   /**
@@ -65,7 +76,9 @@ export const isSaving = (s: TrainingState): boolean => s.ready && canSave(s);
 /** Whether they will be in a moment. */
 export const isStarting = (s: TrainingState): boolean => !s.ready && canSave(s);
 const canSave = (s: TrainingState) =>
-  s.saving && s.control === "shown" && (s.trouble === null || s.trouble === "failing");
+  s.saving && !holdsBack(s) && s.control === "shown" && (s.trouble === null || s.trouble === "failing");
+/** Whether a visitor's phone saves nothing now, while its switch can be on. */
+const holdsBack = (s: TrainingState) => s.visitor && (!s.asks || s.closedTwice);
 
 /**
  * The training pictures of this phone, for the camera page: the switch, how it goes, and what is seen. The code that
@@ -102,6 +115,10 @@ export class Training {
   private lost: LostPage | null = null;
   /** Where this phone is, for one that starts later too. */
   private welcome: ServerMessage | null = null;
+  /** For a visitor's phone: the server knows that it is the camera in this room. */
+  private isIn = false;
+  private entering = false;
+  private again: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly room: string,
@@ -111,10 +128,11 @@ export class Training {
     private readonly failed: (e: unknown) => void = reportError,
     private readonly empty: () => Promise<void> = emptyWaiting,
   ) {
-    const { saving = false, link = false } = savedKey() ?? {};
+    const { saving = false, link = false, visitor = false } = savedKey() ?? {};
     this.state = {
-      known: true,
+      known: savedKey() !== null,
       link,
+      ...{ visitor, asks: false, room: false, closedTwice: false },
       saving,
       ready: false,
       logs: savedKey()?.logs ?? null,
@@ -180,12 +198,69 @@ export class Training {
     this.open = true;
     // It says off as soon as someone turns it off. A page that closes right then hasn't deleted what waited yet.
     if (!this.state.saving) void this.sweep();
-    await Promise.all([this.begin(), this.count().catch(() => undefined)]);
+    // A visitor's phone first has to hear that this server still asks them.
+    const mayAsk = !this.state.visitor || this.state.asks;
+    await Promise.all([this.begin(), mayAsk && this.count().catch(() => undefined)]);
+  }
+
+  /** Somebody said yes on the camera page, or turned the switch on for the first time. Fails when it isn't on then. */
+  async sayYes(): Promise<void> {
+    const { turnOnAsVisitor } = await import("./link");
+    await turnOnAsVisitor(this.room, this.me ?? "");
+    this.isIn = true;
+    // The code that makes them can take a while, and the answer is there.
+    void this.changed();
+  }
+
+  closedTwice(closedTwice: boolean): void {
+    if (closedTwice !== this.state.closedTwice) this.hold({ closedTwice });
+  }
+
+  /** What decides whether a visitor's phone saves now. The switch stays as it is. */
+  private hold(next: Partial<Pick<TrainingState, "asks" | "room" | "closedTwice">>): void {
+    const held = holdsBack(this.state);
+    this.update(next);
+    if (!this.open || !this.state.visitor) return;
+    if (holdsBack(this.state)) {
+      if (!held) void this.end();
+    } else if (held) void this.start();
+    // It can have waited for this: the server only lets in a phone that is in the room.
+    else if (!this.session) void this.begin();
+  }
+
+  /** The server has to see a visitor's phone as the camera in this room, before it takes anything. */
+  private async enter(): Promise<boolean> {
+    const mine = savedKey();
+    if (this.isIn) return true;
+    if (!mine || !this.me || this.entering) return false;
+    this.entering = true;
+    clearTimeout(this.again);
+    const { TrainingError } = await api();
+    try {
+      const { enterRoom } = await import("./link");
+      const { deletes } = await enterRoom(mine.key, this.room, this.me);
+      saveDeletes(deletes);
+      this.isIn = true;
+      this.update({ trouble: null });
+      return true;
+    } catch (e) {
+      const { problem, wait } = e instanceof TrainingError ? e : new TrainingError("failed");
+      const forToday = problem === "too-many" && (wait ?? 0) > MANY_S;
+      if (problem === "refused") this.update({ trouble: "removed" });
+      else if (problem === "full") this.update({ trouble: "no-room" });
+      else if (forToday) this.update({ trouble: "enough" });
+      // Another connection is another device in the room, and an answer can get lost.
+      else this.again = setTimeout(() => void this.begin(), 1000 * (wait ?? ENTER_AGAIN_S));
+      return false;
+    } finally {
+      this.entering = false;
+    }
   }
 
   /** The page closes. What waits is sent the next time. */
   stop(): void {
     this.open = false;
+    clearTimeout(this.again);
     clearInterval(this.asking);
     this.release();
     this.session?.outbox.stop();
@@ -235,7 +310,8 @@ export class Training {
     this.key = now?.key;
     if (other) this.before = null;
     this.update({
-      ...{ known: now !== null, link: now?.link ?? false, saving: now?.saving ?? false, logs: now?.logs ?? null },
+      ...{ known: now !== null, link: now?.link ?? false, visitor: now?.visitor ?? false },
+      ...{ saving: now?.saving ?? false, logs: now?.logs ?? null },
       ...(other && { sent: null, logUntil: null, allows: null, trouble: null }),
     });
     await this.end();
@@ -292,8 +368,11 @@ export class Training {
     return phone.pictures;
   }
 
-  /** Those that wait, and those on the server. False when the server still has them. */
-  async deleteAll(): Promise<boolean> {
+  /**
+   * Those that wait, and those on the server. "no-answer" and "too-many": the server still has them, and for the second it
+   * said so itself, because this phone asked too often.
+   */
+  async deleteAll(): Promise<"done" | "no-answer" | "too-many"> {
     this.session?.camera.discard();
     this.session?.log.discard();
     await this.session?.outbox.clear();
@@ -302,11 +381,13 @@ export class Training {
       const { deletes } = await askTraining<PhoneAnswer>({ key: savedKey()?.key ?? "" }, "DELETE", "/phone/pictures");
       this.hear(deletes);
       await this.count().catch(() => undefined);
-      return true;
-    } catch {
+      return "done";
+    } catch (e) {
+      const { TrainingError } = await api();
+      if (e instanceof TrainingError && e.problem === "too-many") return "too-many";
       // The answer can get lost after it was done.
       const pictures = await this.count().catch(() => null);
-      return pictures === 0 && this.state.logUntil === null;
+      return pictures === 0 && this.state.logUntil === null ? "done" : "no-answer";
     }
   }
 
@@ -377,6 +458,7 @@ export class Training {
       // And between the two something can have happened in the game that this phone never heard of.
       this.session?.camera.allow(false);
       this.allow();
+      this.hold({ asks: m.asksPictures !== undefined, room: m.asksPictures?.room ?? false });
     }
     if (m.type === "members") this.tells(m.members.some((d) => d.clientId === this.me && d.camera?.pictures === true));
     if (!this.awake && (m.type === "pong" || m.type === "welcome")) {
@@ -422,10 +504,12 @@ export class Training {
   }
 
   private async begin(): Promise<void> {
-    if (this.state.saving && !this.session) this.waits();
+    const wanted = () => this.open && this.state.saving && !holdsBack(this.state);
+    if (wanted() && !this.session) this.waits();
     await this.closing;
-    const wanted = () => this.open && this.state.saving;
-    if (!wanted()) return;
+    if (!wanted()) return this.waited();
+    if (this.state.visitor && !(await this.enter())) return this.waited();
+    if (!wanted()) return this.waited();
     clearInterval(this.asking);
     this.asking = setInterval(() => void this.count().catch(() => undefined), ASK_EVERY_MS);
     if (!this.session) {
@@ -491,12 +575,14 @@ export class Training {
   }
 }
 
-/** Null on a phone that wasn't turned on at /training, which is almost every phone. */
-export function useTraining(room: string): Training | null {
-  const [training] = useState(() => (savedKey() ? new Training(room.toUpperCase()) : null));
+/**
+ * Also on a phone that isn't on, which is almost every phone. It loads and asks nothing then. But somebody can say yes, and a
+ * new one at that moment would start the whole camera again.
+ */
+export function useTraining(room: string): Training {
+  const [training] = useState(() => new Training(room.toUpperCase()));
   useEffect(() => {
-    if (!training) return;
-    void training.start();
+    if (savedKey()) void training.start();
     const online = () => training.online();
     // `key` is null when everything was cleared at once.
     const stored = (e: StorageEvent) => {
@@ -522,11 +608,11 @@ export function useTraining(room: string): Training | null {
   return training;
 }
 
-export function useInRoom(training: Training | null, status: ConnectionStatus): void {
-  useEffect(() => training?.connection(status), [training, status]);
+export function useInRoom(training: Training, status: ConnectionStatus): void {
+  useEffect(() => training.connection(status), [training, status]);
 }
 
-export function useScoringFirst(training: Training | null, dartsWait: boolean, game: GameState | null): void {
+export function useScoringFirst(training: Training, dartsWait: boolean, game: GameState | null): void {
   const playing = game !== null && !game.finished;
-  useEffect(() => training?.scores({ dartsWait, playing }), [training, dartsWait, playing]);
+  useEffect(() => training.scores({ dartsWait, playing }), [training, dartsWait, playing]);
 }

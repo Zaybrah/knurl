@@ -2,10 +2,12 @@ import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { CopyLink } from "../components/CopyLink";
+import { TrainingAbout } from "../components/TrainingAbout";
 import { NotFound } from "../components/NotFound";
 import { isInsideApp } from "../insideApp";
 import {
   deleteAndStop,
+  fromCookie,
   type Left,
   leftOf,
   LinkError,
@@ -21,17 +23,22 @@ import { ONLY_TESTS } from "../training/onlyTests";
 import { offKey, savedKey, turnedOff, type OffKey } from "../training/phone";
 import { askTraining, TrainingError, trainingExists, type OwnPhone } from "../training/trainingApi";
 import { outcome } from "../training/words";
+import "../components/training-ask.css";
 import "./training.css";
 
+/** For a phone that isn't the owner's: he has nothing to do with turning it on. */
+const TURN_ON = "You can turn it on under Camera settings, on the camera page.";
 const CHANGE =
   "You can change this at any time. But copies on the owner's computer follow later, and what the camera has already learned stays.";
 
 type State =
-  | { is: "opening" | "no-training" | "old-link" | "no-link" | "on-a-pc" | "declined" }
+  | { is: "opening" | "no-training" | "old-link" | "no-link" | "can-turn-on" | "on-a-pc" | "declined" }
   /** It was on before: its user stopped it, or the owner of the server `removed` it. */
-  | { is: "off"; removed: boolean; left: Exclude<Left, "unknown"> }
+  | { is: "off"; removed: boolean; visitor: boolean; left: Exclude<Left, "unknown"> }
   | { is: "deleted"; copies: boolean }
-  | { is: "not-deleted" | "not-known" }
+  /** `tooMany`: the server said no, because this phone asked too often. */
+  | { is: "not-deleted"; tooMany?: boolean }
+  | { is: "not-known" }
   /** `token`: of the link, which nothing has used up yet. */
   | { is: "asks"; token: string }
   /** `phone`: null while there is no answer from the server. */
@@ -51,9 +58,11 @@ async function look(): Promise<State> {
       turnedOff(mine, { removed: true });
     }
   }
-  const off = offKey();
-  if (off?.deleting) return { is: "not-deleted" };
+  if (offKey()?.deleting) return { is: "not-deleted" };
   if (!(await trainingExists().catch(() => true))) return { is: "no-training" };
+  // The browser may have thrown away what was kept here. Then its cookie still lets it delete.
+  const { asks } = offKey() ? { asks: false } : await fromCookie().catch(() => ({ asks: false }));
+  const off = offKey();
   const token = tokenIn(location.hash);
   const onAPc = matchMedia("(hover: hover) and (pointer: fine)").matches;
   if (token && !onAPc) {
@@ -66,12 +75,14 @@ async function look(): Promise<State> {
   }
   // Also with the link that it was turned on with, long ago: that is how people find this page again.
   if (off) return whenOff(off);
-  return { is: !token ? "no-link" : onAPc ? "on-a-pc" : "old-link" };
+  return { is: !token ? (asks ? "can-turn-on" : "no-link") : onAPc ? "on-a-pc" : "old-link" };
 }
 
 async function whenOff(off: OffKey): Promise<State> {
   const left = await leftOf(off);
-  return left === "unknown" ? { is: "not-known" } : { is: "off", removed: off.removed === true, left };
+  return left === "unknown"
+    ? { is: "not-known" }
+    : { is: "off", removed: off.removed === true, visitor: off.visitor === true, left };
 }
 
 /**
@@ -144,6 +155,8 @@ export default function TrainingPhone() {
         <p key="text">This phone is off. To turn it on, ask the owner of this server for a link.</p>,
         home,
       );
+    case "can-turn-on":
+      return page("This phone is off", <p key="text">{TURN_ON}</p>, <TrainingAbout key="about" />, home);
     case "on-a-pc":
       return page(TITLE, <p key="text">Open this link on the phone that you use as the camera.</p>);
     case "declined":
@@ -173,7 +186,7 @@ export default function TrainingPhone() {
         home,
       );
     case "not-deleted":
-      return page("This phone is off", <TryDelete key="try" onDone={go} />);
+      return page("This phone is off", <TryDelete key="try" tooMany={state.tooMany === true} onDone={go} />);
   }
 }
 
@@ -328,6 +341,7 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
         <li>It uses data. Play on Wi-Fi if yours is limited.</li>
         <li>To stop or delete: come back to this page, or open Camera settings on the camera page.</li>
       </ul>
+      {savedKey()?.visitor && <TrainingAbout />}
       {phone?.link && (
         <label className="training-check training-check--long">
           <input type="checkbox" checked={allows} disabled={busy} onChange={(e) => void allow(e.target.checked)} />
@@ -358,6 +372,7 @@ function IsOn({ phone, onDone }: { phone: OwnPhone | null; onDone: (next: State)
 
 function IsOff({
   removed,
+  visitor,
   left,
   home,
   onDone,
@@ -380,13 +395,16 @@ function IsOff({
   return (
     <>
       <p>
-        {removed ? "The owner of this server turned it off, so nothing new is saved." : "Nothing new is saved."} To turn
-        it on again, ask for a new link.
+        {removed ? "The owner of this server turned it off, so nothing new is saved." : "Nothing new is saved."}{" "}
+        {!visitor
+          ? "To turn it on again, ask for a new link."
+          : !removed && "You can turn it on again under Camera settings, on the camera page."}
       </p>
       {left === "server" && (
         <>
           <p>
-            <b>Your earlier pictures and logs are still on the server,</b> until you or the owner deletes them.
+            <b>Your earlier pictures and logs are still on the server,</b> until you or the owner deletes them
+            {visitor && ", for a year at most"}.
           </p>
           <Deleting what="them" />
         </>
@@ -423,16 +441,20 @@ function IsOff({
 
 async function afterDelete(): Promise<State> {
   const done = await deleteAndStop();
-  if (done === "not-yet") return { is: "not-deleted" };
+  if (done === "not-yet" || done === "too-many") return { is: "not-deleted", tooMany: done === "too-many" };
   if (done === "unknown") return { is: "not-known" };
   return { is: "deleted", copies: done === "deleted-with-copies" };
 }
 
-function TryDelete({ onDone }: { onDone: (next: State) => void }) {
+function TryDelete({ tooMany, onDone }: { tooMany: boolean; onDone: (next: State) => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <Banner tone="bad">Its pictures and logs aren't deleted yet: the server didn't answer. Try again.</Banner>
+      <Banner tone="bad">
+        {tooMany
+          ? "Its pictures and logs are still on the server: this phone asked too often. Try again in a minute."
+          : "Its pictures and logs aren't deleted yet: the server didn't answer. Try again."}
+      </Banner>
       <Button
         variant="danger"
         disabled={busy}

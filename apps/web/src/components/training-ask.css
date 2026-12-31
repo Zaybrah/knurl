@@ -1,0 +1,39 @@
+/* The question whether pictures may be used, below everything else on the camera page, and what a visitor should know. */
+.ask-pictures {
+  width: 100%;
+  margin-top: var(--k-space-2);
+  padding-top: var(--k-space-4);
+  border-top: 1px solid var(--k-line);
+  text-align: left;
+}
+.ask-pictures h2 {
+  margin: 0;
+  font-size: var(--k-text-md);
+  font-weight: var(--k-weight-medium);
+  line-height: var(--k-leading-tight);
+}
+.ask-pictures__answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--k-space-2);
+}
+.training-ask-said:focus:not(:focus-visible) {
+  outline: none;
+}
+.training-about > summary {
+  display: list-item;
+  min-height: var(--k-tap);
+  padding: var(--k-space-3) 0;
+  cursor: pointer;
+}
+.training-about ul {
+  display: grid;
+  gap: var(--k-space-2);
+  margin: 0;
+  padding-left: var(--k-space-5);
+}
+.training-about a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--k-tap);
+}
