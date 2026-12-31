@@ -103,6 +103,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     /** How far the board has moved since it was last approved. */
     mm: n.optional(),
     ...{ ms: n.optional(), loadMs: n.optional(), on: z.enum(["webgpu", "wasm"]).optional() },
+    /** It was so many ms before this log began. */
+    ago: count.optional(),
   }),
   line("saw", {
     what: z.enum(["dart", "takeout", "unsure", "aside"]),

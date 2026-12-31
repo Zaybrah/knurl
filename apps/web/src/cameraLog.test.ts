@@ -569,7 +569,6 @@ it("records why a turn ended by itself or stayed", async () => {
 
 it("records whether the camera was sure where the 20 is, and that a person said so", async () => {
   const log = new CameraLog(memory().pieces, () => 5000);
-  log.twenty({ slant: 1, turned: [], sure: [], agrees: true, counts: true });
   log.start({});
   log.twenty({ slant: 1.234, turned: [1.26, null], sure: [], agrees: false, counts: false });
   log.twenty({ slant: 1.234, said: "20" });
@@ -607,6 +606,36 @@ it("records whether the camera was sure where the 20 is, and that a person said 
       ...{ why: "another", counts: false, ms: 812, loadMs: 2100, on: "wasm" },
     },
   ]);
+});
+
+it("begins with the last check of the 20 and what was said after it, also in the next log", async () => {
+  let now = 1000;
+  const log = new CameraLog(memory().pieces, () => now);
+  const check = (agrees: boolean) => log.twenty({ slant: 1, turned: [1], sure: [], agrees, counts: agrees });
+  check(true);
+  now = 2000;
+  check(false);
+  log.twenty({ slant: 1, said: "another" });
+  now = 2500;
+  log.twenty({ slant: 1, said: "20" });
+  // That it moves along with the board says nothing about who was sure.
+  log.twenty({ slant: 1, mm: 2.1 });
+  now = 6000;
+  log.start({});
+  const twenties = async () =>
+    (await lines(log)).filter((l) => l.type === "twenty").map(({ what, ago, agrees }) => [what, ago, agrees]);
+  const before = [
+    ["check", 4000, false],
+    ["another", 4000, undefined],
+    ["said", 3500, undefined],
+  ];
+  expect(await twenties()).toEqual(before);
+  // During the log, and then once more at the start of the next one.
+  check(true);
+  await log.stop();
+  now = 8000;
+  log.start({});
+  expect(await twenties()).toEqual([...before, ["check", undefined, true], ["check", 2000, true]]);
 });
 
 it("records which tip didn't count, because of which one, and that it counts after all", async () => {
