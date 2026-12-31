@@ -29,6 +29,7 @@ def test_no_set_may_lose_boards_when_every_set_counts():
     found = {e: tuple(map(sum, zip(*v))) for e, v in each.items()}
     assert choose(found) == 1 and choose(found, each) == 0
     assert choose(found, each, [.01, .06]) == 1, "a set of hard boards can have its own limit"
+    assert choose({1: found[1]}, {1: each[1]}) is None and choose({1: found[1]}) == 1, "no name when every round is out"
 
 
 def test_without_turned_the_random_views_are_the_same():

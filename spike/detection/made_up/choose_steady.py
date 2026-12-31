@@ -8,7 +8,8 @@ usage: choose_steady.py <run folder> <darts in the check pictures> [--set choose
 2. Of those, no round with more than 1% of the boards on the wrong wires or not found, turned 15 and 30 degrees to both
    sides, or as --turns says. When all have more, only the one with the fewest.
    --each: that goes for every set by itself, so a set that a round loses can't hide behind the others. --most set=0.12
-   gives one set another limit than 1%: for hard boards, what the model that is there now loses.
+   gives one set another limit than 1%: for hard boards, what the model that is there now loses. When every round loses
+   too many, --each names none, and ends with code 3.
 3. The most darts right, minus false, minus dropped out. Can be stopped and started again: what was measured stays.
 """
 import argparse, json, os, re, shutil, subprocess, sys
@@ -37,7 +38,8 @@ def shortlist(rows, best):
 def choose(found, each=None, most=None):
     """found: {round: (right, false, dropped out, boards found when turned, of those on the wrong wires, boards looked at)}
     each: {round: the same figures for every set}, when no set may lose more than its part of `most`, or 1%."""
-    lost = lambda v: (v[4] + v[5] - v[3]) / max(1, v[5]); share = {e: max(lost(x) / m * .01 for x, m in zip(each[e], most or [.01] * len(each[e]))) if each else lost(v) for e, v in found.items()}; ok = [e for e in found if share[e] <= .01] or [min(found, key=lambda e: (share[e], e))]
+    lost = lambda v: (v[4] + v[5] - v[3]) / max(1, v[5]); share = {e: max(lost(x) / m * .01 for x, m in zip(each[e], most or [.01] * len(each[e]))) if each else lost(v) for e, v in found.items()}; ok = [e for e in found if share[e] <= .01] or ([] if each else [min(found, key=lambda e: (share[e], e))])
+    if not ok: return None
     return max(ok, key=lambda e: (found[e][0] - found[e][1] - found[e][2], -e))
 
 
@@ -63,7 +65,9 @@ def main():
             s, t = json.load(open(g + ".steady.json")), json.load(open(g + ".turned.json")); each.append((s["all"]["right"], s["all"]["false"], s["steady"]["drop_out"], t["found"], t["wrong"], t["boards"]))
         sets[e] = each; found[e] = tuple(map(sum, zip(*each))); r, x, o, n, w, b = found[e]
         print(f"round {e}: right {r}, false {x}, dropped out {o}, together {r - x - o}; turned: {n} of {b} found, {w} on the wrong wires" + (f"; per set {each}" if len(each) > 1 else ""), flush=True)
-    best = choose(found, sets if a.each else None, [most.get(k, .01) for k in a.set.split(",")]); shutil.copy(f"{a.run}/ep{best:02d}.pt", a.run + "/chosen.pt"); print(f"{len(short)} rounds measured; chosen: round {best}")
+    best = choose(found, sets if a.each else None, [most.get(k, .01) for k in a.set.split(",")])
+    if best is None: print(f"{len(short)} rounds measured; NONE chosen: every round loses too many boards"); sys.exit(3)
+    shutil.copy(f"{a.run}/ep{best:02d}.pt", a.run + "/chosen.pt"); print(f"{len(short)} rounds measured; chosen: round {best}")
 
 
 if __name__ == "__main__":
