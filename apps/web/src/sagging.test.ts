@@ -141,11 +141,11 @@ async function pressed(p: ReturnType<typeof page>, at = board()) {
   expect((await p.watch(1000, () => at)).not).toBe(0);
 }
 
-it("goes on counting while the phone sags 1 mm a minute for two hours, with a check every 10 mm", async () => {
+it("goes on counting while the phone sags 3 mm a minute for 40 minutes, with a check every 10 mm", async () => {
   const p = page(() => AGREES);
   await p.watch(3000, () => board());
   const before = p.is.loads;
-  const { not } = await p.watch(120 * MINUTE, (ms) => board(0, 0, -ms / MINUTE));
+  const { not } = await p.watch(40 * MINUTE, (ms) => board(0, 0, (-3 * ms) / MINUTE));
   expect([not, p.asks()]).toEqual([0, false]);
   const beside = p.checks().slice(1);
   expect(beside.length).toBeGreaterThanOrEqual(10);
@@ -252,7 +252,7 @@ it.each([
 });
 
 it("never counts with another number when the phone itself slowly turns while it sags", async () => {
-  // 1 mm a minute at the edge of the board is a third of a degree.
+  // One degree a minute is 3 mm at the edge of the board.
   let deg = 0;
   const numbers = () => Math.round(deg / 36);
   const p = page((at) => {
@@ -262,8 +262,8 @@ it("never counts with another number when the phone itself slowly turns while it
   await p.watch(3000, () => board());
   p.is.between = false;
   let wrong = 0;
-  for (let looks = 0; looks < 90 * 600; looks++) {
-    deg = looks / 600 / 3;
+  for (let looks = 0; looks < 30 * 600; looks++) {
+    deg = looks / 600;
     if ((await p.look(board(deg - 36 * numbers()))) && numbers() !== 0) wrong++;
   }
   expect([Math.round(deg), wrong]).toEqual([30, 0]);
