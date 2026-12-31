@@ -237,7 +237,7 @@ function compare(mix: Mix, visits: number, seed = 1) {
 
 const total = (r: Row) => r.missed + r.extra + r.wrong;
 
-// Longer than the usual 5 seconds on a busy computer.
+// Longer than the usual 30 seconds on a busy computer.
 vi.setConfig({ testTimeout: 60_000 });
 
 // Replaying the 989 real visits through TurnTracker gives 4.6 to 5.4 missed, 2.6 to 3.6 extra and 2.6 to 3.4 in

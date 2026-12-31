@@ -578,5 +578,5 @@ describe("on a running server", () => {
     }
     expect(waiting()).toBeLessThan(150_000);
     tv.socket.terminate();
-  }, 30_000);
+  });
 });

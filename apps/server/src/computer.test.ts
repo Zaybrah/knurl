@@ -19,9 +19,6 @@ import { Store } from "./store";
 type State = Extract<ServerMessage, { type: "state" }>;
 type Config = Extract<ClientMessageInput, { type: "game.start" }>["config"];
 
-/** For the long random tests: they take 1 to 2 seconds, and more on a computer that is busy. */
-const BUSY = { timeout: 20_000 };
-
 const { first, between, last, dartsOut } = COMPUTER_MS;
 const ITS_TURN = first + 2 * between + last;
 
@@ -636,7 +633,7 @@ describe("when something goes wrong", () => {
     expect(g.turns().slice(0, 2)).toEqual(turns.slice(0, 2));
   });
 
-  it("never stands still, whenever the devices move to the new server", BUSY, () => {
+  it("never stands still, whenever the devices move to the new server", () => {
     for (let update = 0; update < 60; update++) {
       const r = generatorFor(`update ${update}`);
       const g = setup(game(), {}, `update ${update} `);
@@ -763,7 +760,7 @@ describe("the computer in Cricket", () => {
     expectOwnDarts(g.phone.state().game!.id, g.log());
   });
 
-  it("plays whole matches, also with an undo and a restart, and throws no dart but its own", BUSY, () => {
+  it("plays whole matches, also with an undo and a restart, and throws no dart but its own", () => {
     for (let n = 0; n < 12; n++) {
       const r = generatorFor(`cricket ${n}`);
       const mode = n % 2 ? "cutthroat" : "standard";
@@ -973,7 +970,7 @@ describe("two people and the computer, with a phone that loses its connection", 
     expect(counts(g, 0)).toBe(true);
   });
 
-  it("never gives a dart of one person to the other", BUSY, () => {
+  it("never gives a dart of one person to the other", () => {
     let [visitsAway, counted] = [0, 0];
     for (let evening = 0; evening < 30; evening++) {
       const r = generatorFor(`away ${evening}`);
@@ -1039,7 +1036,7 @@ describe("two people and the computer, with a phone that loses its connection", 
 
 describe("random evenings with the computer", () => {
   /** Ann throws real darts; one or two cameras see them, not always. People press and restart things at any moment. */
-  it("give every dart to who threw it", BUSY, () => {
+  it("give every dart to who threw it", () => {
     let [legs, early, undone, itsTurns] = [0, 0, 0, 0];
     for (let evening = 0; evening < 25; evening++) {
       const r = generatorFor(`evening ${evening}`);

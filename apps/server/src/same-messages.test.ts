@@ -218,7 +218,7 @@ function evening(seed: number): string[] {
 const hash = (lines: readonly string[]) => createHash("sha256").update(lines.join("\n")).digest("hex");
 const { MESSAGES, EVENINGS = "1000", SHOW } = process.env;
 
-it("has evenings in which everything happens, the same each time", { timeout: 20_000 }, () => {
+it("has evenings in which everything happens, the same each time", () => {
   const lines = Array.from({ length: 80 }, (_, i) => evening(i + 1));
   for (let i = 0; i < 10; i++) expect(hash(evening(i + 1))).toBe(hash(lines[i]!));
   const text = lines.flat().join("\n");
