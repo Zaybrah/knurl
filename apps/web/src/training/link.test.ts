@@ -327,7 +327,7 @@ it("says that it's the connection only when it can be that", () => {
   expect(says("offline")).toContain("Check the connection");
   for (const problem of ["refused", "full", "too-many"] as const) {
     expect(says(problem)).not.toContain("connection");
-    expect(says(problem)).toMatch(/nothing is saved/i);
+    expect(says(problem)).toMatch(/nothing (new )?is saved/i);
   }
   expect(new Set((["offline", "refused", "full", "too-many"] as const).map(says)).size).toBe(4);
 });

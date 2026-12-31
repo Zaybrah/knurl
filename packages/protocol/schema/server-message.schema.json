@@ -37,6 +37,18 @@
           "properties": {},
           "additionalProperties": false
         },
+        "asksPictures": {
+          "type": "object",
+          "properties": {
+            "room": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "room"
+          ],
+          "additionalProperties": false
+        },
         "board": {
           "type": "integer",
           "minimum": 1,
