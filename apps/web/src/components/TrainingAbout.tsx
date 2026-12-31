@@ -14,7 +14,7 @@ export function TrainingAbout() {
         </li>
         <li>
           <b>What for:</b> to train and test the camera model that counts the darts. The owner of this server looks at
-          the pictures first. Those with a person in them aren't used for training.
+          the pictures first. Those with a person in them aren't used.
         </li>
         <li>
           <b>Who sees it:</b> the owner of this server. The pictures aren't published. The trained camera model is.

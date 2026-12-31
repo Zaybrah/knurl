@@ -720,13 +720,19 @@ test("after deleting a camera log while the storage doesn't answer, nothing is r
 test("a model file that does not load shows a detector error, and tapping still scores", async ({ browser }) => {
   const { ctx, scoreboard, code } = await room(browser);
   const camera = await cameraWithModel(browser, code, Buffer.from("not a model"));
-  const reported = camera.waitForRequest((r) => r.url().endsWith("/api/client-errors"));
+  const reports: { message: string; route: string }[] = [];
+  camera.on("request", (r) => {
+    if (r.url().endsWith("/api/client-errors")) reports.push(r.postDataJSON() as (typeof reports)[number]);
+  });
   await letCameraCount(camera);
-  const report = (await reported).postDataJSON() as { message: string; route: string };
-  expect(report.message).toMatch(/^Camera model: starting the model failed \((has|no) WebGPU\): no execution provider/);
-  expect(report.route).toBe("/r/:code/camera");
-  expect(JSON.stringify(report)).not.toContain(code);
   await expect(camera.getByTestId("detector-status")).toHaveText("Detector error", { timeout: 30_000 });
+  // First in the build that this browser should have, and then in the one that works in every browser.
+  await expect.poll(() => reports.length).toBe(2);
+  const why = "failed \\((has|no) WebGPU\\): no execution provider";
+  expect(reports[0]!.message).toMatch(new RegExp(`^Camera model: starting the model in the jspi build ${why}`));
+  expect(reports[1]!.message).toMatch(new RegExp(`^Camera model: starting the model ${why}`));
+  expect(reports.map((r) => r.route)).toEqual(["/r/:code/camera", "/r/:code/camera"]);
+  expect(JSON.stringify(reports)).not.toContain(code);
   // The runtime loaded and tried the file: the error is about the model, not a missing script.
   await expect(camera.getByTestId("detector-message")).toContainText("no execution provider worked");
   await camera.getByRole("button", { name: "Miss", exact: true }).click();

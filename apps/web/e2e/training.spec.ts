@@ -1,6 +1,6 @@
 /** /training, where the owner of a server turns on phones and looks after the pictures. SHOTS=<folder> saves screenshots. */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   addPhone,
@@ -368,26 +368,30 @@ test.describe("on a server with a code", () => {
     await expect(evenings(page)).toHaveCount(1);
     await expect(evenings(page)).toContainText("3 pictures ·");
     await expect(evenings(page).getByRole("heading")).toHaveText(/, \d\d:\d\d to \d\d:\d\d$/);
-    await expect(evenings(page)).toContainText("Not looked at yet: not used for training");
+    await expect(evenings(page)).toContainText("Not looked at yet: not used");
     await expect(page.getByTestId("training-phone")).toContainText("Visitor since");
     await expect(page.getByRole("checkbox")).toHaveCount(0);
     await noProblems(page, "visitors");
     await shot(page, "visitors");
 
     await page.getByRole("button", { name: /^Look at pictures of/ }).click();
-    const looked = page.getByLabel("Looked at: the rest may be used for training");
-    await expect(looked).not.toBeChecked();
+    const [notYet, training, testing] = [/^Not yet:/, /^For training\./, /^For testing\./].map((name) =>
+      page.getByRole("radio", { name }),
+    ) as [Locator, Locator, Locator];
+    await expect(notYet).toBeChecked();
+    await noProblems(page, "visitors-evening");
     await shot(page, "visitors-evening");
     // Not while only a part of the pictures is on the page.
     await page.getByLabel("Show", { exact: true }).selectOption({ label: "Phone A (3)" });
-    await expect(looked).toBeDisabled();
-    await expect(page.getByText('You can tick this when "All pictures" is chosen')).toBeVisible();
+    await expect(training).toBeDisabled();
+    await expect(testing).toBeDisabled();
+    await expect(page.getByText('You can choose this when "All pictures" is chosen')).toHaveCount(2);
     await page.getByLabel("Show", { exact: true }).selectOption({ label: "All pictures (3)" });
     // One comes in that isn't on the page.
     expect(await sendPicture(visitor, at, jpeg)).toBe(201);
-    await looked.click();
+    await training.click();
     await expect(page.getByRole("alert")).toContainText("Something came in after you opened this evening");
-    await expect(looked).not.toBeChecked();
+    await expect(notYet).toBeChecked();
     await expect(page.locator(".training-thumb")).toHaveCount(4);
     await page.locator(".training-thumb").first().click();
     await expect(page.getByText(/ · visit 1 · \d\d:\d\d/)).toBeVisible();
@@ -396,12 +400,42 @@ test.describe("on a server with a code", () => {
     await expect(page.getByRole("alert")).toHaveCount(0);
     await shot(page, "visitors-picture");
     await page.goBack();
-    await looked.click();
-    await expect(looked).toBeChecked();
+    await training.click();
+    await expect(training).toBeChecked();
+    // For testing is for the whole phone, so it asks.
+    let ask = answer(page, false);
+    await testing.click();
+    expect(await ask).toMatch(/^Use this for testing\? Then nothing from phone A goes into a training/);
+    await expect(training).toBeChecked();
+    ask = answer(page);
+    await testing.click();
+    await ask;
+    await expect(testing).toBeChecked();
+    await testing.scrollIntoViewIfNeeded();
+    await shot(page, "visitors-testing");
     await page.getByRole("button", { name: "All evenings" }).click();
     // Back where the owner was, and nothing left to look at.
     await expect(part(/^Visitors$/)).toBeChecked();
-    await expect(evenings(page)).toContainText("Looked at");
+    await expect(evenings(page)).toContainText("For testing: never in a training");
+    await expect(page.getByTestId("training-phone")).toContainText(" · for testing");
+    // It goes into the training after all, and somebody downloads it: then that can't be undone.
+    await page.getByRole("button", { name: /^Look at pictures of/ }).click();
+    ask = answer(page);
+    await training.click();
+    expect(await ask).toMatch(/^Use this for training\? Then phone A is no test any more/);
+    await expect(training).toBeChecked();
+    await page.getByRole("button", { name: "All evenings" }).click();
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: /^Download \w+ \d+/ }).click();
+    await (await file).path();
+    await page.getByRole("button", { name: /^Look at pictures of/ }).click();
+    await expect(testing).toBeDisabled();
+    await expect(
+      page.getByText(/^Phone A was downloaded for training on .+ It can't be a test any more\.$/),
+    ).toBeVisible();
+    await testing.scrollIntoViewIfNeeded();
+    await shot(page, "visitors-trained");
+    await page.getByRole("button", { name: "All evenings" }).click();
 
     const question = answer(page);
     await page.getByRole("button", { name: "Delete everything from visitors" }).click();

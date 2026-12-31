@@ -41,12 +41,19 @@ export interface StoredLog {
   start: number;
 }
 
+/** What an evening of visitors may be used for. The owner says so, after looking at all its pictures. */
+export const USES = ["not-yet", "training", "testing"] as const;
+export type Use = (typeof USES)[number];
+
 export interface StoredEvening {
   id: string;
   from: number;
   to: number;
-  /** Only for one of visitors. */
-  visitors?: { looked: boolean };
+  /**
+   * Only for one of visitors. `test`: people scored by hand, so it's never for training. `tests`: its phones that are for
+   * testing, and `trained`: those of which something was downloaded for training, so that they can't be for testing.
+   */
+  visitors?: { use: Use; test: boolean; tests: number[]; trained: { phone: number; at: number }[] };
   testOnly: boolean;
   /** Of these nothing may be trained on, also when `testOnly` is false. */
   testPhones: number[];
@@ -64,13 +71,17 @@ both kinds is in both, each with its own pictures and logs. It then has a file s
 board and darts: a model that was trained on the one part knows the other, so that isn't a fair test for it.
 
 What visitors sent, with a phone that wasn't the owner's, is in "visitors" until the owner has looked at it. NEVER TRAIN OR
-TEST ON THAT FOLDER: people can be in its pictures, and scores can be wrong. After that it's in "training". Visitors can
-delete their pictures at any time, and all of them go after a year. So use them only like this:
+TEST ON THAT FOLDER: people can be in its pictures, and scores can be wrong. After that it's in "training" or in
+"test-only", whichever the owner chose. Visitors can delete their pictures at any time, and all of them go after a year. So
+use them only like this:
   - keep the "sha256" of each picture with "visitor": true in pictures.jsonl, also when you copy it to somewhere else
-  - before each training, throw away each of those that isn't in visitors-allowed.txt, in the folder of the script that
-    fetches the evenings. It has one line per picture that may be used now: the sha256 and the file, as sha256sum does it.
-    It's written again each time the script has seen the server's list. Don't train on visitors' pictures when it isn't
-    there, or is older than a day
+  - before each training, throw away each of those that isn't in visitors-allowed.txt, and before each test each of those
+    that isn't in visitors-test.txt. Both are in the folder of the script that fetches the evenings. They have one line per
+    picture that may be used now: the sha256 and the file, as sha256sum does it. They're written again each time the
+    script has seen the server's list. Don't use visitors' pictures when they aren't there, or are older than a day
+  - compare two models only on the pictures that are there at that moment
+  - in "test-only" scores of visitors can be wrong: correct them before you test. That these are the hard ones is why they
+    are kept
 
 pictures.jsonl: one line per picture.
   file, phone (A, B, ...), game (1 for the first of the evening) and turn (from 0, over all players)
@@ -184,7 +195,7 @@ export async function* exportEntries(
   yield { name: "README.txt", data: Buffer.from(README) };
   for (const e of evenings) {
     const kindOf = (phone: number): Kind => {
-      if (e.visitors?.looked === false) return "visitors";
+      if (e.visitors?.use === "not-yet") return "visitors";
       return e.testOnly || e.testPhones.includes(phone) ? "test-only" : "training";
     };
     const kinds = [...new Set(e.phones.map(kindOf))].sort().reverse();

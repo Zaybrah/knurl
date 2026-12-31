@@ -3,7 +3,7 @@
  * someone reads it and says yes. SHOTS=<folder> saves screenshots.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import {
   addPhone,
   asOwner,
@@ -113,6 +113,12 @@ test("the owner makes a link that is seen once, replaces it and cancels it", asy
   await o.enter();
   await expect(link).toContainText(/A link is waiting to be used\. It works until \w{3} \d+ \w+( \d{4})?, \d\d:\d\d\./);
   await shot(page, "owner-waiting-1280");
+  const alsoTries = "That phone then also tries the new camera model, for a week.";
+  await expect(link).not.toContainText(alsoTries);
+  await asOwner("POST", "/link", { tries: true });
+  await o.enter();
+  await expect(link).toContainText(alsoTries);
+  await shot(page, "owner-waiting-trial-1280");
   await link.getByRole("button", { name: "Make a new link" }).click();
   await expect(said).toHaveText("The link from before doesn't work any more.");
   await link.getByRole("button", { name: "Copy link" }).click();
@@ -442,7 +448,12 @@ test("loses no link when the answer gets lost, and says so inside another app", 
   await expect(f.page.getByRole("alert")).toHaveText(
     "This page is open inside another app, such as WhatsApp. Copy the link, and open it in the browser you play in.",
   );
-  // Then copying is what to do.
+  // Then copying is what to do, and before anything else.
+  const top = async (l: Locator) => (await l.boundingBox())!.y;
+  const copy = f.page.getByRole("button", { name: "Copy link" });
+  expect(await top(copy)).toBeLessThan(
+    await top(f.page.getByText("Knurl's camera counts darts by itself", { exact: false })),
+  );
   await expect(f.page.getByText("First check that this is the browser", { exact: false })).toHaveCount(0);
   await expect(f.page.getByRole("button", { name: "Copy link" })).toHaveClass(/k-btn--primary/);
   await expect(f.page.getByRole("button", { name: "Yes, turn it on" })).not.toHaveClass(/k-btn--primary/);

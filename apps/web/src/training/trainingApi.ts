@@ -12,8 +12,11 @@ export interface TrainingOverview {
   /** Newest first. */
   evenings: TrainingEvening[];
   phones: TrainingPhone[];
-  /** A link for another phone that waits to be used. The link itself is only in the answer when it is made. */
-  link: { until: number } | null;
+  /**
+   * A link for another phone that waits to be used. The link itself is only in the answer when it is made. `tries`: with
+   * the new camera model in it.
+   */
+  link: { until: number; tries: boolean } | null;
   /** Only when this server asks visitors, or still has something of them. */
   visitors?: OfVisitors;
 }
@@ -27,6 +30,9 @@ export interface OfVisitors {
   evenings: TrainingEvening[];
   phones: TrainingPhone[];
 }
+
+/** What an evening of visitors may be used for. */
+export type Use = "not-yet" | "training" | "testing";
 
 export interface TrainingEvening {
   id: string;
@@ -45,9 +51,9 @@ export interface TrainingEvening {
   testOnly: boolean;
   /** People scored by hand here, so it stays test only. */
   test: boolean;
-  /** Not of the owner's phones. `looked`: he has looked at it, so what is left may be used for training. */
+  /** Not of the owner's phones. `use`: what he chose for it after looking at it. */
   visitors?: true;
-  looked?: boolean;
+  use?: Use;
   going: boolean;
   /** `changed`: a picture or a change of the score came after the last download. */
   downloaded: "yes" | "changed" | "no";
@@ -68,6 +74,8 @@ export interface TrainingPhone {
   /** The owner of this server wants it only for testing. */
   strict: boolean;
   visitor?: true;
+  /** One of its evenings as a visitor is for testing, and then all of the phone is. */
+  tests?: true;
 }
 
 /** What a phone hears about itself. */
@@ -89,8 +97,11 @@ export interface EveningPictures {
   to: number;
   /** Goes up with each picture that comes in. */
   version: number;
-  /** Only for one of visitors. */
-  visitors?: { looked: boolean };
+  /**
+   * Only for one of visitors. `test`: people scored by hand. `tests`: its phones that are for testing. `trained`: those
+   * of which something was downloaded for training, and when first.
+   */
+  visitors?: { use: Use; test: boolean; tests: number[]; trained: { phone: number; at: number }[] };
   testOnly: boolean;
   /** Their numbers, in the order in which they are called A, B and so on. */
   phones: number[];

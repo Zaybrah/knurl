@@ -221,8 +221,8 @@ export function Privacy() {
           them and delete them. On knurl.gerritbergsma.nl they are only used to test and train the camera model. What
           comes from a phone that was turned on with a link is only used for testing, unless its user said that training
           is fine too. Whoever turns it on, on the camera page, also says yes to training. Somebody looks at those
-          pictures first, and the ones with a person in them aren't used for training. The pictures and logs aren't
-          published; the trained model is. On another server, its owner decides.
+          pictures first, and the ones with a person in them aren't used. The pictures and logs aren't published; the
+          trained model is. On another server, its owner decides.
         </li>
         <li>
           <b>How long:</b> pictures and logs from phones that were turned on on the camera page are deleted a year after
