@@ -16,15 +16,7 @@ import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraChe
 import { type Broke, Looks, MOST_ANEW } from "./looks";
 import { doubtModel, keepOnly, modelFile } from "./modelFiles";
 import { newVersionFirst } from "./newVersion";
-import {
-  currentRuns,
-  loadRuntime,
-  missesCard,
-  NoFile,
-  type Runs,
-  settleBuild,
-  startAny,
-} from "./onnxRuntime";
+import { currentRuns, loadRuntime, missesCard, NoFile, type Runs, settleBuild, startAny } from "./onnxRuntime";
 import { lastPageKnown } from "./openNote";
 import { Twenty } from "./twenty";
 
