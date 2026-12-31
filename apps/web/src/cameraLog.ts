@@ -1,6 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { Cause, GameCommand, ServerMessage } from "@knurl/protocol";
-import type { DetectorEvent } from "@knurl/protocol/detector";
+import type { DetectorEvent, LeftOut } from "@knurl/protocol/detector";
 import type { LogLine } from "@knurl/protocol/training-log";
 import { isComputer, type Segment } from "@knurl/rules";
 import { browserStore, done } from "./browserStore";
@@ -27,7 +27,10 @@ export interface Pieces {
 export type About = Pick<Extract<LogLine, { type: "start" }>, "version" | "model">;
 
 /** What a camera log is made of. */
-export type LogEvents = Pick<CameraLog, "lostPage" | "frame" | "twenty" | "saw" | "light" | "sent" | "received">;
+export type LogEvents = Pick<
+  CameraLog,
+  "lostPage" | "frame" | "twenty" | "saw" | "leftOut" | "light" | "sent" | "received"
+>;
 
 /** The same for the log that someone keeps on this phone, and for the one that goes to the server. */
 export const bothLogs = (a: LogEvents, b: LogEvents | undefined): LogEvents => ({
@@ -35,6 +38,7 @@ export const bothLogs = (a: LogEvents, b: LogEvents | undefined): LogEvents => (
   frame: (...e) => (a.frame(...e), b?.frame(...e)),
   twenty: (...e) => (a.twenty(...e), b?.twenty(...e)),
   saw: (...e) => (a.saw(...e), b?.saw(...e)),
+  leftOut: (e) => (a.leftOut(e), b?.leftOut(e)),
   light: (...e) => (a.light(...e), b?.light(...e)),
   sent: (...e) => (a.sent(...e), b?.sent(...e)),
   received: (m) => (a.received(m), b?.received(m)),
@@ -259,11 +263,14 @@ export class CameraLog {
     const slant = round(n.slant, 1);
     if ("said" in n) return this.write({ type: "twenty", what: n.said === "20" ? "said" : n.said, slant });
     if ("none" in n) return this.write({ type: "twenty", what: "none", slant, why: n.none });
-    const { agrees, why, counts, kept, ms, loadMs, on } = n;
+    if (!("agrees" in n))
+      return this.write({ type: "twenty", what: n.sagged ? "sagged" : "follows", slant, mm: round(n.mm, 1) });
+    const { agrees, why, counts, kept, beside, mm, ms, loadMs, on } = n;
     this.write({
       ...{ type: "twenty", what: "check", slant, turned: n.turned.map((t) => t && round(t, 1)) },
       ...(n.sure.length > 0 && { sure: n.sure.map((s) => s && round(s, 2)) }),
-      ...{ agrees, ...(why && { why }), counts, ...(kept && { kept }) },
+      ...{ agrees, ...(why && { why }), counts, ...(kept && { kept }), ...(beside && { beside }) },
+      ...(mm !== undefined && { mm: round(mm, 1) }),
       ...(ms !== undefined && { ms }),
       ...(loadMs !== undefined && { loadMs }),
       ...(on !== undefined && { on }),
@@ -286,6 +293,15 @@ export class CameraLog {
       ...(e.type === "aside" && { aside: e.aside }),
       counts,
     });
+  }
+
+  /** The frames have every tip that the model gave. This says which of them didn't count, and because of which one. */
+  leftOut({ dart, instead }: LeftOut): void {
+    const rounded = ({ segment, x, y, confidence }: LeftOut["dart"]): LoggedDart => ({
+      segment: segment as Segment,
+      ...{ x: round(x, 1), y: round(y, 1), confidence: round(confidence, 3) },
+    });
+    this.write({ type: "left-out", dart: rounded(dart), ...(instead && { instead: rounded(instead) }) });
   }
 
   sent(c: QueuedCommand): void {

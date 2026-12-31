@@ -27,6 +27,16 @@ Of 46 boards that hang straight, 12 get the question often or always, because th
 
 **What it was measured on:** photos of 12 boards that are asked about often, turned by a computer, with imitated light. On the half that wasn't used to choose the limits, 0 of 4,357 comparisons with a phone that was turned meanwhile used a wrong number, and 96% of the right answers were used again. With the place alone it was up to 1.7% wrong, with the angles alone 7.2%. No real phone. On a few boards it hardly helps, because the second model finds another 20 there.
 
+## A phone that sags
+
+On the first real evening the phone sagged on its stand, about 1 mm a minute on the board. After a while the board stood at the edge of the 10 mm that the page allowed, and trembled across it. Each time it was over the edge a check was asked for, and one look later it was back. So the second model was loaded 25 times in a minute, for nothing. A bit further, and the page would have asked which number is the 20 in the middle of the game.
+
+- **The place where it counts goes along with the board, at most 5 mm a minute,** and only while the board is in view. Somebody who turns the phone, also slowly in five minutes, is far faster than that. Then the page checks first, as before.
+- **After 10 mm it checks again, beside the counting,** one look at a time between the others. When it isn't sure it goes on, and tries again after a minute. When it finds another 20 it stops and asks. When the phone moved in the meantime, that check doesn't count and begins anew.
+- **After 30 mm in all without a check that agrees, people are asked,** but only between two turns, with an empty board.
+- **When three of the four points are where they were and the fourth isn't, somebody is in front of the board.** Such a look doesn't count, and starts no check. A phone that moves takes all four along. When it stays so for 4 seconds, the page checks as before: otherwise a point that the model keeps seeing wrong would stop the counting without a word.
+- **What the phone remembers of a "20" goes along too.**
+
 ## Why not in a worker
 
 A worker gives all its memory back when it is closed, and it might fail alone. But each new worker loads ONNX Runtime again. Around the third time, Chromium's memory for the page rose to about 2.5 GB for some seconds, and that could be in the middle of a game.

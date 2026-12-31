@@ -281,6 +281,8 @@ export function Camera({ code }: { code: string }) {
         twenty,
         board.now,
         extra,
+        () => (ahead()?.expect.darts ?? 0) === 0,
+        logs.leftOut,
       ),
     [
       modelViews,
