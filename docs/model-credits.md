@@ -50,7 +50,7 @@ The models also learned from 56,500 [pictures of made-up boards](../spike/detect
 
 ## A trial model, not a release
 
-`knurl-darts-0.0.59.onnx` is a trial for one evening, by the Knurl project, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It didn't meet all of our own limits, so it isn't a release. SHA-256: `87b178125a3ed187d4601838ad1810a2ef117037e957832d5e5548e58bd07b99`.
+`knurl-darts-0.0.59.onnx` is a trial by the Knurl project, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It didn't meet all of our own limits, so it isn't a release. SHA-256: `87b178125a3ed187d4601838ad1810a2ef117037e957832d5e5548e58bd07b99`.
 
 It learned from everything named for model 0.4.0 on this page, from more pictures of made-up boards, from the Knurl project's own photos of one board, and from pictures made from six more photos of real, empty dartboards. **We changed all six:** we cropped them, turned some of them upright, changed their light and colour a little, and drew made-up darts in them.
 
