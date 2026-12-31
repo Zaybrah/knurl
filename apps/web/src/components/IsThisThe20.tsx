@@ -92,9 +92,12 @@ export function IsThisThe20({
   const [lines, setLines] = useState("");
   useEffect(() => {
     const draw = () => {
+      const to = canvas.current;
+      // The question just went from the page, and the timer stops a moment later.
+      if (!to) return;
       const at = performance.now();
       if (!twenty.current().sees) return seen.shows(null, at);
-      const [to, from, place] = [canvas.current!, video.current, twenty.place()];
+      const [from, place] = [video.current, twenty.place()];
       const part = from?.videoWidth && place ? twentyPart(place.points, place.frame, WIDTH) : null;
       setReadable(part !== null);
       // In closed settings nobody sees it.
