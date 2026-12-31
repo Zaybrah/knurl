@@ -11,7 +11,7 @@ import { afterEach, expect } from "vitest";
 import { buildApp } from "../app";
 import { Store } from "../store";
 import { fakeJpeg } from "./fake-jpeg";
-import type { DiskSpace } from "./training-store";
+import type { DiskSpace, TrainingOptions } from "./training-store";
 
 /** A server that takes training pictures and camera logs, for tests. */
 
@@ -56,6 +56,7 @@ export const darts = (all: Darts) => all.map((d) => d.segment + (d.auto ? "*" : 
 interface Options {
   code?: string;
   maxBytes?: number;
+  visitors?: TrainingOptions["visitors"];
   diskSpace?: () => Promise<DiskSpace>;
   minFreeBytes?: number;
   dir?: string;
@@ -67,7 +68,8 @@ let nth = 0;
 export const another = () => fakeJpeg(1080, 1080, { scans: [[1, 2, 3, ++nth % 251, Math.floor(nth / 251)]] });
 
 /** A server that takes training pictures, with a room in which two games were played. */
-export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBytes, dir, now = START }: Options = {}) {
+export async function start(options: Options = {}) {
+  const { code = CODE, maxBytes = 50e6, visitors, diskSpace, minFreeBytes, dir, now = START } = options;
   const base = dir ?? mkdtempSync(join(tmpdir(), "knurl-training-"));
   if (!dir) cleanup.push(() => rmSync(base, { recursive: true, force: true }));
   const clock = { now };
@@ -82,6 +84,7 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
       dir: join(base, "training"),
       code: code || undefined,
       maxBytes,
+      visitors,
       ...(minFreeBytes && { minFreeBytes }),
       diskSpace: diskSpace ?? (() => Promise.resolve({ free: 100e9, total: 200e9 })),
     },
@@ -143,13 +146,8 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
   };
   const addPhone = async () => (await owner("POST", "/phones")).json<{ id: number; key: string; deletes: number }>();
   const point = { x: 540, y: 200, confidence: 0.9 };
-  /** With `half`, the second half of it is only sent after that. */
-  const send = async (
-    key: string,
-    info: Partial<TrainingPicture> = {},
-    jpeg: Uint8Array = another(),
-    half?: () => Promise<unknown>,
-  ) => {
+  /** What a phone asks to send a picture. */
+  const packed = async (key: string, info: Partial<TrainingPicture> = {}, jpeg: Uint8Array = another()) => {
     // A phone that has heard of every delete, unless something else is given.
     const deletes = info.deletes ?? (await ask("GET", "/phone", `Bearer ${key}`)).json<{ deletes?: number }>().deletes;
     const all: TrainingPicture = {
@@ -166,18 +164,27 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
       },
       ...{ tips: [], moved: false, model: "knurl-darts-0.1.0.onnx", app: "abc1234", ...info },
     };
-    const body = Buffer.from(packPicture(all, jpeg));
+    return {
+      method: "POST" as const,
+      url: "/api/training/pictures",
+      headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_CONTENT_TYPE },
+      payload: Buffer.from(packPicture(all, jpeg)),
+    };
+  };
+  /** With `half`, the second half of it is only sent after that. */
+  const send = async (
+    key: string,
+    info?: Partial<TrainingPicture>,
+    jpeg?: Uint8Array,
+    half?: () => Promise<unknown>,
+  ) => {
+    const { payload: body, ...asked } = await packed(key, info, jpeg);
     async function* parts() {
       yield body.subarray(0, body.length / 2);
       await half!();
       yield body.subarray(body.length / 2);
     }
-    return app.inject({
-      method: "POST",
-      url: "/api/training/pictures",
-      headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_CONTENT_TYPE },
-      payload: half ? Readable.from(parts()) : body,
-    });
+    return app.inject({ ...asked, payload: half ? Readable.from(parts()) : body });
   };
   /** Lines of a camera log, of a phone whose clock runs like the server's. */
   const sendLog = async (key: string, lines: object[], info: Partial<TrainingLog> = {}) => {
@@ -221,7 +228,7 @@ export async function start({ code = CODE, maxBytes = 50e6, diskSpace, minFreeBy
   }
   const files = () => ["pictures", "logs"].flatMap((f) => readdirSync(join(base, "training", f)).sort());
   return {
-    ...{ app, store, base, clock, ask, owner, addPhone, addPhoneByLink, send, sendLog, stop, files },
+    ...{ app, store, base, clock, ask, owner, addPhone, addPhoneByLink, packed, send, sendLog, stop, files },
     /** What is in a download: of one evening, or of everything. */
     unzipped: async (evening?: string) => {
       const { url } = (await owner("POST", evening ? `/evenings/${evening}/download` : "/download")).json<{

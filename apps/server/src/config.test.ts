@@ -59,4 +59,17 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ TRAINING_CODE: code, DATABASE_PATH: ":memory:" })).toThrow("DATABASE_PATH");
     expect(() => loadConfig({ TRAINING_CODE: code, TRAINING_MAX_MB: "0" })).toThrow("TRAINING_MAX_MB");
   });
+
+  it("asks nobody for pictures unless the owner wants that, and can see them", () => {
+    const visitors = (env: NodeJS.ProcessEnv) =>
+      loadConfig({ TRAINING_CODE: "a-Long-Random-Code-4711", ...env }).training?.visitors;
+    expect([{}, { TRAINING_ASK: "" }, { TRAINING_ASK: "off" }].map(visitors)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(visitors({ TRAINING_ASK: "true" })).toEqual({ maxBytes: 1e9 });
+    expect(visitors({ TRAINING_ASK: "true", TRAINING_VISITORS_MAX_MB: "5000" })).toEqual({ maxBytes: 5e9 });
+    expect(() => loadConfig({ TRAINING_ASK: "true" })).toThrow("TRAINING_ASK needs a TRAINING_CODE");
+  });
 });

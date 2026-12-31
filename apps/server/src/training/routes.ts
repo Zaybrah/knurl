@@ -3,6 +3,7 @@ import {
   TRAINING_PICTURE_SIDE,
   TRAINING_REQUEST_BYTES,
   unpackPicture,
+  type TrainingPicture,
 } from "@knurl/protocol/training";
 import {
   cleanLog,
@@ -15,9 +16,10 @@ import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { addressKey } from "../address";
 import type { Hub } from "../hub";
+import { clearCookie, giveCookie, isOwnPage, keyInCookie } from "./cookie";
 import { exportEntries } from "./export";
 import { cleanJpeg } from "./jpeg";
-import type { Saved, TrainingStore } from "./training-store";
+import type { Saved, TrainingStore, VisitorBytes } from "./training-store";
 import { zip, ZIP_MAX_BYTES, ZIP_MAX_ENTRIES } from "./zip";
 
 const MINUTE = 60_000;
@@ -28,9 +30,22 @@ const PICTURES_PER_DAY = 1500;
 /** Two a minute while it plays, and more after it was offline. */
 const LOGS_PER_MINUTE = 30;
 const LOGS_PER_DAY = 3000;
-const LINKS_PER_MINUTE = 20;
+const ASKS_PER_MINUTE = 20;
 /** What a phone chooses as its key: 32 random bytes. */
 const KEY = /^[\w-]{43}$/;
+/** A whole evening of one phone was 105 MB. */
+const VISITOR_BYTES_PER_DAY: VisitorBytes = { phone: 250e6, address: 400e6, all: 600e6 };
+/** Pictures and logs, from one address. */
+const VISITOR_FILES_PER_MINUTE = 60;
+/** Phones that a visitor turns on, in a day. */
+const NEW_VISITORS_PER_DAY = { address: 5, all: 50 } as const;
+/** A large one of the owner's phone is 220 KB. */
+const VISITOR_PICTURE_BYTES = 600_000;
+/**
+ * The page cuts out the square around the board, and then the double ring is 58% of it, or more at an edge. In a picture of
+ * the whole view it's mostly much smaller. Lower than 58%, for a board that is seen from the side.
+ */
+const VISITOR_BOARD_PART = 0.45;
 /** A phone that was offline can send what it has for this long. */
 const MAX_AGE_MS = 2 * DAY;
 /** A download is asked for with the code, and then fetched by the browser itself, which can't send it along. */
@@ -39,7 +54,10 @@ const LINK_MS = MINUTE;
 interface TrainingRoutes {
   store: TrainingStore;
   now: () => number;
-  turnTestEvening: Hub["turnTestEvening"];
+  hub: Pick<Hub, "turnTestEvening" | "isCamera">;
+  /** Visitors may send too. */
+  asks: boolean;
+  perDay?: VisitorBytes | undefined;
 }
 
 /** Counts per key in fixed windows. */
@@ -53,35 +71,51 @@ function counter(windowMs: number, now: () => number) {
     count: (key: string | number) => current(key)?.count ?? 0,
     /** Seconds until it starts again. */
     left: (key: string | number) => Math.max(1, Math.ceil(((current(key)?.since ?? now()) + windowMs - now()) / 1000)),
-    add: (key: string | number) => {
+    add: (key: string | number, n = 1) => {
       const w = current(key);
-      if (w) w.count++;
+      if (w) w.count += n;
       else {
         for (const [k, old] of windows) if (now() - old.since >= windowMs) windows.delete(k);
-        windows.set(key, { count: 1, since: now() });
+        windows.set(key, { count: n, since: now() });
       }
     },
   };
 }
 
+/** Whether the board is as large in the picture as in the square that the page cuts out. */
+function isAroundBoard(board: TrainingPicture["board"], { width, height }: { width: number; height: number }): boolean {
+  if (!board || width !== height) return false;
+  const [top, bottom, left, right] = board;
+  const between = (a = top!, b = bottom!) => Math.hypot(a.x - b.x, a.y - b.y);
+  return Math.max(between(), between(left, right)) >= VISITOR_BOARD_PART * width;
+}
+
 /**
- * /api/training: pictures and camera logs from the phones that the owner of this server let in. Two ways in, both in a header and never
- * in an address, because addresses end up in logs and in the browser's history:
+ * /api/training: pictures and camera logs from the phones that the owner of this server let in, and from visitors when he
+ * asks for those. The ways in are in a header and never in an address, because addresses end up in logs and in the
+ * browser's history:
  *
  * - `Authorization: Code …`, the private code: everything.
  * - `Authorization: Bearer …`, a phone's own key: send pictures and logs, delete that phone's, and start or end a test
  *   evening. After it was stopped or removed: only ask what is left of it, and delete that.
  * - `Authorization: Link …`, what is behind the # of a link: turn on one phone, once.
+ *
+ * A visitor's phone needs nothing to be let in, only to be a camera in a room. The cookie is no way in: see cookie.ts.
  */
-export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) {
+export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_PER_DAY }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
-  const linkAsks = counter(MINUTE, now);
+  const asked = counter(MINUTE, now);
+  const visitors = { files: counter(MINUTE, now), bytes: counter(DAY, now), phones: counter(DAY, now) };
+  /** For the limit of everybody together. No address is this. */
+  const ALL = "all";
   const limits = {
     pictures: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [PICTURES_PER_MINUTE, PICTURES_PER_DAY] },
     logs: { minute: counter(MINUTE, now), day: counter(DAY, now), of: [LOGS_PER_MINUTE, LOGS_PER_DAY] },
   } as const;
   /** Downloads that were asked for and not fetched yet: of one evening, or of everything. */
-  const links = new Map<string, { evening: string | undefined; until: number }>();
+  const links = new Map<string, { evening: string | undefined; visitors: boolean; until: number }>();
+  /** `?whose=visitors`, for everything at once. Without it that is everything from the owner's phones. */
+  const isOfVisitors = (req: FastifyRequest) => (req.query as { whose?: unknown }).whose === "visitors";
 
   const credential = (req: FastifyRequest, scheme: string) => {
     const [kind, value] = (req.headers.authorization ?? "").split(" ", 2);
@@ -138,13 +172,33 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       await withKey(req, reply);
       if (reply.sent) return;
       const phone = phoneOf(req);
+      if (store.isVisitor(phone)) {
+        if (!asks) return reply.code(403).send({ error: "This server takes nothing from visitors now" });
+        const address = addressKey(req.ip);
+        const { files, bytes } = visitors;
+        if (files.count(address) >= VISITOR_FILES_PER_MINUTE)
+          return tooMany(reply, files.left(address), "Too much at once");
+        for (const [whose, most] of [
+          [phone, perDay.phone],
+          [address, perDay.address],
+          [ALL, perDay.all],
+        ] as const)
+          if (bytes.count(whose) >= most) return tooMany(reply, bytes.left(whose), "Enough for today");
+        files.add(address);
+      }
       const { minute, day, of } = limits[what];
       if (day.count(phone) >= of[1]) return tooMany(reply, day.left(phone), `Enough ${what} for today`);
       if (minute.count(phone) >= of[0]) return tooMany(reply, minute.left(phone), `Too many ${what} at once`);
       minute.add(phone);
       from.set(req, now());
     };
-    const answer = (req: FastifyRequest, reply: FastifyReply, what: keyof typeof limits, saved: Saved) => {
+    const answer = (
+      req: FastifyRequest,
+      reply: FastifyReply,
+      what: keyof typeof limits,
+      saved: Saved,
+      { age, size }: { age: number; size: number },
+    ) => {
       // In every answer: from then on what the phone makes is from after its last delete.
       const deletes = store.deletesOf(phoneOf(req));
       if (saved === "gone") return reply.code(410).send({ error: "That game is gone", deletes });
@@ -152,6 +206,9 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       if (saved === "enough") return reply.code(413).send({ error: "Enough log of this game", deletes });
       if (saved !== "saved") return reply.code(507).send({ error: "No room for more", storage: saved });
       limits[what].day.add(phoneOf(req));
+      const { link, visitor } = store.known(credential(req, "Bearer")!) ?? {};
+      if (visitor) for (const whose of [phoneOf(req), addressKey(req.ip), ALL]) visitors.bytes.add(whose, size);
+      if (link || visitor) giveCookie(reply, credential(req, "Bearer")!, age);
       return reply.code(201).send({ deletes });
     };
     app.post<{ Body: unknown }>(
@@ -163,8 +220,13 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
         if (!jpeg || Math.max(jpeg.width, jpeg.height) > TRAINING_PICTURE_SIDE)
           return reply.code(400).send({ error: "Not a training picture" });
         const { info } = picture;
+        if (
+          store.isVisitor(phoneOf(req)) &&
+          (jpeg.data.length > VISITOR_PICTURE_BYTES || !isAroundBoard(info.board, jpeg))
+        )
+          return reply.code(400).send({ error: "From a visitor it takes only the square around the board" });
         const saved = info.age > MAX_AGE_MS ? "gone" : await store.save(phoneOf(req), info, jpeg, from.get(req)!);
-        return answer(req, reply, "pictures", saved);
+        return answer(req, reply, "pictures", saved, { age: info.age, size: jpeg.data.length });
       },
     );
     app.post<{ Body: unknown }>(
@@ -176,14 +238,15 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
         if (!log) return reply.code(400).send({ error: "Not a camera log" });
         const { info } = part;
         const saved = info.age > MAX_AGE_MS ? "gone" : await store.saveLog(phoneOf(req), info, log, from.get(req)!);
-        return answer(req, reply, "logs", saved);
+        return answer(req, reply, "logs", saved, { age: info.age, size: part.lines.length });
       },
     );
 
     app.get("/phone", { onRequest: withKey }, async (req) => {
-      const { id, pictures, lastLog, link, allows } = store.phones().find((p) => p.id === phoneOf(req))!;
+      const { id, pictures, lastLog, link, allows, visitor } = store.phones().find((p) => p.id === phoneOf(req))!;
       const deletes = store.deletesOf(id);
-      return { id, pictures, lastLog, link, allows, deletes, storage: await store.storage() };
+      const storage = await store.storage(visitor);
+      return { id, pictures, lastLog, link, allows, ...(visitor && { visitor }), deletes, storage };
     });
     app.patch<{ Body: unknown }>("/phone", { onRequest: withKey }, (req, reply) => {
       const allows = (req.body as { allows?: unknown } | null | undefined)?.allows;
@@ -197,17 +260,22 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       return reply.code(204).send();
     });
     app.get("/phone/left", { onRequest: withAnyKey }, (req, reply) => reply.send(store.left(phoneOf(req))));
-    app.delete("/phone/pictures", { onRequest: withAnyKey }, async (req) => {
+    app.delete("/phone/pictures", { onRequest: withAnyKey }, async (req, reply) => {
       const downloaded = store.wasDownloaded(phoneOf(req));
       const deleted = await store.delete({ phone: phoneOf(req) });
-      return { deleted, downloaded, deletes: store.deletesOf(phoneOf(req)) };
+      clearCookie(reply);
+      return reply.send({ deleted, downloaded, deletes: store.deletesOf(phoneOf(req)) });
     });
 
-    const mayAskLink = async (req: FastifyRequest, reply: FastifyReply) => {
+    const mayAsk = async (req: FastifyRequest, reply: FastifyReply) => {
       const address = addressKey(req.ip);
-      if (linkAsks.count(address) >= LINKS_PER_MINUTE)
-        return tooMany(reply, linkAsks.left(address), "Too many at once; try again later");
-      linkAsks.add(address);
+      if (asked.count(address) >= ASKS_PER_MINUTE)
+        return tooMany(reply, asked.left(address), "Too many at once; try again later");
+      asked.add(address);
+    };
+    const mayAskLink = async (req: FastifyRequest, reply: FastifyReply) => {
+      await mayAsk(req, reply);
+      if (reply.sent) return;
       if (credential(req, "Link") === null) return reply.code(401).send({ error: "It takes a link" });
     };
     const NO_LINK = { error: "This link doesn't work any more" };
@@ -220,29 +288,78 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       if (typeof key !== "string" || !KEY.test(key) || typeof allows !== "boolean")
         return reply.code(400).send({ error: "It takes a key that the phone chose, and allows: true or false" });
       const phone = store.addPhoneByLink(credential(req, "Link")!, key, allows);
-      return phone ? reply.code(201).send(phone) : reply.code(410).send(NO_LINK);
+      if (!phone) return reply.code(410).send(NO_LINK);
+      giveCookie(reply, key);
+      return reply.code(201).send(phone);
+    });
+
+    /** After a yes, and again in each room where the phone is the camera. */
+    app.post<{ Body: unknown }>("/phones/visitor", { onRequest: mayAsk }, async (req, reply) => {
+      if (!asks) return reply.code(404).send({ error: "This server doesn't ask visitors" });
+      const { key, room, clientId } = (req.body ?? {}) as { key?: unknown; room?: unknown; clientId?: unknown };
+      if (typeof key !== "string" || !KEY.test(key) || typeof room !== "string" || typeof clientId !== "string")
+        return reply.code(400).send({ error: "It takes a key that the phone chose, a room, and its clientId there" });
+      if (!hub.isCamera(room.toUpperCase(), clientId))
+        return reply.code(403).send({ error: "Only for a phone that is a camera in that room" });
+      const storage = await store.storage(true);
+      if (storage !== "ok") return reply.code(507).send({ error: "No room for more", storage });
+      const address = addressKey(req.ip);
+      if (store.known(key) === null)
+        for (const [whose, most] of [
+          [address, NEW_VISITORS_PER_DAY.address],
+          [ALL, NEW_VISITORS_PER_DAY.all],
+        ] as const)
+          if (visitors.phones.count(whose) >= most)
+            return tooMany(reply, visitors.phones.left(whose), "Enough new phones for today");
+      const added = store.addVisitor(key, room.toUpperCase());
+      if (added === "no") return reply.code(403).send({ error: "The owner of this server decides about this phone" });
+      if (added === "enough") return tooMany(reply, DAY / 1000, "Enough rooms for today");
+      const { isNew, ...phone } = added;
+      if (isNew) for (const whose of [address, ALL]) visitors.phones.add(whose);
+      giveCookie(reply, key);
+      return reply.code(201).send(phone);
+    });
+    /** The page has lost the phone's key, and gets it back from the cookie. */
+    app.post("/phone/again", { onRequest: mayAsk }, (req, reply) => {
+      if (!isOwnPage(req)) return reply.code(403).send({ error: "Only for a page of this server" });
+      const key = keyInCookie(req);
+      const phone = key !== null && KEY.test(key) ? store.known(key) : null;
+      if (phone) return reply.send({ key, ...phone });
+      if (key !== null) clearCookie(reply);
+      return reply.code(404).send({ error: "There is nothing of this phone" });
     });
 
     app.post<{ Body: unknown }>("/test-evening", { onRequest: withKey }, (req, reply) => {
+      // It changes the game for the whole room.
+      if (store.isVisitor(phoneOf(req))) return reply.code(403).send({ error: "Not for a visitor's phone" });
       const { room, clientId, on } = (req.body ?? {}) as { room?: unknown; clientId?: unknown; on?: unknown };
       if (typeof room !== "string" || typeof clientId !== "string" || typeof on !== "boolean")
         return reply.code(400).send({ error: "It takes a room, this phone's clientId there, and on: true or false" });
-      const done = turnTestEvening(room.toUpperCase(), clientId, on);
+      const done = hub.turnTestEvening(room.toUpperCase(), clientId, on);
       if (done === "not-there") return reply.code(403).send({ error: "Only for a phone that saves pictures there" });
       if (done === "playing") return reply.code(409).send({ error: "Only between games" });
       if (done === "failed") return reply.code(500).send({ error: "The server couldn't do that" });
       return reply.code(204).send();
     });
 
-    app.get("/", { onRequest: withCode }, async () => ({
-      ...store.usage(),
-      storage: await store.storage(),
-      disk: await store.disk(),
-      evenings: store.evenings(),
-      gone: store.goneEvenings(),
-      phones: store.phones(),
-      link: store.link(),
-    }));
+    app.get("/", { onRequest: withCode }, async () => {
+      const phones = store.phones();
+      const evenings = store.evenings(true);
+      const ofVisitors = phones.filter((p) => p.visitor);
+      return {
+        ...store.usage(),
+        storage: await store.storage(),
+        disk: await store.disk(),
+        evenings: store.evenings(),
+        gone: store.goneEvenings(),
+        phones: phones.filter((p) => !p.visitor),
+        link: store.link(),
+        // Apart, so that a script or a page from before this never takes one for the owner's.
+        ...((asks || evenings.length + ofVisitors.length > 0) && {
+          visitors: { ...store.usage(true), asks, evenings, phones: ofVisitors },
+        }),
+      };
+    });
     app.post("/link", { onRequest: withCode }, (_req, reply) => reply.code(201).send(store.makeLink()));
     app.delete("/link", { onRequest: withCode }, (_req, reply) =>
       store.cancelLink() ? reply.code(204).send() : reply.code(404).send({ error: "There is no link" }),
@@ -254,7 +371,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       return reply.code(201).send(store.addPhone(key));
     });
     app.delete<{ Params: { id: string } }>("/phones/:id", { onRequest: withCode }, (req, reply) =>
-      store.removePhone(Number(req.params.id))
+      store.removePhone(Number(req.params.id), true)
         ? reply.code(204).send()
         : reply.code(404).send({ error: "Phone not found" }),
     );
@@ -273,7 +390,7 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       if (typeof testOnly !== "boolean") return reply.code(400).send({ error: "testOnly must be true or false" });
       const done = store.setTestOnly(req.params.id, testOnly);
       if (done === "gone") return reply.code(404).send({ error: "Evening not found" });
-      if (done === "fixed") return reply.code(409).send({ error: "This was a test evening" });
+      if (done === "fixed") return reply.code(409).send({ error: "This was a test evening, or one of visitors" });
       return reply.code(204).send();
     });
     /** `?phone=2`: only that phone's. */
@@ -306,14 +423,15 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       return reply.type("image/jpeg").header("x-content-type-options", "nosniff").send(file);
     });
 
-    const link = (evening?: string) => (_req: FastifyRequest, reply: FastifyReply) => {
-      const { files, bytes } = store.sizeOf(evening);
+    const link = (evening?: string) => (req: FastifyRequest, reply: FastifyReply) => {
+      const visitors = isOfVisitors(req);
+      const { files, bytes } = store.sizeOf(evening, visitors);
       if (files === 0) return reply.code(404).send({ error: "Nothing to download" });
       if (bytes > ZIP_MAX_BYTES || files > ZIP_MAX_ENTRIES)
         return reply.code(413).send({ error: "Too much for one file; download the evenings one by one" });
       for (const [token, l] of links) if (now() > l.until) links.delete(token);
       const token = randomBytes(32).toString("base64url");
-      links.set(token, { evening, until: now() + LINK_MS });
+      links.set(token, { evening, visitors, until: now() + LINK_MS });
       return reply.code(201).send({ url: `/api/training/download/${token}` });
     };
     app.post<{ Params: { id: string } }>("/evenings/:id/download", { onRequest: withCode }, (req, reply) =>
@@ -372,14 +490,16 @@ export function trainingRoutes({ store, now, turnTestEvening }: TrainingRoutes) 
       if (l.evening !== undefined) return download(reply, [l.evening], `-${l.evening}`);
       return download(
         reply,
-        store.evenings().map((e) => e.id),
+        store.evenings(l.visitors).map((e) => e.id),
       );
     });
 
     app.delete<{ Params: { id: string } }>("/pictures/:id", { onRequest: withCode }, async (req) => ({
       deleted: await store.delete({ id: req.params.id }),
     }));
-    app.delete("/pictures", { onRequest: withCode }, async () => ({ deleted: await store.delete() }));
+    app.delete("/pictures", { onRequest: withCode }, async (req) => ({
+      deleted: await store.delete({}, isOfVisitors(req)),
+    }));
     done();
   };
 }
