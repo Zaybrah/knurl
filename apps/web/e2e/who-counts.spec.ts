@@ -109,7 +109,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
 }
 
 const LIGHT_SIDE = "Does the light come from one side? Put the phone on that side.";
-for (const [size, viewport] of Object.entries(SIZES))
+for (const [size, viewport] of Object.entries({ ...SIZES, "360x640": { width: 360, height: 640 } }))
   test(`says on which side the phone goes, only while it is being placed: ${size}`, async ({ browser }) => {
     test.setTimeout(90_000);
     const p = await phone(browser, { viewport, chose: "model", dart: false });
