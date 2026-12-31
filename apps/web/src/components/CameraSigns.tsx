@@ -17,8 +17,8 @@ export function picturesSign(s: TrainingState, long: boolean): Sign | null {
   const testId = "saving-pictures";
   if (!s.saving || s.control === "gone") return null;
   // Nothing is wrong with the phone then, and its user can't do anything about it.
-  const isLimit = s.trouble === "no-room" || s.trouble === "enough" || s.trouble === "removed";
-  if (s.visitor && !s.asks) return null;
+  const isLimit = s.trouble === "no-room" || s.trouble === "enough";
+  if (s.visitor && (!s.asks || s.trouble === "removed")) return null;
   if (s.visitor && (s.closedTwice || isLimit)) return { text: "Pictures paused", bad: false, testId };
   if (isStarting(s)) return long ? { text: "Pictures starting", bad: false, testId } : null;
   if (!isSaving(s)) return { text: "Pictures stopped", bad: true, testId };

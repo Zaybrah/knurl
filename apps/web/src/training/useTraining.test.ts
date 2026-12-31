@@ -1064,6 +1064,10 @@ describe("a visitor's phone", () => {
     expect(await says(507)).toEqual(["no-room", false]);
     expect(await says(429, 86_400)).toEqual(["enough", false]);
     expect(await says(403)).toEqual(["removed", false]);
+    // Then there is nothing to say on the camera page: under Camera settings it says what happened.
+    const off = { ...start().training.current(), saving: true, control: "shown", asks: true } as const;
+    expect(picturesSign({ ...off, trouble: "removed" }, true)).toBeNull();
+    expect(picturesSign({ ...off, trouble: "enough" }, true)?.text).toBe("Pictures paused");
     // It isn't in the room yet, or asked too often: later again.
     expect(await says(409)).toEqual([null, false]);
     expect(await says(429, 20)).toEqual([null, false]);

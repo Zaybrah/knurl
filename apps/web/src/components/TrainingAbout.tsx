@@ -28,6 +28,10 @@ export function TrainingAbout() {
         <li>
           <b>Are children playing?</b> Ask their parents first.
         </li>
+        <li>
+          <b>One cookie,</b> only after a Yes: a key with which this phone can stop and delete later. It goes when you
+          delete everything, and at the latest a year after the last picture.
+        </li>
         <li>It uses data. Use Wi-Fi if yours is limited.</li>
       </ul>
       {/* Another page here would stop the camera. */}

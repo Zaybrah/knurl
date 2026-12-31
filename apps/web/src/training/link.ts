@@ -208,6 +208,8 @@ export type Deleted = "deleted" | "deleted-with-copies" | "not-yet" | "too-many"
  * this again.
  */
 export async function deleteAndStop(): Promise<Deleted> {
+  // Also when only its cookie knew this phone: somebody chose, so the camera page doesn't ask it.
+  answered();
   const mine = savedKey();
   const off = mine ? turnedOff(mine, { deleting: true }) : offKey();
   if (mine) await emptyWaiting().catch(() => undefined);

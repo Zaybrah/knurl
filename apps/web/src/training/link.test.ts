@@ -12,7 +12,9 @@ import {
   turnOnByCode,
   turnOnByLink,
 } from "./link";
-import { offKey, savedKey, saveKey, saveOff } from "./phone";
+import { mayAsk, offKey, savedKey, saveKey, saveOff } from "./phone";
+import { TrainingError } from "./trainingApi";
+import { whyNot } from "./whyNot";
 
 const TOKEN = "k3yb3h1ndTh3H4sh-0123456789_abcdefghijklmnop";
 /** What this browser keeps. */
@@ -289,6 +291,8 @@ it("takes a key from the cookie only to stop and delete, until somebody says yes
     return what.startsWith("DELETE") ? [200, { downloaded: false }] : [201, { id: 7, deletes: 3 }];
   };
   expect(await fromCookie()).toEqual({ asks: true });
+  // While a yes is on its way it only has this, and it can still fail.
+  expect(mayAsk()).toBe(true);
   // Somebody else can have put it there, so nothing is on.
   expect([savedKey(), offKey()]).toEqual([null, { key: "from-the-cookie", visitor: true }]);
   expect(await leftOf(offKey()!)).toBe("server");
@@ -303,6 +307,29 @@ it("takes a key from the cookie only to stop and delete, until somebody says yes
   answers = () => [200, { asks: true, phone: { ...phone, barred: true } }];
   await fromCookie();
   expect(offKey()).toMatchObject({ removed: true });
+  localStorage.removeItem("knurl.askedForPictures");
+  // The owner turned it off.
+  expect(mayAsk()).toBe(false);
+
+  // Deleted with nothing but the cookie: that is a choice too.
+  answers = (what) => {
+    if (what === "POST /phone/again") return [200, { asks: true, phone }];
+    return what === "DELETE /phone" ? [204] : [200, { downloaded: false }];
+  };
+  await fromCookie();
+  expect(mayAsk()).toBe(true);
+  expect(await deleteAndStop()).toBe("deleted");
+  expect([offKey(), mayAsk()]).toEqual([null, false]);
+});
+
+it("says that it's the connection only when it can be that", () => {
+  const says = (problem: ConstructorParameters<typeof TrainingError>[0]) => whyNot(new TrainingError(problem));
+  expect(says("offline")).toContain("Check the connection");
+  for (const problem of ["refused", "full", "too-many"] as const) {
+    expect(says(problem)).not.toContain("connection");
+    expect(says(problem)).toMatch(/nothing is saved/i);
+  }
+  expect(new Set((["offline", "refused", "full", "too-many"] as const).map(says)).size).toBe(4);
 });
 
 it("doesn't take a refusal for a delete, and can tell about copies the next time", async () => {

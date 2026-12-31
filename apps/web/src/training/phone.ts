@@ -107,7 +107,10 @@ function askedOn(): string[] | null {
 /** Whether the camera page may ask, or ask again: on three days at most, and never after an answer. */
 export function mayAsk(now = Date.now()): boolean {
   try {
-    const days = savedKey() || offKey() ? null : askedOn();
+    const off = offKey();
+    // One with only a key from its cookie never answered here, as far as this browser knows: see fromCookie.
+    const isChosen = savedKey() !== null || (off !== null && (!off.visitor || off.removed === true));
+    const days = isChosen ? null : askedOn();
     return days !== null && (days.includes(dayOf(now)) || days.length < ASK_DAYS);
   } catch {
     // It couldn't remember the answer either.

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { doubleTap } from "../computersTurn";
 import { answered, asked } from "../training/phone";
 import type { Training } from "../training/useTraining";
+import { whyNot } from "../training/whyNot";
 import { TrainingAbout } from "./TrainingAbout";
 import "./training-ask.css";
 
@@ -11,20 +12,24 @@ const SAID: Record<Answer, string> = {
   yes: "This phone saves pictures during games. You can change that under Camera settings.",
   no: "This phone saves no pictures. You can change that under Camera settings.",
 };
-export const DID_NOT_WORK = "That didn't work, and nothing is saved. Check the connection, and try again.";
 
-/** Whether this phone's pictures may train the camera. `answer`: what was said, which shows for a moment. */
+/**
+ * Whether this phone's pictures may train the camera. `answer`: what was said, which shows for a moment. `onYes`: how it is
+ * with a yes that the server hasn't taken.
+ */
 export default function TrainingAsk({
   training,
   answer,
   onAnswer,
+  onYes,
 }: {
   training: Training;
   answer: Answer | null;
   onAnswer: (answer: Answer) => void;
+  onYes: (is: "asked" | "failed") => void;
 }) {
   if (answer) return <Said answer={answer} />;
-  return <Question training={training} onAnswer={onAnswer} />;
+  return <Question training={training} onAnswer={onAnswer} onYes={onYes} />;
 }
 
 function Said({ answer }: { answer: Answer }) {
@@ -38,9 +43,17 @@ function Said({ answer }: { answer: Answer }) {
   );
 }
 
-function Question({ training, onAnswer }: { training: Training; onAnswer: (answer: Answer) => void }) {
+function Question({
+  training,
+  onAnswer,
+  onYes,
+}: {
+  training: Training;
+  onAnswer: (answer: Answer) => void;
+  onYes: (is: "asked" | "failed") => void;
+}) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   // It comes by itself, so somebody can be tapping something else there.
   const justCame = useMemo(() => doubleTap(), []);
   useLayoutEffect(() => justCame.begins(), [justCame]);
@@ -52,12 +65,14 @@ function Question({ training, onAnswer }: { training: Training; onAnswer: (answe
       return onAnswer("no");
     }
     setBusy(true);
-    setFailed(false);
+    setProblem(null);
+    onYes("asked");
     training.sayYes().then(
       () => onAnswer("yes"),
-      () => {
-        setFailed(true);
+      (e: unknown) => {
+        setProblem(whyNot(e));
         setBusy(false);
+        onYes("failed");
       },
     );
   };
@@ -70,7 +85,7 @@ function Question({ training, onAnswer }: { training: Training; onAnswer: (answe
       </p>
       <p>You can stop and delete them at any time. Knurl works the same either way.</p>
       <TrainingAbout />
-      {failed && <Banner tone="bad">{DID_NOT_WORK}</Banner>}
+      {problem && <Banner tone="bad">{problem}</Banner>}
       <div className="ask-pictures__answers">
         <Button disabled={busy} onClick={() => say("yes")}>
           Yes

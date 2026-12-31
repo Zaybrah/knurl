@@ -22,6 +22,9 @@
 }
 .training-about > summary {
   display: list-item;
+  /* The arrow stands beside the text, so that a second line begins below the first. */
+  margin-left: var(--k-space-5);
+  list-style-position: outside;
   min-height: var(--k-tap);
   padding: var(--k-space-3) 0;
   cursor: pointer;

@@ -391,7 +391,7 @@ test.describe("on a server with a code", () => {
     await expect(page.locator(".training-thumb")).toHaveCount(4);
     await page.locator(".training-thumb").first().click();
     await expect(page.getByText(/ · visit 1 · \d\d:\d\d/)).toBeVisible();
-    await expect(page.getByText("In the score: no darts")).toBeVisible();
+    await expect(page.getByText("Score of the whole turn: no darts")).toBeVisible();
     // It would lie over that.
     await expect(page.getByRole("alert")).toHaveCount(0);
     await shot(page, "visitors-picture");

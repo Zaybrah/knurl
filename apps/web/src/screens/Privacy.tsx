@@ -257,9 +257,10 @@ export function Privacy() {
           nothing else to find them by.
         </li>
         <li>
-          <b>So that nobody can fill the server</b> with what is turned on on the camera page, it remembers for a day
-          how much came from a network address and a phone. Only in memory: it is never written to disk. For 2 days it
-          also remembers in which rooms such a phone was the camera, as a code from which nobody can make the room code.
+          <b>A limit for each phone,</b> so that nobody can fill the server. For phones that were turned on on the
+          camera page, it remembers for a day how much came from each phone and each network address. That's only in
+          memory, and never written to disk. For 2 days it also keeps in which rooms such a phone was the camera. The
+          room codes are scrambled, and only the person who runs the server could work them out.
         </li>
         <li>
           <b>A link for one phone</b> works once and for 48 hours. Until then the server keeps a code calculated from

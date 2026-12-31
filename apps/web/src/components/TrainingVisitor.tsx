@@ -2,15 +2,13 @@ import { Button } from "@knurl/ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "wouter";
 import { answered, offKey } from "../training/phone";
-import { TrainingError } from "../training/trainingApi";
 import type { Training, TrainingState } from "../training/useTraining";
+import { whyNot } from "../training/whyNot";
 import { TrainingAbout } from "./TrainingAbout";
-import { DID_NOT_WORK } from "./TrainingAsk";
 import { deleteQuestion, logText, progressText, Said } from "./TrainingPanel";
 import "./training-ask.css";
 import "./training-panel.css";
 
-const NO_ROOM = "This server has no room for more pictures now.";
 /** What is wrong, or why nothing is saved, as a visitor needs it. Scoring never stops for it. */
 function visitorsProblem(s: TrainingState & { trouble: Exclude<TrainingState["trouble"], "removed"> }): string[] {
   if (s.closedTwice)
@@ -43,8 +41,7 @@ export default function TrainingVisitor({ training, tapping }: { training: Train
       if (known) return training.turn(on);
       setTurningOn(true);
       await training.sayYes().catch((e: unknown) => {
-        const isFull = e instanceof TrainingError && e.problem === "full";
-        setSaid({ text: isFull ? NO_ROOM : DID_NOT_WORK, bad: true });
+        setSaid({ text: whyNot(e), bad: true });
       });
       setTurningOn(false);
     });

@@ -262,6 +262,7 @@ export function CameraModelPage({
   const question = useRef<HTMLParagraphElement>(null);
   /** The status opened the settings, for the question. They close when that is over. */
   const [ledThere, setLedThere] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // The button goes, and something else would be under the finger. The status says that it worked.
   const countAgain = (after: () => void) => {
     after();
@@ -465,7 +466,7 @@ export function CameraModelPage({
                     )}
                   </>
                 )}
-                {useModel && <PicturesQuestion training={training} calm={calm} />}
+                {useModel && <PicturesQuestion training={training} calm={calm} settingsOpen={settingsOpen} />}
               </>
             )}
           </div>
@@ -476,7 +477,10 @@ export function CameraModelPage({
         <details
           ref={settings}
           data-testid="camera-settings"
-          onToggle={(e) => !e.currentTarget.open && setLedThere(false)}
+          onToggle={(e) => {
+            setSettingsOpen(e.currentTarget.open);
+            if (!e.currentTarget.open) setLedThere(false);
+          }}
         >
           <summary className={playing && asksTwenty ? "is-asking" : undefined}>
             {playing && asksTwenty ? asks : "Camera settings"}
