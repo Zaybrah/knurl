@@ -386,6 +386,8 @@ test.describe("on a server with a code", () => {
     await expect(page.locator(".training-thumb")).toHaveCount(4);
     await page.locator(".training-thumb").first().click();
     await expect(page.getByText(/ · visit 1 · \d\d:\d\d/)).toBeVisible();
+    await expect(page.getByText("In the score: no darts")).toBeVisible();
+    await shot(page, "visitors-picture");
     await page.goBack();
     await looked.click();
     await expect(looked).toBeChecked();

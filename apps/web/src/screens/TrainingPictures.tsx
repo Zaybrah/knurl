@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { askTraining, TrainingError, type EveningPictures, type PictureInfo } from "../training/trainingApi";
 import { useTrainingPicture } from "../training/useTrainingPicture";
-import { eveningTitle, letter, outcome, pictureText, question } from "../training/words";
+import { eveningTitle, letter, outcome, pictureText, question, scoreText } from "../training/words";
 
 const AT_FIRST = 24;
 const MORE = 96;
@@ -323,6 +323,12 @@ export function TrainingPictures({
             <span className="muted">
               {text(open).why} · {at + 1} of {shown.length}
             </span>
+            {data?.visitors && (
+              <>
+                <br />
+                {scoreText(data.visits.find((v) => v.game === open.game && v.turn === open.turn)?.darts)}
+              </>
+            )}
           </p>
           <div className="training-block__actions">
             <Button onClick={() => go(-1)} disabled={busy || at === 0}>

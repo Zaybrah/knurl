@@ -13,6 +13,7 @@ import {
   pictureText,
   pictures,
   question,
+  scoreText,
   spaceText,
   storageWarning,
   testPhonesText,
@@ -196,6 +197,10 @@ describe("the words on the page", () => {
       whole: false,
     };
     expect(pictureText(p, { ...theirs, games: 1 }).line).toBe("Phone A · visit 12 · 20:34");
+    const thrown = [{ segment: "S20" }, { segment: "MISS" }, { segment: "MISS", auto: true }] as const;
+    expect(scoreText([...thrown])).toBe("In the score: S20 · Miss");
+    expect(scoreText({ total: 45, darts: 3 })).toBe("In the score: 45 in all");
+    expect([undefined, []].map(scoreText)).toEqual(["In the score: no darts", "In the score: no darts"]);
     const phone = { ...PHONE, id: 2, addedAt: at(2, 19, 42), on: true, pictures: 4, last: NOW, visitor: true as const };
     const about = { now: NOW, own: false, evenings: [theirs], phones: [phone] };
     expect(phoneText(phone, about)).toMatchObject({

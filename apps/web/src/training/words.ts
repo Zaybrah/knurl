@@ -1,3 +1,4 @@
+import type { Turn } from "@knurl/rules";
 import { clock } from "../clock";
 import type {
   OfVisitors,
@@ -187,6 +188,14 @@ const WHY: Record<PictureInfo["why"], string> = {
   empty: "Empty board",
   "no-board": "Board not found",
 };
+
+/** "In the score: S20 · T5 · Miss": to compare a picture with. A picture from halfway shows fewer of them. */
+export function scoreText(darts: Turn | undefined): string {
+  if (darts && !Array.isArray(darts)) return `In the score: ${darts.total} in all`;
+  // A miss that was filled in when the visit ended isn't a dart that somebody threw.
+  const thrown = (darts ?? []).filter((d) => !d.auto).map((d) => (d.segment === "MISS" ? "Miss" : d.segment));
+  return `In the score: ${thrown.join(" · ") || "no darts"}`;
+}
 
 /** "Phone A · visit 12 · 34 minutes in"; the game too when there were several. From visitors it's the time: "20:34". */
 export function pictureText(

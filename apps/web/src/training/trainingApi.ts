@@ -1,4 +1,5 @@
 import type { TrainingReason } from "@knurl/protocol/training";
+import type { Turn } from "@knurl/rules";
 
 /** GET /api/training, asked with the private code. */
 export interface TrainingOverview {
@@ -94,6 +95,8 @@ export interface EveningPictures {
   phones: number[];
   /** Of these there is a camera log too. */
   logs: number[];
+  /** As they are in the score now. */
+  visits: { game: number; turn: number; darts: Turn }[];
   pictures: PictureInfo[];
 }
 
