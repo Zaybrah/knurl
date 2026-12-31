@@ -66,7 +66,7 @@ test.describe("asking a visitor", () => {
     await question(p).scrollIntoViewIfNeeded();
     await noProblems(p.camera, "question");
     await shot(p.camera, "question-320");
-    const details = p.camera.getByText("What is saved, who sees it and how long");
+    const details = question(p).getByText("What is saved, who sees it and how long");
     await details.click();
     await details.evaluate((e) => e.scrollIntoView());
     await noProblems(p.camera, "details");
