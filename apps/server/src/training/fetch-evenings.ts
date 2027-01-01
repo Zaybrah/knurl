@@ -70,7 +70,10 @@ export interface Options {
   going?: boolean;
   /** Also delete the copies of evenings that the owner deleted as a whole. By itself it only says so: perhaps he made room. */
   deleteCopies?: boolean;
-  /** Evenings to leave on the server, by their id or the name of their folder. One that is here already is followed as always. */
+  /**
+   * Evenings to leave on the server, by their id or the name of their folder. Nothing of one is downloaded, so its phones don't
+   * count as trained on. What is here of one already stays, without what was deleted, and where it may be by now.
+   */
   skip?: string[];
   say?: (line: string) => void;
 }
@@ -220,11 +223,24 @@ export async function fetchEvenings(o: Options): Promise<void> {
     }
     const saysAi = had?.ai !== undefined || list.ai === undefined;
     if (had && saysAi && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
+    /** What was deleted and what is only for testing now, in the copy that is here. */
+    const without = async (had: Fetched) => {
+      const rest = await takeBack(folder, e.id, had, e.takenBack, say);
+      return rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
+    };
+    if (had && skipped.includes(e.id)) {
+      const left = await without(had);
+      // As it was fetched, so that the next run that doesn't skip it sees what is new.
+      if (left) state[e.id] = { ...left, files: had.files, removed: had.removed, version: had.version };
+      else delete state[e.id];
+      await save();
+      say(`${when(e)} · changed on the server and skipped${left ? `, so this is from before that: ${left.line}` : ""}`);
+      return;
+    }
     // Fewer than there should be: the server lost something, and what is here is worth more.
     const keep = async (had: Fetched) => {
       const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
-      const rest = await takeBack(folder, e.id, had, e.takenBack, say);
-      const left = rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
+      const left = await without(had);
       if (left) state[e.id] = { ...left, files, removed, ai: left.ai ?? false };
       else delete state[e.id];
       await save();

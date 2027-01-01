@@ -9,6 +9,7 @@ import {
 } from "@knurl/protocol/board-session";
 import { TRAINING_CONTENT_TYPE, type Told } from "@knurl/protocol/training";
 import { askTraining, TrainingError } from "../training/trainingApi";
+import type { Ai } from "../training/whoSees";
 import {
   labelOf,
   type Cupboard,
@@ -60,6 +61,8 @@ export interface SessionThere {
   until: number | null;
   places: string[];
   turns: number[];
+  /** Who was named before its yes. Absent from a server of before that. */
+  ai?: Ai;
 }
 
 export interface Options {

@@ -299,13 +299,21 @@ function WithCamera({
         </div>
       </div>
       {throws ? (
-        ready && (
+        ready ? (
           <Turning
             {...{ store, eye, video: ready, play, onDone }}
             onCloser={(doubts) => void store.change({ step: "stand", doubts })}
             onAgain={onAgain}
             failed={() => setFull(true)}
           />
+        ) : noModel ? null : (
+          <div className="send-turn">
+            <div role="status">
+              <h1 className="send-turn__moment">One moment</h1>
+            </div>
+            <p>Getting the camera ready.</p>
+            <Button onClick={onDone}>Stop</Button>
+          </div>
         )
       ) : noModel ? null : (
         <Standing
