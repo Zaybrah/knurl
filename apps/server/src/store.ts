@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { BullLog, GameConfig, GameLog, Turn } from "@knurl/rules";
+import { GAME_KINDS, type BullLog, type GameConfig, type GameLog, type Turn } from "@knurl/rules";
 import { Matches } from "./matches";
 
 export type GameStatus = "active" | "finished" | "abandoned";
@@ -32,6 +32,12 @@ interface GameRow {
  * match sees only what was played there. Takes the code twice.
  */
 const IN_ROOM = "(room = ? OR room IN (SELECT room FROM matches WHERE home = ?))";
+
+/**
+ * A newer version can have saved other games, when this one runs again on its database. People don't see those here, and
+ * they stay as they are for when that version is back.
+ */
+const IS_KNOWN = `kind IN (${GAME_KINDS.map((kind) => `'${kind}'`).join(", ")})`;
 
 /** Player names are matched case-insensitively, including non-ASCII letters. */
 export const nameKey = (name: string) => name.trim().toLocaleLowerCase("en");
@@ -206,8 +212,19 @@ export class Store {
     this.db.prepare("UPDATE games SET status = 'abandoned', updated_at = ? WHERE id = ?").run(this.now(), id);
   }
 
+  /** In a transaction, before the room gets something else. Nobody saw that game, so nobody can say that it is over. */
+  private abandonUnknown(room: string): void {
+    this.db
+      .prepare(
+        `UPDATE games SET status = 'abandoned', updated_at = ?
+         WHERE id = (SELECT current_game FROM rooms WHERE code = ?) AND status = 'active' AND NOT ${IS_KNOWN}`,
+      )
+      .run(this.now(), room);
+  }
+
   /** In a transaction. */
   private insertGame(room: string, id: string, log: GameLog): void {
+    this.abandonUnknown(room);
     const t = this.now();
     this.db
       .prepare(
@@ -224,6 +241,7 @@ export class Store {
     const text = JSON.stringify(log);
     this.transaction(() => {
       if (abandon) this.abandon(abandon);
+      this.abandonUnknown(room);
       this.db.prepare("UPDATE rooms SET current_game = NULL, last_used_at = ? WHERE code = ?").run(this.now(), room);
       this.db
         .prepare(`INSERT OR REPLACE INTO bulls (room, id, log, after_game, seen_at) VALUES (?, ?, ?, ${LAST_GAME}, ?)`)
@@ -295,6 +313,7 @@ export class Store {
     return r.changes === 1;
   }
 
+  /** Also one that this version doesn't know: its turns are needed for what a phone saw of it. */
   getGame(id: string): GameRecord | undefined {
     const row = this.db.prepare("SELECT * FROM games WHERE id = ?").get(id) as GameRow | undefined;
     return row && toRecord(row);
@@ -303,21 +322,21 @@ export class Store {
   /** The game the room shows, if any. */
   currentGame(room: string): GameRecord | undefined {
     const row = this.db
-      .prepare("SELECT g.* FROM rooms r JOIN games g ON g.id = r.current_game WHERE r.code = ?")
+      .prepare(`SELECT g.* FROM rooms r JOIN games g ON g.id = r.current_game WHERE r.code = ? AND g.${IS_KNOWN}`)
       .get(room) as GameRow | undefined;
     return row && toRecord(row);
   }
 
   /** A game that shows in this room. */
   roomGame(room: string, id: string): GameRecord | undefined {
-    const row = this.db.prepare(`SELECT * FROM games WHERE id = ? AND ${IN_ROOM}`).get(id, room, room) as
+    const row = this.db.prepare(`SELECT * FROM games WHERE id = ? AND ${IN_ROOM} AND ${IS_KNOWN}`).get(id, room, room) as
       GameRow | undefined;
     return row && toRecord(row);
   }
 
   roomGames(room: string, limit = 50): GameRecord[] {
     const rows = this.db
-      .prepare(`SELECT * FROM games WHERE ${IN_ROOM} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .prepare(`SELECT * FROM games WHERE ${IN_ROOM} AND ${IS_KNOWN} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(room, room, limit) as unknown as GameRow[];
     return rows.map(toRecord);
   }
@@ -326,7 +345,7 @@ export class Store {
   playerGames(room: string, name: string, limit = 200): GameRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT * FROM games WHERE ${IN_ROOM} AND EXISTS (SELECT 1 FROM game_players WHERE game_id = games.id AND name_key = ?)
+        `SELECT * FROM games WHERE ${IN_ROOM} AND ${IS_KNOWN} AND EXISTS (SELECT 1 FROM game_players WHERE game_id = games.id AND name_key = ?)
          ORDER BY created_at DESC, rowid DESC LIMIT ?`,
       )
       .all(room, room, nameKey(name), limit) as unknown as GameRow[];

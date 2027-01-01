@@ -103,6 +103,11 @@ export interface CheckoutConfig {
 
 export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config | CheckoutConfig;
 
+/** As an object, so that the compiler misses a kind that isn't here. */
+const KINDS: Record<GameConfig["kind"], true> = { x01: true, cricket: true, clock: true, bobs27: true, checkout: true };
+/** The games that this version can play. After going back a version, a saved game can be another one. */
+export const GAME_KINDS = Object.keys(KINDS) as GameConfig["kind"][];
+
 /** The computer, when it is one of the players. It plays X01 and Cricket. */
 export const computerOf = (config: GameConfig): ComputerPlayer | undefined =>
   config.kind === "x01" || config.kind === "cricket" ? config.computer : undefined;
