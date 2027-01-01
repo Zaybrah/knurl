@@ -2,7 +2,24 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { aboutCamera, isAskedLarge, openBackCamera, openGameCamera } from "./backCamera";
 import { CAMERA_SIZE, LARGE_SIZE } from "./cameraSize";
 
-beforeEach(() => void vi.useFakeTimers());
+let page: EventTarget & { visibilityState: string };
+/** Somebody looks at another app, or is back. */
+const looks = (here: boolean) => {
+  page.visibilityState = here ? "visible" : "hidden";
+  page.dispatchEvent(new Event("visibilitychange"));
+};
+const kept = new Map<string, string>();
+beforeEach(() => {
+  vi.useFakeTimers();
+  kept.clear();
+  page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  });
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -16,10 +33,13 @@ interface Cam {
 const USUAL = { facingMode: "environment", ...CAMERA_SIZE };
 
 /** A phone with these cameras, of which the browser chooses `chooses`. `opens`: what happens when one is asked for by its id. */
-function phone(cams: Cam[], chooses: number, opens: (id: number) => "yes" | "no" | "never" = () => "yes") {
+function phone(cams: Cam[], chooses: number, opens: (id: number, nth: number) => "yes" | "no" | "never" = () => "yes") {
   const asked: MediaTrackConstraints[] = [];
   const on = new Set<number>();
+  /** The most that were on at the same time. */
+  let most = 0;
   let looked = 0;
+  let busyUntil = 0;
   let busyFor = 0;
   const canOf = ({ faces, max }: Cam) => ({
     ...(faces && { facingMode: [faces] }),
@@ -27,6 +47,7 @@ function phone(cams: Cam[], chooses: number, opens: (id: number) => "yes" | "no"
   });
   const stream = (i: number) => {
     on.add(i);
+    most = Math.max(most, on.size);
     const track = {
       label: cams[i]!.label,
       stop: () => void on.delete(i),
@@ -41,11 +62,11 @@ function phone(cams: Cam[], chooses: number, opens: (id: number) => "yes" | "no"
         asked.push(video);
         const id = (video.deviceId as { exact: string } | undefined)?.exact;
         if (id === undefined)
-          return asked.length > 1 && busyFor-- > 0
+          return asked.length > 1 && (busyFor-- > 0 || performance.now() < busyUntil)
             ? Promise.reject(new DOMException("", "NotReadableError"))
             : Promise.resolve(stream(chooses));
         const i = Number(id.slice(3));
-        const how = opens(i);
+        const how = opens(i, asked.filter((a) => a.deviceId).length);
         if (how === "never") return new Promise(() => undefined);
         return how === "yes" ? Promise.resolve(stream(i)) : Promise.reject(new DOMException("", "NotReadableError"));
       },
@@ -66,7 +87,11 @@ function phone(cams: Cam[], chooses: number, opens: (id: number) => "yes" | "no"
     await vi.advanceTimersByTimeAsync(20_000);
     return opening;
   };
-  return { asked, on, open, looked: () => looked, busy: (times: number) => void (busyFor = times) };
+  return {
+    ...{ asked, on, open, looked: () => looked, most: () => most, busy: (times: number) => void (busyFor = times) },
+    /** From the second request on the browser's own choice is refused for so long. */
+    busyFor: (ms: number) => void (busyUntil = performance.now() + ms),
+  };
 }
 const WIDE: Cam = { label: "camera2 2, facing back", faces: "environment", max: [4000, 3000] };
 const MAIN: Cam = { label: "camera2 0, facing back", faces: "environment", max: [4080, 3060] };
@@ -175,15 +200,109 @@ it("never takes one on the front, or one that can't give what the other one can"
 });
 
 it("goes back to the browser's own choice when the main one doesn't open", async () => {
-  for (const how of ["no", "never"] as const) {
+  for (const [how, asks] of [
+    ["no", 2],
+    ["never", 1],
+  ] as const) {
+    kept.clear();
     const p = phone([WIDE, MAIN], 0, () => how);
     // The phone hasn't let go of the first one yet.
     p.busy(2);
     await p.open();
-    expect([...p.on]).toEqual([0]);
+    expect([[...p.on], p.most()]).toEqual([[0], 1]);
     expect(p.asked.at(-1)).toEqual(USUAL);
-    expect(p.asked).toHaveLength(5);
+    expect(p.asked).toHaveLength(1 + asks + 3);
   }
+});
+
+it("tries the main one once more when the phone hasn't let go of the first one yet", async () => {
+  const p = phone([WIDE, MAIN], 0, (_, nth) => (nth === 1 ? "no" : "yes"));
+  await p.open();
+  expect([[...p.on], p.asked.length, kept.size]).toEqual([[1], 3, 0]);
+});
+
+it("ends with one camera that works, also when both are busy for a while", async () => {
+  const p = phone([WIDE, MAIN], 0, () => "no");
+  p.busyFor(15_000);
+  const stream = await p.open();
+  expect([[...p.on], p.most(), stream.getVideoTracks()[0]!.label]).toEqual([[0], 1, WIDE.label]);
+});
+
+it("remembers for a day that the main one didn't open, and then tries it again", async () => {
+  const p = phone([WIDE, MAIN], 0, () => "never");
+  await p.open();
+  // The next time without 10 seconds of waiting.
+  const next = phone([WIDE, MAIN], 0);
+  await next.open();
+  expect([next.asked, [...next.on]]).toEqual([[USUAL], [0]]);
+  await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+  const later = phone([WIDE, MAIN], 0);
+  await later.open();
+  expect([[...later.on], kept.size]).toEqual([[1], 0]);
+  // Not when the clock of the phone was wrong then.
+  kept.set("knurl.mainCamera", String(Date.now() + 48 * 3_600_000));
+  const other = phone([WIDE, MAIN], 0);
+  await other.open();
+  expect([...other.on]).toEqual([1]);
+});
+
+it("waits while somebody looks at another app, and doesn't hold that against the main one", async () => {
+  const p = phone([WIDE, MAIN], 0, () => (page.visibilityState === "visible" ? "never" : "no"));
+  const opening = openBackCamera(true);
+  p.busyFor(10 * 60_000);
+  await vi.advanceTimersByTimeAsync(1000);
+  looks(false);
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  const asked = p.asked.length;
+  await vi.advanceTimersByTimeAsync(3 * 60_000);
+  // Nothing is asked for meanwhile.
+  expect([p.asked.length, kept.size]).toEqual([asked, 0]);
+  p.busyFor(3000);
+  looks(true);
+  await vi.advanceTimersByTimeAsync(6000);
+  expect((await opening).getVideoTracks()[0]!.label).toBe(WIDE.label);
+  expect([...p.on]).toEqual([0]);
+});
+
+it("gives up after 20 seconds, and the next round begins with trying to get it back", async () => {
+  const p = phone([WIDE, MAIN], 0, () => "no");
+  p.busyFor(60_000);
+  const opening = openBackCamera(true).catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(25_000);
+  expect(await opening).toMatchObject({ again: true });
+  const asked = p.asked.length;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(p.asked).toHaveLength(asked);
+  // Somebody is back at the page, and the phone is still busy for a moment.
+  p.busyFor(4000);
+  await p.open(true);
+  expect([...p.on]).toEqual([0]);
+});
+
+it("stops with choosing when the page doesn't want a camera any more, and closes what still opens", async () => {
+  for (const after of [0, 200, 3000, 12_000]) {
+    kept.clear();
+    const p = phone([WIDE, MAIN], 0, () => "never");
+    p.busyFor(13_000);
+    const ending = new AbortController();
+    const opening = openBackCamera(true, ending.signal).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(after);
+    ending.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    const asked = p.asked.length;
+    expect(await opening, String(after)).toBeInstanceOf(Error);
+    expect([...p.on], String(after)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([p.asked.length, [...p.on]], String(after)).toEqual([asked, []]);
+  }
+  // The newer one goes on by itself.
+  const p = phone([WIDE, MAIN], 0);
+  const old = new AbortController();
+  const older = openBackCamera(true, old.signal).catch((e: unknown) => e);
+  old.abort();
+  const stream = await p.open(true);
+  expect(await older).toBeInstanceOf(Error);
+  expect([[...p.on], stream.getVideoTracks()[0]!.label]).toEqual([[1], MAIN.label]);
 });
 
 it("says of the camera only what kind it is, which one, and its sizes", async () => {

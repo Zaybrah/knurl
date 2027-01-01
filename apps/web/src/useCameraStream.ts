@@ -17,20 +17,29 @@ export const usualCamera = {
 /**
  * Plays the phone's back camera in the video element with this ref while `on`. `onVideo` gets the element once it
  * has a picture to give, and null when the camera stops. `error`: why there is no camera. `open`: another way to choose one,
- * the same function for as long as it stays the same camera.
+ * the same function for as long as it stays the same camera. Its `signal` says that the page doesn't want one any more. When it
+ * fails with `again`, this begins anew once the page is back in view.
  */
 export function useCameraStream(
   on: boolean,
   onVideo: (v: HTMLVideoElement | null) => void,
-  open: () => Promise<MediaStream> = usualCamera.open,
+  open: (signal: AbortSignal) => Promise<MediaStream> = usualCamera.open,
 ): { video: RefObject<HTMLVideoElement | null>; error: string | null } {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
+  /** How often it began anew. That takes the video of then: a page can show something else while there is no camera. */
+  const [round, setRound] = useState(0);
 
   useEffect(() => {
     if (!on || !cameraAllowed()) return;
     let stream: MediaStream | null = null;
     let cancelled = false;
+    const ending = new AbortController();
+    const again = () => {
+      if (document.visibilityState !== "visible") return;
+      setError(null);
+      setRound((n) => n + 1);
+    };
     // Not the autoplay attribute: browsers pause such a video when it is scrolled out of view, and the model would
     // look at a frozen picture. It is only for a browser that doesn't allow play() without a tap.
     const v = video.current;
@@ -48,7 +57,7 @@ export function useCameraStream(
     };
     v?.addEventListener("pause", play);
     document.addEventListener("visibilitychange", play);
-    open()
+    open(ending.signal)
       .then((s) => {
         if (cancelled) return s.getTracks().forEach((t) => t.stop());
         stream = s;
@@ -61,16 +70,19 @@ export function useCameraStream(
       .catch((e: unknown) => {
         if (cancelled) return;
         setError(e instanceof Error ? e.message : String(e));
+        if ((e as { again?: unknown } | null)?.again === true) document.addEventListener("visibilitychange", again);
       });
     return () => {
       cancelled = true;
+      ending.abort();
+      document.removeEventListener("visibilitychange", again);
       clearTimeout(retry);
       v?.removeEventListener("pause", play);
       document.removeEventListener("visibilitychange", play);
       onVideo(null);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [on, onVideo, open]);
+  }, [on, onVideo, open, round]);
 
   return { video, error };
 }

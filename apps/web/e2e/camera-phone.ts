@@ -59,8 +59,11 @@ export async function phone(
     confidence = 0.9,
     enoughLooks = 0,
     close = false,
-    /** As Chrome on Android: it gives the wide-angle camera, in which the board is far away, and there is a main one. */
-    wide = false,
+    /**
+     * As Chrome on Android: it gives the wide-angle camera, in which the board is far away, and there is a main one. With
+     * "refuses" that one doesn't open, and after that the first one is busy for a few seconds too.
+     */
+    wide = "" as "" | "opens" | "refuses",
     only = null as "ours" | "theirs" | null,
     at = null as { url: string; room: string; key: string | null } | null,
     check = null as ((route: Route) => Promise<void>) | null,
@@ -173,9 +176,15 @@ export async function phone(
       navigator.mediaDevices.getUserMedia = (asked) => {
         page.cameras++;
         if (!mayUse) return Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+        const isMain = (asked?.video as MediaTrackConstraints).deviceId !== undefined;
+        const busy = window as unknown as { busyUntil?: number };
+        if (wide === "refuses" && isMain) busy.busyUntil = performance.now() + 4000;
+        if (performance.now() < (busy.busyUntil ?? 0))
+          return Promise.reject(new DOMException("Could not start video source", "NotReadableError"));
         const stream = canvas.captureStream(10);
+        const streams = window as unknown as { streams?: MediaStream[] };
+        streams.streams = [...(streams.streams ?? []), stream];
         if (wide) {
-          const isMain = (asked?.video as MediaTrackConstraints).deviceId !== undefined;
           page.small = !isMain;
           const label = `camera2 ${isMain ? 0 : 2}, facing back`;
           Object.defineProperty(stream.getVideoTracks()[0]!, "label", { value: label });

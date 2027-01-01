@@ -1,6 +1,7 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState } from "react";
-import { askCamera, CAMERA_SIZE, sizeNow, type PictureSize } from "../cameraSize";
+import { openGameCamera } from "../backCamera";
+import { askCamera, sizeNow, type PictureSize } from "../cameraSize";
 import { detail, inWords, photoInWords, type Piece } from "../cameraTest";
 import "./training.css";
 
@@ -51,6 +52,7 @@ async function detailOf(video: HTMLVideoElement, part: number): Promise<number |
 export default function CameraTest() {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
+  const ending = useRef<AbortController | null>(null);
   const before = useRef<HTMLCanvasElement>(null);
   const after = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<"off" | "on" | "testing" | "done">("off");
@@ -59,6 +61,7 @@ export default function CameraTest() {
   const [hasLarge, setHasLarge] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
   const stop = () => {
+    ending.current?.abort();
     for (const track of stream.current?.getTracks() ?? []) track.stop();
     stream.current = null;
   };
@@ -67,10 +70,9 @@ export default function CameraTest() {
   const open = async () => {
     setProblem(null);
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", ...CAMERA_SIZE },
-        audio: false,
-      });
+      // The one that a game uses.
+      ending.current = new AbortController();
+      stream.current = await openGameCamera(ending.current.signal);
       video.current!.srcObject = stream.current;
       await video.current!.play();
       setState("on");

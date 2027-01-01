@@ -63,26 +63,94 @@ const stop = (stream: MediaStream) => stream.getTracks().forEach((t) => t.stop()
 /** A camera that answers so late won't come any more. */
 const OPENS_MS = 10_000;
 /** A phone can need a moment to let go of the one before. */
-const AGAIN_MS = [0, 500, 1500];
-const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+const LETS_GO_MS = 500;
+/** So long it tries to get the browser's own choice back, counted while the page is in view, and with these pauses. */
+const BACK_MS = 20_000;
+const PAUSES_MS = [0, 500, 1500];
+const PAUSE_MS = 2000;
+
+/** The page doesn't want a camera any more. */
+class Ended extends Error {}
+class Hangs extends Error {}
+/** It was there, and this page closed it. `again`: for useCameraStream, to begin anew once the page is back in view. */
+class Lost extends Error {
+  readonly again = true;
+}
+
+/** Waits for `what` at most so long, and until `signal`. */
+async function within<T>(what: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let end = (): void => undefined;
+  const ends = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(new Hangs("The camera doesn't answer")), ms);
+    end = () => no(new Ended());
+    if (signal.aborted) end();
+    signal.addEventListener("abort", end);
+  });
+  try {
+    return await Promise.race([what, ends]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", end);
+  }
+}
+const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+  within(new Promise<void>((done) => setTimeout(done, ms)), ms + 1000, signal);
+/** One that comes later than that is closed at once: nobody would use it. */
+async function opened(opens: Promise<MediaStream>, ms: number, signal: AbortSignal): Promise<MediaStream> {
+  try {
+    return await within(opens, ms, signal);
+  } catch (e) {
+    void opens.then(stop, () => undefined);
+    throw e;
+  }
+}
+const isInView = () => document.visibilityState === "visible";
+async function inView(signal: AbortSignal): Promise<void> {
+  while (!isInView()) {
+    let seen = (): void => undefined;
+    const changes = new Promise<void>((done) => (seen = done));
+    document.addEventListener("visibilitychange", seen);
+    try {
+      await within(changes, 2 ** 31 - 1, signal);
+    } finally {
+      document.removeEventListener("visibilitychange", seen);
+    }
+  }
+}
 
 /** Of these the largest picture was asked for when they were opened. Asking again would only take time. */
 const large = new WeakSet<object>();
 export const isAskedLarge = (video: HTMLVideoElement): boolean =>
   video.srcObject !== null && large.has(video.srcObject);
 
-async function openThis(id: string, size: Size): Promise<MediaStream> {
-  const opens = navigator.mediaDevices.getUserMedia({
-    video: { deviceId: { exact: id }, ...size },
-    audio: false,
-  });
-  let isLate = false;
-  const stream = await Promise.race([opens, wait(OPENS_MS).then(() => null)]);
-  if (!stream) {
-    isLate = true;
-    void opens.then((s) => isLate && stop(s)).catch(() => undefined);
-    throw new Error("The camera doesn't open");
+/**
+ * Until when this phone doesn't try its main camera, because it didn't open: that can take 10 seconds each time. Not for
+ * longer than a day, so that one bad moment doesn't keep a phone on another camera.
+ */
+const KEY = "knurl.mainCamera";
+const REMEMBER_MS = 24 * 3_600_000;
+function didntOpen(): boolean {
+  try {
+    const left = Number(localStorage.getItem(KEY) ?? 0) - Date.now();
+    // Later than that: the clock was changed.
+    return left > 0 && left <= REMEMBER_MS;
+  } catch {
+    return false;
   }
+}
+function remember(fails: boolean): void {
+  try {
+    if (fails) localStorage.setItem(KEY, String(Date.now() + REMEMBER_MS));
+    else localStorage.removeItem(KEY);
+  } catch {
+    // Then it tries again the next time.
+  }
+}
+
+async function openThis(id: string, size: Size, signal: AbortSignal): Promise<MediaStream> {
+  const opens = navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id }, ...size }, audio: false });
+  const stream = await opened(opens, OPENS_MS, signal);
   if (stream.getVideoTracks()[0]?.getSettings().facingMode === "user") {
     stop(stream);
     throw new Error("That one is on the front");
@@ -90,37 +158,76 @@ async function openThis(id: string, size: Size): Promise<MediaStream> {
   if (size === LARGE_SIZE) large.add(stream);
   return stream;
 }
+/** Once more when it's refused at once: the phone can still be letting go of the one before. */
+async function openMain(id: string, size: Size, signal: AbortSignal): Promise<MediaStream> {
+  try {
+    return await openThis(id, size, signal);
+  } catch (e) {
+    if (!(e instanceof DOMException)) throw e;
+    await pause(LETS_GO_MS, signal);
+    return openThis(id, size, signal);
+  }
+}
+
+/** This page had the browser's own choice, and hasn't got it back. */
+let isLost = false;
+/** The browser's own choice, after this page closed it. Without one nobody can play, so it doesn't give up soon. */
+async function openAgain(signal: AbortSignal): Promise<MediaStream> {
+  let left = BACK_MS;
+  let why: unknown;
+  for (let nth = 0; left > 0; nth++) {
+    await inView(signal);
+    const from = performance.now();
+    await pause(PAUSES_MS[nth] ?? PAUSE_MS, signal);
+    try {
+      // Another request can wait behind this one, so one that takes long isn't asked again.
+      const stream = await opened(usualCamera.open(), left, signal);
+      isLost = false;
+      return stream;
+    } catch (e) {
+      if (e instanceof Ended) throw e;
+      why = e;
+    }
+    if (isInView()) left -= performance.now() - from;
+  }
+  isLost = true;
+  throw new Lost(why instanceof Error ? why.message : String(why));
+}
 
 /**
  * The camera on the back that the browser chooses, or the main one when that was another one. Whatever goes wrong with
- * choosing, it ends with the one that the browser chooses. `small`: the usual picture, and not the largest.
+ * choosing, it ends with the one that the browser chooses. `small`: the usual picture, and not the largest. `signal`: the page
+ * doesn't want it any more. What opens after that is closed, and nothing else is asked for.
  */
-export async function openBackCamera(small: boolean): Promise<MediaStream> {
+export async function openBackCamera(
+  small: boolean,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<MediaStream> {
   const size = small ? usualCamera.size : LARGE_SIZE;
-  const first = await usualCamera.open();
+  const first = isLost ? await openAgain(signal) : await usualCamera.open();
   const track = first.getVideoTracks()[0];
-  const better = track ? await betterThan(track, size).catch(() => null) : null;
+  const better = track && !didntOpen() ? await betterThan(track, size).catch(() => null) : null;
+  if (signal.aborted) {
+    stop(first);
+    throw new Ended();
+  }
   if (better === null) return first;
   // Most phones only open one at a time.
   stop(first);
   try {
-    return await openThis(better, size);
-  } catch {
-    let failed: unknown;
-    for (const ms of AGAIN_MS) {
-      await wait(ms);
-      try {
-        return await usualCamera.open();
-      } catch (e) {
-        failed = e;
-      }
-    }
-    throw failed;
+    const main = await openMain(better, size, signal);
+    remember(false);
+    return main;
+  } catch (e) {
+    if (e instanceof Ended) throw e;
+    // While somebody looks at something else a browser can refuse every camera.
+    if (isInView()) remember(true);
+    return openAgain(signal);
   }
 }
 
 /** For games: the model looks at a small copy, so the largest picture would only take memory. The same function each time. */
-export const openGameCamera = (): Promise<MediaStream> => openBackCamera(true);
+export const openGameCamera = (signal?: AbortSignal): Promise<MediaStream> => openBackCamera(true, signal);
 
 /** What kind it is, when the browser's own name for it says so. */
 function kindOf(label: string): NonNullable<BoardPhone["camera"]>["kind"] {

@@ -129,7 +129,7 @@ function WithCamera({
   const [sound, setSound] = useState(() => kept(SOUND) !== "off");
   const isOn = useRef(sound);
   const [full, setFull] = useState(false);
-  const [open] = useState(() => () => openBackCamera(small === true));
+  const [open] = useState(() => (signal: AbortSignal) => openBackCamera(small === true, signal));
   const { video, error } = useCameraStream(true, setElement, open);
   const { status } = useDetector(eye.detector, ready, () => undefined);
   useWakeLock(true);
