@@ -239,7 +239,7 @@ it("keeps what kind of phone it was only after a yes that named it, with a pictu
     (await overview(s)).visitors.evenings.find((e) => e.id === id)!.session as { phone: unknown };
   const inFile = () => {
     const db = new DatabaseSync(join(s.base, "training", "training.db"));
-    const all = db.prepare("SELECT before, times FROM board_sessions ORDER BY began, rowid").all();
+    const all = db.prepare("SELECT before, times FROM board_sessions ORDER BY began").all();
     db.close();
     return JSON.stringify(all);
   };
@@ -248,6 +248,7 @@ it("keeps what kind of phone it was only after a yes that named it, with a pictu
   await old.send("turn-1-1");
   expect(await say(old)).toBe(204);
   expect((await shown(old.session)).phone).toBe("old");
+  s.clock.now += 1000;
   const a = await person(s, token, { text: 3, before: true });
   // Nothing was sent, so nothing is kept of it.
   expect(await say(a)).toBe(204);
@@ -278,6 +279,7 @@ it("keeps what kind of phone it was only after a yes that named it, with a pictu
 
   // At once, whoever deletes it: the row itself stays until the two days are over.
   await s.owner("DELETE", `/evenings/${a.session}`);
+  s.clock.now += 1000;
   const b = await person(s, token, { text: 3, before: true });
   await b.send("photo-1");
   await say(b);
