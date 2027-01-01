@@ -670,8 +670,11 @@ it("leaves an evening on the server that somebody wants to skip, and follows one
   expect(readdirSync(join(s.to, s.folders()[0]!)).filter((name) => /-A-/.test(name))).toHaveLength(1);
   // Nothing at all is fetched when it isn't clear what to skip.
   await expect(s.fetchAll({ skip: [other.slice(1)] })).rejects.toThrow("isn't an evening");
-  expect((await s.fetchAll({ skip: ["0123456789ab"] }))[0]).toContain("There is no evening 0123456789ab");
-  expect(s.folders()).toHaveLength(2);
+  await expect(s.fetchAll({ skip: ["0123456789ab"] })).rejects.toThrow("There is no evening 0123456789ab");
+  expect(s.folders()).toHaveLength(1);
+  // One that is deleted on the server meanwhile is no mistake.
+  await s.owner("DELETE", `/evenings/${other}`);
+  expect(await s.fetchAll({ skip: [other] })).toEqual(["Nothing new."]);
 });
 
 it("has a name for the 27th phone", async () => {

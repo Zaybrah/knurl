@@ -150,8 +150,6 @@ export async function fetchEvenings(o: Options): Promise<void> {
   const tests = phones.filter((p) => p.testOnly).map((p) => p.id);
   /** Whether what visitors sent with a phone is for testing, for all phones that the server knows. */
   const isForTests = new Map([...phones, ...(list.visitors?.phones ?? [])].map((p) => [p.id, p.tests === true]));
-  for (const id of skipped)
-    if (!evenings.some((e) => e.id === id)) say(`There is no evening ${id} on the server to skip`);
   await mkdir(folder, { recursive: true });
   for (const left of (await readdir(folder)).filter((name) => LEFT.test(name)))
     await rm(join(folder, left), { recursive: true });
@@ -159,6 +157,10 @@ export async function fetchEvenings(o: Options): Promise<void> {
   const state = existsSync(statePath)
     ? (JSON.parse(await readFile(statePath, "utf8")) as Record<string, Fetched>)
     : ({} as Record<string, Fetched>);
+  // Perhaps one of its signs is wrong, and then the evening that somebody wants to hold back would be fetched.
+  for (const id of skipped)
+    if (!state[id] && ![...evenings, ...gone].some((e) => e.id === id))
+      throw new Error(`There is no evening ${id} on the server to skip, so nothing was fetched`);
   const save = () => writeWhole(statePath, `${JSON.stringify(state, null, 2)}\n`);
   let fetched = 0;
   // What went wrong at one evening is said at the end, and stops nothing at the others. Visitors decide what is in theirs.

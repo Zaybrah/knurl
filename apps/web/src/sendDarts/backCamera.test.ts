@@ -88,6 +88,27 @@ it("takes the main camera of a phone with several on the back, in its largest pi
   );
   await other.open();
   expect([...other.on]).toEqual([2]);
+  // A little smaller than the other one, and still as large as is asked for. Or neither of them is.
+  for (const [wide, main] of [
+    [
+      [4096, 3072],
+      [4000, 3000],
+    ],
+    [
+      [2592, 1944],
+      [1920, 1080],
+    ],
+  ] as [number, number][][]) {
+    const q = phone(
+      [
+        { ...WIDE, max: wide! },
+        { ...MAIN, max: main! },
+      ],
+      0,
+    );
+    await q.open();
+    expect([...q.on]).toEqual([1]);
+  }
   // After the browser closed the page it asks for less.
   const small = phone([WIDE, MAIN], 0);
   expect(isAskedLarge(videoOf(await small.open(true)))).toBe(false);
@@ -110,7 +131,7 @@ it("changes nothing on an iPhone, in a browser that names its cameras otherwise,
   }
 });
 
-it("never takes one on the front, or one with a smaller picture", async () => {
+it("never takes one on the front, or one that can't give what the other one can", async () => {
   for (const cams of [
     [WIDE, FRONT],
     [WIDE, { ...MAIN, max: [1920, 1080] as [number, number] }],

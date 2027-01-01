@@ -31,22 +31,28 @@ function isOnBack(device: Device): boolean {
 }
 const backCameras = async (): Promise<Device[]> =>
   (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && isOnBack(d));
-const pixels = (d: Device): number | null => {
+/** Whether it can give what the page asks for. Null when the browser doesn't say. */
+const givesLarge = (d: Device): boolean | null => {
   const { width, height } = canOf(d);
-  return width?.max && height?.max ? width.max * height.max : null;
+  if (!width?.max || !height?.max) return null;
+  const [long, short] = [Math.max(width.max, height.max), Math.min(width.max, height.max)];
+  return long >= LARGE_SIZE.width.ideal && short >= LARGE_SIZE.height.ideal;
 };
 
-/** The id of a better one than this, or null. Never one that can only give a smaller picture. */
+/**
+ * The id of a better one than this, or null. Two cameras of one phone often differ a little in size, and that says nothing:
+ * only one that can't give what is asked for, while this one can, is no better.
+ */
 async function betterThan(track: MediaStreamTrack): Promise<string | null> {
   const now = numberOf(track.label);
   if (now === null || now === 0) return null;
   const all = (await backCameras()).flatMap((device) => {
     const number = numberOf(device.label);
-    return number === null ? [] : [{ device, number, size: pixels(device) }];
+    return number === null ? [] : [{ device, number, isLarge: givesLarge(device) }];
   });
-  const size = all.find((c) => c.number === now)?.size ?? null;
+  const isLarge = all.find((c) => c.number === now)?.isLarge === true;
   const better = all
-    .filter((c) => c.number < now && !(c.size !== null && size !== null && c.size < size))
+    .filter((c) => c.number < now && !(isLarge && c.isLarge === false))
     .sort((a, b) => a.number - b.number)[0];
   return better?.device.deviceId || null;
 }

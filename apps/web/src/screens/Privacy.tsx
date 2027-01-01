@@ -306,18 +306,18 @@ export function Privacy() {
           time that your phone may have put in it.
         </li>
         <li>
-          <b>With the pictures,</b> the server keeps where the camera model saw the darts and the board; whether you
-          have sent this board before; the date and time, and how long each part took; the versions of Knurl and of the
-          model; and a number for the phone. No name, room code or network address is kept with them, and no sound or
-          video.
+          <b>With the pictures,</b> the server keeps where the camera model saw the darts and the board; how large the
+          camera's picture was; whether you have sent this board before; the date and time, and how long each part took;
+          the versions of Knurl and of the model; and a number for the phone. No name, room code or network address is
+          kept with them, and no sound or video.
         </li>
         <li>
           <b>About your phone,</b> once for each session: the browser and the system, with their versions; the model of
           the phone, if the browser gives it (often on Android; on an iPhone only that it's an iPhone); whether the page
           was open inside another app, such as WhatsApp; how many cameras are on the back and which one was used; and
-          how large the camera's pictures were and can be. It's used to find out on which phones the camera works well.
-          It's only kept when the text before the Yes named it. It doesn't have a name that somebody gave the phone. The
-          number for the phone does show what came from the same phone.
+          how large the camera's pictures were when it started and can be. It's used to find out on which phones the
+          camera works well. It's only kept when the text before the Yes named it. It doesn't have a name that somebody
+          gave the phone. The number for the phone does show what came from the same phone.
         </li>
         <li>
           <b>People can get in a picture,</b> for example an arm, a hand or a face. You see every picture before it's
