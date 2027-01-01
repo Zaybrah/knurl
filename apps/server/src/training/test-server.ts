@@ -1,4 +1,11 @@
-import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl/protocol/training";
+import {
+  packPicture,
+  TOLD_HEADER,
+  toldHeader,
+  TRAINING_CONTENT_TYPE,
+  type Told,
+  type TrainingPicture,
+} from "@knurl/protocol/training";
 import { packLog, TRAINING_LOG_CONTENT_TYPE, type TrainingLog } from "@knurl/protocol/training-log";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -57,6 +64,7 @@ interface Options {
   code?: string;
   maxBytes?: number;
   visitors?: TrainingOptions["visitors"];
+  ai?: string;
   diskSpace?: () => Promise<DiskSpace>;
   minFreeBytes?: number;
   dir?: string;
@@ -69,7 +77,7 @@ export const another = () => fakeJpeg(1080, 1080, { scans: [[1, 2, 3, ++nth % 25
 
 /** A server that takes training pictures, with a room in which two games were played. */
 export async function start(options: Options = {}) {
-  const { code = CODE, maxBytes = 50e6, visitors, diskSpace, minFreeBytes, dir, now = START } = options;
+  const { code = CODE, maxBytes = 50e6, visitors, ai, diskSpace, minFreeBytes, dir, now = START } = options;
   const base = dir ?? mkdtempSync(join(tmpdir(), "knurl-training-"));
   if (!dir) cleanup.push(() => rmSync(base, { recursive: true, force: true }));
   const clock = { now };
@@ -84,7 +92,7 @@ export async function start(options: Options = {}) {
       dir: join(base, "training"),
       code: code || undefined,
       maxBytes,
-      visitors,
+      ...{ visitors, ai },
       ...(minFreeBytes && { minFreeBytes }),
       diskSpace: diskSpace ?? (() => Promise.resolve({ free: 100e9, total: 200e9 })),
     },
@@ -177,8 +185,10 @@ export async function start(options: Options = {}) {
     info?: Partial<TrainingPicture>,
     jpeg?: Uint8Array,
     half?: () => Promise<unknown>,
+    told?: Told,
   ) => {
     const { payload: body, ...asked } = await packed(key, info, jpeg);
+    if (told) Object.assign(asked.headers, { [TOLD_HEADER]: toldHeader(told) });
     async function* parts() {
       yield body.subarray(0, body.length / 2);
       await half!();
@@ -187,13 +197,16 @@ export async function start(options: Options = {}) {
     return app.inject({ ...asked, payload: half ? Readable.from(parts()) : body });
   };
   /** Lines of a camera log, of a phone whose clock runs like the server's. */
-  const sendLog = async (key: string, lines: object[], info: Partial<TrainingLog> = {}) => {
+  const sendLog = async (key: string, lines: object[], info: Partial<TrainingLog> = {}, told?: Told) => {
     const deletes = info.deletes ?? (await ask("GET", "/phone", `Bearer ${key}`)).json<{ deletes?: number }>().deletes;
     const about = { room: "ROOM22", game: "g_first", age: 0, at: clock.now, deletes: deletes ?? 0, ...info };
     return app.inject({
       method: "POST",
       url: "/api/training/logs",
-      headers: { authorization: `Bearer ${key}`, "content-type": TRAINING_LOG_CONTENT_TYPE },
+      headers: {
+        ...{ authorization: `Bearer ${key}`, "content-type": TRAINING_LOG_CONTENT_TYPE },
+        ...(told && { [TOLD_HEADER]: toldHeader(told) }),
+      },
       payload: Buffer.from(packLog(about, Buffer.from(lines.map((l) => JSON.stringify(l) + "\n").join("")))),
     });
   };

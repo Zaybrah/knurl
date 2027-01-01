@@ -28,8 +28,7 @@ const around = (side: number, part = 0.6) =>
   ].map(([x, y]) => ({ x: side / 2 + (x! * part * side) / 2, y: side / 2 + (y! * part * side) / 2, confidence: 0.9 }));
 
 interface Overview {
-  dartsLink:
-    (Record<"most" | "used" | "complete" | "unfinished" | "busy" | "nothing", number> & { token: string }) | null;
+  dartsLink: (Record<"most" | "used" | "complete" | "busy" | "nothing", number> & { token: string }) | null;
   dartsRoom: number;
   visitors: { evenings: { id: string; use: string; pictures: number; version: number; session: object }[] };
 }
@@ -58,6 +57,7 @@ async function person(
       deletes,
       board: around(side),
       tips: [],
+      from: { width: 2160, height: 3840 },
       model: "knurl-darts-0.5.0.onnx",
       app: "abc1234",
     };
@@ -150,6 +150,7 @@ it("takes only a square around a board for a place of the session, and another o
     ["a turn without a board", "turn-1-1", { board: null }, undefined],
     ["another place", "turn-21-1", {}, undefined],
     ["a sixth picture", "turn-1-6", {}, undefined],
+    ["a place from before there was one for each turn", "before", {}, undefined],
     ["a name", "photo-2", { name: "Ann" }, undefined],
   ] as const)
     expect(await a.send(place, info as Partial<BoardPicture>, file), what).toBe(400);
@@ -169,17 +170,18 @@ it("takes only a square around a board for a place of the session, and another o
   expect(wrong.statusCode).toBe(410);
 });
 
-it("takes pictures of two hours, and marks for two days more", async () => {
+it("takes pictures of two hours, for two days more", async () => {
   const s = await serve();
   const { token } = await makeLink(s);
   const a = await person(s, token);
-  for (const place of ["before", "turn-1-1", "turn-1-3", "turn-2-1"]) expect(await a.send(place)).toBe(201);
-  expect((await overview(s)).dartsLink).toMatchObject({ complete: 0, unfinished: 0, busy: 1 });
+  for (const place of ["turn-1-0", "turn-1-1", "turn-1-3", "turn-2-1"]) expect(await a.send(place)).toBe(201);
+  // Nobody knows whether somebody is done, as long as more can come.
+  expect((await overview(s)).dartsLink).toMatchObject({ complete: 0, busy: 1 });
   s.clock.now += 3 * HOUR;
   // Made in time, and sent later.
   expect(await a.send("turn-3-1", { age: 2 * HOUR })).toBe(201);
   expect(await a.send("turn-4-1")).toBe(410);
-  expect((await overview(s)).dartsLink).toMatchObject({ unfinished: 1, busy: 0 });
+  expect((await overview(s)).dartsLink).toMatchObject({ complete: 1, busy: 0 });
   // Only in a picture of that turn, that is there.
   expect([await a.mark(1, "turn-2-1"), await a.mark(1, "turn-1-5")]).toEqual([410, 410]);
   const first = { why: "first", mark: { is: "seen", x: 812.5, y: 700 } } as const;
@@ -194,7 +196,6 @@ it("takes pictures of two hours, and marks for two days more", async () => {
   expect(await a.mark(1, "turn-1-3", { darts, out: 1, more: true })).toBe(204);
   s.clock.now += 46 * HOUR;
   for (const turn of [2, 3]) expect(await a.mark(turn, `turn-${turn}-1`)).toBe(204);
-  expect((await overview(s)).dartsLink).toMatchObject({ complete: 1, unfinished: 0 });
   const times = { session: a.session, throwing: 412, marking: 290 };
   expect((await s.ask("POST", "/sessions/times", a.auth, times)).statusCode).toBe(204);
   s.clock.now += 2 * HOUR;
@@ -210,7 +211,7 @@ it("takes pictures of two hours, and marks for two days more", async () => {
     pictures: { place: string }[];
   }>();
   expect(all.session).toMatchObject({ times: { throwing: 412, marking: 290 }, marks: [{ turn: 1, darts }, {}, {}] });
-  expect(all.pictures.map((p) => p.place).sort()).toEqual(["before", "turn-1-1", "turn-1-3", "turn-2-1", "turn-3-1"]);
+  expect(all.pictures.map((p) => p.place).sort()).toEqual(["turn-1-0", "turn-1-1", "turn-1-3", "turn-2-1", "turn-3-1"]);
 });
 
 const large = (bytes: number) => fakeJpeg(1600, 1600, { scans: [[...randomBytes(bytes)].map((b) => b % 250)] });
@@ -243,7 +244,7 @@ it("leaves room for visitors who save pictures in games, however much comes in w
   const { token } = await makeLink(s, 100);
   const a = await person(s, token);
   let sent = 0;
-  for (const place of ["photo-1", "photo-2", "photo-3", "photo-4", "before"])
+  for (const place of ["photo-1", "photo-2", "photo-3", "photo-4", "turn-1-0"])
     if ((await a.send(place, {}, large(1.2e6))) === 201) sent++;
   // Four fifths of it is for sessions.
   expect(sent).toBe(3);
@@ -333,7 +334,7 @@ it("takes no picture that says it's from before the session", async () => {
   // So everything can always be downloaded.
   const { url } = (await s.owner("POST", "/download?whose=visitors")).json<{ url: string }>();
   const all = await s.app.inject({ url });
-  expect([all.statusCode, [...unzip(all.rawPayload).keys()].some((name) => name.endsWith("marks.jsonl"))]).toEqual([
+  expect([all.statusCode, [...unzip(all.rawPayload).keys()].some((name) => name.endsWith("session.jsonl"))]).toEqual([
     200,
     true,
   ]);
@@ -375,9 +376,11 @@ it("counts the sessions of which there is nothing once their time is over", asyn
   const { token } = await makeLink(s);
   const [a] = [await person(s, token), await person(s, token), await person(s, token)];
   await a.send("turn-1-1");
-  expect((await overview(s)).dartsLink).toMatchObject({ used: 3, busy: 3, nothing: 0 });
+  expect((await overview(s)).dartsLink).toMatchObject({ used: 3, complete: 0, busy: 3, nothing: 0 });
   s.clock.now += 3 * HOUR;
-  expect((await overview(s)).dartsLink).toMatchObject({ unfinished: 1, busy: 0, nothing: 2 });
+  expect((await overview(s)).dartsLink).toMatchObject({ complete: 1, busy: 0, nothing: 2 });
+  s.clock.now += 2 * DAY;
+  expect((await overview(s)).dartsLink).toMatchObject({ complete: 1, busy: 0, nothing: 2 });
 });
 
 it("brings nothing back of a session that was deleted", async () => {
@@ -443,6 +446,7 @@ it("gives a session of a phone that is only for testing to testing, and the mark
   const [mark] = read("training", b.session, "marks.jsonl");
   const pictures = read("training", b.session, "pictures.jsonl");
   expect(pictures.map((p) => p.place)).toEqual(["photo-1", "turn-1-1"]);
+  expect(pictures[0]).toMatchObject({ from: { width: 2160, height: 3840 }, width: 1600 });
   expect(mark).toMatchObject({ turn: 0, file: pictures[1]!.file, darts: [{ marks: [{ why: "first" }] }] });
   // It has to be looked at again: the copy goes aside, with the marks.
   await choose(b.session, "not-yet");

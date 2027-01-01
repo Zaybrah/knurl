@@ -188,7 +188,7 @@ test.describe("the switch for training pictures", () => {
     let question = answer();
     await button.click();
     expect(await question).toBe(
-      "Delete all pictures from this phone, also those already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
+      "Delete all pictures from this phone, also those already sent? This can't be undone. Copies on the owner's computer aren't deleted at once. Copies that others have aren't deleted.",
     );
     await expect(p.camera.getByRole("alert")).toHaveText(
       "The waiting pictures are deleted. The ones on the server aren't: there's no connection. Try again.",

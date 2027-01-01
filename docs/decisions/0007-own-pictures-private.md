@@ -8,6 +8,8 @@
 
 [Decision 0003](0003-model-apache-dataset-cc-by.md) said that pictures and labels we collect ourselves would be published as a dataset under CC BY 4.0. No pictures have been collected so far. We plan to collect pictures of real boards, with permission, to train the detection model. They would be made in people's homes, and someone could be in one by accident. The model needs the pictures; nobody else has to see them.
 
+**Changed on 1 January 2027:** the owner chose that an AI service may look at pictures and camera logs, for example to mark where the darts are. People read that, with the names of the companies, before they say yes. What came in with a yes to an earlier text stays closed for it. The pictures still aren't published.
+
 ## Decision
 
 - **Model weights:** Apache-2.0, as before. We still do not use Ultralytics code or pretrained weights.

@@ -21,12 +21,13 @@ const noProblems = async (page: Page, state: string) => {
   ).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state} fits`).toBe(true);
 };
+const AI = "Factory and Anthropic";
 const NARROW = { width: 320, height: 568 };
 const PC = { width: 1280, height: 900 };
 
 let server: Awaited<ReturnType<typeof trainingServer>>;
 test.beforeEach(async () => {
-  server = await trainingServer(10);
+  server = await trainingServer(10, { TRAINING_AI: AI });
 });
 test.afterEach(() => server.stop());
 
@@ -36,10 +37,9 @@ async function enter(page: Page) {
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Evenings" })).toBeVisible();
 }
-async function owner(browser: Browser, hasPage = true) {
+async function owner(browser: Browser) {
   const ctx = await browser.newContext({ viewport: PC, serviceWorkers: "block" });
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: TRAINING_URL });
-  if (hasPage) await ctx.addInitScript(() => void Object.assign(globalThis, { knurlSendDarts: true }));
   const page = await ctx.newPage();
   const asked: string[] = [];
   page.on("request", (r) => asked.push(r.url()));
@@ -47,7 +47,7 @@ async function owner(browser: Browser, hasPage = true) {
   return { page, asked, block: page.getByTestId("darts-link") };
 }
 
-/** Somebody who said yes sends a photo of the board and two turns, and points out the darts of one. */
+/** Somebody who said yes sends a photo of the board and two turns. */
 async function session(page: Page, token: string) {
   const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
   const id = Buffer.from(crypto.getRandomValues(new Uint8Array(6))).toString("hex");
@@ -60,7 +60,10 @@ async function session(page: Page, token: string) {
       },
       body: body instanceof Uint8Array ? body : JSON.stringify(body),
     });
-  const begun = await ask("", `Link ${token}`, { key, session: id, before: false });
+  const begun = await ask("", `Link ${token}`, {
+    ...{ key, session: id, before: false },
+    told: { text: 2, ai: AI },
+  });
   expect(begun.status).toBe(201);
   const { deletes } = (await begun.json()) as { deletes: number };
   const board = [
@@ -69,24 +72,15 @@ async function session(page: Page, token: string) {
     [60, 240],
     [420, 240],
   ].map(([x, y]) => ({ x: x!, y: y!, confidence: 0.9 }));
-  for (const place of ["photo-1", "turn-1-1", "turn-2-1"]) {
+  for (const place of ["photo-1", "turn-1-0", "turn-1-1", "turn-2-1"]) {
     const info = { session: id, place, age: 0, deletes, board: place === "photo-1" ? null : board, tips: [] };
     const packed = packBoardPicture(
-      { ...info, model: "knurl-darts-0.5.0.onnx", app: "e2e" },
+      { ...info, from: { width: 1920, height: 1080 }, model: "knurl-darts-0.5.0.onnx", app: "e2e" },
       await drawnPicture(page, place),
     );
     expect((await ask("/pictures", `Bearer ${key}`, packed)).status).toBe(201);
   }
-  const dart = { marks: [{ why: "first", mark: { is: "seen", x: 240, y: 240 } }] };
-  const marks = { session: id, turn: 1, place: "turn-1-1", darts: [dart, dart, dart] };
-  expect((await ask("/marks", `Bearer ${key}`, marks)).status).toBe(204);
 }
-
-test("nobody can make a link as long as there is no page for it", async ({ browser }) => {
-  const { page, block } = await owner(browser, false);
-  await expect(page.getByRole("heading", { name: "Evenings" })).toBeVisible();
-  await expect(block).toHaveCount(0);
-});
 
 test("the owner makes one link for everybody, sees it again, looks at a session and stops the link", async ({
   browser,
@@ -127,13 +121,21 @@ test("the owner makes one link for everybody, sees it again, looks at a session 
   await page.getByRole("radio", { name: /^Visitors/ }).check({ force: true });
   const row = page.getByTestId("training-evening");
   await expect(row).toContainText("Board session, ");
-  await expect(row).toContainText("1 photo · 3 of 6 darts pointed out · ");
+  await expect(row).toContainText("1 photo · 2 turns · ");
+  await expect(row).toContainText(`AI may see it once you choose what it's for: ${AI}`);
   await shot(page, "session-1280");
   await row.getByRole("button", { name: /^Look/ }).click();
   await expect(page.getByRole("heading", { name: /^Board session, / })).toBeVisible();
-  await expect(page.locator("[data-picture] img")).toHaveCount(3);
+  await expect(page.locator("[data-picture] img")).toHaveCount(4);
+  await expect(page.getByRole("heading", { level: 2 }).first()).toContainText("Board not found by the camera (1)");
   await shot(page, "session-pictures-1280");
+  await page.locator("[data-picture]").nth(2).click();
+  await expect(page.getByText(/ · Turn 1, picture 1 · \d\d:\d\d/)).toBeVisible();
+  await page.getByRole("button", { name: "Back to pictures" }).click();
+  await page.getByRole("radio", { name: /^For training/ }).click();
+  await expect(page.getByTestId("training-said")).toHaveText("Saved.");
   await page.getByRole("button", { name: "All evenings" }).click();
+  await expect(row).toContainText(`AI may see it: ${AI}`);
 
   const question = (yes: boolean) =>
     new Promise<string>((resolve) =>
@@ -167,7 +169,7 @@ test("says when all sessions are used, and when more are chosen than fit", async
   await session(page, token);
   await enter(page);
   await expect(block).toContainText(
-    "1 of 1 sessions used. Nobody else can begin. For more, stop this link and make a new one.",
+    "1 of 1 sessions used. Nobody else can begin. Somebody can still be busy, and stopping this link stops them too.",
   );
   await expect(block.getByRole("img")).toHaveCount(0);
   await expect(block.getByRole("button")).toHaveText(["Stop this link"]);
@@ -227,6 +229,9 @@ async function cameraTest(browser: Browser, gives4K: boolean) {
   const asked: string[] = [];
   page.on("request", (r) => asked.push(r.url()));
   await page.goto(`${TRAINING_URL}/camera-test`);
+  // Nothing of what it finds, before it looked.
+  await expect(page.getByRole("button", { name: "Open the camera" })).toBeVisible();
+  await expect(page.getByText("Test again")).toBeHidden();
   await page.getByRole("button", { name: "Open the camera" }).click();
   await expect(page.getByText("Aim at something with small print")).toBeVisible();
   asked.length = 0;

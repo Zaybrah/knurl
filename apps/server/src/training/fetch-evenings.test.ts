@@ -60,7 +60,7 @@ it("fetches an evening and says what is in it", async () => {
   const said = await s.fetchAll();
   expect(said[0]).toMatch(
     new RegExp(
-      `^2026-12-2[34] ${at(START)}-${at(START)} · 2 games · phone A: 2 pictures, 1 log \\(0\\.0 MB\\), for training · phone B: 1 picture, no log, for training$`,
+      `^2026-12-2[34] ${at(START)}-${at(START)} · 2 games · phone A: 2 pictures, 1 log \\(0\\.0 MB\\), for training, for an AI service only if the owner says so · phone B: 1 picture, no log, for training, for an AI service only if the owner says so$`,
     ),
   );
   const folder = `training/2026-12-23-${s.id}`;
@@ -87,9 +87,34 @@ it("fetches an evening once, and again when something changed", async () => {
   expect((await s.fetchAll())[0]).toContain("phone B: 1 picture, 1 log");
   // Now only for testing: it isn't in the other folder any more.
   await s.owner("PATCH", `/evenings/${s.id}`, { testOnly: true });
-  expect((await s.fetchAll())[0]).toMatch(/for testing.*for testing$/);
+  expect((await s.fetchAll())[0]).toMatch(/for testing, .*for testing, [^,]*$/);
   expect(s.folders()).toEqual([`test-only/2026-12-23-${s.id}`]);
   expect(readdirSync(s.to).filter((f) => f.includes("part"))).toEqual([]);
+});
+
+it("fetches an evening once more when it's from before its lines said what an AI service may see", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  const [state, list] = [join(s.to, "fetched.json"), join(s.to, `training/2026-12-23-${s.id}/pictures.jsonl`)];
+  const said = () =>
+    readFileSync(list, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => (JSON.parse(l) as { ai?: string }).ai);
+  const asBefore = () => {
+    for (const file of [state, list])
+      writeFileSync(file, readFileSync(file, "utf8").replace(/,\s*"ai": ?(true|"ask")/g, ""));
+  };
+  asBefore();
+  expect(said()).toEqual([undefined, undefined, undefined]);
+  expect((await s.fetchAll())[0]).toContain("2 games");
+  expect(said()).toEqual(["ask", "ask", "ask"]);
+  expect(await s.fetchAll()).toEqual(["Nothing new."]);
+  // One that isn't on the server any more can't be fetched again.
+  asBefore();
+  await s.owner("DELETE", `/evenings/${s.id}`);
+  await s.fetchAll();
+  expect(readFileSync(join(s.to, "summary.txt"), "utf8")).toContain("not for an AI service: from before that was kept");
 });
 
 it("stops at a server from before the marks, and leaves what is here where it is", async () => {
@@ -116,7 +141,9 @@ it("follows a no in a copy that the server can't replace, and says that it doesn
   await strict(true);
   const said = await s.fetchAll();
   expect(said[0]).toMatch(/^Phone B is only for testing now, and so is the copy here/);
-  expect(said[1]).toMatch(/has lost something.*phone A: [^·]*, for training · phone B: [^·]*, only for testing · /);
+  expect(said[1]).toMatch(
+    /has lost something.*phone A: [^·]*, for training, [^·]* · phone B: [^·]*, only for testing, [^·]* · /,
+  );
   expect(said).toHaveLength(3);
   expect(await s.fetchAll()).toEqual([said[1], "Nothing new."]);
   await strict(false);
@@ -179,7 +206,9 @@ it("moves someone's part of a copy when he says no after the owner had made room
   await s.ask("PATCH", "/phone", `Bearer ${s.friend.key}`, { allows: false });
   const said = await s.fetchAll();
   expect(said[0]).toMatch(/^Phone C is only for testing now, and so is the copy here/);
-  expect(said[1]).toMatch(/phone C: 1 picture, 1 log [^·]*, only for testing · training and testing with the same/);
+  expect(said[1]).toMatch(
+    /phone C: 1 picture, 1 log [^·]*, only for testing, [^·]* · training and testing with the same/,
+  );
   expect(s.mine(s.names("training"))).toBe(0);
   expect(s.names("training")).toHaveLength(4);
   expect(s.names("test-only")).toHaveLength(2);
@@ -265,7 +294,9 @@ it("takes the split away with the only phone for testing", async () => {
   expect(s.folders()).toHaveLength(2);
   await s.owner("DELETE", `/phones/${s.b.id}/pictures`);
   await s.owner("DELETE", "/pictures");
-  expect((await s.fetchAll())[1]).toMatch(/phone A: 2 pictures, 1 log \(0\.0 MB\), for training$/);
+  expect((await s.fetchAll())[1]).toMatch(
+    /phone A: 2 pictures, 1 log \(0\.0 MB\), for training, for an AI service only if the owner says so$/,
+  );
   expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`]);
   expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`))).not.toContain("split.jsonl");
 });
@@ -276,7 +307,7 @@ it("moves a phone's pictures when it is only for testing from now on, and says t
   await s.owner("PATCH", `/phones/${s.b.id}`, { testOnly: true });
   const [line] = await s.fetchAll();
   expect(line).toMatch(
-    /phone A: [^·]*, for training · phone B: [^·]*, only for testing · training and testing with the/,
+    /phone A: [^·]*, for training, [^·]* · phone B: [^·]*, only for testing, [^·]* · training and testing with the/,
   );
   expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`, `test-only/2026-12-23-${s.id}`]);
   expect(readdirSync(join(s.to, "training", `2026-12-23-${s.id}`)).filter((f) => f.includes("-B-"))).toEqual([]);
@@ -363,7 +394,9 @@ it.each([
   const said = await s.fetchAll();
   expect(said[0]).toMatch(/^Phone A was deleted on the server, and now here too: /);
   expect(said[1]).toMatch(/still here|the copy here stays/);
-  expect(said[1]).toMatch(/ · 1 game · phone B: 1 picture, no log, for training$/);
+  expect(said[1]).toMatch(
+    / · 1 game · phone B: 1 picture, no log, for training, for an AI service only if the owner says so$/,
+  );
   expect(here(s)).toEqual(["B", "B"]);
   expect(readFileSync(join(s.to, "summary.txt"), "utf8")).not.toContain("phone A");
   // Once is enough, and nothing more goes.

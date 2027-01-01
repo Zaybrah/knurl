@@ -1,4 +1,4 @@
-import { unpackPicture } from "@knurl/protocol/training";
+import { toldInHeader, unpackPicture } from "@knurl/protocol/training";
 import { unpackLog } from "@knurl/protocol/training-log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Outbox, type OutboxOptions, type Shelf, type Waiting, type WaitingLog, type WaitingPicture } from "./outbox";
@@ -96,6 +96,33 @@ function outbox(answers: Answer[] = [201], more: Partial<OutboxOptions> = {}) {
   return { box, kept, shelf, asked, settle, most: () => most, turns: () => asked.map((a) => a.turn) };
 }
 const playing = { dartsWait: false, playing: true };
+
+describe("what the yes was to", () => {
+  it("stays with a picture and a log from when they were made, whatever somebody says yes to while they wait", async () => {
+    const said: object[] = [];
+    const { shelf } = memory();
+    const page = (told?: { text: number; ai: string | null }) =>
+      new Outbox({
+        ...{ shelf, key: () => "k1", told },
+        fetch: (_, init) => {
+          said.push(toldInHeader((init!.headers as Record<string, string>)["knurl-told"]));
+          return Promise.resolve(new Response("{}", { status: 201 }));
+        },
+      });
+    // Nothing goes yet: there is no connection, or a game is on.
+    await page().add(picture(1));
+    const [one, other] = [
+      { text: 2, ai: "Één and Another" },
+      { text: 2, ai: "Somebody Else" },
+    ];
+    await page(one).add(part(1));
+    const now = page(other);
+    await now.add(picture(2));
+    now.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(said).toEqual([{ text: 1, ai: null }, one, other]);
+  });
+});
 
 describe("sending", () => {
   it("sends one at a time, oldest first, with the key in a header and a low priority", async () => {

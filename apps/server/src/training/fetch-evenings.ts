@@ -54,6 +54,11 @@ interface Gone {
 /** What an evening was like when it was fetched. `line`: for summary.txt. */
 interface Fetched extends Pick<Listed, (typeof KEYS)[number] | "takenBack" | "phones" | "visitors"> {
   line: string;
+  /**
+   * Its lines say what an AI service may see. Absent for one from before that, which is fetched once more, and false when
+   * that couldn't be done.
+   */
+  ai?: boolean;
 }
 
 export interface Options {
@@ -116,6 +121,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
   };
 
   const list = (await (await ask("")).json()) as {
+    /** Absent from a server that doesn't say what an AI service may see. */
+    ai?: string | null;
     evenings: Listed[];
     gone: Gone[];
     /** Of the owner. */
@@ -193,13 +200,14 @@ export async function fetchEvenings(o: Options): Promise<void> {
   for (const e of evenings) await each(when(e), () => setAside(e));
   const update = async (e: Listed) => {
     const had = state[e.id];
-    if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
+    const saysAi = had?.ai !== undefined || list.ai === undefined;
+    if (had && saysAi && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
     // Fewer than there should be: the server lost something, and what is here is worth more.
     const keep = async (had: Fetched) => {
       const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
       const rest = await takeBack(folder, e.id, had, e.takenBack, say);
       const left = rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
-      if (left) state[e.id] = { ...left, files, removed };
+      if (left) state[e.id] = { ...left, files, removed, ai: left.ai ?? false };
       else delete state[e.id];
       await save();
       if (!left) return;
@@ -229,6 +237,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
     const line = lineOf(when(e), files);
     const { testOnly, testPhones, files: count, removed, takenBack, phones, visitors, use } = e;
     state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
+    if (list.ai !== undefined) state[e.id]!.ai = true;
     if (visitors) Object.assign(state[e.id]!, { visitors: true, use });
     // After each one: the next can fail.
     await save();
@@ -242,7 +251,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
   await writeWhole(
     join(folder, "summary.txt"),
     `${Object.values(state)
-      .map((f) => f.line)
+      .map((f) => (f.ai ? f.line : `${f.line} · ${FOR_AI.no}: from before that was kept`))
       .sort()
       .join("\n")}\n`,
   );
@@ -286,7 +295,14 @@ function listed(files: Map<string, Buffer>, list: (typeof LISTS)[number]) {
         .split("\n")
         .filter(Boolean)
         .map((text) => ({
-          ...(JSON.parse(text) as { phone: string; game: number; file: string; lines?: number; visitor?: true }),
+          ...(JSON.parse(text) as {
+            phone: string;
+            game: number;
+            file: string;
+            lines?: number;
+            visitor?: true;
+            ai?: string;
+          }),
           folder: name.slice(0, -list.length - 1),
         })),
     );
@@ -519,19 +535,37 @@ function when({ from, to }: Listed): string {
 const FOR = { training: "for training", "test-only": "only for testing", visitors: "not looked at yet" };
 const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
+/** As in the README of a download. The strictest of a phone counts. */
+const FOR_AI = {
+  no: "not for an AI service",
+  "not-yet": "not for an AI service yet",
+  ask: "for an AI service only if the owner says so",
+  yes: "may be seen by an AI service",
+} as const;
+
 /** With phones of both kinds: see split.jsonl in the README of a download. */
 const SPLIT = "training and testing with the same board, so no fair test";
 /** For example: 2026-12-23 20:02-23:10 · 4 games · phone A: 184 pictures, 4 logs (3.1 MB), for training */
 function lineOf(when: string, files: Map<string, Buffer>): string {
   const games = new Set<number>();
-  const phones = new Map<string, { pictures: number; logs: number; bytes: number; kinds: Set<string> }>();
+  const phones = new Map<
+    string,
+    { pictures: number; logs: number; bytes: number; kinds: Set<string>; ai: Set<string> }
+  >();
   for (const list of LISTS)
-    for (const { phone, game, file, folder, visitor } of listed(files, list)) {
-      const p = phones.get(phone) ?? { pictures: 0, logs: 0, bytes: 0, kinds: new Set<string>() };
+    for (const { phone, game, file, folder, visitor, ai } of listed(files, list)) {
+      const p = phones.get(phone) ?? {
+        pictures: 0,
+        logs: 0,
+        bytes: 0,
+        kinds: new Set<string>(),
+        ai: new Set<string>(),
+      };
       phones.set(phone, p);
       games.add(game);
       const kind = folder.split("/")[0] as (typeof KINDS)[number];
       p.kinds.add(`${visitor ? "from a visitor, " : ""}${FOR[kind]}`);
+      if (ai) p.ai.add(ai);
       if (list === "pictures.jsonl") p.pictures++;
       else {
         p.logs++;
@@ -542,7 +576,9 @@ function lineOf(when: string, files: Map<string, Buffer>): string {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, p]) => {
       const logs = p.logs > 0 ? `${many(p.logs, "log")} (${(p.bytes / 1e6).toFixed(1)} MB)` : "no log";
-      return `phone ${name}: ${many(p.pictures, "picture")}, ${logs}, ${[...p.kinds].join(" and ")}`;
+      const ai = (Object.keys(FOR_AI) as (keyof typeof FOR_AI)[]).find((is) => p.ai.has(is));
+      const what = [many(p.pictures, "picture"), logs, [...p.kinds].join(" and "), ...(ai ? [FOR_AI[ai]] : [])];
+      return `phone ${name}: ${what.join(", ")}`;
     });
   const isSplit = [...files.keys()].some((name) => name.endsWith(`/${SPLIT_FILE}`));
   const isSession = [...files.keys()].some((name) => name.endsWith("/session.jsonl"));

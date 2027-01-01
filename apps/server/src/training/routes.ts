@@ -2,6 +2,9 @@ import {
   TRAINING_CONTENT_TYPE,
   TRAINING_PICTURE_SIDE,
   TRAINING_REQUEST_BYTES,
+  TOLD_HEADER,
+  toldBy,
+  toldInHeader,
   unpackPicture,
   type TrainingPicture,
 } from "@knurl/protocol/training";
@@ -63,6 +66,8 @@ interface TrainingRoutes {
   hub: Pick<Hub, "turnTestEvening" | "isCamera">;
   /** Visitors may send too. */
   asks: boolean;
+  /** See TrainingOptions. */
+  ai?: string | undefined;
   perDay?: VisitorBytes | undefined;
 }
 
@@ -108,7 +113,7 @@ function isAroundBoard(board: TrainingPicture["board"], { width, height }: { wid
  *
  * A visitor's phone needs nothing to be let in, only to be a camera in a room. The cookie is no way in: see cookie.ts.
  */
-export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_PER_DAY }: TrainingRoutes) {
+export function trainingRoutes({ store, now, hub, asks, ai, perDay = VISITOR_BYTES_PER_DAY }: TrainingRoutes) {
   const wrongCodes = counter(MINUTE, now);
   const asked = counter(MINUTE, now);
   const visitors = { files: counter(MINUTE, now), bytes: counter(DAY, now), phones: counter(DAY, now) };
@@ -237,6 +242,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       minute.add(phone);
       from.set(req, now());
     };
+    const toldWith = (req: FastifyRequest) => toldInHeader(req.headers[TOLD_HEADER]);
     const answer = (
       req: FastifyRequest,
       reply: FastifyReply,
@@ -270,7 +276,8 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
           (jpeg.data.length > VISITOR_PICTURE_BYTES || !isAroundBoard(info.board, jpeg))
         )
           return reply.code(400).send({ error: "From a visitor it takes only the square around the board" });
-        const saved = info.age > MAX_AGE_MS ? "gone" : await store.save(phoneOf(req), info, jpeg, from.get(req)!);
+        const saved =
+          info.age > MAX_AGE_MS ? "gone" : await store.save(phoneOf(req), info, jpeg, from.get(req)!, toldWith(req));
         return answer(req, reply, "pictures", saved, { age: info.age, size: jpeg.data.length });
       },
     );
@@ -282,16 +289,29 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
         const log = part && cleanLog(Buffer.from(part.lines).toString());
         if (!log) return reply.code(400).send({ error: "Not a camera log" });
         const { info } = part;
-        const saved = info.age > MAX_AGE_MS ? "gone" : await store.saveLog(phoneOf(req), info, log, from.get(req)!);
+        const saved =
+          info.age > MAX_AGE_MS ? "gone" : await store.saveLog(phoneOf(req), info, log, from.get(req)!, toldWith(req));
         return answer(req, reply, "logs", saved, { age: info.age, size: part.lines.length });
       },
     );
+
+    /** For every page that asks for a yes, or tells who sees the pictures. */
+    app.get("/who-sees", (_req, reply) => reply.send({ ai: ai ?? null }));
 
     app.get("/phone", { onRequest: inTurn(withKey, "ask") }, async (req) => {
       const { id, pictures, lastLog, link, allows, visitor } = store.phones(phoneOf(req))[0]!;
       const deletes = store.deletesOf(id);
       const storage = await store.storage(visitor);
-      return { id, pictures, lastLog, link, allows, ...(visitor && { visitor }), deletes, storage };
+      return {
+        id,
+        pictures,
+        lastLog,
+        link,
+        allows,
+        ...(visitor && { visitor }),
+        deletes,
+        storage,
+      };
     });
     app.patch<{ Body: unknown }>("/phone", { onRequest: inTurn(withKey, "ask") }, (req, reply) => {
       const allows = (req.body as { allows?: unknown } | null | undefined)?.allows;
@@ -331,10 +351,10 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       store.linkWorks(credential(req, "Link")!) ? reply.code(204).send() : reply.code(410).send(NO_LINK),
     );
     app.post<{ Body: unknown }>("/phones/link", { onRequest: mayAskLink }, (req, reply) => {
-      const { key, allows } = (req.body ?? {}) as { key?: unknown; allows?: unknown };
+      const { key, allows, told } = (req.body ?? {}) as Record<"key" | "allows" | "told", unknown>;
       if (typeof key !== "string" || !KEY.test(key) || typeof allows !== "boolean")
         return reply.code(400).send({ error: "It takes a key that the phone chose, and allows: true or false" });
-      const phone = store.addPhoneByLink(credential(req, "Link")!, key, allows);
+      const phone = store.addPhoneByLink(credential(req, "Link")!, key, allows, toldBy(told));
       if (!phone) return reply.code(410).send(NO_LINK);
       giveCookie(reply, key);
       return reply.code(201).send(phone);
@@ -343,7 +363,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
     /** After a yes, and again in each room where the phone is the camera. */
     app.post<{ Body: unknown }>("/phones/visitor", { onRequest: mayAsk }, async (req, reply) => {
       if (!asks) return reply.code(404).send({ error: "This server doesn't ask visitors" });
-      const { key, room, clientId } = (req.body ?? {}) as { key?: unknown; room?: unknown; clientId?: unknown };
+      const { key, room, clientId, told } = (req.body ?? {}) as Record<"key" | "room" | "clientId" | "told", unknown>;
       if (typeof key !== "string" || !KEY.test(key) || typeof room !== "string" || typeof clientId !== "string")
         return reply.code(400).send({ error: "It takes a key that the phone chose, a room, and its clientId there" });
       if (!hub.isCamera(room.toUpperCase(), clientId))
@@ -351,7 +371,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       const storage = await store.storage(true);
       if (storage !== "ok") return reply.code(507).send({ error: "No room for more", storage });
       if (store.known(key) === null && !mayBeNew(req, reply)) return reply;
-      const added = store.addVisitor(key, room.toUpperCase());
+      const added = store.addVisitor(key, room.toUpperCase(), toldBy(told));
       if (added === "no") return reply.code(403).send({ error: "The owner of this server decides about this phone" });
       if (added === "enough") return tooMany(reply, DAY / 1000, "Enough rooms for today");
       const { isNew, ...phone } = added;
@@ -394,6 +414,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
         gone: store.goneEvenings(),
         phones: phones.filter((p) => !p.visitor),
         link: store.link(),
+        ai: ai ?? null,
         dartsLink: dartsLink && { ...dartsLink, ...store.sessions.progress() },
         dartsRoom: store.sessions.room(),
         // Apart, so that a script or a page from before this never takes one for the owner's.
@@ -461,7 +482,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
     app.get<{ Params: { id: string } }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
       const evening = store.evening(req.params.id);
       if (!evening) return reply.code(404).send({ error: "Evening not found" });
-      const { pictures, logs, session, ...rest } = evening;
+      const { pictures, logs, session, told: _, ...rest } = evening;
       return reply.send({
         ...rest,
         version: store.versionOf(evening.id),

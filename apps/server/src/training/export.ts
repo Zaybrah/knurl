@@ -1,4 +1,4 @@
-import type { TrainingPicture } from "@knurl/protocol/training";
+import { OLD_TEXT, type Told, type TrainingPicture } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
@@ -7,6 +7,8 @@ import type { Streamed, ZipEntry } from "./zip";
 
 export interface StoredPicture extends Pick<TrainingPicture, "board" | "tips" | "moved" | "model" | "app" | "why"> {
   id: string;
+  /** Only of a board session: how large the picture was that it was cut out of. */
+  from?: { width: number; height: number };
   phone: number;
   game: number;
   turn: number;
@@ -65,6 +67,11 @@ export interface StoredEvening {
   visits: StoredVisit[];
   /** Only for a board session. */
   session?: SessionInfo & SessionDetails;
+  /**
+   * To which text somebody said yes, for each picture and part of a log. One that isn't in it is from a phone that the owner
+   * turned on with the code.
+   */
+  told?: Map<string, Told>;
 }
 
 const README = `Training pictures and camera logs from a Knurl server.
@@ -85,6 +92,16 @@ use them only like this:
   - compare two models only on the pictures that are there at that moment
   - in "test-only" scores of visitors can be wrong: correct them before you test. That these are the hard ones is why they
     are kept
+
+WHAT AN AI SERVICE MAY SEE: look at "ai" in the line of each picture and each log, before an AI agent opens the file or it's sent
+to one. People said yes to a text, and not every text named an AI service. visits.jsonl goes with the pictures beside it.
+  ai: "yes": only the companies in "yes" may get it. "not-yet": nobody, until the owner has chosen what it's for. "no": nobody,
+      because the yes was to another text. "ask": it's from a phone that the owner turned on with the private code, so ask the
+      owner first
+  A line without "ai" is from before this was kept, and then no AI service may see it. Fetch that evening again. Nor may one see
+  anything in the folder "visitors", whatever its lines say
+  yes: the text that somebody said yes to, and the companies that it named. {"text": 1, "ai": null} is the one from before this
+  A log has the strictest of all its parts. Someone can have said yes again later: that never counts for what came before it
 
 pictures.jsonl: one line per picture.
   file, phone (A, B, ...), game (1 for the first of the evening) and turn (from 0, over all players)
@@ -120,13 +137,16 @@ visits.jsonl: one line per visit in the score.
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
 
-A board session has two more files. Somebody sent pictures of their own board there, without a game: visits.jsonl is empty.
+A board session has one or two more files. Somebody sent pictures of their own board there, without a game: visits.jsonl is empty.
 session.jsonl: one line. before: that person says that this board was sent before, perhaps with another phone. Then look for
   the other session, and never use one board both for training and for testing. times: how many seconds each part took
-marks.jsonl: one line per turn that was pointed out. NOBODY HAS CHECKED THEM: look at each before you train or test with it.
-  turn: the same number as for the pictures. The pictures have "place": photo-1 to photo-4 (the empty board), before (the
-        empty board from where the phone stands then) and turn-1-1, turn-1-2 and so on, in which turns begin with 1. The phone
-        made one each time that something had changed and was still again. So one can show no new dart, or two
+The pictures have two things more. "place": photo-1 to photo-4 (the empty board, taken by hand), turn-1-0 (the empty board just
+  before the first dart of that turn, from where the phone stands) and turn-1-1, turn-1-2 and so on. In these, turns begin with
+  1. The phone made one each time that something had changed and was still again. So one can show no new dart, or two. The last
+  one of a turn has all its darts. "from": how large the whole picture was that this one is cut out of: what the camera gave
+  then, or the photo.
+marks.jsonl: only when somebody pointed out darts, which the page doesn't ask now. One line per turn. NOBODY HAS CHECKED THEM: look at each before you train or test with it.
+  turn: the same number as for the pictures
   file: the picture in which they were pointed out, the last one of that turn. The ones before it show the same darts, but
         nobody looked there. The phone can have moved a little between them: "board" of each picture says where the board is
   darts: for each, marks: where the person put the point of the dart, in pixels, and "why". Each answer comes after the one
@@ -159,6 +179,13 @@ type Kind = "training" | "test-only" | "visitors";
 const split = (e: StoredEvening, kindOf: (phone: number) => Kind, letterOf: (phone: number) => string) =>
   e.phones.map((phone) => JSON.stringify({ phone: letterOf(phone), folder: kindOf(phone) }));
 
+/** Whether an AI service may see a file. Of visitors only what the owner chose for training or testing, as the text says. */
+const forAi = (yes: Told | undefined, { visitors }: StoredEvening): "yes" | "not-yet" | "no" | "ask" => {
+  if (!yes) return "ask";
+  if (yes.ai === null) return "no";
+  return visitors?.use === "not-yet" ? "not-yet" : "yes";
+};
+
 /** Whether these darts may not be the ones in the pictures: then someone has to look first. */
 function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
   if (!visit.complete || !isDarts(visit.darts)) return true;
@@ -189,12 +216,16 @@ function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
 const sessionLists = ({ marks, before, times }: NonNullable<StoredEvening["session"]>, files: Map<string, string>) =>
   [
     ["session", [JSON.stringify({ before, times })]],
-    [
-      "marks",
-      marks.map(({ turn, place, ...said }) =>
-        JSON.stringify({ turn: turn - 1, file: files.get(place) ?? null, ...said }),
-      ),
-    ],
+    ...(marks.length > 0
+      ? [
+          [
+            "marks",
+            marks.map(({ turn, place, ...said }) =>
+              JSON.stringify({ turn: turn - 1, file: files.get(place) ?? null, ...said }),
+            ),
+          ] as const,
+        ]
+      : []),
   ] as const;
 
 type Read = (id: string) => Promise<Uint8Array | null>;
@@ -244,7 +275,7 @@ export async function* exportEntries(
         if (kindOf(p.phone) !== kind) continue;
         const data = await read(p.id);
         if (!data) continue;
-        const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height } = p;
+        const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height, from } = p;
         const name = letterOf(phone);
         const file = `${String(i + 1).padStart(4, "0")}-game${game}-turn${two(turn)}-${name}-${why}.jpg`;
         yield { name: `${folder}/${file}`, data };
@@ -252,12 +283,27 @@ export async function* exportEntries(
         const info = { file, phone: name, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
         const place = e.session?.places[p.id];
         if (place) files.set(place, file);
+        const yes = e.told?.get(p.id);
         const print = mark && {
           ...(place && { place }),
+          ...(from && { from }),
           ...mark,
           sha256: createHash("sha256").update(data).digest("hex"),
         };
-        lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty", ...print }));
+        lines.push(
+          JSON.stringify({
+            ...info,
+            board,
+            tips,
+            moved,
+            model,
+            app,
+            check: why === "empty",
+            ...print,
+            ai: forAi(yes, e),
+            ...(yes && { yes }),
+          }),
+        );
       }
       const logs: string[] = [];
       for (const { phone, game, parts, lines, leftOut, start } of e.logs) {
@@ -266,7 +312,21 @@ export async function* exportEntries(
         if (!data) continue;
         const file = `log-game${game}-${letterOf(phone)}.jsonl`;
         yield { name: `${folder}/${file}`, data };
-        logs.push(JSON.stringify({ file, phone: letterOf(phone), game, lines, start, leftOut, ...mark }));
+        const told = parts.flatMap((id) => e.told?.get(id) ?? []);
+        const isSame = told.every((t) => t.text === told[0]!.text && t.ai === told[0]!.ai);
+        const yes = told.length === 0 ? undefined : isSame ? told[0] : OLD_TEXT;
+        const info = {
+          file,
+          phone: letterOf(phone),
+          game,
+          lines,
+          start,
+          leftOut,
+          ...mark,
+          ai: forAi(yes, e),
+          ...(yes && { yes }),
+        };
+        logs.push(JSON.stringify(info));
       }
       const visits = e.visits.map((v) => {
         const mine = e.pictures.filter((p) => p.game === v.game && p.turn === v.turn);

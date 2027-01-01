@@ -40,12 +40,12 @@ it("says in plain words what the phone gives, and from how far that is enough", 
     "This phone gives a page 4K, and it's sharper.",
     "Usual picture: 1080 x 1920. Largest: 2160 x 3840.",
     "It shows 1.8 times as much fine detail.",
-    "For the turns, the phone can stand up to about 1.8 metres from the board.",
+    "In a board session, the phone can stand at most about 1.8 metres from the board.",
   ]);
   const only = inWords({ usual, large, sharper: 1.1 });
   expect([only[0], only.at(-1)]).toEqual([
     "This phone gives a page 4K, but it isn't sharper.",
-    "For the turns, the phone can stand up to about 90 cm from the board.",
+    "In a board session, the phone can stand at most about 90 cm from the board.",
   ]);
   expect(inWords({ usual, large, sharper: null })[0]).toContain("couldn't be measured");
   expect(inWords({ usual, large: usual, sharper: null })[0]).toBe(

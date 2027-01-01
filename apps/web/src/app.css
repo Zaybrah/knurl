@@ -15,6 +15,10 @@ a {
 }
 
 /* Shared bits */
+/* A class that says how something is laid out would show it all the same. */
+[hidden] {
+  display: none !important;
+}
 .stack {
   display: grid;
   gap: var(--k-space-3);
@@ -2504,9 +2508,6 @@ button.board-row {
 .the-20__ask {
   display: grid;
   gap: var(--k-space-2);
-}
-.the-20__ask[hidden] {
-  display: none;
 }
 /* The advice stays in its place while someone follows it. */
 .the-20.is-away > :is(.does-it-count, .the-20__ask) {

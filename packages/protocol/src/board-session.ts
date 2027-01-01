@@ -13,17 +13,18 @@ export const BOARD_PICTURE_BYTES = 3_500_000;
 /** The most bytes of one request: the picture and what belongs to it. */
 export const BOARD_REQUEST_BYTES = BOARD_PICTURE_BYTES + 100_000;
 export const BOARD_TURNS = 20;
-/** So long pictures can be made in a session, and after that sent and pointed out. */
+/** So long pictures can be made in a session, and after that sent. */
 export const BOARD_TAKES_MS = 2 * 3_600_000;
 export const BOARD_MARKS_MS = 2 * 24 * 3_600_000;
 
 /** Chosen by the phone, so that it's the same session when the answer got lost and it asks again. */
 export const BoardSessionIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
 /**
- * Which picture of the session it is: a photo of the empty board, the one from where the phone stands then, or one of a turn.
- * The phone makes one whenever something changed and is still again, so it doesn't know how many darts are in it.
+ * Which picture of the session it is: a photo of the empty board, or one of a turn. `turn-3-0` is the empty board just before
+ * the first dart of that turn, from where the phone stands: next to it a dart can be found that is half hidden. The phone
+ * makes the others whenever something changed and is still again, so it doesn't know how many darts are in them.
  */
-export const BoardPlaceSchema = z.string().regex(/^(photo-[1-4]|before|turn-([1-9]|1\d|20)-[1-5])$/);
+export const BoardPlaceSchema = z.string().regex(/^(photo-[1-4]|turn-([1-9]|1\d|20)-[0-5])$/);
 
 const place = z
   .number()
@@ -53,6 +54,8 @@ export const BoardPictureSchema = z.strictObject({
     .nullable(),
   /** What the model took for darts. Nobody in the session hears of it. */
   tips: z.array(z.strictObject({ x: place, y: place, segment: SegmentSchema, confidence })).max(20),
+  /** How large the whole picture was that this one is cut out of: what the camera gave, or the photo. */
+  from: z.strictObject({ width: z.number().int().min(1).max(20_000), height: z.number().int().min(1).max(20_000) }),
   model: ModelFileSchema,
   app: AppVersionSchema,
 });
@@ -108,7 +111,7 @@ export const BoardTimesSchema = z.strictObject({
 });
 export type BoardTimes = z.output<typeof BoardTimesSchema>;
 
-/** The turn of a place, and which picture of it. Null for a picture of the empty board. */
+/** The turn of a place, and which picture of it: 0 is the empty board before it. Null for a photo. */
 export function turnOfPlace(place: string): { turn: number; nth: number } | null {
   const [, turn, nth] = /^turn-(\d+)-(\d)$/.exec(place) ?? [];
   return turn === undefined ? null : { turn: Number(turn), nth: Number(nth) };

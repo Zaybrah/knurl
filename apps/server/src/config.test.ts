@@ -71,5 +71,9 @@ describe("loadConfig", () => {
     expect(visitors({ TRAINING_VISITORS_MAX_MB: "5000" })).toEqual({ maxBytes: 5e9, asks: false });
     expect(loadConfig({}).training?.visitors).toBeUndefined();
     expect(() => loadConfig({ TRAINING_ASK: "true" })).toThrow("TRAINING_ASK needs a TRAINING_CODE");
+    const ai = (TRAINING_AI: string) => loadConfig({ TRAINING_CODE: "x".repeat(20), TRAINING_AI }).training?.ai;
+    expect([ai("  "), ai("One and Another")]).toEqual([undefined, "One and Another"]);
+    for (const wrong of ["true", "1", "a".repeat(201)])
+      expect(() => ai(wrong)).toThrow("TRAINING_AI must be the names");
   });
 });

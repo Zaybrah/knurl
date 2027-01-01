@@ -3,6 +3,7 @@ import { askTraining, TrainingError, trainingExists, type TrainingEvening } from
 import { countWholeView, savedKey, saveKey } from "./phone";
 import {
   codeProblem,
+  aiLines,
   dartsLinkDay,
   diskText,
   eveningMeta,
@@ -11,6 +12,7 @@ import {
   letter,
   linkUntil,
   megabytes,
+  phoneAiLine,
   phoneText,
   pictureText,
   pictures,
@@ -53,12 +55,12 @@ describe("the words on the page", () => {
     });
   });
 
-  it("says of a board session what was sent and how many darts were pointed out", () => {
-    const session = { photos: 4, thrown: 12, turns: 11, darts: 33, before: false };
+  it("says of a board session what was sent", () => {
+    const session = { photos: 4, thrown: 12, before: false };
     const sent = { ...evening, visitors: true as const, phones: [7], session };
     expect(eveningTitle(sent, NOW)).toBe("Board session, Wed 23 December, 20:00");
-    expect(eveningMeta(sent).line).toBe("4 photos · 33 of 36 darts pointed out · 37 MB · phone A");
-    const begun = { photos: 1, thrown: 0, turns: 0, darts: 0, before: true };
+    expect(eveningMeta(sent).line).toBe("4 photos · 12 turns · 37 MB · phone A");
+    const begun = { photos: 1, thrown: 0, before: true };
     expect(eveningMeta({ ...sent, session: begun, going: true }).line).toBe(
       "1 photo · 37 MB · phone A · sent this board before · still going",
     );
@@ -66,9 +68,34 @@ describe("the words on the page", () => {
 
   it("says of the link for everybody until when it works and how far the sessions are", () => {
     expect(dartsLinkDay(at(31, 23), NOW)).toBe("Thu 31 December");
-    const link = { token: "x", until: 0, most: 30, used: 9, complete: 5, unfinished: 1, busy: 1, nothing: 2 };
-    expect(sessionsText(link)).toBe("5 complete · 1 without all darts pointed out · 1 busy · 2 sent nothing");
-    expect(sessionsText({ ...link, complete: 0, unfinished: 0, busy: 0, nothing: 0 })).toBe("");
+    const link = { token: "x", until: 0, most: 30, used: 8, complete: 5, busy: 1, nothing: 2 };
+    expect(sessionsText(link)).toBe("5 sent · 1 busy · 2 sent nothing");
+    expect(sessionsText({ ...link, complete: 0, busy: 0, nothing: 0 })).toBe("");
+  });
+
+  it("says whether an AI service may see it, by what people said yes to and what it's for", () => {
+    const told = { ai: ["One and Another"], all: true, own: false };
+    expect(aiLines({ told, use: "training" })).toEqual(["AI may see it: One and Another"]);
+    // Of a friend's phone nothing is chosen for an evening.
+    expect(aiLines({ told })).toEqual(["AI may see it: One and Another"]);
+    expect(aiLines({ told, use: "not-yet" })).toEqual(["AI may see it once you choose what it's for: One and Another"]);
+    const old = "AI may not see it: the yes was to a text without these names";
+    expect(aiLines({ told: { ai: [], all: false, own: false }, use: "testing" })).toEqual([old]);
+    expect(aiLines({ told: { ...told, all: false }, use: "testing" })).toEqual([
+      "AI may see only a part of it: the download says which pictures",
+    ]);
+    const own = "AI may see it if you say so: you turned on this phone yourself";
+    expect([aiLines({}), aiLines({ told: { ...told, own: true } })]).toEqual([
+      [own],
+      ["AI may see it: One and Another", own],
+    ]);
+    const phone = { link: false, visitor: true as const };
+    expect([
+      phoneAiLine({ link: false }),
+      phoneAiLine({ ...phone, yes: { text: 2, ai: "One" } }),
+      phoneAiLine({ ...phone, yes: { text: 1, ai: null } }),
+      phoneAiLine(phone),
+    ]).toEqual([own, "AI may see it: One", old, null]);
   });
 
   it("says when more sessions are chosen than fit on the server", () => {
@@ -234,6 +261,14 @@ describe("the words on the page", () => {
       whole: false,
     };
     expect(pictureText(p, { ...theirs, games: 1 }).line).toBe("Phone A · visit 12 · 20:34");
+    const places = ["photo-2", "turn-2-0", "turn-12-1"].map((place) =>
+      pictureText({ ...p, place }, { ...theirs, games: 1 }),
+    );
+    expect(places.map((t) => t.line)).toEqual([
+      "Phone A · Photo 2 · 20:34",
+      "Phone A · Turn 2, empty board · 20:34",
+      "Phone A · Turn 12, picture 1 · 20:34",
+    ]);
     const thrown = [{ segment: "S20" }, { segment: "MISS" }, { segment: "MISS", auto: true }] as const;
     expect(scoreText([...thrown])).toBe("Score of the whole turn: S20 · Miss");
     expect(scoreText({ total: 45, darts: 3 })).toBe("Score of the whole turn: 45 in all");
@@ -281,7 +316,7 @@ describe("the words on the page", () => {
     );
     const own = of({ tests: [4], marked: [4] });
     expect(whyNotFor("training", own, NOW)).toBe(
-      "Phone A is one of your own, and only for testing, so nothing from it goes into a training. You can only change that under Your phones.",
+      "You turned on phone A yourself, and it's only for testing, so nothing from it goes into a training. You can only change that under Your phones.",
     );
     // Also after For testing was chosen here: then the games on it would be trained on.
     expect(whyNotFor("training", of({ use: "testing", tests: [4], marked: [4] }), NOW)).toBe(
@@ -291,7 +326,7 @@ describe("the words on the page", () => {
     const open = of({ open: [4] });
     expect(whyNotFor("training", open, NOW)).toBeNull();
     expect(whyNotFor("testing", open, NOW)).toBe(
-      'Phone A is one of your own, and the games on it can be used for training. To use this for testing, first choose "Only for testing" under Your phones.',
+      'You turned on phone A yourself, and the games on it can be used for training. To use this for testing, first choose "Only for testing" under Your phones.',
     );
     const both = of({ tests: [4], trained: [{ phone: 9, at: at(3, 20) }] }, [4, 9]);
     expect(whyNotFor("training", both, NOW)).toBe("Phone A is for testing, so nothing from it goes into a training.");

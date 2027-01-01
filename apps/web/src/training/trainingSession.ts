@@ -20,6 +20,7 @@ export function trainingSession(room: string, logging: (on: boolean) => void): T
     shelf: storedShelf(),
     key: () => savedKey()?.key ?? null,
     deletes: savedKey()?.deletes ?? 0,
+    told: savedKey()?.told,
     onDeletes: (deletes) => {
       saveDeletes(deletes);
       // Lines from before the delete would go along with the new number, and the server couldn't see that.

@@ -8,6 +8,7 @@ import {
   unpackBoardPicture,
   type BoardPicture,
 } from "@knurl/protocol/board-session";
+import { toldBy } from "@knurl/protocol/training";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { addressKey } from "../address";
 import { clearCookie, giveCookie } from "./cookie";
@@ -97,7 +98,7 @@ export function boardSessionRoutes(app: FastifyInstance, o: Routes): void {
   );
   /** After a yes. The phone chose the key and the session itself, so it can ask again when the answer got lost. */
   app.post<{ Body: unknown }>("/sessions", { onRequest: withLink }, async (req, reply) => {
-    const { key, session, before } = (req.body ?? {}) as Record<"key" | "session" | "before", unknown>;
+    const { key, session, before, told } = (req.body ?? {}) as Record<"key" | "session" | "before" | "told", unknown>;
     const id = BoardSessionIdSchema.safeParse(session);
     if (typeof key !== "string" || !KEY.test(key) || !id.success || typeof before !== "boolean")
       return reply.code(400).send({ error: "It takes a key and a session that the phone chose, and before" });
@@ -106,7 +107,7 @@ export function boardSessionRoutes(app: FastifyInstance, o: Routes): void {
     // Of one that began already each picture hears it by itself.
     if (sessions.room() < BOARD_PICTURE_BYTES && !sessions.of(store.known(key)?.id ?? -1).some((s) => s.id === id.data))
       return reply.code(507).send({ error: "No room for more", storage: "full" });
-    const begun = sessions.begin(o.credential(req, "Link")!, key, { id: id.data, before });
+    const begun = sessions.begin(o.credential(req, "Link")!, key, { id: id.data, before, told: toldBy(told) });
     if (begun === "closed") return reply.code(410).send(NO_LINK);
     if (begun === "no") return reply.code(403).send({ error: "The owner of this server decides about this phone" });
     if (begun === "taken") return reply.code(409).send({ error: "Choose another session" });

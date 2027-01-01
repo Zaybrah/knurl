@@ -16,6 +16,7 @@ const noProblems = async (page: Page, state: string) => {
     state,
   ).toEqual([]);
 };
+const AI = "Factory and Anthropic";
 const PLAYS = { type: "game.start", config: { kind: "x01", players: ["Annemarie"], startScore: 501 } };
 type Phone = Awaited<ReturnType<typeof trainingPhone>>;
 
@@ -47,7 +48,7 @@ const theirs = async () => {
 test.describe("asking a visitor", () => {
   let server: Awaited<ReturnType<typeof trainingServer>>;
   test.beforeEach(async () => {
-    server = await trainingServer(2000, { TRAINING_ASK: "true" });
+    server = await trainingServer(2000, { TRAINING_ASK: "true", TRAINING_AI: AI });
   });
   test.afterEach(() => server.stop());
 
@@ -64,10 +65,17 @@ test.describe("asking a visitor", () => {
     const [a, b] = [(await yes!.boundingBox())!, (await no!.boundingBox())!];
     expect([a.width, a.height, a.y]).toEqual([b.width, b.height, b.y]);
     await question(p).scrollIntoViewIfNeeded();
+    await expect(question(p)).toContainText(`So they also go to the makers of that service: ${AI}.`);
     await noProblems(p.camera, "question");
     await shot(p.camera, "question-320");
+    // From its title to its buttons it's on a small screen at once.
+    const end = (await no!.boundingBox())!;
+    expect(end.y + end.height - (await question(p).getByRole("heading").boundingBox())!.y).toBeLessThan(568);
     const details = question(p).getByText("What is saved, who sees it and how long");
     await details.click();
+    await expect(question(p)).toContainText(
+      `the owner of this server, ${AI}. We don't know how long copies stay there`,
+    );
     await details.evaluate((e) => e.scrollIntoView());
     await noProblems(p.camera, "details");
     await shot(p.camera, "details-320");
@@ -91,9 +99,12 @@ test.describe("asking a visitor", () => {
     await settings(p);
     await expect(toggle(p)).not.toBeChecked();
     await p.camera.getByTestId("training-panel").evaluate((e) => e.scrollIntoView());
+    await expect(p.camera.getByTestId("training-panel")).toContainText(`they also go to ${AI}.`);
     await shot(p.camera, "switch-off-320");
+    const yes2 = p.camera.waitForRequest((r) => r.url().endsWith("/phones/visitor"));
     await toggle(p).check();
-    await expect.poll(() => p.asked).toContain("POST /phones/visitor");
+    // What stood there goes along with it.
+    expect((await yes2).postDataJSON()).toMatchObject({ told: { text: 2, ai: AI } });
     await p.remote(PLAYS);
     await expect(p.camera.getByTestId("saving-pictures")).toHaveText("Saving pictures");
     await expect
@@ -164,7 +175,9 @@ test.describe("asking a visitor", () => {
     expect((await theirs()).pictures).toHaveLength(1);
     await p.camera.unroute(DELETE);
     await p.camera.getByRole("button", { name: "Try again" }).click();
-    await expect(p.camera.getByText("Everything from it is deleted from the server.")).toBeVisible();
+    await expect(
+      p.camera.getByText(`Everything from it is deleted from the server. Copies at ${AI} aren't deleted.`),
+    ).toBeVisible();
     expect((await theirs()).pictures).toEqual([]);
     expect(await p.ctx.cookies(`${TRAINING_URL}/api/training`)).toEqual([]);
     await p.ctx.close();

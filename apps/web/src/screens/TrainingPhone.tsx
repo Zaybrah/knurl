@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "wouter";
 import { CopyLink } from "../components/CopyLink";
-import { TrainingAbout } from "../components/TrainingAbout";
+import { TrainingAbout, WhoElse } from "../components/TrainingAbout";
 import { NotFound } from "../components/NotFound";
 import { isInsideApp } from "../insideApp";
 import {
@@ -24,6 +24,7 @@ import {
 import { ONLY_TESTS } from "../training/onlyTests";
 import { offKey, savedKey, turnedOff, type OffKey } from "../training/phone";
 import { askTraining, TrainingError, trainingExists, type OwnPhone } from "../training/trainingApi";
+import { copiesStay, toldWith, useWhoSees, type Ai } from "../training/whoSees";
 import { outcome } from "../training/words";
 import { trialUntil } from "../components/TrialLine";
 import { TRIAL } from "../trialModel";
@@ -33,13 +34,13 @@ import "./training.css";
 
 /** For a phone that isn't the owner's: he has nothing to do with turning it on. */
 const TURN_ON = "You can turn it on under Camera settings, on the camera page.";
-const CHANGE =
-  "You can change this at any time. But copies on the owner's computer follow later, and what the camera has already learned stays.";
+const change = (ai: Ai) =>
+  `You can change this at any time. But copies on the owner's computer follow later, copies ${ai === null ? "that others have" : `at ${ai}`} don't change, and what the camera has already learned stays.`;
 
 type State =
   | { is: "opening" | "no-training" | "old-link" | "no-link" | "can-turn-on" | "on-a-pc" | "declined" }
-  /** It was on before: its user stopped it, or the owner of the server `removed` it. */
-  | { is: "off"; removed: boolean; visitor: boolean; left: Exclude<Left, "unknown"> }
+  /** It was on before: its user stopped it, or the owner of the server `removed` it. `named`: AI services were, before its yes. */
+  | { is: "off"; removed: boolean; visitor: boolean; named: boolean; left: Exclude<Left, "unknown"> }
   | { is: "deleted"; copies: boolean }
   /** `tooMany`: the server said no, because this phone asked too often. */
   | { is: "not-deleted"; tooMany?: boolean }
@@ -91,7 +92,7 @@ async function whenOff(off: OffKey): Promise<State> {
   const left = await leftOf(off);
   return left === "unknown"
     ? { is: "not-known" }
-    : { is: "off", removed: off.removed === true, visitor: off.visitor === true, left };
+    : { is: "off", removed: off.removed === true, visitor: off.visitor === true, named: off.ai === true, left };
 }
 
 /**
@@ -102,6 +103,7 @@ export default function TrainingPhone() {
   const [state, setState] = useState<State>({ is: "opening" });
   /** Someone did something, so the title gets the focus. Not when the page opens. */
   const [acted, setActed] = useState(0);
+  const ai = useWhoSees();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     let live = true;
@@ -122,7 +124,7 @@ export default function TrainingPhone() {
     setActed((n) => n + 1);
   };
 
-  if (state.is === "opening") return <main className="phone" aria-busy="true" />;
+  if (state.is === "opening" || ai === undefined) return <main className="phone" aria-busy="true" />;
   if (state.is === "no-training") return <NotFound />;
   const heading = (text: string) => (
     <h1 className="phone-title" tabIndex={-1} ref={title}>
@@ -146,14 +148,14 @@ export default function TrainingPhone() {
       return (
         <main className="phone training training-text">
           {heading(TITLE)}
-          <Asks token={state.token} tries={state.tries} onDone={go} />
+          <Asks token={state.token} tries={state.tries} ai={ai} onDone={go} />
         </main>
       );
     case "on":
       return (
         <main className="phone training training-text">
           {heading(savedKey()?.saving === false ? "Saving is off" : "This phone is on")}
-          <IsOn phone={state.phone} offers={state.offers === true} onDone={go} />
+          <IsOn phone={state.phone} offers={state.offers === true} ai={ai} onDone={go} />
         </main>
       );
     case "old-link":
@@ -165,17 +167,17 @@ export default function TrainingPhone() {
         home,
       );
     case "can-turn-on":
-      return page("This phone is off", <p key="text">{TURN_ON}</p>, <TrainingAbout key="about" />, home);
+      return page("This phone is off", <p key="text">{TURN_ON}</p>, <TrainingAbout key="about" ai={ai} />, home);
     case "on-a-pc":
       return page(TITLE, <p key="text">Open this link on the phone that you use as the camera.</p>);
     case "declined":
       return page(TITLE, <p key="text">Nothing was turned on. You can close this page.</p>);
     case "off":
-      return page("This phone is off", <IsOff key="off" {...state} home={home} onDone={go} />);
+      return page("This phone is off", <IsOff key="off" {...state} ai={ai} home={home} onDone={go} />);
     case "deleted":
       return page(
         "This phone is off",
-        <p key="text">Everything from it is deleted from the server.</p>,
+        <p key="text">Everything from it is deleted from the server. {copiesStay(ai)}</p>,
         state.copies && (
           <p key="copies">
             The owner can still have copies on a computer. Copies that are fetched automatically go the next time that
@@ -200,11 +202,11 @@ export default function TrainingPhone() {
 }
 
 /** `what` goes from the server at once. */
-const Deleting = ({ what }: { what: string }) => (
+const Deleting = ({ what, ai }: { what: string; ai: Ai }) => (
   <p>
     <b>Deleting</b> removes {what} from the server at once. The owner can also have copies on a computer. Copies that
     are fetched automatically go the next time that happens, others only when the owner deletes them. If you allowed
-    training, what the camera has already learned stays.
+    training, what the camera has already learned stays. {copiesStay(ai)}
   </p>
 );
 
@@ -212,7 +214,7 @@ const Deleting = ({ what }: { what: string }) => (
 const NEW_MODEL =
   "That's the part that counts your darts. It can miss a dart that lands close beside another one, so check every turn. You can go back between games, under Camera settings.";
 
-function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone: (next: State) => void }) {
+function Asks({ token, tries, ai, onDone }: { token: string; tries: boolean; ai: Ai; onDone: (next: State) => void }) {
   const [allows, setAllows] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -221,7 +223,7 @@ function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone:
     setBusy(true);
     setProblem(null);
     try {
-      const { key } = await turnOnByLink(token, allows);
+      const { key } = await turnOnByLink(token, allows, toldWith(ai));
       if (tries) startTrial();
       else endTrial();
       // The link is used up, so it has no place in the address or the history any more.
@@ -274,14 +276,16 @@ function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone:
       <section className="stack">
         <h2>Who can see it</h2>
         <p>
-          It goes to {location.host}. Only someone with the private code of this server can see it. It isn't published.
+          It goes to {location.host}. Someone with the private code of this server can see it. The owner doesn't publish
+          it.
         </p>
+        <WhoElse ai={ai} />
       </section>
       <section className="stack">
         <h2>How long</h2>
         <p>
-          Until you or the owner deletes it. You can stop and delete everything from this phone at any time. The owner
-          can also have copies on a computer. Those aren't deleted at once.
+          On this server until you or the owner deletes it. You can stop at any time, and delete everything from this
+          phone there. The owner can also have copies on a computer. Those aren't deleted at once. {copiesStay(ai)}
         </p>
       </section>
       <p>
@@ -292,7 +296,8 @@ function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone:
         <input type="checkbox" checked={allows} disabled={busy} onChange={(e) => setAllows(e.target.checked)} />
         <span>
           <b>My pictures and logs may also be used to train the camera.</b> Without this, they are only used to test it.{" "}
-          {CHANGE}
+          {ai === null ? "The owner can show them to others either way." : "An AI service can look at them either way."}{" "}
+          {change(ai)}
         </span>
       </label>
       {(offKey() || savedKey()) && (
@@ -322,7 +327,17 @@ function Asks({ token, tries, onDone }: { token: string; tries: boolean; onDone:
   );
 }
 
-function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boolean; onDone: (next: State) => void }) {
+function IsOn({
+  phone,
+  offers,
+  ai,
+  onDone,
+}: {
+  phone: OwnPhone | null;
+  offers: boolean;
+  ai: Ai;
+  onDone: (next: State) => void;
+}) {
   const [trial, setTrial] = useState(nextTrial);
   const [allows, setAllows] = useState(phone?.allows ?? false);
   const [busy, setBusy] = useState(false);
@@ -352,7 +367,7 @@ function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boole
   const remove = async () => {
     const question =
       "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.";
-    if (!confirm(question)) return;
+    if (!confirm(`${question} ${copiesStay(ai)}`)) return;
     setBusy(true);
     onDone(await afterDelete());
   };
@@ -393,7 +408,7 @@ function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boole
         <li>It uses data. Play on Wi-Fi if yours is limited.</li>
         <li>To stop or delete: come back to this page, or open Camera settings on the camera page.</li>
       </ul>
-      {savedKey()?.visitor && <TrainingAbout />}
+      {savedKey()?.visitor && <TrainingAbout ai={ai} />}
       {trial && !trial.failed && (
         <p role="status" ref={tries} tabIndex={-1}>
           <b>It tries a new camera model until {trialUntil(trial.until)}.</b> {NEW_MODEL}
@@ -403,7 +418,7 @@ function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boole
         <label className="training-check training-check--long">
           <input type="checkbox" checked={allows} disabled={busy} onChange={(e) => void allow(e.target.checked)} />
           <span>
-            <b>My pictures and logs may also be used to train the camera.</b> {CHANGE}
+            <b>My pictures and logs may also be used to train the camera.</b> {change(ai)}
           </span>
         </label>
       )}
@@ -418,7 +433,7 @@ function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boole
           Stop
         </Button>
       </div>
-      <Deleting what="everything of this phone" />
+      <Deleting what="everything of this phone" ai={ai} />
       <div className="stack">
         <Button variant="danger" disabled={busy} onClick={() => void remove()}>
           Stop and delete everything
@@ -431,10 +446,12 @@ function IsOn({ phone, offers, onDone }: { phone: OwnPhone | null; offers: boole
 function IsOff({
   removed,
   visitor,
+  named,
   left,
+  ai,
   home,
   onDone,
-}: Omit<Extract<State, { is: "off" }>, "is"> & { home: ReactNode; onDone: (next: State) => void }) {
+}: Omit<Extract<State, { is: "off" }>, "is"> & { ai: Ai; home: ReactNode; onDone: (next: State) => void }) {
   const [busy, setBusy] = useState(false);
   const during = (work: () => Promise<State>) => {
     setBusy(true);
@@ -448,7 +465,7 @@ function IsOff({
       left === "copies"
         ? "Delete the copies that were fetched automatically? They go the next time that happens. This can't be undone."
         : "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once.";
-    if (confirm(question)) during(afterDelete);
+    if (confirm(`${question} ${copiesStay(ai)}`)) during(afterDelete);
   };
   return (
     <>
@@ -464,17 +481,18 @@ function IsOff({
             <b>Your earlier pictures and logs are still on the server,</b> until you or the owner deletes them
             {visitor && ", for a year at most"}.
           </p>
-          <Deleting what="them" />
+          <Deleting what="them" ai={ai} />
         </>
       )}
       {left === "copies" && (
         <p>
           Nothing from this phone is on the server any more, but the owner can still have copies on a computer.{" "}
           <b>Deleting</b> removes the ones that are fetched automatically, the next time that happens. Others only go
-          when the owner deletes them. If you allowed training, what the camera has already learned stays.
+          when the owner deletes them. If you allowed training, what the camera has already learned stays.{" "}
+          {copiesStay(ai)}
         </p>
       )}
-      {left === "nothing" && <p>Nothing from this phone is on the server any more.</p>}
+      {left === "nothing" && <p>Nothing from this phone is on the server any more.{named && ` ${copiesStay(ai)}`}</p>}
       {left === "no-answer" && (
         <Banner tone="bad">
           The server didn't answer, so this page can't tell whether anything from this phone is still there. Try again.

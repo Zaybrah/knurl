@@ -141,6 +141,12 @@ export interface DetectorOptions {
    * detect() stateless: each result depends only on the frame passed in.
    */
   trackBoard?: boolean;
+  /**
+   * The copy of a video's frame, which it looks at, has a short side of at most so many pixels. All positions are in that
+   * copy, as `frame` says. For a video that is larger than the model needs: a copy of 4K takes 33 MB. Without it the copy is
+   * as large as the frame.
+   */
+  keepAtMost?: number;
   /** Run the model once on a blank image during create() so the first detect() is fast. Default true. */
   warmup?: boolean;
 }
@@ -247,6 +253,7 @@ export class Detector {
   private calThreshold: number;
   private maxDarts: number;
   private trackBoard: boolean;
+  private keepAtMost = Infinity;
 
   private constructor(
     ort: typeof OrtNs,
@@ -275,7 +282,7 @@ export class Detector {
 
   static async create(o: DetectorOptions): Promise<Detector> {
     const { session, backend, size } = await open(o);
-    return new Detector(
+    const detector = new Detector(
       o.ort,
       session,
       backend,
@@ -285,6 +292,8 @@ export class Detector {
       o.maxDarts ?? 3,
       o.trackBoard ?? false,
     );
+    detector.keepAtMost = o.keepAtMost ?? Infinity;
+    return detector;
   }
 
   /**
@@ -577,8 +586,10 @@ export class Detector {
 
   /** The frame itself, or a copy when its picture can change while the model runs. */
   private keep(frame: Frame): Frame {
-    const { width, height } = frameSize(frame);
-    if (!canChange(frame) || !width || !height) return frame;
+    const size = frameSize(frame);
+    if (!canChange(frame) || !size.width || !size.height) return frame;
+    const scale = Math.min(1, this.keepAtMost / Math.min(size.width, size.height));
+    const [width, height] = [Math.round(size.width * scale), Math.round(size.height * scale)];
     this.kept ??= newCanvas(width, height);
     if (this.kept.width !== width || this.kept.height !== height) Object.assign(this.kept, { width, height });
     const context: Context2D | null = this.kept.getContext("2d");

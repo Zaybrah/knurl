@@ -9,6 +9,8 @@ describe("client error reports", () => {
     ["/training", "/training"],
     ["/training/phone", "/training/phone"],
     ["/training/phone/x", "other"],
+    ["/send-darts", "/send-darts"],
+    ["/camera-test", "/camera-test"],
     ["/r/K7QP2M", "/r/:code"],
     ["/r/K7QP2M/scoreboard", "/r/:code/scoreboard"],
     ["/r/k7qp2m/remote/", "/r/:code/remote"],
@@ -28,6 +30,9 @@ describe("client error reports", () => {
   it("leaves nothing of the link to a match or the key of a board, which stand behind the #", () => {
     const text = "at https://knurl.example/m/K7QP2M#se-cret_1 (/r/K7QP2M#se-cret_2) '/r/K7QP2M/remote?x=1#se-cret_3'";
     expect(scrubPaths(text)).toBe("at https://knurl.example/m/:code (/r/:code) '/r/:code/remote'");
+    expect(scrubPaths("at https://knurl.example/send-darts#se-cret_4, '/training/phone#se-cret_5.trial'")).toBe(
+      "at https://knurl.example/send-darts '/training/phone'",
+    );
     // That is how React names its errors.
     expect(scrubPaths("Minified React error #418")).toBe("Minified React error #418");
   });

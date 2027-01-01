@@ -5,7 +5,7 @@
   "url": "https://github.com/Zaybrah/knurl/releases/download/model-v0.5.0/knurl-darts-0.5.0.onnx",
   "sha256": "153482f73060844b5c38f2a863914d75a46c7541d494e01179569c8dbec49327",
   "bytes": 12488598,
-  "status": "experimental: 679 of 970 made-up darts correct on photos of 14 real boards it wasn't trained on; 61 of 74 darts correct on 27 photos of one real board with real darts, with a mistake in 13 of 26 turns; 263 of 282 on pictures that a phone saved in two games at that board; 95.8% on the DeepDarts test photos",
+  "status": "experimental: 702 of 970 made-up darts correct on photos of 14 real boards it wasn't trained on; 61 of 74 darts correct on 27 photos of one real board with real darts, with a mistake in 13 of 26 turns; 263 of 282 on pictures that a phone saved in two games at that board; 95.8% on the DeepDarts test photos",
   "license": "CC-BY-SA-4.0",
   "trainingData": "William McNally (2021), \"DeepDarts Dataset\", IEEE DataPort, DOI 10.21227/05e7-xs69, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); pictures of made-up boards by the Knurl project; and photos of real boards by Ercan Akyürek (DartScribe, CC BY-SA 4.0, https://huggingface.co/datasets/geforcefan/dartscribe) and others, named in https://github.com/Zaybrah/knurl/blob/main/docs/model-credits.md",
   "input": { "name": "image", "shape": [1, 3, 640, 640], "type": "float32 RGB in [0, 1]" },

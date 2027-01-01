@@ -1,6 +1,8 @@
+import type { Told } from "@knurl/protocol/training";
 import {
   answered,
   emptyWaiting,
+  isSendingDarts,
   offKey,
   saveKey,
   savedKey,
@@ -85,7 +87,7 @@ export async function turnOnByCode(code: string): Promise<TrainingKey> {
  * Turns this phone on. It makes its own key and keeps that before it asks. So when the answer gets lost, also after a
  * reload, it asks again with the same key, and the server knows that it is the same phone.
  */
-export async function turnOnByLink(token: string, allows: boolean): Promise<TrainingKey> {
+export async function turnOnByLink(token: string, allows: boolean, told: Told): Promise<TrainingKey> {
   const now = savedKey();
   // A visitor's phone becomes one of the owner's, and has to stay the same phone: also what it sent before is its own.
   const before = now?.visitor
@@ -106,7 +108,7 @@ export async function turnOnByLink(token: string, allows: boolean): Promise<Trai
   }
   let answer: { id: number; deletes: number };
   try {
-    answer = await askTraining({ link: token }, "POST", "/phones/link", { key, allows });
+    answer = await askTraining({ link: token }, "POST", "/phones/link", { key, allows, told });
   } catch (e) {
     const { problem } = e instanceof TrainingError ? e : { problem: "failed" as const };
     if (problem === "gone") localStorage.removeItem(ASKED);
@@ -114,7 +116,7 @@ export async function turnOnByLink(token: string, allows: boolean): Promise<Trai
       problem === "gone" || problem === "too-many" ? problem : problem === "offline" ? "no-answer" : "failed",
     );
   }
-  const next: TrainingKey = { id: answer.id, key, saving: true, logs: true, deletes: answer.deletes, link: true };
+  const next: TrainingKey = { id: answer.id, key, saving: true, logs: true, deletes: answer.deletes, link: true, told };
   if (!saveKey(next)) throw new LinkError("nothing-kept");
   localStorage.removeItem(ASKED);
   saveOff(null);
@@ -127,7 +129,7 @@ export async function turnOnByLink(token: string, allows: boolean): Promise<Trai
  * After a yes on the camera page: turns this phone on, which is the camera in this room. As with a link it keeps its key
  * before it asks. Fails with a TrainingError, and then nothing is on.
  */
-export async function turnOnAsVisitor(room: string, clientId: string): Promise<TrainingKey> {
+export async function turnOnAsVisitor(room: string, clientId: string, told: Told): Promise<TrainingKey> {
   // The browser may have thrown away what was kept here. With a new key it could never delete what it sent before.
   if (!offKey()) await fromCookie();
   const before = await keyFromBefore();
@@ -139,8 +141,8 @@ export async function turnOnAsVisitor(room: string, clientId: string): Promise<T
   } catch {
     throw new TrainingError("failed");
   }
-  const { id, deletes } = await enterRoom(key, room, clientId);
-  const next: TrainingKey = { id, key, saving: true, logs: true, deletes, visitor: true };
+  const { id, deletes } = await enterRoom(key, room, clientId, told);
+  const next: TrainingKey = { id, key, saving: true, logs: true, deletes, visitor: true, told };
   if (!saveKey(next)) throw new TrainingError("failed");
   localStorage.removeItem(ASKED);
   saveOff(null);
@@ -148,9 +150,29 @@ export async function turnOnAsVisitor(room: string, clientId: string): Promise<T
   return next;
 }
 
-/** A visitor's phone may only send from a room where the server has seen it as the camera. */
-export const enterRoom = (key: string, room: string, clientId: string) =>
-  askTraining<{ id: number; deletes: number }>(null, "POST", "/phones/visitor", { key, room, clientId });
+/**
+ * After a yes to a board session: the key that this phone had, or a new one. It is only kept as one that is off: that yes is
+ * no yes to saving pictures in games. With it the phone can always delete.
+ */
+export async function keyForSession(): Promise<string> {
+  const mine = savedKey();
+  if (mine) return mine.key;
+  // The browser may have thrown away what was kept here. With a new key it could never delete what it sent before.
+  if (!offKey()) await fromCookie();
+  const before = await keyFromBefore();
+  if (before !== null) return before;
+  const key = newKey();
+  saveOff({ key, visitor: true });
+  if (offKey()?.key !== key) throw new LinkError("nothing-kept");
+  return key;
+}
+
+/**
+ * A visitor's phone may only send from a room where the server has seen it as the camera. `told`: what its yes was to. When
+ * the server knows something else, or nothing is said, it takes it for the old text.
+ */
+export const enterRoom = (key: string, room: string, clientId: string, told: Told | undefined) =>
+  askTraining<{ id: number; deletes: number }>(null, "POST", "/phones/visitor", { key, room, clientId, told });
 
 /**
  * For a phone that has nothing here: asks the server for the key in its cookie. That only makes it a phone that is off, with
@@ -191,8 +213,8 @@ export async function leftOf({ key, link, visitor }: OffKey): Promise<Left> {
     const { on, server, copies } = await askTraining<Record<"on" | "server" | "copies", boolean>>(
       ...([{ key }, "GET", "/phone/left"] as const),
     );
-    // It never heard that this phone was stopped.
-    if (on) await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
+    // It never heard that this phone was stopped. One that sends pictures of its board is on for that.
+    if (on && !isSendingDarts()) await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
     if (server || copies) return server ? "server" : "copies";
     saveOff(null);
     return "nothing";

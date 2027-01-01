@@ -330,7 +330,7 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 { "type": "welcome", "protocol": 4, "room": "K7QP2M", "clientId": "c_3f9a", "role": "remote" }
 ```
 
-`"video": true` is in it when this server passes on [`video.signal`](#videosignal). For a camera, `"asksPictures": { "room": true }` can be in it: Knurl's own camera page may then ask whether the phone's pictures may train and test the camera model. Other cameras don't need it.
+`"video": true` is in it when this server passes on [`video.signal`](#videosignal). For a camera, `"asksPictures": { "room": true }` can be in it: Knurl's own camera page may then ask whether the phone's pictures may train and test the camera model. `"ai"` in it names the AI services that look at them too. Other cameras don't need it.
 
 ### `members`
 

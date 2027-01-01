@@ -1,4 +1,4 @@
-import type { TrainingReason } from "@knurl/protocol/training";
+import type { Told, TrainingReason } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
 
 /** GET /api/training, asked with the private code. */
@@ -17,6 +17,8 @@ export interface TrainingOverview {
    * the new camera model in it.
    */
   link: { until: number; tries: boolean } | null;
+  /** The AI services that may look at pictures and logs, as the owner named them. Null without any. */
+  ai?: string | null;
   /** For everybody who wants to send pictures of their own board. The owner can see it again for as long as it works. */
   dartsLink?: DartsLink | null;
   /** How many bytes can still come in with that link, or with a new one. */
@@ -31,12 +33,8 @@ export interface DartsLink {
   /** For how many sessions it is, and how many began. */
   most: number;
   used: number;
-  /**
-   * `unfinished`: without all darts pointed out. `busy`: they can still throw. `nothing`: there is nothing of it, and nothing
-   * can come any more.
-   */
+  /** `complete`: something was sent, and their time is over. `busy`: it isn't over. `nothing`: there is nothing of it. */
   complete: number;
-  unfinished: number;
   busy: number;
   nothing: number;
 }
@@ -74,11 +72,13 @@ export interface TrainingEvening {
   /** Not of the owner's phones. `use`: what he chose for it after looking at it. */
   visitors?: true;
   use?: Use;
+  /** Somebody sent pictures of their own board. `thrown`: turns with pictures. `before`: this board was sent before. */
+  session?: { photos: number; thrown: number; before: boolean };
   /**
-   * Somebody sent pictures of their own board. `thrown`: turns with pictures, `turns`: those of which the darts were pointed
-   * out, and `darts`: how many. `before`: this board was sent before.
+   * What somebody else than the owner said yes to. `ai`: the companies that were named before it, `all`: for all there is of
+   * theirs, and `own`: some of it is from a phone that the owner turned on himself. Absent when all of it is.
    */
-  session?: { photos: number; thrown: number; turns: number; darts: number; before: boolean };
+  told?: { ai: string[]; all: boolean; own: boolean };
   going: boolean;
   /** `changed`: a picture or a change of the score came after the last download. */
   downloaded: "yes" | "changed" | "no";
@@ -101,6 +101,8 @@ export interface TrainingPhone {
   visitor?: true;
   /** One of its evenings as a visitor is for testing, and then all of the phone is. */
   tests?: true;
+  /** What its user said yes to, for games. */
+  yes?: Told;
 }
 
 /** What a phone hears about itself. */
@@ -143,6 +145,8 @@ export interface EveningPictures {
   /** As they are in the score now. */
   visits: { game: number; turn: number; darts: Turn }[];
   pictures: PictureInfo[];
+  /** Somebody sent pictures of their own board. */
+  session?: object;
 }
 
 export interface PictureInfo {
@@ -154,8 +158,13 @@ export interface PictureInfo {
   turn: number;
   why: TrainingReason;
   takenAt: number;
-  /** The board wasn't found, so it is the whole middle of the camera's view: check it for people. */
+  /**
+   * The board wasn't found, so it is the whole middle of the camera's view: check it for people. In a board session it's a
+   * photo in which a person put the square around the board.
+   */
   whole: boolean;
+  /** Only in a board session: "photo-1", or "turn-2-0" (the empty board before that turn), "turn-2-1" and so on. */
+  place?: string;
 }
 
 /**

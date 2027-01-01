@@ -1,3 +1,4 @@
+import type { Told } from "@knurl/protocol/training";
 import { done } from "../browserStore";
 
 export const KEY = "knurl.training";
@@ -18,6 +19,10 @@ export interface TrainingKey {
   link?: boolean;
   /** Its own user turned it on, on the camera page. */
   visitor?: boolean;
+  /** What the page told before the yes of its user. Absent after a yes to the text from before that was kept. */
+  told?: Told;
+  /** Its user said yes to a board session, and AI services were named there. */
+  ai?: boolean;
 }
 
 /**
@@ -36,6 +41,8 @@ export interface OffKey {
   asked?: boolean;
   /** It was deleted. Whether it was downloaded before. */
   copies?: boolean;
+  /** AI services were named before a yes, so copies can be there. */
+  ai?: boolean;
 }
 const OFF = "knurl.training.off";
 
@@ -43,11 +50,11 @@ export function offKey(): OffKey | null {
   try {
     const saved = JSON.parse(localStorage.getItem(OFF) ?? "null") as Partial<OffKey> | null;
     if (typeof saved?.key !== "string") return null;
-    const is = (name: "link" | "visitor" | "removed" | "deleting" | "asked") =>
+    const is = (name: "link" | "visitor" | "removed" | "deleting" | "asked" | "ai") =>
       saved[name] === true && { [name]: true };
     return {
       key: saved.key,
-      ...{ ...is("link"), ...is("visitor"), ...is("removed"), ...is("deleting"), ...is("asked") },
+      ...{ ...is("link"), ...is("visitor"), ...is("removed"), ...is("deleting"), ...is("asked"), ...is("ai") },
       ...(typeof saved.copies === "boolean" && { copies: saved.copies }),
     };
   } catch {
@@ -64,9 +71,28 @@ export function saveOff(off: OffKey | null): void {
   }
 }
 
+const SENDING = "knurl.sendDarts";
+/** Until when this phone can send something of a board session. Nobody may stop it there without being asked. */
+export function sendsDarts(until: number | null): void {
+  try {
+    if (until === null) localStorage.removeItem(SENDING);
+    else localStorage.setItem(SENDING, String(until));
+  } catch {
+    // Then the session page comes in again by itself.
+  }
+}
+export function isSendingDarts(): boolean {
+  try {
+    return Number(localStorage.getItem(SENDING) ?? 0) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 /** This phone is off from now on. */
 export function turnedOff(mine: TrainingKey, why: Pick<OffKey, "removed" | "deleting"> = {}): OffKey {
-  const off = { key: mine.key, ...(mine.link && { link: true }), ...(mine.visitor && { visitor: true }), ...why };
+  const is = { ...(mine.link && { link: true }), ...(mine.visitor && { visitor: true }) };
+  const off = { key: mine.key, ...is, ...((mine.ai || mine.told?.ai) && { ai: true }), ...why };
   saveOff(off);
   try {
     // Another yes, later, is not a yes to that.
@@ -88,10 +114,20 @@ export function savedKey(): TrainingKey | null {
     const logs = typeof saved.logs === "boolean" && { logs: saved.logs };
     const link = saved.link === true && { link: true };
     const visitor = saved.visitor === true && { visitor: true };
-    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...logs, ...deletes, ...link, ...visitor };
+    const told = typeof saved.told?.text === "number" && { told: saved.told };
+    const ai = saved.ai === true && { ai: true };
+    const { id, key } = { id: saved.id, key: saved.key };
+    return { id, key, saving: saved.saving !== false, ...logs, ...deletes, ...link, ...visitor, ...told, ...ai };
   } catch {
     return null;
   }
+}
+
+/** After a yes to a board session that named AI services: for what the page of this phone says once all is deleted. */
+export function saidWithNames(): void {
+  const [mine, off] = [savedKey(), offKey()];
+  if (mine) saveKey({ ...mine, ai: true });
+  else if (off) saveOff({ ...off, ai: true });
 }
 
 /** Remembers that the server said so. Not for a phone that was turned off in the meantime. */
