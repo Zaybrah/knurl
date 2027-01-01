@@ -307,13 +307,17 @@ function WithCamera({
             failed={() => setFull(true)}
           />
         ) : noModel ? null : (
-          <div className="send-turn">
-            <div role="status">
-              <h1 className="send-turn__moment">One moment</h1>
+          <>
+            <div className="send-turn">
+              <div role="status">
+                <h1 className="send-turn__moment">One moment</h1>
+              </div>
+              <p>Getting the camera ready.</p>
             </div>
-            <p>Getting the camera ready.</p>
-            <Button onClick={onDone}>Stop</Button>
-          </div>
+            <div className="send-turn__buttons">
+              <Button onClick={onDone}>Stop</Button>
+            </div>
+          </>
         )
       ) : noModel ? null : (
         <Standing

@@ -59,6 +59,8 @@ interface Fetched extends Pick<Listed, (typeof KEYS)[number] | "takenBack" | "ph
    * that couldn't be done.
    */
   ai?: boolean;
+  /** Single pictures were deleted on the server since, and nobody can say here which ones. */
+  single?: true;
 }
 
 export interface Options {
@@ -234,7 +236,11 @@ export async function fetchEvenings(o: Options): Promise<void> {
       if (left) state[e.id] = { ...left, files: had.files, removed: had.removed, version: had.version };
       else delete state[e.id];
       await save();
-      say(`${when(e)} · changed on the server and skipped${left ? `, so this is from before that: ${left.line}` : ""}`);
+      say(
+        `${when(e)} · changed on the server and skipped: ${e.id}${left ? `. This is from before that: ${left.line}` : ""}`,
+      );
+      // The first time `takeBack` said so itself.
+      if (left?.single && had.single) say(singleStays(left));
       return;
     }
     // Fewer than there should be: the server lost something, and what is here is worth more.
@@ -294,6 +300,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
   if (failed.length > 0) throw new Error(`${many(failed.length, "evening")} went wrong:\n${failed.join("\n")}`);
 }
 
+const singleStays = ({ line }: Fetched) =>
+  `One or more single pictures of this evening were deleted on the server, and are still here: ${line}`;
 const LOST = "Not on the server any more, but nobody deleted it there, so the copy stays";
 
 const isTest = (e: Pick<Listed, "testOnly" | "testPhones">, phone: number) =>
@@ -413,8 +421,7 @@ async function takeBack(
     .map(letter);
   // Files don't have the server's number of a picture, so this one can't be found here.
   const isSingle = since.some(({ phone }) => phone === 0);
-  if (isSingle)
-    say(`One or more single pictures of this evening were deleted on the server, and are still here: ${had.line}`);
+  if (isSingle) say(singleStays(had));
   const isGone = (name: string) => gone.some((l) => isOf(name, l));
   const left = new Map<string, Buffer>();
   for (const path of await copyOf(folder, id)) {
@@ -440,10 +447,22 @@ async function takeBack(
       left.delete(name);
   if (gone.length > 0) say(`Phone ${gone.join(" and ")} was deleted on the server, and now here too: ${had.line}`);
   if (full.length === 0) return null;
-  const rest = { ...had, takenBack: now, line: lineOf(had.line.split(" · ")[0]!, left) };
+  const line = lineOf(had.line.split(" · ")[0]!, left);
+  const rest: Fetched = { ...had, takenBack: now, line, ...(isSingle && !had.visitors && { single: true }) };
   // Perhaps because there is a person in it. Then none of it may be used, as long as nobody can say which one it is.
   return isSingle && had.visitors ? toVisitors(folder, id, rest, say) : rest;
 }
+
+/** The lines of a list, for where no AI service may see them until the owner has chosen again. */
+const asNotYet = (lines: string): string =>
+  lines
+    .split("\n")
+    .filter(Boolean)
+    .map((text) => {
+      const line = JSON.parse(text) as { ai?: string };
+      return `${JSON.stringify(line.ai === "yes" ? { ...line, ai: "not-yet" } : line)}\n`;
+    })
+    .join("");
 
 /** The copy of an evening of visitors goes back to where nothing may be used: for training nor for testing. */
 async function toVisitors(folder: string, id: string, had: Fetched, say: (line: string) => void): Promise<Fetched> {
@@ -457,7 +476,7 @@ async function toVisitors(folder: string, id: string, had: Fetched, say: (line: 
       for (const name of await readdir(join(folder, from))) {
         const [here, there] = [join(folder, from, name), join(folder, to, name)];
         if (LISTS.some((list) => list === name) && existsSync(there)) {
-          const lines = (await Promise.all([here, there].map((path) => readFile(path, "utf8")))).join("");
+          const lines = (await Promise.all([here, there].map((path) => readFile(path, "utf8")))).map(asNotYet).join("");
           await writeWhole(there, [...new Set(lines.split(/(?<=\n)/))].sort().join(""));
           await rm(here);
         } else await rename(here, there);
@@ -465,6 +484,8 @@ async function toVisitors(folder: string, id: string, had: Fetched, say: (line: 
       await rm(join(folder, to, SPLIT_FILE), { force: true });
       await rm(join(folder, from), { recursive: true });
     } else await rename(join(folder, from), join(folder, to));
+    for (const file of LISTS.map((list) => join(folder, to, list)))
+      if (existsSync(file)) await writeWhole(file, asNotYet(await readFile(file, "utf8")));
     left = { ...left, line: lineOf(left.line.split(" · ")[0]!, await filesOf(folder, id)) };
     say(`The copy here isn't for testing now: ${left.line}`);
   }
@@ -499,9 +520,10 @@ async function toTestOnly(
       if (letters.some((l) => isOf(name, l))) await rename(join(folder, from, name), join(folder, to, name));
     for (const list of LISTS) {
       const [here, there] = [await read(`${from}/${list}`), await read(`${to}/${list}`)];
-      const moved = here.filter((line) => letters.includes(phoneIn(line)) && !there.includes(line));
+      const asThere = (line: string) => (had.visitors ? asNotYet(line).trimEnd() : line);
+      const moved = here.filter((line) => letters.includes(phoneIn(line)));
       if (here.length + there.length === 0) continue;
-      await write(`${to}/${list}`, [...there, ...moved].sort());
+      await write(`${to}/${list}`, [...new Set([...there, ...moved].map(asThere))].sort());
       await write(
         `${from}/${list}`,
         here.filter((line) => !letters.includes(phoneIn(line))),
@@ -523,7 +545,7 @@ async function toTestOnly(
     }
     say(
       had.visitors
-        ? `The copy here isn't for training now: ${had.line}`
+        ? `The copy here isn't for training now: ${lineOf(had.line.split(" · ")[0]!, await filesOf(folder, id))}`
         : `Phone ${letters.join(" and ")} is only for testing now, and so is the copy here: ${had.line}`,
     );
   }

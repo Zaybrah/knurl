@@ -518,7 +518,8 @@ it("downloads nothing of a session that somebody skips, and takes what was delet
   const s = await serve();
   await s.app.listen({ port: 0, host: "127.0.0.1" });
   const { token } = await makeLink(s);
-  const [a, b] = [await person(s, token), await person(s, token)];
+  const named = { text: 3, ai: "One and Another" };
+  const [a, b] = [await person(s, token, named), await person(s, token, named)];
   for (const p of [a, b]) for (const place of ["photo-1", "turn-1-1"]) await p.send(place);
   const choose = async (id: string, use: string) => {
     const { version } = (await overview(s)).visitors.evenings.find((e) => e.id === id)!;
@@ -536,6 +537,12 @@ it("downloads nothing of a session that somebody skips, and takes what was delet
     ["training", "test-only", "visitors"].filter((kind) => readdirSync(join(to, kind)).some((f) => f.endsWith(id)));
   const trained = async (id: string) =>
     (await s.owner("GET", `/evenings/${id}`)).json<{ visitors: { trained: object[] } }>().visitors.trained;
+  const mayAiSee = (kind: string, id: string) => {
+    const lines = readFileSync(join(to, kind, `2026-12-23-${id}`, "pictures.jsonl"), "utf8")
+      .trim()
+      .split("\n");
+    return [...new Set(lines.map((l) => (JSON.parse(l) as { ai: string }).ai))];
+  };
   const images = (kind: string, id: string) =>
     readdirSync(join(to, kind, `2026-12-23-${id}`)).filter((f) => f.endsWith(".jpg"));
 
@@ -546,7 +553,12 @@ it("downloads nothing of a session that somebody skips, and takes what was delet
   await choose(a.session, "training");
   await choose(b.session, "training");
   const said = await run(a.session, b.session);
-  expect(said.filter((line) => line.includes("changed on the server and skipped"))).toHaveLength(2);
+  for (const { session: id } of [a, b])
+    expect(said.filter((line) => line.includes(`changed on the server and skipped: ${id}`))).toHaveLength(1);
+  expect(said.join()).not.toContain("may be seen by an AI service");
+  // The copy that went back says itself too that nobody may look at it now.
+  expect(mayAiSee("visitors", b.session)).toEqual(["not-yet"]);
+  expect(readFileSync(join(to, "summary.txt"), "utf8")).not.toContain("may be seen by an AI service");
   expect([where(a.session), where(b.session)]).toEqual([["visitors"], ["visitors"]]);
   expect([await trained(a.session), await trained(b.session)]).toEqual([[], []]);
   expect(readFileSync(join(to, "visitors-test.txt"), "utf8")).toBe("");
@@ -554,6 +566,7 @@ it("downloads nothing of a session that somebody skips, and takes what was delet
   await run(b.session);
   expect([where(a.session), where(b.session)]).toEqual([["training"], ["visitors"]]);
   expect(await trained(a.session)).toHaveLength(1);
+  expect(mayAiSee("training", a.session)).toEqual(["yes"]);
 
   // One picture: nobody can say here which one, so nothing of it may be used until it's fetched again.
   const { pictures } = (await s.owner("GET", `/evenings/${a.session}`)).json<{ pictures: { id: string }[] }>();
@@ -564,6 +577,7 @@ it("downloads nothing of a session that somebody skips, and takes what was delet
     [expect.anything(), expect.anything()],
   ]);
   expect(readFileSync(join(to, "visitors-allowed.txt"), "utf8")).toBe("");
+  expect(mayAiSee("visitors", a.session)).toEqual(["not-yet"]);
   // All of it by its own user.
   await s.ask("POST", "/sessions/delete", b.auth, { session: b.session });
   await run(a.session, b.session);

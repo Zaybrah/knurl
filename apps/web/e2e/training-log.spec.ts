@@ -76,9 +76,7 @@ test("a game's log arrives by itself, without a sign, and says nothing about who
   for (const type of ["frame", "saw", "sent", "light"]) expect(types).toContain(type);
   // Once what kind of device it is, without the name of its camera: here it has no camera on the back.
   const devices = (await lines()).filter((l) => l.type === "device");
-  expect(devices).toMatchObject([
-    { browser: "Chrome", inApp: false, camera: { gave: { width: 1920, height: 1080 } } },
-  ]);
+  expect(devices).toMatchObject([{ browser: "Chrome", inApp: false, camera: { gave: { width: 1920, height: 1080 } } }]);
   expect(JSON.stringify(devices)).not.toMatch(/label|deviceId|Mozilla/);
   // The score that has it is the answer to what the phone sent.
   const log = (await lines()) as { type: string; op?: number; cause?: { op?: number } }[];

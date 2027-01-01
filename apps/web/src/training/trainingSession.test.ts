@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { deviceOf } from "./trainingSession";
 
-const videoWith = (srcObject: object | null, videoWidth = 1280) => ({ srcObject, videoWidth }) as unknown as HTMLVideoElement;
+const videoWith = (srcObject: object | null, videoWidth = 1280) =>
+  ({ srcObject, videoWidth }) as unknown as HTMLVideoElement;
 
 it("asks what kind of phone it is only of the owner's own, and after a yes to a text that named it", async () => {
   const told = (text: number) => ({ told: { text, ai: null } });
@@ -17,7 +18,10 @@ it("asks what kind of phone it is only of the owner's own, and after a yes to a 
     const device = deviceOf(mine, () => videoWith({}), ask);
     device();
     await Promise.resolve();
-    expect([ask.mock.calls.length > 0, device()], JSON.stringify(mine)).toEqual([names, names ? { system: "Windows" } : null]);
+    expect([ask.mock.calls.length > 0, device()], JSON.stringify(mine)).toEqual([
+      names,
+      names ? { system: "Windows" } : null,
+    ]);
   }
 });
 
