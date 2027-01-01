@@ -156,6 +156,17 @@ it("counts both straight in front, and when the points don't say where the phone
   expect(other.places).toEqual([null]);
 });
 
+it("hears that a dart which is just landing is of the turn that begins", async () => {
+  const c = await camera();
+  for (const landing of [true, false]) {
+    await c.looks(15);
+    await c.looks(1, [T20]);
+    c.model.visitOver(false, landing);
+    await c.looks(8, [T20]);
+    expect(c.events().replace("out", ""), String(landing)).toBe(landing ? "T20" : "");
+  }
+});
+
 it("says where the phone is as one and the same object, until it may be somewhere else", async () => {
   const c = await camera();
   const last = () => c.places.at(-1);

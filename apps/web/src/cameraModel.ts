@@ -132,7 +132,7 @@ export const extraCheck = (): ExtraCheck =>
   );
 
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
-  visitOver: (early?: boolean) => void;
+  visitOver: (early?: boolean, landing?: boolean) => void;
   visitBack: () => void;
   noDart: (dart: DetectedDart) => void;
   /** A person changed something in the turn that is on now. */
@@ -455,7 +455,7 @@ export function cameraModelDetector(
       extra?.close();
       return inner?.stop() ?? Promise.resolve();
     },
-    visitOver: (early) => inner?.visitOver?.(early),
+    visitOver: (early, landing) => inner?.visitOver?.(early, landing),
     visitBack: () => inner?.visitBack?.(),
     noDart: (dart) => inner?.noDart?.(dart),
     touched: () => inner?.touched?.(),
