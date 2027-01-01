@@ -4,7 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const DAY = 24 * 3_600_000;
 const Q = "knurl-darts-0.0.59.onnx";
 let kept: Map<string, string>;
+/** Whether this version has a trial. */
+let isTrial: boolean;
 beforeEach(() => {
+  isTrial = true;
   kept = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => kept.get(k) ?? null,
@@ -13,13 +16,18 @@ beforeEach(() => {
   });
   phone({ link: true });
 });
-afterEach(() => void (vi.unstubAllGlobals(), vi.useRealTimers()));
+afterEach(() => {
+  vi.doUnmock("./trialModel");
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 const phone = (more: object | null) =>
   more ? kept.set("knurl.training", JSON.stringify({ id: 1, key: "k", saving: true, ...more })) : kept.clear();
 /** A page that opens. */
 async function open() {
   vi.resetModules();
+  vi.doMock("./trialModel", () => ({ TRIAL: isTrial ? { file: Q, url: `/models/${Q}`, sha256: "0" } : null }));
   const model = await import("./whichModel");
   const { TrialLine } = await import("./components/TrialLine");
   const { logAbout } = await import("./logAbout");
@@ -45,6 +53,18 @@ it("is only for a phone that the owner knows, and only after a yes", async () =>
   phone(null);
   kept.set("knurl.modelTrial", trial);
   expect((await open()).file()).toBe(usual);
+});
+
+it("is forgotten, without a word, by a version that has no trial", async () => {
+  (await open()).startTrial();
+  isTrial = false;
+  const page = await open();
+  expect([page.file(), page.log(), page.line()]).toEqual([page.USUAL.file, page.USUAL.file, ""]);
+  expect(kept.has("knurl.modelTrial")).toBe(false);
+  expect(await page.trialIsThere()).toBe(false);
+  // Also by the next version that has one.
+  isTrial = true;
+  expect((await open()).file()).toBe(page.USUAL.file);
 });
 
 it("ends after a week, with the button, and when the phone is turned off", async () => {

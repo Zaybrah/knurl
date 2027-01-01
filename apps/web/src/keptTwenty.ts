@@ -85,8 +85,14 @@ const isKept = (k: Partial<KeptTwenty> | null): k is KeptTwenty =>
   k.looks.length === 6 &&
   k.looks.every((look) => look === null || (isNumber(look.twenty) && isNumber(look.sure)));
 
-/** In this browser, and nowhere else. `models`: which ones found it. Others can choose other wires. */
-export function keptTwenty(models: string, now: () => number = Date.now): Keeps {
+/**
+ * In this browser, and nowhere else. `check`: the model that checked it, because another one can be sure of something else.
+ * Another model that counts is no matter: if it chooses other wires, the board isn't in the same place (see isAsThen). So
+ * that one is always written down as 0.4.0, as the page did when that was the one. Then it also holds after an update, and
+ * an older page in another tab doesn't throw it away.
+ */
+export function keptTwenty(check: string, now: () => number = Date.now): Keeps {
+  const models = `/models/knurl-darts-0.4.0.onnx ${check}`;
   const forget = () => {
     try {
       localStorage.removeItem(KEPT_KEY);

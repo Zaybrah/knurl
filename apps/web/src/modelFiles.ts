@@ -83,6 +83,14 @@ export async function doubtModel(url: string): Promise<void> {
   await within((await store())?.delete(url) ?? Promise.resolve(false));
 }
 
+/** The newest other model that counts darts and that this phone still has, or null. */
+export async function modelBefore(usual: string): Promise<string | null> {
+  const kept = await store();
+  const all = ((kept && (await within(kept.keys()))) ?? []).map(({ url }) => new URL(url).pathname);
+  const darts = all.filter((url) => /^\/models\/knurl-darts-[\d.]+\.onnx$/.test(url) && url !== usual);
+  return darts.sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1) ?? null;
+}
+
 /** Frees what the models of earlier versions take. */
 export async function keepOnly(urls: readonly string[]): Promise<void> {
   const kept = await store();
