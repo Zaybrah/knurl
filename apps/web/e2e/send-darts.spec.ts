@@ -536,9 +536,9 @@ test("takes the main camera, asks to come closer without stopping anybody, and s
     phone: { inApp: false, camera: { backs: 2, nth: 1, kind: "main", gave: { width: 1920, height: 1080 } } },
   });
   await press(page, "Throw five more");
-  await expect(button("Start anyway")).toBeEnabled({ timeout: 15_000 });
-  await page.waitForTimeout(800);
-  await press(page, "Start anyway");
+  // The camera is opened again, and it's the main one from the start.
+  await expect(button("Start throwing")).toBeEnabled({ timeout: 15_000 });
+  await press(page, "Start throwing");
   await expect(title).toHaveText("Take the darts out first");
   await expect(page.getByText("Then turn 2 begins.", { exact: true })).toBeVisible();
   await p.ctx.close();
