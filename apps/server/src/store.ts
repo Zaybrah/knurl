@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { GAME_KINDS, type BullLog, type GameConfig, type GameLog, type Turn } from "@knurl/rules";
+import { GAME_NAMES, gameName, type BullLog, type GameConfig, type GameLog, type Turn } from "@knurl/rules";
 import { Matches } from "./matches";
 
 export type GameStatus = "active" | "finished" | "abandoned";
@@ -37,7 +37,7 @@ const IN_ROOM = "(room = ? OR room IN (SELECT room FROM matches WHERE home = ?))
  * A newer version can have saved other games, when this one runs again on its database. People don't see those here, and
  * they stay as they are for when that version is back.
  */
-const IS_KNOWN = `kind IN (${GAME_KINDS.map((kind) => `'${kind}'`).join(", ")})`;
+const IS_KNOWN = `kind IN (${GAME_NAMES.map((name) => `'${name}'`).join(", ")})`;
 
 /** Player names are matched case-insensitively, including non-ASCII letters. */
 export const nameKey = (name: string) => name.trim().toLocaleLowerCase("en");
@@ -230,7 +230,7 @@ export class Store {
       .prepare(
         "INSERT INTO games (id, room, kind, config, turns, status, winner, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?)",
       )
-      .run(id, room, log.config.kind, JSON.stringify(log.config), JSON.stringify(log.turns), t, t);
+      .run(id, room, gameName(log.config), JSON.stringify(log.config), JSON.stringify(log.turns), t, t);
     const seat = this.db.prepare("INSERT INTO game_players (game_id, seat, name, name_key) VALUES (?, ?, ?, ?)");
     log.config.players.forEach((name, i) => seat.run(id, i, name, nameKey(name)));
     this.db.prepare("UPDATE rooms SET current_game = ?, last_used_at = ? WHERE code = ?").run(id, t, room);

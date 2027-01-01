@@ -11,7 +11,9 @@ import {
   MIN_COMPUTER_AVERAGE,
   MIN_PLAYERS,
   MIN_START_SCORE,
+  PRACTICE_ROUNDS,
   SEGMENT_PATTERN,
+  TURNS_121,
   type Segment,
 } from "@knurl/rules";
 import { z } from "zod";
@@ -91,6 +93,36 @@ const ComputerSchema = z
  */
 const BullChoiceSchema = z.literal(true).optional();
 
+/**
+ * The newer practice games. They are one kind, and `game` says which. A page that doesn't know one is told to reload when it
+ * begins (see `games` in HelloSchema), so a new one needs no other protocol version.
+ */
+const practice = {
+  kind: z.literal("practice"),
+  players: PlayersSchema,
+  boards: BoardsSchema,
+  legs: z.number().int().min(1).max(1).default(1),
+};
+const DoublesDealSchema = z.object({
+  doubles: z.array(SegmentSchema).length(PRACTICE_ROUNDS),
+  weakest: z
+    .array(z.object({ double: SegmentSchema, darts: z.number().int().min(0), hits: z.number().int().min(0) }))
+    .max(PRACTICE_ROUNDS),
+});
+const PracticeConfigSchema = z.discriminatedUnion("game", [
+  z.object({
+    ...practice,
+    game: z.literal("checkouts"),
+    range: z.enum(["low", "mid", "high", "all"]).default("low"),
+    turns: z.number().int().min(1).max(TURNS_121).default(1),
+    rounds: z.number().int().min(1).max(MAX_CHECKOUT_ROUNDS).default(CHECKOUT_ROUNDS),
+    seed: z.number().int().min(0).max(0xffffffff),
+  }),
+  z.object({ ...practice, game: z.literal("121") }),
+  // The server fills in `deals` when the game begins, also when a client sends them.
+  z.object({ ...practice, game: z.literal("doubles"), deals: z.array(DoublesDealSchema).max(MAX_PLAYERS).optional() }),
+]);
+
 export const GameConfigSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("x01"),
@@ -136,6 +168,7 @@ export const GameConfigSchema = z.discriminatedUnion("kind", [
     seed: z.number().int().min(0).max(0xffffffff),
     legs: z.number().int().min(1).max(1).default(1),
   }),
+  PracticeConfigSchema,
 ]);
 
 /** Optional request id; the server echoes it in an error caused by the message. */
@@ -188,6 +221,12 @@ export const HelloSchema = z.object({
   key: BoardKeySchema.optional(),
   /** This page goes to another room when a `match` says so. Only then it gets a key for that room. */
   moves: z.boolean().optional(),
+  /**
+   * The games that this page can show, by name (GAME_NAMES in @knurl/rules). When another one begins, or is on already, a
+   * page of Knurl itself (one with `moves`) is closed with `outdated`. Without it that page only knows the games from before
+   * this. A detector needn't say it: in every game it sends the same.
+   */
+  games: z.array(z.string().max(40)).max(64).optional(),
   /**
    * Ops this client sent without seeing them applied; the join state says which were. Only the last 64
    * are checked (older ones are acked when sent again), and a longer list is trimmed, not refused, so a
