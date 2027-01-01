@@ -5,4 +5,4 @@
  * figure that sounds worse.
  */
 export const DARTS_RIGHT = "about 4 in 5";
-export const TURNS_WRONG = "nearly half of the turns";
+export const TURNS_WRONG = "half of the turns";

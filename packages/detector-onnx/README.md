@@ -48,19 +48,19 @@ A second model with the same input and outputs, [check of the 20 0.1.0](https://
 
 The models are not in git. Each version is published as a GitHub Release asset (tag `model-v<version>` or `check-20-v<version>`) with a model card and a SHA-256. [`model.json`](model.json) and [`check-20.json`](check-20.json) name the current versions, their download URLs and their hashes.
 
-The current model, 0.4.0, is **experimental**. On photos of six real boards that it wasn't trained on, with made-up darts, it gets 342 of 493 darts right (69%), where 0.3.0 gets 261 (53%). On 41 photos of one other real board with real darts, counted as the camera page does, it gets 98 of 116 right (0.3.0: 94), sees 9 darts that aren't there (15), and makes a mistake in 15 of the 40 turns (18; one photo shows the empty board). That difference can be chance. We have no figures yet from a game with a phone on a stand. It can also see darts on an empty board, most of all on a worn one. On the DeepDarts test photos it scores 95.6% of darts correctly (91.2% on angled ones); those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.4.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.4.0).
+The current model, 0.5.0, is **experimental**. On photos of 14 real boards that it wasn't trained on, with made-up darts, it gets 679 of 970 darts right (70%), where 0.4.0 gets 641 (66%), and it sees 65 that aren't there (122). On 27 photos of one other real board with real darts it gets 61 of 74 right (0.4.0: 60), sees 4 darts that aren't there (7), and makes a mistake in 13 of the 26 turns (12). On pictures that a phone saved in two games at that board it gets 263 of 286 right (257) and sees 26 that aren't there (40). The few more right ones on that board can be chance. Darts close together are often missed. It can also see darts on an empty board, most of all on a worn one. On the DeepDarts test photos it scores 95.8% of darts correctly; those photos are of boards it was trained on. So offer scoring by hand first, and manual correction alongside the model. See the model card in the [`model-v0.5.0` release](https://github.com/Zaybrah/knurl/releases/tag/model-v0.5.0).
 
 ```powershell
 pnpm --filter @knurl/detector-onnx fetch-model --out apps/web/public/models
 # or, offline / self-hosted, from files you already have:
-node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.4.0.onnx --from knurl-check-20-0.1.0.onnx
+node packages/detector-onnx/scripts/fetch-model.mjs --out apps/web/public/models --from knurl-darts-0.5.0.onnx --from knurl-check-20-0.1.0.onnx
 ```
 
 The script writes both with their versioned names, skips the download when a file with the right hash is already there, and exits non-zero on a hash mismatch so a build fails instead of serving a wrong model.
 
 To serve it from a web app:
 
-- Serve the model as a static file, for example `/models/knurl-darts-0.4.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
+- Serve the model as a static file, for example `/models/knurl-darts-0.5.0.onnx`. The name is versioned, so it can be cached as immutable. Build the URL from the manifest: `import manifest from "@knurl/detector-onnx/model.json"` → `` `/models/${manifest.file}` ``.
 - Serve onnxruntime-web's `ort-wasm-simd-threaded*.wasm` and `*.mjs` files (from `node_modules/onnxruntime-web/dist/`) and point `ort.env.wasm.wasmPaths` at them. Serve `.wasm` as `application/wasm`.
 - The camera needs HTTPS.
 - Optional but worth it: send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on the camera page. With them the WASM fallback can use several threads, which is several times faster on phones without WebGPU. They also block cross-origin resources without CORP/CORS headers on that page.

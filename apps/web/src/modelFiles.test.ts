@@ -158,6 +158,18 @@ it("downloads it once more when it couldn't be started, and not again and again"
   expect(downloads.filter((url) => url === URL_B)).toHaveLength(2);
 });
 
+it("knows the newest other model that counts, for when the usual one can't be downloaded", async () => {
+  const { modelBefore, modelFile } = await page();
+  const usual = "/models/knurl-darts-0.5.0.onnx";
+  expect(await modelBefore(usual)).toBeNull();
+  const darts = ["0.5.0", "0.4.0", "0.0.59"].map((version) => `/models/knurl-darts-${version}.onnx`);
+  for (const url of [...darts, "/models/knurl-check-20-0.1.0.onnx"]) await modelFile(url);
+  await isKept(4);
+  expect(await modelBefore(usual)).toBe("/models/knurl-darts-0.4.0.onnx");
+  vi.stubGlobal("caches", undefined);
+  expect(await modelBefore(usual)).toBeNull();
+});
+
 it("frees what earlier versions left", async () => {
   const { keepOnly, modelFile } = await page();
   for (const url of [URL_A, URL_B, "/models/old-0.9.0.onnx"]) await modelFile(url);
