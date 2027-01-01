@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { fakeJpeg } from "./fake-jpeg";
 import { fetchEvenings } from "./fetch-evenings";
-import { cleanup, CODE, HOUR, START, start } from "./test-server";
+import { cleanup, CODE, HOUR, START, start, unzip } from "./test-server";
 
 type Server = Awaited<ReturnType<typeof start>>;
 const DAY = 24 * HOUR;
@@ -28,7 +28,9 @@ const around = (side: number, part = 0.6) =>
   ].map(([x, y]) => ({ x: side / 2 + (x! * part * side) / 2, y: side / 2 + (y! * part * side) / 2, confidence: 0.9 }));
 
 interface Overview {
-  dartsLink: { token: string; most: number; used: number; complete: number; unfinished: number; busy: number } | null;
+  dartsLink:
+    (Record<"most" | "used" | "complete" | "unfinished" | "busy" | "nothing", number> & { token: string }) | null;
+  dartsRoom: number;
   visitors: { evenings: { id: string; use: string; pictures: number; version: number; session: object }[] };
 }
 const overview = async (s: Server) => (await s.owner("GET", "/")).json<Overview>();
@@ -211,17 +213,22 @@ it("takes pictures of two hours, and marks for two days more", async () => {
   expect(all.pictures.map((p) => p.place).sort()).toEqual(["before", "turn-1-1", "turn-1-3", "turn-2-1", "turn-3-1"]);
 });
 
-it("has limits for a phone, a home and a session, and keeps nothing of who only looks", async () => {
-  const s = await serve({ visitors: { maxBytes: 50e6, asks: false, perDay: { phone: 4000, address: 1e6, all: 1e6 } } });
+const large = (bytes: number) => fakeJpeg(1600, 1600, { scans: [[...randomBytes(bytes)].map((b) => b % 250)] });
+
+it("lets a whole club send from one address, and keeps nothing of who only looks", async () => {
+  // The limits of a day are for visitors without a link.
+  const s = await serve({
+    visitors: { maxBytes: 50e6, asks: false, perDay: { phone: 4000, address: 4000, all: 4000 } },
+  });
   const { token } = await makeLink(s, 100);
   const a = await person(s, token, { address: "1.1.1.1" });
   const again = async () => (await person(s, token, { key: a.key, address: "1.1.1.1" })).status;
   expect([await again(), await again(), await again()]).toEqual([201, 201, 429]);
-  const large = () => fakeJpeg(1600, 1600, { scans: [[...randomBytes(5000)].map((b) => b % 250)] });
-  expect(await a.send("photo-1", {}, large())).toBe(201);
-  expect(await a.send("photo-2", {}, large())).toBe(429);
-  for (let n = 1; n < 5; n++) expect((await person(s, token, { address: "1.1.1.1" })).status).toBe(201);
-  expect((await person(s, token, { address: "1.1.1.1" })).status).toBe(429);
+  for (const place of ["photo-1", "photo-2"]) expect(await a.send(place, {}, large(5000))).toBe(201);
+  for (let n = 0; n < 12; n++) {
+    const b = await person(s, token, { address: "1.1.1.1" });
+    expect([b.status, await b.send("photo-1", {}, large(5000))]).toEqual([201, 201]);
+  }
   const db = new DatabaseSync(join(s.base, "training", "training.db"));
   const count = () =>
     db.prepare("SELECT (SELECT COUNT(*) FROM phones) + (SELECT COUNT(*) FROM board_sessions) AS n").get();
@@ -229,6 +236,148 @@ it("has limits for a phone, a home and a session, and keeps nothing of who only 
   for (let i = 0; i < 3; i++) await s.ask("GET", "/sessions/open", `Link ${token}`, undefined, "2.2.2.2");
   expect(count()).toEqual(before);
   db.close();
+});
+
+it("leaves room for visitors who save pictures in games, however much comes in with sessions", async () => {
+  const s = await serve({ visitors: { maxBytes: 5e6, asks: true, perDay: { phone: 4e6, address: 4e6, all: 4e6 } } });
+  const { token } = await makeLink(s, 100);
+  const a = await person(s, token);
+  let sent = 0;
+  for (const place of ["photo-1", "photo-2", "photo-3", "photo-4", "before"])
+    if ((await a.send(place, {}, large(1.2e6))) === 201) sent++;
+  // Four fifths of it is for sessions.
+  expect(sent).toBe(3);
+  expect((await overview(s)).dartsRoom).toBeLessThan(1.2e6);
+  expect((await person(s, token)).status).toBe(507);
+  // Who began already goes on with what fits.
+  expect((await person(s, token, a)).status).toBe(201);
+  // A visitor in a game, who never saw a link.
+  const ws = await s.app.injectWS("/ws");
+  cleanup.push(() => ws.terminate());
+  const clientId = await new Promise<string>((done) => {
+    ws.on("message", (data: Buffer) => {
+      const m = JSON.parse(data.toString()) as { type: string; clientId: string };
+      if (m.type === "welcome") done(m.clientId);
+    });
+    ws.send(JSON.stringify({ type: "hello", protocol: 4, room: "ROOM22", role: "camera" }));
+  });
+  const key = newKey();
+  expect((await s.ask("POST", "/phones/visitor", undefined, { key, room: "ROOM22", clientId })).statusCode).toBe(201);
+  for (let i = 0; i < 3; i++) expect((await s.send(key, { board: around(1080) })).statusCode).toBe(201);
+});
+
+it("doesn't turn a phone on again that the owner turned off, by a yes to a session", async () => {
+  const s = await serve();
+  const { token } = await makeLink(s);
+  const own = await s.addPhone();
+  // One that is on stays what it is.
+  expect((await person(s, token, { key: own.key })).status).toBe(201);
+  expect((await s.send(own.key)).statusCode).toBe(201);
+  await s.owner("DELETE", `/phones/${own.id}`);
+  expect((await person(s, token, { key: own.key })).status).toBe(403);
+  expect((await s.send(own.key)).statusCode).toBe(401);
+  // Another code turns all of his off.
+  const friend = await s.addPhoneByLink(true);
+  await s.stop();
+  const later = await serve({ dir: s.base, code: "Another-Long-Code-99" });
+  expect((await person(later, token, { key: friend.key })).status).toBe(403);
+  expect((await later.send(friend.key)).statusCode).toBe(401);
+});
+
+it("never changes what the owner's own phones are for by what he chooses for a session", async () => {
+  const s = await serve();
+  const { token } = await makeLink(s);
+  const [friend, own] = [await s.addPhoneByLink(true), await s.addPhone()];
+  const mark = (testOnly: boolean) => s.owner("PATCH", `/phones/${friend.id}`, { testOnly });
+  await mark(true);
+  for (const p of [friend, own]) expect((await s.send(p.key)).statusCode).toBe(201);
+  const phones = async () =>
+    (await s.owner("GET", "/"))
+      .json<{ phones: { id: number; testOnly: boolean }[] }>()
+      .phones.map((p) => [p.id, p.testOnly]);
+  const before = await phones();
+  const sessions = [await person(s, token, { key: friend.key }), await person(s, token, { key: own.key })];
+  for (const p of sessions) expect(await p.send("photo-1")).toBe(201);
+  const about = async (id: string) =>
+    (await s.owner("GET", `/evenings/${id}`)).json<{
+      version: number;
+      visitors: { use: string; marked: number[]; open: number[] };
+    }>();
+  const choose = async (id: string, use: string) =>
+    (await s.owner("PATCH", `/evenings/${id}`, { use, version: (await about(id)).version })).statusCode;
+  const [theirs, mine] = sessions.map((p) => p.session) as [string, string];
+  expect((await about(theirs)).visitors).toMatchObject({ marked: [friend.id], open: [] });
+  expect((await about(mine)).visitors).toMatchObject({ marked: [], open: [own.id] });
+  expect([await choose(theirs, "training"), await choose(theirs, "testing")]).toEqual([403, 204]);
+  // The way round is closed too.
+  expect(await choose(theirs, "training")).toBe(403);
+  expect((await about(theirs)).visitors.use).toBe("testing");
+  expect([await choose(mine, "testing"), await choose(mine, "training")]).toEqual([403, 204]);
+  expect(await phones()).toEqual(before);
+  // Only at the phone itself. Then he has to choose again for what it sent.
+  await mark(false);
+  expect((await about(theirs)).visitors.use).toBe("not-yet");
+  expect(await choose(theirs, "training")).toBe(204);
+  await mark(true);
+  expect((await about(theirs)).visitors.use).toBe("not-yet");
+});
+
+it("takes no picture that says it's from before the session", async () => {
+  const s = await serve();
+  const a = await person(s, (await makeLink(s)).token);
+  expect(await a.send("photo-1", { age: 60_000 })).toBe(201);
+  expect(await a.send("photo-2", { age: HOUR })).toBe(410);
+  // Older than any session can be.
+  for (const age of [3 * DAY, 400 * DAY, 9e15]) expect(await a.send("photo-3", { age })).toBe(400);
+  expect(s.files()).toHaveLength(1);
+  // So everything can always be downloaded.
+  const { url } = (await s.owner("POST", "/download?whose=visitors")).json<{ url: string }>();
+  const all = await s.app.inject({ url });
+  expect([all.statusCode, [...unzip(all.rawPayload).keys()].some((name) => name.endsWith("marks.jsonl"))]).toEqual([
+    200,
+    true,
+  ]);
+});
+
+it("forgets what was pointed out in a picture once another one takes its place", async () => {
+  const s = await serve();
+  const a = await person(s, (await makeLink(s)).token);
+  for (const place of ["turn-1-1", "turn-1-2", "turn-2-1"]) await a.send(place);
+  for (const place of ["turn-1-2", "turn-2-1"]) expect(await a.mark(Number(place[5]), place)).toBe(204);
+  const marked = async () => (await a.sent())[0]!.turns;
+  // Another picture of the same turn is no matter.
+  await a.send("turn-1-1");
+  expect(await marked()).toEqual([1, 2]);
+  await a.send("turn-1-2");
+  expect(await marked()).toEqual([2]);
+  // Also when the owner deleted it in between.
+  const { pictures } = (await s.owner("GET", `/evenings/${a.session}`)).json<{
+    pictures: { id: string; place: string }[];
+  }>();
+  await s.owner("DELETE", `/pictures/${pictures.find((p) => p.place === "turn-2-1")!.id}`);
+  await a.send("turn-2-1");
+  expect(await marked()).toEqual([]);
+});
+
+it("makes no phone for somebody who asks for a session of another one", async () => {
+  const s = await serve();
+  const a = await person(s, (await makeLink(s)).token);
+  await s.owner("DELETE", "/darts-link");
+  const count = async () =>
+    (await s.owner("GET", "/")).json<{ visitors: { phones: object[] } }>().visitors.phones.length;
+  await makeLink(s);
+  expect((await person(s, "any-text", { session: a.session })).status).toBe(409);
+  expect(await count()).toBe(1);
+});
+
+it("counts the sessions of which there is nothing once their time is over", async () => {
+  const s = await serve();
+  const { token } = await makeLink(s);
+  const [a] = [await person(s, token), await person(s, token), await person(s, token)];
+  await a.send("turn-1-1");
+  expect((await overview(s)).dartsLink).toMatchObject({ used: 3, busy: 3, nothing: 0 });
+  s.clock.now += 3 * HOUR;
+  expect((await overview(s)).dartsLink).toMatchObject({ unfinished: 1, busy: 0, nothing: 2 });
 });
 
 it("brings nothing back of a session that was deleted", async () => {

@@ -282,6 +282,8 @@ const VISITORS = "visitors ";
 const roomOf = (saved: string) => (saved.startsWith(VISITORS) ? saved.slice(VISITORS.length) : saved);
 /** What of a phone is never trained on. */
 const ONLY_TESTS = "(strict = 1 OR allows = 0)";
+/** One of the owner's phones that is for testing already. What he chooses for an evening never changes those. */
+const OWN_TESTS = `(visitor = 0 AND ${ONLY_TESTS})`;
 /** The same in an evening of visitors that the owner looked at: there a visitor's own mark counts no more. */
 const ONLY_TESTS_LOOKED = "((strict = 1 AND visitor = 0) OR allows = 0)";
 /**
@@ -481,7 +483,9 @@ export class TrainingStore {
       run: (...a) => this.run(...a),
       all: (...a) => this.all(...a),
       transaction: (work) => this.transaction(work),
+      phoneOf: (key) => this.phoneOf(key) ?? this.phoneOf(key, "off"),
       letIn: (key) => this.letInVisitor(key),
+      room: () => ({ most: this.maxFor(true), free: this.maxFor(true) - this.used(true) }),
       deletesOf: (phone) => this.deletesOf(phone),
       shelve: (picture, ...a) => this.shelve({ ...picture, kind: PICTURES, visitor: true }, ...a),
       changed: (evening) => this.changed(evening),
@@ -700,17 +704,19 @@ export class TrainingStore {
     });
   }
 
-  /** The phone of somebody with a link for a board session: the one that it was before, or a new visitor's. */
-  private letInVisitor(key: string): { id: number; deletes: number; isNew: boolean } | "no" {
+  /**
+   * The phone of somebody with a link for a board session. One that is on stays as it is. A yes to a session is no yes to
+   * anything else: one of the owner's that is off doesn't come on again by it. "no": that one, or one that he turned off.
+   */
+  private letInVisitor(key: string): { id: number; deletes: number } | "no" {
     const id = this.phoneOf(key) ?? this.phoneOf(key, "off");
-    if (id !== null) {
-      if (this.all("SELECT 1 FROM phones WHERE id = ? AND barred = 1", id).length > 0) return "no";
-      // One that is on keeps its number: what waits on it was made with that.
-      return { ...(this.isOn(id) ? { id, deletes: this.deletesOf(id) } : this.letIn(key)), isNew: false };
-    }
+    // It keeps its number: what waits on it was made with that.
+    if (id !== null && this.isOn(id)) return { id, deletes: this.deletesOf(id) };
+    if (id !== null && this.all("SELECT 1 FROM phones WHERE id = ? AND visitor = 1 AND barred = 0", id).length === 0)
+      return "no";
     const phone = this.letIn(key);
     this.run("UPDATE phones SET visitor = 1, strict = 1 WHERE id = ?", phone.id);
-    return { ...phone, isNew: true };
+    return phone;
   }
 
   isVisitor(phone: number): boolean {
@@ -815,7 +821,11 @@ export class TrainingStore {
   setPhoneTestOnly(phone: number, testOnly: boolean): boolean {
     // What visitors send is chosen for each evening.
     return this.transaction(() => {
-      if (!testOnly && !this.isVisitor(phone)) this.setTests(phone, false);
+      if (!this.isVisitor(phone)) {
+        if (!testOnly) this.setTests(phone, false);
+        if (this.all("SELECT 1 FROM phones WHERE id = ? AND strict <> ?", phone, Number(testOnly)).length > 0)
+          this.chooseAgain(phone);
+      }
       return this.mark(phone, "UPDATE phones SET strict = ? WHERE id = ? AND visitor = 0", testOnly);
     });
   }
@@ -823,6 +833,12 @@ export class TrainingStore {
   /** Whether this phone is for testing. When that changes, somebody has to choose again for its visitors' evenings. */
   private setTests(phone: number, on: boolean): void {
     if (this.all("SELECT 1 FROM phones WHERE id = ? AND tests = ?", phone, Number(on)).length > 0) return;
+    this.chooseAgain(phone);
+    // For a visitor `strict` is always on.
+    this.mark(phone, `UPDATE phones SET tests = ?, strict = ${on ? 1 : "visitor"} WHERE id = ?`, on);
+  }
+
+  private chooseAgain(phone: number): void {
     const chosen = this.all<{ evening: string }>(
       `SELECT evening FROM visitor_evenings WHERE (looked = 1 OR testing = 1)
          AND evening IN (SELECT evening FROM kept WHERE phone = ?)`,
@@ -832,8 +848,6 @@ export class TrainingStore {
       this.run("UPDATE visitor_evenings SET looked = 0, testing = 0 WHERE evening = ?", evening);
       this.changed(evening);
     }
-    // For a visitor `strict` is always on.
-    this.mark(phone, `UPDATE phones SET tests = ?, strict = ${on ? 1 : "visitor"} WHERE id = ?`, on);
   }
 
   /** Its evenings are changed when that makes a difference: a download from before has it in the other folder. */
@@ -1414,7 +1428,7 @@ export class TrainingStore {
     const phonesThat = (are: string) =>
       new Set(this.all<{ id: number }>(`SELECT id FROM phones WHERE ${are}`).map((p) => p.id));
     const [ownTests, lookedTests] = [phonesThat(ONLY_TESTS), phonesThat(ONLY_TESTS_LOOKED)];
-    const forTests = phonesThat("tests = 1");
+    const forTests = phonesThat(`tests = 1 OR ${OWN_TESTS}`);
     const sessions = this.sessions.infos();
     const useOf = (looked: number, testing: number | null, test: number, phones: number[]): Use => {
       if (looked === 1 && test === 0) return "training";
@@ -1503,14 +1517,25 @@ export class TrainingStore {
     return "done";
   }
 
-  /** What the choice for an evening of visitors depends on: which of its phones are for testing, and which can't be. */
-  private boundTo(phones: readonly number[]): { tests: number[]; trained: { phone: number; at: number }[] } {
-    const known = this.all<{ phone: number; tests: number; at: number | null }>(
-      // One of the owner's that is only for testing can send its board too.
-      "SELECT id AS phone, tests = 1 OR (strict = 1 AND visitor = 0) AS tests, trained_at AS at FROM phones ORDER BY id",
+  /**
+   * What the choice for an evening of visitors depends on: which of its phones are for testing, and which can't be. The
+   * owner's own only change at the phone itself. `marked`: those that he keeps for testing. `open`: those that can be trained
+   * on.
+   */
+  private boundTo(phones: readonly number[]): {
+    tests: number[];
+    trained: { phone: number; at: number }[];
+    marked: number[];
+    open: number[];
+  } {
+    type Row = Record<"phone" | "tests" | "marked" | "open", number> & { at: number | null };
+    const known = this.all<Row>(
+      `SELECT id AS phone, tests = 1 OR (visitor = 0 AND strict = 1) AS tests, visitor = 0 AND strict = 1 AS marked,
+         visitor = 0 AND NOT ${ONLY_TESTS} AS open, trained_at AS at FROM phones ORDER BY id`,
     ).filter(({ phone }) => phones.includes(phone));
+    const those = (are: "tests" | "marked" | "open") => known.filter((p) => p[are] === 1).map((p) => p.phone);
     return {
-      tests: known.filter((p) => p.tests === 1).map((p) => p.phone),
+      ...{ tests: those("tests"), marked: those("marked"), open: those("open") },
       trained: known.flatMap(({ phone, at }) => (at === null ? [] : [{ phone, at }])),
     };
   }
@@ -1526,11 +1551,13 @@ export class TrainingStore {
     if (!e?.use) return "gone";
     if (use !== "not-yet" && version !== e.version) return "changed";
     if (use === e.use) return "done";
-    const { tests, trained } = this.boundTo(e.phones);
-    if (use === "testing" && trained.length > 0) return "fixed";
-    if (use === "training" && (e.test || (tests.length > 0 && e.use !== "testing"))) return "fixed";
+    const { tests, trained, marked, open } = this.boundTo(e.phones);
+    if (use === "testing" && trained.length + open.length > 0) return "fixed";
+    if (use === "training" && (e.test || marked.length > 0 || (tests.length > 0 && e.use !== "testing")))
+      return "fixed";
     this.transaction(() => {
-      if (use !== "not-yet") for (const phone of e.phones) this.setTests(phone, use === "testing");
+      const visitors = e.phones.filter((phone) => this.isVisitor(phone));
+      if (use !== "not-yet") for (const phone of visitors) this.setTests(phone, use === "testing");
       this.run(
         "UPDATE visitor_evenings SET looked = ?, testing = ? WHERE evening = ?",
         ...[Number(use === "training"), Number(use === "testing"), evening],

@@ -1,13 +1,20 @@
-import { turnOfPlace, type BoardMarks, type BoardPicture, type BoardTimes } from "@knurl/protocol/board-session";
+import {
+  BOARD_MARKS_MS,
+  BOARD_TAKES_MS,
+  turnOfPlace,
+  type BoardMarks,
+  type BoardPicture,
+  type BoardTimes,
+} from "@knurl/protocol/board-session";
 import { createHash, randomBytes } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import type { Saved } from "./training-store";
 
 const DAY = 24 * 3_600_000;
-/** For taking pictures, */
-const TAKES_MS = 2 * 3_600_000;
-/** and after that for sending them and pointing out the darts. As long as the phone keeps what it hasn't sent. */
-const MARKS_MS = 2 * DAY;
+/** A picture can seem to be made a little before the session: what the phone says is from before it was on its way. */
+const ON_ITS_WAY_MS = 10 * 60_000;
+/** Sessions never take more of the room for visitors than this: the rest is for those who save pictures in games. */
+const MOST_OF_ROOM = 0.8;
 const SESSIONS_PER_DAY = 3;
 /** 20 turns and the photos of a sharp camera are about 45 MB. Also what was replaced by a better one counts. */
 const SESSION_BYTES = 80e6;
@@ -19,8 +26,11 @@ export interface DartsLink {
   most: number;
   used: number;
 }
-/** How far the sessions of the link are, of which something was sent. `busy`: pictures can still be made. */
-export type Progress = Record<"complete" | "unfinished" | "busy", number>;
+/**
+ * How far the sessions of the link are. `busy`: pictures can still be made. `nothing`: that is over, and there is nothing of
+ * it, because nothing was sent or all of it was deleted.
+ */
+export type Progress = Record<"complete" | "unfinished" | "busy" | "nothing", number>;
 
 /** What the owner sees of it in the list. */
 export interface SessionInfo {
@@ -57,7 +67,11 @@ interface Shelf {
   run: (sql: string, ...values: SQLInputValue[]) => number;
   all: <T>(sql: string, ...values: SQLInputValue[]) => T[];
   transaction: <T>(work: () => T) => T;
-  letIn: (key: string) => { id: number; deletes: number; isNew: boolean } | "no";
+  /** The phone with this key, also when it's off. */
+  phoneOf: (key: string) => number | null;
+  letIn: (key: string) => { id: number; deletes: number } | "no";
+  /** What there is for visitors, and what of that is free. */
+  room: () => { most: number; free: number };
   deletesOf: (phone: number) => number;
   shelve: (
     picture: { data: Buffer; print: string },
@@ -108,18 +122,30 @@ export class BoardSessions {
 
   progress(): Progress {
     const now = this.o.now();
-    const all = this.o.all<{ id: string; takes: number }>(
-      `SELECT s.id, s.takes FROM board_sessions s JOIN darts_links l ON l.id = s.link
-         WHERE l.token IS NOT NULL AND l.until > ? AND s.id IN (SELECT id FROM evenings)`,
+    const all = this.o.all<{ id: string; takes: number; left: number; begun: number }>(
+      `SELECT s.id, s.takes, s.begun, s.id IN (SELECT id FROM evenings) AS left
+         FROM board_sessions s JOIN darts_links l ON l.id = s.link WHERE l.token IS NOT NULL AND l.until > ?`,
       now,
     );
     const infos = this.infos();
-    const out: Progress = { complete: 0, unfinished: 0, busy: 0 };
-    for (const { id, takes } of all) {
+    const out: Progress = { complete: 0, unfinished: 0, busy: 0, nothing: 0 };
+    for (const { id, takes, left, begun } of all) {
       const { thrown, turns } = infos.get(id)!;
-      out[thrown > 0 && turns >= thrown ? "complete" : now <= takes ? "busy" : "unfinished"]++;
+      if (left && thrown > 0 && turns >= thrown) out.complete++;
+      else if (now <= takes && (left || !begun)) out.busy++;
+      else if (left) out.unfinished++;
     }
-    return out;
+    // Not counted one by one: a session of which there is nothing is forgotten after a while.
+    return { ...out, nothing: (this.link()?.used ?? 0) - out.complete - out.busy - out.unfinished };
+  }
+
+  /** How much can still come in with sessions. */
+  room(): number {
+    const { most, free } = this.o.room();
+    const [{ bytes } = { bytes: 0 }] = this.o.all<{ bytes: number }>(
+      "SELECT COALESCE(SUM(size), 0) AS bytes FROM pictures WHERE id IN (SELECT picture FROM board_pictures)",
+    );
+    return Math.max(0, Math.min(free, MOST_OF_ROOM * most - bytes));
   }
 
   /** At once: also what was begun with it sends nothing more. */
@@ -133,38 +159,34 @@ export class BoardSessions {
     return link !== null && link.token === token && link.used < link.most;
   }
 
-  /** `isNew`: this phone was never here. "enough": too many sessions in a day. */
+  /** "no": the owner decides about this phone. "enough": too many sessions in a day. */
   begin(
     token: string,
     key: string,
     { id, before }: { id: string; before: boolean },
-  ):
-    | { takes: number; until: number; phone: number; deletes: number; isNew: boolean }
-    | "closed"
-    | "no"
-    | "enough"
-    | "taken" {
+  ): { takes: number; until: number; phone: number; deletes: number } | "closed" | "no" | "enough" | "taken" {
     return this.o.transaction(() => {
       const again = this.find(id);
       if (!again && !this.opens(token)) return "closed";
+      // First, so that asking for somebody else's makes no phone.
+      if (again && again.phone !== this.o.phoneOf(key)) return "taken";
       const phone = this.o.letIn(key);
       if (phone === "no") return "no";
-      const { id: number, deletes, isNew } = phone;
-      if (again && again.phone !== number) return "taken";
-      if (again) return { takes: again.takes, until: again.until, phone: number, deletes, isNew };
+      const { id: number, deletes } = phone;
+      if (again) return { takes: again.takes, until: again.until, phone: number, deletes };
       if (this.o.all("SELECT 1 FROM evenings WHERE id = ?", id).length > 0) return "taken";
       const now = this.o.now();
       const today = this.o.all("SELECT 1 FROM board_sessions WHERE phone = ? AND began > ?", number, now - DAY);
       if (today.length >= SESSIONS_PER_DAY) return "enough";
-      const takes = now + TAKES_MS;
-      const until = takes + MARKS_MS;
+      const takes = now + BOARD_TAKES_MS;
+      const until = takes + BOARD_MARKS_MS;
       this.o.run(
         `INSERT INTO board_sessions (id, phone, link, before, began, takes, until)
            SELECT ?, ?, id, ?, ?, ?, ? FROM darts_links WHERE token = ?`,
         ...[id, number, Number(before), now, takes, until, token],
       );
       this.o.run("UPDATE darts_links SET used = used + 1 WHERE token = ?", token);
-      return { takes, until, phone: number, deletes, isNew };
+      return { takes, until, phone: number, deletes };
     });
   }
 
@@ -217,9 +239,11 @@ export class BoardSessions {
       if (this.o.all("SELECT 1 FROM deleted_prints WHERE print = ?", print).length > 0) return "deleted";
       const no = this.refuses(session, phone);
       if (no) return no;
-      const { takes, bytes } = this.find(session)!;
-      if (from - age > takes) return "gone";
-      return bytes + data.length > SESSION_BYTES ? "enough" : null;
+      const { began, takes, bytes } = this.find(session)!;
+      // Also what says that it's from long before: then it can't be of this session.
+      if (from - age > takes || from - age < began - ON_ITS_WAY_MS) return "gone";
+      if (bytes + data.length > SESSION_BYTES) return "enough";
+      return data.length > this.room() ? "full" : null;
     };
     const no = refuses();
     if (no) return no;
@@ -245,6 +269,8 @@ export class BoardSessions {
       );
       if (before) this.o.run("UPDATE board_pictures SET place = NULL WHERE picture = ?", before);
       this.o.run("INSERT INTO board_pictures VALUES (?, ?, ?)", id, session, place);
+      // What was pointed out in the one before says nothing about this one.
+      this.o.run("DELETE FROM board_marks WHERE session = ? AND json_extract(marks, '$.place') = ?", session, place);
       this.o.run("UPDATE board_sessions SET begun = 1, bytes = bytes + ? WHERE id = ?", data.length, session);
       this.o.changed(session);
     });
@@ -328,7 +354,10 @@ export class BoardSessions {
   forgetOld(): void {
     const now = this.o.now();
     this.o.run("DELETE FROM board_sessions WHERE until < ? AND id NOT IN (SELECT id FROM evenings)", now);
-    this.o.run("UPDATE darts_links SET token = NULL WHERE until < ? AND token IS NOT NULL", now - TAKES_MS - MARKS_MS);
+    this.o.run(
+      "UPDATE darts_links SET token = NULL WHERE until < ? AND token IS NOT NULL",
+      now - BOARD_TAKES_MS - BOARD_MARKS_MS,
+    );
     this.o.run("DELETE FROM darts_links WHERE token IS NULL AND id NOT IN (SELECT link FROM board_sessions)");
   }
 }

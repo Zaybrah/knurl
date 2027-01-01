@@ -13,6 +13,9 @@ export const BOARD_PICTURE_BYTES = 3_500_000;
 /** The most bytes of one request: the picture and what belongs to it. */
 export const BOARD_REQUEST_BYTES = BOARD_PICTURE_BYTES + 100_000;
 export const BOARD_TURNS = 20;
+/** So long pictures can be made in a session, and after that sent and pointed out. */
+export const BOARD_TAKES_MS = 2 * 3_600_000;
+export const BOARD_MARKS_MS = 2 * 24 * 3_600_000;
 
 /** Chosen by the phone, so that it's the same session when the answer got lost and it asks again. */
 export const BoardSessionIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
@@ -32,8 +35,12 @@ const confidence = z.number().min(0).max(1);
 export const BoardPictureSchema = z.strictObject({
   session: BoardSessionIdSchema,
   place: BoardPlaceSchema,
-  /** How long ago it was made, in ms. */
-  age: z.number().int().min(0),
+  /** How long ago it was made, in ms: in the session itself. */
+  age: z
+    .number()
+    .int()
+    .min(0)
+    .max(BOARD_TAKES_MS + BOARD_MARKS_MS),
   /** See TrainingPictureSchema. */
   deletes: z.number().int().min(0),
   /**

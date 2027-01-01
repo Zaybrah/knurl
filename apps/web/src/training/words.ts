@@ -100,11 +100,22 @@ export const USED: Record<Use, string> = {
 type ToUse = Pick<EveningPictures, "phones"> & { visitors: NonNullable<EveningPictures["visitors"]> };
 const lettersOf = (phones: readonly number[], some: readonly number[]) =>
   phones.flatMap((id, i) => (some.includes(id) ? [letter(i)] : []));
+/** What is for the phone itself isn't chosen for one evening: its games would go along. */
+function ownPhones(phones: readonly number[], some: readonly number[], areTests: boolean): string {
+  const letters = lettersOf(phones, some);
+  const [who, are, them] =
+    letters.length === 1
+      ? [`Phone ${letters[0]}`, "is one of your own, and", "it"]
+      : [`P${named(letters).slice(1)}`, "are your own, and", "them"];
+  return areTests
+    ? `${who} ${are} only for testing, so nothing from ${them} goes into a training. You can only change that under Your phones.`
+    : `${who} ${are} the games on ${them} can be used for training. To use this for testing, first choose "Only for testing" under Your phones.`;
+}
 /** Why an evening of visitors can't be used for that, or null. */
 export function whyNotFor(use: Use, { phones, visitors: v }: ToUse, now: number): string | null {
   if (use === "not-yet" || use === v.use) return null;
   if (use === "testing") {
-    if (v.trained.length === 0) return null;
+    if (v.trained.length === 0) return v.open.length === 0 ? null : ownPhones(phones, v.open, false);
     const letters = lettersOf(
       phones,
       v.trained.map((t) => t.phone),
@@ -115,6 +126,7 @@ export function whyNotFor(use: Use, { phones, visitors: v }: ToUse, now: number)
       : `P${named(letters).slice(1)} were downloaded for training, the first on ${first}, so a model can know this board. They can't be a test any more.`;
   }
   if (v.test) return "Scored by hand on a test evening, so it isn't for training.";
+  if (v.marked.length > 0) return ownPhones(phones, v.marked, true);
   if (v.use === "testing" || v.tests.length === 0) return null;
   const letters = lettersOf(phones, v.tests);
   const why =
@@ -142,13 +154,24 @@ export function askFor(use: Use, { phones, visitors: v }: ToUse): string | null 
 
 /** "Fri 15 January" */
 export const dartsLinkDay = (until: number, now: number) => day(until, now, true);
-/** "5 complete · 1 without all darts pointed out · 1 busy", or nothing while nobody sent anything. */
-export const sessionsText = ({ complete, unfinished, busy }: DartsLink): string =>
+/** "5 complete · 1 without all darts pointed out · 1 busy · 2 sent nothing", or nothing while nobody began. */
+export const sessionsText = ({ complete, unfinished, busy, nothing }: DartsLink): string =>
   [
     ...(complete > 0 ? [`${complete} complete`] : []),
     ...(unfinished > 0 ? [`${unfinished} without all darts pointed out`] : []),
     ...(busy > 0 ? [`${busy} busy`] : []),
+    ...(nothing > 0 ? [`${nothing} sent nothing`] : []),
   ].join(" · ");
+/** Calculated for 4 photos and 5 turns. */
+const SESSION_BYTES = 18e6;
+/** When so many sessions don't fit on the server, or null. */
+export function sessionsRoomText(sessions: number, room: number): string | null {
+  const fits = Math.floor(room / SESSION_BYTES);
+  if (sessions <= fits) return null;
+  const more = "Download and delete what you have, or give visitors more room.";
+  if (fits === 0) return `This server has no room for sessions now. ${more}`;
+  return `This server has room for about ${count(fits)} ${fits === 1 ? "session" : "sessions"} now. When it's full, nobody can send more. ${more}`;
+}
 
 /** "Mon 28 December, 20:14" */
 export const linkUntil = (until: number, now: number) => `${day(until, now, true)}, ${clock(until)}`;

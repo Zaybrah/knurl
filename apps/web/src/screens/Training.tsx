@@ -592,7 +592,10 @@ function Overview({
   return (
     <div className="stack-lg" ref={page}>
       {canSendDarts() && all.dartsLink !== undefined && (
-        <DartsLink {...{ code, link: all.dartsLink, now, busy }} act={(work, done) => act(work, done, "changed")} />
+        <DartsLink
+          {...{ code, link: all.dartsLink, room: all.dartsRoom ?? Infinity, now, busy }}
+          act={(work, done) => act(work, done, "changed")}
+        />
       )}
       {all.visitors && (
         <Seg

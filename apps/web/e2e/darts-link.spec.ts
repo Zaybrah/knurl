@@ -160,6 +160,30 @@ test("the owner makes one link for everybody, sees it again, looks at a session 
   expect(asked.filter((a) => a.includes(url.split("#")[1]!))).toEqual([]);
 });
 
+test("says when all sessions are used, and when more are chosen than fit", async ({ browser }) => {
+  await asOwner("POST", "/darts-link", { sessions: 1, until: Date.now() + 3 * 24 * 3_600_000 });
+  const { token } = ((await (await asOwner("GET")).json()) as { dartsLink: { token: string } }).dartsLink;
+  const { page, block } = await owner(browser);
+  await session(page, token);
+  await enter(page);
+  await expect(block).toContainText(
+    "1 of 1 sessions used. Nobody else can begin. For more, stop this link and make a new one.",
+  );
+  await expect(block.getByRole("img")).toHaveCount(0);
+  await expect(block.getByRole("button")).toHaveText(["Stop this link"]);
+  await noProblems(page, "a link that is used up");
+  await shot(page, "used-up-1280");
+  page.once("dialog", (d) => void d.accept());
+  await block.getByRole("button", { name: "Stop this link" }).click();
+  await block.getByLabel("Sessions").selectOption("100");
+  await expect(block).toContainText(/This server has room for about \d+ sessions now\. When it's full/);
+  await page.setViewportSize(NARROW);
+  await noProblems(page, "more than fits on a narrow page");
+  await shot(page, "too-many-320");
+  await block.getByLabel("Sessions").selectOption("10");
+  await expect(block).not.toContainText("has room for");
+});
+
 /** A camera with small print before it, that gives 4K when it's asked to, or refuses. */
 async function cameraTest(browser: Browser, gives4K: boolean) {
   const ctx = await browser.newContext({ viewport: NARROW, permissions: ["camera"], serviceWorkers: "block" });

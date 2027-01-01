@@ -395,6 +395,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
         phones: phones.filter((p) => !p.visitor),
         link: store.link(),
         dartsLink: dartsLink && { ...dartsLink, ...store.sessions.progress() },
+        dartsRoom: store.sessions.room(),
         // Apart, so that a script or a page from before this never takes one for the owner's.
         ...((asks || evenings.length + ofVisitors.length > 0) && {
           visitors: { ...store.usage(true), asks, evenings, phones: ofVisitors },
@@ -480,18 +481,18 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
     });
 
     boardSessionRoutes(app, {
-      ...{ store, now, withCode, mayAsk, phoneOf, credential },
+      ...{
+        store,
+        now,
+        withCode,
+        withPhone: withKey,
+        tooMany,
+        phoneOf,
+        credential,
+        counter: () => counter(MINUTE, now),
+      },
       withKey: inTurn(withKey, "ask"),
       withAnyKey: inTurn(withAnyKey, "delete"),
-      limits: {
-        newPhone: mayBeNew,
-        cameIn: isNewToday,
-        mayUpload: async (req, reply) => {
-          await withKey(req, reply);
-          if (!reply.sent) hasRoomToday(req, reply);
-        },
-        uploaded: cameToday,
-      },
     });
 
     const link = (evening?: string) => (req: FastifyRequest, reply: FastifyReply) => {
