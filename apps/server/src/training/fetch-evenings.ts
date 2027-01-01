@@ -70,6 +70,8 @@ export interface Options {
   going?: boolean;
   /** Also delete the copies of evenings that the owner deleted as a whole. By itself it only says so: perhaps he made room. */
   deleteCopies?: boolean;
+  /** Evenings to leave on the server, by their id or the name of their folder. One that is here already is followed as always. */
+  skip?: string[];
   say?: (line: string) => void;
 }
 
@@ -87,13 +89,21 @@ const letter = (i: number): string =>
 // The server isn't trusted to choose what is written or deleted here: it can be another one than someone thinks.
 /** An evening, as the server names it. It becomes part of a path. */
 const ID = /^[0-9a-f]{12}$/;
+const SKIPPED = /^(?:\d{4}-\d\d-\d\d-)?([0-9a-f]{12})$/;
 /** What a download has. */
 const NAME = /^(training|test-only|visitors)\/(\d{4}-\d\d-\d\d-[0-9a-f]{12})\/([\w-]+\.(?:jpg|jsonl))$/;
 /** What a run that was stopped can leave here. Nothing else: the folder can have files of someone else. */
 const LEFT = /^(\.part-[0-9a-f]{12}|(README\.txt|fetched\.json|summary\.txt|visitors-(?:allowed|test)\.txt)\.part)$/;
 
 export async function fetchEvenings(o: Options): Promise<void> {
-  const { server, code, to, going = false, deleteCopies = false, say = console.log } = o;
+  const { server, code, to, going = false, deleteCopies = false, skip = [], say = console.log } = o;
+  const skipped = skip.map((name) => {
+    const [, id] = SKIPPED.exec(name) ?? [];
+    // Otherwise a mistake in it would fetch what somebody wanted to hold back.
+    if (id === undefined)
+      throw new Error(`"${name}" isn't an evening: --skip takes the name of its folder, or its last 12 signs`);
+    return id;
+  });
   const api = new URL("/api/training/", server);
   const isLocal = ["localhost", "127.0.0.1", "[::1]"].includes(api.hostname);
   if (api.protocol !== "https:" && !isLocal) throw new Error("The server's address has to start with https://");
@@ -140,6 +150,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
   const tests = phones.filter((p) => p.testOnly).map((p) => p.id);
   /** Whether what visitors sent with a phone is for testing, for all phones that the server knows. */
   const isForTests = new Map([...phones, ...(list.visitors?.phones ?? [])].map((p) => [p.id, p.tests === true]));
+  for (const id of skipped)
+    if (!evenings.some((e) => e.id === id)) say(`There is no evening ${id} on the server to skip`);
   await mkdir(folder, { recursive: true });
   for (const left of (await readdir(folder)).filter((name) => LEFT.test(name)))
     await rm(join(folder, left), { recursive: true });
@@ -200,6 +212,10 @@ export async function fetchEvenings(o: Options): Promise<void> {
   for (const e of evenings) await each(when(e), () => setAside(e));
   const update = async (e: Listed) => {
     const had = state[e.id];
+    if (!had && skipped.includes(e.id)) {
+      say(`${when(e)} · skipped, and still on the server: ${e.id}`);
+      return;
+    }
     const saysAi = had?.ai !== undefined || list.ai === undefined;
     if (had && saysAi && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
     // Fewer than there should be: the server lost something, and what is here is worth more.
@@ -620,15 +636,16 @@ if (import.meta.main ?? process.argv[1]?.endsWith("fetch-evenings.ts")) {
       to: { type: "string" },
       going: { type: "boolean" },
       "delete-copies": { type: "boolean" },
+      skip: { type: "string", multiple: true },
     },
   });
-  const { server, "code-file": codeFile, to, going = false, "delete-copies": deleteCopies = false } = values;
+  const { server, "code-file": codeFile, to, going = false, "delete-copies": deleteCopies = false, skip = [] } = values;
   try {
     if (!server || !codeFile || !to)
       throw new Error("It takes --server https://…, --code-file with the private code in it, and --to a folder");
     // Not as an argument: those stay in the history of the shell, and other programs can see them.
     const code = (await readFile(codeFile, "utf8")).trim();
-    await fetchEvenings({ server, code, to, going, deleteCopies });
+    await fetchEvenings({ server, code, to, going, deleteCopies, skip });
   } catch (e) {
     console.error(e instanceof Error ? e.message : e);
     process.exitCode = 1;

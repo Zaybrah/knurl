@@ -10,22 +10,25 @@ import { SpotHints, type Spot } from "../spotHints";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { useWakeLock } from "../useWakeLock";
+import { aboutCamera, isAskedLarge, openBackCamera } from "./backCamera";
 import { Camera, type Eye } from "./camera";
+import { Distance, type Closer } from "./closer";
 import { ringIn, type RingIn } from "./photo";
 import type { SendDarts } from "./session";
 import { Sounds } from "./sounds";
 import { STOPPED_MS, Turns, type Broke } from "./turns";
 
-/** From here on the phone isn't close enough, but nearly. Below it the pictures can't be used for a test. */
-const ALMOST = 400;
-/** As the hints on the camera page do. */
-const CLOSER_AFTER_MS = 2000;
-const LARGE_ENOUGH_AFTER_MS = 1000;
+/** A press that was meant for Start throwing doesn't start anyway. */
+const NOT_YET_MS = 700;
 const STEEP = "The phone sees the board at a steep angle. Move it more to the front.";
 const CUT_OFF =
   "Aim the phone at the bull, until the whole board is in this picture. Still cut off? Move it back a little.";
 const NOTHING_FOUND_MS = 12_000;
 const STILL_DARTS_MS = 6000;
+/** So long without a picture, and whoever stands at the line has to hear that it waits. */
+const WAITS_MS = 3000;
+/** So long after somebody said that the board is empty, and before something must be wrong. */
+const MOMENT_MS = { long: 3000, wrong: 15_000 };
 const TARGETS = [
   ["Aim at the", "20", "It's fine if you miss"],
   ["Aim at the", "19", "It's fine if you miss"],
@@ -79,6 +82,7 @@ export function Throwing(props: Throws) {
     <WithCamera
       key={times}
       {...props}
+      onAnew={() => setTimes((n) => n + 1)}
       onAgain={(broke) => void props.store.change({ doubts: broke ?? "again" }).then(() => setTimes((n) => n + 1))}
     />
   );
@@ -92,8 +96,14 @@ function WithCamera({
   onDone,
   onStop,
   onAgain,
-}: Throws & { onAgain: (broke: Broke) => void }) {
+  onAnew,
+}: Throws & {
+  onAgain: (broke: Broke) => void;
+  /** The same before anybody threw. */
+  onAnew: () => void;
+}) {
   const session = store.get().session!;
+  const { small } = session;
   const [element, setElement] = useState<HTMLVideoElement | null>(null);
   /** The camera has the size that it will keep. */
   const [settled, setSettled] = useState<HTMLVideoElement | null>(null);
@@ -102,25 +112,29 @@ function WithCamera({
   const [ring, setRing] = useState<RingIn | null>(null);
   /** The detector itself only says that it is ready once it is sure of the 20, and nobody is asked that here. */
   const [looks, setLooks] = useState(false);
-  /** The board is too small in the picture, for a while now. */
-  const [closer, setCloser] = useState(false);
-  const size = useRef<{ isSmall: boolean; since: number }>({ isSmall: false, since: -Infinity });
+  const [distance] = useState(() => new Distance());
+  const [closer, setCloser] = useState<Closer | null>(null);
+  /** It was in view for long enough to know how close the phone is. */
+  const [isKnown, setKnown] = useState(false);
+  /** It gives nothing any more. Before that it can have looked as good as it could. */
+  const [isStopped, setStopped] = useState(false);
   const [hints] = useState(() => new SpotHints());
   const seenSpot = useSyncExternalStore(hints.subscribe, hints.spot);
   // Here the board has to be large in pixels, however small a part of a 4K picture that is.
-  const isLarge = ring !== null && ring.short >= NEEDS.turn;
-  const spot: Spot = { ...seenSpot, far: closer ? "better" : isLarge ? "good" : "unknown" };
+  const asksCloser = closer !== null && closer !== "fine";
+  const isFar = closer === "third" || closer === "half";
+  const spot: Spot = { ...seenSpot, far: asksCloser ? "better" : closer && ring ? "good" : "unknown" };
   const hasPhotos = [...session.sent, ...store.get().pictures.map((p) => p.place)].some((p) => p?.startsWith("photo-"));
   const [sounds] = useState(() => new Sounds());
   const [sound, setSound] = useState(() => kept(SOUND) !== "off");
   const isOn = useRef(sound);
   const [full, setFull] = useState(false);
-  const { video, error } = useCameraStream(true, setElement);
+  const [open] = useState(() => () => openBackCamera(small === true));
+  const { video, error } = useCameraStream(true, setElement, open);
   const { status } = useDetector(eye.detector, ready, () => undefined);
   useWakeLock(true);
 
   // The largest picture that the camera gives, unless the browser closed the page with that.
-  const { small } = session;
   useEffect(() => {
     if (!element) return;
     let live = true;
@@ -132,17 +146,20 @@ function WithCamera({
       if (!live) return;
       setFrame({ width: element.videoWidth, height: element.videoHeight });
       setSettled(element);
+      void store.usedCamera(() => aboutCamera(element));
     };
     const resized = () => setFrame({ width: element.videoWidth, height: element.videoHeight });
     element.addEventListener("resize", resized);
     void hasSize()
-      .then(() => (small || !live ? undefined : askCamera(element, true).catch(() => undefined)))
+      .then(() =>
+        small || !live || isAskedLarge(element) ? undefined : askCamera(element, true).catch(() => undefined),
+      )
       .then(begin);
     return () => {
       live = false;
       element.removeEventListener("resize", resized);
     };
-  }, [element, small]);
+  }, [store, element, small]);
   useEffect(() => {
     keep(ON, "on");
     const off = () => keep(ON, null);
@@ -162,20 +179,46 @@ function WithCamera({
   const lastFound = useRef(0);
   useEffect(() => {
     if (throws) return;
-    return eye.watch((r) => {
+    let lookedAt: number | null = null;
+    const follow = () => {
+      setCloser(distance.is);
+      setKnown(distance.isKnown);
+    };
+    const unwatch = eye.watch((r) => {
       const now = performance.now();
+      lookedAt = now;
       setLooks(true);
+      setStopped(false);
       if (r.boardFound) {
         lastFound.current = now;
         hints.seen(r.calibration, r.frame, now);
         const found = ringIn(r.calibration, r.frame);
         setRing(found);
-        const isSmall = found !== null && found.short < NEEDS.turn;
-        if (isSmall !== size.current.isSmall) size.current = { isSmall, since: now };
-        if (now - size.current.since >= (isSmall ? CLOSER_AFTER_MS : LARGE_ENOUGH_AFTER_MS)) setCloser(isSmall);
-      } else if (now - lastFound.current > 1500) setRing(null);
+        if (found) distance.seen(found.short, now);
+      } else if (now - lastFound.current > 1500) {
+        setRing(null);
+        distance.lost();
+      }
+      follow();
     });
-  }, [throws, eye, hints]);
+    const timer = setInterval(() => {
+      if (lookedAt === null || document.visibilityState !== "visible" || performance.now() - lookedAt < STOPPED_MS)
+        return;
+      setStopped(true);
+      setRing(null);
+      hints.restart();
+      distance.lost();
+      follow();
+    }, 1000);
+    // While the page was away nothing looked either.
+    const back = () => (lookedAt = lookedAt === null ? null : performance.now());
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      unwatch();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [throws, eye, hints, distance]);
 
   const turnSound = (on: boolean) => {
     isOn.current = on;
@@ -205,21 +248,36 @@ function WithCamera({
         {!throws && (
           <>
             <h1 className="phone-title">
-              {closer ? "Move the phone closer, from the same side" : "Put the phone where it can watch your board"}
+              {isFar
+                ? "Move the phone closer, from the same side"
+                : asksCloser
+                  ? "Move the phone a bit closer, from the same side"
+                  : "Put the phone where it can watch your board"}
             </h1>
             <p>
-              {closer && small && "This phone needs a smaller picture. "}
-              {closer
-                ? "Until the board is as large as the circle. Then your darts are large enough in the pictures."
-                : "As in a game: a bit to the side or below where your darts fly, with the whole board in the picture. Make sure that it can't fall."}
+              {asksCloser && small && "This phone needs a smaller picture. "}
+              {isFar ? (
+                <>
+                  <b>
+                    {closer === "half"
+                      ? "Put it at about half the distance it has now, until the board is as large as the circle."
+                      : "Put it about a third closer, until the board is as large as the circle."}
+                  </b>{" "}
+                  So close to the board it has to stand higher, at about chest height.
+                </>
+              ) : asksCloser ? (
+                "Until the board is as large as the circle. Then we see your darts more exactly. From here it works too."
+              ) : (
+                "As in a game: a bit to the side or below where your darts fly, with the whole board in the picture. Make sure that it can't fall."
+              )}
             </p>
-            {closer && (
+            {isFar && (
               <details className="training-about">
                 <summary>How do I get that close?</summary>
                 <p>
-                  Close to the board the phone has to be higher, at about chest height. Use a tripod, or put something
-                  firm there, such as a stepladder or a high cupboard, and lean the phone against something heavy. From
-                  a chair or a low table it looks up too steeply.
+                  Use a tripod at about chest height, or put something firm there, such as a stepladder or a high
+                  cupboard, and lean the phone against something heavy. From a chair or a low table it looks up too
+                  steeply.
                 </p>
                 <p>
                   Keep it out of the way of your darts. One that bounces back can still hit it, so use a case if you
@@ -231,7 +289,7 @@ function WithCamera({
         )}
         <div className="camera-picture send-view">
           <video ref={video} muted playsInline style={frame ? framePlace(frame) : undefined} />
-          {frame && closer && (
+          {frame && asksCloser && (
             <span
               className="send-circle"
               style={{ width: `${(100 * NEEDS.turn) / Math.min(frame.width, frame.height)}%` }}
@@ -251,8 +309,9 @@ function WithCamera({
         )
       ) : noModel ? null : (
         <Standing
-          {...{ ring, closer, spot, sound, turnSound, onStop, hasPhotos }}
+          {...{ ring, closer, isKnown, spot, sound, turnSound, onStop, hasPhotos }}
           isStarting={!looks}
+          onAnew={isStopped ? onAnew : null}
           hear={() => {
             sounds.allow();
             sounds.play("picture");
@@ -267,10 +326,11 @@ function WithCamera({
   );
 }
 
-function standText(ring: RingIn | null, closer: boolean, spot: Spot): string {
+function standText(ring: RingIn | null, closer: Closer | null, spot: Spot): string {
   if (!ring) return "Aim at the bull, with the whole board in view.";
   if (spot["cut-off"] === "better") return CUT_OFF;
-  if (closer) return ring.short >= ALMOST ? "Almost. A bit closer." : "";
+  if (closer === "bit") return "Almost. A bit closer.";
+  if (closer === "third" || closer === "half") return "Still too far away.";
   if (spot.steep === "better") return STEEP;
   return (["cut-off", "far", "steep"] as const).every((point) => spot[point] === "good")
     ? "Good. Everything is in view."
@@ -280,6 +340,7 @@ function standText(ring: RingIn | null, closer: boolean, spot: Spot): string {
 function Standing({
   ring,
   closer,
+  isKnown,
   spot,
   hasPhotos,
   sound,
@@ -288,9 +349,11 @@ function Standing({
   hear,
   onStart,
   onStop,
+  onAnew,
 }: {
   ring: RingIn | null;
-  closer: boolean;
+  closer: Closer | null;
+  isKnown: boolean;
   spot: Spot;
   hasPhotos: boolean;
   sound: boolean;
@@ -299,16 +362,23 @@ function Standing({
   hear: () => void;
   onStart: () => void;
   onStop: () => void;
+  /** Starts the camera again. Null while it gives pictures. */
+  onAnew: (() => void) | null;
 }) {
-  const late = useAfter(!ring && !isStarting ? "lost" : null, NOTHING_FOUND_MS);
+  const late = useAfter(!ring && !isStarting && !onAnew ? "lost" : null, NOTHING_FOUND_MS);
+  const isFar = closer === "third" || closer === "half";
+  const mayAnyway = useAfter(isFar && isKnown ? "far" : null, NOT_YET_MS);
   return (
     <>
       <HowItStands spot={spot} />
       <p role="status" data-testid="send-stand">
         {isStarting
           ? "Getting the camera ready. The first time this can take a minute."
-          : standText(ring, closer, spot)}
+          : onAnew
+            ? "The camera stopped."
+            : standText(ring, closer, spot)}
       </p>
+      {onAnew && <Button onClick={onAnew}>Start the camera again</Button>}
       {late && (
         <>
           <p>
@@ -322,8 +392,18 @@ function Standing({
         Throw your darts as you always do, and don't push them in by hand. The camera has to learn what thrown darts
         look like.
       </p>
-      <Button variant="primary" disabled={!ring} onClick={onStart}>
-        Start throwing
+      {isFar && (
+        <p>
+          <b>From here we can't see exactly enough where many of your darts are.</b> In our first try, that was 1 in 3.
+          Can't it stand closer? Then start anyway: the other darts still help.
+        </p>
+      )}
+      <Button
+        variant={isFar ? "secondary" : "primary"}
+        disabled={!ring || !isKnown}
+        onClick={() => (!isFar || mayAnyway) && onStart()}
+      >
+        {isFar ? "Start anyway" : "Start throwing"}
       </Button>
       <section className="stack">
         <label className="training-check">
@@ -389,8 +469,10 @@ function Turning({
           const isSmaller = shortSide() < 0.9 * atFirst && (all.ring ?? Infinity) < NEEDS.turn;
           if (turn < now.turns && !isSmaller) return;
           went.current = true;
-          if (turn >= now.turns) done.current();
-          else onCloser(all.state.is === "waits" && all.state.doubts ? all.broke : null);
+          const doubts = all.state.is === "waits" && all.state.doubts ? (all.broke ?? "next") : null;
+          if (turn < now.turns) return onCloser(doubts);
+          void store.change({ doubts });
+          done.current();
         });
       },
       failed,
@@ -400,7 +482,7 @@ function Turning({
     camera.start(all, eye);
     setTurns(all);
     return () => {
-      void camera.stop();
+      void store.saved(camera.stop());
       void store.took("throwing", Date.now() - began);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -409,6 +491,8 @@ function Turning({
   // The last picture of the turn that is going on can still be on its way to the phone's storage.
   const thrown = new Set([...store.turnsHere(), ...(turns.hasPictures ? [turns.turn] : [])]).size;
   const stop = () => {
+    // Somebody can throw on later, perhaps with these darts still in the board.
+    if (turns.isUnsure) void store.change({ doubts: "next" });
     // What is in the board now belongs to it, also without the darts coming out.
     if (turns.hasPictures) turns.next();
     went.current = true;
@@ -443,7 +527,7 @@ function Turning({
 /** While there can be darts in the board, or no camera, there is no turn to go on from. */
 function Buttons({ turns, onStop }: { turns: Turns; onStop: () => void }) {
   const state = useSyncExternalStore(turns.subscribe, turns.get);
-  const isHeld = state.is === "stopped" || (state.is === "waits" && (state.darts || state.doubts));
+  const isHeld = state.is === "stopped" || (state.is === "waits" && (state.darts || state.doubts || state.said));
   return (
     <div className={isHeld ? "send-turn__buttons" : "ask-pictures__answers send-turn__buttons"}>
       {!isHeld && (
@@ -460,6 +544,14 @@ function Turn({ turns, turn, of, onAgain }: { turns: Turns; turn: number; of: nu
   const state = useSyncExternalStore(turns.subscribe, turns.get);
   const [line, target, miss] = TARGETS[(turn - 1) % TARGETS.length]!;
   const late = useAfter(state.is === "waits" && state.darts ? "darts" : null, STILL_DARTS_MS);
+  const moment = state.is === "waits" && state.said ? "moment" : null;
+  const [isLong, isWrong] = [useAfter(moment, MOMENT_MS.long), useAfter(moment, MOMENT_MS.wrong)];
+  const isReady = state.is === "throws" && state.ready;
+  const isHeld = state.is === "waits" && (state.darts || state.doubts || state.said);
+  const waitsLong = useAfter(
+    !isReady && !isHeld && (state.is === "waits" || state.is === "throws") ? "empty" : null,
+    WAITS_MS,
+  );
   const top = (
     <div className="send-turn__top">
       <p>
@@ -489,6 +581,22 @@ function Turn({ turns, turn, of, onAgain }: { turns: Turns; turn: number; of: nu
         <Button onClick={onAgain}>Start the camera again</Button>
       </div>
     );
+  if (moment)
+    return (
+      <div className="send-turn">
+        {top}
+        <div role="status">
+          <h1 className="send-turn__moment">One moment</h1>
+        </div>
+        <p role="status">
+          {isWrong
+            ? "Something still moves. Does the phone stand firmly, and is nobody in front of the board?"
+            : isLong
+              ? `Waiting until nothing moves in the picture. You can walk back: turn ${turn} begins by itself.`
+              : `Then turn ${turn} begins.`}
+        </p>
+      </div>
+    );
   if (state.is === "waits" && (state.darts || state.doubts))
     return (
       <div className="send-turn">
@@ -500,13 +608,12 @@ function Turn({ turns, turn, of, onAgain }: { turns: Turns; turn: number; of: nu
           <p>
             {state.broke === "kept"
               ? `The pictures of turn ${turn - 1} are kept. Then turn ${turn} begins.`
-              : `Then turn ${turn} begins again.`}
+              : `Then turn ${turn} begins${state.broke === "again" ? " again" : ""}.`}
           </p>
         )}
         {(state.doubts || late) && <Button onClick={() => turns.isEmpty()}>The board is empty</Button>}
       </div>
     );
-  const isReady = state.is === "throws" && state.ready;
   return (
     <div className="send-turn">
       {top}
@@ -514,7 +621,7 @@ function Turn({ turns, turn, of, onAgain }: { turns: Turns; turn: number; of: nu
       <h1 className="send-turn__target" data-target={target}>
         {target}
       </h1>
-      <p className="send-turn__miss">{miss}</p>
+      <p className="send-turn__miss">{waitsLong ? "Wait for the check" : miss}</p>
       <span className={isReady ? "send-lamp is-ready" : "send-lamp"} role="status" data-testid="send-lamp">
         {isReady ? <Check aria-hidden="true" /> : <Minus aria-hidden="true" />}
         <span className="k-sr">{isReady ? "I have a picture, throw on" : "Wait a moment"}</span>

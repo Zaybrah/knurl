@@ -6,7 +6,7 @@ import manifest from "@knurl/detector-onnx/model.json" with { type: "json" };
 import { unpackBoardPicture, type BoardPicture } from "@knurl/protocol/board-session";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { fakeModel } from "./fake-model";
+import { fakeModel, SMALL } from "./fake-model";
 import { asOwner, TRAINING_URL, trainingServer } from "./training-server";
 
 const PHONE = { width: 390, height: 844 };
@@ -53,89 +53,117 @@ interface Scene {
   hand: boolean;
   /** The camera gives this many times 1080p. */
   size: number;
+  /** The phone stands far away. */
+  far: boolean;
 }
 
 /** A phone with a board in front of its camera. */
-async function phone(browser: Browser, { gives4K = false } = {}) {
+async function phone(browser: Browser, { gives4K = false, wideFirst = false } = {}) {
   const ctx = await browser.newContext({
     ...{ viewport: PHONE, isMobile: true, hasTouch: true, serviceWorkers: "block", permissions: ["camera"] },
   });
-  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
+  const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true, small: true }));
   await ctx.route(`**/models/${manifest.file}`, (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
   );
-  await ctx.addInitScript((large) => {
-    const canvas = document.createElement("canvas");
-    [canvas.width, canvas.height] = [1920, 1080];
-    const c = canvas.getContext("2d")!;
-    const scene: Scene = { darts: [], hand: false, size: 1 };
-    Object.assign(window, { scene });
-    const board = (to: CanvasRenderingContext2D, x: number, y: number, ring: number) => {
-      const part = (r: number, from: number, until: number, colour: string) => {
-        to.beginPath();
-        to.moveTo(x, y);
-        to.arc(x, y, r, from, until);
-        to.fillStyle = colour;
-        to.fill();
-      };
-      part(ring * 1.33, 0, 7, "#181818");
-      for (let i = 0; i < 20; i++) {
-        const [a, b] = [((i - 0.5) * Math.PI) / 10, ((i + 0.5) * Math.PI) / 10];
-        part(ring, a, b, i % 2 ? "#b8332a" : "#2a8a52");
-        part(ring * 0.94, a, b, i % 2 ? "#1c1c1c" : "#d9cfae");
-        part(ring * 0.63, a, b, i % 2 ? "#b8332a" : "#2a8a52");
-        part(ring * 0.58, a, b, i % 2 ? "#1c1c1c" : "#d9cfae");
-      }
-      part(ring * 0.09, 0, 7, "#2a8a52");
-      part(ring * 0.04, 0, 7, "#111");
-    };
-    Object.assign(window, { board });
-    let nth = 0;
-    const draw = () => {
-      if (canvas.width !== 1920 * scene.size) [canvas.width, canvas.height] = [1920 * scene.size, 1080 * scene.size];
-      c.setTransform(scene.size, 0, 0, scene.size, 0, 0);
-      c.fillStyle = "#4b4038";
-      c.fillRect(0, 0, 1920, 1080);
-      board(c, 960, 540, 407);
-      for (const d of scene.darts) {
-        // The first one is in the bull: that's the one that the model sees.
-        const [x, y] = d === 0 ? [960, 540] : [760 + 110 * d, 380 + 40 * d];
-        c.strokeStyle = "#c8ccd2";
-        c.lineWidth = 12;
-        c.beginPath();
-        c.moveTo(x, y);
-        c.lineTo(x - 70, y - 90);
-        c.stroke();
-        c.fillStyle = "#2f6fd6";
-        c.fillRect(x - 110, y - 140, 60, 60);
-        if (d === 0) {
-          c.fillStyle = "#fff";
-          c.fillRect(x - 14, y - 14, 28, 28);
+  await ctx.addInitScript(
+    ([large, wideFirst, SMALL]) => {
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [1920, 1080];
+      const c = canvas.getContext("2d")!;
+      const scene: Scene = { darts: [], hand: false, size: 1, far: false };
+      Object.assign(window, { scene });
+      const board = (to: CanvasRenderingContext2D, x: number, y: number, ring: number) => {
+        const part = (r: number, from: number, until: number, colour: string) => {
+          to.beginPath();
+          to.moveTo(x, y);
+          to.arc(x, y, r, from, until);
+          to.fillStyle = colour;
+          to.fill();
+        };
+        part(ring * 1.33, 0, 7, "#181818");
+        for (let i = 0; i < 20; i++) {
+          const [a, b] = [((i - 0.5) * Math.PI) / 10, ((i + 0.5) * Math.PI) / 10];
+          part(ring, a, b, i % 2 ? "#b8332a" : "#2a8a52");
+          part(ring * 0.94, a, b, i % 2 ? "#1c1c1c" : "#d9cfae");
+          part(ring * 0.63, a, b, i % 2 ? "#b8332a" : "#2a8a52");
+          part(ring * 0.58, a, b, i % 2 ? "#1c1c1c" : "#d9cfae");
         }
-      }
-      if (scene.hand) {
-        c.fillStyle = "#c99a7c";
-        c.fillRect([700, 820, 620, 900][nth++ % 4]!, 300, 420, 780);
-      }
-      // A camera is never perfectly still.
-      for (let i = 0; i < 40; i++) {
-        c.fillStyle = `rgb(${90 * Math.random()} 60 60)`;
-        c.fillRect(1920 * Math.random(), 30 * Math.random(), 3, 3);
-      }
-    };
-    draw();
-    setInterval(draw, 60);
-    navigator.mediaDevices.getUserMedia = () => {
-      const stream = canvas.captureStream(20);
-      Object.assign(window, { stopCamera: () => stream.getTracks().forEach((t) => t.stop()) });
-      stream.getVideoTracks()[0]!.applyConstraints = () => {
-        if (!large) return Promise.reject(new DOMException("no", "OverconstrainedError"));
-        scene.size = 2;
-        return Promise.resolve();
+        part(ring * 0.09, 0, 7, "#2a8a52");
+        part(ring * 0.04, 0, 7, "#111");
       };
-      return Promise.resolve(stream);
-    };
-  }, gives4K);
+      Object.assign(window, { board });
+      let nth = 0;
+      const draw = () => {
+        if (canvas.width !== 1920 * scene.size) [canvas.width, canvas.height] = [1920 * scene.size, 1080 * scene.size];
+        c.setTransform(scene.size, 0, 0, scene.size, 0, 0);
+        c.fillStyle = "#4b4038";
+        if (scene.far) {
+          // The wall further from the board is blue, for the stand-in model.
+          c.fillStyle = "#00f";
+          c.fillRect(0, 0, 1920, 1080);
+          c.fillStyle = "#4b4038";
+          c.fillRect(660, 240, 600, 600);
+          c.translate(960 * (1 - SMALL), 540 * (1 - SMALL));
+          c.scale(SMALL, SMALL);
+        } else c.fillRect(0, 0, 1920, 1080);
+        board(c, 960, 540, 407);
+        for (const d of scene.darts) {
+          // The first one is in the bull: that's the one that the model sees.
+          const [x, y] = d === 0 ? [960, 540] : [760 + 110 * d, 380 + 40 * d];
+          c.strokeStyle = "#c8ccd2";
+          c.lineWidth = 12;
+          c.beginPath();
+          c.moveTo(x, y);
+          c.lineTo(x - 70, y - 90);
+          c.stroke();
+          c.fillStyle = "#2f6fd6";
+          c.fillRect(x - 110, y - 140, 60, 60);
+          if (d === 0) {
+            c.fillStyle = "#fff";
+            c.fillRect(x - 14, y - 14, 28, 28);
+          }
+        }
+        if (scene.hand) {
+          c.fillStyle = "#c99a7c";
+          c.fillRect([700, 820, 620, 900][nth++ % 4]!, 300, 420, 780);
+        }
+        // A camera is never perfectly still.
+        for (let i = 0; i < 40; i++) {
+          c.fillStyle = `rgb(${90 * Math.random()} 60 60)`;
+          c.fillRect(1920 * Math.random(), 30 * Math.random(), 3, 3);
+        }
+      };
+      draw();
+      setInterval(draw, 60);
+      // As Chrome on Android: it takes the wide-angle one, and the main one is the first in number.
+      const cameras = [
+        { kind: "videoinput", deviceId: "wide", label: "camera2 2, facing back" },
+        { kind: "videoinput", deviceId: "front", label: "camera2 1, facing front" },
+        { kind: "videoinput", deviceId: "main", label: "camera2 0, facing back" },
+      ];
+      if (wideFirst) navigator.mediaDevices.enumerateDevices = () => Promise.resolve(cameras as MediaDeviceInfo[]);
+      navigator.mediaDevices.getUserMedia = (asked) => {
+        const stream = canvas.captureStream(20);
+        if (wideFirst) {
+          const id =
+            ((asked?.video as MediaTrackConstraints).deviceId as { exact: string } | undefined)?.exact ?? "wide";
+          const is = { label: cameras.find((c) => c.deviceId === id)!.label, getSettings: () => ({ deviceId: id }) };
+          for (const [name, value] of Object.entries(is))
+            Object.defineProperty(stream.getVideoTracks()[0]!, name, { value, configurable: true });
+          scene.far = id === "wide";
+        }
+        Object.assign(window, { stopCamera: () => stream.getTracks().forEach((t) => t.stop()) });
+        stream.getVideoTracks()[0]!.applyConstraints = () => {
+          if (!large) return Promise.reject(new DOMException("no", "OverconstrainedError"));
+          scene.size = 2;
+          return Promise.resolve();
+        };
+        return Promise.resolve(stream);
+      };
+    },
+    [gives4K, wideFirst, SMALL] as const,
+  );
   const page = await ctx.newPage();
   const asked: string[] = [];
   const sent: BoardPicture[] = [];
@@ -424,6 +452,95 @@ test("goes on with a smaller picture, and after the page was closed, and stops w
   // Each says how large the camera's picture was. The board isn't cut out smaller than it was in that.
   expect(sent.find((s) => s.place === "turn-1-1")!.from).toEqual({ width: 3840, height: 2160 });
   expect(sent.find((s) => s.place === "turn-1-2")!.from).toEqual({ width: 1920, height: 1080 });
+  await p.ctx.close();
+});
+
+test("takes the main camera, asks to come closer without stopping anybody, and says what it waits for", async ({
+  browser,
+}) => {
+  const p = await phone(browser, { wideFirst: true });
+  const { page } = p;
+  const title = page.getByRole("heading", { level: 1 });
+  const stand = page.getByTestId("send-stand");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  // From the wide-angle one the board would be far away.
+  await toTheStand(p, await makeLink());
+  await expect(title).toHaveText("Put the phone where it can watch your board");
+  // Too far for many darts: it says what that costs, and it can still be done.
+  await p.set({ far: true });
+  await expect(title).toHaveText("Move the phone closer, from the same side", { timeout: 15_000 });
+  await expect(stand).toHaveText("Still too far away.");
+  await expect(page.getByText("Put it about a third closer, until the board is as large as the circle.")).toBeVisible();
+  await expect(page.getByText("In our first try, that was 1 in 3.")).toBeVisible();
+  await expect(button("Start anyway")).toBeEnabled();
+  await expect(button("Start throwing")).toHaveCount(0);
+  await noProblems(page, "too far away");
+  await shot(page, "too-far");
+  await p.set({ size: 0.9 });
+  await expect(page.getByText("Put it at about half the distance it has now")).toBeVisible();
+  // Nearly: only a request.
+  await p.set({ size: 1.3 });
+  await expect(title).toHaveText("Move the phone a bit closer, from the same side");
+  await expect(stand).toHaveText("Almost. A bit closer.");
+  await expect(page.getByText("In our first try")).toHaveCount(0);
+  await shot(page, "a-bit-closer");
+  // A camera that stops before anybody threw doesn't look as good as it did.
+  await p.set({ size: 1 });
+  await page.evaluate(() => (window as unknown as { stopCamera: () => void }).stopCamera());
+  await expect(stand).toHaveText("The camera stopped.", { timeout: 20_000 });
+  await expect(button("Start throwing")).toBeDisabled();
+  await press(page, "Start the camera again");
+  await expect(stand).toHaveText("Good. Everything is in view.", { timeout: 20_000 });
+  await p.set({ far: true });
+  await expect(button("Start anyway")).toBeEnabled({ timeout: 15_000 });
+  await page.waitForTimeout(800);
+  // With a dart in the board, or something that the camera takes for one.
+  await p.set({ darts: [0] });
+  await press(page, "Start anyway");
+  await expect(title).toHaveText("Take the darts out first", { timeout: 15_000 });
+  await expect(button("The board is empty")).toBeVisible({ timeout: 15_000 });
+  await p.set({ hand: true });
+  await page.waitForTimeout(300);
+  await press(page, "The board is empty");
+  await expect(title).toHaveText("One moment");
+  await expect(page.getByText("Then turn 1 begins.")).toBeVisible();
+  await expect(button("The board is empty")).toHaveCount(0);
+  await expect(button("Next turn")).toHaveCount(0);
+  await expect(button("Stop")).toBeVisible();
+  await shot(page, "one-moment");
+  await expect(page.getByText("You can walk back: turn 1 begins by itself.")).toBeVisible();
+  await noProblems(page, "one moment");
+  await shot(page, "one-moment-long");
+  await p.set({ hand: false, darts: [] });
+  await ready(page);
+
+  // Somebody is at the board for long: whoever stands at the line hears that it waits.
+  await p.set({ hand: true });
+  await expect(page.getByText("Wait for the check")).toBeVisible({ timeout: 8000 });
+  await fits(page, "a turn that waits");
+  await shot(page, "wait-for-the-check");
+  await p.set({ hand: false });
+  await ready(page);
+  await expect(page.getByText("It's fine if you miss")).toBeVisible();
+
+  // Stopped with a dart in the board: five more turns begin with an empty one.
+  await p.set({ darts: [1] });
+  await expect(page.getByTestId("send-lamp")).toHaveText("Wait a moment");
+  await ready(page);
+  await press(page, "Stop");
+  await press(page, "Look at them");
+  await press(page, "Send these pictures");
+  await expect(title).toHaveText("Sent. Thank you", { timeout: 15_000 });
+  const { visitors } = (await (await asOwner("GET")).json()) as { visitors: { evenings: { session: object }[] } };
+  expect(visitors.evenings[0]!.session).toMatchObject({
+    phone: { inApp: false, camera: { backs: 2, nth: 1, kind: "main", gave: { width: 1920, height: 1080 } } },
+  });
+  await press(page, "Throw five more");
+  await expect(button("Start anyway")).toBeEnabled({ timeout: 15_000 });
+  await page.waitForTimeout(800);
+  await press(page, "Start anyway");
+  await expect(title).toHaveText("Take the darts out first");
+  await expect(page.getByText("Then turn 2 begins.", { exact: true })).toBeVisible();
   await p.ctx.close();
 });
 

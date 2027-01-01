@@ -31,14 +31,16 @@ export interface Hands {
 /**
  * - "waits": for an empty board that is still. `darts`: there seem to be darts in it. `doubts`: nobody can say whether there
  *   are: a person has to take them out, or say that there are none. `broke`: something came in between. "kept": so the turn
- *   before this one ended with the pictures that it had. "again": there were none, so this turn begins again.
+ *   before this one ended with the pictures that it had. "again": there were none, so this turn begins again. "next": neither,
+ *   such as when somebody stopped and throws on later.
+ *   `said`: somebody said that the board is empty, and now it only has to be still.
  * - "throws": `ready`: there is a picture of all that is in it, so the next dart can come.
  * - "lost": the board isn't in view.
  * - "stopped": the camera gives nothing any more, such as after a call.
  */
-export type Broke = "kept" | "again" | null;
+export type Broke = "kept" | "again" | "next" | null;
 export type TurnsState =
-  | { is: "waits"; darts: boolean; doubts: boolean; broke: Broke }
+  | { is: "waits"; darts: boolean; doubts: boolean; broke: Broke; said: boolean }
   | { is: "throws"; ready: boolean }
   | { is: "lost" }
   | { is: "stopped" };
@@ -97,7 +99,7 @@ export class Turns {
     this.state = this.waiting();
   }
   private waiting(darts = false): TurnsState {
-    return { is: "waits", darts, doubts: this.doubts, broke: this.broke };
+    return { is: "waits", darts, doubts: this.doubts, broke: this.broke, said: this.saidEmpty };
   }
   private get doubts(): boolean {
     return this.doubtsSince !== null && this.still.largeAt <= this.doubtsSince && !this.saidEmpty;
@@ -245,7 +247,14 @@ export class Turns {
 
   /** Somebody says that the board is empty, whatever the model sees in it. With its next look. */
   isEmpty(): void {
+    if (this.watch) return;
     this.saidEmpty = true;
+    if (this.state.is === "waits") this.say(this.waiting());
+  }
+
+  /** Whether there can be darts in the board when somebody goes away from it now: no picture of the next turn may be of those. */
+  get isUnsure(): boolean {
+    return this.watch !== null || this.doubts || this.state.is !== "waits" || this.state.darts;
   }
 
   private follow(watch: TurnWatch, r: DetectionResult, at: number): void {

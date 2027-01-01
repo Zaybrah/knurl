@@ -62,7 +62,7 @@ async function session(page: Page, token: string) {
     });
   const begun = await ask("", `Link ${token}`, {
     ...{ key, session: id, before: false },
-    told: { text: 2, ai: AI },
+    told: { text: 3, ai: AI },
   });
   expect(begun.status).toBe(201);
   const { deletes } = (await begun.json()) as { deletes: number };
@@ -80,6 +80,11 @@ async function session(page: Page, token: string) {
     );
     expect((await ask("/pictures", `Bearer ${key}`, packed)).status).toBe(201);
   }
+  const phone = {
+    ...{ browser: "Chrome", browserVersion: "143", system: "Android", systemVersion: "15", model: "Pixel 8" },
+    camera: { backs: 3, nth: 2, gave: { width: 1920, height: 1080 }, most: { width: 3840, height: 2160 } },
+  };
+  expect((await ask("/times", `Bearer ${key}`, { session: id, throwing: 80, phone })).status).toBe(204);
 }
 
 test("the owner makes one link for everybody, sees it again, looks at a session and stops the link", async ({
@@ -123,7 +128,14 @@ test("the owner makes one link for everybody, sees it again, looks at a session 
   await expect(row).toContainText("Board session, ");
   await expect(row).toContainText("1 photo · 2 turns · ");
   await expect(row).toContainText(`AI may see it once you choose what it's for: ${AI}`);
+  await expect(row).toContainText(
+    "Pixel 8 · Android 15 · Chrome 143 · camera 2 of 3 · 1080 x 1920, can give 2160 x 3840",
+  );
   await shot(page, "session-1280");
+  await page.setViewportSize(NARROW);
+  await noProblems(page, "a session on a narrow page");
+  await shot(page, "session-320");
+  await page.setViewportSize(PC);
   await row.getByRole("button", { name: /^Look/ }).click();
   await expect(page.getByRole("heading", { name: /^Board session, / })).toBeVisible();
   await expect(page.locator("[data-picture] img")).toHaveCount(4);

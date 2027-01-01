@@ -77,7 +77,7 @@ function phone({ turn = 1, doubts = false } = {}) {
   };
 }
 const ONE = (turn: number) => [`kept ${turn}`, "sound picture"];
-const waits = { is: "waits", darts: false, doubts: false, broke: null };
+const waits = { is: "waits", darts: false, doubts: false, broke: null, said: false };
 
 it("takes the empty board before each turn, and goes from turn to turn by itself", () => {
   const p = phone();
@@ -122,6 +122,10 @@ it("asks to take the darts out first, and goes on when somebody says that there 
   expect(p.for(5, [], { sees: [0] })).toEqual([]);
   expect(p.turns.get()).toEqual({ ...waits, darts: true });
   p.turns.isEmpty();
+  // At once: that there are darts isn't true any more. It only waits until nothing moves.
+  expect(p.turns.get()).toEqual({ ...waits, said: true });
+  expect(p.for(4, [], { hand: true })).toEqual([]);
+  expect(p.turns.get()).toEqual({ ...waits, said: true });
   expect(p.for(2, [], { sees: [0] })).toEqual(["empty 1"]);
   expect(p.for(3, [1], { sees: [0, 1] })).toEqual(ONE(1));
 });
@@ -158,6 +162,22 @@ it("skips no turn that hasn't begun, and asks for an empty board after one in wh
   p.for(11, [], { looks: false });
   p.turns.next();
   expect([p.turns.turn, p.turns.get()]).toEqual([3, { is: "stopped" }]);
+});
+
+it("knows whether darts can still be in the board when somebody goes away from it", () => {
+  const p = phone();
+  p.for(4, []);
+  // Nothing was seen, and that says nothing.
+  expect(p.turns.isUnsure).toBe(true);
+  p.for(3, [0]);
+  expect(p.turns.isUnsure).toBe(true);
+  p.for(1, [0], { hand: true });
+  for (let i = 0; i < 40 && p.turns.turn === 1; i++) p.for(0.24, []);
+  expect([p.turns.turn, p.turns.isUnsure]).toEqual([2, false]);
+  p.for(4, []);
+  p.for(3, [0]);
+  p.turns.next();
+  expect([p.turns.turn, p.turns.isUnsure]).toEqual([3, true]);
 });
 
 it("says that the board isn't in view, and ends the turn with what it has", () => {

@@ -18,6 +18,7 @@ import {
   pictures,
   question,
   scoreText,
+  sessionPhoneLine,
   sessionsRoomText,
   sessionsText,
   spaceText,
@@ -64,6 +65,33 @@ describe("the words on the page", () => {
     expect(eveningMeta({ ...sent, session: begun, going: true }).line).toBe(
       "1 photo · 37 MB · phone A · sent this board before · still going",
     );
+  });
+
+  it("says on what kind of phone a board session was, without what isn't known", () => {
+    const sizes = { gave: { width: 2160, height: 3840 }, most: { width: 4080, height: 3060 } };
+    const android = {
+      ...({ browser: "Chrome", browserVersion: "131", system: "Android" } as const),
+      ...{ systemVersion: "15", model: "Pixel 8" },
+    };
+    type Said = NonNullable<TrainingEvening["session"]>["phone"];
+    const line = (phone: Said, thrown = 5) => sessionPhoneLine({ photos: 4, thrown, before: false, phone });
+    expect(line({ ...android, inApp: false, camera: { kind: "main", ...sizes } })).toBe(
+      "Pixel 8 · Android 15 · Chrome 131 · main camera · 2160 x 3840",
+    );
+    expect(line({ ...android, camera: { kind: "main", ...sizes } }, 0)).toBe("Pixel 8 · Android 15 · Chrome 131");
+    const iPhone = { browser: "Safari", browserVersion: "26.1", system: "iOS", model: "iPhone" } as const;
+    expect(line({ ...iPhone, camera: { kind: "switches", gave: sizes.gave } })).toBe(
+      "iPhone · Safari 26.1 · camera that switches lenses · 2160 x 3840",
+    );
+    expect(line({ ...iPhone, systemVersion: "18.5" })).toBe("iPhone · iOS 18.5 · Safari 26.1");
+    const camera = { nth: 2, backs: 3, gave: { width: 1080, height: 1920 }, most: { width: 3840, height: 2160 } };
+    expect(line({ system: "Android", inApp: true, camera })).toBe(
+      "Android · camera 2 of 3 · 1080 x 1920, can give 2160 x 3840 · opened in another app",
+    );
+    expect(line({ camera: { nth: 1, backs: 1 } })).toBe("the only back camera");
+    expect(line({ inApp: false })).toBe("Phone not known: the browser didn't say");
+    expect(line("old")).toBe("Phone not saved: the yes was to a text without it");
+    expect(line(null)).toBeNull();
   });
 
   it("says of the link for everybody until when it works and how far the sessions are", () => {

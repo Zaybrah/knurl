@@ -210,6 +210,7 @@ Under "Ask for darts from other boards" at `/training` you make one link for man
 - **Stopping the link stops everybody at once,** also who is busy. What was sent stays, and they can still delete it.
 - **Each session is an evening under "Visitors".** What stands above about looking, choosing, downloading and the year also holds for it. In the download it has one more file, `session.jsonl`, and each picture says which one it is; the README in the download explains both.
 - **For a phone that you turned on yourself,** or that came in with a link for one phone, what the session may be used for follows what you chose for that phone.
+- **The list also says on what kind of phone it was,** as far as the browser says: the model, the system, the browser and which camera. That helps to find out on which phones the camera works well. It's only kept when the text before the yes named it, and it goes with the session.
 - **A session takes about 18 MB.** The page says when more are chosen than fit.
 
 ### Fetching them with a script
@@ -223,6 +224,7 @@ node apps/server/src/training/fetch-evenings.ts --server https://knurl.example.c
 - **The code is only in that file,** not in the command or an address. Make sure that nobody else can read the file.
 - **It deletes nothing on the server,** and an evening that it fetched counts as downloaded at `/training`.
 - **An evening is fetched 6 hours after its last picture or log,** when nothing can be added to it any more. `--going` fetches it now.
+- **To hold one evening back,** add `--skip` with the name of its folder in a download, or the last 12 signs of that. It can be there more than once. The evening stays on the server and isn't counted as downloaded. One that was fetched before is followed as always.
 - **It prints one line per evening,** and keeps them in `summary.txt`: how many games, pictures and logs, and whether they may be used for training. There are no names in it.
 - **When someone deletes their pictures and logs,** or you delete those of one phone, the copy goes too, also when nothing of an evening is left, and also when you deleted the evening on the server before or after that.
 - **When someone no longer allows training,** or you mark a phone as only for testing, its part of the copy moves to `test-only`. The other way round only happens when the evening is fetched again.

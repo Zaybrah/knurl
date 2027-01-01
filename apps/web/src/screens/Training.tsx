@@ -29,6 +29,7 @@ import {
   phoneName,
   phoneText,
   question,
+  sessionPhoneLine,
   spaceText,
   storageWarning,
   testPhonesText,
@@ -544,11 +545,13 @@ function Overview({
   const evening = (e: TrainingEvening) => {
     const { line, download: downloaded } = eveningMeta(e);
     const title = eveningTitle(e, now);
+    const aboutPhone = e.session && sessionPhoneLine(e.session);
     return (
       <article key={e.id} className="training-block" data-testid="training-evening">
         <div className="training-block__text">
           <h3 tabIndex={-1}>{title}</h3>
           <p>{line}</p>
+          {aboutPhone && <p>{aboutPhone}</p>}
           {downloaded && <p className="muted">{downloaded}</p>}
           {ofVisitors ? (
             <p>{e.use === "not-yet" ? <b>{USED[e.use]}</b> : USED[e.use!]}</p>

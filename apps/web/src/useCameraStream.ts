@@ -7,13 +7,22 @@ const PLAY_EVERY_MS = 1000;
 /** Browsers only give a page the camera over HTTPS (or on localhost). */
 export const cameraAllowed = () => window.isSecureContext && !!navigator.mediaDevices;
 
+/** The one on the back, whichever of those the browser chooses. */
+export const usualCamera = {
+  size: CAMERA_SIZE,
+  open: (): Promise<MediaStream> =>
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", ...CAMERA_SIZE }, audio: false }),
+};
+
 /**
  * Plays the phone's back camera in the video element with this ref while `on`. `onVideo` gets the element once it
- * has a picture to give, and null when the camera stops. `error`: why there is no camera.
+ * has a picture to give, and null when the camera stops. `error`: why there is no camera. `open`: another way to choose one,
+ * the same function for as long as it stays the same camera.
  */
 export function useCameraStream(
   on: boolean,
   onVideo: (v: HTMLVideoElement | null) => void,
+  open: () => Promise<MediaStream> = usualCamera.open,
 ): { video: RefObject<HTMLVideoElement | null>; error: string | null } {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,8 +48,7 @@ export function useCameraStream(
     };
     v?.addEventListener("pause", play);
     document.addEventListener("visibilitychange", play);
-    navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: "environment", ...CAMERA_SIZE }, audio: false })
+    open()
       .then((s) => {
         if (cancelled) return s.getTracks().forEach((t) => t.stop());
         stream = s;
@@ -62,7 +70,7 @@ export function useCameraStream(
       onVideo(null);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [on, onVideo]);
+  }, [on, onVideo, open]);
 
   return { video, error };
 }

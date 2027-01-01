@@ -42,9 +42,10 @@ const makeLink = async (s: Server, sessions = 30, until = s.clock.now + 14 * DAY
 async function person(
   s: Server,
   token: string,
-  { key = newKey(), session = newId(), before = false, address = "" } = {},
+  { key = newKey(), session = newId(), before = false, address = "", text = 1 } = {},
 ) {
-  const res = await s.ask("POST", "/sessions", `Link ${token}`, { key, session, before }, address);
+  const told = text > 1 ? { told: { text, ai: null } } : {};
+  const res = await s.ask("POST", "/sessions", `Link ${token}`, { key, session, before, ...told }, address);
   const { deletes } = res.json<{ deletes: number }>();
   const auth = `Bearer ${key}`;
   let nth = 0;
@@ -212,6 +213,79 @@ it("takes pictures of two hours, for two days more", async () => {
   }>();
   expect(all.session).toMatchObject({ times: { throwing: 412, marking: 290 }, marks: [{ turn: 1, darts }, {}, {}] });
   expect(all.pictures.map((p) => p.place).sort()).toEqual(["turn-1-0", "turn-1-1", "turn-1-3", "turn-2-1", "turn-3-1"]);
+});
+
+it("keeps what kind of phone it was only after a yes that named it, with a picture, and until all of it is deleted", async () => {
+  const s = await serve();
+  const { token } = await makeLink(s);
+  const camera = { backs: 3, nth: 1, kind: "main", most: { width: 4000, height: 3000 } };
+  const phone = {
+    browser: "Chrome",
+    browserVersion: "143",
+    system: "Android",
+    model: "Pixel 8 (EU)",
+    inApp: false,
+    camera,
+  };
+  const say = async (who: Awaited<ReturnType<typeof person>>, more: object = {}) =>
+    (
+      await s.ask("POST", "/sessions/times", who.auth, {
+        session: who.session,
+        photos: 9,
+        phone: { ...phone, ...more },
+      })
+    ).statusCode;
+  const shown = async (id: string) =>
+    (await overview(s)).visitors.evenings.find((e) => e.id === id)!.session as { phone: unknown };
+  const inFile = () => {
+    const db = new DatabaseSync(join(s.base, "training", "training.db"));
+    const all = db.prepare("SELECT before, times FROM board_sessions ORDER BY began, rowid").all();
+    db.close();
+    return JSON.stringify(all);
+  };
+
+  const old = await person(s, token, { text: 2 });
+  await old.send("turn-1-1");
+  expect(await say(old)).toBe(204);
+  expect((await shown(old.session)).phone).toBe("old");
+  const a = await person(s, token, { text: 3, before: true });
+  // Nothing was sent, so nothing is kept of it.
+  expect(await say(a)).toBe(204);
+  expect(inFile()).not.toContain("Pixel");
+  const { camera: _, ...rest } = phone;
+  await a.send("photo-1");
+  await say(a);
+  expect((await shown(a.session)).phone).toEqual(rest);
+  await a.send("turn-1-1");
+  await say(a);
+  expect((await shown(a.session)).phone).toEqual(phone);
+  // Nothing else gets in, such as the name of a camera or all that a browser says.
+  for (const more of [
+    { userAgent: "Mozilla/5.0" },
+    { camera: { ...camera, label: "camera2 0, facing back" } },
+    { browser: "Mozilla/5.0" },
+    { model: "x; nl-nl; KPN" },
+  ])
+    expect(await say(a, more)).toBe(400);
+  const { url } = (await s.owner("POST", "/download?whose=visitors")).json<{ url: string }>();
+  const lists = [...unzip((await s.app.inject({ url })).rawPayload)].filter(([name]) => name.endsWith("session.jsonl"));
+  expect(lists.map(([, data]) => JSON.parse(data.toString()) as object)).toEqual(
+    expect.arrayContaining([
+      { before: false, times: { photos: 9 }, phone: null },
+      { before: true, times: { photos: 9 }, phone },
+    ]),
+  );
+
+  // At once, whoever deletes it: the row itself stays until the two days are over.
+  await s.owner("DELETE", `/evenings/${a.session}`);
+  const b = await person(s, token, { text: 3, before: true });
+  await b.send("photo-1");
+  await say(b);
+  expect(inFile()).toContain("Pixel");
+  await s.ask("POST", "/sessions/delete", b.auth, { session: b.session });
+  expect(inFile()).not.toContain("Pixel");
+  expect(JSON.parse(inFile())).toEqual([expect.anything(), ...[1, 2].map(() => ({ before: 0, times: null }))]);
+  expect(await say(b)).toBe(410);
 });
 
 const large = (bytes: number) => fakeJpeg(1600, 1600, { scans: [[...randomBytes(bytes)].map((b) => b % 250)] });
@@ -442,7 +516,7 @@ it("gives a session of a phone that is only for testing to testing, and the mark
       .map((l) => JSON.parse(l) as Record<string, unknown>);
   await run();
   expect(said.join()).toContain("board session · phone A: 2 pictures");
-  expect(read("test-only", a.session, "session.jsonl")).toEqual([{ before: false, times: null }]);
+  expect(read("test-only", a.session, "session.jsonl")).toEqual([{ before: false, times: null, phone: null }]);
   const [mark] = read("training", b.session, "marks.jsonl");
   const pictures = read("training", b.session, "pictures.jsonl");
   expect(pictures.map((p) => p.place)).toEqual(["photo-1", "turn-1-1"]);
