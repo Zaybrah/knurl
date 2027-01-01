@@ -118,7 +118,7 @@ SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes**
 | `train`                | `3d4f63e507dcc8eaa2850fa8a40a5bed64474b8d773353cb70a5018f5ff7173d` | yes                        |
 | `train2`               | `b2703f80a9c3fad8b5e10cd35fdde52464f02848a5452db31cefafc02e30486f` | yes                        |
 | `train3`               | `b51e8627ea63bc527ba63157f9759fa11fd81b907d1c84471720b5ba17d01d91` | yes                        |
-| `real3`                | `e7b5e8d7a2eef9e143341a5bef2da020a2c7d6760ce3afb7e98f4de6c445f41c` | nothing to compare it with |
+| `real3`                | `e7b5e8d7a2eef9e143341a5bef2da020a2c7d6760ce3afb7e98f4de6c445f41c` | yes                        |
 | `side-choose`          | `65411838ea7b45f0fcad1dbffef886cdc2f92b01211d7ee0bda0de99fb1c470f` | nothing to compare it with |
 | `grey1`                | `7e21edab1c39c7143db553f388598f2d3d9f9db49f698c57167e854f7ae9b215` | nothing to compare it with |
 
