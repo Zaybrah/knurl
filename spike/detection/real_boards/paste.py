@@ -71,7 +71,8 @@ def paste(s, back, dart, shade, level):
     a = dart[..., 3:]; col = np.maximum(dart[..., :3], 0) / np.maximum(level[..., None] / .5, 1e-6) / np.maximum(a, 1e-3) / CREAM; col = col * np.maximum(col.mean(2, keepdims=True), 1e-4) ** ((g - 1) * .5)
     grey = col.mean(2, keepdims=True); col = squeeze(np.minimum(grey + (col - grey) * colourful, 1.35) * there * .93) * a; shade = shade[..., None].astype(np.float64)
     # Where the point goes in, no light gets to the board; and past the edge of a board without a surround the wall is further back.
-    for d in s["darts"]: away = np.hypot(at[:, 0] - d["x"], at[:, 1] + d["y"]).reshape(SIDE, SIDE); shade = shade * (1 - .5 * np.exp(-(away / 1.5) ** 2) - .22 * np.exp(-(away / 4.5) ** 2))[..., None]
+    wide = 0 if s.get("spot") == "narrow" else .22  # as_real.py: around a real point it is dark less far
+    for d in s["darts"]: away = np.hypot(at[:, 0] - d["x"], at[:, 1] + d["y"]).reshape(SIDE, SIDE); shade = shade * (1 - .5 * np.exp(-(away / 1.5) ** 2) - wide * np.exp(-(away / 4.5) ** 2))[..., None]
     if s["wall"]: shade = 1 - (1 - shade) * np.clip((226 - r.reshape(SIDE, SIDE)) / 3, 0, 1)[..., None]
     soft = np.sqrt(np.maximum((.8 * blur_of(back)) ** 2 - .3 ** 2, .3 ** 2)); share = [np.maximum(0, np.interp(soft, SOFT, np.eye(len(SOFT))[k]))[..., None] for k in range(len(SOFT))]
     blur = lambda x: sum(cv2.GaussianBlur(x, (0, 0), k).reshape(x.shape) * w for k, w in zip(SOFT, share)); m = inside(back)[..., None]; a, col, shade = blur(a) * m, blur(col) * m, (1 - (1 - blur(shade)) * m) ** g
