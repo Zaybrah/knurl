@@ -47,6 +47,8 @@ export {
   type BullDart,
   type BullLog,
 } from "./bull";
+export { DOUBLES, KNOWN_DARTS, KNOWN_DOUBLES, dealDoubles, weakestDoubles } from "./doubles-practice";
+export { FIRST_121, TURNS_121, finishingOf, highestFinish } from "./finishing";
 export { generatorFor } from "./random";
 export { MAX_VISIT, canCheckOut, visitProblem } from "./visit";
 export { addTotals, legWindow, playerStats, playerTotals, type HeatPoint, type PlayerStats } from "./stats";

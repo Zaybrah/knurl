@@ -101,12 +101,80 @@ export interface CheckoutConfig {
   legs?: number;
 }
 
-export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config | CheckoutConfig;
+/** In the practice games below everybody gets so many numbers or rounds. */
+export const PRACTICE_ROUNDS = 10;
 
-/** As an object, so that the compiler misses a kind that isn't here. */
-const KINDS: Record<GameConfig["kind"], true> = { x01: true, cricket: true, clock: true, bobs27: true, checkout: true };
+interface PracticeBase {
+  kind: "practice";
+  players: string[];
+  /** At which board each of them throws: see boardOf. */
+  boards?: number[] | undefined;
+  /** Always 1: validateConfig refuses anything else. */
+  legs?: number;
+}
+
+/**
+ * Checkout practice with what a `checkout` can't have: every finish, or more than one turn for each. See finishingScorer.
+ */
+export interface CheckoutsConfig extends PracticeBase {
+  game: "checkouts";
+  range: CheckoutConfig["range"] | "all";
+  /** How many turns for each finish. */
+  turns: number;
+  rounds: number;
+  /** Deals the finishes, as in a `checkout`. */
+  seed: number;
+}
+
+/** Start at 121: one higher after a finish, one lower without. See finishingScorer. */
+export interface Game121Config extends PracticeBase {
+  game: "121";
+}
+
+/** What one player throws at in weakest doubles. */
+export interface DoublesDeal {
+  /** One for each round. */
+  doubles: Segment[];
+  /** The ones that looked weakest, the weakest first, with what this player had thrown at them before. Empty: not known. */
+  weakest: { double: Segment; darts: number; hits: number }[];
+}
+
+/** Ten rounds at a double, most of them the player's weakest. See doublesScorer. */
+export interface DoublesConfig extends PracticeBase {
+  game: "doubles";
+  /** One for each player. The server deals them when the game begins, so that they never change. */
+  deals?: DoublesDeal[] | undefined;
+}
+
+/** The newer practice games are one kind, and `game` says which. */
+export type PracticeConfig = CheckoutsConfig | Game121Config | DoublesConfig;
+
+export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config | CheckoutConfig | PracticeConfig;
+
+type GameName = Exclude<GameConfig["kind"], "practice"> | `practice ${PracticeConfig["game"]}`;
+/**
+ * Which game it is, as the server saves it. A version leaves out the games that it has no name for (see GAME_NAMES), so
+ * whatever an older one can't play needs a name of its own. That also goes for a new setting of a game that it knows.
+ */
+export const gameName = (config: GameConfig): GameName =>
+  config.kind === "practice" ? `practice ${config.game}` : config.kind;
+/** As an object, so that the compiler misses one that isn't here. */
+const NAMES: Record<GameName, true> = {
+  x01: true,
+  cricket: true,
+  clock: true,
+  bobs27: true,
+  checkout: true,
+  "practice checkouts": true,
+  "practice 121": true,
+  "practice doubles": true,
+};
 /** The games that this version can play. After going back a version, a saved game can be another one. */
-export const GAME_KINDS = Object.keys(KINDS) as GameConfig["kind"][];
+export const GAME_NAMES = Object.keys(NAMES) as GameName[];
+
+/** Whether somebody can win it. In weakest doubles everybody throws at other ones, so with more players nobody does. */
+export const hasWinner = (config: GameConfig): boolean =>
+  !(config.kind === "practice" && config.game === "doubles" && config.players.length > 1);
 
 /** The computer, when it is one of the players. It plays X01 and Cricket. */
 export const computerOf = (config: GameConfig): ComputerPlayer | undefined =>
@@ -188,6 +256,8 @@ export interface TurnSummary {
   legWinner: number | null;
   /** False only for the current turn while it can still take darts. */
   closed: boolean;
+  /** What the player was at when it began, where that depends on earlier turns: see Scorer. */
+  goal?: string;
 }
 
 /** Darts thrown in a turn, also for a visit entered as a total. */
@@ -295,21 +365,57 @@ export interface Bobs27State extends GameStateBase {
   out: boolean[];
 }
 
+/** One number that somebody had to finish. */
+export interface FinishRound {
+  finish: number;
+  /** In which turn they did, from 1. Null: they didn't. */
+  madeIn: number | null;
+}
+
+/** Checkout practice and 121: see finishingScorer. All lists are per player. */
 export interface CheckoutState extends GameStateBase {
   kind: "checkout";
-  /** The finishes in order, the same for every player. */
-  targets: number[];
-  /** Checkouts per player. */
+  game: "checkouts" | "121";
+  /** How many numbers everybody gets, and how many turns there are for each. */
+  total: number;
+  turnsEach: number;
+  /** The numbers that are over, in order. */
+  rounds: FinishRound[][];
+  /** How many of those they finished, and how many there were. */
   made: number[];
-  /** Finishes each player has had (targets.length when done). */
   played: number[];
-  /** What the current visit has left to finish (0 once it checked out; after a bust, what it had before). */
+  /** What counts for who was best: the finishes made, or in 121 the highest one (0 without any). */
+  scores: number[];
+  /**
+   * The number that each is at now, and which turn at it that is or was. One that is over stays until the next turn of
+   * anybody begins. Null when they have had all.
+   */
+  finish: (number | null)[];
+  turnAt: number[];
+  /** What the player who is up has left to finish (0 once it checked out; after a bust what there was before that turn). */
   left: number;
   /** A route for it with the darts left in the visit, or null. */
   route: Segment[] | null;
 }
 
-export type GameState = X01State | CricketState | ClockState | Bobs27State | CheckoutState;
+/** One round in weakest doubles, also while it is on. */
+export interface DoublesRound {
+  double: Segment;
+  darts: number;
+  hits: number;
+}
+
+export interface DoublesState extends GameStateBase {
+  kind: "doubles";
+  /** Per player, as all lists here. */
+  deals: DoublesDeal[];
+  /** The rounds so far. The last one of who is up is on. */
+  rounds: DoublesRound[][];
+  /** How many darts hit. */
+  scores: number[];
+}
+
+export type GameState = X01State | CricketState | ClockState | Bobs27State | CheckoutState | DoublesState;
 
 export const GAME_ERROR_CODES = [
   "invalid-config",

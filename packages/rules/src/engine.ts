@@ -27,6 +27,11 @@ export interface Scorer {
    * longer out) then leaves those turns unplayed instead of turning them into missed rounds.
    */
   emptyPastTurnsSatOut?: boolean;
+  /**
+   * What this player aims at in the turn that has begun, when that depends on how earlier turns went. A correction that
+   * changes it takes away the darts of that turn and all after it (see correctDart): they were thrown at something else.
+   */
+  goal?(player: number): string;
   /** A whole visit entered as a total. Without this, an entered visit scores nothing. */
   visit?(player: number, visit: EnteredVisit): DartResult;
   /** Called once per turn after its last dart; `bust` reverts the turn. Returns the turn's score. */
@@ -46,6 +51,8 @@ export interface ReplayTurn {
   player: number;
   /** 0-based leg the turn belongs to. */
   leg: number;
+  /** See Scorer. */
+  goal?: string;
   /** Who won the leg in this turn (in cut-throat Cricket, possibly not the thrower). */
   legWinner: number | null;
 }
@@ -116,6 +123,7 @@ export function replay<B extends { scorer: Scorer }>(
     let closed = false;
     let turnWinner = player;
     scorer.startTurn(player);
+    const goal = scorer.goal?.(player);
     const play = (d: Dart) => {
       raw.push(d);
       const r = scorer.dart(player, d);
@@ -173,6 +181,7 @@ export function replay<B extends { scorer: Scorer }>(
       closed,
       player,
       leg,
+      ...(goal !== undefined && { goal }),
       legWinner: win ? turnWinner : null,
     });
     // Nobody waits on a turn that is sat out: the next player's starts. Bounded, as someone is still in.

@@ -1,9 +1,11 @@
 import { bobs27Scorer } from "./bobs27";
-import { CHECKOUT_RANGES, MAX_CHECKOUT_ROUNDS, checkoutScorer } from "./checkout-practice";
+import { CHECKOUT_RANGES, MAX_CHECKOUT_ROUNDS } from "./checkout-practice";
 import { clockScorer } from "./clock";
 import { MAX_COMPUTER_AVERAGE, MIN_COMPUTER_AVERAGE } from "./level";
 import { cricketScorer } from "./cricket";
+import { DOUBLES, doublesScorer } from "./doubles-practice";
 import { replay, type Replay } from "./engine";
+import { finishingOf, finishingScorer, TURNS_121 } from "./finishing";
 import { visitProblem } from "./visit";
 import { x01Scorer } from "./x01";
 import {
@@ -15,11 +17,16 @@ import {
   MAX_START_SCORE,
   MIN_START_SCORE,
   MIN_PLAYERS,
+  PRACTICE_ROUNDS,
   computerOf,
   dartsIn,
   isComputer,
   isEntered,
+  type CheckoutConfig,
+  type CheckoutsConfig,
+  type CricketConfig,
   type Dart,
+  type DoublesConfig,
   type EnteredVisit,
   type GameConfig,
   type GameLog,
@@ -29,6 +36,22 @@ import {
   type TurnSummary,
   type X01Config,
 } from "./types";
+
+function validateFinishes({ range, rounds, seed }: CheckoutConfig | CheckoutsConfig): void {
+  if (!Object.hasOwn(CHECKOUT_RANGES, range))
+    throw new GameError("invalid-config", "The finishes must be low, mid, high or all");
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_CHECKOUT_ROUNDS)
+    throw new GameError("invalid-config", `Checkout practice has 1 to ${MAX_CHECKOUT_ROUNDS} finishes`);
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+    throw new GameError("invalid-config", "The seed must be a whole number from 0 to 4294967295");
+}
+
+function validateDeals({ players, deals }: DoublesConfig): void {
+  const isRight = (doubles: readonly string[]) =>
+    doubles.length === PRACTICE_ROUNDS && doubles.every((d) => (DOUBLES as readonly string[]).includes(d));
+  if (deals?.length !== players.length || !deals.every((d) => isRight(d.doubles)))
+    throw new GameError("invalid-config", "Every player needs ten doubles");
+}
 
 export function validateConfig(config: GameConfig): void {
   const { players } = config;
@@ -45,13 +68,16 @@ export function validateConfig(config: GameConfig): void {
   }
   if (config.kind === "checkout") {
     if (legs !== 1) throw new GameError("invalid-config", "Checkout practice is a single leg");
-    if (!Object.hasOwn(CHECKOUT_RANGES, config.range))
-      throw new GameError("invalid-config", "The finishes must be low, mid or high");
-    const { rounds } = config;
-    if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_CHECKOUT_ROUNDS)
-      throw new GameError("invalid-config", `Checkout practice has 1 to ${MAX_CHECKOUT_ROUNDS} finishes`);
-    if (!Number.isInteger(config.seed) || config.seed < 0 || config.seed > 0xffffffff)
-      throw new GameError("invalid-config", "The seed must be a whole number from 0 to 4294967295");
+    validateFinishes(config);
+  }
+  if (config.kind === "practice") {
+    if (legs !== 1) throw new GameError("invalid-config", "This practice game is a single leg");
+    if (config.game === "checkouts") {
+      validateFinishes(config);
+      if (!Number.isInteger(config.turns) || config.turns < 1 || config.turns > TURNS_121)
+        throw new GameError("invalid-config", `A finish gets 1 to ${TURNS_121} turns`);
+    } else if (config.game === "doubles") validateDeals(config);
+    else if (config.game !== "121") throw new GameError("invalid-config", "There is no such practice game");
   }
   if (
     config.kind === "x01" &&
@@ -101,6 +127,8 @@ export function startingWith(config: GameConfig, player: number): GameConfig {
     const computer = (next.computer.player + players.length - player) % players.length;
     return { ...next, players, computer: { ...next.computer, player: computer } };
   }
+  // Dealt again, with what everybody has thrown since.
+  if (next.kind === "practice" && next.game === "doubles") return { ...next, players, deals: undefined };
   return { ...next, players };
 }
 
@@ -110,7 +138,7 @@ export function startingWith(config: GameConfig, player: number): GameConfig {
  */
 export function rematchConfig(last: GameConfig): GameConfig {
   const config = startingWith(last, 1);
-  if (config.kind !== "checkout") return config;
+  if (config.kind !== "checkout" && !(config.kind === "practice" && config.game === "checkouts")) return config;
   return { ...config, seed: (Math.imul(config.seed, 1103515245) + 12345) >>> 0 };
 }
 
@@ -168,15 +196,33 @@ function compute(config: GameConfig, turns: Turn[], window: LegWindow | null): G
     const b = r.bundle;
     return { kind: "bobs27", ...common(config, r, window), scores: b.scores, rounds: b.rounds, out: b.out };
   }
-  if (config.kind === "checkout") {
-    const r = replay(turns, n, legsToWin, () => checkoutScorer(config), start);
-    const c = r.bundle;
+  const finishing = finishingOf(config);
+  if (finishing) {
+    const r = replay(turns, n, legsToWin, () => finishingScorer(n, finishing), start);
+    const { rounds, finish, left, turn, routeFor } = r.bundle;
     const base = common(config, r, window);
     const last = r.turns[r.turns.length - 1]!;
-    const route = base.finished || base.turnClosed ? null : c.routeFor(DARTS_PER_TURN - dartsIn(last.raw));
-    return { kind: "checkout", ...base, targets: c.targets, made: c.made, played: c.played, left: c.left.value, route };
+    const isOver = base.finished || base.turnClosed;
+    return {
+      kind: "checkout",
+      ...base,
+      ...{ game: finishing.game, total: finishing.total, turnsEach: finishing.turns, rounds, finish, turnAt: turn },
+      made: rounds.map((all) => all.filter((r) => r.madeIn !== null).length),
+      played: rounds.map((all) => all.length),
+      scores: rounds.map((all) => finishing.score(all)),
+      left: left[base.currentPlayer]!,
+      route: isOver ? null : routeFor(base.currentPlayer, DARTS_PER_TURN - dartsIn(last.raw)),
+    };
   }
-  const r = replay(turns, n, legsToWin, () => cricketScorer(config), start);
+  if (config.kind === "practice" && config.game === "doubles") {
+    const deals = config.deals ?? [];
+    const r = replay(turns, n, legsToWin, () => doublesScorer(deals), start);
+    const { rounds } = r.bundle;
+    const scores = rounds.map((all) => all.reduce((sum, { hits }) => sum + hits, 0));
+    return { kind: "doubles", ...common(config, r, window), deals, rounds, scores };
+  }
+  // Also for a saved game that this version doesn't know (see GAME_NAMES): nobody sees its score.
+  const r = replay(turns, n, legsToWin, () => cricketScorer(config as CricketConfig), start);
   return { kind: "cricket", ...common(config, r, window), marks: r.bundle.marks, points: r.bundle.points };
 }
 
@@ -194,6 +240,7 @@ function common<B>(config: GameConfig, r: Replay<B>, window: LegWindow | null) {
     win: t.win,
     legWinner: t.legWinner,
     closed: t.closed,
+    ...(t.goal !== undefined && { goal: t.goal }),
   }));
   const current = turns[turns.length - 1]!;
   const turnIndex = current.turn;
@@ -287,7 +334,8 @@ export function takeout(log: GameLog): GameLog {
 /**
  * Replaces one dart anywhere in the game. Later darts that no longer count (after a new bust or win) are dropped. So are
  * the turns after a leg that is won now, or isn't any more: they were thrown in a leg that never was, and could become
- * another player's. dartsLostBy says beforehand how many go. The computer's darts can't be changed.
+ * another player's. And so are the darts from the first turn in which the player would be at another goal now (see Scorer).
+ * dartsLostBy says beforehand how many go. The computer's darts can't be changed.
  */
 export function correctDart(log: GameLog, turn: number, index: number, dart: Dart): GameLog {
   return corrected(gameState(log), turn, index, dart, (turns) => gameState({ config: log.config, turns })).log;
@@ -327,8 +375,15 @@ function corrected(
   turns[at] = fixed;
   const after = play(turns);
   // There can be more turns than before: ones that are sat out in Bob's 27.
-  const moved = after.turns.findIndex((a, i) => i < s.turns.length && a.leg !== s.turns[i]!.leg);
-  return moved < 0 ? after : play(turns.slice(0, moved));
+  const isInAnotherLeg = (i: number) => after.turns[i]!.leg !== s.turns[i]!.leg;
+  const moved = after.turns.findIndex(
+    (a, i) =>
+      i < s.turns.length && (isInAnotherLeg(i) || (a.goal !== s.turns[i]!.goal && s.turns[i]!.darts.length > 0)),
+  );
+  if (moved < 0) return after;
+  const kept = turns.slice(0, moved);
+  // In the same leg it is still that turn, and its player throws again.
+  return play(isInAnotherLeg(moved) ? kept : [...kept, []]);
 }
 
 const refuseComputers = ({ player }: TurnSummary, { log }: GameState) => {
@@ -344,7 +399,8 @@ const thrownIn = (turns: readonly TurnSummary[]) =>
 
 /**
  * How many darts thrown after this one a correction takes away (see correctDart), and what that does to the leg: it is
- * won with it, or not won any more ("back"). Null when they go because of a bust. `winner`: who wins with it. In Cricket
+ * won with it, or not won any more ("back"). "goal": somebody would have been at something else (see Scorer). "made": it
+ * finishes a number in practice. Null when they go because of a bust. `winner`: who wins with it. In Cricket
  * that can be another player, in a later turn. `dart` is null when it is taken out (see removeDart); that one itself isn't a dart that is lost. For a page, so from the current leg: `turn` is one of that leg, or the one before it, which won the last leg. Whether that one still wins is only known in
  * X01. In another game any other segment there counts as the most that it can take away.
  */
@@ -353,7 +409,7 @@ export function dartsLostBy(
   turn: number,
   index: number,
   to: Dart | null,
-): { darts: number; leg: "won" | "back" | null; winner: number | null } {
+): { darts: number; leg: "won" | "back" | "goal" | "made" | null; winner: number | null } {
   const s = windowState(window);
   const { previous, config } = window;
   const isTakenOut = to === null && turn === s.turnIndex;
@@ -367,7 +423,10 @@ export function dartsLostBy(
       after.legWinner !== null &&
       (after.turns[turn - s.firstTurn]!.win || after.turnIndex !== s.turnIndex || s.legWinner === null);
     if (isWonByIt) return { darts, leg: "won", winner: after.legWinner };
-    return { darts, leg: after.legWinner === null && s.legWinner !== null ? "back" : null, winner: null };
+    if (after.legWinner === null && s.legWinner !== null) return { darts, leg: "back", winner: null };
+    const isElsewhere = after.turns.at(-1)!.goal !== s.turns[after.turns.length - 1]?.goal;
+    const isMade = after.kind === "checkout" && after.turns[turn - s.firstTurn]!.darts.at(-1)?.marks === 1;
+    return { darts, leg: isElsewhere ? "goal" : isMade ? "made" : null, winner: null };
   }
   const was = previous.darts[index];
   if (!was) throw noSuchDart(turn, index);
@@ -430,12 +489,12 @@ export function visitAfter(
 const satOut = (t: TurnSummary) => t.closed && t.darts.length === 0 && !t.entered;
 
 /**
- * A finished game whose top score is shared (Bob's 27, checkout practice): who shares it, and the score
- * (checkouts made). Null otherwise.
+ * A finished game whose top score is shared (Bob's 27, checkout practice, 121): who shares it, and the score
+ * (checkouts made, or the highest finish). Null otherwise.
  */
 export function gameTie(s: GameState): { players: number[]; score: number } | null {
   if ((s.kind !== "bobs27" && s.kind !== "checkout") || !s.finished) return null;
-  const scores = s.kind === "bobs27" ? s.scores : s.made;
+  const { scores } = s;
   const score = Math.max(...scores);
   const players = scores.flatMap((v, i) => (v === score ? [i] : []));
   return players.length > 1 ? { players, score } : null;

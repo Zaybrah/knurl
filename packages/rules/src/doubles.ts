@@ -1,4 +1,5 @@
 import { bobs27Target } from "./bobs27";
+import { finishingOf } from "./finishing";
 import type { Segment } from "./segment";
 import { CLOCK_TARGETS, type GameState } from "./types";
 
@@ -19,8 +20,9 @@ function finishingDouble(remaining: number): Segment | null {
 
 /**
  * Darts each player aimed at a double, and whether they hit it. Only where the target is known:
- * - X01 with double out, and checkout practice: a dart thrown on a score one double takes out (2 to 40 and
+ * - X01 with double out, checkout practice and 121: a dart thrown on a score one double takes out (2 to 40 and
  *   even, or 50);
+ * - weakest doubles: every dart, at the double of its round;
  * - Bob's 27: every dart, at its round's double;
  * - Around the Clock in Doubles: every dart, at the double of the number (or the double bull) it was on.
  * Darts filled in by a takeout and visits entered as a total don't count. Over the turns the state holds.
@@ -33,7 +35,13 @@ export function doubleAttempts(state: GameState): DoubleRecords[] {
     r.attempts++;
     if (segment === target) r.hits++;
   };
-  if (config.kind === "x01" || config.kind === "checkout") {
+  if (config.kind === "practice" && config.game === "doubles") {
+    const rounds = config.players.map(() => 0);
+    for (const t of state.turns) {
+      const target = config.deals?.[t.player]?.doubles[rounds[t.player]!++];
+      if (target) for (const d of t.darts) if (!d.auto) add(t.player, target, d.segment);
+    }
+  } else if (config.kind === "x01" || finishingOf(config)) {
     if (config.kind === "x01" && config.outMode !== "double") return out;
     for (const t of state.turns)
       for (const d of t.darts) {

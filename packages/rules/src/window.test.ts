@@ -3,6 +3,7 @@ import {
   ALL_SEGMENTS,
   CLOCK_TARGETS,
   GameError,
+  dealDoubles,
   enterVisit,
   gameState,
   legWindow,
@@ -35,6 +36,7 @@ const CRICKET_AIMS: Segment[] = ["T20", "T19", "T18", "T17", "T16", "T15", "DB",
 /** Mostly sensible darts, so legs end: the suggested checkout in X01, cricket numbers in Cricket. */
 function aim(s: GameState, r: () => number): Segment {
   if (s.kind === "x01" && s.checkout && r() < 0.5) return s.checkout[0]!;
+  if (s.kind === "checkout" && s.route && r() < 0.7) return s.route[0]!;
   if (s.kind === "clock" && r() < 0.7) {
     const target = CLOCK_TARGETS[s.next[s.currentPlayer]!] ?? 20;
     return target === 25 ? "SB" : (`S${target}` as Segment);
@@ -93,8 +95,13 @@ function view(s: GameState) {
         : s.kind === "clock"
           ? { next: s.next }
           : s.kind === "checkout"
-            ? { made: s.made, played: s.played, left: s.left, route: s.route }
-            : { scores: s.scores, rounds: s.rounds, out: s.out };
+            ? {
+                ...{ made: s.made, played: s.played, left: s.left, route: s.route },
+                ...{ scores: s.scores, rounds: s.rounds, finish: s.finish, turnAt: s.turnAt },
+              }
+            : s.kind === "doubles"
+              ? { scores: s.scores, rounds: s.rounds, deals: s.deals }
+              : { scores: s.scores, rounds: s.rounds, out: s.out };
   return {
     turnIndex: s.turnIndex,
     currentPlayer: s.currentPlayer,
@@ -125,6 +132,15 @@ const configs: [string, GameConfig][] = [
   ["Around the Clock, 2 players, first to 2", { kind: "clock", players: ["A", "B"], mode: "any", legs: 2 }],
   ["Bob's 27, 2 players", { kind: "bobs27", players: ["A", "B"] }],
   ["Checkout practice, 2 players", { kind: "checkout", players: ["A", "B"], range: "mid", rounds: 6, seed: 3 }],
+  [
+    "Checkouts with three turns, 2 players",
+    { kind: "practice", game: "checkouts", players: ["A", "B"], range: "all", turns: 3, rounds: 3, seed: 3 },
+  ],
+  ["121, 2 players", { kind: "practice", game: "121", players: ["A", "B"] }],
+  [
+    "Weakest doubles, 2 players",
+    { kind: "practice", game: "doubles", players: ["A", "B"], deals: [dealDoubles({}, 1), dealDoubles({}, 2)] },
+  ],
   ["Cricket cut-throat, 3 players, first to 2", { ...cricket(["A", "B", "C"], "cutthroat"), legs: 2 }],
 ];
 
@@ -147,8 +163,8 @@ describe("leg windows", () => {
       }
     }
     // The games must reach later legs, and undo back across a leg boundary, for this to mean anything.
-    // Bob's 27 and checkout practice are single legs: nothing to cross.
-    if (config.kind !== "bobs27" && config.kind !== "checkout") {
+    // Most practice games are single legs: nothing to cross.
+    if ((config.legs ?? 1) > 1) {
       expect({ legs: legs > 0, undoneLegs: undoneLegs > 0 }).toEqual({ legs: true, undoneLegs: true });
     }
     if (config.kind === "x01") expect(enteredVisits).toBeGreaterThan(5);

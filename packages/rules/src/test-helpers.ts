@@ -2,7 +2,7 @@ import { newGame, parseSegment, takeout, throwDart, type GameConfig, type GameLo
 
 /** Plays a script like "T20 T20 T20 | S1 S1 S1 |" where "|" is a takeout. */
 export function play(config: GameConfig | GameLog, script: string): GameLog {
-  let log = "turns" in config ? config : newGame(config);
+  let log = "config" in config ? config : newGame(config);
   for (const tok of script.split(/\s+/).filter(Boolean)) {
     log = tok === "|" ? takeout(log) : throwDart(log, { segment: parseSegment(tok) });
   }
