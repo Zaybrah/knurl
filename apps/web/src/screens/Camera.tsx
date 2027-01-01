@@ -47,7 +47,7 @@ import { useFixDart } from "../useFixDart";
 import { forgetOldNotes, keepOpenNote } from "../openNote";
 import { newOp, useRoom, type PendingEntry } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
-import { currentModel, currentTrial, subscribeTrial } from "../whichModel";
+import { currentModel, subscribeTrial } from "../whichModel";
 import { GameResult } from "../components/GameResult";
 import { CameraModelPage, noGameText } from "./CameraModelPage";
 
@@ -180,16 +180,17 @@ export function Camera({ code }: { code: string }) {
     };
   }, [logging, log]);
   // A log can begin before the model does. When another model runs than it said, it begins again.
-  useEffect(
-    () =>
-      subscribeTrial(() => {
-        const { recording, quiet } = log.current();
-        if (!recording || !currentTrial()?.failed) return;
-        void log.stop();
-        log.start(logAbout(), quiet);
-      }),
-    [log],
-  );
+  useEffect(() => {
+    let model = currentModel();
+    return subscribeTrial(() => {
+      const { recording, quiet } = log.current();
+      const isSame = currentModel().file === model.file;
+      model = currentModel();
+      if (!recording || isSame) return;
+      void log.stop();
+      log.start(logAbout(), quiet);
+    });
+  }, [log]);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
@@ -235,13 +236,7 @@ export function Camera({ code }: { code: string }) {
   const touches = useMemo(() => new Touches(), []);
   useEffect(() => touches.listen(window), [touches]);
   const twenty = useMemo(
-    () =>
-      new Twenty(
-        (note) => logs.twenty(note),
-        happened.now,
-        touches.busy,
-        keptTwenty(`${currentModel().url} ${CHECK_URL}`),
-      ),
+    () => new Twenty((note) => logs.twenty(note), happened.now, touches.busy, keptTwenty(CHECK_URL)),
     [logs, happened, touches],
   );
   useEffect(() => {

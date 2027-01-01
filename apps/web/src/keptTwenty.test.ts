@@ -122,25 +122,28 @@ describe("in the browser", () => {
     });
   });
   afterEach(() => void vi.unstubAllGlobals());
-  const load = (models = "a b", now = HOUR) => keptTwenty(models, () => now).load();
+  const load = (check = "b", now = HOUR) => keptTwenty(check, () => now).load();
 
-  it("comes back as it was, only for the same models, and only for 12 hours", () => {
-    const save = () => keptTwenty("a b").save(kept());
+  it("comes back as it was, only for the same check, and only for 12 hours", () => {
+    const save = () => keptTwenty("b").save(kept());
     save();
     expect(load()).toMatchObject(kept());
-    for (const other of [() => load("a c"), () => load("a b", 13 * HOUR), () => load("a b", -1)]) {
+    for (const other of [() => load("c"), () => load("b", 13 * HOUR), () => load("b", -1)]) {
       save();
       expect(other()).toBeNull();
       // It is gone, and not only passed over.
       expect(saved.size).toBe(0);
     }
     save();
-    keptTwenty("a b").forget();
+    keptTwenty("b").forget();
     expect(saved.size).toBe(0);
   });
 
   it("isn't misled by something else there, or by a browser that keeps nothing", () => {
-    const good = { ...kept(), by: "a b" };
+    const good = { ...kept(), by: "/models/knurl-darts-0.4.0.onnx b" };
+    // As the page kept it when 0.4.0 counted.
+    saved.set("knurl.the20", JSON.stringify(good));
+    expect(load()).toMatchObject(kept());
     for (const bad of [
       ...["", "{", "null", "7", "[]", "{}"],
       ...[
@@ -161,7 +164,7 @@ describe("in the browser", () => {
       throw new Error("blocked");
     };
     vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked, removeItem: blocked });
-    const keeps = keptTwenty("a b");
+    const keeps = keptTwenty("b");
     expect(() => (keeps.save(kept()), keeps.forget())).not.toThrow();
     expect(keeps.load()).toBeNull();
   });

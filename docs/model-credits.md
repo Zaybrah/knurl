@@ -1,8 +1,8 @@
 # Credits of the camera models
 
-These are the credits of two models. Both are by the Knurl project, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and learned from the same photos of real boards:
+These are the credits of two models. Both are by the Knurl project, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/):
 
-- **[Model 0.4.0](https://github.com/Zaybrah/knurl/releases/tag/model-v0.4.0)** finds the board and counts the darts.
+- **[Model 0.5.0](https://github.com/Zaybrah/knurl/releases/tag/model-v0.5.0)** finds the board and counts the darts. It was trained further from [model 0.4.0](https://github.com/Zaybrah/knurl/releases/tag/model-v0.4.0).
 - **[Check of the 20, model 0.1.0](https://github.com/Zaybrah/knurl/releases/tag/check-20-v0.1.0)** only checks which number on the board is the 20.
 
 Models 0.1.0 to 0.3.0 are under Apache-2.0, and Knurl's code is under the [AGPL-3.0](../LICENSE). Why they differ is in [decision 0008](decisions/0008-model-cc-by-sa.md).
@@ -15,7 +15,7 @@ William McNally (2021), "DeepDarts Dataset", IEEE DataPort, DOI [10.21227/05e7-x
 
 ## Photos of real boards
 
-Part of the training pictures were made from 94 photos of 20 real, empty dartboards. **We changed all of them:** we cropped them, turned some of them upright, changed their light and colour a little, and drew made-up darts in them. For the check of the 20 we also drew other number rings, and bent and shiny wires, in 89 of them. The photos aren't in this repository or in the releases. [photos.csv](https://github.com/Zaybrah/knurl/releases/download/model-v0.4.0/photos.csv) lists every one with its maker, licence, source and SHA-256.
+Part of the training pictures were made from photos of real, empty dartboards: 100 photos of 26 boards for model 0.5.0, and 94 of those, of 20 boards, for model 0.4.0 and the check of the 20. **We changed all of them:** we cropped them, turned some of them upright, changed their light and colour a little, and drew made-up darts in them. For the check of the 20 we also drew other number rings, and bent and shiny wires, in 89 of them. The photos aren't in this repository or in the releases. [photos.csv](https://github.com/Zaybrah/knurl/releases/download/model-v0.5.0/photos.csv) lists every one with its maker, licence, source and SHA-256.
 
 **84 photos of 10 boards by Ercan Akyürek,** from [DartScribe](https://huggingface.co/datasets/geforcefan/dartscribe/tree/5d34cb7ee64501d13192faa24b49db791c3f5ac5) (version `5d34cb7e`), under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
@@ -34,6 +34,17 @@ Part of the training pictures were made from 94 photos of 20 real, empty dartboa
 | [Wangies dartboard.jpg](https://commons.wikimedia.org/wiki/File:Wangies_dartboard.jpg)                                                                                                                     | Marnanel        | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | [Darts Tournament Velp 03.jpg](https://commons.wikimedia.org/wiki/File:Darts_Tournament_Velp_03.jpg)                                                                                                       | Phoropter99     | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 
+**6 more photos of 6 boards, only for model 0.5.0:**
+
+| Photo                                                                                                                                                                                                                          | Maker              | Licence                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ | --------------------------------------------------------------- |
+| [Dartscheibe für Steeldarts.jpg](https://commons.wikimedia.org/wiki/File:Dartscheibe_f%C3%BCr_Steeldarts.jpg)                                                                                                                  | Oldtreesman22      | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [Dartboard, public bar, Railway Inn, Spofforth, North Yorkshire (24th February 2018).jpg](https://commons.wikimedia.org/wiki/File:Dartboard,_public_bar,_Railway_Inn,_Spofforth,_North_Yorkshire_%2824th_February_2018%29.jpg) | Mtaylor848         | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [La Salle-en-Beaumont Le Mascaret jeu de fléchettes.JPG](https://commons.wikimedia.org/wiki/File:La_Salle-en-Beaumont_Le_Mascaret_jeu_de_fl%C3%A9chettes.JPG)                                                                  | Marianne Casamance | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [Dartboard](https://www.flickr.com/photos/35657616@N02/4161170645)                                                                                                                                                             | calamity_sal       | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)       |
+| [Darts Tournament Velp 02.jpg](https://commons.wikimedia.org/wiki/File:Darts_Tournament_Velp_02.jpg)                                                                                                                           | Phoropter99        | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [boddingtons](https://www.flickr.com/photos/7387371@N06/2307893251)                                                                                                                                                            | AnyaLogic          | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)       |
+
 **Three more photos were only used to choose the round.** The models didn't learn from them. They were changed in the same way.
 
 | Photo                                                                                                                                                          | Maker                                                       | Licence                                                         |
@@ -46,7 +57,7 @@ None of these makers has endorsed these models.
 
 ## Made-up boards
 
-The models also learned from 56,500 [pictures of made-up boards](../spike/detection/made_up), which the Knurl project made itself. The check of the 20 learned from 9,200 more, with other number rings.
+The models also learned from [pictures of made-up boards](../spike/detection/made_up), which the Knurl project made itself: 104,300 for model 0.5.0, of which 56,500 were also used for model 0.4.0 and the check of the 20. The check of the 20 learned from 9,200 more, with other number rings.
 
 ## A trial model, not a release
 

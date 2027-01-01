@@ -13,12 +13,13 @@ import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
 import { type Broke, Looks, MOST_ANEW } from "./looks";
-import { doubtModel, keepOnly, modelFile } from "./modelFiles";
+import { doubtModel, keepOnly, modelBefore, modelFile } from "./modelFiles";
 import { newVersionFirst } from "./newVersion";
 import { canLoad, currentRuns, loadRuntime, missesCard, NoFile, type Runs, settleBuild, startAny } from "./onnxRuntime";
 import { lastPageKnown } from "./openNote";
 import { Twenty } from "./twenty";
-import { currentModel, type Model, TRIAL, trialFailed, USUAL } from "./whichModel";
+import { TRIAL } from "./trialModel";
+import { currentModel, goOnWith, type Model, trialFailed, USUAL } from "./whichModel";
 
 /** Where a self-hoster puts the model file (see docs/self-hosting.md); the name is versioned. */
 export const MODEL_URL = USUAL.url;
@@ -36,10 +37,13 @@ const EMPTY_FRAMES = 3;
 /** More than a visit has: print on the board can look like a dart, and must not take the place of a real one. */
 const MAX_TIPS = 10;
 
-/** Model files of earlier versions, which a phone can still have in its browser's cache. */
-const OLD_MODELS = ["knurl-darts-0.1.0.onnx", "knurl-darts-0.2.0.onnx", "knurl-darts-0.3.0.onnx"].filter(
-  (file) => file !== USUAL.file,
-);
+/**
+ * Model files of other versions, which a phone can still have in its browser's cache. The newest is in it too: for when
+ * model.json names the one before it again.
+ */
+const OLD_MODELS = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"]
+  .map((version) => `knurl-darts-${version}.onnx`)
+  .filter((file) => file !== USUAL.file);
 
 /**
  * Frees the 12.5 MB that an earlier model takes on this phone. A page can't delete from the browser's cache, but it can
@@ -62,11 +66,16 @@ export async function dropOldModels(): Promise<void> {
 /** The source id on throws from the camera model. */
 export const MODEL_SOURCE = "knurl-onnx";
 
+/** Whether the camera can count: also without the file on the server, on a phone that has the model before it. */
+export async function modelInstalled(): Promise<boolean | "unknown"> {
+  const there = await onServer();
+  return there === true || (await modelBefore(USUAL.url)) !== null || there;
+}
 /**
  * Whether this server has the model file, or "unknown" when it gives no answer to that. The app shell answers unknown
  * paths in some setups, so an HTML answer means no.
  */
-export async function modelInstalled(): Promise<boolean | "unknown"> {
+async function onServer(): Promise<boolean | "unknown"> {
   try {
     const res = await fetch(MODEL_URL, { method: "HEAD", cache: "no-store" });
     // Something in front of the server, such as a proxy during an update.
@@ -272,7 +281,7 @@ export function cameraModelDetector(
   };
   /** Apart from `load`: what that returns would otherwise hold on to the 12.5 MB of the file. */
   const startWhatWorks = async (isOver: boolean): Promise<ModelDetector> => {
-    if (currentModel() !== TRIAL) return startThis(USUAL, isOver);
+    if (!TRIAL || currentModel() !== TRIAL) return startUsual(isOver);
     try {
       return await startThis(TRIAL, isOver);
     } catch (e) {
@@ -281,7 +290,21 @@ export function cameraModelDetector(
       if (step === "loading ONNX Runtime" || (isThere && !(await canLoad()))) throw e;
       reportModelError(`${step} (${TRIAL.file})`, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
       trialFailed(isThere ? "start" : "download");
-      return startThis(USUAL, runtime !== null && isBroken(runtime));
+      return startUsual(runtime !== null && isBroken(runtime));
+    }
+  };
+  /** When it can't be downloaded, a phone that still has the one before it goes on with that. */
+  const startUsual = async (isOver: boolean): Promise<ModelDetector> => {
+    try {
+      const started = await startThis(USUAL, isOver);
+      goOnWith(null);
+      return started;
+    } catch (e) {
+      const url = step === "loading the model" ? await modelBefore(USUAL.url) : null;
+      if (url === null) throw e;
+      reportModelError(`${step} (${USUAL.file})`, "the one before it goes on", e);
+      goOnWith({ file: url.split("/").pop()!, url });
+      return startThis(currentModel(), isOver);
     }
   };
   const startThis = async ({ url, sha256 }: Model, isOver: boolean): Promise<ModelDetector> => {
@@ -305,7 +328,8 @@ export function cameraModelDetector(
     if (isOver) broke.times++;
     const loaded = (model = await startWhatWorks(isOver));
     void dropOldModels();
-    // The usual one too, so that a phone that tries another one can go back without a download.
+    // Only now: until the usual one has started, the one before it can still be needed. The usual one too, so that a phone
+    // that tries another one can go back without a download.
     void keepOnly([MODEL_URL, CHECK_URL, currentModel().url]);
     const looks = new Looks(async (why, onlyProcessor) => {
       reportModelError("looking", loaded.backend, `${why.message}. So everything is loaded anew`);
@@ -389,8 +413,8 @@ export function cameraModelDetector(
       } catch (e) {
         // Let the next start try again, for example after a network error.
         loading = null;
-        // The trial's file was compared with its sum, so that one can't be broken.
-        if (step === "starting the model" && currentModel() !== TRIAL) void doubtModel(MODEL_URL);
+        // The trial's file was compared with its sum, so that one can't be broken. And one from before can't be downloaded.
+        if (step === "starting the model" && currentModel() === USUAL) void doubtModel(MODEL_URL);
         reportModelError(step, "gpu" in navigator ? "has WebGPU" : "no WebGPU", e);
         throw e;
       }

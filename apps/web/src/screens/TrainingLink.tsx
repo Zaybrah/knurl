@@ -121,7 +121,7 @@ export function TrainingLink({
       ) : waits ? (
         <>
           <p>A link is waiting to be used. It works until {linkUntil(waits.until, now)}.</p>
-          {waits.tries && alsoTries}
+          {hasTrial && waits.tries && alsoTries}
           {choice}
           <div className="training-block__actions">
             <Button disabled={busy} onClick={() => void make()}>

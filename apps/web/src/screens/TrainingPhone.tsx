@@ -26,6 +26,7 @@ import { offKey, savedKey, turnedOff, type OffKey } from "../training/phone";
 import { askTraining, TrainingError, trainingExists, type OwnPhone } from "../training/trainingApi";
 import { outcome } from "../training/words";
 import { trialUntil } from "../components/TrialLine";
+import { TRIAL } from "../trialModel";
 import { endTrial, nextTrial, startTrial } from "../whichModel";
 import "../components/training-ask.css";
 import "./training.css";
@@ -54,7 +55,7 @@ const OLD_LINK = "This link doesn't work any more. Ask for a new one.";
 async function look(): Promise<State> {
   const mine = savedKey();
   const token = tokenIn(location.hash);
-  const tries = triesIn(location.hash);
+  const tries = TRIAL !== null && triesIn(location.hash);
   const onAPc = matchMedia("(hover: hover) and (pointer: fine)").matches;
   const works = () =>
     askTraining({ link: token! }, "GET", "/phones/link").then(
