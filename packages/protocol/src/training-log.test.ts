@@ -74,6 +74,14 @@ const LINES = [
   { t: 1015, type: "phone" },
   { t: 1016, type: "left-out", dart: { segment: "S5" }, instead: { segment: "T20" }, inLine: true },
   { t: 1017, type: "told", what: "over", early: true, landing: true },
+  {
+    ...{ t: 1018, type: "device", browser: "Chrome", browserVersion: "143", system: "Android", systemVersion: "15" },
+    ...{
+      model: "Pixel 8",
+      inApp: false,
+      camera: { backs: 3, nth: 1, kind: "main", gave: { width: 1920, height: 1080 } },
+    },
+  },
 ];
 const textOf = (lines: object[]) => lines.map((l) => JSON.stringify(l) + "\n").join("");
 
@@ -99,12 +107,19 @@ it("leaves out every field that isn't listed, however deep, and every value that
     { ...LINES[8], code: "Ann" },
     { ...LINES[9], by: "Ann" },
     { ...LINES[9], darts: ["Ann"] },
+    { t: 1, type: "device", model: "Ann's phone; nl-nl" },
+    { t: 1, type: "device", camera: { label: "Ann's iPhone Camera" } },
     "Ann",
     null,
   ])
     expect(cleanLog(textOf([LINES[11]!, wrong as object])), JSON.stringify(wrong)).toMatchObject({
       ...{ text: textOf([LINES[11]!]), lines: 1, leftOut: 1 },
     });
+});
+
+it("leaves out what kind of phone it is when nobody was told about that", () => {
+  const without = LINES.filter((l) => l.type !== "device");
+  expect(cleanLog(textOf(LINES), false)).toMatchObject({ text: textOf(without), leftOut: 0, lines: LINES.length - 1 });
 });
 
 it("keeps the lines before one that is cut off, and takes nothing that has none", () => {

@@ -59,6 +59,12 @@ export async function phone(
     confidence = 0.9,
     enoughLooks = 0,
     close = false,
+    /**
+     * As Chrome on Android: it gives the wide-angle camera, in which the board is far away, and there is a main one. With
+     * "refuses" that one doesn't open, and with "hangs" it gives no answer. After that the first one is busy for a few
+     * seconds too.
+     */
+    wide = null as "opens" | "refuses" | "hangs" | null,
     only = null as "ours" | "theirs" | null,
     at = null as { url: string; room: string; key: string | null } | null,
     check = null as ((route: Route) => Promise<void>) | null,
@@ -101,7 +107,7 @@ export async function phone(
   await dartsInScene(ctx, dart);
   if (check) await ctx.addInitScript(() => delete (window as { knurlSameTwenty?: unknown }).knurlSameTwenty);
   await ctx.addInitScript(
-    ([source, https, mayUse, knurlEnoughLooks, only, small, marks, turned]) => {
+    ([source, https, mayUse, knurlEnoughLooks, only, small, marks, turned, wide]) => {
       Object.assign(window, { knurlEnoughLooks });
       if (source && !localStorage.getItem("knurl.cameraSource")) localStorage.setItem("knurl.cameraSource", source);
       if (!https) Object.defineProperty(window, "isSecureContext", { value: false });
@@ -158,13 +164,40 @@ export async function phone(
         c.fillRect(500 + 200 * Math.random(), 60, 40, 40);
         c.restore();
       }, 100);
-      navigator.mediaDevices.getUserMedia = () => {
+      if (wide) {
+        const all = [2, 1, 0].map((n) => ({
+          ...{
+            kind: "videoinput",
+            deviceId: `camera ${n}`,
+            label: `camera2 ${n}, facing ${n === 1 ? "front" : "back"}`,
+          },
+        }));
+        navigator.mediaDevices.enumerateDevices = () => Promise.resolve(all as MediaDeviceInfo[]);
+      }
+      navigator.mediaDevices.getUserMedia = (asked) => {
         page.cameras++;
         if (!mayUse) return Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
-        return Promise.resolve(canvas.captureStream(10));
+        const isMain = (asked?.video as MediaTrackConstraints).deviceId !== undefined;
+        const busy = window as unknown as { busyUntil?: number };
+        if (wide === "hangs" && isMain) {
+          busy.busyUntil = performance.now() + 14_000;
+          return new Promise<MediaStream>(() => undefined);
+        }
+        if (wide === "refuses" && isMain) busy.busyUntil = performance.now() + 4000;
+        if (performance.now() < (busy.busyUntil ?? 0))
+          return Promise.reject(new DOMException("Could not start video source", "NotReadableError"));
+        const stream = canvas.captureStream(10);
+        const streams = window as unknown as { streams?: MediaStream[] };
+        streams.streams = [...(streams.streams ?? []), stream];
+        if (wide) {
+          page.small = !isMain;
+          const label = `camera2 ${isMain ? 0 : 2}, facing back`;
+          Object.defineProperty(stream.getVideoTracks()[0]!, "label", { value: label });
+        }
+        return Promise.resolve(stream);
       };
     },
-    [chose, secure, allowed, enoughLooks, only, SMALL, check ? MARKS : [], turned] as const,
+    [chose, secure, allowed, enoughLooks, only, SMALL, check ? MARKS : [], turned, wide] as const,
   );
   const tv = await ctx.newPage();
   await tv.setViewportSize({ width: 1280, height: 720 });

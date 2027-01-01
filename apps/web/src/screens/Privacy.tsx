@@ -85,12 +85,13 @@ export function Privacy() {
           by itself, the next page puts that in the camera log, and the phone remembers for 12 hours when it happened.
           When it happens twice in a row, the camera works in a slower way that needs less memory for that time, or
           until you change it. When one way of running the camera model doesn't start on the phone, it remembers that
-          for 12 hours, so it doesn't try it each time. When someone says which number is the 20, the phone can remember
-          that for 12 hours: where the board was in the picture, what the check found, and when. No picture. After that
-          it isn't used any more, and it's deleted the next time the camera page opens. The app's own files are cached,
-          so it starts quickly and keeps working offline. A camera phone also keeps the two models and what runs them,
-          so it downloads them only once. That takes up to about 87 MB. A phone that tries a new camera model keeps that
-          one too, 12.5 MB more, and until when it tries it.
+          for 12 hours, so it doesn't try it each time. When the phone's main camera doesn't open, it remembers that for
+          a day, for the same reason. When someone says which number is the 20, the phone can remember that for 12
+          hours: where the board was in the picture, what the check found, and when. No picture. After that it isn't
+          used any more, and it's deleted the next time the camera page opens. The app's own files are cached, so it
+          starts quickly and keeps working offline. A camera phone also keeps the two models and what runs them, so it
+          downloads them only once. That takes up to about 87 MB. A phone that tries a new camera model keeps that one
+          too, 12.5 MB more, and until when it tries it.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
@@ -108,8 +109,9 @@ export function Privacy() {
           it was, only as a number, and whether that was the computer; how far the board is turned in the picture; how
           fast the camera model works on that phone; whether the browser closed the page before by itself, and what that
           page was doing; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player
-          names or room code. It stays in the browser's storage on that phone until you delete it, and you save it as a
-          file yourself. Only a phone that was turned on for this sends its log to the server; see below.
+          names or room code. A log that goes to the server also says what kind of phone it is; see below. It stays in
+          the browser's storage on that phone until you delete it, and you save it as a file yourself. Only a phone that
+          was turned on for this sends its log to the server; see below.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>
@@ -213,10 +215,19 @@ export function Privacy() {
           time. No pictures, player names or room code.
         </li>
         <li>
+          <b>About the phone,</b> at the start of each log: the browser and the system, with their versions; the model
+          of the phone, if the browser gives it (often on Android; on an iPhone only that it's an iPhone); whether the
+          page was open inside another app, such as WhatsApp; how many cameras are on the back and which one was used;
+          and how large the camera's pictures were when it started, and how large they can be. It's used to find out on
+          which phones the camera works well. It's only kept when the text before the Yes named it, or when the owner
+          turned on the phone with the code. It doesn't have a name that somebody gave the phone. The number for the
+          phone does show what came from the same phone.
+        </li>
+        <li>
           <b>With the pictures and logs,</b> the server keeps the score, what the camera saw, the date and time, and a
-          number for the phone. It keeps no player names, room code, network address or phone name with them. Until 2
-          days after the last picture or log, it remembers which game they belong to, so that corrections and what is
-          sent later are included.
+          number for the phone. It keeps no player names, room code, network address or name that somebody gave the
+          phone with them. Until 2 days after the last picture or log, it remembers which game they belong to, so that
+          corrections and what is sent later are included.
         </li>
         <li>
           <b>Where they go:</b> to the Knurl server you play on. Whoever has the private code can look at them, download

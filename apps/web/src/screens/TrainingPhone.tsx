@@ -269,6 +269,11 @@ function Asks({ token, tries, ai, onDone }: { token: string; tries: boolean; ai:
             people changed in it, and how fast the camera works on this phone.
           </li>
           <li>
+            <b>About this phone:</b> which kind it is, the browser and the system with their versions, whether this page
+            is open inside another app, how many cameras it has on the back, which one was used, and how large its
+            pictures are and can be. That shows on which phones the camera works well.
+          </li>
+          <li>
             <b>Not saved:</b> video, sound, names and the room code.
           </li>
         </ul>

@@ -1,5 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { Cause, GameCommand, ServerMessage } from "@knurl/protocol";
+import type { BoardPhone } from "@knurl/protocol/board-session";
 import type { DetectorEvent, LeftOut, PhonePlace } from "@knurl/protocol/detector";
 import type { LogLine } from "@knurl/protocol/training-log";
 import { isComputer, type Segment } from "@knurl/rules";
@@ -207,6 +208,14 @@ export class CameraLog {
     this.write({ type: "stop" });
     this.update({ recording: false, quiet: false });
     return this.store();
+  }
+
+  /**
+   * What kind of phone it is. Not one of LogEvents: it's only for the log that goes to the server, because people share the
+   * one that they record.
+   */
+  device(kind: BoardPhone): void {
+    this.write({ type: "device", ...kind });
   }
 
   /** The last camera page ended without a goodbye. Written once. */

@@ -3,6 +3,7 @@ import { turnDarts, type GameState } from "@knurl/rules";
 import { Button, cx } from "@knurl/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { openGameCamera } from "../backCamera";
 import type { CameraLog } from "../cameraLog";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { isIdle, othersCountText, PhoneBar } from "../components/Bars";
@@ -189,7 +190,7 @@ export function CameraModelPage({
 }) {
   const { testEvening, bull } = room;
   const playing = (game !== null && !game.finished) || bull !== null;
-  const { video, error } = useCameraStream(useModel, onVideo);
+  const { video, error } = useCameraStream(useModel, onVideo, openGameCamera);
   const landscape = useMedia(LANDSCAPE);
   const detected = useShownStatus(useModel ? detector.status : "starting", playing);
   const unavailable = error !== null || !cameraAllowed();

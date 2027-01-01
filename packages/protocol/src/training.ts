@@ -12,7 +12,7 @@ import { BoardSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
  * - `text`: 1 is the one from before there were numbers. It goes up when what the texts promise changes.
  * - `ai`: the AI services that were named as those who see it too, or null.
  */
-export const YES_TEXT = 2;
+export const YES_TEXT = 3;
 export const AI_NAMES = 200;
 const ToldSchema = z.strictObject({
   text: z.number().int().min(2).max(1000),

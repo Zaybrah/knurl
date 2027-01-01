@@ -205,6 +205,59 @@ test("asks to aim at the bull when the board is cut off in the picture, only whi
   await p.ctx.close();
 });
 
+test("takes the main camera, and asks to move a phone back that stood right for the wide-angle one", async ({
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const p = await phone(browser, {
+    viewport: SIZES["390x844"],
+    chose: "model",
+    dart: false,
+    close: true,
+    wide: "opens",
+  });
+  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+  expect(await p.cameras()).toBe(2);
+  const used = await p.camera
+    .getByTestId("camera-video")
+    .evaluate((v: HTMLVideoElement) => (v.srcObject as MediaStream).getVideoTracks()[0]!.label);
+  expect(used).toBe("camera2 0, facing back");
+  await expect(
+    p.camera.getByText("until the whole board is in this picture. Still cut off? Move it back a little."),
+  ).toBeVisible({ timeout: 6000 });
+  // It still counts where it stands.
+  await p.start();
+  await expect(p.status).toHaveText("Counting darts", { timeout: 15_000 });
+  await putDart(p.camera, true);
+  await expect(p.tv.getByTestId("score-0")).toHaveText("451");
+  await p.ctx.close();
+});
+
+for (const [wide, asksAgain] of [
+  ["refuses", true],
+  ["hangs", false],
+] as const)
+  test(`still has a camera when the main one ${wide} and the first one is busy, and ${asksAgain ? "tries" : "doesn't try"} that the next time`, async ({
+    browser,
+  }) => {
+    test.setTimeout(60_000);
+    const p = await phone(browser, { viewport: SIZES["390x844"], chose: "model", dart: false, wide });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    const live = () =>
+      p.camera.evaluate(() =>
+        (window as unknown as { streams: MediaStream[] }).streams
+          .flatMap((s) => s.getTracks())
+          .filter((t) => t.readyState === "live")
+          .map((t) => t.label),
+      );
+    expect(await live()).toEqual(["camera2 2, facing back"]);
+    expect(await p.cameras()).toBeGreaterThan(3);
+    await p.camera.reload();
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    expect([(await p.cameras()) > 1, await live()]).toEqual([asksAgain, ["camera2 2, facing back"]]);
+    await p.ctx.close();
+  });
+
 test("says that people can tap when the camera has a problem, but not without a connection or in a full turn", async ({
   browser,
 }) => {

@@ -1,4 +1,4 @@
-/** How large the camera's picture is. Browsers give more about a camera, such as its name and id: that isn't read here, and only looked at in sendDarts/backCamera.ts. */
+/** How large the camera's picture is. Browsers give more about a camera, such as its name and id: that isn't read here, and only looked at in backCamera.ts. */
 
 export interface PictureSize {
   width: number;

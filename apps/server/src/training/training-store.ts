@@ -1,3 +1,4 @@
+import { NAMES_PHONE } from "@knurl/protocol/board-session";
 import { OLD_TEXT, type Told, type TrainingPicture } from "@knurl/protocol/training";
 import type { CleanLog, TrainingLog } from "@knurl/protocol/training-log";
 import type { Turn } from "@knurl/rules";
@@ -1033,6 +1034,20 @@ export class TrainingStore {
           ...[id, evening, phone, game, turn, dart ?? null, why, taken],
           ...[jpeg.data.length, jpeg.width, jpeg.height, JSON.stringify(seen), print],
         ),
+    );
+  }
+
+  /**
+   * Whether its log may say what kind of phone it is: one that the owner turned on with the code, or after a yes to a text that
+   * names that. `told`: what the phone says that its yes was to. That has to be the same as what is known here.
+   */
+  mayNamePhone(phone: number, told: Told): boolean {
+    return (
+      this.all(
+        `SELECT 1 FROM phones WHERE id = ?
+           AND ((link = 0 AND visitor = 0) OR (yes_text >= ? AND yes_text = ? AND yes_ai IS ?))`,
+        ...[phone, NAMES_PHONE, told.text, told.ai],
+      ).length > 0
     );
   }
 

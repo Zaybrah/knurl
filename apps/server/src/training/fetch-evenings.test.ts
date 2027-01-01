@@ -670,6 +670,14 @@ it("leaves an evening on the server that somebody wants to skip, and only takes 
   await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
   await s.fetchAll({ skip: [`2026-12-23-${s.id}`, other] });
   expect([of("A"), of("B")]).toEqual([0, 1]);
+  // One picture that the owner deleted of his own evening: every time, for as long as it can still be here.
+  const { pictures } = (await s.owner("GET", `/evenings/${s.id}`)).json<{ pictures: { id: string }[] }>();
+  await s.send(s.b.key, { age: 14 * HOUR });
+  await s.owner("DELETE", `/pictures/${pictures[0]!.id}`);
+  for (let i = 0; i < 3; i++)
+    expect((await s.fetchAll({ skip: [s.id, other] })).filter((line) => line.includes("single pictures"))).toHaveLength(
+      1,
+    );
   // Nothing at all is fetched when it isn't clear what to skip.
   await expect(s.fetchAll({ skip: [other.slice(1)] })).rejects.toThrow("isn't an evening");
   await expect(s.fetchAll({ skip: ["0123456789ab"] })).rejects.toThrow("There is no evening 0123456789ab");
@@ -678,6 +686,7 @@ it("leaves an evening on the server that somebody wants to skip, and only takes 
   await s.owner("DELETE", `/evenings/${other}`);
   expect((await s.fetchAll({ skip: [other] })).at(-1)).toMatch(/^1 new or changed/);
   expect([s.folders().length, of("A"), of("B")]).toEqual([1, 1, 0]);
+  expect((await s.fetchAll({ skip: [s.id] })).join()).not.toContain("single pictures");
 });
 
 it("has a name for the 27th phone", async () => {

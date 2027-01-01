@@ -104,7 +104,7 @@ test.describe("asking a visitor", () => {
     const yes2 = p.camera.waitForRequest((r) => r.url().endsWith("/phones/visitor"));
     await toggle(p).check();
     // What stood there goes along with it.
-    expect((await yes2).postDataJSON()).toMatchObject({ told: { text: 2, ai: AI } });
+    expect((await yes2).postDataJSON()).toMatchObject({ told: { text: 3, ai: AI } });
     await p.remote(PLAYS);
     await expect(p.camera.getByTestId("saving-pictures")).toHaveText("Saving pictures");
     await expect

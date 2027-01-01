@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BoardPhoneSchema } from "./board-session";
 import { BoardSchema, EnteredVisitSchema, ErrorCodeSchema, RoleSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
 import { AppVersionSchema, ModelFileSchema, pack, unpack } from "./training";
 
@@ -66,6 +67,11 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     inLine: flag.optional(),
   }),
   line("stop", {}),
+  /**
+   * What kind of phone it is, and its camera. Once, near the start, and only in the log that goes to the server by itself:
+   * people share the one that they record. See `cleanLog`.
+   */
+  line("device", BoardPhoneSchema.shape),
   /** The last camera page on this phone ended without being closed or put away. */
   line("lost", {
     ...{ after: count, doing: z.enum(["runtime", "model", "looking", "check-loads", "check"]), looks: count },
@@ -158,8 +164,11 @@ export interface CleanLog {
   from: number;
 }
 
-/** Null when nothing in it is a line of the log, or when it has too many. */
-export function cleanLog(text: string): CleanLog | null {
+/**
+ * Null when nothing in it is a line of the log, or when it has too many. `mayName`: whether it may say what kind of phone it
+ * is. Without that the line goes, and isn't counted: nothing is wrong with it.
+ */
+export function cleanLog(text: string, mayName = true): CleanLog | null {
   const kept: LogLine[] = [];
   let leftOut = 0;
   // One more for what comes after the last line.
@@ -174,8 +183,8 @@ export function cleanLog(text: string): CleanLog | null {
       json = null;
     }
     const known = LogLineSchema.safeParse(json);
-    if (known.success) kept.push(known.data);
-    else leftOut++;
+    if (!known.success) leftOut++;
+    else if (mayName || known.data.type !== "device") kept.push(known.data);
   }
   if (kept.length === 0) return null;
   return {

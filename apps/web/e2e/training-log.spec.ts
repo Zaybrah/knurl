@@ -74,6 +74,13 @@ test("a game's log arrives by itself, without a sign, and says nothing about who
   expect(check.ago).toBeGreaterThanOrEqual(0);
   // Also of the first dart, which it saw soon after the page was opened in the middle of a game.
   for (const type of ["frame", "saw", "sent", "light"]) expect(types).toContain(type);
+  // Once what kind of device it is, without the name of its camera: here it has no camera on the back.
+  const devices = (await lines()).filter((l) => l.type === "device");
+  // The browser of these tests has a name of its own, so that isn't in it.
+  expect(devices).toMatchObject([
+    { system: expect.any(String) as unknown, inApp: false, camera: { gave: { width: 1920, height: 1080 } } },
+  ]);
+  expect(JSON.stringify(devices)).not.toMatch(/label|deviceId|Mozilla/);
   // The score that has it is the answer to what the phone sent.
   const log = (await lines()) as { type: string; op?: number; cause?: { op?: number } }[];
   const { op } = log.find((l) => l.type === "sent")!;

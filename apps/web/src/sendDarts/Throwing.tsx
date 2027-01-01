@@ -1,6 +1,7 @@
 import { Banner, Button } from "@knurl/ui";
 import { Check, Minus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { aboutCamera, isAskedLarge, openBackCamera } from "../backCamera";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { askCamera } from "../cameraSize";
 import { NEEDS } from "../cameraTest";
@@ -10,7 +11,6 @@ import { SpotHints, type Spot } from "../spotHints";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { useWakeLock } from "../useWakeLock";
-import { aboutCamera, isAskedLarge, openBackCamera } from "./backCamera";
 import { Camera, type Eye } from "./camera";
 import { Distance, type Closer } from "./closer";
 import { ringIn, type RingIn } from "./photo";
@@ -129,7 +129,7 @@ function WithCamera({
   const [sound, setSound] = useState(() => kept(SOUND) !== "off");
   const isOn = useRef(sound);
   const [full, setFull] = useState(false);
-  const [open] = useState(() => () => openBackCamera(small === true));
+  const [open] = useState(() => (signal: AbortSignal) => openBackCamera(small === true, signal));
   const { video, error } = useCameraStream(true, setElement, open);
   const { status } = useDetector(eye.detector, ready, () => undefined);
   useWakeLock(true);
@@ -307,13 +307,17 @@ function WithCamera({
             failed={() => setFull(true)}
           />
         ) : noModel ? null : (
-          <div className="send-turn">
-            <div role="status">
-              <h1 className="send-turn__moment">One moment</h1>
+          <>
+            <div className="send-turn">
+              <div role="status">
+                <h1 className="send-turn__moment">One moment</h1>
+              </div>
+              <p>Getting the camera ready.</p>
             </div>
-            <p>Getting the camera ready.</p>
-            <Button onClick={onDone}>Stop</Button>
-          </div>
+            <div className="send-turn__buttons">
+              <Button onClick={onDone}>Stop</Button>
+            </div>
+          </>
         )
       ) : noModel ? null : (
         <Standing
