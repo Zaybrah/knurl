@@ -118,7 +118,12 @@ it("keeps what kind of phone it is only of the owner's own, and after a yes that
   const own = await s.addPhone();
   const NAMES: Told = { text: 3, ai: AI };
   const [a, b, c] = [await visitor(s, NAMES), await visitor(s, NEW), await visitor(s, NAMES)];
-  const log = (model: string) => [LINES[0]!, { t: START, type: "device", system: "Android", model }];
+  // Each at another moment: the same log twice is kept once.
+  let t = START;
+  const log = (model: string) => [
+    { ...LINES[0]!, t: ++t },
+    { t, type: "device", system: "Android", model },
+  ];
   const send = async (key: string, model: string, told?: Told) =>
     expect((await s.sendLog(key, log(model), {}, told)).statusCode).toBe(201);
   await send(own.key, "Own 1");

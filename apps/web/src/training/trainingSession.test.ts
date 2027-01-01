@@ -15,7 +15,8 @@ it("asks what kind of phone it is only of the owner's own, and after a yes to a 
     [null, false],
   ] as const) {
     const ask = vi.fn(() => Promise.resolve({ system: "Windows" as const }));
-    const device = deviceOf(mine, () => videoWith({}), ask);
+    const video = videoWith({});
+    const device = deviceOf(mine, () => video, ask);
     device();
     await Promise.resolve();
     expect([ask.mock.calls.length > 0, device()], JSON.stringify(mine)).toEqual([
