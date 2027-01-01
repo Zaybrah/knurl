@@ -7,14 +7,15 @@ Everything to make [model 0.5.0](https://github.com/Zaybrah/knurl/releases/tag/m
 ## What you need
 
 - **Windows with PowerShell 7,** because `gen.py` draws letters with the typefaces of Windows. An NVIDIA card with 16 GB, about 100 GB of disk, and Blender 5.3.1.
-- **Python 3.12.10** with the packages in `requirements-train.txt`. To choose the round on a PC without a card: `requirements-choose.txt`.
-- **DeepDarts** ([IEEE DataPort](https://dx.doi.org/10.21227/05e7-xs69)): `labels.pkl` and its cropped photos, in `data` and `data/cropped_images/800`.
+- **Python 3.12.10** with the packages in `requirements-train.txt`. To choose the round on a PC without a card: `requirements-choose.txt`. How to install them is below.
+- **DeepDarts** ([IEEE DataPort](https://dx.doi.org/10.21227/05e7-xs69)): `labels.pkl` and its cropped photos, in `data` and `data/cropped_images/800`. **The folder `data` has to be inside the work folder** (`$w` below): the training looks for it there.
 - **103 photos of real boards.** They aren't in this repository. [photos.csv](https://github.com/Zaybrah/knurl/releases/download/model-v0.5.0/photos.csv) has the address of the 100 that the model learned from. The other 3, only for choosing the round, have their address in `photos/backs.json`: `striker-wall`, `striker-carpet` and `black-bull`.
 - **The checkpoint of model 0.4.0,** `ep79.pt`.
 
 ```powershell
-$w = '<work folder>'; $py = '<python.exe>'; $blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'; $m = 'model_0_5_0'
+$w = '<work folder>'; $py = "$w\.venv\Scripts\python.exe"; $blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'; $m = 'model_0_5_0'
 $env:KNURL_MADE_UP = "$w\synth"; $env:KNURL_REAL = "$w\real"; $env:KNURL_DATA = "$w\data"; cd spike\detection
+py -3.12 -m venv "$w\.venv"; & $py -m pip install -r $m/requirements-train.txt
 ```
 
 ## 1. Made-up boards
@@ -24,7 +25,7 @@ $env:KNURL_MADE_UP = "$w\synth"; $env:KNURL_REAL = "$w\real"; $env:KNURL_DATA = 
 $sets = @('train', 'train 450 6500 4242', '', 6500), @('train2', 'train 1500 20000 6262', '--worn', 20000), @('train3', 'train 2250 30000 7272', '--worn', 30000), @('grey1', 'train 75 3000 9991', '--worn --grey', 3000)
 $sets += 1..5 | % { , @("side$_", "train 120 4000 $(9930 + $_)", '--side', 4000); , @("wside$_", "train 120 4000 $(9980 + $_)", '--worn --side', 4000) }
 $sets += @('choose', 'check 40 300 9101', '--worn', 300), @('side-choose', 'check 20 240 9951', '--side', 240), @('grey-choose', 'check 24 240 9971', '--worn --grey', 240)   # only to choose the round
-foreach ($s in $sets) { & $py made_up/gen.py @(-split $s[1]) --name $s[0] @(-split $s[2]) }
+foreach ($s in $sets) { & $py made_up/gen.py @(-split $s[1]) --name $s[0] @(($s[2] -split ' ') -ne ''); if ($LASTEXITCODE) { throw "gen.py stopped at $($s[0])" } }
 
 # Close darts: three pictures with two darts 5 to 11 mm apart for every one with only the first dart.
 & $py made_up/gen.py train 60 1800 10101 --name pairs1;        & $py $m/train_pairs.py made pairs1 1800 10101
@@ -101,7 +102,7 @@ With us none was out, and round 70 had the most: 1,538 right, 122 extra and 174 
 
 ## Checksums
 
-SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes** means that we made it again with only these files and got the checksum of what was used. **Nothing to compare it with** is what these files give on our PC now, without the checksum of then beside it.
+SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes** means that we made it again with only these files and got the checksum of what was used. **Nothing to compare it with** is what these files give on our PC now, without the checksum of then beside it. `side1` to `side5` and `wside1` to `wside5` aren't in the table: we didn't keep their checksums.
 
 | Recipe (`scenes.json`) | SHA-256                                                            | Made again                 |
 | ---------------------- | ------------------------------------------------------------------ | -------------------------- |
@@ -117,6 +118,7 @@ SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes**
 | `train3`               | `b51e8627ea63bc527ba63157f9759fa11fd81b907d1c84471720b5ba17d01d91` | no                         |
 | `real3`                | `e7b5e8d7a2eef9e143341a5bef2da020a2c7d6760ce3afb7e98f4de6c445f41c` | nothing to compare it with |
 | `side-choose`          | `65411838ea7b45f0fcad1dbffef886cdc2f92b01211d7ee0bda0de99fb1c470f` | nothing to compare it with |
+| `grey1`                | `7e21edab1c39c7143db553f388598f2d3d9f9db49f698c57167e854f7ae9b215` | nothing to compare it with |
 
 `labels.pkl` of DeepDarts: `1bbde9f5cbfa1d623884c86210154867f99d3589309cc062476884952ac4c935`. The checkpoint of 0.4.0: `687004cfccb7dfc1185a124a68fbf0471c11c28c7c9145c9cc5814fb0df9fb9e`.
 
