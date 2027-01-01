@@ -9,6 +9,7 @@ const WHAT = {
   won: "That's a win",
   back: "Then it's no win any more",
   bust: "That's a bust",
+  made: "That's a checkout",
 };
 
 /** Beside the small picture on a camera phone there are two lines for it at 320 px. */
@@ -16,6 +17,7 @@ const WHAT_ON_CAMERA = {
   won: "That's a win",
   back: "Then it's no win",
   bust: "That's a bust",
+  made: "That's a checkout",
 };
 
 /** A longer one would take a third line. */
@@ -74,8 +76,16 @@ export function askFirst(
   if (asked?.about === about) return now - asked.at < READ_MS ? asked : null;
   // As it stands in the score, or on the button.
   const answer = !dart ? "No dart" : dart.segment === "MISS" ? "Miss" : dart.segment;
-  const text = `${other === null ? WHAT[what] : `Then ${other} wins`}, and the darts after it go. Tap ${answer} again to do that.`;
-  const line = `${other === null ? WHAT_ON_CAMERA[what] : `${other} wins`}, and darts after it go.`;
+  const many = lost.darts === 1 ? "1 dart" : `${lost.darts} darts`;
+  const goes = lost.darts === 1 ? "goes" : "go";
+  const [says, line] =
+    what === "goal"
+      ? [`That changes the next number: ${many} after it ${goes}.`, `The next number changes: ${many} ${goes}.`]
+      : [
+          `${other === null ? WHAT[what] : `Then ${other} wins`}, and the darts after it go.`,
+          `${other === null ? WHAT_ON_CAMERA[what] : `${other} wins`}, and darts after it go.`,
+        ];
+  const text = `${says} Tap ${answer} again to do that.`;
   const onCamera = { status: `Tap ${answer} again`, line, asks: true } as const;
   return { slot, text, onCamera, about, at: now };
 }

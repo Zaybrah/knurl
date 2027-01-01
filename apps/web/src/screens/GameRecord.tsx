@@ -1,4 +1,4 @@
-import { isComputer, type GameConfig, type PlayerStats } from "@knurl/rules";
+import { finishingOf, hasWinner, isComputer, type GameConfig, type PlayerStats } from "@knurl/rules";
 import { Banner, Board, Button } from "@knurl/ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
@@ -82,7 +82,7 @@ function Filled({ code, game }: { code: string; game: GameDetail }) {
             ) : game.kind === "cricket" ? (
               <CricketStats s={s} />
             ) : (
-              <PracticeStats s={s} config={game.config} />
+              <PracticeStats s={s} config={game.config} highest={game.highest?.[s.player] ?? null} />
             )}
           </div>
           {s.heat.length > 0 ? (
@@ -107,7 +107,7 @@ function PlayerHead({ code, game, player, name }: { code: string; game: GameDeta
       {game.tie?.players.includes(player) ? (
         <span className="brass"> · tied</span>
       ) : (
-        game.winner === player && <span className="brass"> · winner</span>
+        game.winner === player && hasWinner(game.config) && <span className="brass"> · winner</span>
       )}
     </span>
   );
@@ -158,11 +158,15 @@ function CricketStats({ s }: { s: PlayerStats }) {
   );
 }
 
-function PracticeStats({ s, config }: { s: PlayerStats; config: GameConfig }) {
-  if (config.kind === "checkout") {
+function PracticeStats({ s, config, highest }: { s: PlayerStats; config: GameConfig; highest: number | null }) {
+  const finishing = finishingOf(config);
+  if (finishing) {
     return (
       <>
-        <Stat label="Checkouts" value={`${s.checkouts} of ${config.rounds}`} note="finishes taken out" />
+        {finishing.game === "121" && (
+          <Stat label="Highest finish" value={highest === null ? "–" : String(highest)} note="started at 121" />
+        )}
+        <Stat label="Checkouts" value={`${s.checkouts} of ${finishing.total}`} note="finishes taken out" />
         <Stat
           label="At a finishing double"
           value={s.checkoutRate === null ? "–" : `${Math.round(s.checkoutRate * 100)}%`}
@@ -188,7 +192,7 @@ function PracticeStats({ s, config }: { s: PlayerStats; config: GameConfig }) {
             note="in one visit"
           />
         </>
-      ) : (
+      ) : config.kind === "practice" ? null : (
         <Stat
           label="Darts per target"
           value={s.marks ? (s.darts / s.marks).toFixed(1) : "–"}

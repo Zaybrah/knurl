@@ -50,6 +50,15 @@ describe("past games", () => {
     ).toBe("Finished");
   });
 
+  it("names no winner in weakest doubles, and no score of 0 in 121", () => {
+    const config = { kind: "practice", players: ["Ann", "Bob"], legs: 1 };
+    const base = { players: ["Ann", "Bob"], legsWon: [1, 0], status: "finished", winner: 0 };
+    expect(resultText({ ...base, config: { ...config, game: "doubles" } } as never)).toBe("Finished");
+    expect(resultText({ ...base, config: { ...config, game: "121" } } as never)).toBe("Ann won");
+    const tie = { players: [0, 1], score: 0 };
+    expect(resultText({ ...base, tie, config: { ...config, game: "121" } } as never)).toBe("No finish");
+  });
+
   it("names the players", () => {
     expect(playersText(["Ann"])).toBe("Ann");
     expect(playersText(["Ann", "Bob"])).toBe("Ann vs Bob");

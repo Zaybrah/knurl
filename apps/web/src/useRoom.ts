@@ -11,7 +11,7 @@ import {
   type Role,
   type ServerMessage,
 } from "@knurl/protocol";
-import { windowState, type GameState, type Segment } from "@knurl/rules";
+import { GAME_NAMES, windowState, type GameState, type Segment } from "@knurl/rules";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAway } from "./elsewhere";
 import { forgetKeptQueue, keepQueue, keptQueue } from "./keptQueue";
@@ -368,6 +368,7 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
             room: code,
             role,
             moves: true,
+            games: GAME_NAMES,
             ...(ops.length && { pending: ops }),
             ...(key && { key }),
           }),

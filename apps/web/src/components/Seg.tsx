@@ -10,10 +10,13 @@ export function Seg<T extends string | number>({
   options,
   onChange,
   hideLabel = false,
+  className,
 }: {
   label: string;
   /** Keeps the label for screen readers only, where the choice explains itself. */
   hideLabel?: boolean;
+  /** seg-block: in more rows. seg-tight: without room beside the words. */
+  className?: "seg-block" | "seg-tight";
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (v: T) => void;
@@ -38,7 +41,13 @@ export function Seg<T extends string | number>({
       <span className={hideLabel ? "k-sr" : "label"} id={id}>
         {label}
       </span>
-      <div className="k-seg" role="radiogroup" aria-labelledby={id} ref={group} onKeyDown={onKeyDown}>
+      <div
+        className={`k-seg${className ? ` ${className}` : ""}`}
+        role="radiogroup"
+        aria-labelledby={id}
+        ref={group}
+        onKeyDown={onKeyDown}
+      >
         {options.map((o, i) => (
           <button
             key={String(o.value)}

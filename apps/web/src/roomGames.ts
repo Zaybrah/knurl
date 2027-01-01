@@ -1,4 +1,4 @@
-import { isComputer, type GameConfig, type PlayerStats } from "@knurl/rules";
+import { hasWinner, isComputer, type GameConfig, type PlayerStats } from "@knurl/rules";
 import { useEffect, useState } from "react";
 import { joinNames } from "./format";
 
@@ -21,6 +21,8 @@ export interface GameItem {
 /** One game with each player's stats over the whole match (GET /api/rooms/:code/games/:id). */
 export interface GameDetail extends GameItem {
   stats: PlayerStats[];
+  /** In practice with finishes, for each player: the highest one. */
+  highest?: (number | null)[];
 }
 
 export type Load<T> =
@@ -99,9 +101,11 @@ export function resultText(
 ): string {
   if (g.status === "active") return "In progress";
   if (g.status === "abandoned" || g.winner === null) return "Abandoned";
+  // The score in 121 is a finish.
+  if (g.tie?.score === 0 && g.config.kind === "practice" && g.config.game === "121") return "No finish";
   if (g.tie) return `${joinNames(g.tie.players.map((p) => g.players[p] ?? "?"))} tied on ${g.tie.score}`;
   // Alone, nobody "won": the game page has the score.
-  if (g.players.length === 1) return "Finished";
+  if (g.players.length === 1 || !hasWinner(g.config)) return "Finished";
   const name = g.players[g.winner] ?? "?";
   if ((g.config.legs ?? 1) <= 1) return `${name} won`;
   const best = Math.max(0, ...g.legsWon.filter((_, i) => i !== g.winner));

@@ -1,5 +1,5 @@
 import type { GameCommandInput } from "@knurl/protocol";
-import { MAX_LEGS, type GameConfig } from "@knurl/rules";
+import { MAX_LEGS, PRACTICE_ROUNDS, type CheckoutsConfig, type GameConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -28,8 +28,42 @@ import { Seg } from "./Seg";
 
 type Play = "match" | "practice";
 type Game = number | "cricket";
-type Drill = "clock" | "bobs27" | "checkout";
-type Range = "low" | "mid" | "high";
+type Practice = "checkouts" | "121" | "doubles" | "bobs27" | "clock";
+type Range = CheckoutsConfig["range"];
+
+const PRACTICE: readonly { value: Practice; label: string; about: string }[] = [
+  {
+    value: "checkouts",
+    label: "Checkouts",
+    about: "Finishing. Ten random numbers, out on a double.",
+  },
+  {
+    value: "121",
+    label: "121",
+    about:
+      "Finishing. Start at 121, with three turns for each number. Made it: one higher. Missed it: one lower. Ten numbers.",
+  },
+  {
+    value: "doubles",
+    label: "Weakest doubles",
+    about:
+      "Doubles. Ten rounds of three darts: six at what look like your three weakest in this room, four at others. Without enough darts here, all doubles get the same chance.",
+  },
+  {
+    value: "bobs27",
+    label: "Bob's 27",
+    about:
+      "Doubles. 21 rounds at D1 to D20, then the bull, starting on 27. A hit adds the double; a round without one takes it off. Out at 0.",
+  },
+  { value: "clock", label: "Around the clock", about: "Aiming. Hit 1 to 20 in order, and then the bull." },
+];
+
+/** Null when it was a match, or nothing. */
+function practiceOf(previous: GameConfig | undefined): Practice | null {
+  if (!previous || previous.kind === "x01" || previous.kind === "cricket") return null;
+  if (previous.kind === "practice") return previous.game;
+  return previous.kind === "checkout" ? "checkouts" : previous.kind;
+}
 
 /** In the room of a match between two homes: see useSetupHomes. `here`: the board of this device. */
 export interface SetupHomes {
@@ -41,10 +75,12 @@ export interface SetupHomes {
   cantEnter: readonly number[];
 }
 
+type StartedConfig = Extract<GameCommandInput, { type: "game.start" }>["config"];
+
 /** A new seed for checkout practice's finishes. */
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!;
 
-/** The new-game form: match or practice, game or drill, rules, players in throwing order. */
+/** The new-game form: match or practice, which game, rules, players in throwing order. */
 /** `disabled` while the room connection is not open, so a tap on Start is never lost. */
 export function GameSetup({
   previous,
@@ -79,18 +115,14 @@ export function GameSetup({
     if (again) rest.begins();
     if (again === "here") title.current!.focus({ preventScroll: true });
   }, [again, rest]);
-  const [play, setPlay] = useState<Play>(
-    previous?.kind === "clock" || previous?.kind === "bobs27" || previous?.kind === "checkout" ? "practice" : "match",
-  );
+  const [play, setPlay] = useState<Play>(practiceOf(previous) ? "practice" : "match");
   const [game, setGame] = useState<Game>(
     previous?.kind === "cricket" ? "cricket" : previous?.kind === "x01" ? previous.startScore : 501,
   );
-  const [drill, setDrill] = useState<Drill>(
-    previous?.kind === "bobs27" || previous?.kind === "checkout" ? previous.kind : "clock",
-  );
-  const [range, setRange] = useState<Range>(previous?.kind === "checkout" ? previous.range : "low");
+  const [practice, setPractice] = useState<Practice>(practiceOf(previous) ?? "checkouts");
+  const [range, setRange] = useState<Range>(previous && "range" in previous ? previous.range : "low");
+  const [turns, setTurns] = useState(previous && "turns" in previous && previous.turns > 1 ? 3 : 1);
   const [clockMode, setClockMode] = useState(previous?.kind === "clock" ? previous.mode : "any");
-  const singleLeg = play === "practice" && drill !== "clock";
   const [outMode, setOutMode] = useState(previous?.kind === "x01" ? previous.outMode : "double");
   const [inMode, setInMode] = useState(previous?.kind === "x01" ? previous.inMode : "straight");
   const [mode, setMode] = useState(previous?.kind === "cricket" ? previous.mode : "standard");
@@ -135,6 +167,18 @@ export function GameSetup({
     setRows(rows.map((r) => (r === row ? { average: next } : r)));
   };
 
+  const practiceConfig = (players: string[], at: { boards?: number[] }): StartedConfig => {
+    if (practice === "bobs27") return { kind: "bobs27", players, legs: 1, ...at };
+    if (practice === "clock") return { kind: "clock", players, mode: clockMode, legs, ...at };
+    // The server deals the doubles.
+    if (practice !== "checkouts") return { kind: "practice", game: practice, players, ...at };
+    const dealt = { players, rounds: PRACTICE_ROUNDS, seed: newSeed(), legs: 1, ...at };
+    // The older kind, which every version can show, as long as it can have these settings.
+    return range !== "all" && turns === 1
+      ? { kind: "checkout", range, ...dealt }
+      : { kind: "practice", game: "checkouts", range, turns, ...dealt };
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (disabled || !rest.isOver()) return;
@@ -148,16 +192,43 @@ export function GameSetup({
       type: "game.start",
       config:
         play === "practice"
-          ? drill === "bobs27"
-            ? { kind: "bobs27", players: names, legs: 1, ...at }
-            : drill === "checkout"
-              ? { kind: "checkout", players: names, range, rounds: 10, seed: newSeed(), legs: 1, ...at }
-              : { kind: "clock", players: names, mode: clockMode, legs, ...at }
+          ? practiceConfig(names, at || {})
           : game === "cricket"
             ? { kind: "cricket", ...who, mode, legs, ...bull }
             : { kind: "x01", ...who, startScore: game, outMode, inMode, legs, ...bull },
     });
   };
+
+  const legsChoice = (
+    <div className="stack" style={{ gap: "var(--k-space-2)" }}>
+      <span className="label" id="legs-label">
+        Legs
+      </span>
+      <div className="player-row" style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}>
+        <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
+          {legs === 1 ? "Single leg" : `First to ${legs}`}
+        </span>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Fewer legs"
+          disabled={legs <= 1}
+          onClick={() => setLegs(legs - 1)}
+        >
+          <Minus aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="More legs"
+          disabled={legs >= MAX_LEGS}
+          onClick={() => setLegs(legs + 1)}
+        >
+          <Plus aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     // Three parts: one column on a phone (the parts add no boxes there); the TV lays them out side by side.
@@ -195,47 +266,53 @@ export function GameSetup({
         </div>
         {play === "practice" ? (
           <>
-            <Seg<Drill>
-              label="Drill"
-              value={drill}
-              onChange={setDrill}
-              options={[
-                { value: "clock", label: "Around the clock" },
-                { value: "bobs27", label: "Bob's 27" },
-                { value: "checkout", label: "Checkouts" },
-              ]}
+            <Seg<Practice>
+              label="Game"
+              className="seg-block"
+              value={practice}
+              onChange={setPractice}
+              options={PRACTICE}
             />
-            {drill === "clock" ? (
-              <Seg
-                label="Hits"
-                value={clockMode}
-                onChange={setClockMode}
-                options={[
-                  { value: "any", label: "Any" },
-                  { value: "doubles", label: "Doubles" },
-                  { value: "trebles", label: "Trebles" },
-                ]}
-              />
-            ) : drill === "checkout" ? (
-              <>
+            <p className="muted" data-testid="practice-about">
+              {PRACTICE.find((p) => p.value === practice)!.about}
+            </p>
+            {practice === "clock" && (
+              <div className="setup-pair setup-pair--practice">
+                <Seg
+                  label="Hits"
+                  value={clockMode}
+                  onChange={setClockMode}
+                  options={[
+                    { value: "any", label: "Any" },
+                    { value: "doubles", label: "Doubles" },
+                    { value: "trebles", label: "Trebles" },
+                  ]}
+                />
+                {legsChoice}
+              </div>
+            )}
+            {practice === "checkouts" && (
+              <div className="setup-pair setup-pair--practice is-full">
                 <Seg<Range>
                   label="Finishes"
+                  className="seg-tight"
                   value={range}
                   onChange={setRange}
-                  options={(["low", "mid", "high"] as const).map((r) => ({
+                  options={(["low", "mid", "high", "all"] as const).map((r) => ({
                     value: r,
                     label: CHECKOUT_RANGE_LABELS[r],
                   }))}
                 />
-                <p className="muted">
-                  10 random finishes, the same for everyone, one visit each. Finish on a double, as in 501.
-                </p>
-              </>
-            ) : (
-              <p className="muted">
-                21 rounds at D1 to D20, then the bull, starting on 27. A hit adds the double; a round without one takes
-                it off. Out at 0.
-              </p>
+                <Seg
+                  label="Turns for each"
+                  value={turns}
+                  onChange={setTurns}
+                  options={[
+                    { value: 1, label: "One" },
+                    { value: 3, label: "Three" },
+                  ]}
+                />
+              </div>
             )}
           </>
         ) : game === "cricket" ? (
@@ -271,56 +348,25 @@ export function GameSetup({
             />
           </>
         )}
-        <div className="setup-pair setup-pair--legs">
-          {/* Bob's 27 is always one leg. */}
-          {!singleLeg && (
-            <div className="stack" style={{ gap: "var(--k-space-2)" }}>
-              <span className="label" id="legs-label">
-                Legs
-              </span>
-              <div
-                className="player-row"
-                style={{ gridTemplateColumns: "1fr auto auto", paddingBlock: "var(--k-space-1)" }}
-              >
-                <span aria-labelledby="legs-label" aria-live="polite" data-testid="legs-value">
-                  {legs === 1 ? "Single leg" : `First to ${legs}`}
-                </span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Fewer legs"
-                  disabled={legs <= 1}
-                  onClick={() => setLegs(legs - 1)}
-                >
-                  <Minus aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="More legs"
-                  disabled={legs >= MAX_LEGS}
-                  onClick={() => setLegs(legs + 1)}
-                >
-                  <Plus aria-hidden="true" />
-                </button>
+        {isMatch && (
+          <div className="setup-pair setup-pair--legs">
+            {legsChoice}
+            {canThrowForBull && (
+              <div className="setup-bull">
+                <Seg
+                  label="Throw for the bull"
+                  value={forBull ? "yes" : "no"}
+                  onChange={(v) => setForBull(v === "yes")}
+                  options={[
+                    { value: "no", label: "No" },
+                    { value: "yes", label: "Yes" },
+                  ]}
+                />
+                {forBull && <p className="muted setup-bull__how">One dart each. The closest to the middle starts.</p>}
               </div>
-            </div>
-          )}
-          {canThrowForBull && (
-            <div className="setup-bull">
-              <Seg
-                label="Throw for the bull"
-                value={forBull ? "yes" : "no"}
-                onChange={(v) => setForBull(v === "yes")}
-                options={[
-                  { value: "no", label: "No" },
-                  { value: "yes", label: "Yes" },
-                ]}
-              />
-              {forBull && <p className="muted setup-bull__how">One dart each. The closest to the middle starts.</p>}
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
       <div className="setup-part setup-players">
         <div className="stack" style={{ gap: "var(--k-space-2)" }}>

@@ -50,7 +50,8 @@ import { NEWS_WAITS_MS, useHomesNews } from "../homesNews";
 import { tapOnRemote, useNoneCounts } from "../notCounting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
-import { aimFor, clockProgress, isPractice, practiceNote, practiceResult } from "../practice";
+import { aimFor, clockProgress, isPractice, practiceResult, remoteNote } from "../practice";
+import { hasList, listText } from "../practiceList";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
 import { removed, type DartRef, type Fixed, type PutBack } from "../fixDart";
@@ -94,7 +95,9 @@ function liveText(game: GameState): string {
           ? `${aim ? `Aim ${aim}. ` : ""}${clockProgress(game, game.currentPlayer)}.`
           : game.kind === "checkout"
             ? `${game.left} to finish.${aim ? ` Checkout ${aim}.` : ""}`
-            : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
+            : game.kind === "doubles"
+              ? `${score} hit.${aim ? ` Aim ${aim}.` : ""}`
+              : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
         : `${score} points.`;
   const checkout =
     game.kind === "x01" && game.checkout ? ` Checkout ${game.checkout.map(spokenSegment).join(", ")}.` : "";
@@ -325,18 +328,24 @@ export function Remote({ code }: { code: string }) {
           {game?.finished && (
             <section className="stack" aria-label="Result">
               <GameResult game={game} as="h2" className="phone-title" />
-              <p className="muted">
-                {playerStats(game)
-                  .map((s) =>
-                    game.kind === "x01"
-                      ? `${s.name} ${oneDecimal(s.threeDartAverage)} avg`
-                      : game.kind === "cricket"
-                        ? `${s.name} ${s.marksPerRound.toFixed(2)} MPR`
-                        : `${s.name} ${s.marks} of ${s.darts} darts hit`,
-                  )
-                  .join(" · ")}
-                . The full stats are on the scoreboard.
-              </p>
+              {hasList(game) ? (
+                <p className="muted" data-testid="list-text">
+                  {listText(game)}
+                </p>
+              ) : (
+                <p className="muted">
+                  {playerStats(game)
+                    .map((s) =>
+                      game.kind === "x01"
+                        ? `${s.name} ${oneDecimal(s.threeDartAverage)} avg`
+                        : game.kind === "cricket"
+                          ? `${s.name} ${s.marksPerRound.toFixed(2)} MPR`
+                          : `${s.name} ${s.marks} of ${s.darts} darts hit`,
+                    )
+                    .join(" · ")}
+                  . The full stats are on the scoreboard.
+                </p>
+              )}
               {by === null && (
                 <>
                   <Button
@@ -356,7 +365,12 @@ export function Remote({ code }: { code: string }) {
                   </Button>
                   {game.log.config.players.length > 1 && (
                     <p className="muted">
-                      {game.kind === "checkout" ? "New finishes" : "Same game"},{" "}
+                      {game.kind === "doubles"
+                        ? "New doubles"
+                        : game.kind === "checkout" && game.game === "checkouts"
+                          ? "New finishes"
+                          : "Same game"}
+                      ,{" "}
                       {throwsForBull(game.log.config)
                         ? "and you throw for the bull first"
                         : `${game.log.config.players[1]!} throws first`}
@@ -612,10 +626,14 @@ export function Remote({ code }: { code: string }) {
         </div>
         {/* Practice progress on its own line: it never shares the header row with the name and the route. */}
         {isPractice(game) && (
-          <p className="remote-progress" data-testid="remote-progress">
-            <span className="remote-progress__long">{practiceNote(game, game.currentPlayer)}</span>
+          <p
+            // Its line is longer than the others.
+            className={`remote-progress${game.kind === "checkout" && game.game === "121" ? " is-long" : ""}`}
+            data-testid="remote-progress"
+          >
+            <span className="remote-progress__long">{remoteNote(game, game.currentPlayer)}</span>
             <span className="remote-progress__short" aria-hidden="true">
-              {practiceNote(game, game.currentPlayer, true)}
+              {remoteNote(game, game.currentPlayer, true)}
             </span>
           </p>
         )}
