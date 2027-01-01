@@ -1,5 +1,7 @@
 """Blender: the darts, and how much light their shadow takes from the board, seen by the camera of the photo. Started by make.py.
-usage: blender -b --factory-startup -P render.py -- <folder with job.json> <CPU|OPTIX|CUDA>
+usage: blender -b --factory-startup -P render.py -- <folder with job.json> <CPU|OPTIX|CUDA> [inside]
+
+`inside` also draws the part of every point that is inside the board, as it was for models 0.4.0 and 0.5.0: see make.py.
 
 For every picture it writes <name>.npz: `dart` (RGBA), `shade` (the light left on the board) and `level` (the light on a
 grey board). The points, barrels and shafts are those of made_up/render.py; the flights are new.
@@ -87,5 +89,7 @@ for s in json.load(open(FOLDER + "job.json")):
     for o in darts: o.hide_render = False; o.visible_camera = False
     shade = np.clip(shot(SIDE, 48)[..., :3].mean(2) / np.maximum(level, 1e-6), 0, 1); board.data.polygons[0].material_index = 1; board.visible_camera = False
     for o in darts: o.visible_camera = True
+    # The board isn't in this picture, but it still has to hide what is inside it.
+    if "inside" not in ARGS[2:]: board.visible_camera = board.is_holdout = True
     np.savez(done[:-4] + ".part.npz", dart=shot(SIDE, 48, clear=True).astype(np.float16), shade=shade.astype(np.float16), level=level.astype(np.float16)); os.replace(done[:-4] + ".part.npz", done); n += 1
 print("DONE", n, f"{(time.time() - t0) / max(1, n):.2f} s each", flush=True)

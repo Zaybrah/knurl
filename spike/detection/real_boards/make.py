@@ -1,12 +1,14 @@
 """Makes the pictures of <KNURL_REAL>/<set>/scenes.json, a portion at a time, and the labels in the form that train.py reads.
 
 usage: make.py <set> [--device CPU|OPTIX] [--blender path] [--portion 100] [--first n] [--until HH:MM] [--workers 6]
-               [--twin <set> --twin_backs <backs> --twin_empty 1]
+               [--twin <set> --twin_backs <backs> --twin_empty 1] [--inside]
 
 The pictures go to <KNURL_MADE_UP>/images/<set>, and <set>.pkl beside it. It can be stopped and started again: pictures
 that are there stay. While Blender renders one portion, the previous one is finished and the next one prepared.
 --twin: a second set with the same darts in the same places, in the photos of --twin_backs, which have to show the same boards
 from the same spot. That takes no more rendering. --twin_empty: the part of the pictures without darts that this set keeps.
+--inside: draws the part of every point that is inside the board too, so that a dart runs on a few mm past its mark. That was a
+mistake in the pictures of models 0.4.0 and 0.5.0. It's only for making those again.
 """
 import argparse, datetime, json, os, shutil, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor
@@ -52,7 +54,7 @@ def labels(name, scenes, empty=1.0):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("set"); ap.add_argument("--backs", default="backs"); ap.add_argument("--device", default="CPU"); ap.add_argument("--blender", default="C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"); ap.add_argument("--portion", type=int, default=100)
-    ap.add_argument("--first", type=int, default=0, help="only so many from the start of the recipe"); ap.add_argument("--until", help="start no new portion after this time"); ap.add_argument("--twin"); ap.add_argument("--twin_backs"); ap.add_argument("--twin_empty", type=float, default=1.0); ap.add_argument("--workers", type=int, default=6); a = ap.parse_args()
+    ap.add_argument("--first", type=int, default=0, help="only so many from the start of the recipe"); ap.add_argument("--until", help="start no new portion after this time"); ap.add_argument("--twin"); ap.add_argument("--twin_backs"); ap.add_argument("--twin_empty", type=float, default=1.0); ap.add_argument("--workers", type=int, default=6); ap.add_argument("--inside", action="store_true", help="as for models 0.4.0 and 0.5.0: with the part of the points that is inside the board"); a = ap.parse_args()
     P = {p["id"]: p for p in json.load(open(f"{W}{a.backs}.json", encoding="utf8"))}; scenes = json.load(open(f"{W}{a.set}/scenes.json")); scenes = scenes[:a.first] if a.first else scenes; out = f"{MADE}images/{a.set}/"; os.makedirs(out, exist_ok=True); twin, P2 = None, {}
     if a.twin:
         P2 = {p["id"]: p for p in json.load(open(f"{W}{a.twin_backs}.json", encoding="utf8"))}; twin = f"{MADE}images/{a.twin}/"; os.makedirs(twin, exist_ok=True)
@@ -74,7 +76,7 @@ def main():
             if late and datetime.datetime.now() > late: print("STOP: it is", a.until, flush=True); shutil.rmtree(work(k), ignore_errors=True); break
             if shutil.disk_usage(W).free < KEEP * 1e9: print(f"STOP: less than {KEEP:g} GB free", flush=True); break
             got = [f.result() for f in nxt]; json.dump([s for s in got if s["darts"]], open(work(k) + "job.json", "w")); log = open(f"{W}{a.set}/blender.log", "a")
-            run = subprocess.Popen([a.blender, "-b", "--factory-startup", "-P", os.path.join(HERE, "render.py"), "--", work(k), a.device], stdout=log, stderr=log); nxt = ready(pool, k + 1) if k + 1 < len(parts) else []
+            run = subprocess.Popen([a.blender, "-b", "--factory-startup", "-P", os.path.join(HERE, "render.py"), "--", work(k), a.device, *["inside"] * a.inside], stdout=log, stderr=log); nxt = ready(pool, k + 1) if k + 1 < len(parts) else []
             if before: failed += close(pool, *before)
             code = run.wait(); log.close()
             if code or "DONE" not in open(f"{W}{a.set}/blender.log", errors="replace").read()[-3000:]: print(f"BLENDER STOPPED in portion {k} (code {code}), see blender.log", flush=True)
