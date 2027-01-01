@@ -232,6 +232,22 @@ describe("what became of it", () => {
     expect(after("S1 S1 S1", 0, 1, null).text).toBe("Dart 2 is gone.");
   });
 
+  it("asks for one too when a finish in 121 or Checkouts was none", () => {
+    const up: GameConfig = { kind: "practice", game: "121", players: ["Ann"] };
+    const ASK = " Is there another dart in the board? Tap it.";
+    // 40 left: the double ended the visit, and the darts after it weren't counted.
+    const made = "T20 S1 S20 | D20";
+    expect(after(made, 1, 0, "S20", up)).toMatchObject({ text: `Dart 1 is S20 now.${ASK}`, long: true });
+    expect(after(made, 1, 0, null, up).text).toBe(`Dart 1 is gone.${ASK}`);
+    // Still a finish, over all the same, or the darts are out already.
+    expect(after("T20 S1 S20 | S20 D10", 1, 0, "D10", up).text).toBe("Dart 1 is D10 now.");
+    expect(after(made, 1, 0, "T20", up).text).toBe("Dart 1 is T20 now.");
+    expect(after(`${made} |`, 1, 0, "S20", up).text).toBe("Dart 1 is S20 now.");
+    expect(after("T20 S1 S20 | S20 D10", 1, 0, "S18", up).text).toBe(`Dart 1 is S18 now.${ASK}`);
+    // With three there is no room for another.
+    expect(after("T20 S1 S20 | S10 S10 D10", 1, 2, "S10", up).text).toBe("Dart 3 is S10 now.");
+  });
+
   it("doesn't offer to put back what took other darts with it", () => {
     expect(after("S20 S5 S1", 0, 1, "D20")).not.toHaveProperty("putBack");
     expect(after("S20 D20 | S19", 0, 1, "S20")).not.toHaveProperty("putBack");

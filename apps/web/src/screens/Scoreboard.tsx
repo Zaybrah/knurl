@@ -63,7 +63,8 @@ import {
   practiceNote,
   practiceRow,
   practiceValue,
-  whyThisDouble,
+  scoreBox,
+  secondLine,
   type PracticeState,
 } from "../practice";
 import { hasList } from "../practiceList";
@@ -228,7 +229,7 @@ export function Scoreboard({ code }: { code: string }) {
               <>
                 {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
                 {/* The line on the stage counts its finishes or rounds; another number would only crowd the bar. */}
-                {!hasList(game) && !pictures && !lost && !other && (
+                {!hasList(game) && game.kind !== "scoring" && !pictures && !lost && !other && (
                   <>
                     {" · "}
                     <span data-testid="round">Round {game.round}</span>
@@ -778,6 +779,7 @@ export function CricketStage({
  * Practice games. Around the Clock: the target big, progress under it. Bob's 27: the score big, the
  * target in the Aim box. Checkout practice and 121: the finish big (what the visit has left), the route in the
  * Checkout box, and how the others did in the rail. Weakest doubles: the double big, and why it is this one.
+ * High score: the score big, and this turn in a box. Halve it and Shanghai: the target big, and the score in a box.
  */
 function PracticeStage({ game, news }: { game: PracticeState; news: string | null }) {
   const players = game.log.config.players;
@@ -785,7 +787,11 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
   const current = currentTurn(game);
   const thrown = current.darts.length;
   const checkedOut = game.kind === "checkout" && game.turnClosed && current.darts.at(-1)?.marks === 1;
-  const state = checkedOut && !news ? "Checked out · take the darts out" : turnState(game, thrown, news);
+  const isHalved = game.kind === "scoring" && game.turnClosed && game.rounds[p]!.at(-1)!.halved;
+  const special = checkedOut ? "Checked out" : isHalved ? "Halved" : null;
+  const state = special && !news ? `${special} · take the darts out` : turnState(game, thrown, news);
+  const second = secondLine(game, p);
+  const box = game.kind === "scoring" ? scoreBox(game, p) : null;
   const aim = aimFor(game, p);
   const order = players.map((_, i) => (p + 1 + i) % players.length).filter((i) => i !== p);
   return (
@@ -802,9 +808,9 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
           <Score size="tv-l" value={practiceValue(game, p)} label={practiceLabel(game, p)} />
         </span>
         <span className="tv-label">{practiceNote(game, p)}</span>
-        {game.kind === "doubles" && (
-          <span className="tv-label" data-testid="why">
-            {whyThisDouble(game, p)}
+        {second && (
+          <span className={`tv-label${second.isInk ? " tv-label--ink" : ""}`} data-testid="why">
+            {second.text}
           </span>
         )}
         <div className="tv-foot">
@@ -813,6 +819,14 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
             current={game.turnClosed ? undefined : thrown}
             label="This visit"
           />
+          {box && box.value !== null && (
+            <div>
+              <span className="tv-label">{box.label}</span>
+              <span className="tv-checkout tv-checkout--ink" data-testid="score-box">
+                {box.value}
+              </span>
+            </div>
+          )}
           {/* Where it is the big value already there is no box. */}
           {(game.kind === "checkout" || game.kind === "bobs27") && aim && !game.turnClosed && (
             <div>

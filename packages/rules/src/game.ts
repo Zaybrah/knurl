@@ -6,6 +6,7 @@ import { cricketScorer } from "./cricket";
 import { DOUBLES, doublesScorer } from "./doubles-practice";
 import { replay, type Replay } from "./engine";
 import { finishingOf, finishingScorer, TURNS_121 } from "./finishing";
+import { scoringScorer } from "./scoring";
 import { visitProblem } from "./visit";
 import { x01Scorer } from "./x01";
 import {
@@ -30,10 +31,12 @@ import {
   type EnteredVisit,
   type GameConfig,
   type GameLog,
+  type PracticeConfig,
   type GameState,
   type LegWindow,
   type Turn,
   type TurnSummary,
+  type ScoringConfig,
   type X01Config,
 } from "./types";
 
@@ -52,6 +55,13 @@ function validateDeals({ players, deals }: DoublesConfig): void {
   if (deals?.length !== players.length || !deals.every((d) => isRight(d.doubles)))
     throw new GameError("invalid-config", "Every player needs ten doubles");
 }
+
+const WITHOUT_SETTINGS: Record<Exclude<PracticeConfig["game"], "checkouts" | "doubles">, true> = {
+  "121": true,
+  "high-score": true,
+  "halve-it": true,
+  shanghai: true,
+};
 
 export function validateConfig(config: GameConfig): void {
   const { players } = config;
@@ -77,7 +87,8 @@ export function validateConfig(config: GameConfig): void {
       if (!Number.isInteger(config.turns) || config.turns < 1 || config.turns > TURNS_121)
         throw new GameError("invalid-config", `A finish gets 1 to ${TURNS_121} turns`);
     } else if (config.game === "doubles") validateDeals(config);
-    else if (config.game !== "121") throw new GameError("invalid-config", "There is no such practice game");
+    else if (!Object.hasOwn(WITHOUT_SETTINGS, config.game))
+      throw new GameError("invalid-config", "There is no such practice game");
   }
   if (
     config.kind === "x01" &&
@@ -220,6 +231,12 @@ function compute(config: GameConfig, turns: Turn[], window: LegWindow | null): G
     const { rounds } = r.bundle;
     const scores = rounds.map((all) => all.reduce((sum, { hits }) => sum + hits, 0));
     return { kind: "doubles", ...common(config, r, window), deals, rounds, scores };
+  }
+  if (config.kind === "practice" && Object.hasOwn(WITHOUT_SETTINGS, config.game)) {
+    const game = config.game as ScoringConfig["game"];
+    const r = replay(turns, n, legsToWin, () => scoringScorer(n, game), start);
+    const { total, rounds, scores, shanghai } = r.bundle;
+    return { kind: "scoring", ...common(config, r, window), game, total, rounds, scores, shanghai: shanghai.by };
   }
   // Also for a saved game that this version doesn't know (see GAME_NAMES): nobody sees its score.
   const r = replay(turns, n, legsToWin, () => cricketScorer(config as CricketConfig), start);
@@ -425,7 +442,7 @@ export function dartsLostBy(
     if (isWonByIt) return { darts, leg: "won", winner: after.legWinner };
     if (after.legWinner === null && s.legWinner !== null) return { darts, leg: "back", winner: null };
     const isElsewhere = after.turns.at(-1)!.goal !== s.turns[after.turns.length - 1]?.goal;
-    const isMade = after.kind === "checkout" && after.turns[turn - s.firstTurn]!.darts.at(-1)?.marks === 1;
+    const isMade = madeFinish(after, after.turns[turn - s.firstTurn]!);
     return { darts, leg: isElsewhere ? "goal" : isMade ? "made" : null, winner: null };
   }
   const was = previous.darts[index];
@@ -450,6 +467,10 @@ function inThisLeg(window: LegWindow, turn: number, index: number, to: Dart | nu
   return to ? corrected(s, turn, index, to, play) : removed(s, turn, index, play);
 }
 
+/** In practice with finishes: whether the last dart of this visit made the number, which ends the visit. */
+export const madeFinish = ({ kind }: GameState, { darts }: Pick<TurnSummary, "darts">): boolean =>
+  kind === "checkout" && darts.at(-1)?.marks === 1;
+
 /** The visit that won the last leg, with another dart in it. */
 function lastVisitWith(previous: TurnSummary, config: X01Config, index: number, dart: Dart) {
   const startScore = previous.darts[0]!.remainingBefore!;
@@ -461,18 +482,19 @@ function lastVisitWith(previous: TurnSummary, config: X01Config, index: number, 
 
 /**
  * What a visit will be after a correction, or with null as the dart after that one is taken out. From what a page has: see
- * dartsLostBy, also for what it can't know. Then `win` is null.
+ * dartsLostBy, also for what it can't know. Then `win` is null. `made`: see madeFinish.
  */
 export function visitAfter(
   window: LegWindow,
   turn: number,
   index: number,
   to: Dart | null,
-): { darts: readonly Dart[]; bust: boolean; win: boolean | null } {
+): { darts: readonly Dart[]; bust: boolean; win: boolean | null; made: boolean } {
   const { previous, config } = window;
   if (turn !== previous?.turn) {
-    const { darts, bust, win } = inThisLeg(window, turn, index, to).turns[turn - window.firstTurn]!;
-    return { darts, bust, win };
+    const after = inThisLeg(window, turn, index, to);
+    const visit = after.turns[turn - window.firstTurn]!;
+    return { darts: visit.darts, bust: visit.bust, win: visit.win, made: madeFinish(after, visit) };
   }
   if (!previous.darts[index]) throw noSuchDart(turn, index);
   const dart: Dart = to ?? { segment: "MISS" };
@@ -481,19 +503,21 @@ export function visitAfter(
       darts: previous.darts.map((d, i) => (i === index ? dart : d)).slice(0, index + 1),
       bust: false,
       win: null,
+      made: false,
     };
   const { darts, bust, win } = lastVisitWith(previous, config, index, dart);
-  return { darts, bust, win };
+  return { darts, bust, win, made: false };
 }
 /** A turn closed without darts or an entered visit: one a player sat out. */
 const satOut = (t: TurnSummary) => t.closed && t.darts.length === 0 && !t.entered;
 
 /**
- * A finished game whose top score is shared (Bob's 27, checkout practice, 121): who shares it, and the score
- * (checkouts made, or the highest finish). Null otherwise.
+ * A finished game whose top score is shared (Bob's 27, practice with finishes or points): who shares it, and the score
+ * (checkouts made, the highest finish, or the points). Null otherwise, also after a Shanghai: that wins whatever the scores.
  */
 export function gameTie(s: GameState): { players: number[]; score: number } | null {
-  if ((s.kind !== "bobs27" && s.kind !== "checkout") || !s.finished) return null;
+  if ((s.kind !== "bobs27" && s.kind !== "checkout" && s.kind !== "scoring") || !s.finished) return null;
+  if (s.kind === "scoring" && s.shanghai !== null) return null;
   const { scores } = s;
   const score = Math.max(...scores);
   const players = scores.flatMap((v, i) => (v === score ? [i] : []));

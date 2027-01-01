@@ -50,7 +50,7 @@ import { NEWS_WAITS_MS, useHomesNews } from "../homesNews";
 import { tapOnRemote, useNoneCounts } from "../notCounting";
 import { LOST_IN_GAME_MS, useShownCameras } from "../lobbyDevices";
 import { currentTurn, gameLabel, oneDecimal, scoreOf, slotsFor, turnAt, visitTotal } from "../format";
-import { aimFor, clockProgress, isPractice, practiceResult, remoteNote } from "../practice";
+import { aimFor, clockProgress, isPractice, practiceResult, remoteNote, scoreBox, targetSaid } from "../practice";
 import { hasList, listText } from "../practiceList";
 import { countQueued, expectFrom, listQueued, withPending } from "../pending";
 import { parseTypedDart } from "../typedDart";
@@ -97,7 +97,9 @@ function liveText(game: GameState): string {
             ? `${game.left} to finish.${aim ? ` Checkout ${aim}.` : ""}`
             : game.kind === "doubles"
               ? `${score} hit.${aim ? ` Aim ${aim}.` : ""}`
-              : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
+              : game.kind === "scoring"
+                ? `${score} points.${aim ? ` Aim ${targetSaid(game, game.rounds[game.currentPlayer]!.length - 1)}.` : ""}`
+                : `${score} points.${aim ? ` Aim ${aim}.` : ""}`
         : `${score} points.`;
   const checkout =
     game.kind === "x01" && game.checkout ? ` Checkout ${game.checkout.map(spokenSegment).join(", ")}.` : "";
@@ -340,7 +342,9 @@ export function Remote({ code }: { code: string }) {
                         ? `${s.name} ${oneDecimal(s.threeDartAverage)} avg`
                         : game.kind === "cricket"
                           ? `${s.name} ${s.marksPerRound.toFixed(2)} MPR`
-                          : `${s.name} ${s.marks} of ${s.darts} darts hit`,
+                          : game.kind === "scoring"
+                            ? `${s.name} ${s.points}`
+                            : `${s.name} ${s.marks} of ${s.darts} darts hit`,
                     )
                     .join(" · ")}
                   . The full stats are on the scoreboard.
@@ -418,6 +422,7 @@ export function Remote({ code }: { code: string }) {
 
   const players = game.log.config.players;
   const current = currentTurn(game);
+  const box = game.kind === "scoring" ? scoreBox(game, game.currentPlayer) : null;
   const previous = lastVisitOf(game, room.board);
   const lastDart = current.darts.at(-1);
   const computer = computersTurn(game, room.waitsForDarts);
@@ -612,6 +617,13 @@ export function Remote({ code }: { code: string }) {
               <b data-testid="aim">{aimFor(game, game.currentPlayer)}</b>
             </div>
           )}
+          {/* Always there, as with the finishes below. */}
+          {box && (
+            <div className="remote-checkout remote-checkout--ink">
+              <span className="label">{box.label}</span>
+              <b data-testid="score-box">{box.value ?? "–"}</b>
+            </div>
+          )}
           {/* Always there, so the header's height (and the board under it) doesn't change between finishes. */}
           {game.kind === "checkout" && (
             <div className={`remote-checkout${game.route && !game.turnClosed ? "" : " is-empty"}`}>
@@ -632,9 +644,8 @@ export function Remote({ code }: { code: string }) {
             data-testid="remote-progress"
           >
             <span className="remote-progress__long">{remoteNote(game, game.currentPlayer)}</span>
-            <span className="remote-progress__short" aria-hidden="true">
-              {remoteNote(game, game.currentPlayer, true)}
-            </span>
+            {/* Only one of the two is there, also for a screen reader. */}
+            <span className="remote-progress__short">{remoteNote(game, game.currentPlayer, true)}</span>
           </p>
         )}
         {game.kind === "x01" && !room.testEvening && (
@@ -752,7 +763,9 @@ export function Remote({ code }: { code: string }) {
                                           : game.turnClosed
                                             ? game.kind === "checkout" && current.darts.at(-1)?.marks
                                               ? "Checked out. Darts out, then Next player"
-                                              : "Visit done. Darts out, then Next player"
+                                              : game.kind === "scoring" && game.rounds[current.player]!.at(-1)!.halved
+                                                ? "Halved. Darts out, then Next player"
+                                                : "Visit done. Darts out, then Next player"
                                             : totalMode
                                               ? lastDart
                                                 ? "This visit has darts: finish it on the board (Darts)"

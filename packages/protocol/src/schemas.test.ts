@@ -265,7 +265,7 @@ describe("snapshots", () => {
     };
     expect(parsed(checkouts)).toEqual({ ...checkouts, range: "low", turns: 1, rounds: 10, legs: 1 });
     expect(parsed({ ...checkouts, range: "all", turns: 3 })).toMatchObject({ range: "all", turns: 3 });
-    for (const game of ["121", "doubles"])
+    for (const game of ["121", "doubles", "high-score", "halve-it", "shanghai"])
       expect(parsed({ kind: "practice", game, players: ["A"] })).toEqual({
         ...{ kind: "practice", game, players: ["A"], legs: 1 },
       });
@@ -274,7 +274,7 @@ describe("snapshots", () => {
       { ...checkouts, turns: 0 },
       { ...checkouts, legs: 2 },
       { kind: "practice", game: "checkouts", players: ["A"] },
-      { kind: "practice", game: "shanghai", players: ["A"] },
+      { kind: "practice", game: "from-later", players: ["A"] },
       { kind: "practice", game: "121", players: ["A"], legs: 2 },
       { kind: "checkout", players: ["A"], seed: 1, range: "all" },
       { kind: "bobs27", players: ["A"], legs: 2 },

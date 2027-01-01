@@ -101,7 +101,9 @@ function view(s: GameState) {
               }
             : s.kind === "doubles"
               ? { scores: s.scores, rounds: s.rounds, deals: s.deals }
-              : { scores: s.scores, rounds: s.rounds, out: s.out };
+              : s.kind === "scoring"
+                ? { scores: s.scores, rounds: s.rounds, shanghai: s.shanghai }
+                : { scores: s.scores, rounds: s.rounds, out: s.out };
   return {
     turnIndex: s.turnIndex,
     currentPlayer: s.currentPlayer,
@@ -141,6 +143,9 @@ const configs: [string, GameConfig][] = [
     "Weakest doubles, 2 players",
     { kind: "practice", game: "doubles", players: ["A", "B"], deals: [dealDoubles({}, 1), dealDoubles({}, 2)] },
   ],
+  ["High score, 2 players", { kind: "practice", game: "high-score", players: ["A", "B"] }],
+  ["Halve it, 2 players", { kind: "practice", game: "halve-it", players: ["A", "B"] }],
+  ["Shanghai, 2 players", { kind: "practice", game: "shanghai", players: ["A", "B"] }],
   ["Cricket cut-throat, 3 players, first to 2", { ...cricket(["A", "B", "C"], "cutthroat"), legs: 2 }],
 ];
 

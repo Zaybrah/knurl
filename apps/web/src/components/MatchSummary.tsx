@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { throwsForBull } from "../bullTexts";
 import { currentTurn, oneDecimal } from "../format";
+import { turnsOf } from "../practice";
 import { GameResult } from "./GameResult";
 import { PracticeList } from "./PracticeList";
 import { hasList, rematchText, weakestNow } from "../practiceList";
@@ -42,7 +43,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
     );
   }
   return (
-    <div className="tv-won">
+    <div className={`tv-won${game.kind === "scoring" && stats.length > 3 ? " is-full" : ""}`}>
       <section aria-label="Result">
         <span className="tv-state">{match ? "Match over" : "Game over"}</span>
         <GameResult game={game} legs />
@@ -51,7 +52,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
             <tr>
               <th>Player</th>
               {match && <th>Legs</th>}
-              <th>Darts</th>
+              {game.kind !== "scoring" && <th>Darts</th>}
               {x01 ? (
                 <>
                   <th>3-dart avg</th>
@@ -64,6 +65,13 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
                 <>
                   <th>Marks per round</th>
                   <th>Points</th>
+                </>
+              ) : game.kind === "scoring" ? (
+                <>
+                  <th>Score</th>
+                  <th>Average</th>
+                  <th>Best turn</th>
+                  <th>100 or more</th>
                 </>
               ) : (
                 <>
@@ -90,7 +98,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
                   )}
                 </td>
                 {match && <td data-testid={`legs-${s.player}`}>{s.legsWon}</td>}
-                <td>{s.darts}</td>
+                {game.kind !== "scoring" && <td>{s.darts}</td>}
                 {x01 ? (
                   <>
                     <td data-testid={`avg-${s.player}`}>{oneDecimal(s.threeDartAverage)}</td>
@@ -111,6 +119,13 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
                   <>
                     <td>{s.marksPerRound.toFixed(2)}</td>
                     <td>{s.points}</td>
+                  </>
+                ) : game.kind === "scoring" ? (
+                  <>
+                    <td data-testid={`score-${s.player}`}>{s.points}</td>
+                    <td>{oneDecimal(turnsOf(game, s.player).average)}</td>
+                    <td>{turnsOf(game, s.player).best}</td>
+                    <td>{turnsOf(game, s.player).tons}</td>
                   </>
                 ) : (
                   <>

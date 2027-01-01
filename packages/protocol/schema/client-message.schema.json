@@ -863,7 +863,12 @@
                     },
                     "game": {
                       "type": "string",
-                      "const": "121"
+                      "enum": [
+                        "121",
+                        "high-score",
+                        "halve-it",
+                        "shanghai"
+                      ]
                     }
                   },
                   "required": [

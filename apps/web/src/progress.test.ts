@@ -52,9 +52,18 @@ describe("progressSeries", () => {
     expect(progressSeries(history).map((s) => [s.title, s.note])).toEqual([
       ["Checkouts", undefined],
       ["Checkouts, three turns", undefined],
-      ["121", "Highest finish: 124"],
-      ["Weakest doubles", expect.stringContaining("mostly your weaker doubles")],
+      ["121, finishes made", "Highest finish: 124"],
+      ["Weakest doubles hit rate", expect.stringContaining("mostly your weaker doubles")],
     ]);
+    const scoring = [...of("high-score", {}, {}), ...of("halve-it", {}, {})];
+    expect(progressSeries(scoring).map((s) => [s.title, s.format(212.4), s.note])).toEqual([
+      ["High score", "212", undefined],
+      ["Halve it", "212", undefined],
+    ]);
+    const shanghai = of("shanghai", { shanghai: true }, {}, { shanghai: true });
+    expect(progressSeries(shanghai)[0]).toMatchObject({ title: "Shanghai hit rate", note: "Shanghai: 2 times" });
+    expect(progressSeries(shanghai.slice(1))[0]!.note).toBe("Shanghai: 1 time");
+    expect(progressSeries(of("shanghai", {}, {}))[0]!.note).toBeUndefined();
     // At random, and nothing finished: then there is nothing to say.
     expect(progressSeries([...of("121", {}, {}), ...of("doubles", {}, {})]).map((s) => s.note)).toEqual([
       undefined,
@@ -77,6 +86,9 @@ describe("progressSeries", () => {
     expect(progressSeries(days("121"))[0]!.points.at(-1)!.value).toBe(50);
     expect(progressSeries(days("checkout-turns"))[0]!.points.at(-1)!.value).toBe(50);
     expect(progressSeries(days("doubles"))[0]!.points.at(-1)!.value).toBe(25);
+    expect(progressSeries(days("high-score"))[0]!.points.at(-1)!.value).toBe(50);
+    expect(progressSeries(days("halve-it"))[0]!.points.at(-1)!.value).toBe(50);
+    expect(progressSeries(days("shanghai"))[0]!.points.at(-1)!.value).toBe(25);
   });
 
   it("keeps the ten most recent", () => {

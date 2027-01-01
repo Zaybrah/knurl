@@ -10,6 +10,14 @@ export const CHECKOUT_RANGE_LABELS = { low: "Up to 60", mid: "61–100", high: "
 const checkoutsLabel = (range: CheckoutsConfig["range"]) =>
   `Checkouts · ${range === "all" ? "2–170" : CHECKOUT_RANGE_LABELS[range]}`;
 
+const PRACTICE_LABELS = {
+  "121": "121",
+  doubles: "Weakest doubles",
+  "high-score": "High score",
+  "halve-it": "Halve it",
+  shanghai: "Shanghai",
+} as const;
+
 /** "501 · Double out · First to 3 legs", "Cricket · Cut-throat", "Checkouts · 61–100". */
 export function gameLabel(config: GameConfig): string {
   const legs = (config.legs ?? 1) > 1 ? ` · First to ${config.legs} legs` : "";
@@ -21,7 +29,7 @@ export function gameLabel(config: GameConfig): string {
   if (config.kind === "checkout") return checkoutsLabel(config.range);
   if (config.kind === "practice") {
     if (config.game === "checkouts") return checkoutsLabel(config.range);
-    return config.game === "121" ? "121" : "Weakest doubles";
+    return PRACTICE_LABELS[config.game];
   }
   const out = { double: "Double out", master: "Master out", straight: "Straight out" }[config.outMode];
   return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}${legs}`;
@@ -37,11 +45,12 @@ export function slotsFor(
   return turn.darts.map((d, i) => {
     const slot: DartSlot = {
       segment: d.segment,
-      points: kind === "x01" || kind === "bobs27" || kind === "checkout" ? d.points : d.marks,
+      points: kind === "x01" || kind === "bobs27" || kind === "checkout" || kind === "scoring" ? d.points : d.marks,
     };
     // Practice: whether the dart hit what the player aimed at.
     if (kind === "clock" || kind === "doubles") slot.note = d.marks > 0 ? "Hit" : "–";
     if (kind === "bobs27" && d.marks === 0) slot.note = "–";
+    if (kind === "scoring" && d.points === 0) slot.note = "–";
     if (kind === "cricket")
       slot.note = compact
         ? `×${d.marks}`

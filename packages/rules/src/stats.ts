@@ -130,7 +130,7 @@ export function playerStats(state: GameState): PlayerStats[] {
     const points =
       state.kind === "cricket"
         ? state.points[player]!
-        : state.kind === "bobs27"
+        : state.kind === "bobs27" || state.kind === "scoring"
           ? state.scores[player]!
           : state.kind === "checkout"
             ? state.made[player]!

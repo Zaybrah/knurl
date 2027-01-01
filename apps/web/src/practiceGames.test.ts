@@ -1,4 +1,4 @@
-/** What the pages say in 121, checkouts with more turns and weakest doubles. */
+/** What the pages say in the newer practice games. */
 import {
   checkoutTargets,
   gameState,
@@ -10,6 +10,8 @@ import {
   type DoublesDeal,
   type GameConfig,
   type GameLog,
+  type ScoringConfig,
+  type ScoringState,
   type Segment,
 } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
@@ -22,10 +24,22 @@ import {
   practiceRow,
   practiceValue,
   remoteNote,
+  scoreBox,
+  secondLine,
+  turnsOf,
   whyThisDouble,
   type PracticeState,
 } from "./practice";
-import { listRows, listScore, listText, rematchText, weakestNow, type ListedState } from "./practiceList";
+import {
+  hasList,
+  listHeads,
+  listRows,
+  listScore,
+  listText,
+  rematchText,
+  weakestNow,
+  type ListedState,
+} from "./practiceList";
 
 /** Darts, and "|" when they are taken out. */
 const play = (log: GameLog, script: string) =>
@@ -126,6 +140,118 @@ describe("checkouts", () => {
     expect([gameLabel(up("Ann")), gameLabel({ kind: "practice", game: "doubles", players: ["Ann"] })]).toEqual([
       ...["121", "Weakest doubles"],
     ]);
+  });
+});
+
+const scoring = (kind: ScoringConfig["game"], ...players: string[]): GameConfig => ({
+  kind: "practice",
+  game: kind,
+  players,
+});
+/** The large value, the lines on a TV, the line on a remote and the box of who is up. */
+const shows = (log: GameLog) => {
+  const s = gameState(log) as ScoringState;
+  const p = s.currentPlayer;
+  const lines = [practiceNote(s, p), secondLine(s, p)?.text ?? null, remoteNote(s, p)];
+  return [practiceValue(s, p), ...lines, scoreBox(s, p).value];
+};
+
+describe("high score", () => {
+  it("shows the score, this turn, and the average and best of the turns before it", () => {
+    let log = game(scoring("high-score", "Ann", "Bob"));
+    expect(shows(log)).toEqual([0, "Turn 1 of 10", null, "1 of 10", null]);
+    expect(practiceRow(at(log), 1)).toEqual({ value: 0, note: "0 of 10 turns" });
+    log = play(log, "T20 S20 S20 | MISS MISS MISS | S5");
+    expect(shows(log)).toEqual([
+      ...[105, "Turn 2 of 10 · average 100.0 · best turn 100", null, "2 of 10 · average 100.0 · best 100", 5],
+    ]);
+    expect(scoreBox(gameState(log) as ScoringState, 0).label).toBe("This turn");
+    expect(practiceLabel(at(log), 0)).toBe("Ann, 105 points");
+  });
+
+  it("ends with the points, and keeps the picture of the darts", () => {
+    const log = game(
+      scoring("high-score", "Ann"),
+      ["T20 S20 S20", ...Array.from({ length: 9 }, () => "S1 S1 S1")].join(" | "),
+    );
+    const s = gameState(log) as ScoringState;
+    expect(gameResult(s)).toEqual({ who: "Ann", what: "scored 127" });
+    expect(turnsOf(s, 0)).toEqual({ average: 12.7, best: 100, tons: 1 });
+    expect(hasList(s)).toBe(false);
+  });
+});
+
+describe("halve it", () => {
+  it("says what happens when nothing hits, and what happened", () => {
+    let log = game(scoring("halve-it", "Ann", "Bob"), "S15 MISS");
+    expect(practiceRow(at(log), 1)).toEqual({ value: 40, note: "Starts with 40" });
+    expect(shows(log)).toEqual(["15", "Round 1 of 9", "+15 this round", "1 of 9 · +15", 55]);
+    log = play(log, `MISS | ${MISSED} | MISS`);
+    expect(practiceRow(at(log), 1)).toEqual({ value: 20, note: "Last round halved" });
+    expect(shows(log)).toEqual([
+      ...["16", "Round 2 of 9", "Nothing hit yet: 55 becomes 28", "2 of 9 · nothing yet: 55 becomes 28", 55],
+    ]);
+    log = play(log, "MISS MISS");
+    expect(shows(log)).toEqual(["16", "Round 2 of 9", "55 became 28", "2 of 9 · 55 became 28", 28]);
+    log = play(log, `| S16 MISS MISS | MISS`);
+    expect(practiceRow(at(log), 1)).toEqual({ value: 36, note: "Last round +16" });
+    expect(shows(log).slice(0, 4)).toEqual([
+      ...["D", "Round 3 of 9 · any double", "Nothing hit yet: 28 becomes 14", "3 of 9 · nothing yet: 28 becomes 14"],
+    ]);
+    expect(practiceLabel(at(log), 0)).toBe("Ann, aim at any double, 28 points");
+    log = play(log, "D16");
+    expect(shows(log)[3]).toBe("3 of 9 · any double · +32");
+  });
+
+  it("ends with each round, and what was halved", () => {
+    const script = ["S15", "MISS", "D1", "S17", "S18", "MISS", "S19", "S20", "DB"].map((d) => `${d} MISS MISS`);
+    const log = game(scoring("halve-it", "Ann"), script.join(" | "));
+    // 55, 28, 30, 47, 65, 33, 52, 72, 122.
+    expect(gameResult(gameState(log))).toEqual({ who: "Ann", what: "scored 122" });
+    expect(listHeads(end(log))!.map((h) => h.name)).toEqual(["15", "16", "D", "17", "18", "T", "19", "20", "Bull"]);
+    expect(listRows(end(log))[0]!.map((c) => c.name)).toEqual([
+      ...["+15", "½", "+2", "+17", "+18", "½", "+19", "+20", "+50"],
+    ]);
+    expect(listRows(end(log))[0]![5]!.said).toBe("any treble, halved");
+    expect(listText(end(log))).toBe("Halved at: 16, any treble.");
+    expect(rematchText(end(log))).toBe("Rematch to play the same game again.");
+  });
+});
+
+describe("Shanghai", () => {
+  it("says what is left for one, as long as the darts can still do it", () => {
+    const from = (script: string) => shows(game(scoring("shanghai", "Ann", "Bob"), script)).slice(1, 4);
+    expect(from("")).toEqual(["Round 1 of 7", null, "1 of 7"]);
+    const two = "Shanghai: double and treble left";
+    expect(from("S1")).toEqual(["Round 1 of 7 · +1 this round", two, `1 of 7 · ${two}`]);
+    expect(from("S1 T1")).toEqual([
+      "Round 1 of 7 · +4 this round",
+      "Shanghai: double left",
+      "1 of 7 · Shanghai: double left",
+    ]);
+    // Twice the same, or a miss.
+    expect(from("S1 S1")).toEqual(["Round 1 of 7 · +2 this round", null, "1 of 7 · +2"]);
+    expect(from("MISS S1")).toEqual(["Round 1 of 7 · +1 this round", null, "1 of 7 · +1"]);
+    expect(practiceRow(at(game(scoring("shanghai", "Ann", "Bob"))), 1)).toEqual({ value: 0, note: "" });
+    expect(practiceRow(at(game(scoring("shanghai", "Ann", "Bob"), `${MISSED} |`)), 0).note).toBe("Last round 0");
+  });
+
+  it("says in which round it was, and shows the rounds that weren't thrown", () => {
+    const log = game(scoring("shanghai", "Ann", "Bob"), `${MISSED} | S1 MISS MISS | T2 S2 D2`);
+    expect(gameResult(gameState(log))).toEqual({ who: "Ann", what: "wins with Shanghai in round 2" });
+    const [ann, bob] = listRows(end(log));
+    expect(ann!.slice(0, 3).map((c) => [c.name, c.text, c.said])).toEqual([
+      ["0", "", "1, 0 points"],
+      ["+12", "Shanghai", "2, 12 points, Shanghai"],
+      ["–", "", "3, not thrown"],
+    ]);
+    expect(bob!.slice(0, 2).map((c) => c.name)).toEqual(["+1", "–"]);
+    expect(listText(end(log))).toBe("Ann 12 · Bob 1. The list is on the scoreboard.");
+    const alone = game(scoring("shanghai", "Ann"), `${MISSED} | T2 S2 D2`);
+    expect(gameResult(gameState(alone))).toEqual({ who: "Ann", what: "Shanghai in round 2" });
+    // Only of the rounds that were thrown.
+    expect(listText(end(alone))).toBe("Nothing at: 1.");
+    expect(listText(end(game(scoring("shanghai", "Ann"), "T1 S1 D1")))).toBe("Points in every round.");
   });
 });
 

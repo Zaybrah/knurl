@@ -16,8 +16,8 @@ const newer = {
   turns: [[{ segment: "D16" }, { segment: "S8" }], [{ segment: "T20" }]],
 } as unknown as GameLog;
 /** One of a kind that this version does know. */
-const shanghai = {
-  config: { kind: "practice", game: "shanghai", players: ["Ann", "Bob"] },
+const another = {
+  config: { kind: "practice", game: "from-later", players: ["Ann", "Bob"] },
   turns: [[{ segment: "S1" }]],
 } as unknown as GameLog;
 
@@ -42,7 +42,7 @@ function setup(started = newer) {
 
 it.each([
   ["of another kind", newer],
-  ["of a kind that has other games here", shanghai],
+  ["of a kind that has other games here", another],
 ])("isn't in the room, the past games or the statistics when it is %s", (_, started) => {
   const { store, room, join } = setup(started);
   expect(join().state().game).toBeNull();

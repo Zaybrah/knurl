@@ -118,7 +118,7 @@ const PracticeConfigSchema = z.discriminatedUnion("game", [
     rounds: z.number().int().min(1).max(MAX_CHECKOUT_ROUNDS).default(CHECKOUT_ROUNDS),
     seed: z.number().int().min(0).max(0xffffffff),
   }),
-  z.object({ ...practice, game: z.literal("121") }),
+  z.object({ ...practice, game: z.enum(["121", "high-score", "halve-it", "shanghai"]) }),
   // The server fills in `deals` when the game begins, also when a client sends them.
   z.object({ ...practice, game: z.literal("doubles"), deals: z.array(DoublesDealSchema).max(MAX_PLAYERS).optional() }),
 ]);
