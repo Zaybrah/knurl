@@ -43,12 +43,14 @@ foreach ($s in $sets) { & $blender -b --factory-startup -P made_up/render.py -- 
 & $py real_boards/scenes.py real1 6000 8181
 & $py real_boards/scenes.py real3 1500 9921 --backs backs-h6
 & $py $m/train_pairs.py real pairsr 600 10103
-& $py real_boards/make.py real1 --device OPTIX
-& $py real_boards/make.py real3 --device OPTIX --backs backs-h6
-& $py real_boards/make.py pairsr --device OPTIX --backs backs-pairs
+& $py real_boards/make.py real1 --device OPTIX --inside
+& $py real_boards/make.py real3 --device OPTIX --inside --backs backs-h6
+& $py real_boards/make.py pairsr --device OPTIX --inside --backs backs-pairs
 # 3 boards only choose the round. 5 others go out here, because they are in real3.
 & $py real_boards/divide.py real1 real1-train real1-choose --choose 'striker-wall,striker-carpet,black-bull' --out 'eclipse-pro,railway-unicorn,la-salle,kettle,velp-7'
 ```
+
+**`--inside` repeats a mistake, and it has to stay here:** it also draws the part of each point that is inside the board, so these darts run on a few mm past their mark, and 0.5.0 learned from them like that. Leave it out for a new model.
 
 ## 3. The training
 
