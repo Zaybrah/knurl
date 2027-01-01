@@ -411,6 +411,7 @@ export class TurnTracker {
     const nobodyLooked = away >= UNSEEN_MS && this.foundAt !== null && (this.over || this.known.length === 0);
     this.foundAt = at;
 
+    if (frame.stillIn) this.emptyFrames = 0;
     const { darts, others } = this.withoutMarked(frame);
     const everything = [...darts, ...others];
     this.recent = [...this.recent, { at: this.at, tips: everything }].filter(

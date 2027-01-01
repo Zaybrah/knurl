@@ -7,6 +7,7 @@ import { TurnTracker, type TurnTrackerOptions } from "./turn-tracker";
 import type { BoardFrameDetector, DetectedDart, Detector, DetectorContext, DetectorEvent } from "./detector-types";
 
 export * from "./detector-types";
+export { IN_LINE } from "./in-line";
 export { Together, type LeftOut } from "./together";
 export { TurnTracker, type TurnTrackerOptions } from "./turn-tracker";
 
@@ -245,6 +246,7 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
     },
     visitOver: (early = false, landing = false) => {
       current?.visitOver(early, landing);
+      together.visitOver();
       // What only the next picture shows is of the next visit too.
       if (landing) return;
       // Without a picture since the end before, what the next one shows can be from before that.
@@ -262,6 +264,8 @@ export function fromFrameDetector<Frame extends VideoLike>(o: FrameDetectorOptio
     noDart: (dart) => {
       current?.noDart(dart);
       together.noDart(dart);
+      together.touched();
     },
+    touched: () => together.touched(),
   };
 }

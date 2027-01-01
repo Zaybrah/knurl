@@ -166,6 +166,7 @@ export class Training {
     twenty: (...a) => this.session?.log.twenty(...a),
     saw: (...a) => this.session?.log.saw(...a),
     leftOut: (...a) => this.session?.log.leftOut(...a),
+    told: (...a) => this.session?.log.told(...a),
     light: (...a) => this.session?.log.light(...a),
     sent: (...a) => this.session?.log.sent(...a),
     received: (m) => {

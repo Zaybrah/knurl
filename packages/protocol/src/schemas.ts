@@ -320,6 +320,15 @@ export const CauseSchema = z.discriminatedUnion("type", [
   UndoSchema,
 ]);
 export type Cause = z.output<typeof CauseSchema>;
+/**
+ * Whether a person changed the score, and not a camera. A camera's own report becomes a `correct` when it changes a dart.
+ * One that a person did on a camera's page says so: a camera can't send another.
+ */
+export function isByPerson({ command: c, by }: { command: Cause; by: { role: Role } }): boolean {
+  if (c.type === "throw") return c.source === "manual";
+  if (c.type === "correct") return by.role !== "camera" || c.source === "manual";
+  return c.type === "visit" || c.type === "undo";
+}
 
 export const GameCommandSchema = z.discriminatedUnion("type", [...CauseSchema.options, RemoveSchema]);
 

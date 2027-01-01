@@ -1,4 +1,5 @@
-import type { DetectedDart, DetectorEvent, FrameDart, FrameResult } from "./detector-types";
+import type { DetectedDart, DetectorEvent, FrameDart, FrameResult, PhonePlace } from "./detector-types";
+import { areInLine, IN_LINE } from "./in-line";
 
 /** Times are in ms, distances in mm. */
 export const TOGETHER = {
@@ -37,6 +38,8 @@ export interface LeftOut {
   /** Its confidence is the average since it came into view, for at most half a second. */
   dart: Required<DetectedDart>;
   instead?: Required<DetectedDart>;
+  /** It lies in line with that one, and isn't sure enough for that. */
+  inLine?: true;
 }
 
 interface Track {
@@ -59,6 +62,10 @@ interface Track {
   free: boolean;
   /** The host was told that it is left out. */
   told: boolean;
+  /** It is left out because it lies in line with `by`. */
+  inLine: boolean;
+  /** For how long it wasn't seen while the board was. */
+  away: number;
 }
 
 /**
@@ -75,8 +82,14 @@ export class Together {
   /** When the board was last back in view after a while. */
   private clearAt: number | null = null;
   private gaps: number[] = [];
+  private phone: PhonePlace | null = null;
+  /** A person changed something in this visit, so nothing new is left out for lying in line. What was, stays so. */
+  private isTouched = false;
 
-  constructor(limits: Partial<typeof TOGETHER> = {}) {
+  constructor(
+    limits: Partial<typeof TOGETHER> = {},
+    private readonly line: typeof IN_LINE = IN_LINE,
+  ) {
     this.o = { ...TOGETHER, ...limits };
   }
 
@@ -86,12 +99,13 @@ export class Together {
       this.lostAt ??= at;
       return { frame, changes: [] };
     }
+    this.phone = frame.phone ?? null;
     this.follow(at);
     const tracks = this.match(frame.darts, at);
     this.decide(at);
 
     const works = middle(this.gaps) <= this.o.slow;
-    const isOut = (i: number) => works && tracks[i]!.by !== null;
+    const isOut = (i: number) => works && tracks[i]!.by !== null && !this.isSureNow(tracks[i]!, frame.darts[i]!);
     const changes: LeftOut[] = [];
     frame.darts.forEach((tip, i) => {
       const track = tracks[i]!;
@@ -100,12 +114,35 @@ export class Together {
       changes.push({
         dart: dartOf(tip, track.mean),
         ...(track.told && { instead: dartOf(track.by!.at, track.by!.mean) }),
+        ...(track.told && track.inLine && { inLine: true as const }),
       });
     });
     const out = frame.darts.filter((_, i) => isOut(i));
     if (out.length === 0) return { frame, changes };
     const darts = frame.darts.filter((_, i) => !isOut(i));
-    return { frame: { ...frame, darts, others: [...(frame.others ?? []), ...out] }, changes };
+    const stillIn = tracks.some((k, i) => k.inLine && isOut(i));
+    const seen = {
+      ...frame,
+      darts,
+      others: [...(frame.others ?? []), ...out],
+      ...(stillIn && { stillIn: true as const }),
+    };
+    return { frame: seen, changes };
+  }
+
+  /** In line with another one it needs to be sure in each look, for as many looks as the TurnTracker wants. */
+  private isSureNow(k: Track, tip: FrameDart): boolean {
+    return k.inLine && k.settled && tip.confidence >= this.line.fair;
+  }
+
+  /** A person changed something in the visit that is on now. */
+  touched(): void {
+    this.isTouched = true;
+  }
+
+  /** A person ended the visit. */
+  visitOver(): void {
+    this.isTouched = false;
   }
 
   /**
@@ -118,9 +155,11 @@ export class Together {
       if (e.type === "takeout") {
         stay.push(...this.tracks.filter((k) => k.told && this.lastAt! - k.seenAt <= this.o.stays).map((k) => k.at));
         this.tracks = [];
+        this.isTouched = false;
       }
       if (e.type !== "dart") continue;
-      for (const k of this.tracks) if (!k.by && this.isNear(k, e.dart)) k.counted = true;
+      if (e.newVisit) this.isTouched = false;
+      for (const k of this.tracks) if ((k.inLine ? !k.told : !k.by) && this.isNear(k, e.dart)) k.counted = true;
     }
     return stay;
   }
@@ -143,6 +182,7 @@ export class Together {
     const wasHidden = this.lostAt !== null && at - this.lostAt >= o.lost;
     if (pause > o.pause || wasHidden) this.clearAt = at;
     else if (this.lostAt === null) this.gaps = [...this.gaps, pause].slice(-o.gaps);
+    if (this.lostAt === null && this.lastAt !== null) for (const k of this.tracks) k.away += pause;
     this.lastAt = at;
     this.lostAt = null;
     this.tracks = this.tracks.filter((k) => at - k.seenAt < o.gone);
@@ -165,13 +205,14 @@ export class Together {
     for (const k of this.tracks) if (!k.settled) k.looks++;
     return tips.map((tip, i) => {
       let track = of.get(i);
-      if (track?.by && track.settled && tip.confidence >= track.best + o.surer) {
+      if (track?.by && !track.inLine && track.settled && tip.confidence >= track.best + o.surer) {
         const landed = track;
         this.tracks = this.tracks.filter((k) => k !== landed);
         track = this.begin(tip, at, landed.told);
       }
       track ??= this.begin(tip, at);
       track.seenAt = at;
+      track.away = 0;
       track.top = Math.max(track.top, tip.confidence);
       if (!track.settled) {
         track.sum += tip.confidence;
@@ -185,7 +226,7 @@ export class Together {
     const free = this.clearAt !== null && at - this.clearAt < this.o.exempt;
     const track: Track = {
       ...{ at: tip, firstAt: at, seenAt: at, looks: 1, sum: 0, best: 0, mean: 0, top: 0 },
-      ...{ settled: false, counted: false, by: null, free, told },
+      ...{ settled: false, counted: false, by: null, free, told, inLine: false, away: 0 },
     };
     this.tracks.push(track);
     return track;
@@ -207,10 +248,22 @@ export class Together {
       .sort((a, b) => Number(b.counted) - Number(a.counted) || b.mean - a.mean || a.firstAt - b.firstAt);
     const counts: Track[] = [];
     for (const k of ranked) {
-      const isDart = k.counted || k.free || k.top >= o.sure || (k.settled && k.mean >= o.fair);
-      k.by = isDart ? null : (counts.find((c) => this.areTogether(c, k)) ?? null);
+      const surer = counts.find((c) => this.isOneDart(c, k));
+      const isSure = surer
+        ? k.best >= this.line.sure || (k.settled && k.mean >= this.line.fair)
+        : k.top >= o.sure || (k.settled && k.mean >= o.fair);
+      const isDart = k.counted || k.free || isSure;
+      k.by = isDart ? null : (surer ?? counts.find((c) => this.areTogether(c, k)) ?? null);
+      k.inLine = k.by !== null && k.by === surer;
       if (!k.by) counts.push(k);
     }
+  }
+
+  /** Whether `k` can be the barrel of `surer`, or what the model sees past its point. */
+  private isOneDart(surer: Track, k: Track): boolean {
+    if (this.isTouched && !k.inLine) return false;
+    if (surer.mean <= k.mean || surer.away >= this.line.left || !this.areTogether(surer, k)) return false;
+    return areInLine(this.phone, surer.at, k.at, this.line);
   }
 
   /** Over the looks since the first of those that came together, so that one seen in a single look isn't the surest. */

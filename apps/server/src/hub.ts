@@ -4,6 +4,7 @@ import {
   PROTOCOL_VERSION,
   type Bull,
   type Cause,
+  isByPerson,
   ROLE_COMMANDS,
   isFromCamera,
   RoleSchema,
@@ -2538,16 +2539,6 @@ function isQueueable(c: GameCommand): c is Extract<GameCommand, { type: "throw" 
 }
 
 type Report = Extract<GameCommand, { type: "throw" | "takeout" }>;
-
-/**
- * A camera's own report becomes a `correct` when it changes a dart. One that a person did on a camera's page says so: a
- * camera can't send another.
- */
-function isByPerson({ command: c, by }: { command: Cause; by: Member }): boolean {
-  if (c.type === "throw") return c.source === "manual";
-  if (c.type === "correct") return by.role !== "camera" || c.source === "manual";
-  return c.type === "visit" || c.type === "undo";
-}
 
 /** Whether somebody still means a dart that is in the score: another one can have taken its place since. */
 function isStillThere(

@@ -1,9 +1,11 @@
-import type { GameSnapshot, ServerMessage } from "@knurl/protocol";
+import { type GameSnapshot, isByPerson, type ServerMessage } from "@knurl/protocol";
 import type { DetectedDart, Detector, DetectorEvent } from "@knurl/protocol/detector";
 import { isComputer } from "@knurl/rules";
 
 type Count = Required<Pick<Detector, "visitOver" | "visitBack">> & {
   newGame?(): void;
+  /** A person changed something in the turn that is on now. */
+  touched?(): void;
   /** `left`: how many darts the visit still has in the score. */
   noDart?(dart: DetectedDart, left: number): void;
   /** The server counts what it saw in the turn of the other home in this one, which has begun. */
@@ -143,15 +145,21 @@ export function visitEnds() {
           for (const c of counts) c.visitBack();
         }
         // A dart in the same place in the other board is another one.
-        if (!noDart || by.board !== myBoard) return;
-        const visit = m.game!.turns.at(-1);
-        for (const c of counts) c.noDart?.(noDart, Array.isArray(visit) ? visit.length : 0);
+        if (noDart && by.board === myBoard) {
+          const visit = m.game!.turns.at(-1);
+          for (const c of counts) c.noDart?.(noDart, Array.isArray(visit) ? visit.length : 0);
+        }
       } else if (now.turn > before.turn) {
         // Of a camera at another board the server says nothing.
         const sawEmpty = by.clientId !== me && by.camera !== undefined && counts.some((c) => c.isWaiting?.());
         if (by.role !== "camera" || unsure || sawEmpty) end(before.turn);
         else if (by.clientId !== me) past ??= before.turn;
       }
+      // After an undo it is the turn that came back. Otherwise one that the command itself ended isn't on any more.
+      const isInIt =
+        command.type === "undo" ||
+        (now.turn === before.turn && (command.type !== "correct" || command.turn === now.turn));
+      if (isInIt && !isAway(now) && isByPerson(m.cause)) for (const c of counts) c.touched?.();
     },
     /** The camera counted a dart or saw the board empty, so there is nothing to take back any more. */
     event: (e: DetectorEvent) => {

@@ -88,12 +88,11 @@ async function everything(): Promise<string> {
     read: () => Promise.resolve(pieces),
   });
   log.twenty({ slant: 1.4, none: "slow" });
-  log.start({ version: "abc1234", model: "knurl-darts-0.3.0.onnx" });
+  log.start({ version: "abc1234", model: "knurl-darts-0.3.0.onnx", inLine: true });
   log.lostPage({ after: 22_800, doing: "looking", looks: 190, ago: 600, soon: 2 });
   const size = { width: 1920, height: 1080, fps: 30 };
-  log.frame(look, 1920, 1080, () => ({ now: size, most: size }), true, {
-    ...{ build: "asyncify", instead: "jspi", why: "start" },
-  });
+  const runs = { build: "asyncify", instead: "jspi", why: "start" } as const;
+  log.frame(look, 1920, 1080, () => ({ now: size, most: size }), true, runs, { x: 720, y: 360, z: 940 });
   log.light({ light: 171.5, dark: 32.1, noise: 2.4 });
   log.twenty({
     ...{ slant: 1.4, turned: [1.5, null], sure: [0.91, null], agrees: false, why: "another", counts: false },
@@ -109,7 +108,9 @@ async function everything(): Promise<string> {
   log.twenty({ slant: 1.4, said: "again" });
   log.twenty({ slant: 1.4, none: "slow" });
   for (const e of EVENTS) log.saw(e, true);
-  log.leftOut({ dart: { ...dart, confidence: 0.4 }, instead: { ...dart, confidence: 0.7 } });
+  log.leftOut({ dart: { ...dart, confidence: 0.4 }, instead: { ...dart, confidence: 0.7 }, inLine: true });
+  log.told("over", { early: true, landing: true });
+  log.told("touched");
   const throws = { type: "throw", dart: { ...dart, confidence: 0.9 }, source: "knurl-onnx", view, ...queued };
   log.sent(throws as QueuedCommand);
   log.sent({ type: "takeout", view, ...queued });

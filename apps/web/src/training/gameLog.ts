@@ -79,6 +79,9 @@ export class GameLog implements LogEvents {
   leftOut(...a: Parameters<CameraLog["leftOut"]>): void {
     this.log?.of.leftOut(...a);
   }
+  told(...a: Parameters<CameraLog["told"]>): void {
+    this.log?.of.told(...a);
+  }
   twenty(...a: Parameters<CameraLog["twenty"]>): void {
     if (this.log) this.log.of.twenty(...a);
     else this.lastCheck.heard(...a, this.now());
