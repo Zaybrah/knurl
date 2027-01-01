@@ -63,7 +63,7 @@ export async function phone(
      * As Chrome on Android: it gives the wide-angle camera, in which the board is far away, and there is a main one. With
      * "refuses" that one doesn't open, and after that the first one is busy for a few seconds too.
      */
-    wide = "" as "" | "opens" | "refuses",
+    wide = null as "opens" | "refuses" | null,
     only = null as "ours" | "theirs" | null,
     at = null as { url: string; room: string; key: string | null } | null,
     check = null as ((route: Route) => Promise<void>) | null,
