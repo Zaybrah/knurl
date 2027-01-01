@@ -655,7 +655,7 @@ it("goes on with the others when one evening fails, follows deletes first, and s
   expect(s.folders()).toHaveLength(2);
 });
 
-it("leaves an evening on the server that somebody wants to skip, and follows one that is here already", async () => {
+it("leaves an evening on the server that somebody wants to skip, and only takes what was deleted out of one that is here", async () => {
   const s = await ready();
   await s.send(s.b.key, { room: "OTHER2", game: "g_other" });
   s.clock.now += 7 * HOUR;
@@ -664,17 +664,20 @@ it("leaves an evening on the server that somebody wants to skip, and follows one
   expect(said.filter((line) => line.includes("skipped"))).toEqual([expect.stringContaining(other)]);
   expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`]);
   expect((await s.overview()).evenings.find((e) => e.id === other)!.downloaded).toBe("no");
-  // What somebody deleted goes, also from the one that is here.
+  const of = (letter: string) =>
+    readdirSync(join(s.to, s.folders()[0]!)).filter((name) => name.includes(`-${letter}-`)).length;
+  // What somebody deleted goes, also from the one that is here. In a new download the other phone would be called A.
   await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
   await s.fetchAll({ skip: [`2026-12-23-${s.id}`, other] });
-  expect(readdirSync(join(s.to, s.folders()[0]!)).filter((name) => /-A-/.test(name))).toHaveLength(1);
+  expect([of("A"), of("B")]).toEqual([0, 1]);
   // Nothing at all is fetched when it isn't clear what to skip.
   await expect(s.fetchAll({ skip: [other.slice(1)] })).rejects.toThrow("isn't an evening");
   await expect(s.fetchAll({ skip: ["0123456789ab"] })).rejects.toThrow("There is no evening 0123456789ab");
   expect(s.folders()).toHaveLength(1);
   // One that is deleted on the server meanwhile is no mistake.
   await s.owner("DELETE", `/evenings/${other}`);
-  expect(await s.fetchAll({ skip: [other] })).toEqual(["Nothing new."]);
+  expect((await s.fetchAll({ skip: [other] })).at(-1)).toMatch(/^1 new or changed/);
+  expect([s.folders().length, of("A"), of("B")]).toEqual([1, 1, 0]);
 });
 
 it("has a name for the 27th phone", async () => {
