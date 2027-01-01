@@ -5,7 +5,8 @@ import { fakeModel } from "./fake-model";
 import { trainingPhone } from "./training-phone";
 import { asOwner, trainingServer, TRAINING_URL } from "./training-server";
 
-const BEFORE = "knurl-darts-0.4.0.onnx";
+/** The one before this, or after it when model.json was put back. */
+const BEFORE = `knurl-darts-${manifest.version === "0.4.0" ? "0.5.0" : "0.4.0"}.onnx`;
 const TRIAL = "knurl-darts-0.0.59.onnx";
 const PLAYS = { type: "game.start", config: { kind: "x01", players: ["Annemarie"], startScore: 501 } };
 const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
