@@ -5,6 +5,7 @@ import {
   isComputer,
   type DoubleRecords,
   type GameConfig,
+  type PracticeConfig,
   type HeatPoint,
   type Segment,
 } from "@knurl/rules";
@@ -39,13 +40,15 @@ export interface PlayerSummary {
    * One entry per game the player threw in, newest first, for progress over time. `value` is the X01
    * 3-dart average, Cricket marks per round, the Bob's 27 score (finished games only), the Around the
    * Clock hit rate in percent. For the other practice games, only when they are finished: the share of finishes made in
-   * checkout practice and 121, or of darts that hit in weakest doubles, in percent.
+   * checkout practice and 121, or of darts that hit in weakest doubles and Shanghai, in percent, and the score in high
+   * score and halve it. Not for Shanghai: who throws one early stops with few points.
    */
   history: HistoryEntry[];
 }
 
 /** Each of these gets a chart of its own. A page leaves out what it doesn't know. */
-export type HistoryKind = Exclude<GameConfig["kind"], "practice"> | "checkout-turns" | "121" | "doubles";
+export type HistoryKind =
+  Exclude<GameConfig["kind"], "practice"> | "checkout-turns" | Exclude<PracticeConfig["game"], "checkouts">;
 
 export interface HistoryEntry {
   /** When the game started, in ms. */
@@ -57,6 +60,8 @@ export interface HistoryEntry {
   highest?: number;
   /** In weakest doubles: some were chosen because they looked weak. Otherwise all were at random. */
   weakest?: true;
+  /** This player threw a Shanghai. */
+  shanghai?: true;
 }
 
 /** Checkout practice with more turns for each finish is another game: together it would look as if people got better. */
@@ -99,7 +104,7 @@ export function summarisePlayer(
   };
   const key = name.toLowerCase();
   for (const g of games) {
-    const { stats, winner, tie, doubles, highest } = factsOf(g);
+    const { stats, winner, tie, doubles, highest, shanghai } = factsOf(g);
     const againstComputer = g.log.config.players.some((_, seat) => isComputer(g.log.config, seat));
     g.log.config.players.forEach((player, seat) => {
       // A person can have the same name.
@@ -136,7 +141,7 @@ export function summarisePlayer(
           ? s.threeDartAverage
           : kind === "cricket"
             ? s.marksPerRound
-            : kind === "bobs27"
+            : kind === "bobs27" || kind === "high-score" || kind === "halve-it"
               ? finished
                 ? s.points
                 : null
@@ -144,7 +149,7 @@ export function summarisePlayer(
                 ? finished
                   ? Math.round((s.points / finishes) * 100)
                   : null
-                : kind === "doubles" && !finished
+                : (kind === "doubles" || kind === "shanghai") && !finished
                   ? null
                   : Math.round((s.marks / s.darts) * 100);
       const best = kind === "121" ? highest?.[seat] : null;
@@ -155,6 +160,7 @@ export function summarisePlayer(
           ...{ at: g.createdAt, kind, value, darts: s.darts },
           ...(typeof best === "number" && { highest: best }),
           ...(hadWeakest && { weakest: true as const }),
+          ...(shanghai === seat && { shanghai: true as const }),
         });
       for (const [seg, n] of Object.entries(s.segments) as [Segment, number][]) {
         out.segments[seg] = (out.segments[seg] ?? 0) + n;

@@ -1,10 +1,24 @@
-import { DOUBLES, type CheckoutState, type DoublesState, type GameState, type Segment } from "@knurl/rules";
-import { doublesSoFar } from "./practice";
+import {
+  DOUBLES,
+  type CheckoutState,
+  type DoublesState,
+  type GameState,
+  type ScoringState,
+  type Segment,
+} from "@knurl/rules";
+import { doublesSoFar, targetName, targetSaid } from "./practice";
 import { doubleName } from "./progress";
 
 /** The games that end with a list of what everybody made and missed, where others have a picture of the darts. */
-export type ListedState = CheckoutState | DoublesState;
-export const hasList = (g: GameState): g is ListedState => g.kind === "checkout" || g.kind === "doubles";
+export type ListedState = CheckoutState | DoublesState | (ScoringState & { game: "halve-it" | "shanghai" });
+export const hasList = (g: GameState): g is ListedState =>
+  g.kind === "checkout" || g.kind === "doubles" || (g.kind === "scoring" && g.game !== "high-score");
+
+/** Above the cells, where everybody has the same ones. */
+export const listHeads = (game: ListedState): { name: string; said: string }[] | null =>
+  game.kind === "scoring"
+    ? Array.from({ length: game.total }, (_, i) => ({ name: targetName(game, i)!, said: targetSaid(game, i)! }))
+    : null;
 
 export interface ListCell {
   /** "121", "D7", "Bull". */
@@ -34,6 +48,22 @@ export function listRows(game: ListedState): ListCell[][] {
         };
       });
     });
+  if (game.kind === "scoring")
+    return game.rounds.map((rounds, p) =>
+      listHeads(game)!.map(({ said }, i) => {
+        const round = rounds[i];
+        // After a Shanghai the others have rounds that they didn't throw.
+        if (!round) return { name: "–", isMade: false, mark: null, text: "", said: `${said}, not thrown` };
+        const isShanghai = game.shanghai === p && i === rounds.length - 1;
+        return {
+          name: round.halved ? "½" : round.points > 0 ? `+${round.points}` : "0",
+          isMade: round.points > 0,
+          mark: null,
+          text: isShanghai ? "Shanghai" : "",
+          said: `${said}, ${round.halved ? "halved" : `${round.points} points`}${isShanghai ? ", Shanghai" : ""}`,
+        };
+      }),
+    );
   return game.rounds.map((_, p) =>
     DOUBLES.flatMap((double) => {
       const { darts, hits } = atDouble(game, p, double);
@@ -52,6 +82,7 @@ function atDouble(game: DoublesState, p: number, double: Segment) {
 /** What counts, as the list and a remote show it: "6 of 10", "122", "6 of 30". */
 export function listScore(game: ListedState, p: number): { value: string; of?: string } {
   if (game.kind === "doubles") return { value: String(game.scores[p]), of: `of ${doublesSoFar(game, p).darts}` };
+  if (game.kind === "scoring") return { value: String(game.scores[p]) };
   if (game.game === "121") return { value: String(game.scores[p] || "–") };
   return { value: String(game.made[p]), of: `of ${game.total}` };
 }
@@ -65,6 +96,11 @@ export function listText(game: ListedState): string {
       return `${name} ${value === "–" ? "none" : value}${of ? ` ${of}` : ""}`;
     });
     return `${all.join(" · ")}. The list is on the scoreboard.`;
+  }
+  if (game.kind === "scoring") {
+    const nothing = game.rounds[0]!.flatMap((r, i) => (r.points > 0 ? [] : [targetSaid(game, i)!]));
+    if (game.game === "halve-it") return nothing.length > 0 ? `Halved at: ${nothing.join(", ")}.` : "Never halved.";
+    return nothing.length > 0 ? `Nothing at: ${nothing.join(", ")}.` : "Points in every round.";
   }
   const cells = listRows(game)[0]!;
   const words = game.kind === "doubles" ? ["Hit", "Not hit"] : ["Made", "Missed"];
@@ -81,6 +117,8 @@ export function rematchText(game: ListedState): string {
   const next = game.log.config.players[1];
   const starts = next === undefined ? "" : `, and ${next} throws first`;
   if (game.kind === "doubles") return `A rematch picks your doubles again, with these darts included${starts}.`;
+  if (game.kind === "scoring")
+    return next === undefined ? "Rematch to play the same game again." : `In a rematch, ${next} throws first.`;
   if (game.game === "checkouts") return `A rematch deals ${game.total} new finishes${starts}.`;
   return next === undefined ? "Rematch to start at 121 again." : `In a rematch, ${next} throws first.`;
 }

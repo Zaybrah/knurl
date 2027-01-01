@@ -101,8 +101,16 @@ it("is saved under a name that the version before doesn't know, also with a new 
     { ...DOUBLES, players: ["Ann"], deals: [deal] },
     { ...practice, players: ["Ann"], turns: 3 },
     { ...practice, players: ["Ann"], turns: 1, range: "all" as const },
+    ...(["high-score", "halve-it", "shanghai"] as const).map((game): GameConfig => ({
+      kind: "practice",
+      game,
+      players: ["Ann"],
+    })),
   ].map(saved);
-  expect(names).toEqual(["practice 121", "practice doubles", "practice checkouts", "practice checkouts"]);
+  expect(names).toEqual([
+    ...["practice 121", "practice doubles", "practice checkouts", "practice checkouts"],
+    ...["practice high-score", "practice halve-it", "practice shanghai"],
+  ]);
   // The kinds of the version before.
   for (const known of ["x01", "cricket", "clock", "bobs27", "checkout"]) expect(names).not.toContain(known);
   // And that one still has the checkout practice that it can play.
@@ -129,6 +137,25 @@ it("has a figure for each finished game, and no win where everybody had their ow
   const turns = Array.from({ length: 20 }, () => [{ segment: "D2" as const }, missed[0]!, missed[0]!]);
   finish("d", { kind: "practice", game: "doubles", players: ["Ann", "Bob"], deals: [deal, deal] }, turns);
   const s = summarisePlayer("Ann", store.playerGames(room, "Ann"));
+  const scoring = (id: string, game: "high-score" | "halve-it" | "shanghai", ...thrown: GameLog["turns"]) => {
+    finish(id, { kind: "practice", game, players: ["Cas"] }, thrown);
+    return summarisePlayer("Cas", store.playerGames(room, "Cas")).history[0];
+  };
+  const t20 = [{ segment: "T20" as const }, missed[0]!, missed[0]!];
+  expect(scoring("h", "high-score", ...Array.from({ length: 10 }, () => t20))).toMatchObject({
+    kind: "high-score",
+    value: 600,
+  });
+  // Halved nine times from 40, each time rounded up: 20, 10, 5, 3, 2, 1, 1, 1, 1.
+  expect(scoring("i", "halve-it", ...Array.from({ length: 9 }, () => missed))).toMatchObject({
+    kind: "halve-it",
+    value: 1,
+  });
+  const wins = [{ segment: "S2" as const }, { segment: "T2" as const }, { segment: "D2" as const }];
+  const shanghai = scoring("s", "shanghai", missed, wins);
+  expect(shanghai).toMatchObject({ kind: "shanghai", value: 50, darts: 6, shanghai: true });
+  // No dart in these games was at a double that anybody knows.
+  expect(summarisePlayer("Cas", store.playerGames(room, "Cas"))).toMatchObject({ doubles: {}, games: 3 });
   expect(s.history.map(({ kind, value, highest }) => [kind, value, highest])).toEqual([
     ["doubles", 17, undefined],
     ["checkout-turns", 0, undefined],

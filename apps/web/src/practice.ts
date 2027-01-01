@@ -5,18 +5,33 @@ import {
   gameTie,
   hasWinner,
   playerStats,
+  roundTarget,
   type Bobs27State,
   type CheckoutState,
   type ClockState,
   type DoublesState,
   type GameState,
+  type ScoringState,
 } from "@knurl/rules";
-import { joinNames } from "./format";
+import { joinNames, oneDecimal } from "./format";
 import { doubleName } from "./progress";
 
 /** Everything but X01 and Cricket. In the state, 121 is the same kind as checkout practice. */
-export type PracticeState = ClockState | Bobs27State | CheckoutState | DoublesState;
+export type PracticeState = ClockState | Bobs27State | CheckoutState | DoublesState | ScoringState;
 export const isPractice = (g: GameState): g is PracticeState => g.kind !== "x01" && g.kind !== "cricket";
+
+const TARGETS = { double: "D", treble: "T" } as const;
+/** What a round in halve it or Shanghai is at, in short ("15", "D", "T", "Bull"). Null in high score. */
+export function targetName(game: ScoringState, round: number): string | null {
+  const target = roundTarget(game.game, round);
+  if (target === null) return null;
+  return typeof target === "string" ? TARGETS[target] : target === 25 ? "Bull" : String(target);
+}
+/** The same in words: "any double". */
+export function targetSaid(game: ScoringState, round: number): string | null {
+  const target = roundTarget(game.game, round);
+  return typeof target === "string" ? `any ${target}` : targetName(game, round);
+}
 
 /** The darts of all rounds so far, and how many hit. */
 export const doublesSoFar = (game: DoublesState, p: number) => ({
@@ -34,6 +49,7 @@ export function aimFor(game: PracticeState, p: number): string | null {
     const round = p === game.currentPlayer ? game.rounds[p]!.at(-1) : undefined;
     return round ? doubleName(round.double) : null;
   }
+  if (game.kind === "scoring") return p === game.currentPlayer ? targetName(game, game.rounds[p]!.length - 1) : null;
   if (game.kind === "clock") {
     const target = CLOCK_TARGETS[game.next[p]!];
     if (target === undefined) return null;
@@ -58,7 +74,7 @@ export function practiceValue(game: PracticeState, p: number): number | string {
   // Finishes: what the thrower has left; of everyone else how many they made, or in 121 the highest.
   if (game.kind === "checkout") return p === game.currentPlayer ? game.left : game.scores[p]! || NONE[game.game];
   const aim = aimFor(game, p);
-  if (game.kind === "doubles") return aim ?? game.scores[p]!;
+  if (game.kind === "doubles" || game.kind === "scoring") return aim ?? game.scores[p]!;
   return aim === null ? "Done" : aim === "Double bull" ? "Bull" : aim;
 }
 
@@ -75,6 +91,10 @@ export function practiceLabel(game: PracticeState, p: number): string {
     return p === game.currentPlayer ? `${name}, ${game.left} to finish, ${so}` : `${name}, ${so}`;
   }
   const aim = aimFor(game, p);
+  if (game.kind === "scoring") {
+    const at = aim === null ? "" : `aim at ${targetSaid(game, game.rounds[p]!.length - 1)}, `;
+    return `${name}, ${at}${game.scores[p]} points`;
+  }
   if (game.kind === "doubles") {
     const { darts, hits } = doublesSoFar(game, p);
     return `${name}, ${aim ? `aim at ${aim}, ` : ""}${hits} of ${darts} darts hit`;
@@ -103,6 +123,76 @@ function finishNote(game: CheckoutState, p: number, short: boolean): string {
   return [short ? number : `Finishing ${number}`, ...turns, short ? nth : `number ${nth}`, ...best].join(" · ");
 }
 
+/** High score at the end: the average for three darts, the best turn, and how many of 100 or more. */
+export function turnsOf(game: ScoringState, p: number): { average: number; best: number; tons: number } {
+  const turns = game.rounds[p]!.map((r) => r.points);
+  return {
+    average: turns.reduce((sum, v) => sum + v, 0) / turns.length,
+    best: Math.max(...turns),
+    tons: turns.filter((v) => v >= 100).length,
+  };
+}
+
+/** With the large value in halve it and Shanghai: the score. In high score, where that is large: this turn, once it has a dart. */
+export function scoreBox(game: ScoringState, p: number): { label: string; value: number | null } {
+  if (game.game !== "high-score") return { label: "Score", value: game.scores[p]! };
+  const turn = game.rounds[p]!.at(-1);
+  return { label: "This turn", value: turn && turn.darts > 0 ? turn.points : null };
+}
+
+/** "Shanghai: double and treble left", while the darts that are left can still do that, after a first hit. */
+function shanghaiLeft(game: ScoringState, p: number): string | null {
+  const round = game.rounds[p]!.at(-1)!;
+  const left = ["single", "double", "treble"].filter((_, i) => !round.rings.includes(i + 1));
+  const isPossible = left.length === 3 - round.darts;
+  return game.game === "shanghai" && round.darts > 0 && isPossible && left.length > 0
+    ? `Shanghai: ${joinNames(left)} left`
+    : null;
+}
+
+/** The line of who is up in high score, halve it and Shanghai: on a TV, or the only one on a remote. */
+function scoringNote(game: ScoringState, p: number, onRemote: boolean): string {
+  const all = game.rounds[p]!;
+  const round = all.at(-1)!;
+  const nth = `${all.length} of ${game.total}`;
+  if (game.game === "high-score") {
+    const turns = all.slice(0, -1).map((r) => r.points);
+    const first = onRemote ? nth : `Turn ${nth}`;
+    if (turns.length === 0) return first;
+    const average = oneDecimal(turns.reduce((sum, v) => sum + v, 0) / turns.length);
+    return `${first} · average ${average} · ${onRemote ? "best" : "best turn"} ${Math.max(...turns)}`;
+  }
+  if (game.game === "shanghai") {
+    const points = round.points > 0 ? [`+${round.points}`] : [];
+    if (!onRemote) return [`Round ${nth}`, ...points.map((v) => `${v} this round`)].join(" · ");
+    const left = shanghaiLeft(game, p);
+    return [nth, ...(left ? [left] : points)].join(" · ");
+  }
+  const said = targetSaid(game, all.length - 1)!;
+  const words = said.startsWith("any") ? [said] : [];
+  if (!onRemote) return [`Round ${nth}`, ...words].join(" · ");
+  if (round.points > 0) return [nth, ...words, `+${round.points}`].join(" · ");
+  const half = Math.ceil(round.before / 2);
+  return `${nth} · ${round.halved ? `${round.before} became ${half}` : `nothing yet: ${round.before} becomes ${half}`}`;
+}
+
+/** The second line on a TV in halve it and Shanghai. */
+function roundSoFar(game: ScoringState, p: number): string | null {
+  if (game.game !== "halve-it") return shanghaiLeft(game, p);
+  const { before, points, halved } = game.rounds[p]!.at(-1)!;
+  if (points > 0) return `+${points} this round`;
+  const half = Math.ceil(before / 2);
+  return halved ? `${before} became ${half}` : `Nothing hit yet: ${before} becomes ${half}`;
+}
+
+/** Of somebody else in the rail: how their last round went. */
+function lastRound(game: ScoringState, p: number): string {
+  const last = game.rounds[p]!.at(-1);
+  if (game.game === "high-score") return `${game.rounds[p]!.length} of ${game.total} turns`;
+  if (!last) return game.game === "halve-it" ? `Starts with ${game.scores[p]}` : "";
+  return last.halved ? "Last round halved" : `Last round ${last.points > 0 ? "+" : ""}${last.points}`;
+}
+
 /** What this player had thrown at the double of this round before the game, when it was chosen for that. */
 function before(game: DoublesState, p: number): { darts: number; hits: number } | undefined {
   const double = game.rounds[p]!.at(-1)?.double;
@@ -118,8 +208,16 @@ export function whyThisDouble(game: DoublesState, p: number): string {
     : "At random, until Knurl knows your doubles better";
 }
 
+/** The second line on a TV, if there is one. */
+export function secondLine(game: PracticeState, p: number): { text: string; isInk: boolean } | null {
+  if (game.kind === "doubles") return { text: whyThisDouble(game, p), isInk: false };
+  const text = game.kind === "scoring" ? roundSoFar(game, p) : null;
+  return text === null ? null : { text, isInk: true };
+}
+
 /** The one line on a remote, where the TV can have two. */
 export function remoteNote(game: PracticeState, p: number, short = false): string {
+  if (game.kind === "scoring") return scoringNote(game, p, true);
   if (game.kind !== "doubles") return practiceNote(game, p, short);
   const was = before(game, p);
   const why = was ? `before: ${was.hits} of ${was.darts}` : "at random";
@@ -136,6 +234,7 @@ export function practiceNote(game: PracticeState, p: number, short = false): str
     if (game.game === "checkouts") return `of ${game.played[p]} so far`;
     return game.finish[p] === null ? "Done" : `Now ${game.finish[p]} · ${game.played[p]! + 1} of ${game.total}`;
   }
+  if (game.kind === "scoring") return p === game.currentPlayer ? scoringNote(game, p, false) : lastRound(game, p);
   if (game.kind === "doubles")
     return p === game.currentPlayer
       ? `Round ${game.rounds[p]!.length} of ${game.deals[p]!.doubles.length} · ${game.scores[p]} hit`
@@ -171,6 +270,10 @@ export function gameResult(game: GameState, legs = false): { who: string; what: 
   }
   if (game.kind === "checkout" && game.game === "121" && game.scores[w] === 0)
     return { who: joinNames(players), what: "made no finish" };
+  if (game.kind === "scoring" && game.shanghai !== null) {
+    const how = `Shanghai in round ${game.rounds[game.shanghai]!.length}`;
+    return { who: players[game.shanghai]!, what: players.length === 1 ? how : `wins with ${how}` };
+  }
   if (isPractice(game) && game.legsToWin <= 1) {
     const tie = gameTie(game);
     if (tie) return { who: joinNames(tie.players.map((p) => players[p]!)), what: `tie on ${tie.score}` };
@@ -181,7 +284,7 @@ export function gameResult(game: GameState, legs = false): { who: string; what: 
       const of = `${game.made[w]} of ${game.total}`;
       return { who: players[w]!, what: solo ? `checked out ${of}` : `wins with ${of}` };
     }
-    if (game.kind === "bobs27")
+    if (game.kind === "bobs27" || game.kind === "scoring")
       return { who: players[w]!, what: solo ? `scored ${game.scores[w]}` : `wins with ${game.scores[w]}` };
     if (solo) return { who: players[w]!, what: `went round in ${playerStats(game)[w]!.darts} darts` };
   }

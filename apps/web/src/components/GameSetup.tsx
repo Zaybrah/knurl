@@ -1,5 +1,5 @@
 import type { GameCommandInput } from "@knurl/protocol";
-import { MAX_LEGS, PRACTICE_ROUNDS, type CheckoutsConfig, type GameConfig } from "@knurl/rules";
+import { MAX_LEGS, PRACTICE_ROUNDS, type CheckoutsConfig, type GameConfig, type PracticeConfig } from "@knurl/rules";
 import { Button } from "@knurl/ui";
 import { Minus, Plus, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -28,7 +28,7 @@ import { Seg } from "./Seg";
 
 type Play = "match" | "practice";
 type Game = number | "cricket";
-type Practice = "checkouts" | "121" | "doubles" | "bobs27" | "clock";
+type Practice = PracticeConfig["game"] | "bobs27" | "clock";
 type Range = CheckoutsConfig["range"];
 
 const PRACTICE: readonly { value: Practice; label: string; about: string }[] = [
@@ -56,6 +56,17 @@ const PRACTICE: readonly { value: Practice; label: string; about: string }[] = [
       "Doubles. 21 rounds at D1 to D20, then the bull, starting on 27. A hit adds the double; a round without one takes it off. Out at 0.",
   },
   { value: "clock", label: "Around the clock", about: "Aiming. Hit 1 to 20 in order, and then the bull." },
+  { value: "high-score", label: "High score", about: "Scoring. Ten turns, as many points as you can." },
+  {
+    value: "halve-it",
+    label: "Halve it",
+    about: "Aiming under pressure. Everyone throws at the same target. Nothing hit: your score is halved.",
+  },
+  {
+    value: "shanghai",
+    label: "Shanghai",
+    about: "Aiming. Round 1 at the 1, round 2 at the 2, up to 7. A single, double and treble in one turn wins at once.",
+  },
 ];
 
 /** Null when it was a match, or nothing. */

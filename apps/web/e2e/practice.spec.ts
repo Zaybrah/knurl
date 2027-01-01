@@ -36,7 +36,7 @@ async function room(browser: Browser) {
 
 async function start(
   remote: Page,
-  practice: "Around the clock" | "Bob's 27" | "Checkouts" | "121" | "Weakest doubles",
+  practice: "Around the clock" | "Bob's 27" | "Checkouts" | "121" | "Weakest doubles" | "Halve it" | "Shanghai",
   players: string[],
   ...settings: string[]
 ) {
@@ -288,6 +288,42 @@ test("Weakest doubles: the double is the big number with why it is this one, and
   await close();
 });
 
+test("Halve it: the score is halved after the third dart without a hit, and not before", async ({ browser }) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "Halve it", ["Ann"]);
+  await expect(tv.getByTestId("score-0")).toHaveText("15");
+  await expect(tv.getByTestId("score-box")).toHaveText("40");
+  for (const d of ["MISS", "S20"]) await tap(remote, d);
+  await expect(tv.getByTestId("why")).toHaveText("Nothing hit yet: 40 becomes 20");
+  await expect(tv.getByTestId("score-box")).toHaveText("40");
+  await tap(remote, "MISS");
+  await expect(tv.getByText("Halved · take the darts out")).toBeVisible();
+  await expect(remote.getByTestId("score-box")).toHaveText("20");
+  await expect(remote.getByTestId("remote-hint")).toHaveText("Halved. Darts out, then Next player");
+  await close();
+});
+
+test("Shanghai: one ends the game, and a correction takes it back to where it was", async ({ browser }) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "Shanghai", ["Ann", "Bob"]);
+  for (const d of ["S1", "D1"]) await tap(remote, d);
+  await expect(tv.getByTestId("why")).toHaveText("Shanghai: treble left");
+  await tap(remote, "T1");
+  await expect(tv.getByTestId("winner")).toHaveText("Ann wins with Shanghai in round 1");
+  await expect(tv.getByTestId("list-0-0")).toContainText("Shanghai");
+  // For a moment the darts do nothing: the result came where the board was.
+  await remote.waitForTimeout(800);
+  await remote.getByRole("group", { name: "Last visit" }).getByRole("button").last().click();
+  await remote.getByRole("button", { name: "S1, single 1" }).click();
+  await expect(tv.getByTestId("current-player")).toHaveText("Ann");
+  await expect(tv.getByTestId("score-box")).toHaveText("4");
+  // Next does nothing either, just after an answer.
+  await remote.waitForTimeout(800);
+  await next(remote);
+  await expect(tv.getByTestId("current-player")).toHaveText("Bob");
+  await close();
+});
+
 test("the list at the end has everybody on a small TV, also with six players", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const tv = await ctx.newPage();
@@ -327,7 +363,7 @@ test("the setup form with Practice fits a 320 px screen", async ({ browser }) =>
     );
   expect(await narrowest(), "Match").toBeGreaterThanOrEqual(56);
   await remote.getByRole("radio", { name: "Practice" }).click();
-  for (const name of ["Around the clock", "Bob's 27", "121", "Weakest doubles", "Checkouts"]) {
+  for (const name of ["Around the clock", "Bob's 27", "121", "Weakest doubles", "Halve it", "Checkouts"]) {
     await remote.getByRole("radio", { name }).click();
     expect(await remote.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(320);
     expect(await narrowest(), name).toBeGreaterThanOrEqual(56);
@@ -337,7 +373,7 @@ test("the setup form with Practice fits a 320 px screen", async ({ browser }) =>
     .getByRole("radiogroup", { name: "Game" })
     .getByRole("radio")
     .evaluateAll((all) => all.map((r) => r.getBoundingClientRect().height));
-  expect(heights).toEqual([44, 44, 44, 44, 44]);
+  expect(heights).toEqual(Array(8).fill(44));
   await expect(remote.getByRole("radio", { name: "Cricket" })).toHaveCount(0);
   await shot(remote, "practice-setup-320");
   await ctx.close();

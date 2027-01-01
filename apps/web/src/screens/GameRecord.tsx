@@ -176,6 +176,8 @@ function PracticeStats({ s, config, highest }: { s: PlayerStats; config: GameCon
     );
   }
   const bobs27 = config.kind === "bobs27";
+  if (config.kind === "practice" && config.game === "high-score")
+    return <Stat label="Score" value={String(s.points)} note={`with ${s.darts} darts`} />;
   return (
     <>
       <Stat
@@ -192,7 +194,9 @@ function PracticeStats({ s, config, highest }: { s: PlayerStats; config: GameCon
             note="in one visit"
           />
         </>
-      ) : config.kind === "practice" ? null : (
+      ) : config.kind === "practice" ? (
+        config.game !== "doubles" && <Stat label="Score" value={String(s.points)} note="at the end" />
+      ) : (
         <Stat
           label="Darts per target"
           value={s.marks ? (s.darts / s.marks).toFixed(1) : "–"}

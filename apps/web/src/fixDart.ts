@@ -2,6 +2,7 @@ import { fromSnapshot, type ClientMessageInput, type GameSnapshot } from "@knurl
 import {
   dartsLostBy,
   GameError,
+  madeFinish,
   turnDarts,
   visitAfter,
   type Dart,
@@ -224,8 +225,10 @@ export function outcome(
   const isOn = turn === game.turnIndex;
   const is = !to && isOn ? "gone" : !to || to.segment === "MISS" ? "a miss now" : `${to.segment} now`;
   const text = `Dart ${index + 1} is ${is}.`;
+  const wasOver = before.bust || before.win || madeFinish(game, before);
+  const isOver = after.bust || after.win || after.made;
   // What was thrown while the turn was over isn't in the score, and no camera counts it any more.
-  if (isOn && (before.bust || before.win) && !after.bust && !after.win && now.length < 3)
+  if (isOn && wasOver && !isOver && now.length < 3)
     return { now, fixed: { text: `${text} Is there another dart in the board? Tap it.`, long: true } };
   // Nothing brings back what went with it.
   if (lost.darts > 0) return { now, fixed: { text } };

@@ -20,6 +20,7 @@ export {
   enterVisit,
   gameState,
   gameTie,
+  madeFinish,
   newGame,
   rematchConfig,
   roundPosition,
@@ -50,5 +51,6 @@ export {
 export { DOUBLES, KNOWN_DARTS, KNOWN_DOUBLES, dealDoubles, weakestDoubles } from "./doubles-practice";
 export { FIRST_121, TURNS_121, finishingOf, highestFinish } from "./finishing";
 export { generatorFor } from "./random";
+export { HALVE_IT, HALVE_IT_START, SHANGHAI_ROUNDS, roundTarget, type RoundTarget } from "./scoring";
 export { MAX_VISIT, canCheckOut, visitProblem } from "./visit";
 export { addTotals, legWindow, playerStats, playerTotals, type HeatPoint, type PlayerStats } from "./stats";

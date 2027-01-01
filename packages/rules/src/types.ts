@@ -146,8 +146,13 @@ export interface DoublesConfig extends PracticeBase {
   deals?: DoublesDeal[] | undefined;
 }
 
+/** Everybody throws at the same in each round, and the most points win. See scoringScorer. */
+export interface ScoringConfig extends PracticeBase {
+  game: "high-score" | "halve-it" | "shanghai";
+}
+
 /** The newer practice games are one kind, and `game` says which. */
-export type PracticeConfig = CheckoutsConfig | Game121Config | DoublesConfig;
+export type PracticeConfig = CheckoutsConfig | Game121Config | DoublesConfig | ScoringConfig;
 
 export type GameConfig = X01Config | CricketConfig | ClockConfig | Bobs27Config | CheckoutConfig | PracticeConfig;
 
@@ -168,6 +173,9 @@ const NAMES: Record<GameName, true> = {
   "practice checkouts": true,
   "practice 121": true,
   "practice doubles": true,
+  "practice high-score": true,
+  "practice halve-it": true,
+  "practice shanghai": true,
 };
 /** The games that this version can play. After going back a version, a saved game can be another one. */
 export const GAME_NAMES = Object.keys(NAMES) as GameName[];
@@ -415,7 +423,33 @@ export interface DoublesState extends GameStateBase {
   scores: number[];
 }
 
-export type GameState = X01State | CricketState | ClockState | Bobs27State | CheckoutState | DoublesState;
+/** One round in high score, halve it or Shanghai, also while it is on. */
+export interface ScoringRound {
+  /** The score when it began. */
+  before: number;
+  darts: number;
+  /** What its darts scored. */
+  points: number;
+  /** Of each dart that scored: 1 for a single, 2 for a double, 3 for a treble. */
+  rings: number[];
+  /** In halve it: nothing hit, so the score was halved. */
+  halved: boolean;
+}
+
+export interface ScoringState extends GameStateBase {
+  kind: "scoring";
+  game: ScoringConfig["game"];
+  /** How many rounds everybody gets. */
+  total: number;
+  /** Per player, as all lists here. The last round of who is up is on. */
+  rounds: ScoringRound[][];
+  scores: number[];
+  /** Who threw a Shanghai, which ends the game. */
+  shanghai: number | null;
+}
+
+export type GameState =
+  X01State | CricketState | ClockState | Bobs27State | CheckoutState | DoublesState | ScoringState;
 
 export const GAME_ERROR_CODES = [
   "invalid-config",

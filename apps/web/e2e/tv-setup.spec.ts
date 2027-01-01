@@ -72,7 +72,7 @@ for (const [width, height] of [
         for (const b of g.buttons) {
           // Some have exactly this much, and the browser rounds.
           expect(b.padding, `${state}: ${g.name} "${b.label}" label padding`).toBeGreaterThanOrEqual(
-            (16 * height) / 1080 - 0.1,
+            (14 * height) / 1080 - 0.1,
           );
           expect(b.lines, `${state}: ${g.name} "${b.label}" on one line`).toBe(1);
           expect(b.outside, `${state}: ${g.name} "${b.label}" inside the choice`).toBeLessThanOrEqual(0.5);
@@ -89,6 +89,9 @@ for (const [width, height] of [
       await tv.getByRole("radio", { name }).click();
       await check(name);
     }
+    const names = tv.getByRole("radiogroup", { name: "Game" }).getByRole("radio");
+    const tops = await names.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().top)));
+    expect([tops.length, new Set(tops).size], "eight games in two rows").toEqual([8, 2]);
     const legs = tv.getByTestId("legs-value");
     expect((await legs.boundingBox())!.height, "legs on one line").toBeLessThan((60 * height) / 1080);
     await tv.getByRole("radio", { name: "Checkouts" }).click();

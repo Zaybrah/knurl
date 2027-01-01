@@ -249,6 +249,10 @@ button.board-row {
   line-height: 1;
   white-space: nowrap;
 }
+/* Not something to aim at. */
+.remote-checkout--ink b {
+  color: var(--k-ink);
+}
 /* A route always on one line beside the name and score; a long name is cut short instead. */
 .remote-checkout {
   flex: none;
@@ -957,6 +961,10 @@ button.board-row {
   line-height: 1;
   color: var(--k-brass);
 }
+.tv-checkout--ink,
+.tv-label--ink {
+  color: var(--k-ink);
+}
 .tv-checkout.is-none {
   color: var(--k-ink-dim);
 }
@@ -1250,13 +1258,13 @@ button.board-row {
   padding-inline: calc(var(--k-u) * 24);
   font-size: var(--k-tv-text);
 }
-/* As wide as their names, so that it takes two rows and not more. */
+/* As wide as their names, so that it takes two rows and not more. With more padding the last one takes a third. */
 .tv-setup .seg-block {
   display: flex;
   flex-wrap: wrap;
 }
 .tv-setup .seg-block button {
-  padding-inline: calc(var(--k-u) * 16);
+  padding-inline: calc(var(--k-u) * 14);
 }
 /* The settings of a practice game in one row, each button as wide as its words, or the second one doesn't fit. */
 .tv-setup .setup-pair--practice .k-seg {
@@ -1686,6 +1694,9 @@ button.board-row {
 .tv-table tr.is-winner .tv-list-cell.is-made {
   color: var(--k-ink);
 }
+.tv-table th.tv-list-cell {
+  font-size: var(--k-tv-label);
+}
 .tv-list-cell > span:not(.k-sr) {
   display: block;
 }
@@ -1693,6 +1704,10 @@ button.board-row {
   font-size: calc(var(--k-u) * 28);
   font-weight: var(--k-weight-regular);
   white-space: nowrap;
+}
+/* "Shanghai" is wider than its cell, and stands in the middle under the points all the same. */
+.tv-list-cell .tv-list-cell__mark {
+  margin-inline: calc(var(--k-u) * -16);
 }
 .tv-list-cell__mark svg {
   width: 1em;

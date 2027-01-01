@@ -24,6 +24,8 @@ export interface GameFacts {
   doubles: DoubleRecords[];
   /** In practice with finishes, per seat: the highest one that was made. */
   highest: (number | null)[] | null;
+  /** The seat of who threw a Shanghai. */
+  shanghai: number | null;
 }
 
 export function gameFacts(g: GameRecord): GameFacts {
@@ -37,6 +39,7 @@ export function gameFacts(g: GameRecord): GameFacts {
     stats: playerStats(s),
     doubles: doubleAttempts(s),
     highest: s.kind === "checkout" ? s.rounds.map(highestFinish) : null,
+    shanghai: s.kind === "scoring" ? s.shanghai : null,
   };
 }
 
