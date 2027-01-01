@@ -14,6 +14,9 @@ export const toldWith = (ai: Ai): Told => ({ text: YES_TEXT, ai });
 export const copiesStay = (ai: Ai): string =>
   ai === null ? "Copies that others have aren't deleted." : `Copies at ${ai} aren't deleted.`;
 
+/** The same for several yeses, of which each can have named others. */
+export const allCopiesStay = (ais: readonly Ai[]): string => [...new Set(ais.map(copiesStay))].join(" ");
+
 const GIVE_UP_MS = 8000;
 let asked: Promise<Ai> | null = null;
 /** Without an answer the texts for a server without names are right too: they promise less. The next time it asks again. */

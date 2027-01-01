@@ -18,7 +18,7 @@ import { deleteQuestion, troubleText, untilText, whatOf, yesProblem } from "../s
 import { fromCookie, keyForSession, tokenIn } from "../training/link";
 import { offKey, saidWithNames, savedKey, sendsDarts } from "../training/phone";
 import { askTraining, TrainingError, trainingExists } from "../training/trainingApi";
-import { copiesStay, useWhoSees, type Ai } from "../training/whoSees";
+import { allCopiesStay, useWhoSees, type Ai } from "../training/whoSees";
 import { dartsUrl } from "./DartsLink";
 import "../components/training-ask.css";
 import "./training.css";
@@ -30,8 +30,8 @@ type View =
   /** What this phone sent before. `token`: of a link with which it can send another board. */
   | { is: "there"; sessions: SessionThere[]; key: string; token: string | null }
   | { is: "go-on" }
-  /** `ai`: who can still have copies. */
-  | { is: "deleted"; ai: Ai };
+  /** `ais`: who can still have copies, for each yes of what was deleted. */
+  | { is: "deleted"; ais: Ai[] };
 
 /** The time, as often as something here depends on it. */
 function useNow(): number {
@@ -137,7 +137,7 @@ export default function SendDarts() {
         <p key="text">Everything of it is deleted from the server.</p>,
         <p key="copies">
           The owner can still have copies on a computer. Copies that are fetched automatically go the next time that
-          happens. What the camera has already learned stays. {copiesStay(view.ai)}
+          happens. What the camera has already learned stays. {allCopiesStay(view.ais)}
         </p>,
       );
     case "on-a-pc":
@@ -179,7 +179,7 @@ export default function SendDarts() {
           token={view.token}
           ai={ai}
           remove={(id) => store.deleteSession(id, view.key)}
-          onDeleted={() => go({ is: "deleted", ai })}
+          onDeleted={(ais) => go({ is: "deleted", ais })}
           onMore={() => go({ is: "asks", token: view.token! })}
         />,
       );
@@ -204,7 +204,7 @@ export default function SendDarts() {
     case "session":
       return (
         <main className="phone training training-text send-darts">
-          <Session store={store} onOver={again} onDeleted={(of) => go({ is: "deleted", ai: of })} />
+          <Session store={store} onOver={again} onDeleted={(of) => go({ is: "deleted", ais: [of] })} />
         </main>
       );
   }
@@ -680,19 +680,21 @@ function There({
   token: string | null;
   ai: Ai;
   remove: (id: string) => Promise<void>;
-  onDeleted: () => void;
+  onDeleted: (ais: Ai[]) => void;
   onMore: () => void;
 }) {
   const [left, setLeft] = useState(sessions);
   const [problem, setProblem] = useState(false);
+  // What stood before each yes, whatever the owner set since.
+  const aiOf = (s: SessionThere): Ai => (s.ai === undefined ? ai : s.ai);
   const act = async (s: SessionThere) => {
-    if (!confirm(deleteQuestion(s.places, ai))) return;
+    if (!confirm(deleteQuestion(s.places, aiOf(s)))) return;
     setProblem(false);
     try {
       await remove(s.id);
       const rest = left.filter((other) => other.id !== s.id);
       setLeft(rest);
-      if (rest.length === 0) onDeleted();
+      if (rest.length === 0) onDeleted(sessions.map(aiOf));
     } catch {
       setProblem(true);
     }
@@ -717,7 +719,9 @@ function There({
         </article>
       ))}
       {problem && <Banner tone="bad">That didn't work, so it may still be there. Try again.</Banner>}
-      <p>They're deleted from this server after a year, or when you delete them here. {copiesStay(ai)}</p>
+      <p>
+        They're deleted from this server after a year, or when you delete them here. {allCopiesStay(left.map(aiOf))}
+      </p>
       {token && <Button onClick={onMore}>Send another board</Button>}
     </>
   );
