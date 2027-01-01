@@ -36,10 +36,13 @@ const EMPTY_FRAMES = 3;
 /** More than a visit has: print on the board can look like a dart, and must not take the place of a real one. */
 const MAX_TIPS = 10;
 
-/** Model files of earlier versions, which a phone can still have in its browser's cache. */
-const OLD_MODELS = ["knurl-darts-0.1.0.onnx", "knurl-darts-0.2.0.onnx", "knurl-darts-0.3.0.onnx"].filter(
-  (file) => file !== USUAL.file,
-);
+/** Model files of earlier versions, which a phone can still have in its browser's cache. The last one was a trial. */
+const OLD_MODELS = [
+  "knurl-darts-0.1.0.onnx",
+  "knurl-darts-0.2.0.onnx",
+  "knurl-darts-0.3.0.onnx",
+  "knurl-darts-0.0.59.onnx",
+].filter((file) => file !== USUAL.file);
 
 /**
  * Frees the 12.5 MB that an earlier model takes on this phone. A page can't delete from the browser's cache, but it can

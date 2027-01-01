@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const DAY = 24 * 3_600_000;
-const Q = "knurl-darts-0.0.59.onnx";
+const S = "knurl-darts-0.0.70.onnx";
 let kept: Map<string, string>;
 beforeEach(() => {
   kept = new Map();
@@ -35,10 +35,10 @@ it("is only for a phone that the owner knows, and only after a yes", async () =>
   const usual = (await open()).USUAL.file;
   expect((await open()).file()).toBe(usual);
   (await open()).startTrial();
-  expect((await open()).file()).toBe(Q);
+  expect((await open()).file()).toBe(S);
   // Turned on with the code.
   phone({});
-  expect((await open()).file()).toBe(Q);
+  expect((await open()).file()).toBe(S);
   phone({ visitor: true });
   expect((await open()).file()).toBe(usual);
   const trial = kept.get("knurl.modelTrial")!;
@@ -47,16 +47,25 @@ it("is only for a phone that the owner knows, and only after a yes", async () =>
   expect((await open()).file()).toBe(usual);
 });
 
+it("goes on with the newest trial, in the same week, on a phone that tried another one before", async () => {
+  vi.useFakeTimers({ now: new Date(2027, 0, 1, 20) });
+  // As the version with model Q wrote it.
+  const until = Date.now() + 6 * DAY;
+  kept.set("knurl.modelTrial", JSON.stringify({ until }));
+  const page = await open();
+  expect([page.file(), page.currentTrial()]).toEqual([S, { until }]);
+});
+
 it("ends after a week, with the button, and when the phone is turned off", async () => {
   vi.useFakeTimers({ now: new Date(2027, 0, 1, 20) });
   const page = await open();
   page.startTrial();
   vi.setSystemTime(Date.now() + 7 * DAY - 1000);
   const last = await open();
-  expect(last.file()).toBe(Q);
+  expect(last.file()).toBe(S);
   vi.setSystemTime(Date.now() + 2000);
   // Never in the middle of an evening: the page that is open goes on.
-  expect(last.file()).toBe(Q);
+  expect(last.file()).toBe(S);
   expect((await open()).file()).toBe(page.USUAL.file);
 
   page.startTrial();
@@ -80,7 +89,7 @@ it("stays with one model for as long as the page is open, and the log names the 
   before.startTrial();
   expect([before.file(), before.log()]).toEqual([before.USUAL.file, before.USUAL.file]);
   const page = await open();
-  expect(page.log()).toBe(Q);
+  expect(page.log()).toBe(S);
   let told = 0;
   page.subscribeTrial(() => told++);
   page.trialFailed("download");
@@ -88,7 +97,7 @@ it("stays with one model for as long as the page is open, and the log names the 
   expect(page.line()).toContain("couldn&#x27;t be downloaded, so this phone uses the usual one now");
   // The next time it tries again. When it didn't start it doesn't, and still says so.
   const next = await open();
-  expect(next.file()).toBe(Q);
+  expect(next.file()).toBe(S);
   next.trialFailed("start");
   const after = await open();
   expect(after.file()).toBe(after.USUAL.file);
@@ -104,7 +113,7 @@ it("stays with one model for as long as the page is open, and the log names the 
   after.startTrial();
   const running = await open();
   running.stopFailedTrial();
-  expect(running.file()).toBe(Q);
+  expect(running.file()).toBe(S);
 });
 
 it("says until when under Camera settings, with a way back that isn't there during a game", async () => {

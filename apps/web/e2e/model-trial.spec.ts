@@ -6,8 +6,9 @@ import { fakeModel } from "./fake-model";
 import { trainingPhone } from "./training-phone";
 import { asOwner, TRAINING_CODE, TRAINING_URL, trainingServer } from "./training-server";
 
-const TRIAL = "knurl-darts-0.0.59.onnx";
-const SHA = "87b178125a3ed187d4601838ad1810a2ef117037e957832d5e5548e58bd07b99";
+const TRIAL = "knurl-darts-0.0.70.onnx";
+const TRIAL_BEFORE = "knurl-darts-0.0.59.onnx";
+const SHA = "153482f73060844b5c38f2a863914d75a46c7541d494e01179569c8dbec49327";
 const PLAYS = { type: "game.start", config: { kind: "x01", players: ["Annemarie"], startScore: 501 } };
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/trial-${name}.png`, fullPage: true });
@@ -76,10 +77,22 @@ test("one link turns it on, the pictures name it, and going back downloads nothi
   await p.camera.getByRole("button", { name: "Yes, turn it on" }).click();
   await expect(p.camera.getByText(/It tries a new camera model until \w{3} \d+ \w+\./)).toBeVisible();
   await shot(p.camera, "on-320");
+  // As on a phone that tries the one before this, since yesterday.
+  const until = await p.camera.evaluate(async (url) => {
+    await (await caches.open("knurl-models")).put(url, new Response("the trial before"));
+    const until = Date.now() + 6 * 24 * 3_600_000;
+    localStorage.setItem("knurl.modelTrial", JSON.stringify({ until }));
+    return until;
+  }, `/models/${TRIAL_BEFORE}`);
+  const stored = () =>
+    p.camera.evaluate(async () => (await (await caches.open("knurl-models")).keys()).map((r) => r.url));
+  expect((await stored()).filter((url) => url.endsWith(TRIAL_BEFORE))).toHaveLength(1);
   await p.camera.getByRole("link", { name: "Go to Knurl" }).click();
 
   await p.go();
   expect(p.downloads).toEqual([manifest.file, TRIAL]);
+  await expect.poll(async () => (await stored()).filter((url) => url.endsWith(TRIAL_BEFORE))).toEqual([]);
+  expect(await p.camera.evaluate(() => localStorage.getItem("knurl.modelTrial"))).toBe(JSON.stringify({ until }));
   await settings(p.camera);
   await expect(line(p.camera)).toContainText("This phone tries a new camera model until");
   await line(p.camera).scrollIntoViewIfNeeded();
@@ -106,8 +119,6 @@ test("one link turns it on, the pictures name it, and going back downloads nothi
   await settings(p.camera);
   await expect(line(p.camera)).toHaveCount(0);
   expect(p.downloads).toEqual([manifest.file, TRIAL]);
-  const stored = () =>
-    p.camera.evaluate(async () => (await (await caches.open("knurl-models")).keys()).map((r) => r.url));
   await expect.poll(async () => (await stored()).filter((url) => url.endsWith(TRIAL))).toEqual([]);
   await p.ctx.close();
 });

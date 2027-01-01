@@ -11,7 +11,7 @@ afterEach(async () => {
   for (const f of cleanup.splice(0).reverse()) await f();
 });
 
-const TRIAL = "knurl-darts-0.0.59.onnx";
+const TRIAL = "knurl-darts-0.0.70.onnx";
 
 async function server({ folder = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "knurl-trial-"));
@@ -75,7 +75,7 @@ it("serves nothing else from there", async () => {
       "..%2Fknurl.db",
       "%2e%2e%2Fknurl.db",
       "..%2Fmodels%2Fsecret.onnx",
-      "knurl-darts-0.0.59.onnx%2F..%2F..%2Fknurl.db",
+      "knurl-darts-0.0.70.onnx%2F..%2F..%2Fknurl.db",
     ],
   ]) {
     const { status, body } = await get(name);

@@ -8,11 +8,14 @@ export interface Model {
   sha256?: string;
 }
 export const USUAL: Model = { file: manifest.file, url: `/models/${manifest.file}` };
-/** A trial, for a phone that the owner of the server asks for it: see docs/model-credits.md. Most servers don't have it. */
+/**
+ * A trial, for a phone that the owner of the server asks for it: see docs/model-credits.md. Most servers don't have it.
+ * Neither a link nor a phone that tries it names the file, so with another one here both go on with that.
+ */
 export const TRIAL: Model = {
-  file: "knurl-darts-0.0.59.onnx",
-  url: "/models/knurl-darts-0.0.59.onnx",
-  sha256: "87b178125a3ed187d4601838ad1810a2ef117037e957832d5e5548e58bd07b99",
+  file: "knurl-darts-0.0.70.onnx",
+  url: "/models/knurl-darts-0.0.70.onnx",
+  sha256: "153482f73060844b5c38f2a863914d75a46c7541d494e01179569c8dbec49327",
 };
 const TRIAL_MS = 7 * 24 * 3_600_000;
 const KEY = "knurl.modelTrial";

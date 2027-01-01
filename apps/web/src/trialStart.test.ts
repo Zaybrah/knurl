@@ -35,7 +35,7 @@ beforeEach(() => {
   }));
   vi.doMock("./modelFiles", () => ({
     modelFile: (url: string) =>
-      filesThere || !url.includes("0.0.59") ? Promise.resolve(url) : Promise.reject(new Error("404")),
+      filesThere || !url.includes("0.0.70") ? Promise.resolve(url) : Promise.reject(new Error("404")),
     doubtModel: (url: string) => (doubted.push(url), Promise.resolve()),
     keepOnly: () => Promise.resolve(),
   }));
