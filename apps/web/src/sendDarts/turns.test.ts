@@ -194,7 +194,7 @@ it("says so when the camera stops, and ends the turn when it was away", () => {
   p.for(3, [0]);
   const stopped = p.for(11, [0], { looks: false });
   expect(stopped.filter((d) => d !== "instead 1 aside")).toEqual(["sound lost", "over 1"]);
-  expect(p.turns.get()).toEqual({ is: "stopped" });
+  expect([p.turns.get(), p.turns.broke]).toEqual([{ is: "stopped" }, "kept"]);
   // It gives pictures again by itself.
   p.for(2, [0], { sees: [] });
   expect(p.turns.get()).toEqual({ ...waits, doubts: true, broke: "kept" });
@@ -203,6 +203,7 @@ it("says so when the camera stops, and ends the turn when it was away", () => {
   const q = phone();
   q.for(4, []);
   q.turns.interrupted(q.now());
+  expect(q.turns.broke).toBe("again");
   expect(q.for(4, [0], { sees: [] })).toEqual([]);
   expect([q.turns.turn, q.turns.get()]).toEqual([1, { ...waits, doubts: true, broke: "again" }]);
 });

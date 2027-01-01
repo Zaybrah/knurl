@@ -132,7 +132,7 @@ test("the owner makes one link for everybody, sees it again, looks at a session 
   await page.locator("[data-picture]").nth(2).click();
   await expect(page.getByText(/ · Turn 1, picture 1 · \d\d:\d\d/)).toBeVisible();
   await page.getByRole("button", { name: "Back to pictures" }).click();
-  await page.getByRole("radio", { name: /^For testing/ }).check();
+  await page.getByRole("radio", { name: /^For training/ }).click();
   await expect(page.getByTestId("training-said")).toHaveText("Saved.");
   await page.getByRole("button", { name: "All evenings" }).click();
   await expect(row).toContainText(`AI may see it: ${AI}`);

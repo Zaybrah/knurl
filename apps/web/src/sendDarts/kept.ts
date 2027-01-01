@@ -1,6 +1,7 @@
 import type { BoardPicture, BoardTimes } from "@knurl/protocol/board-session";
 import type { Told } from "@knurl/protocol/training";
 import { browserStore, done } from "../browserStore";
+import type { Broke } from "./turns";
 
 /** What the phone keeps of a session that isn't sent yet, for at most two days. */
 export interface KeptSession {
@@ -32,8 +33,11 @@ export interface KeptSession {
   small?: true;
   /** Somebody wanted to delete it, and that didn't work yet: nothing more goes until they say so. */
   holds?: boolean;
-  /** Something came in between while somebody threw, so darts that no picture shows can still be in the board. */
-  doubts?: boolean;
+  /**
+   * Something came in between while somebody threw, so darts that no picture shows can still be in the board. See Broke: whether
+   * the turn before this one ended by it, or this one begins again.
+   */
+  doubts?: Broke;
 }
 export type Step = "photos" | "stand" | "throw" | "look" | "sent";
 

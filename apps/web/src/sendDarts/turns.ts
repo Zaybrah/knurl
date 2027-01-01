@@ -88,7 +88,7 @@ export class Turns {
      * there after this moment, or say that it's empty.
      */
     private doubtsSince: number | null = null,
-    private broke: Broke = null,
+    public broke: Broke = null,
   ) {
     this.state = this.waiting();
   }

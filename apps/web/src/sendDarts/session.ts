@@ -136,7 +136,7 @@ export class SendDarts {
     const has = pictures.some((p) => p.turn === session.turn && p.place === null && !p.empty);
     if (session.step === "throw" || (session.step === "stand" && has)) {
       // Nobody knows what was thrown or taken out meanwhile. What it has is of one go, and that stays one turn.
-      next.doubts = true;
+      next.doubts = has ? "kept" : "again";
       if (has) next.turn++;
       if (next.turn > next.turns) next.step = "look";
     }
@@ -231,7 +231,7 @@ export class SendDarts {
     const old = this.emptyOf(turn);
     await this.add({ ...picture, turn, empty: true, place: null });
     await this.remove(old.map((p) => p.id));
-    if (this.state.session?.doubts) await this.change({ doubts: false });
+    if (this.state.session?.doubts) await this.change({ doubts: null });
   }
 
   /** `instead`: the same darts as in the last one of this turn, and this is the better one. */

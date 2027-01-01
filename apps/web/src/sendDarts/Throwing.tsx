@@ -14,7 +14,7 @@ import { Camera, type Eye } from "./camera";
 import { ringIn, type RingIn } from "./photo";
 import type { SendDarts } from "./session";
 import { Sounds } from "./sounds";
-import { STOPPED_MS, Turns } from "./turns";
+import { STOPPED_MS, Turns, type Broke } from "./turns";
 
 /** From here on the phone isn't close enough, but nearly. Below it the pictures can't be used for a test. */
 const ALMOST = 400;
@@ -79,12 +79,20 @@ export function Throwing(props: Throws) {
     <WithCamera
       key={times}
       {...props}
-      onAgain={() => void props.store.change({ doubts: true }).then(() => setTimes((n) => n + 1))}
+      onAgain={(broke) => void props.store.change({ doubts: broke ?? "again" }).then(() => setTimes((n) => n + 1))}
     />
   );
 }
 
-function WithCamera({ store, eye, throws, onStart, onDone, onStop, onAgain }: Throws & { onAgain: () => void }) {
+function WithCamera({
+  store,
+  eye,
+  throws,
+  onStart,
+  onDone,
+  onStop,
+  onAgain,
+}: Throws & { onAgain: (broke: Broke) => void }) {
   const session = store.get().session!;
   const [element, setElement] = useState<HTMLVideoElement | null>(null);
   /** The camera has the size that it will keep. */
@@ -235,8 +243,9 @@ function WithCamera({ store, eye, throws, onStart, onDone, onStop, onAgain }: Th
       {throws ? (
         ready && (
           <Turning
-            {...{ store, eye, video: ready, play, onDone, onAgain }}
+            {...{ store, eye, video: ready, play, onDone }}
             onCloser={(doubts) => void store.change({ step: "stand", doubts })}
+            onAgain={onAgain}
             failed={() => setFull(true)}
           />
         )
@@ -349,9 +358,9 @@ function Turning({
   eye: Eye;
   video: HTMLVideoElement;
   /** The camera gives a smaller picture than at the start, and the board is too small in that. */
-  onCloser: (doubts: boolean) => void;
+  onCloser: (doubts: Broke) => void;
   /** The camera stopped, and somebody starts it again. */
-  onAgain: () => void;
+  onAgain: (broke: Broke) => void;
   play: (of: "picture" | "turn" | "lost") => void;
   onDone: () => void;
   failed: () => void;
@@ -381,14 +390,13 @@ function Turning({
           if (turn < now.turns && !isSmaller) return;
           went.current = true;
           if (turn >= now.turns) done.current();
-          else onCloser(all.state.is === "waits" && all.state.doubts);
+          else onCloser(all.state.is === "waits" && all.state.doubts ? all.broke : null);
         });
       },
       failed,
     });
     const now = store.get().session!;
-    const broke = now.doubts ? (store.ofTurn(now.turn - 1).length > 0 ? "kept" : "again") : null;
-    const all = new Turns(camera, now.turn, now.doubts ? performance.now() : null, broke);
+    const all = new Turns(camera, now.turn, now.doubts ? performance.now() : null, now.doubts ?? null);
     camera.start(all, eye);
     setTurns(all);
     return () => {
@@ -408,7 +416,10 @@ function Turning({
   };
   return (
     <>
-      <Turn {...{ turns, onAgain, turn: Math.min(session.turn, session.turns), of: session.turns }} />
+      <Turn
+        onAgain={() => onAgain(turns.broke)}
+        {...{ turns, turn: Math.min(session.turn, session.turns), of: session.turns }}
+      />
       {asks ? (
         <section className="stack send-stop" aria-label="Stop throwing">
           <p>

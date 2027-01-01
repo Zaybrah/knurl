@@ -161,7 +161,7 @@ it("goes on after the page was closed, and with the usual picture when the brows
   clock += HOUR;
   const next = again(true);
   // What came in between nobody knows, so the turn that has a picture is over.
-  expect(await next.open()).toMatchObject({ step: "throw", small: true, turn: 2, doubts: true });
+  expect(await next.open()).toMatchObject({ step: "throw", small: true, turn: 2, doubts: "kept" });
   await calm();
   expect(s.got).toMatchObject([{ place: "photo-1", age: HOUR }]);
   expect(next.ofTurn(1)).toHaveLength(1);
@@ -249,10 +249,11 @@ it("goes on after a reload with the turn that had nothing yet, or looks at them 
   await session.change({ step: "throw", turn: 3 });
   await session.addOfTurn(2, picture());
   await session.addEmpty(3, picture());
-  expect(await again().open()).toMatchObject({ step: "throw", turn: 3, doubts: true });
+  const next = again();
+  expect(await next.open()).toMatchObject({ step: "throw", turn: 3, doubts: "again" });
   // Once the board was empty before a turn, there is no doubt any more.
-  await session.addEmpty(3, picture());
-  expect(session.get().session).toMatchObject({ turn: 3 });
+  await next.addEmpty(3, picture());
+  expect(next.get().session).toMatchObject({ turn: 3, doubts: null });
   await session.change({ turn: 5 });
   await session.addOfTurn(5, picture());
   expect(await again().open()).toMatchObject({ step: "look", turn: 6 });

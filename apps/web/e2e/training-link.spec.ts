@@ -338,7 +338,7 @@ test("a phone can still have its copies deleted after the owner made room on the
   await deleteAll(
     f.page,
     "Delete the fetched copies",
-    "Delete the copies that were fetched automatically? They go the next time that happens. This can't be undone.",
+    "Delete the copies that were fetched automatically? They go the next time that happens. This can't be undone. Copies that others have aren't deleted.",
   );
   await expect(f.page.getByText(COPIES, { exact: false })).toBeVisible();
   const { gone } = (await (await asOwner("GET")).json()) as { gone: { takenBack: unknown[] }[] };
