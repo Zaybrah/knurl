@@ -1,3 +1,4 @@
+import type { BoardPhone } from "@knurl/protocol/board-session";
 import type { Turn } from "@knurl/rules";
 import { clock } from "../clock";
 import type {
@@ -81,6 +82,49 @@ export function eveningMeta(e: TrainingEvening): { line: string; download: strin
     ...(e.going ? ["still going"] : []),
   ];
   return { line: parts.join(" · "), download: DOWNLOADED[e.downloaded] };
+}
+
+const LENS = {
+  main: "main camera",
+  "wide-angle": "wide-angle camera",
+  telephoto: "telephoto camera",
+  switches: "camera that switches lenses",
+};
+/** The shortest side first, as the phone stands. */
+const sides = ({ width, height }: { width: number; height: number }) =>
+  `${Math.min(width, height)} x ${Math.max(width, height)}`;
+/** A photo is a little larger than the largest film, and that is no difference. */
+const isSmaller = (gave: { width: number; height: number }, most: { width: number; height: number }) =>
+  1.2 * Math.max(gave.width, gave.height) < Math.max(most.width, most.height);
+
+/**
+ * On what kind of phone a board session was: "Pixel 8 · Android 15 · Chrome 131 · main camera · 2160 x 3840". What isn't
+ * known is left out. Null when there is nothing to say about it yet.
+ */
+export function sessionPhoneLine(session: NonNullable<TrainingEvening["session"]>): string | null {
+  const { phone, thrown } = session;
+  if (!phone) return null;
+  if (phone === "old") return "Phone not saved: the yes was to a text without it";
+  const { model, system, systemVersion, browser, browserVersion, inApp }: BoardPhone = phone;
+  const withVersion = (name: string, version?: string) => (version ? `${name} ${version}` : name);
+  const { kind, nth, backs, gave, most } = (thrown > 0 && phone.camera) || {};
+  const which = kind
+    ? LENS[kind]
+    : backs === 1
+      ? "the only back camera"
+      : nth && backs
+        ? `camera ${nth} of ${backs}`
+        : undefined;
+  const parts = [
+    model,
+    // "iPhone · iOS" says it twice.
+    system && (systemVersion || system === "Android" || !model) ? withVersion(system, systemVersion) : undefined,
+    browser && withVersion(browser, browserVersion),
+    which,
+    gave && sides(gave) + (most && isSmaller(gave, most) ? `, can give ${sides(most)}` : ""),
+    inApp ? "opened in another app" : undefined,
+  ].filter(Boolean);
+  return parts.length === 0 ? "Phone not known: the browser didn't say" : parts.join(" · ");
 }
 
 /** "Phone B: only for testing": because its user wants that, or the owner of the server. */

@@ -1,4 +1,4 @@
-import type { BoardPicture, BoardTimes } from "@knurl/protocol/board-session";
+import type { BoardPhone, BoardPicture, BoardTimes } from "@knurl/protocol/board-session";
 import type { Told } from "@knurl/protocol/training";
 import { browserStore, done } from "../browserStore";
 import type { Broke } from "./turns";
@@ -28,14 +28,16 @@ export interface KeptSession {
   turns: number;
   /** What the server has. */
   sent: string[];
-  times: Omit<BoardTimes, "session">;
+  times: Omit<BoardTimes, "session" | "phone">;
+  /** Of the last camera that it threw with. Only after a yes to a text that names it. */
+  camera?: BoardPhone["camera"];
   /** The browser closed the page while the camera was on: from then on it asks for the usual picture. */
   small?: true;
   /** Somebody wanted to delete it, and that didn't work yet: nothing more goes until they say so. */
   holds?: boolean;
   /**
    * Something came in between while somebody threw, so darts that no picture shows can still be in the board. See Broke: whether
-   * the turn before this one ended by it, or this one begins again.
+   * the turn before this one ended by it, or this one begins again, or neither.
    */
   doubts?: Broke;
 }

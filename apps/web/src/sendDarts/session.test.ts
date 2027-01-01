@@ -70,12 +70,13 @@ const seen = { board: null, tips: [], model: "knurl-darts-0.5.0.onnx", from: { w
 const picture = (n = 1) => ({ jpeg: new Uint8Array([n]).buffer, seen, at: clock });
 const TOLD = { text: 2, ai: "One and Another" };
 const calm = () => vi.advanceTimersByTimeAsync(10);
-async function begun(before = false) {
+async function begun(before = false, text = 2) {
   const s = server();
   const cupboard = memory();
-  const options = { cupboard, key: () => Promise.resolve("the-key"), now: () => clock };
+  const phone = () => Promise.resolve({ browser: "Chrome" as const, inApp: false });
+  const options = { cupboard, key: () => Promise.resolve("the-key"), now: () => clock, phone };
   const session = new SendDarts(options);
-  await session.begin("the-link", before, TOLD);
+  await session.begin("the-link", before, { ...TOLD, text });
   return {
     s,
     cupboard,
@@ -276,6 +277,68 @@ it("never takes a turn again that was sent, also not after all pictures of the n
   await session.change({ turn: 21 });
   expect(session.nextTurn()).toBeNull();
   expect(s.got.map((p) => p.place)).toEqual(["turn-1-1", "turn-2-1"]);
+});
+
+it("says on what kind of phone it was after the first picture, and with which camera after the first turn", async () => {
+  const camera = { backs: 3, nth: 1, kind: "main" as const };
+  const { s, session, cupboard } = await begun(false, 3);
+  const said = () => s.asked.filter((a) => a.path === "/sessions/times").map((a) => a.body.phone);
+  const phone = { browser: "Chrome", inApp: false };
+  await session.usedCamera(() => Promise.resolve(camera));
+  await calm();
+  expect(said()).toEqual([]);
+  await session.addPhoto("photo-1", picture());
+  await calm();
+  expect(said()).toEqual([phone]);
+  await session.addOfTurn(1, picture());
+  await calm();
+  expect(said()).toHaveLength(1);
+  await session.sendTurns();
+  await calm();
+  expect(said().at(-1)).toEqual({ ...phone, camera });
+
+  // A yes to the text from before that. Nothing is even asked.
+  const old = await begun(false, 2);
+  const ask = vi.fn(() => Promise.resolve(camera));
+  await old.session.usedCamera(ask);
+  await old.session.addOfTurn(1, picture());
+  await old.session.took("throwing", 5000);
+  await old.session.sendTurns();
+  await calm();
+  expect(ask).not.toHaveBeenCalled();
+  expect(old.s.asked.at(-1)).toMatchObject({ path: "/sessions/times", body: { throwing: 5 } });
+  expect(JSON.stringify([old.s.asked, old.cupboard.kept()])).not.toMatch(/browser|backs/);
+  expect(cupboard.kept()!.camera).toEqual(camera);
+});
+
+it("keeps the doubt about the darts in the board for five more turns", async () => {
+  const { session } = await begun();
+  await session.addOfTurn(5, picture());
+  await session.change({ turn: 6, doubts: "kept" });
+  await session.throwMore();
+  expect(session.get().session).toMatchObject({ step: "stand", turn: 6, doubts: "next" });
+  // Once the board was empty there is none.
+  await session.addEmpty(6, picture());
+  await session.throwMore();
+  expect(session.get().session).toMatchObject({ doubts: null });
+});
+
+it("sends nothing until the last picture of the camera is kept, so that somebody saw all of them", async () => {
+  const { s, session } = await begun();
+  await session.addOfTurn(1, picture());
+  let done = () => undefined as void;
+  void session.saved(new Promise<void>((resolve) => (done = resolve)));
+  expect(session.get().saving).toBe(true);
+  await session.sendTurns();
+  await calm();
+  expect(s.got).toEqual([]);
+  await session.addOfTurn(1, picture());
+  done();
+  await calm();
+  expect(session.get().saving).toBe(false);
+  await session.sendTurns();
+  await calm();
+  expect(s.got.map((p) => p.place)).toEqual(["turn-1-1", "turn-1-2"]);
 });
 
 it("stops some minutes before the server does", async () => {

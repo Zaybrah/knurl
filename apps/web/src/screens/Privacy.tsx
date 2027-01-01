@@ -312,20 +312,29 @@ export function Privacy() {
           kept with them, and no sound or video.
         </li>
         <li>
+          <b>About your phone,</b> once for each session: the browser and the system, with their versions; the model of
+          the phone, if the browser gives it (often on Android; on an iPhone only that it's an iPhone); whether the page
+          was open inside another app, such as WhatsApp; how many cameras are on the back and which one was used; and
+          how large the camera's pictures were when it started and can be. It's used to find out on which phones the
+          camera works well. It's only kept when the text before the Yes named it. It doesn't have a name that somebody
+          gave the phone. The number for the phone does show what came from the same phone.
+        </li>
+        <li>
           <b>People can get in a picture,</b> for example an arm, a hand or a face. You see every picture before it's
           sent, and can delete it first. Is somebody else in one? Only send it if they're fine with it.
         </li>
         <li>
           <b>When it's sent:</b> a photo of the board when you choose Use this photo, and the pictures of your darts
-          when you choose Send these pictures. Until then they're only on your phone. What you don't send is deleted
-          from it after two days, or the next time you open the page after that.
+          when you choose Send these pictures. What is kept about your phone goes with them. Until then it's all only on
+          your phone. What you don't send is deleted from it after two days, or the next time you open the page after
+          that.
         </li>
         <li>
           <b>What for, and who sees it:</b> they are used to test and train the camera model. Whoever has the private
           code of the server can look at them, download them and delete them. On knurl.gerritbergsma.nl an AI service
-          marks the darts, so they also go to the two companies named above. Pictures with a person in them aren't used
-          to train the camera. The owner doesn't publish the pictures; the trained model is published. On another
-          server, its owner decides.
+          marks the darts, so the pictures and what is kept with them also go to the two companies named above. Pictures
+          with a person in them aren't used to train the camera. The owner doesn't publish the pictures; the trained
+          model is published. On another server, its owner decides.
         </li>
         <li>
           <b>How long:</b> on the server a year after they were made, or until you delete them. Copies at the companies

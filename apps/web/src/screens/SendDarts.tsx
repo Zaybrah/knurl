@@ -1,3 +1,4 @@
+import { BOARD_YES_TEXT } from "@knurl/protocol/board-session";
 import { Banner, Button } from "@knurl/ui";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -7,6 +8,7 @@ import { WhoAndHowLong, WhoElse } from "../components/TrainingAbout";
 import { QrCode } from "../components/JoinQr";
 import { NotFound } from "../components/NotFound";
 import { isInsideApp } from "../insideApp";
+import { aboutPhone } from "../sendDarts/aboutPhone";
 import { Eye } from "../sendDarts/camera";
 import { browserCupboard, type PictureLabel } from "../sendDarts/kept";
 import { Photos } from "../sendDarts/Photos";
@@ -16,7 +18,7 @@ import { deleteQuestion, troubleText, untilText, whatOf, yesProblem } from "../s
 import { fromCookie, keyForSession, tokenIn } from "../training/link";
 import { offKey, saidWithNames, savedKey, sendsDarts } from "../training/phone";
 import { askTraining, TrainingError, trainingExists } from "../training/trainingApi";
-import { copiesStay, toldWith, useWhoSees, type Ai } from "../training/whoSees";
+import { copiesStay, useWhoSees, type Ai } from "../training/whoSees";
 import { dartsUrl } from "./DartsLink";
 import "../components/training-ask.css";
 import "./training.css";
@@ -28,7 +30,8 @@ type View =
   /** What this phone sent before. `token`: of a link with which it can send another board. */
   | { is: "there"; sessions: SessionThere[]; key: string; token: string | null }
   | { is: "go-on" }
-  | { is: "deleted" };
+  /** `ai`: who can still have copies. */
+  | { is: "deleted"; ai: Ai };
 
 /** The time, as often as something here depends on it. */
 function useNow(): number {
@@ -76,7 +79,7 @@ async function look(store: Store): Promise<View> {
  */
 export default function SendDarts() {
   const [store] = useState(
-    () => new Store({ cupboard: browserCupboard(), key: keyForSession, wasClosed: cameraWasOn }),
+    () => new Store({ cupboard: browserCupboard(), key: keyForSession, wasClosed: cameraWasOn, phone: aboutPhone }),
   );
   const [view, setView] = useState<View>({ is: "opening" });
   const [acted, setActed] = useState(0);
@@ -134,7 +137,7 @@ export default function SendDarts() {
         <p key="text">Everything of it is deleted from the server.</p>,
         <p key="copies">
           The owner can still have copies on a computer. Copies that are fetched automatically go the next time that
-          happens. What the camera has already learned stays. {copiesStay(ai)}
+          happens. What the camera has already learned stays. {copiesStay(view.ai)}
         </p>,
       );
     case "on-a-pc":
@@ -160,7 +163,7 @@ export default function SendDarts() {
         <Before
           key="before"
           begin={async (before) => {
-            await store.begin(view.token, before, toldWith(ai));
+            await store.begin(view.token, before, { text: BOARD_YES_TEXT, ai });
             if (ai !== null) saidWithNames();
           }}
           onBegun={() => go({ is: "session" })}
@@ -176,7 +179,7 @@ export default function SendDarts() {
           token={view.token}
           ai={ai}
           remove={(id) => store.deleteSession(id, view.key)}
-          onDeleted={() => go({ is: "deleted" })}
+          onDeleted={() => go({ is: "deleted", ai })}
           onMore={() => go({ is: "asks", token: view.token! })}
         />,
       );
@@ -201,7 +204,7 @@ export default function SendDarts() {
     case "session":
       return (
         <main className="phone training training-text send-darts">
-          <Session store={store} ai={ai} onOver={again} onDeleted={() => go({ is: "deleted" })} />
+          <Session store={store} onOver={again} onDeleted={(of) => go({ is: "deleted", ai: of })} />
         </main>
       );
   }
@@ -244,8 +247,12 @@ function Asks({ token, ai, onYes, onNo }: { token: string; ai: Ai; onYes: () => 
         <ul>
           <li>
             <b>Saved:</b> the photos of the empty board, a picture of it before each turn, a picture after each dart and
-            sometimes when the light changes, how large the camera's picture was, and where the camera says the darts
-            are. Only the square around the board.
+            sometimes when the light changes, and where the camera says the darts are. Only the square around the board.
+          </li>
+          <li>
+            <b>About this phone:</b> which kind it is, the browser and the system with their versions, whether this page
+            is open inside another app, how many cameras it has on the back, which one was used, and how large its
+            pictures are and can be. That shows on which phones the camera works well.
           </li>
           <li>
             <b>Not saved:</b> video, sound, names, and the place where a photo was taken.
@@ -253,7 +260,8 @@ function Asks({ token, ai, onYes, onNo }: { token: string; ai: Ai; onYes: () => 
           <WhoAndHowLong ai={ai} session />
           <li>
             <b>When it's sent:</b> a photo when you choose Use this photo, and the pictures of your darts when you
-            choose Send these pictures. Until then they're only on this phone, for at most two days.
+            choose Send these pictures. What is saved about this phone goes with them. Until then it's all only on this
+            phone, for at most two days.
           </li>
           <li>
             <b>Are children playing?</b> Ask their parents first.
@@ -375,11 +383,10 @@ function GoOn({ store, onGo, onStop }: { store: Store; onGo: () => void; onStop:
 /** The parts after each other. */
 interface Over {
   store: Store;
-  ai: Ai;
   onOver: () => void;
-  onDeleted: () => void;
+  onDeleted: (ai: Ai) => void;
 }
-function Session({ store, ai, onOver, onDeleted }: Over) {
+function Session({ store, onOver, onDeleted }: Over) {
   const { session } = useSyncExternalStore(store.subscribe, store.get);
   const [eye] = useState(() => new Eye());
   const now = useNow();
@@ -426,7 +433,7 @@ function Session({ store, ai, onOver, onDeleted }: Over) {
     case "look":
       return <Looking store={store} />;
     case "sent":
-      return <End store={store} ai={ai} onOver={onOver} onDeleted={onDeleted} />;
+      return <End store={store} onOver={onOver} onDeleted={onDeleted} />;
   }
 }
 
@@ -479,7 +486,7 @@ function useUrl(store: Store, id: number): string | null {
 }
 
 function Looking({ store }: { store: Store }) {
-  const { pictures, session } = useSyncExternalStore(store.subscribe, store.get);
+  const { pictures, session, saving } = useSyncExternalStore(store.subscribe, store.get);
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   /** The one that is on the screen: nobody deletes a picture that they haven't seen. */
@@ -518,7 +525,7 @@ function Looking({ store }: { store: Store }) {
       </>
     );
   }
-  if (turns.length === 0)
+  if (turns.length === 0 && !saving)
     return (
       <>
         <h1 className="phone-title" tabIndex={-1} ref={title}>
@@ -559,7 +566,7 @@ function Looking({ store }: { store: Store }) {
       ))}
       <Button
         variant="primary"
-        disabled={busy}
+        disabled={busy || saving}
         onClick={() => {
           setBusy(true);
           void store.sendTurns();
@@ -582,7 +589,7 @@ function Picture({ store, id, alt, onDrawn }: { store: Store; id: number; alt: s
 
 const MORE_IS_BETTER = "With more darts, a test on your board says more. This is enough too.";
 
-function End({ store, ai, onOver, onDeleted }: Over) {
+function End({ store, onOver, onDeleted }: Over) {
   const { session, waiting, trouble } = useSyncExternalStore(store.subscribe, store.get);
   const [problem, setProblem] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
@@ -590,6 +597,8 @@ function End({ store, ai, onOver, onDeleted }: Over) {
   const now = useNow();
   useEffect(() => title.current?.focus(), [isSent]);
   if (!session) return null;
+  // Who sees these pictures is what stood before this yes, whatever the owner set since.
+  const { ai } = session.told;
   const what = whatOf(session.sent);
   const canThrow = isSent && trouble === null && now < session.takes && store.nextTurn() !== null;
   const remove = async () => {
@@ -597,7 +606,7 @@ function End({ store, ai, onOver, onDeleted }: Over) {
     setProblem(false);
     try {
       await store.deleteSession(session.id, session.key);
-      onDeleted();
+      onDeleted(ai);
     } catch {
       setProblem(true);
     }

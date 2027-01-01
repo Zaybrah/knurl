@@ -94,7 +94,8 @@ use them only like this:
     are kept
 
 WHAT AN AI SERVICE MAY SEE: look at "ai" in the line of each picture and each log, before an AI agent opens the file or it's sent
-to one. People said yes to a text, and not every text named an AI service. visits.jsonl goes with the pictures beside it.
+to one. People said yes to a text, and not every text named an AI service. visits.jsonl goes with the pictures beside it,
+and so does session.jsonl, which says something about a person's phone.
   ai: "yes": only the companies in "yes" may get it. "not-yet": nobody, until the owner has chosen what it's for. "no": nobody,
       because the yes was to another text. "ask": it's from a phone that the owner turned on with the private code, so ask the
       owner first
@@ -139,7 +140,11 @@ A visit that nobody changed isn't always right: a mistake may not have been noti
 
 A board session has one or two more files. Somebody sent pictures of their own board there, without a game: visits.jsonl is empty.
 session.jsonl: one line. before: that person says that this board was sent before, perhaps with another phone. Then look for
-  the other session, and never use one board both for training and for testing. times: how many seconds each part took
+  the other session, and never use one board both for training and for testing. times: how many seconds each part took.
+  phone: what kind of phone it was, as far as the browser says: the browser, the system and the model; inApp: the page was open
+  inside another app; and its camera: how many there are on the back (backs), which one of those it was (nth, from 1) and of
+  what kind, and the largest picture that it can give (most) next to the one that it gave. What isn't certain isn't there. Null
+  when the yes was to a text that didn't name this, or when nothing came in about it
 The pictures have two things more. "place": photo-1 to photo-4 (the empty board, taken by hand), turn-1-0 (the empty board just
   before the first dart of that turn, from where the phone stands) and turn-1-1, turn-1-2 and so on. In these, turns begin with
   1. The phone made one each time that something had changed and was still again. So one can show no new dart, or two. The last
@@ -213,9 +218,12 @@ function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
 }
 
 /** What a person pointed out, with the file that it was in, and what the session says about the board. */
-const sessionLists = ({ marks, before, times }: NonNullable<StoredEvening["session"]>, files: Map<string, string>) =>
+const sessionLists = (
+  { marks, before, times, phone }: NonNullable<StoredEvening["session"]>,
+  files: Map<string, string>,
+) =>
   [
-    ["session", [JSON.stringify({ before, times })]],
+    ["session", [JSON.stringify({ before, times, phone: phone === "old" ? null : phone })]],
     ...(marks.length > 0
       ? [
           [

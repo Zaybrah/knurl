@@ -1,4 +1,4 @@
-/** How large the camera's picture is. Browsers give more about a camera, such as its name and id: that isn't read here. */
+/** How large the camera's picture is. Browsers give more about a camera, such as its name and id: that isn't read here, and only looked at in sendDarts/backCamera.ts. */
 
 export interface PictureSize {
   width: number;
@@ -13,8 +13,8 @@ export interface PictureSize {
  * side. A larger frame would only be scaled down. "ideal" lets a camera without this size give what it has.
  */
 export const CAMERA_SIZE = { width: { ideal: 1920 }, height: { ideal: 1080 } };
-/** Only for a moment, and only with ?measure: to find out whether a phone gives this to a page, and what it costs. */
-const LARGE_SIZE = { width: { ideal: 3840 }, height: { ideal: 2160 } };
+/** For a board session, and with ?measure: to find out whether a phone gives this to a page, and what it costs. */
+export const LARGE_SIZE = { width: { ideal: 3840 }, height: { ideal: 2160 } };
 /** The picture itself changes a moment after the camera has said yes. */
 const CHANGES_WITHIN_MS = 5000;
 

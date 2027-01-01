@@ -103,11 +103,56 @@ export function unpackBoardPicture(body: Uint8Array): { info: BoardPicture; jpeg
   return parts && { info: parts.info, jpeg: parts.rest };
 }
 
-/** How long each part took, in seconds. Nothing else about who did it. */
+/**
+ * What stands before the yes to a session: see YES_TEXT, with a number of its own, because games and the link for one phone ask
+ * something else. From `NAMES_PHONE` on it says what is kept about the phone.
+ */
+export const BOARD_YES_TEXT = 3;
+export const NAMES_PHONE = 3;
+
+const version = z
+  .string()
+  .regex(/^\d{1,4}(\.\d{1,4})?$/)
+  .optional();
+const size = z
+  .strictObject({ width: z.number().int().min(1).max(20_000), height: z.number().int().min(1).max(20_000) })
+  .optional();
+const fewCameras = z.number().int().min(1).max(20).optional();
+/**
+ * What kind of phone it is, to find out on which ones the camera works well. Only these parts, and what isn't certain is left
+ * out. Never what a browser says about itself as a whole: that can have the language and the provider in it. And never the
+ * name or the id of a camera: somebody's name can be in the one, and the other recognises the device.
+ */
+export const BoardPhoneSchema = z.strictObject({
+  browser: z.enum(["Chrome", "Safari", "Firefox", "Edge", "Samsung Internet", "Opera"]).optional(),
+  browserVersion: version,
+  system: z.enum(["Android", "iOS", "iPadOS", "Windows", "macOS", "Linux"]).optional(),
+  systemVersion: version,
+  model: z
+    .string()
+    .regex(/^[A-Za-z0-9][\w ()+.-]{0,39}$/)
+    .optional(),
+  /** The page was open inside another app, such as WhatsApp. */
+  inApp: z.boolean().optional(),
+  camera: z
+    .strictObject({
+      /** How many there are on the back, and which of those it was: 1 is the first. */
+      ...{ backs: fewCameras, nth: fewCameras },
+      /** "switches": it chooses between its lenses by itself. */
+      kind: z.enum(["main", "wide-angle", "telephoto", "switches"]).optional(),
+      /** The largest picture that it says it can give, and what it gave. */
+      ...{ most: size, gave: size },
+    })
+    .optional(),
+});
+export type BoardPhone = z.output<typeof BoardPhoneSchema>;
+
+/** How long each part took, in seconds, and on what kind of phone. Nothing else about who did it. */
 const seconds = z.number().int().min(0).max(200_000).optional();
 export const BoardTimesSchema = z.strictObject({
   session: BoardSessionIdSchema,
   ...{ photos: seconds, placing: seconds, throwing: seconds, looking: seconds, marking: seconds },
+  phone: BoardPhoneSchema.optional(),
 });
 export type BoardTimes = z.output<typeof BoardTimesSchema>;
 

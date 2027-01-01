@@ -130,7 +130,8 @@
 .send-turn__miss,
 .send-turn__target,
 .send-turn__lost,
-.send-turn__out-first {
+.send-turn__out-first,
+.send-turn__moment {
   font-stretch: var(--k-num-stretch);
   font-weight: var(--k-weight-bold);
 }
@@ -150,6 +151,10 @@
 }
 .send-turn__out-first {
   font-size: calc(64 * var(--u));
+  line-height: 1;
+}
+.send-turn__moment {
+  font-size: calc(60 * var(--u));
   line-height: 1;
 }
 .send-turn .k-btn {

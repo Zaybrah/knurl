@@ -240,7 +240,7 @@ const MIGRATIONS = [
   // - darts_links: `token` is the link itself, so that the owner can show it again. Gone once it is stopped.
   // - board_sessions: `before`: this board was sent before. `takes`: until when pictures can be made, and `until`: until when
   //   somebody can send them and point out the darts. `bytes`: all that ever came. `begun`: something did. `times`: how long
-  //   each part took.
+  //   each part took, and on what kind of phone.
   // - board_pictures: `place`: which one of the session. Null for a moment, when another one takes its place.
   `CREATE TABLE darts_links (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1798,6 +1798,7 @@ export class TrainingStore {
       this.now(),
     );
     this.run("DELETE FROM evenings WHERE id NOT IN (SELECT evening FROM kept)");
+    this.sessions.forgetEmpty();
   }
 
   /**

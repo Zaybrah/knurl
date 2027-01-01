@@ -2,9 +2,10 @@ import {
   BOARD_MARKS_MS,
   BOARD_TAKES_MS,
   BOARD_TURNS,
+  NAMES_PHONE,
   packBoardPicture,
   turnOfPlace,
-  type BoardTimes,
+  type BoardPhone,
 } from "@knurl/protocol/board-session";
 import { TRAINING_CONTENT_TYPE, type Told } from "@knurl/protocol/training";
 import { askTraining, TrainingError } from "../training/trainingApi";
@@ -47,6 +48,8 @@ export interface SendState {
   trouble: Trouble | null;
   /** How many still have to go, of those that somebody chose to send. */
   waiting: number;
+  /** The last pictures of the camera are still on their way to the phone's storage. Until then nobody has seen all of them. */
+  saving: boolean;
 }
 
 /** What the server says of a session of this phone. */
@@ -65,6 +68,8 @@ export interface Options {
   key: () => Promise<string>;
   /** The browser closed the page before this one while its camera was on, such as an iPhone without enough memory. */
   wasClosed?: () => boolean;
+  /** What kind of phone this is. Only asked after a yes to a text that names it. */
+  phone?: () => Promise<BoardPhone>;
   now?: () => number;
   fetch?: typeof fetch;
 }
@@ -77,7 +82,7 @@ const newId = () =>
  * only after somebody saw them all. Until then they are here, and after two days they are deleted.
  */
 export class SendDarts {
-  state: SendState = { session: null, pictures: [], trouble: null, waiting: 0 };
+  state: SendState = { session: null, pictures: [], trouble: null, waiting: 0, saving: false };
   private readonly listeners = new Set<() => void>();
   private readonly now: () => number;
   private readonly fetch: typeof fetch;
@@ -93,6 +98,7 @@ export class SendDarts {
   private deleting = false;
   /** What the server didn't take. */
   private readonly refused = new Set<number>();
+  private saves = 0;
 
   constructor(private readonly o: Options) {
     this.now = o.now ?? Date.now;
@@ -182,7 +188,9 @@ export class SendDarts {
   }
 
   /** Something of the session itself. */
-  async change(next: Partial<Pick<KeptSession, "step" | "photos" | "turn" | "turns" | "doubts">>): Promise<void> {
+  async change(
+    next: Partial<Pick<KeptSession, "step" | "photos" | "turn" | "turns" | "doubts" | "camera">>,
+  ): Promise<void> {
     const { session } = this.state;
     if (session) await this.keep({ ...session, ...next });
   }
@@ -202,7 +210,27 @@ export class SendDarts {
   /** Five more, or as many as there can be. */
   async throwMore(): Promise<void> {
     const turn = this.nextTurn();
-    if (turn !== null) await this.change({ step: "stand", turn, turns: Math.min(BOARD_TURNS, turn + TURNS - 1) });
+    if (turn === null) return;
+    // What was said of the turn before that isn't of this one any more, but its darts can still be in the board.
+    const doubts = this.state.session?.doubts ? "next" : null;
+    await this.change({ step: "stand", turn, turns: Math.min(BOARD_TURNS, turn + TURNS - 1), doubts });
+  }
+
+  /** The camera stopped, and this is ready once its last pictures are kept. */
+  async saved(all: Promise<void>): Promise<void> {
+    this.saves++;
+    this.update({ saving: true });
+    await all.catch(() => undefined);
+    this.saves--;
+    this.update({ saving: this.saves > 0 });
+  }
+
+  /** Nothing is asked or kept of it after a yes to a text that didn't name it. */
+  async usedCamera(ask: () => Promise<BoardPhone["camera"]>): Promise<void> {
+    const { session } = this.state;
+    if (!session || session.told.text < NAMES_PHONE) return;
+    const camera = await ask().catch(() => undefined);
+    if (camera && this.state.session?.id === session.id) await this.change({ camera });
   }
 
   private async keep(session: KeptSession): Promise<void> {
@@ -211,7 +239,7 @@ export class SendDarts {
   }
 
   /** How long a part took. More of the same part adds up. */
-  async took(part: keyof Omit<BoardTimes, "session">, ms: number): Promise<void> {
+  async took(part: keyof KeptSession["times"], ms: number): Promise<void> {
     const { session } = this.state;
     if (!session) return;
     const seconds = Math.min(200_000, (session.times[part] ?? 0) + Math.max(0, Math.round(ms / 1000)));
@@ -282,8 +310,8 @@ export class SendDarts {
 
   /** Somebody saw all of them, and sends them. Only now they have a place, so none is left open. */
   async sendTurns(): Promise<void> {
-    const { session } = this.state;
-    if (!session) return;
+    const { session, saving } = this.state;
+    if (!session || saving) return;
     const places = new Map<number, string>();
     for (let turn = 1; turn <= BOARD_TURNS; turn++) {
       const [darts, empty] = [this.ofTurn(turn), this.emptyOf(turn)];
@@ -438,11 +466,18 @@ export class SendDarts {
     }
   }
 
-  /** Only numbers, to say later how long each part takes. It's no matter when they don't arrive. */
+  /**
+   * To say later how long each part takes, and on what kind of phone. Only after a picture has arrived, and about the camera
+   * only after one of a turn. It's no matter when it doesn't arrive.
+   */
   private async sayTimes(): Promise<void> {
+    const named = (this.state.session?.told.text ?? 0) >= NAMES_PHONE;
+    const kind = named ? await this.o.phone?.().catch(() => undefined) : undefined;
     const { session } = this.state;
-    if (!session || Object.keys(session.times).length === 0) return;
-    const body = { session: session.id, ...session.times };
+    if (!session || (!kind && Object.keys(session.times).length === 0)) return;
+    const { camera, sent } = session;
+    const phone = kind && { ...kind, ...(camera && sent.some((place) => turnOfPlace(place)) && { camera }) };
+    const body = { session: session.id, ...session.times, ...(phone && { phone }) };
     await askTraining({ key: session.key }, "POST", "/sessions/times", body).catch(() => undefined);
   }
 

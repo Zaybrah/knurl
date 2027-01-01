@@ -1,8 +1,10 @@
 import {
   BOARD_MARKS_MS,
   BOARD_TAKES_MS,
+  NAMES_PHONE,
   turnOfPlace,
   type BoardMarks,
+  type BoardPhone,
   type BoardPicture,
   type BoardTimes,
 } from "@knurl/protocol/board-session";
@@ -44,12 +46,15 @@ export interface SessionInfo {
   darts: number;
   /** Whoever sent it says that this board was sent before, perhaps from another phone. */
   before: boolean;
+  /** On what kind of phone. "old": the yes was to a text that didn't name that. Null: nothing came in about it. */
+  phone: BoardPhone | "old" | null;
 }
+type Times = Omit<BoardTimes, "session" | "phone">;
 export interface SessionDetails {
   /** Which picture is which. */
   places: Record<string, string>;
   marks: Omit<BoardMarks, "session">[];
-  times: Omit<BoardTimes, "session"> | null;
+  times: Times | null;
 }
 /** What a phone hears of a session of its own. */
 export interface OwnSession {
@@ -301,10 +306,23 @@ export class BoardSessions {
     });
   }
 
-  /** How long each part took. Each time all that is known by then. */
-  took(phone: number, { session, ...times }: BoardTimes): boolean {
+  /**
+   * How long each part took, and on what kind of phone. Each time all that is known by then. The phone only after a yes to a
+   * text that named it, and only with a picture: of somebody who sent nothing, nothing is kept. Its camera only with a turn.
+   */
+  took(phone: number, { session, phone: kind, ...times }: BoardTimes): boolean {
     if (this.refuses(session, phone)) return false;
-    return this.o.run("UPDATE board_sessions SET times = ? WHERE id = ?", JSON.stringify(times), session) > 0;
+    const { text, places } = this.o.all<{ text: number; places: string | null }>(
+      `SELECT yes_text AS text, (SELECT group_concat(place, ' ') FROM board_pictures WHERE session = s.id) AS places
+         FROM board_sessions s WHERE id = ?`,
+      session,
+    )[0]!;
+    const all: Omit<BoardTimes, "session"> = times;
+    if (kind && text >= NAMES_PHONE && places !== null) {
+      const { camera, ...rest } = kind;
+      all.phone = { ...rest, ...(camera && /turn-/.test(places) && { camera }) };
+    }
+    return this.o.run("UPDATE board_sessions SET times = ? WHERE id = ?", JSON.stringify(all), session) > 0;
   }
 
   /** All of it, also when it is over. Returns how many pictures. Null when it isn't this phone's. */
@@ -315,12 +333,23 @@ export class BoardSessions {
     return this.o.delete({ evening: id, phone });
   }
 
+  /**
+   * Nothing is left of a session, whoever deleted it: then what was said about it goes too. Its row stays until its time is
+   * over, so that nothing of it comes back.
+   */
+  forgetEmpty(): void {
+    this.o.run(
+      `UPDATE board_sessions SET before = 0, times = NULL
+         WHERE begun = 1 AND (times IS NOT NULL OR before = 1) AND id NOT IN (SELECT id FROM evenings)`,
+    );
+  }
+
   infos(): Map<string, SessionInfo> {
-    const rows = this.o.all<{ id: string; before: number; places: string | null }>(
-      "SELECT id, before, (SELECT group_concat(place, ' ') FROM board_pictures WHERE session = s.id) AS places FROM board_sessions s",
+    const rows = this.o.all<{ id: string; before: number; times: string | null; text: number; places: string | null }>(
+      "SELECT id, before, times, yes_text AS text, (SELECT group_concat(place, ' ') FROM board_pictures WHERE session = s.id) AS places FROM board_sessions s",
     );
     return new Map(
-      rows.map(({ id, before, places }) => {
+      rows.map(({ id, before, times, text, places }) => {
         const all = (places ?? "").split(" ");
         const marked = this.marksOf(id);
         return [
@@ -336,6 +365,7 @@ export class BoardSessions {
             turns: marked.length,
             darts: marked.flatMap((t) => t.darts).filter(({ marks }) => marks.at(-1)!.mark !== null).length,
             before: before === 1,
+            phone: text < NAMES_PHONE ? "old" : ((JSON.parse(times ?? "{}") as Partial<BoardTimes>).phone ?? null),
           },
         ];
       }),
@@ -351,10 +381,11 @@ export class BoardSessions {
       "SELECT times FROM board_sessions WHERE id = ?",
       id,
     );
+    const { phone: _, ...took } = (times === null ? {} : JSON.parse(times)) as Omit<BoardTimes, "session">;
     return {
       places: Object.fromEntries(places.map((p) => [p.picture, p.place])),
       marks: this.marksOf(id),
-      times: times === null ? null : (JSON.parse(times) as SessionDetails["times"]),
+      times: times === null ? null : took,
     };
   }
 

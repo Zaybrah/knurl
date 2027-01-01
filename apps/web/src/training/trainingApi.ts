@@ -1,3 +1,4 @@
+import type { BoardPhone } from "@knurl/protocol/board-session";
 import type { Told, TrainingReason } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
 
@@ -72,8 +73,11 @@ export interface TrainingEvening {
   /** Not of the owner's phones. `use`: what he chose for it after looking at it. */
   visitors?: true;
   use?: Use;
-  /** Somebody sent pictures of their own board. `thrown`: turns with pictures. `before`: this board was sent before. */
-  session?: { photos: number; thrown: number; before: boolean };
+  /**
+   * Somebody sent pictures of their own board. `thrown`: turns with pictures. `before`: this board was sent before.
+   * `phone`: on what kind. "old": the yes was to a text that didn't name that. Null: nothing came in about it.
+   */
+  session?: { photos: number; thrown: number; before: boolean; phone?: BoardPhone | "old" | null };
   /**
    * What somebody else than the owner said yes to. `ai`: the companies that were named before it, `all`: for all there is of
    * theirs, and `own`: some of it is from a phone that the owner turned on himself. Absent when all of it is.

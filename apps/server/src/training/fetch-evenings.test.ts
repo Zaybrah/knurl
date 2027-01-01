@@ -655,6 +655,28 @@ it("goes on with the others when one evening fails, follows deletes first, and s
   expect(s.folders()).toHaveLength(2);
 });
 
+it("leaves an evening on the server that somebody wants to skip, and follows one that is here already", async () => {
+  const s = await ready();
+  await s.send(s.b.key, { room: "OTHER2", game: "g_other" });
+  s.clock.now += 7 * HOUR;
+  const other = (await s.overview()).evenings.find((e) => e.id !== s.id)!.id;
+  const said = await s.fetchAll({ skip: [other] });
+  expect(said.filter((line) => line.includes("skipped"))).toEqual([expect.stringContaining(other)]);
+  expect(s.folders()).toEqual([`training/2026-12-23-${s.id}`]);
+  expect((await s.overview()).evenings.find((e) => e.id === other)!.downloaded).toBe("no");
+  // What somebody deleted goes, also from the one that is here.
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${s.a.key}`);
+  await s.fetchAll({ skip: [`2026-12-23-${s.id}`, other] });
+  expect(readdirSync(join(s.to, s.folders()[0]!)).filter((name) => /-A-/.test(name))).toHaveLength(1);
+  // Nothing at all is fetched when it isn't clear what to skip.
+  await expect(s.fetchAll({ skip: [other.slice(1)] })).rejects.toThrow("isn't an evening");
+  await expect(s.fetchAll({ skip: ["0123456789ab"] })).rejects.toThrow("There is no evening 0123456789ab");
+  expect(s.folders()).toHaveLength(1);
+  // One that is deleted on the server meanwhile is no mistake.
+  await s.owner("DELETE", `/evenings/${other}`);
+  expect(await s.fetchAll({ skip: [other] })).toEqual(["Nothing new."]);
+});
+
 it("has a name for the 27th phone", async () => {
   const s = await ready();
   for (let n = 0; n < 25; n++) await s.send((await s.addPhone()).key, { age: 7 * HOUR });
@@ -683,4 +705,6 @@ it("runs from the command line, with the code from a file", async () => {
   const to = join(s.to, "evenings");
   expect(await run("--server", s.server, "--code-file", codeFile, "--to", to)).toMatch(/2 games.*\n1 new or changed/);
   expect(await run("--server", s.server)).toMatch(/^1 It takes --server/m);
+  const held = ["--server", s.server, "--code-file", codeFile, "--to", join(s.to, "held")];
+  expect(await run(...held, "--skip", s.id)).toMatch(/skipped.*\nNothing new/);
 });
