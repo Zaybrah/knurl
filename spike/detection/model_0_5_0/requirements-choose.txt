@@ -1,0 +1,12 @@
+# Python 3.12.10 on Windows, without a video card. The PC that exported the rounds and chose one of them.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0+cpu
+torchvision==0.29.2+cpu
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+onnx==1.24.0
+onnxruntime==1.32.0
+onnxscript==0.7.2

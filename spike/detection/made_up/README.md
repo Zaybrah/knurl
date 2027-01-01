@@ -1,6 +1,6 @@
 # Pictures of made-up boards
 
-Model 0.2.0 is trained on DeepDarts and on 6,500 of these, and 0.3.0 and 0.4.0 on 50,000 more (see [below](#worn-cracked-and-empty-boards)). Model 0.4.0 also learned from [photos of real boards](../real_boards). Everything in them is made by these scripts: the boards, the darts, the walls and the light. There are no textures, 3D models or photos from others in them. The letters are drawn with the typefaces that come with Windows, so `gen.py` needs Windows, or other paths in `FONTS`.
+Model 0.2.0 is trained on DeepDarts and on 6,500 of these, and 0.3.0 and 0.4.0 on 50,000 more (see [below](#worn-cracked-and-empty-boards)). Model 0.4.0 also learned from [photos of real boards](../real_boards). Everything in them is made by these scripts: the boards, the darts, the walls and the light. There are no textures, 3D models or photos from others in them. The letters are drawn with the typefaces that come with Windows, so `gen.py` needs Windows, or other paths in `FONTS`. How 0.5.0 was made, from the pictures to the chosen round, is in [model_0_5_0](../model_0_5_0).
 
 The pictures themselves are not in git. They go to the folder in `KNURL_MADE_UP`, by default `knurl-work/synth` next to the repository.
 
