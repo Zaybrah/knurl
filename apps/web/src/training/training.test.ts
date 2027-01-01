@@ -3,6 +3,7 @@ import { askTraining, TrainingError, trainingExists, type TrainingEvening } from
 import { countWholeView, savedKey, saveKey } from "./phone";
 import {
   codeProblem,
+  dartsLinkDay,
   diskText,
   eveningMeta,
   eveningTitle,
@@ -15,6 +16,8 @@ import {
   pictures,
   question,
   scoreText,
+  sessionsRoomText,
+  sessionsText,
   spaceText,
   storageWarning,
   testPhonesText,
@@ -48,6 +51,30 @@ describe("the words on the page", () => {
       line: "184 pictures · 37 MB · phones A, B and C",
       download: "Changed since the last download",
     });
+  });
+
+  it("says of a board session what was sent and how many darts were pointed out", () => {
+    const session = { photos: 4, thrown: 12, turns: 11, darts: 33, before: false };
+    const sent = { ...evening, visitors: true as const, phones: [7], session };
+    expect(eveningTitle(sent, NOW)).toBe("Board session, Wed 23 December, 20:00");
+    expect(eveningMeta(sent).line).toBe("4 photos · 33 of 36 darts pointed out · 37 MB · phone A");
+    const begun = { photos: 1, thrown: 0, turns: 0, darts: 0, before: true };
+    expect(eveningMeta({ ...sent, session: begun, going: true }).line).toBe(
+      "1 photo · 37 MB · phone A · sent this board before · still going",
+    );
+  });
+
+  it("says of the link for everybody until when it works and how far the sessions are", () => {
+    expect(dartsLinkDay(at(31, 23), NOW)).toBe("Thu 31 December");
+    const link = { token: "x", until: 0, most: 30, used: 9, complete: 5, unfinished: 1, busy: 1, nothing: 2 };
+    expect(sessionsText(link)).toBe("5 complete · 1 without all darts pointed out · 1 busy · 2 sent nothing");
+    expect(sessionsText({ ...link, complete: 0, unfinished: 0, busy: 0, nothing: 0 })).toBe("");
+  });
+
+  it("says when more sessions are chosen than fit on the server", () => {
+    expect(sessionsRoomText(100, 4e9)).toBeNull();
+    expect(sessionsRoomText(100, 800e6)).toContain("room for about 44 sessions now");
+    expect(sessionsRoomText(1, 1e6)).toContain("has no room for sessions now");
   });
 
   it("says which phones sent a log, once there is one", () => {
@@ -232,7 +259,7 @@ describe("the words on the page", () => {
   });
 
   it("says what an evening of visitors can't be used for, and asks when it's about more than that evening", () => {
-    const none = { use: "not-yet" as const, test: false, tests: [], trained: [] };
+    const none = { use: "not-yet" as const, test: false, tests: [], trained: [], marked: [], open: [] };
     const of = (visitors: object, phones = [4]) => ({ phones, visitors: { ...none, ...visitors } });
     const [one, two] = [of({}), of({}, [4, 9])];
     for (const use of ["not-yet", "training", "testing"] as const) expect(whyNotFor(use, one, NOW)).toBeNull();
@@ -251,6 +278,20 @@ describe("the words on the page", () => {
     expect(whyNotFor("training", chosen, NOW)).toBeNull();
     expect(askFor("training", chosen)).toBe(
       "Use this for training? Then phone A is no test any more. Its other evenings go back to Not yet. After the next download you can't change that back.",
+    );
+    const own = of({ tests: [4], marked: [4] });
+    expect(whyNotFor("training", own, NOW)).toBe(
+      "Phone A is one of your own, and only for testing, so nothing from it goes into a training. You can only change that under Your phones.",
+    );
+    // Also after For testing was chosen here: then the games on it would be trained on.
+    expect(whyNotFor("training", of({ use: "testing", tests: [4], marked: [4] }), NOW)).toBe(
+      whyNotFor("training", own, NOW),
+    );
+    expect([whyNotFor("testing", own, NOW), askFor("testing", own)]).toEqual([null, null]);
+    const open = of({ open: [4] });
+    expect(whyNotFor("training", open, NOW)).toBeNull();
+    expect(whyNotFor("testing", open, NOW)).toBe(
+      'Phone A is one of your own, and the games on it can be used for training. To use this for testing, first choose "Only for testing" under Your phones.',
     );
     const both = of({ tests: [4], trained: [{ phone: 9, at: at(3, 20) }] }, [4, 9]);
     expect(whyNotFor("training", both, NOW)).toBe("Phone A is for testing, so nothing from it goes into a training.");

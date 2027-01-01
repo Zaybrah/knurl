@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { addressKey, homeKey } from "../address";
 import type { Hub } from "../hub";
+import { boardSessionRoutes } from "./board-session-routes";
 import { clearCookie, giveCookie, isOwnPage, keyInCookie } from "./cookie";
 import { exportEntries, USES } from "./export";
 import { cleanJpeg } from "./jpeg";
@@ -183,6 +184,44 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       (_req, body, parsed) => parsed(null, body),
     );
 
+    /** Of what comes from others: not too much at once, nor in a day. Otherwise it says so. */
+    const hasRoomToday = (req: FastifyRequest, reply: FastifyReply): boolean => {
+      const [address, home] = [addressKey(req.ip), homeKey(req.ip)];
+      const { files, bytes } = visitors;
+      if (files.count(address) >= VISITOR_FILES_PER_MINUTE) {
+        void tooMany(reply, files.left(address), "Too much at once");
+        return false;
+      }
+      for (const [whose, most] of [
+        [phoneOf(req), perDay.phone],
+        [home, perDay.address],
+        [ALL, perDay.all],
+      ] as const)
+        if (bytes.count(whose) >= most) {
+          void tooMany(reply, bytes.left(whose), "Enough for today");
+          return false;
+        }
+      files.add(address);
+      return true;
+    };
+    const cameToday = (req: FastifyRequest, size: number) => {
+      for (const whose of [phoneOf(req), homeKey(req.ip), ALL]) visitors.bytes.add(whose, size);
+    };
+    const mayBeNew = (req: FastifyRequest, reply: FastifyReply): boolean => {
+      for (const [whose, most] of [
+        [homeKey(req.ip), NEW_VISITORS_PER_DAY.address],
+        [ALL, NEW_VISITORS_PER_DAY.all],
+      ] as const)
+        if (visitors.phones.count(whose) >= most) {
+          void tooMany(reply, visitors.phones.left(whose), "Enough new phones for today");
+          return false;
+        }
+      return true;
+    };
+    const isNewToday = (req: FastifyRequest) => {
+      for (const whose of [homeKey(req.ip), ALL]) visitors.phones.add(whose);
+    };
+
     // Before the file itself is read, so that nobody else can make the server take one in.
     const mayUpload = (what: keyof typeof limits) => async (req: FastifyRequest, reply: FastifyReply) => {
       await withKey(req, reply);
@@ -190,17 +229,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       const phone = phoneOf(req);
       if (store.isVisitor(phone)) {
         if (!asks) return reply.code(403).send({ error: "This server takes nothing from visitors now" });
-        const [address, home] = [addressKey(req.ip), homeKey(req.ip)];
-        const { files, bytes } = visitors;
-        if (files.count(address) >= VISITOR_FILES_PER_MINUTE)
-          return tooMany(reply, files.left(address), "Too much at once");
-        for (const [whose, most] of [
-          [phone, perDay.phone],
-          [home, perDay.address],
-          [ALL, perDay.all],
-        ] as const)
-          if (bytes.count(whose) >= most) return tooMany(reply, bytes.left(whose), "Enough for today");
-        files.add(address);
+        if (!hasRoomToday(req, reply)) return;
       }
       const { minute, day, of } = limits[what];
       if (day.count(phone) >= of[1]) return tooMany(reply, day.left(phone), `Enough ${what} for today`);
@@ -223,7 +252,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       if (saved !== "saved") return reply.code(507).send({ error: "No room for more", storage: saved });
       limits[what].day.add(phoneOf(req));
       const { link, visitor } = store.known(credential(req, "Bearer")!) ?? {};
-      if (visitor) for (const whose of [phoneOf(req), homeKey(req.ip), ALL]) visitors.bytes.add(whose, size);
+      if (visitor) cameToday(req, size);
       if (link || visitor) giveCookie(reply, credential(req, "Bearer")!, age);
       return reply.code(201).send({ deletes });
     };
@@ -321,19 +350,12 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
         return reply.code(409).send({ error: "Only for a phone that is a camera in that room now" });
       const storage = await store.storage(true);
       if (storage !== "ok") return reply.code(507).send({ error: "No room for more", storage });
-      const address = homeKey(req.ip);
-      if (store.known(key) === null)
-        for (const [whose, most] of [
-          [address, NEW_VISITORS_PER_DAY.address],
-          [ALL, NEW_VISITORS_PER_DAY.all],
-        ] as const)
-          if (visitors.phones.count(whose) >= most)
-            return tooMany(reply, visitors.phones.left(whose), "Enough new phones for today");
+      if (store.known(key) === null && !mayBeNew(req, reply)) return reply;
       const added = store.addVisitor(key, room.toUpperCase());
       if (added === "no") return reply.code(403).send({ error: "The owner of this server decides about this phone" });
       if (added === "enough") return tooMany(reply, DAY / 1000, "Enough rooms for today");
       const { isNew, ...phone } = added;
-      if (isNew) for (const whose of [address, ALL]) visitors.phones.add(whose);
+      if (isNew) isNewToday(req);
       giveCookie(reply, key);
       return reply.code(201).send(phone);
     });
@@ -362,6 +384,7 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
     app.get("/", { onRequest: withCode }, async () => {
       const phones = store.phones();
       const evenings = store.evenings(true);
+      const dartsLink = store.sessions.link();
       const ofVisitors = phones.filter((p) => p.visitor);
       return {
         ...store.usage(),
@@ -371,6 +394,8 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
         gone: store.goneEvenings(),
         phones: phones.filter((p) => !p.visitor),
         link: store.link(),
+        dartsLink: dartsLink && { ...dartsLink, ...store.sessions.progress() },
+        dartsRoom: store.sessions.room(),
         // Apart, so that a script or a page from before this never takes one for the owner's.
         ...((asks || evenings.length + ofVisitors.length > 0) && {
           visitors: { ...store.usage(true), asks, evenings, phones: ofVisitors },
@@ -436,14 +461,16 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
     app.get<{ Params: { id: string } }>("/evenings/:id", { onRequest: withCode }, (req, reply) => {
       const evening = store.evening(req.params.id);
       if (!evening) return reply.code(404).send({ error: "Evening not found" });
-      const { pictures, logs, ...rest } = evening;
+      const { pictures, logs, session, ...rest } = evening;
       return reply.send({
         ...rest,
         version: store.versionOf(evening.id),
+        ...(session && { session: { before: session.before, marks: session.marks, times: session.times } }),
         /** The phones that have one. */
         logs: [...new Set(logs.map((l) => l.phone))],
         pictures: pictures.map(({ id, phone, game, turn, dart, why, takenAt, board }) => {
-          return { id, phone, game, turn, dart, why, takenAt, whole: board === null };
+          const place = evening.session?.places[id];
+          return { id, phone, game, turn, dart, why, takenAt, whole: board === null, ...(place && { place }) };
         }),
       });
     });
@@ -451,6 +478,21 @@ export function trainingRoutes({ store, now, hub, asks, perDay = VISITOR_BYTES_P
       const file = await store.file(req.params.id);
       if (!file) return reply.code(404).send({ error: "Picture not found" });
       return reply.type("image/jpeg").header("x-content-type-options", "nosniff").send(file);
+    });
+
+    boardSessionRoutes(app, {
+      ...{
+        store,
+        now,
+        withCode,
+        withPhone: withKey,
+        tooMany,
+        phoneOf,
+        credential,
+        counter: () => counter(MINUTE, now),
+      },
+      withKey: inTurn(withKey, "ask"),
+      withAnyKey: inTurn(withAnyKey, "delete"),
     });
 
     const link = (evening?: string) => (req: FastifyRequest, reply: FastifyReply) => {

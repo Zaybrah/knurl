@@ -184,7 +184,7 @@ To train the camera model on your own board, phones that you choose can save pic
 
 ### Ask everybody
 
-`TRAINING_ASK=true`, off by default. The camera page then asks each phone whether its pictures may be used to train and test the camera. Nothing is sent before a yes or after a no. A phone that says yes gets a cookie with its own key, so that it can delete its pictures later.
+`TRAINING_ASK=true`, off by default. The camera page then asks each phone whether its pictures may be used to train and test the camera. No pictures or logs are sent before a yes or after a no. A phone that says yes gets a cookie with its own key, so that it can delete its pictures later.
 
 - **It needs `TRAINING_CODE`.** Keep that one when you turn asking off again: without it nobody can look at what was sent, and those phones can't delete it any more.
 - **Tell the people who play on your server how they can reach you** when they are in a picture.
@@ -195,8 +195,11 @@ To train the camera model on your own board, phones that you choose can save pic
   - **For testing is for the whole phone:** nothing from it goes into a training any more, because its other evenings are of the same board. It's only possible as long as nothing of that phone was downloaded for training. Knurl can't see that two phones look at the same board, so check that yourself before a test.
 - **When somebody asks you to delete a picture,** look for the day and the time: the page shows until when each evening was, and the time of each picture.
 - **They are deleted after a year,** also from the copies that the script below fetched, the next time it runs.
-- **How much room:** at most `TRAINING_VISITORS_MAX_MB` (1,000) together, apart from `TRAINING_MAX_MB`. A phone can send 250 MB a day, a home 400 MB and all of them together 600 MB. When it's full, the page doesn't ask, and scoring goes on.
+- **How much room:** at most `TRAINING_VISITORS_MAX_MB` (1,000) together, apart from `TRAINING_MAX_MB`. A phone can send 250 MB a day, a home 400 MB and all of them together 600 MB. When it's full, the page doesn't ask, and scoring goes on. Board sessions don't count for the limits of a day, because a whole club can send from one address. They get at most four fifths of this room, so they never stop a visitor from saving pictures in games.
 - **Going back to a version from before this:** that one counts them towards `TRAINING_MAX_MB`, so set that higher meanwhile, or your own phones may stop saving. It keeps them in `test-only`. A version that has visitors but not yet "For testing" keeps what is for testing in `visitors`, and doesn't let you tick it for training. Did you turn on a visitor's phone with the code while that version ran? Then enter the code on it once more after going forward again. Otherwise what it sends still counts as a visitor's.
+- **Going back to a version from before board sessions** (pictures that people send of their own board, without a game): it shows, downloads and deletes them as evenings of visitors. Its download doesn't have what people pointed out, or which picture is which. Nothing of that is lost: it's there again after going forward, also in a new download.
+
+**Does a web page get a sharp picture from your phone's camera?** Open `/camera-test` on that phone. It says how large and how sharp the picture is, and sends nothing. Nothing links to this page.
 
 ### Fetching them with a script
 

@@ -73,6 +73,8 @@ const KINDS = ["training", "test-only", "visitors"] as const;
 const ALLOWED = { training: "visitors-allowed.txt", "test-only": "visitors-test.txt" } as const;
 /** With a line for each file, and the phone that it is from. */
 const LISTS = ["pictures.jsonl", "logs.jsonl"] as const;
+/** Only of a board session: one phone, so they go where that one goes. */
+const SESSION_LISTS = ["session.jsonl", "marks.jsonl"] as const;
 /** In both folders of an evening that is partly only for testing: which phone is where. */
 const SPLIT_FILE = "split.jsonl";
 const letter = (i: number): string =>
@@ -456,6 +458,8 @@ async function toTestOnly(
       );
     }
     await write(`${to}/visits.jsonl`, await read(`${from}/visits.jsonl`));
+    for (const list of SESSION_LISTS)
+      if (existsSync(join(folder, from, list))) await write(`${to}/${list}`, await read(`${from}/${list}`));
     const rest = (await readdir(join(folder, from))).filter((name) => /\.jpg$|^log-/.test(name));
     if (rest.length === 0) {
       await rm(join(folder, from), { recursive: true });
@@ -541,7 +545,10 @@ function lineOf(when: string, files: Map<string, Buffer>): string {
       return `phone ${name}: ${many(p.pictures, "picture")}, ${logs}, ${[...p.kinds].join(" and ")}`;
     });
   const isSplit = [...files.keys()].some((name) => name.endsWith(`/${SPLIT_FILE}`));
-  return [when, many(games.size, "game"), ...each, ...(isSplit ? [SPLIT] : [])].join(" · ");
+  const isSession = [...files.keys()].some((name) => name.endsWith("/session.jsonl"));
+  return [when, isSession ? "board session" : many(games.size, "game"), ...each, ...(isSplit ? [SPLIT] : [])].join(
+    " · ",
+  );
 }
 
 /** Reads a ZIP of this server, in which nothing is compressed. Fails when it isn't whole. */

@@ -24,7 +24,7 @@ import { summarisePlayer } from "./stats";
 import { GameFactsCache } from "./summaries";
 import type { GameRecord, Store } from "./store";
 import { trainingRoutes } from "./training/routes";
-import { hasTraining, inPlace, TrainingStore, type TrainingOptions } from "./training/training-store";
+import { asksVisitors, hasTraining, inPlace, TrainingStore, type TrainingOptions } from "./training/training-store";
 
 export interface AppOptions {
   store: Store;
@@ -114,7 +114,7 @@ export async function buildApp(o: AppOptions) {
     video: o.cameraOnTv ?? false,
     asksPictures: () =>
       orElse(null, () =>
-        training && o.training?.code !== undefined && o.training.visitors
+        training && o.training?.code !== undefined && asksVisitors(o.training)
           ? { room: training.hasRoomForVisitors() }
           : null,
       ),
@@ -427,7 +427,7 @@ export async function buildApp(o: AppOptions) {
     await app.register(
       trainingRoutes({
         ...{ store: training, now, hub },
-        asks: o.training.visitors !== undefined,
+        asks: asksVisitors(o.training),
         perDay: o.training.visitors?.perDay,
       }),
       { prefix: "/api/training" },

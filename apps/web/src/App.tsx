@@ -19,6 +19,7 @@ import { TwoHomes } from "./screens/TwoHomes";
 const Training = lazy(() => import("./screens/Training"));
 /** Only on a phone that is turned on with a link. */
 const TrainingPhone = lazy(() => import("./screens/TrainingPhone"));
+const CameraTest = lazy(() => import("./screens/CameraTest"));
 
 export function App() {
   return (
@@ -38,6 +39,13 @@ export function App() {
         {() => (
           <Suspense fallback={<main className="phone" aria-busy="true" />}>
             <TrainingPhone />
+          </Suspense>
+        )}
+      </Route>
+      <Route path="/camera-test">
+        {() => (
+          <Suspense fallback={<main className="phone" aria-busy="true" />}>
+            <CameraTest />
           </Suspense>
         )}
       </Route>

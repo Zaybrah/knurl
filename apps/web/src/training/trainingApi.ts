@@ -17,8 +17,28 @@ export interface TrainingOverview {
    * the new camera model in it.
    */
   link: { until: number; tries: boolean } | null;
+  /** For everybody who wants to send pictures of their own board. The owner can see it again for as long as it works. */
+  dartsLink?: DartsLink | null;
+  /** How many bytes can still come in with that link, or with a new one. */
+  dartsRoom?: number;
   /** Only when this server asks visitors, or still has something of them. */
   visitors?: OfVisitors;
+}
+
+export interface DartsLink {
+  token: string;
+  until: number;
+  /** For how many sessions it is, and how many began. */
+  most: number;
+  used: number;
+  /**
+   * `unfinished`: without all darts pointed out. `busy`: they can still throw. `nothing`: there is nothing of it, and nothing
+   * can come any more.
+   */
+  complete: number;
+  unfinished: number;
+  busy: number;
+  nothing: number;
 }
 
 /** Visitors turned their phone on themselves, on the camera page. */
@@ -54,6 +74,11 @@ export interface TrainingEvening {
   /** Not of the owner's phones. `use`: what he chose for it after looking at it. */
   visitors?: true;
   use?: Use;
+  /**
+   * Somebody sent pictures of their own board. `thrown`: turns with pictures, `turns`: those of which the darts were pointed
+   * out, and `darts`: how many. `before`: this board was sent before.
+   */
+  session?: { photos: number; thrown: number; turns: number; darts: number; before: boolean };
   going: boolean;
   /** `changed`: a picture or a change of the score came after the last download. */
   downloaded: "yes" | "changed" | "no";
@@ -99,9 +124,17 @@ export interface EveningPictures {
   version: number;
   /**
    * Only for one of visitors. `test`: people scored by hand. `tests`: its phones that are for testing. `trained`: those
-   * of which something was downloaded for training, and when first.
+   * of which something was downloaded for training, and when first. The owner's own phones only change at the phone itself:
+   * `marked` are those that he keeps for testing, and `open` those that can be trained on.
    */
-  visitors?: { use: Use; test: boolean; tests: number[]; trained: { phone: number; at: number }[] };
+  visitors?: {
+    use: Use;
+    test: boolean;
+    tests: number[];
+    trained: { phone: number; at: number }[];
+    marked: number[];
+    open: number[];
+  };
   testOnly: boolean;
   /** Their numbers, in the order in which they are called A, B and so on. */
   phones: number[];

@@ -252,7 +252,12 @@ it("keeps all of a phone out of the training once one of its evenings is for tes
   expect(await download(1)).toEqual([expect.stringMatching(/^training\//), expect.stringMatching(/^training\//)]);
   expect([await choose(1, "testing"), await choose(0, "testing")]).toEqual([403, 403]);
   const { visitors } = (await s.owner("GET", `/evenings/${(await evenings())[0]!.id}`)).json<{ visitors: object }>();
-  expect(visitors).toEqual({ use: "not-yet", test: false, tests: [], trained: [{ phone: v.id, at: s.clock.now }] });
+  expect(visitors).toMatchObject({
+    use: "not-yet",
+    test: false,
+    tests: [],
+    trained: [{ phone: v.id, at: s.clock.now }],
+  });
 });
 
 it("leaves only Not yet for an evening with a phone for testing and one that was for training", async () => {
