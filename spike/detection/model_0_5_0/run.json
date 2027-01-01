@@ -1,0 +1,8 @@
+{
+  "Also": "train,train2,train,train2,train3,side1,side2,side3,side4,side5,wside1,wside2,wside3,wside4,wside5,wside1,wside2,wside3,wside4,wside5,grey1,grey1,pairs1,pairs2,pairs1,pairs2,pairs1,pairs2,pairs1,pairs2,pairs1,pairs2",
+  "EpochSize": 7936,
+  "MadeShare": 0.4608,
+  "BoardShare": 0.1707,
+  "BoardSets": "real1-train,real3,pairsr",
+  "ChooseAlso": "real1-choose,side-choose"
+}

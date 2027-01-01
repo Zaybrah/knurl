@@ -6,3 +6,5 @@ test-results/
 docs/research/
 # Generated from the zod schemas (pnpm --filter @knurl/protocol schema); a test checks they match.
 packages/protocol/schema/
+# Measured points, on one line: thousands of lines otherwise.
+spike/detection/model_0_5_0/photos/

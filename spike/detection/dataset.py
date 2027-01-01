@@ -38,9 +38,11 @@ def load_split(labels_path, dataset, split):
     return df[df.img_folder.isin(SPLITS[dataset][split])].reset_index(drop=True)
 
 
-def random_turn(rng):
-    """How far a board is turned in the picture, in degrees: mostly a little, often up to 45, and sometimes any angle."""
+def random_turn(rng, most=180):
+    """How far a board is turned in the picture, in degrees: mostly a little, often up to 45, and sometimes any angle (`most`)."""
     kind = rng.uniform()
+    if most <= 45:
+        return rng.uniform(-10, 10) if kind < 0.6 else rng.uniform(-most, most)
     return rng.uniform(-10, 10) if kind < 0.6 else rng.uniform(-45, 45) if kind < 0.9 else rng.uniform(-180, 180)
 
 
@@ -52,9 +54,9 @@ def upright(xy):
     return np.array([[c, s, x - c * x - s * y], [-s, c, y + s * x - c * y], [0, 0, 1]])
 
 
-def random_homography(size, rng, turned=False):
+def random_homography(size, rng, turned=False, most=180):
     c = size / 2.0
-    ang = math.radians(random_turn(rng) if turned else rng.uniform(-10, 10))
+    ang = math.radians(random_turn(rng, most) if turned else rng.uniform(-10, 10))
     s = math.exp(rng.uniform(math.log(0.75), math.log(1.15)))
     tx, ty = rng.uniform(-0.07, 0.07, 2) * size
     a = np.array([[s * math.cos(ang), -s * math.sin(ang), 0], [s * math.sin(ang), s * math.cos(ang), 0], [0, 0, 1]])
@@ -209,6 +211,8 @@ class DartsDataset(Dataset):
     def __init__(self, df, img_root, size=512, stride=4, train=False, sigma=1.5, seed=0, tiles=None, turned=False):
         self.tiles = tiles
         self.turned = turned
+        self.most = 180  # with `turned`: how far at most, in degrees
+        self.straight = ()  # sets whose boards never hang far turned, because their numbers can't be read
         self.upright = False  # put every board upright first, also when it hangs turned in the photo
         self.places = None  # {picture: places on its darts (0 to 1)}; {} for photos of which nobody knows them
         self.df = df
@@ -245,7 +249,8 @@ class DartsDataset(Dataset):
         if self.upright:
             m = m @ upright(xy)
         if self.train:
-            m = random_homography(self.size, rng, self.turned) @ m
+            turned = self.turned and self.df.iloc[i].img_folder not in self.straight
+            m = random_homography(self.size, rng, turned, self.most) @ m
         border = tuple(int(v) for v in rng.integers(0, 256, 3)) if self.train else (0, 0, 0)
         img = cv2.warpPerspective(img, m, (self.size, self.size), flags=cv2.INTER_AREA if not self.train else cv2.INTER_LINEAR,
                                   borderMode=cv2.BORDER_CONSTANT, borderValue=border)
