@@ -450,17 +450,17 @@ function Turn({ turns, turn, of, onAgain }: { turns: Turns; turn: number; of: nu
     return (
       <div className="send-turn">
         {top}
-        <h1 className="send-turn__lost" role="alert">
-          Board not in view
-        </h1>
+        <div role="alert">
+          <h1 className="send-turn__lost">Board not in view</h1>
+        </div>
       </div>
     );
   if (state.is === "stopped")
     return (
       <div className="send-turn">
-        <h1 className="send-turn__out-first" role="alert">
-          The camera stopped
-        </h1>
+        <div role="alert">
+          <h1 className="send-turn__out-first">The camera stopped</h1>
+        </div>
         <p>The pictures so far are kept.</p>
         <Button onClick={onAgain}>Start the camera again</Button>
       </div>
@@ -469,9 +469,9 @@ function Turn({ turns, turn, of, onAgain }: { turns: Turns; turn: number; of: nu
     return (
       <div className="send-turn">
         {top}
-        <h1 className="send-turn__out-first" role="status">
-          Take the darts out first
-        </h1>
+        <div role="status">
+          <h1 className="send-turn__out-first">Take the darts out first</h1>
+        </div>
         {state.broke && (
           <p>
             {state.broke === "kept"
