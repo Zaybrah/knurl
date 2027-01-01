@@ -14,6 +14,7 @@ a = sys.argv[sys.argv.index("--") + 1:]
 kind, engine, first, last = a[0], a[1], int(a[2]), int(a[3])
 until = a[4] if len(a) > 4 else None
 SIDE, MM = 800, .01
+KEEP = float(os.environ.get("KNURL_KEEP_GB", "30"))  # stops when less than this is free on the disk
 os.makedirs(W + kind + "/raw", exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -93,7 +94,7 @@ def dart(d):
     turn = Vector((0, 0, 1)).rotation_difference(axis).to_matrix().to_4x4()
     M = Matrix.Translation((d["x"] * MM, d["y"] * MM, 0)) @ turn @ Matrix.Rotation(math.radians(d["roll"]), 4, "Z")
     z = d["point"] - d["depth"]
-    turned([(-d["depth"], .15), (0, .8), (3, 1.1), (z, 1.15)], material((.05, .05, .05) if d["point_dark"] else (.6, .6, .6), metal=.9, rough=.35), M, 12)
+    turned([(-d["depth"], .15), (0, .8), (3, 1.1), (z, 1.15)], material(tuple(d["point_col"]) if "point_col" in d else (.05, .05, .05) if d["point_dark"] else (.6, .6, .6), metal=.9, rough=.35), M, 12)
     n, L, R = 40, d["barrel"], d["barrel_r"]; prof = []
     for k in range(n + 1):
         t = k / n; r = {"straight": min(1, .62 + t * 6, .7 + (1 - t) * 5), "bomb": .62 + .38 * math.sin(math.pi * min(1, .12 + t * .95)), "torpedo": min(1, .6 + t * 3) * (1 - .3 * max(0, t - .3))}[d["taper"]]
@@ -171,9 +172,9 @@ for s in scenes:
     if until:
         h, m = map(int, until.split(":")); now = datetime.datetime.now()
         if (now.hour * 60 + now.minute - h * 60 - m) % 1440 < 720: print("STOP: it is", until); break
-    if shutil.disk_usage(W).free < 30e9: print("STOP: less than 30 GB free"); break
+    if shutil.disk_usage(W).free < KEEP * 1e9: print(f"STOP: less than {KEEP:g} GB free"); break
     xy = build(s); S.render.filepath = png; lost = render(); dim += lost
-    json.dump({"xy": xy, "scene": {k: s[k] for k in ("tilt", "side", "dist", "light", "seed")}, "shadows_missing": lost}, open(lab + ".tmp", "w")); os.replace(lab + ".tmp", lab)
+    json.dump({"xy": xy, "scene": {k: s[k] for k in ("tilt", "side", "dist", "light", "seed", "dark") if k in s}, "shadows_missing": lost}, open(lab + ".tmp", "w")); os.replace(lab + ".tmp", lab)
     made += 1
     if made % 25 == 0 or made < 4: print(f"MADE {made} {(time.time() - t0) / made:.2f} s each", flush=True)
 print("DONE", made, f"{(time.time() - t0) / max(1, made):.2f} s each, {dim} with missing shadows", flush=True)

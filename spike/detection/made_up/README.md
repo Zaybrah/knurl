@@ -62,3 +62,25 @@ python train.py ... --weigh_darts 4                      # or -WeighDarts 4 for 
 - `on_darts.py` needs the `scenes.json` of the pictures, and stops when it doesn't belong to them.
 - DeepDarts photos have no such places, because nobody marked them.
 - Without `--weigh_darts` the training is the same as before, to the last bit. Whether the weight helps hasn't been measured yet.
+
+## Other number rings
+
+A model that learns boards at any angle has to read the numbers. The boards above always have numbers of the same size in the same place, and then it loses real boards with small numbers and large letters beside them. `--rings` makes others:
+
+```powershell
+python made_up/gen.py train 100 2000 8281 --name rings1 --worn --rings mixed   # small on tabs, at the edge, printed, level, coloured
+python made_up/gen.py train 60 1200 8291 --name blank1 --worn --rings blank    # numbers that can't be read, or none
+python train.py ... --turned --turned_most 45 --straight_sets blank1           # or -Turned -TurnedMost 45 -StraightSets blank1 for night.ps1
+```
+
+- Boards without readable numbers never turn more than 10 degrees in the training: further than 18 degrees nobody can say where the 20 is, because the colours repeat every 36 degrees.
+- A set can be named more than once in `--made_sets`, to see its pictures more often.
+- Without `--rings` the boards are the same as before.
+
+## From the side, with a lamp from the side
+
+`gen.py ... --side` makes pictures as in a real game: the phone 30 to 50 degrees to the left or right of the board, one lamp from the side with long shadows, half of the time dark darts, often with a gold point, and darts close together. 1 in 8 of the pictures with darts is as dark and noisy as in a badly lit room. Without the option the pictures are the same as before.
+
+`KNURL_KEEP_GB` says how much disk space `render.py` and `real_boards/make.py` leave free. Without it that is 30 and 20 GB.
+
+`gen.py ... --grey` makes boards that lay outside for years: grey instead of black, also around the double ring, with pale rings that are gone in places, on grass, leaves or gravel. A set of those, with `choose_steady.py --each`, keeps out a round that no longer finds such boards.

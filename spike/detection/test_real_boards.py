@@ -23,6 +23,15 @@ MM = calibration_points_mm()
 CAL = MM * 1.5 + 320
 
 
+def test_no_set_may_lose_boards_when_every_set_counts():
+    """Two sets: round 1 has more darts, but loses 5% of the boards of the second set. Together that is under 1%."""
+    each = {0: [(400, 40, 30, 2000, 0, 2000), (90, 5, 5, 200, 0, 200)], 1: [(440, 40, 30, 2000, 0, 2000), (95, 5, 5, 190, 0, 200)]}
+    found = {e: tuple(map(sum, zip(*v))) for e, v in each.items()}
+    assert choose(found) == 1 and choose(found, each) == 0
+    assert choose(found, each, [.01, .06]) == 1, "a set of hard boards can have its own limit"
+    assert choose({1: found[1]}, {1: each[1]}) is None and choose({1: found[1]}) == 1, "no name when every round is out"
+
+
 def test_without_turned_the_random_views_are_the_same():
     """The first number drawn is the angle, as it was."""
     for seed in range(20):
@@ -140,6 +149,20 @@ def test_boards_are_put_upright():
                 if 12 < x < 628 and 12 < y < 628:
                     g = img.numpy().mean(0)
                     assert g[int(y) - 2:int(y) + 3, int(x) - 2:int(x) + 3].mean() > np.median(g), "the label turns with the picture"
+
+
+def test_how_far_and_which_sets_turn():
+    rng = np.random.default_rng(2)
+    a = np.abs([random_turn(rng, 45) for _ in range(20000)])
+    assert a.max() <= 45 and abs((a > 10).mean() - 0.4 * 35 / 45) < 0.01
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(d + "/a"), os.makedirs(d + "/b")
+        cv2.imwrite(d + "/a/x.png", np.zeros((640, 640, 3), np.uint8)), cv2.imwrite(d + "/b/x.png", np.zeros((640, 640, 3), np.uint8))
+        ds = DartsDataset(pd.DataFrame([{"img_folder": f, "img_name": "x.png", "xy": (CAL / 640).tolist()} for f in "ab"]), d, 640, train=True, turned=True)
+        ds.most, ds.straight = 45, ("b",)
+        torch.manual_seed(1)
+        far = [max(abs(math.degrees(math.atan2(*((p := ds[i][1]["xy"][:4].numpy())[0] - p[1])[[0]], -(p[0] - p[1])[1]))) for _ in range(60)) for i in (0, 1)]
+        assert far[0] > 35 and far[1] < 30, far
 
 
 def test_dividing_by_board():

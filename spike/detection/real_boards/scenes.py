@@ -1,12 +1,12 @@
 """Made-up darts in photos of real, empty boards: which photo, the camera, the light and the darts.
 
-usage: scenes.py <set> <number of pictures> <seed> [--backs backs] [--kind train|check]
+usage: scenes.py <set> <number of pictures> <seed> [--backs backs] [--kind train|check] [--empty 0.15]
 
 Reads <KNURL_REAL>/<backs>.json with the photos, and writes <KNURL_REAL>/<set>/scenes.json. That is the whole recipe: every
 picture has its own seed, so the pictures that make.py renders from it are fixed. `check` has other flight shapes, colours
 and words than `train`, for pictures to test with.
 """
-import argparse, functools, json, math, os, sys
+import argparse, functools, hashlib, json, math, os, sys
 import cv2
 import numpy as np
 
@@ -93,11 +93,11 @@ def light(im, cal):
 def shape(q): return np.stack([np.ones(len(q)), q[:, 0], q[:, 1], q[:, 0] ** 2, q[:, 0] * q[:, 1], q[:, 1] ** 2], 1)
 
 
-def scene(name, i, p, seed, kind):
+def scene(name, i, p, seed, kind, empty=EMPTY):
     g = Dice(seed, i, kind); rng, U, pick = g.rng, g.U, g.pick; cal = np.array(p["cal"], float); key = json.dumps({k: p[k] for k in ("im", "mm", "centre", "long")}); err, A, R, t = camera(key)
     bull = apply_h(homography(MM, cal), [[0, 0]])[0]; s = np.linalg.norm(cal - bull, axis=1).max() / .377 / U(.88, 1.1); x0, y0 = bull - s / 2 + np.array([U(-.03, .03), U(-.03, .03)]) * s; k = SIDE / s
     cal = (cal - [x0, y0]) * k; to = homography(MM, cal); eye = -R.T @ t; darts, look, lean = [], g.dart(), (U(-12, 12), U(-2, 22))
-    tight = rng.random() >= LOOSE; pts = [] if rng.random() < EMPTY else g.turn() if tight else g.loose(); wear = pick([U(.1, .5), U(.5, 1.2), U(1.2, 2.2)], [.35, .45, .2]); sway = 4 if tight else 8
+    tight = rng.random() >= LOOSE; pts = [] if rng.random() < empty else g.turn() if tight else g.loose(); wear = pick([U(.1, .5), U(.5, 1.2), U(1.2, 2.2)], [.35, .45, .2]); sway = 4 if tight else 8
     for q in pts:
         own = rng.random() >= .95; d = dict(g.dart() if own else look); d.update(x=q[0], y=q[1], yaw=lean[0] + float(rng.normal(0, sway)), pitch=lean[1] + float(rng.normal(0, sway)), roll=U(0, 90), depth=U(3, 9), print=len(darts) if own else 99, wear=int(rng.integers(1 << 31)))
         # Not one wing is quite flat or quite in its place: how far each bends, and in which way.
@@ -123,15 +123,24 @@ def files(s, p, out):
     return s
 
 
+def refuse_test_photos(P, folder):
+    """Photos that are only for testing never get a ring or a dart: <KNURL_REAL>/test-only.json has their SHA-256."""
+    if not os.path.exists(folder + "test-only.json"): return
+    never = {x["sha256"]: x["name"] for x in json.load(open(folder + "test-only.json", encoding="utf8"))}
+    bad = [never[h] for p in P if (h := hashlib.sha256(open(folder + p["file"], "rb").read()).hexdigest()) in never]
+    if bad: sys.exit(f"only for testing: {', '.join(bad)}")
+
+
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("set"); ap.add_argument("pictures", type=int); ap.add_argument("seed", type=int); ap.add_argument("--backs", default="backs"); ap.add_argument("--kind", default="train", choices=["train", "check"]); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("set"); ap.add_argument("pictures", type=int); ap.add_argument("seed", type=int); ap.add_argument("--backs", default="backs"); ap.add_argument("--kind", default="train", choices=["train", "check"]); ap.add_argument("--empty", type=float, default=EMPTY, help="the share of pictures without darts"); a = ap.parse_args()
     P = json.load(open(f"{W}{a.backs}.json", encoding="utf8")); every = [j for j, p in enumerate(P) for _ in range(p["pictures"])]
+    if a.kind == "train": refuse_test_photos(P, W)
     if a.pictures > len(every): sys.exit(f"at most {len(every)} pictures from these photos")
     # Mixed, so that any number from the start has every photo in its share.
     order = np.random.default_rng(a.seed).permutation(every)[:a.pictures]; out, again = [], 0
     for i, j in enumerate(order):
         for n in range(50):
-            s = scene(a.set, i, P[j], a.seed + n * 1000003, a.kind)
+            s = scene(a.set, i, P[j], a.seed + n * 1000003, a.kind, a.empty)
             if on_photo(s, P[j]): break
             again += 1
         else: sys.exit(f"{P[j]['id']}: no place for the darts")

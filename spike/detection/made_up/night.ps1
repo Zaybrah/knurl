@@ -21,6 +21,7 @@ param(
   [switch]$GradCheckpoint,
   [double]$WeighDarts = 0,                       # how many times a false tip on a made-up flight or barrel counts; 0: as anywhere
   [switch]$Turned,                               # turn 4 in 10 pictures further than 10 degrees
+  [int]$TurnedMost = 180, [string]$StraightSets = '',  # with -Turned: how far at most, and sets that stay within 10 degrees
   [string]$BoardSets = '', [double]$BoardShare = 0.15,  # sets of real_boards/make.py, and their share of a round
   [switch]$UprightBoards,                        # put the boards of -BoardSets upright first
   [double]$MadeShare = 0.45,
@@ -64,7 +65,7 @@ function Train([string[]]$extra, $kill) {
   if ($GradCheckpoint) { $a += '--grad_checkpoint' }
   if ($WeighDarts) { $a += '--weigh_darts', $WeighDarts.ToString([cultureinfo]::InvariantCulture) }
   $a += '--made_share', $MadeShare.ToString([cultureinfo]::InvariantCulture)
-  if ($Turned) { $a += '--turned' }
+  if ($Turned) { $a += '--turned', '--turned_most', $TurnedMost; if ($StraightSets) { $a += '--straight_sets', $StraightSets } }
   if ($BoardSets) { $a += '--board_sets', $BoardSets, '--board_share', $BoardShare.ToString([cultureinfo]::InvariantCulture) }
   if ($UprightBoards) { $a += '--upright_boards' }
   Log ('train ({0:n1} GB free) {1}' -f $free, ($extra -join ' '))

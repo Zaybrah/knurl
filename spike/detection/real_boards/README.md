@@ -37,6 +37,23 @@ The direction of the light can be measured beside the wires: each wire borders o
 
 `--turned` in `train.py` turns 4 in 10 pictures further than 10 degrees: 3 by up to 45, and 1 by any angle. Model 0.3.0 never saw a board turned by more than about 20 degrees, and puts a board that is turned further on the wrong wires. `made_up/turned.py` measures that, and `made_up/choose_steady.py` uses it to choose the round, together with the darts that drop out of sight.
 
+## Other number rings
+
+A model that learns turned boards has to read their numbers. `rings.py` lays made-up number rings over the photos: narrow numbers on tabs, with words and coloured marks beside them. They get the light, softness and grain of the photo, and the playing field stays as it is.
+
+```powershell
+python real_boards/rings.py real-rings 3 9901 --without id,id --shine --workers 8   # 3 rings for each photo
+python real_boards/scenes.py real2 4500 9902 --backs real-rings-shine --empty 0.3     # then as before: darts in those photos
+python real_boards/make.py real2 --backs real-rings-shine --device OPTIX --twin real2p --twin_backs real-rings --twin_empty 0.4
+python test_rings.py
+```
+
+- **`--shine`:** a second set of the same photos, with pieces of wire that are bent and shine. On an empty board a model can take those for a dart.
+- **`--twin`:** the same rendered darts, also in the photos without those wires. So two trainings can be compared without rendering twice.
+- **`--without`:** photos with something in front of the board. The ring would be drawn over it.
+- **Numbers that don't stand out in the finished photo** are drawn again, because a model can't learn to read them.
+- **Photos that are only for testing** never get a ring, and no darts for a training: `test-only.json` in `KNURL_REAL` lists their names and SHA-256.
+
 ## Only upright boards, and choosing the round on real boards
 
 A model that learns boards at any angle has to read their numbers, and then it can lose a board with numbers it doesn't know. Without `-Turned` it doesn't need them, but some boards hang turned in their photo. `-UprightBoards` puts those upright while training. The pictures themselves stay as they are.

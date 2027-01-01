@@ -76,6 +76,8 @@ def main():
     ap.add_argument("--made_check", default="check", help="the set to choose the epoch with")
     ap.add_argument("--fixed_share", action="store_true", help="exactly --made_share of every epoch is made up (needs --epoch_size)")
     ap.add_argument("--turned", action="store_true", help="turn 4 in 10 pictures further than 10 degrees: up to 45, and some to any angle")
+    ap.add_argument("--turned_most", type=int, default=180, help="with --turned: how far at most; 45 or less leaves out the pictures at any angle")
+    ap.add_argument("--straight_sets", default="", help="with --turned: sets whose boards still turn at most 10 degrees, because their numbers can't be read")
     ap.add_argument("--board_sets", default="", help="comma-separated sets of real_boards/make.py to train on as well")
     ap.add_argument("--board_share", type=float, default=0.15, help="their share of every epoch (needs --fixed_share)")
     ap.add_argument("--upright_boards", action="store_true", help="put the boards of --board_sets upright first: some hang turned in their photo")
@@ -136,8 +138,8 @@ def main():
         n_boards = len(boards)
         print(f"real boards {n_boards}, {args.board_share:.0%} of every epoch{', put upright first' if args.upright_boards else ''}", flush=True)
     for p in parts:
-        p.turned = args.turned
-    print("turned:", "6 in 10 up to 10 degrees, 3 up to 45, 1 any angle" if args.turned else "up to 10 degrees", flush=True)
+        p.turned, p.most, p.straight = args.turned, args.turned_most, tuple(x for x in args.straight_sets.split(",") if x)
+    print("turned:", ("6 in 10 up to 10 degrees, 3 up to 45, 1 any angle" if args.turned_most > 45 else f"6 in 10 up to 10 degrees, 4 up to {args.turned_most}") + (f"; at most 10: {args.straight_sets}" if args.straight_sets else "") if args.turned else "up to 10 degrees", flush=True)
     train_ds = ConcatDataset(parts)
     gen = torch.Generator() if args.save_every else None
     if args.fixed_share:
