@@ -442,10 +442,22 @@ function Late({ store }: { store: Store }) {
   );
 }
 
+/** When it can help: it also goes by itself after a while. */
+function TryAgain({ store }: { store: Store }) {
+  const { trouble } = useSyncExternalStore(store.subscribe, store.get);
+  if (trouble !== "offline" && trouble !== "refused") return null;
+  return <Button onClick={() => store.tryAgain()}>Try again now</Button>;
+}
+
 /** Only when something is wrong. */
 function Sending({ store }: { store: Store }) {
   const { trouble } = useSyncExternalStore(store.subscribe, store.get);
-  return <p role="status">{trouble && troubleText(trouble, store.goesAt())}</p>;
+  return (
+    <>
+      <p role="status">{trouble && troubleText(trouble, store.goesAt())}</p>
+      <TryAgain store={store} />
+    </>
+  );
 }
 
 function useUrl(store: Store, id: number): string | null {
@@ -606,9 +618,7 @@ function End({ store, ai, onOver, onDeleted }: Over) {
           ? troubleText(trouble, store.goesAt())
           : !isSent && `${waiting} ${waiting === 1 ? "picture" : "pictures"} to go. Keep this page open.`}
       </p>
-      {(trouble === "offline" || trouble === "refused") && (
-        <Button onClick={() => store.tryAgain()}>Try again now</Button>
-      )}
+      <TryAgain store={store} />
       {trouble === "held" && <Button onClick={() => void store.sendAfterAll()}>Send the rest after all</Button>}
       {what && (
         <p>

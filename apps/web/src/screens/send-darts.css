@@ -173,6 +173,9 @@
   height: 60%;
   stroke-width: 3;
 }
+.send-turn__buttons {
+  display: grid;
+}
 .send-turn__buttons .k-btn {
   min-height: 56px;
 }

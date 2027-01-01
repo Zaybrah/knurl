@@ -76,6 +76,8 @@ export class Turns {
   /** The newest without anything new in it. It counts once the darts come out. */
   private aside: { shot: Shot; at: number } | null = null;
   private lastAt = -Infinity;
+  /** When the board was empty before this turn. */
+  private beganAt = -Infinity;
   private emptyLooks: DetectionResult[] = [];
   private dartsSince: number | null = null;
   private seenAt: number | null = null;
@@ -231,6 +233,7 @@ export class Turns {
   private start(grey: Grey, r: DetectionResult, at: number): void {
     this.hands.empty(this.turn, this.hands.shoot(this.square!, r));
     this.watch = new TurnWatch({ grey, tips: this.emptyLooks.flatMap(tipsOf) }, this.still, at);
+    this.beganAt = at;
     this.emptyLooks = [];
     this.dartsSince = null;
     this.saidEmpty = false;
@@ -278,16 +281,22 @@ export class Turns {
     }
   }
 
-  /** Somebody presses Next turn, or stops. Then somebody was at the board after the last picture, or has to go there. */
+  /**
+   * Somebody presses Next turn, or stops. Then somebody was at the board after the last picture, or has to go there. Without a
+   * picture too: there can be a dart that nothing saw. One that hasn't begun isn't skipped.
+   */
   next(): void {
+    if (!this.watch) return;
     if (this.hasPictures) this.end("kept", this.lastAt);
-    else this.end();
+    else this.end(null, this.beganAt);
   }
 
   /** `doubtsSince`: the board isn't empty for sure, see the constructor. */
   private end(broke: Broke = null, doubtsSince: number | null = null): void {
     // A dart that nothing saw is only in the last picture from before somebody came.
-    if (this.aside && this.aside.at > this.lastAt) this.hands.kept(this.turn, this.aside.shot, true);
+    // When the camera fell back to a smaller picture since, it comes beside the larger one.
+    if (this.aside && this.aside.at > this.lastAt)
+      this.hands.kept(this.turn, this.aside.shot, this.aside.shot.side >= (this.best?.side ?? 0));
     this.aside = this.best = this.watch = null;
     this.lastAt = -Infinity;
     this.doubtsSince = doubtsSince;
