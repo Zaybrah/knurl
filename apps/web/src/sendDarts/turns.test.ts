@@ -139,6 +139,27 @@ it("keeps the last picture when somebody presses Next turn, and waits until the 
   expect(p.for(4, [])).toEqual(["empty 2", "sound turn"]);
 });
 
+it("skips no turn that hasn't begun, and asks for an empty board after one in which nothing was seen", () => {
+  const p = phone({ turn: 2, doubts: true });
+  p.for(4, [0], { sees: [] });
+  p.turns.next();
+  expect([p.turns.turn, p.turns.get()]).toEqual([2, { ...waits, doubts: true, broke: "again" }]);
+  p.turns.isEmpty();
+  expect(p.for(2, [])).toEqual(["empty 2", "sound turn"]);
+  // A dart that neither of the two notices.
+  p.turns.next();
+  expect(p.turns.turn).toBe(3);
+  expect(p.for(4, [])).toEqual([]);
+  expect(p.turns.get()).toEqual({ ...waits, doubts: true });
+  p.for(1, [], { hand: true });
+  expect(p.for(4, [])).toEqual(["empty 3"]);
+  // Nobody was there yet, and the camera stops.
+  p.turns.interrupted(p.now());
+  p.for(11, [], { looks: false });
+  p.turns.next();
+  expect([p.turns.turn, p.turns.get()]).toEqual([3, { is: "stopped" }]);
+});
+
 it("says that the board isn't in view, and ends the turn with what it has", () => {
   const p = phone();
   p.for(4, []);
@@ -156,6 +177,20 @@ it("doesn't take a smaller picture for a sharper one", () => {
   expect(p.for(1.3, [0])).toEqual(ONE(1));
   p.sharp(9);
   expect(p.for(3, [0], { size: 0.5 })).toEqual([]);
+});
+
+it("keeps the larger picture beside the last one when that is smaller", () => {
+  for (const [size, kept] of [
+    [1, "instead 1 aside"],
+    [0.5, "kept 1 aside"],
+  ] as const) {
+    const p = phone();
+    p.for(4, []);
+    p.for(3, [0]);
+    p.for(4, [0], { size });
+    p.for(1, [0], { hand: true, size });
+    expect(p.for(6, [], { size })).toEqual(["sound turn", kept, "over 1", "empty 2"]);
+  }
 });
 
 it("goes on with the same turn when the camera gives a smaller picture", () => {

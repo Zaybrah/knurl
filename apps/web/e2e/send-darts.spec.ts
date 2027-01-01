@@ -232,8 +232,16 @@ test("somebody sends photos and five turns, sees them all before that, and delet
   );
   await shot(page, "photo-found");
   expect(sent).toEqual([]);
+  // Without a connection it waits, and somebody can send it once there is one again.
+  await page.route("**/sessions/pictures", (route) => route.abort());
   await press(page, "Use this photo");
+  await expect(page.getByRole("status").filter({ hasText: "Not sent yet." })).toBeVisible();
+  await shot(page, "photo-not-sent");
+  await page.unroute("**/sessions/pictures");
+  sent.length = 0;
+  await press(page, "Try again now");
   await expect.poll(() => sent.map((s) => s.place)).toEqual(["photo-1"]);
+  await expect(page.getByRole("button", { name: "Try again now" })).toHaveCount(0);
   // One without a board that it finds: then a person puts the square around it.
   await expect(page.getByText("Photo 2 of 4")).toBeVisible();
   await shot(page, "photo-2");
@@ -383,6 +391,8 @@ test("goes on with a smaller picture, and after the page was closed, and stops w
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("Take the darts out first");
   await expect(page.getByText("The pictures of turn 1 are kept. Then turn 2 begins.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next turn" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await noProblems(page, "a break");
   await shot(page, "take-out-first");
   await p.set({ darts: [] });
@@ -392,6 +402,10 @@ test("goes on with a smaller picture, and after the page was closed, and stops w
   // The camera stops, such as for a call. It can be started again here, and this turn had nothing yet.
   await page.evaluate(() => (window as unknown as { stopCamera: () => void }).stopCamera());
   await expect(title).toHaveText("The camera stopped", { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Next turn" })).toHaveCount(0);
+  await press(page, "Stop");
+  await expect(page.getByText("Stop throwing after 1 turn?")).toBeVisible();
+  await press(page, "Throw on");
   await noProblems(page, "a camera that stopped");
   await shot(page, "camera-stopped");
   await press(page, "Start the camera again");

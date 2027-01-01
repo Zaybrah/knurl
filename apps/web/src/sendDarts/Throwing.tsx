@@ -434,12 +434,25 @@ function Turning({
           </div>
         </section>
       ) : (
-        <div className="ask-pictures__answers send-turn__buttons">
-          <Button onClick={() => turns.next()}>Next turn</Button>
-          <Button onClick={() => setAsks(true)}>Stop</Button>
-        </div>
+        <Buttons turns={turns} onStop={() => setAsks(true)} />
       )}
     </>
+  );
+}
+
+/** While there can be darts in the board, or no camera, there is no turn to go on from. */
+function Buttons({ turns, onStop }: { turns: Turns; onStop: () => void }) {
+  const state = useSyncExternalStore(turns.subscribe, turns.get);
+  const isHeld = state.is === "stopped" || (state.is === "waits" && (state.darts || state.doubts));
+  return (
+    <div className={isHeld ? "send-turn__buttons" : "ask-pictures__answers send-turn__buttons"}>
+      {!isHeld && (
+        <Button disabled={state.is === "waits"} onClick={() => turns.next()}>
+          Next turn
+        </Button>
+      )}
+      <Button onClick={onStop}>Stop</Button>
+    </div>
   );
 }
 
