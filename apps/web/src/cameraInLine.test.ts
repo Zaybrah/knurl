@@ -138,8 +138,12 @@ it("counts one of two in line when the phone stands to the side, and both after 
   expect(c.events()).toBe("");
   await c.looks(20);
   c.model.touched();
-  await c.looks(12, [T20, BARREL]);
-  expect(c.events().replace("out,", "")).toBe("T20,S5");
+  // In another place: what was in the first one is old for a while.
+  await c.looks(12, [
+    [0, 0, "DB", 0.8],
+    [-19.5, 4.3, "S11", 0.55],
+  ]);
+  expect(c.events().replace("out,", "")).toBe("DB,S11");
 });
 
 it("counts both straight in front, and when the points don't say where the phone is", async () => {
