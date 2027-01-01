@@ -6,6 +6,39 @@ import { BoardSchema, RoomCodeSchema, SegmentSchema } from "./schemas";
  * Knurl's own camera page is the only sender, so this isn't part of the open event protocol.
  */
 
+/**
+ * What somebody read before a yes. A page sends it along with the yes, as it stood there. A yes only counts for what its own
+ * text said, so what it covers is kept with each picture.
+ * - `text`: 1 is the one from before there were numbers. It goes up when what the texts promise changes.
+ * - `ai`: the AI services that were named as those who see it too, or null.
+ */
+export const YES_TEXT = 2;
+export const AI_NAMES = 200;
+const ToldSchema = z.strictObject({
+  text: z.number().int().min(2).max(1000),
+  ai: z.string().min(1).max(AI_NAMES).nullable(),
+});
+export interface Told {
+  text: number;
+  ai: string | null;
+}
+export const OLD_TEXT: Told = { text: 1, ai: null };
+/** As a page sent it. A page that says nothing, or something else, showed the old one. */
+export const toldBy = (sent: unknown): Told => ToldSchema.safeParse(sent).data ?? OLD_TEXT;
+/**
+ * With each picture and log: what the yes was to when it was made, because it can wait while somebody says yes to another
+ * text. In a header: a server from before this refuses a picture with something in it that it doesn't know.
+ */
+export const TOLD_HEADER = "knurl-told";
+export const toldHeader = (told: Told): string => encodeURIComponent(JSON.stringify(told));
+export function toldInHeader(sent: unknown): Told {
+  try {
+    return typeof sent === "string" ? toldBy(JSON.parse(decodeURIComponent(sent))) : OLD_TEXT;
+  } catch {
+    return OLD_TEXT;
+  }
+}
+
 /** The longest side of a picture, in pixels. */
 export const TRAINING_PICTURE_SIDE = 1080;
 /** The most bytes of one request: the picture and what belongs to it. */

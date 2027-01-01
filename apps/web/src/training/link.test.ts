@@ -16,6 +16,7 @@ import {
 } from "./link";
 import { mayAsk, offKey, savedKey, saveKey, saveOff, sendsDarts } from "./phone";
 import { TrainingError } from "./trainingApi";
+import { toldWith } from "./whoSees";
 import { whyNot } from "./whyNot";
 
 const TOKEN = "k3yb3h1ndTh3H4sh-0123456789_abcdefghijklmnop";
@@ -71,24 +72,28 @@ it("keeps the secret of a link behind the #, and takes nothing else for one", ()
     expect(tokenIn(wrong), wrong).toBeNull();
 });
 
+const TOLD = toldWith("One and Another");
+
 it("turns the phone on with a key that it made itself, and keeps nothing of the link", async () => {
   answers = () => [201, { id: 7, deletes: 3 }];
-  const mine = await turnOnByLink(TOKEN, false);
-  expect(mine).toEqual({ id: 7, key: keyOf(0), saving: true, logs: true, deletes: 3, link: true });
+  const mine = await turnOnByLink(TOKEN, false, TOLD);
+  expect(mine).toEqual({ id: 7, key: keyOf(0), saving: true, logs: true, deletes: 3, link: true, told: TOLD });
   expect(keyOf(0)).toMatch(/^[\w-]{43}$/);
-  expect(asked).toEqual([{ what: "POST /phones/link", auth: `Link ${TOKEN}`, body: { key: keyOf(0), allows: false } }]);
+  expect(asked).toEqual([
+    { what: "POST /phones/link", auth: `Link ${TOKEN}`, body: { key: keyOf(0), allows: false, told: TOLD } },
+  ]);
   expect(savedKey()).toEqual(mine);
   expect([...kept.values()].join()).not.toContain(TOKEN);
-  await turnOnByLink(TOKEN, false);
+  await turnOnByLink(TOKEN, false, TOLD);
   expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
 it("asks again with the same key when the answer got lost, also after a reload, and says a new yes once more", async () => {
   answers = () => "lost";
-  expect(await problemOf(turnOnByLink(TOKEN, false))).toBe("no-answer");
+  expect(await problemOf(turnOnByLink(TOKEN, false, TOLD))).toBe("no-answer");
   expect(savedKey()).toBeNull();
   answers = (what) => (what.startsWith("POST") ? [201, { id: 7, deletes: 3 }] : [204]);
-  await turnOnByLink(TOKEN, true);
+  await turnOnByLink(TOKEN, true, TOLD);
   expect(keyOf(1)).toBe(keyOf(0));
   // The server only takes a no from a repeat.
   expect(asked[2]).toEqual({ what: "PATCH /phone", auth: `Bearer ${keyOf(0)}`, body: { allows: true } });
@@ -96,17 +101,25 @@ it("asks again with the same key when the answer got lost, also after a reload, 
   // Another link is another try.
   saveKey(null);
   answers = () => "lost";
-  await problemOf(turnOnByLink(TOKEN, false));
-  await problemOf(turnOnByLink(`${TOKEN}x`, false));
+  await problemOf(turnOnByLink(TOKEN, false, TOLD));
+  await problemOf(turnOnByLink(`${TOKEN}x`, false, TOLD));
   expect(keyOf(4)).not.toBe(keyOf(3));
 });
 
 it("makes a visitor's phone one of the owner's, and keeps it the same phone", async () => {
   saveKey({ id: 7, key: "a-visitors-key", saving: true, logs: true, deletes: 3, visitor: true });
   answers = () => [201, { id: 7, deletes: 4 }];
-  await turnOnByLink(TOKEN, true);
+  await turnOnByLink(TOKEN, true, TOLD);
   expect(keyOf(0)).toBe("a-visitors-key");
-  expect(savedKey()).toEqual({ id: 7, key: "a-visitors-key", saving: true, logs: true, deletes: 4, link: true });
+  expect(savedKey()).toEqual({
+    id: 7,
+    key: "a-visitors-key",
+    saving: true,
+    logs: true,
+    deletes: 4,
+    link: true,
+    told: TOLD,
+  });
 });
 
 it("has one key for a board session, and that turns nothing on", async () => {
@@ -150,7 +163,7 @@ it("uses no link in a browser that keeps nothing", async () => {
     () => undefined,
   ]) {
     vi.stubGlobal("localStorage", { getItem: () => null, removeItem: () => undefined, setItem });
-    expect(await problemOf(turnOnByLink(TOKEN, true))).toBe("nothing-kept");
+    expect(await problemOf(turnOnByLink(TOKEN, true, TOLD))).toBe("nothing-kept");
   }
   expect(asked).toEqual([]);
 });
@@ -163,7 +176,7 @@ it("says why a yes didn't work", async () => {
     ["lost", "no-answer", "The server didn't answer. Try again."],
   ] as [Answer, string, string][]) {
     answers = () => answer;
-    const e = await turnOnByLink(TOKEN, false).catch((e: unknown) => e);
+    const e = await turnOnByLink(TOKEN, false, TOLD).catch((e: unknown) => e);
     expect((e as LinkError).problem).toBe(problem);
     expect(linkProblem(e, true)).toBe(text);
     expect(savedKey()).toBeNull();
@@ -235,7 +248,10 @@ const LINKED = { ...ON, link: true };
 const what = () => asked.map((a) => `${a.what} ${a.auth}`);
 
 it("keeps the key of a phone that was stopped, and is the same phone again with a new link or the code", async () => {
-  for (const on of [() => turnOnByLink(TOKEN, false), () => turnOnByCode("the-code")]) {
+  for (const [on, told] of [
+    [() => turnOnByLink(TOKEN, false, TOLD), { told: TOLD }],
+    [() => turnOnByCode("the-code"), {}],
+  ] as const) {
     // From before the log went along: whoever turns it on now reads that it does.
     saveKey(LINKED);
     answers = () => [204];
@@ -243,14 +259,14 @@ it("keeps the key of a phone that was stopped, and is the same phone again with 
     expect([savedKey(), offKey()]).toEqual([null, { key: "my-key", link: true }]);
     asked = [];
     answers = () => [201, { id: 7, key: "my-key", deletes: 4, link: true }];
-    expect(await on()).toEqual({ ...LINKED, logs: true, deletes: 4 });
+    expect(await on()).toEqual({ ...LINKED, logs: true, deletes: 4, ...told });
     expect(keyOf(0)).toBe("my-key");
-    expect([savedKey(), offKey()]).toEqual([{ ...LINKED, logs: true, deletes: 4 }, null]);
+    expect([savedKey(), offKey()]).toEqual([{ ...LINKED, logs: true, deletes: 4, ...told }, null]);
   }
   // Without an answer it still has it.
   await stopPhone();
   answers = () => "lost";
-  await problemOf(turnOnByLink(TOKEN, false));
+  await problemOf(turnOnByLink(TOKEN, false, TOLD));
   await turnOnByCode("the-code").catch(() => undefined);
   expect(offKey()?.key).toBe("my-key");
 });
@@ -268,7 +284,7 @@ it("asks for a new key with the code when this phone was never on, and takes wha
 });
 
 it("turns nothing on before a delete that waits is done, with a link or with the code", async () => {
-  for (const on of [() => turnOnByLink(TOKEN, false), () => turnOnByCode("the-code")]) {
+  for (const on of [() => turnOnByLink(TOKEN, false, TOLD), () => turnOnByCode("the-code")]) {
     saveKey(ON);
     answers = () => "lost";
     expect(await deleteAndStop()).toBe("not-yet");
@@ -327,14 +343,14 @@ it("deletes what a phone sent that was stopped or removed before", async () => {
 it("turns a visitor's phone on with a key of its own, and with the same one when the answer got lost", async () => {
   const again = "POST /phone/again";
   answers = (what) => (what === again ? [200, { asks: true }] : "lost");
-  await expect(turnOnAsVisitor("ROOM22", "c1")).rejects.toThrow();
+  await expect(turnOnAsVisitor("ROOM22", "c1", TOLD)).rejects.toThrow();
   expect([savedKey(), offKey()]).toEqual([null, null]);
   answers = (what) => (what === again ? [200, { asks: true }] : [201, { id: 7, deletes: 3 }]);
-  await turnOnAsVisitor("ROOM22", "c1");
+  await turnOnAsVisitor("ROOM22", "c1", TOLD);
   expect(asked.map((a) => a.what)).toEqual([again, "POST /phones/visitor", again, "POST /phones/visitor"]);
   expect(keyOf(3)).toBe(keyOf(1));
-  expect(asked[3]).toMatchObject({ auth: null, body: { room: "ROOM22", clientId: "c1" } });
-  expect(savedKey()).toEqual({ id: 7, key: keyOf(3), saving: true, logs: true, deletes: 3, visitor: true });
+  expect(asked[3]).toMatchObject({ auth: null, body: { room: "ROOM22", clientId: "c1", told: TOLD } });
+  expect(savedKey()).toEqual({ id: 7, key: keyOf(3), saving: true, logs: true, deletes: 3, visitor: true, told: TOLD });
 });
 
 it("takes a key from the cookie only to stop and delete, until somebody says yes", async () => {
@@ -348,12 +364,13 @@ it("takes a key from the cookie only to stop and delete, until somebody says yes
   // While a yes is on its way it only has this, and it can still fail.
   expect(mayAsk()).toBe(true);
   // Somebody else can have put it there, so nothing is on.
+  // And nothing of it says to which text there was a yes: only the next one does.
   expect([savedKey(), offKey()]).toEqual([null, { key: "from-the-cookie", visitor: true }]);
   expect(await leftOf(offKey()!)).toBe("server");
   // The server thought it was on.
   expect(asked.at(-1)).toMatchObject({ what: "DELETE /phone", auth: "Bearer from-the-cookie" });
   // After a yes it's the same phone again, so it can delete what it sent before.
-  await turnOnAsVisitor("ROOM22", "c1");
+  await turnOnAsVisitor("ROOM22", "c1", TOLD);
   expect(savedKey()).toMatchObject({ key: "from-the-cookie", visitor: true });
 
   saveKey(null);

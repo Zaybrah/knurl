@@ -6,6 +6,7 @@ import {
   type BoardPicture,
   type BoardTimes,
 } from "@knurl/protocol/board-session";
+import { OLD_TEXT, type Told } from "@knurl/protocol/training";
 import { createHash, randomBytes } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import type { Saved } from "./training-store";
@@ -27,13 +28,11 @@ export interface DartsLink {
   used: number;
 }
 /**
- * How far the sessions of the link are. `busy`: pictures can still be made. `nothing`: that is over, and there is nothing of
- * it, because nothing was sent or all of it was deleted.
+ * How far the sessions of the link are. `busy`: pictures can still be made, and nobody knows whether somebody is done. That
+ * time is over: `complete`: something of it was sent. `nothing`: there is nothing of it, because nothing was sent or all of it
+ * was deleted.
  */
-export type Progress = Record<"complete" | "unfinished" | "busy" | "nothing", number> & {
-  /** Of those that are busy or unfinished: how many can still send something or point out darts. */
-  open: number;
-};
+export type Progress = Record<"complete" | "busy" | "nothing", number>;
 
 /** What the owner sees of it in the list. */
 export interface SessionInfo {
@@ -125,23 +124,18 @@ export class BoardSessions {
 
   progress(): Progress {
     const now = this.o.now();
-    const all = this.o.all<{ id: string; takes: number; until: number; left: number; begun: number }>(
-      `SELECT s.id, s.takes, s.until, s.begun, s.id IN (SELECT id FROM evenings) AS left
+    const all = this.o.all<{ takes: number; left: number; begun: number }>(
+      `SELECT s.takes, s.begun, s.id IN (SELECT id FROM evenings) AS left
          FROM board_sessions s JOIN darts_links l ON l.id = s.link WHERE l.token IS NOT NULL AND l.until > ?`,
       now,
     );
-    const infos = this.infos();
-    const out: Progress = { complete: 0, unfinished: 0, busy: 0, nothing: 0, open: 0 };
-    for (const { id, takes, until, left, begun } of all) {
-      const { thrown, turns } = infos.get(id)!;
-      const isDone = left && thrown > 0 && turns >= thrown;
-      if (!isDone && now <= until && (left || !begun)) out.open++;
-      if (isDone) out.complete++;
-      else if (now <= takes && (left || !begun)) out.busy++;
-      else if (left) out.unfinished++;
+    const out: Progress = { complete: 0, busy: 0, nothing: 0 };
+    for (const { takes, left, begun } of all) {
+      if (now <= takes && (left || !begun)) out.busy++;
+      else if (left) out.complete++;
     }
     // Not counted one by one: a session of which there is nothing is forgotten after a while.
-    return { ...out, nothing: (this.link()?.used ?? 0) - out.complete - out.busy - out.unfinished };
+    return { ...out, nothing: (this.link()?.used ?? 0) - out.complete - out.busy };
   }
 
   /** How much can still come in with sessions. */
@@ -168,13 +162,19 @@ export class BoardSessions {
   begin(
     token: string,
     key: string,
-    { id, before }: { id: string; before: boolean },
+    { id, before, told = OLD_TEXT }: { id: string; before: boolean; told?: Told },
   ): { takes: number; until: number; phone: number; deletes: number } | "closed" | "no" | "enough" | "taken" {
     return this.o.transaction(() => {
       const again = this.find(id);
       if (!again && !this.opens(token)) return "closed";
       // First, so that asking for somebody else's makes no phone.
       if (again && again.phone !== this.o.phoneOf(key)) return "taken";
+      // From a page that shows another text by now. It never counts for more than it did.
+      if (again)
+        this.o.run(
+          "UPDATE board_sessions SET yes_text = ?, yes_ai = ? WHERE id = ? AND (yes_text <> ? OR yes_ai IS NOT ?)",
+          ...[OLD_TEXT.text, OLD_TEXT.ai, id, told.text, told.ai],
+        );
       const phone = this.o.letIn(key);
       if (phone === "no") return "no";
       const { id: number, deletes } = phone;
@@ -186,9 +186,9 @@ export class BoardSessions {
       const takes = now + BOARD_TAKES_MS;
       const until = takes + BOARD_MARKS_MS;
       this.o.run(
-        `INSERT INTO board_sessions (id, phone, link, before, began, takes, until)
-           SELECT ?, ?, id, ?, ?, ?, ? FROM darts_links WHERE token = ?`,
-        ...[id, number, Number(before), now, takes, until, token],
+        `INSERT INTO board_sessions (id, phone, link, before, began, takes, until, yes_text, yes_ai)
+           SELECT ?, ?, id, ?, ?, ?, ?, ?, ? FROM darts_links WHERE token = ?`,
+        ...[id, number, Number(before), now, takes, until, told.text, told.ai, token],
       );
       this.o.run("UPDATE darts_links SET used = used + 1 WHERE token = ?", token);
       return { takes, until, phone: number, deletes };
@@ -265,7 +265,7 @@ export class BoardSessions {
       const at = turnOfPlace(place);
       this.o.run(
         "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ...[id, session, phone, 1, at ? at.turn - 1 : 0, null, at ? "dart" : "empty", taken],
+        ...[id, session, phone, 1, at ? at.turn - 1 : 0, null, at && at.nth > 0 ? "dart" : "empty", taken],
         ...[data.length, width, height, JSON.stringify({ ...seen, moved: false }), print],
       );
       [{ picture: before } = { picture: undefined }] = this.o.all<{ picture: string }>(
@@ -274,6 +274,10 @@ export class BoardSessions {
       );
       if (before) this.o.run("UPDATE board_pictures SET place = NULL WHERE picture = ?", before);
       this.o.run("INSERT INTO board_pictures VALUES (?, ?, ?)", id, session, place);
+      this.o.run(
+        "INSERT INTO told SELECT ?, yes_text, yes_ai FROM board_sessions WHERE id = ? AND yes_text > 1",
+        ...[id, session],
+      );
       // What was pointed out in the one before says nothing about this one.
       this.o.run("DELETE FROM board_marks WHERE session = ? AND json_extract(marks, '$.place') = ?", session, place);
       this.o.run("UPDATE board_sessions SET begun = 1, bytes = bytes + ? WHERE id = ?", data.length, session);
@@ -323,7 +327,12 @@ export class BoardSessions {
           id,
           {
             photos: all.filter((place) => place.startsWith("photo-")).length,
-            thrown: new Set(all.flatMap((place) => turnOfPlace(place)?.turn ?? [])).size,
+            thrown: new Set(
+              all.flatMap((place) => {
+                const at = turnOfPlace(place);
+                return at && at.nth > 0 ? [at.turn] : [];
+              }),
+            ).size,
             turns: marked.length,
             darts: marked.flatMap((t) => t.darts).filter(({ marks }) => marks.at(-1)!.mark !== null).length,
             before: before === 1,

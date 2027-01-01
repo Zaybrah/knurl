@@ -1,3 +1,4 @@
+import { AI_NAMES } from "@knurl/protocol/training";
 import { dirname, join, resolve } from "node:path";
 
 export interface Config {
@@ -32,6 +33,8 @@ export interface Config {
         maxBytes: number;
         minFreeBytes?: number;
         visitors?: { maxBytes: number; asks: boolean };
+        /** The AI services that the owner lets look at pictures and logs, as the pages name them. */
+        ai?: string;
       }
     | undefined;
   /** Where the owner can put a camera model that a few phones try: beside the database, so an update keeps it. */
@@ -78,6 +81,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       minFreeGb: get("TRAINING_MIN_FREE_GB") && int("TRAINING_MIN_FREE_GB", 5, 1, 1_000_000),
       ask: isOn("TRAINING_ASK", get("TRAINING_ASK"), false),
       visitorsMaxMb: int("TRAINING_VISITORS_MAX_MB", 1000, 10, 1_000_000),
+      ai: aiServices(get("TRAINING_AI")),
     }),
     trialModels: databasePath === ":memory:" ? undefined : join(dirname(databasePath), "models"),
     cameraOnTv: isOn("CAMERA_ON_TV", get("CAMERA_ON_TV")),
@@ -98,9 +102,15 @@ function isOn(name: string, raw: string | undefined, unless = true): boolean {
 function training(
   code: string | undefined,
   databasePath: string,
-  o: { maxMb: number; minFreeGb: number | "" | undefined; ask: boolean; visitorsMaxMb: number },
+  o: {
+    maxMb: number;
+    minFreeGb: number | "" | undefined;
+    ask: boolean;
+    visitorsMaxMb: number;
+    ai: string | undefined;
+  },
 ): Config["training"] {
-  const { maxMb, minFreeGb, ask, visitorsMaxMb } = o;
+  const { maxMb, minFreeGb, ask, visitorsMaxMb, ai } = o;
   // Not in the message: it ends up in the log.
   if (code !== undefined && !/^[\x21-\x7e]{20,200}$/.test(code))
     throw new Error("TRAINING_CODE must be at least 20 characters, without spaces or accents");
@@ -116,7 +126,16 @@ function training(
     maxBytes: maxMb * 1e6,
     ...(minFreeGb && { minFreeBytes: minFreeGb * 1e9 }),
     ...(code !== undefined && { visitors: { maxBytes: visitorsMaxMb * 1e6, asks: ask } }),
+    ...(ai !== undefined && { ai }),
   };
+}
+
+/** It stands in the middle of a sentence. Somebody who types "true" or "on" here would be named as a company. */
+function aiServices(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  if (raw.length > AI_NAMES || /[\p{Cc}<>]/u.test(raw) || /^(true|false|yes|no|on|off|[01])$/i.test(raw))
+    throw new Error(`TRAINING_AI must be the names of the AI services, such as "One and Another", got ${raw}`);
+  return raw;
 }
 
 function logClientAddress(raw: string | undefined): LogClientAddress {

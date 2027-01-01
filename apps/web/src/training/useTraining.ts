@@ -1,4 +1,5 @@
 import type { ServerMessage } from "@knurl/protocol";
+import type { Told } from "@knurl/protocol/training";
 import type { DetectorEvent } from "@knurl/protocol/detector";
 import type { GameState } from "@knurl/rules";
 import { useEffect, useState } from "react";
@@ -36,6 +37,8 @@ export interface TrainingState {
   asks: boolean;
   /** It has room for more from them. */
   room: boolean;
+  /** The AI services that the question has to name: see Ai. */
+  ai: string | null;
   /** The browser closed the page twice, so a visitor's phone saves nothing: to save memory. */
   closedTwice: boolean;
   /** The switch. */
@@ -132,7 +135,7 @@ export class Training {
     this.state = {
       known: savedKey() !== null,
       link,
-      ...{ visitor, asks: false, room: false, closedTwice: false },
+      ...{ visitor, asks: false, room: false, ai: null, closedTwice: false },
       saving,
       ready: false,
       logs: savedKey()?.logs ?? null,
@@ -204,10 +207,13 @@ export class Training {
     await Promise.all([this.begin(), mayAsk && this.count().catch(() => undefined)]);
   }
 
-  /** Somebody said yes on the camera page, or turned the switch on for the first time. Fails when it isn't on then. */
-  async sayYes(): Promise<void> {
+  /**
+   * Somebody said yes on the camera page, or turned the switch on for the first time. `told`: what stood there. Fails when it
+   * isn't on then.
+   */
+  async sayYes(told: Told): Promise<void> {
     const { turnOnAsVisitor } = await import("./link");
-    await turnOnAsVisitor(this.room, this.me ?? "");
+    await turnOnAsVisitor(this.room, this.me ?? "", told);
     this.isIn = true;
     // The code that makes them can take a while, and the answer is there.
     void this.changed();
@@ -218,7 +224,7 @@ export class Training {
   }
 
   /** What decides whether a visitor's phone saves now. The switch stays as it is. */
-  private hold(next: Partial<Pick<TrainingState, "asks" | "room" | "closedTwice">>): void {
+  private hold(next: Partial<Pick<TrainingState, "asks" | "room" | "ai" | "closedTwice">>): void {
     const held = holdsBack(this.state);
     this.update(next);
     if (!this.open || !this.state.visitor) return;
@@ -239,7 +245,7 @@ export class Training {
     const { TrainingError } = await api();
     try {
       const { enterRoom } = await import("./link");
-      const { deletes } = await enterRoom(mine.key, this.room, this.me);
+      const { deletes } = await enterRoom(mine.key, this.room, this.me, mine.told);
       saveDeletes(deletes);
       this.isIn = true;
       this.update({ trouble: null });
@@ -459,7 +465,8 @@ export class Training {
       // And between the two something can have happened in the game that this phone never heard of.
       this.session?.camera.allow(false);
       this.allow();
-      this.hold({ asks: m.asksPictures !== undefined, room: m.asksPictures?.room ?? false });
+      const { room = false, ai = null } = m.asksPictures ?? {};
+      this.hold({ asks: m.asksPictures !== undefined, room, ai });
     }
     if (m.type === "members") this.tells(m.members.some((d) => d.clientId === this.me && d.camera?.pictures === true));
     if (!this.awake && (m.type === "pong" || m.type === "welcome")) {

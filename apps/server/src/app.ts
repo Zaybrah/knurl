@@ -115,7 +115,7 @@ export async function buildApp(o: AppOptions) {
     asksPictures: () =>
       orElse(null, () =>
         training && o.training?.code !== undefined && asksVisitors(o.training)
-          ? { room: training.hasRoomForVisitors() }
+          ? { room: training.hasRoomForVisitors(), ...(o.training.ai !== undefined && { ai: o.training.ai }) }
           : null,
       ),
     ...(o.twoHomes && { matches: store.matches }),
@@ -429,6 +429,7 @@ export async function buildApp(o: AppOptions) {
         ...{ store: training, now, hub },
         asks: asksVisitors(o.training),
         perDay: o.training.visitors?.perDay,
+        ai: o.training.ai,
       }),
       { prefix: "/api/training" },
     );

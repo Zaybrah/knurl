@@ -22,6 +22,12 @@ const CHOICES: { use: Use; title: string; text: string }[] = [
     text: "First delete the pictures with a person in them. Keep the ones with a wrong score: those are the hard ones.",
   },
 ];
+/** Of a board session there is no score, and a longer one says more as a test. */
+const FOR_SESSION: Record<Use, string> = {
+  "not-yet": "it isn't used.",
+  training: "First delete the pictures with a person in them.",
+  testing: "First delete the pictures with a person in them. Best for a board with many turns.",
+};
 /** How many to show so that this one is among them. */
 const upTo = (index: number) => AT_FIRST + MORE * Math.ceil(Math.max(0, index + 1 - AT_FIRST) / MORE);
 /** "all", "whole" for those of the whole middle of the view, or a phone's number. */
@@ -119,6 +125,7 @@ export function TrainingPictures({
   const all = data?.pictures ?? [];
   // Those that can show people come first. In the order they were made otherwise.
   const chosen = all.filter((p) => filter === "all" || (filter === "whole" ? p.whole : p.phone === filter));
+  const isSession = data?.session !== undefined;
   const whole = chosen.filter((p) => p.whole);
   const board = chosen.filter((p) => !p.whole);
   const shown = [...whole, ...board];
@@ -274,7 +281,9 @@ export function TrainingPictures({
               }}
             >
               <option value="all">All pictures ({all.length})</option>
-              <option value="whole">Whole view ({all.filter((p) => p.whole).length})</option>
+              <option value="whole">
+                {isSession ? "Board not found" : "Whole view"} ({all.filter((p) => p.whole).length})
+              </option>
               {phones.map((p, i) => (
                 <option key={p} value={p}>
                   Phone {letter(i)} ({all.filter((x) => x.phone === p).length})
@@ -291,7 +300,9 @@ export function TrainingPictures({
           <div className="stack" ref={grid}>
             {whole.length > 0 && (
               <>
-                <h2>Whole view ({whole.length}): check these for people</h2>
+                <h2>
+                  {isSession ? "Board not found by the camera" : "Whole view"} ({whole.length}): check these for people
+                </h2>
                 <p className="muted">
                   People can be hard to see when they are far away or in the dark. Not sure? Delete the picture.
                 </p>
@@ -311,7 +322,7 @@ export function TrainingPictures({
           {data.visitors && all.length > 0 && (
             <div className="training-text">
               <fieldset className="training-uses">
-                <legend>What may this evening be used for?</legend>
+                <legend>What may this {isSession ? "session" : "evening"} be used for?</legend>
                 {CHOICES.map(({ use, title, text }) => {
                   const chosen = data.visitors!.use === use;
                   const why =
@@ -331,7 +342,7 @@ export function TrainingPictures({
                           onChange={() => void mark(use)}
                         />
                         <span>
-                          <b>{title}</b> {text}
+                          <b>{title}</b> {isSession ? FOR_SESSION[use] : text}
                         </span>
                       </label>
                       {why !== null && (
@@ -343,6 +354,11 @@ export function TrainingPictures({
                   );
                 })}
               </fieldset>
+              {isSession && (
+                <p className="muted">
+                  The darts still have to be marked before anything is trained or tested with these pictures.
+                </p>
+              )}
             </div>
           )}
         </>
@@ -366,7 +382,7 @@ export function TrainingPictures({
             <span className="muted">
               {text(open).why} · {at + 1} of {shown.length}
             </span>
-            {data?.visitors && (
+            {data?.visitors && !isSession && (
               <>
                 <br />
                 {scoreText(data.visits.find((v) => v.game === open.game && v.turn === open.turn)?.darts)}

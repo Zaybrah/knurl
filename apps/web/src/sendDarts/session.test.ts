@@ -1,6 +1,6 @@
 import { unpackBoardPicture, type BoardPicture } from "@knurl/protocol/board-session";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Cupboard, KeptPicture, KeptSession } from "./kept";
+import { labelOf, type Cupboard, type KeptPicture, type KeptSession } from "./kept";
 import { SendDarts } from "./session";
 
 const HOUR = 3_600_000;
@@ -22,7 +22,7 @@ function memory(): Cupboard & { pictures: Map<number, KeptPicture>; kept: () => 
     kept: () => session,
     session: () => Promise.resolve(session && structuredClone(session)),
     saveSession: (s) => Promise.resolve(void (session = structuredClone(s))),
-    labels: () => Promise.resolve([...pictures.values()].map(({ id, turn, place, at }) => ({ id, turn, place, at }))),
+    labels: () => Promise.resolve([...pictures.values()].map(labelOf)),
     read: (id) => Promise.resolve(pictures.get(id)),
     save: (p) => Promise.resolve(void pictures.set(p.id, p)),
     remove: (ids) => Promise.resolve(ids.forEach((id) => pictures.delete(id))),
@@ -38,6 +38,7 @@ function memory(): Cupboard & { pictures: Map<number, KeptPicture>; kept: () => 
 function server() {
   const asked: { path: string; auth: string; body: Record<string, unknown> }[] = [];
   const got: BoardPicture[] = [];
+  let deletes: number | "offline" = 204;
   const says: (number | "offline")[] = [];
   let begins: number | "offline" = 201;
   const answer = (status: number, body: object, headers: Record<string, string> = {}) =>
@@ -52,22 +53,29 @@ function server() {
       return answer(status, status === 201 ? { deletes: 4 } : { error: "no" }, { "retry-after": "60" });
     }
     asked.push({ path, auth, body: JSON.parse((init.body as string | undefined) ?? "{}") as Record<string, unknown> });
+    if (path === "/sessions/delete" && deletes !== 204)
+      return deletes === "offline" ? Promise.reject(new TypeError("no network")) : answer(deletes, { error: "no" });
     if (path !== "/sessions") return Promise.resolve(new Response(null, { status: 204 }));
     if (begins === "offline") return Promise.reject(new TypeError("no network"));
     return answer(begins, begins === 201 ? { deletes: 4, takes: 1, until: 2 } : { error: "no" });
   });
-  return { asked, got, says, begin: (next: number | "offline") => void (begins = next) };
+  return {
+    ...{ asked, got, says },
+    begin: (next: number | "offline") => void (begins = next),
+    delete: (next: number | "offline") => void (deletes = next),
+  };
 }
 
 const seen = { board: null, tips: [], model: "knurl-darts-0.5.0.onnx", from: { width: 2160, height: 3840 } };
 const picture = (n = 1) => ({ jpeg: new Uint8Array([n]).buffer, seen, at: clock });
+const TOLD = { text: 2, ai: "One and Another" };
 const calm = () => vi.advanceTimersByTimeAsync(10);
 async function begun(before = false) {
   const s = server();
   const cupboard = memory();
   const options = { cupboard, key: () => Promise.resolve("the-key"), now: () => clock };
   const session = new SendDarts(options);
-  await session.begin("the-link", before);
+  await session.begin("the-link", before, TOLD);
   return {
     s,
     cupboard,
@@ -84,12 +92,13 @@ it("begins only after a yes, and keeps nothing when that doesn't work", async ()
   expect(s.asked).toEqual([]);
   for (const status of [410, "offline"] as const) {
     s.begin(status);
-    await expect(session.begin("the-link", false)).rejects.toThrow();
+    await expect(session.begin("the-link", false, TOLD)).rejects.toThrow();
     expect([cupboard.kept(), session.get().session]).toEqual([null, null]);
   }
   // The answer got lost: it asked for the same session.
   const [first, second] = s.asked.slice(-2);
   expect([first!.auth, first!.body.session]).toEqual(["Link the-link", second!.body.session]);
+  expect(second!.body.told).toEqual(TOLD);
 });
 
 it("sends a photo at once, and those of the turns only when somebody has seen them all", async () => {
@@ -97,8 +106,12 @@ it("sends a photo at once, and those of the turns only when somebody has seen th
   await session.addPhoto("photo-1", picture());
   await calm();
   expect(s.got.map((p) => p.place)).toEqual(["photo-1"]);
-  await session.addEmpty(picture());
-  for (const turn of [1, 1, 2]) await session.addOfTurn(turn, picture());
+  for (const turn of [1, 1, 2]) {
+    await session.addEmpty(turn, picture());
+    await session.addOfTurn(turn, picture());
+  }
+  // Nobody threw any more after this one.
+  await session.addEmpty(3, picture());
   clock += 60_000;
   await calm();
   expect(s.got).toHaveLength(1);
@@ -110,13 +123,14 @@ it("sends a photo at once, and those of the turns only when somebody has seen th
   await calm();
   expect(s.got.map((p) => [p.place, p.age])).toEqual([
     ["photo-1", 0],
-    ["before", 60_000],
+    ["turn-1-0", 60_000],
     ["turn-1-1", 60_000],
+    ["turn-2-0", 60_000],
     ["turn-2-1", 60_000],
   ]);
   expect([cupboard.pictures.size, session.get().session!.sent]).toEqual([
     0,
-    ["photo-1", "before", "turn-1-1", "turn-2-1"],
+    ["photo-1", "turn-1-0", "turn-1-1", "turn-2-0", "turn-2-1"],
   ]);
   expect(s.asked.at(-1)).toMatchObject({ path: "/sessions/times", body: { throwing: 61 } });
 });
@@ -146,7 +160,8 @@ it("goes on after the page was closed, and with the usual picture when the brows
   session.stop();
   clock += HOUR;
   const next = again(true);
-  expect(await next.open()).toMatchObject({ step: "throw", small: true });
+  // What came in between nobody knows, so the turn that has a picture is over.
+  expect(await next.open()).toMatchObject({ step: "throw", small: true, turn: 2, doubts: true });
   await calm();
   expect(s.got).toMatchObject([{ place: "photo-1", age: HOUR }]);
   expect(next.ofTurn(1)).toHaveLength(1);
@@ -229,10 +244,95 @@ it("comes in again when somebody stopped the phone meanwhile, and once only", as
   expect([session.get().trouble, s.got.length]).toEqual(["closed", 1]);
 });
 
-it("deletes from the phone first, and then from the server", async () => {
+it("goes on after a reload with the turn that had nothing yet, or looks at them after the last one", async () => {
+  const { session, again } = await begun();
+  await session.change({ step: "throw", turn: 3 });
+  await session.addOfTurn(2, picture());
+  await session.addEmpty(3, picture());
+  expect(await again().open()).toMatchObject({ step: "throw", turn: 3, doubts: true });
+  // Once the board was empty before a turn, there is no doubt any more.
+  await session.addEmpty(3, picture());
+  expect(session.get().session).toMatchObject({ turn: 3 });
+  await session.change({ turn: 5 });
+  await session.addOfTurn(5, picture());
+  expect(await again().open()).toMatchObject({ step: "look", turn: 6 });
+});
+
+it("never takes a turn again that was sent, also not after all pictures of the next ones were deleted", async () => {
+  const { s, session } = await begun();
+  for (const turn of [1, 2]) await session.addOfTurn(turn, picture());
+  await session.sendTurns();
+  await calm();
+  await session.throwMore();
+  expect(session.get().session).toMatchObject({ step: "stand", turn: 3, turns: 7 });
+  await session.addOfTurn(3, picture());
+  await session.remove(session.ofTurn(3).map((p) => p.id));
+  await session.throwMore();
+  expect(session.get().session).toMatchObject({ turn: 3, turns: 7 });
+  await session.change({ turn: 18 });
+  await session.throwMore();
+  expect(session.get().session).toMatchObject({ turn: 18, turns: 20 });
+  await session.change({ turn: 21 });
+  expect(session.nextTurn()).toBeNull();
+  expect(s.got.map((p) => p.place)).toEqual(["turn-1-1", "turn-2-1"]);
+});
+
+it("stops some minutes before the server does", async () => {
+  const { session } = await begun();
+  clock += 1.9 * HOUR;
+  await session.addOfTurn(1, picture());
+  clock += 0.08 * HOUR;
+  await session.addOfTurn(2, picture());
+  expect(session.get().pictures.map((p) => p.turn)).toEqual([1]);
+});
+
+it("doesn't bring a picture back that somebody deletes while the others get their place", async () => {
+  const { s, session, cupboard } = await begun();
+  for (const turn of [1, 2]) await session.addOfTurn(turn, picture());
+  const [id] = session.ofTurn(2).map((p) => p.id);
+  const read = cupboard.read;
+  cupboard.read = async (which) => {
+    const found = await read(which);
+    if (which === id) void session.remove([id]);
+    return found;
+  };
+  await session.sendTurns();
+  await calm();
+  expect([s.got.map((p) => p.place), cupboard.pictures.size]).toEqual([["turn-1-1"], 0]);
+});
+
+it("keeps what the server doesn't take, sends the rest, and tries it again when somebody asks", async () => {
+  const { s, session, cupboard } = await begun();
+  s.says.push(400);
+  await session.addPhoto("photo-1", picture());
+  await calm();
+  expect([session.get().trouble, cupboard.pictures.size]).toEqual(["refused", 1]);
+  await session.addPhoto("photo-2", picture());
+  await calm();
+  expect([s.got.map((p) => p.place), session.get().trouble]).toEqual([["photo-2"], "refused"]);
+  session.tryAgain();
+  await calm();
+  expect([s.got.map((p) => p.place), session.get().trouble, cupboard.pictures.size]).toEqual([
+    ["photo-2", "photo-1"],
+    null,
+    0,
+  ]);
+});
+
+it("forgets a session only once the server has deleted it, and sends nothing meanwhile", async () => {
   const { s, session, cupboard } = await begun();
   const { id } = session.get().session!;
   await session.addOfTurn(1, picture());
+  s.delete("offline");
+  const asks = session.deleteSession(id, "the-key");
+  await session.addPhoto("photo-1", picture());
+  expect(s.got).toEqual([]);
+  await expect(asks).rejects.toThrow();
+  // All of it is still there, and goes on.
+  await calm();
+  expect([session.get().session?.id, cupboard.kept()?.id, session.ofTurn(1).length]).toEqual([id, id, 1]);
+  expect(s.got.map((p) => p.place)).toEqual(["photo-1"]);
+  s.delete(204);
   await session.deleteSession(id, "the-key");
   expect([cupboard.pictures.size, cupboard.kept()]).toEqual([0, null]);
   expect(s.asked.at(-1)).toMatchObject({ path: "/sessions/delete", auth: "Bearer the-key", body: { session: id } });

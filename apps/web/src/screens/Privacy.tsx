@@ -222,20 +222,37 @@ export function Privacy() {
           <b>Where they go:</b> to the Knurl server you play on. Whoever has the private code can look at them, download
           them and delete them. On knurl.gerritbergsma.nl they are only used to test and train the camera model. What
           comes from a phone that was turned on with a link is only used for testing, unless its user said that training
-          is fine too. Whoever turns it on, on the camera page, also says yes to training. Somebody looks at those
-          pictures first, and the ones with a person in them aren't used. The pictures and logs aren't published; the
-          trained model is. On another server, its owner decides.
+          is fine too. Whoever turns it on, on the camera page, also says yes to training. Pictures with a person in
+          them aren't used to train the camera. The owner doesn't publish the pictures and logs; the trained model is
+          published. On another server, its owner decides.
         </li>
         <li>
-          <b>How long:</b> pictures and logs from phones that were turned on on the camera page are deleted a year after
-          they were made. The others stay until someone deletes them. They are not deleted together with the room.
+          <b>An AI service helps on knurl.gerritbergsma.nl.</b> That is Droid, made by Factory, with an AI model made by
+          Anthropic. It looks at pictures and logs, for example to mark where the darts are, and it can see people who
+          are in a picture. So the pictures and logs also go to those two companies, and Factory keeps them in the
+          history of the service. We don't know how long the companies keep them, or what else they do with them.
+          Deleting in Knurl doesn't delete them there. The AI service only gets pictures and logs of people who knew
+          this when they said yes. Of phones that were turned on on the camera page and of pictures of somebody's own
+          board, it only gets what the owner chose for training or testing. On another server, its owner can also show
+          pictures and logs to others, such as an AI service.
+        </li>
+        <li>
+          <b>Before 2 January 2027</b> this page didn't say that. By then the AI service had already looked at pictures
+          and logs from phones that the owner turned on, or that were turned on with a link for one phone. Copies can
+          still be at the two companies.
+        </li>
+        <li>
+          <b>How long:</b> pictures and logs from phones that were turned on on the camera page are deleted from the
+          server a year after they were made. The others stay there until someone deletes them. They are not deleted
+          together with the room.
         </li>
         <li>
           <b>Copies:</b> the owner of the server can download the pictures and logs, or have them fetched to a computer
           automatically. When a phone's user deletes everything, or no longer allows training, that holds on the server
           at once. Copies that are fetched automatically follow the next time that happens. That also holds for what is
           deleted after a year. Others only change when the owner does it. Deleting doesn't undo training that was
-          already done: what the camera model has learned stays.
+          already done: what the camera model has learned stays. Copies at the companies behind the AI service aren't
+          deleted.
         </li>
         <li>
           <b>What stays after deleting:</b> of each deleted picture and part of a log the server keeps a fingerprint for
@@ -248,16 +265,18 @@ export function Privacy() {
         </li>
         <li>
           <b>Stop or delete:</b> turn off "Save pictures and camera log" under Camera settings on that phone, or open
-          /training/phone there. You can also delete everything from that phone there. Did you clear the browser's data
-          on that phone? Then it can't delete them any more, and only the person who runs the server can.{" "}
+          /training/phone there. You can also delete everything from that phone from the server there. Did you clear the
+          browser's data on that phone? Then it can't delete them any more, and only the person who runs the server
+          can.{" "}
         </li>{" "}
         <li>
           <b>Are you in a picture?</b> The quickest way is to ask whoever used the phone: they can delete everything
-          from it on that phone, at /training/phone. Or ask the person who runs the server. For knurl.gerritbergsma.nl
-          you do that on <a href="https://github.com/Zaybrah/knurl/issues">GitHub</a>. What you write there is public,
-          so don't put a picture, a name or an address in it. Say on which day and from about when until when you
-          played, and what the board and the wall around it look like. The pictures are kept without names, so there is
-          nothing else to find them by.
+          from it from the server, on that phone, at /training/phone. Or ask the person who runs the server. For
+          knurl.gerritbergsma.nl you do that on <a href="https://github.com/Zaybrah/knurl/issues">GitHub</a>. What you
+          write there is public, so don't put a picture, a name or an address in it. Say on which day and from about
+          when until when you played, and what the board and the wall around it look like. The pictures are kept without
+          names, so there is nothing else to find them by. Copies at the companies behind the AI service aren't deleted
+          by that.
         </li>
         <li>
           <b>A limit for each phone,</b> so that nobody can fill the server. For phones that were turned on on the
@@ -280,17 +299,17 @@ export function Privacy() {
       </p>
       <ul>
         <li>
-          <b>What is saved:</b> the photos that you take of the empty board, a picture of it from where the phone
-          stands, and a picture after each dart. It can also take one when the light on the board changes. Only the
-          square around the board, with some wall around it. When the camera doesn't find the board in a photo, you
-          choose that square yourself. The rest of a photo never leaves your phone, and neither do the place and the
+          <b>What is saved:</b> the photos that you take of the empty board, a picture of it from where the phone stands
+          before each turn, and a picture after each dart. It can also take one when the light on the board changes.
+          Only the square around the board, with some wall around it. When the camera doesn't find the board in a photo,
+          you choose that square yourself. The rest of a photo never leaves your phone, and neither do the place and the
           time that your phone may have put in it.
         </li>
         <li>
-          <b>With the pictures,</b> the server keeps where you said each dart is, and whether you changed that; where
-          the camera model saw the darts and the board; whether you have sent this board before; the date and time, and
-          how long each part took; the versions of Knurl and of the model; and a number for the phone. No name, room
-          code or network address is kept with them, and no sound or video.
+          <b>With the pictures,</b> the server keeps where the camera model saw the darts and the board; how large the
+          camera's picture was; whether you have sent this board before; the date and time, and how long each part took;
+          the versions of Knurl and of the model; and a number for the phone. No name, room code or network address is
+          kept with them, and no sound or video.
         </li>
         <li>
           <b>People can get in a picture,</b> for example an arm, a hand or a face. You see every picture before it's
@@ -303,16 +322,19 @@ export function Privacy() {
         </li>
         <li>
           <b>What for, and who sees it:</b> they are used to test and train the camera model. Whoever has the private
-          code of the server can look at them, download them and delete them. They are looked at first, and the ones
-          with a person in them aren't used. The pictures aren't published; the trained model is. On another server, its
-          owner decides.
+          code of the server can look at them, download them and delete them. On knurl.gerritbergsma.nl an AI service
+          marks the darts, so they also go to the two companies named above. Pictures with a person in them aren't used
+          to train the camera. The owner doesn't publish the pictures; the trained model is published. On another
+          server, its owner decides.
         </li>
         <li>
-          <b>How long:</b> a year after they were made, or until you delete them.
+          <b>How long:</b> on the server a year after they were made, or until you delete them. Copies at the companies
+          behind the AI service aren't deleted.
         </li>
         <li>
-          <b>Delete:</b> open /send-darts again on the same phone, in the same browser. That also works when the link
-          was stopped. Did you clear the browser's data? Then only the person who runs the server can delete them.
+          <b>Delete them from the server:</b> open /send-darts again on the same phone, in the same browser. That also
+          works when the link was stopped. Did you clear the browser's data? Then only the person who runs the server
+          can delete them.
         </li>
         <li>
           <b>Saying yes here doesn't turn on</b> "Save pictures and camera log" during games.

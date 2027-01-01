@@ -244,13 +244,15 @@ async function turnedOn(browser: Browser) {
 const COPIES = "The owner can still have copies on a computer.";
 const LEFT = "Your earlier pictures and logs are still on the server, until you or the owner deletes them.";
 const DELETE =
-  "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once.";
+  "Delete all pictures and logs from this phone? This can't be undone. Copies on the owner's computer aren't deleted at once. Copies that others have aren't deleted.";
 /** Presses the button of a phone that is off, and says yes. */
 async function deleteAll(page: Page, name = "Delete everything from this phone", text = DELETE) {
   const question = answer(page);
   await page.getByRole("button", { name }).click();
   expect(await question).toBe(text);
-  await expect(page.getByText("Everything from it is deleted from the server.")).toBeVisible();
+  await expect(
+    page.getByText("Everything from it is deleted from the server. Copies that others have aren't deleted."),
+  ).toBeVisible();
 }
 const evenings = async () =>
   ((await (await asOwner("GET")).json()) as { evenings: { id: string; pictures: number }[] }).evenings;
@@ -363,7 +365,9 @@ test("a phone with a new link is the same phone, so it deletes everything from b
   const all = answer(f.page);
   await f.page.getByRole("button", { name: "Stop and delete everything" }).click();
   await all;
-  await expect(f.page.getByText("Everything from it is deleted from the server.")).toBeVisible();
+  await expect(
+    f.page.getByText("Everything from it is deleted from the server. Copies that others have aren't deleted."),
+  ).toBeVisible();
   expect([await phones(), await evenings()]).toEqual([[], []]);
   await f.ctx.close();
 });
@@ -384,7 +388,7 @@ test("deletes everything of the phone, and tries again after a lost connection",
   const question = answer(f.page);
   await f.page.getByRole("button", { name: "Stop and delete everything" }).click();
   expect(await question).toBe(
-    "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
+    "Stop, and delete all pictures and logs from this phone, also the ones already sent? This can't be undone. Copies on the owner's computer aren't deleted at once. Copies that others have aren't deleted.",
   );
   await expect(f.page.getByRole("alert")).toHaveText(
     "Its pictures and logs aren't deleted yet: the server didn't answer. Try again.",
@@ -397,7 +401,9 @@ test("deletes everything of the phone, and tries again after a lost connection",
   await expect(f.page.getByRole("heading", { name: "This phone is off" })).toBeVisible();
   await f.page.unroute("**/api/training/phone**");
   await f.page.getByRole("button", { name: "Try again" }).click();
-  await expect(f.page.getByText("Everything from it is deleted from the server.")).toBeVisible();
+  await expect(
+    f.page.getByText("Everything from it is deleted from the server. Copies that others have aren't deleted."),
+  ).toBeVisible();
   // The answer got lost at first, so the page doesn't know whether there are copies.
   await expect(f.page.getByText(COPIES, { exact: false })).toBeVisible();
   await noProblems(f.page, "deleted");

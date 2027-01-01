@@ -87,7 +87,7 @@ function sharpness(canvas: HTMLCanvasElement, small: CanvasRenderingContext2D): 
 
 type Picture = { jpeg: ArrayBuffer; seen: Seen; at: number };
 interface Keeps {
-  empty: (picture: Picture) => Promise<void>;
+  empty: (turn: number, picture: Picture) => Promise<void>;
   ofTurn: (turn: number, picture: Picture, instead: boolean) => Promise<void>;
   sound: Hands["sound"];
   over: (turn: number) => void;
@@ -118,7 +118,13 @@ export class Camera implements Hands {
     this.timer = setInterval(() => {
       if (document.visibilityState === "visible") turns.tick(performance.now());
     }, TICK_MS);
-    this.unwatch = eye.watch((r, at) => turns.look(r, at));
+    const unwatch = eye.watch((r, at) => turns.look(r, at));
+    const back = () => document.visibilityState === "visible" && turns.interrupted(performance.now());
+    document.addEventListener("visibilitychange", back);
+    this.unwatch = () => {
+      unwatch();
+      document.removeEventListener("visibilitychange", back);
+    };
   }
 
   /** Waits until all that was made is kept. */
@@ -158,8 +164,8 @@ export class Camera implements Hands {
     return { jpeg, seen: seenIn(seen, pixels), at: Date.now(), sharp };
   }
 
-  empty(shot: Shot): void {
-    this.keep(shot as Drawn, (picture) => this.keeps.empty(picture));
+  empty(turn: number, shot: Shot): void {
+    this.keep(shot as Drawn, (picture) => this.keeps.empty(turn, picture));
   }
   kept(turn: number, shot: Shot, instead: boolean): void {
     this.keep(shot as Drawn, (picture) => this.keeps.ofTurn(turn, picture, instead));

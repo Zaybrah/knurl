@@ -35,7 +35,7 @@ const eveningDay = (e: Pick<TrainingEvening, "from">, now: number) => day(e.from
  * until when, "20:00 to 22:40": somebody who asks to delete a picture says when that was.
  */
 export const eveningTitle = (
-  e: Pick<TrainingEvening, "from" | "session"> & { to?: number; visitors?: unknown },
+  e: Pick<TrainingEvening, "from"> & { to?: number; visitors?: unknown; session?: object },
   now: number,
 ): string =>
   e.session
@@ -58,11 +58,10 @@ const DOWNLOADED = { yes: null, no: "Not downloaded yet", changed: "Changed sinc
  */
 export function eveningMeta(e: TrainingEvening): { line: string; download: string | null } {
   if (e.session) {
-    const { photos, thrown, darts, before } = e.session;
+    const { photos, thrown, before } = e.session;
     const parts = [
       `${photos} ${photos === 1 ? "photo" : "photos"}`,
-      // Three in each turn. Who threw fewer, or has one that isn't in the board, says so while pointing them out.
-      ...(thrown > 0 ? [`${darts} of ${3 * thrown} darts pointed out`] : []),
+      ...(thrown > 0 ? [`${thrown} ${thrown === 1 ? "turn" : "turns"}`] : []),
       megabytes(e.bytes),
       named(e.phones.map((_, i) => letter(i))),
       ...(before ? ["sent this board before"] : []),
@@ -90,6 +89,29 @@ export const testPhonesText = (e: Pick<TrainingEvening, "phones" | "testPhones">
   const text = named(letters);
   return letters.length === 0 ? null : `${text[0]!.toUpperCase()}${text.slice(1)}: only for testing`;
 };
+
+const AI_OWN = "AI may see it if you say so: you turned on this phone yourself";
+const AI_OLD = "AI may not see it: the yes was to the older text";
+/**
+ * Whether an AI service may look at an evening, by what people said yes to. The names are those of the yes. The download says
+ * it for each picture.
+ */
+export function aiLines({ told, use }: Pick<TrainingEvening, "told" | "use">): string[] {
+  if (!told) return [AI_OWN];
+  const when = use === "not-yet" ? " once you choose what it's for" : "";
+  const others =
+    told.ai.length === 0
+      ? AI_OLD
+      : told.all
+        ? `AI may see it${when}: ${told.ai.join("; ")}`
+        : `AI may see only a part of it${when}: the download says which pictures`;
+  return told.own ? [others, AI_OWN] : [others];
+}
+/** The same for a phone: what its next games are. Null for one that only sent pictures of its board. */
+export function phoneAiLine({ link, visitor, yes }: Pick<TrainingPhone, "link" | "visitor" | "yes">): string | null {
+  if (!link && !visitor) return AI_OWN;
+  return !yes ? null : yes.ai === null ? AI_OLD : `AI may see it: ${yes.ai}`;
+}
 
 /** In the list of evenings of visitors. */
 export const USED: Record<Use, string> = {
@@ -154,11 +176,10 @@ export function askFor(use: Use, { phones, visitors: v }: ToUse): string | null 
 
 /** "Fri 15 January" */
 export const dartsLinkDay = (until: number, now: number) => day(until, now, true);
-/** "5 complete · 1 without all darts pointed out · 1 busy · 2 sent nothing", or nothing while nobody began. */
-export const sessionsText = ({ complete, unfinished, busy, nothing }: DartsLink): string =>
+/** "5 sent · 1 busy · 2 sent nothing", or nothing while nobody began. */
+export const sessionsText = ({ complete, busy, nothing }: DartsLink): string =>
   [
-    ...(complete > 0 ? [`${complete} complete`] : []),
-    ...(unfinished > 0 ? [`${unfinished} without all darts pointed out`] : []),
+    ...(complete > 0 ? [`${complete} sent`] : []),
     ...(busy > 0 ? [`${busy} busy`] : []),
     ...(nothing > 0 ? [`${nothing} sent nothing`] : []),
   ].join(" · ");
@@ -301,6 +322,13 @@ export function scoreText(darts: Turn | undefined): string {
   return `Score of the whole turn: ${thrown.join(" · ") || "no darts"}`;
 }
 
+/** In a board session: "Photo 2", "Turn 2, empty board" or "Turn 2, picture 1". */
+function placeText(place: string): string {
+  const [what, n, nth] = place.split("-");
+  if (what !== "turn") return `Photo ${n}`;
+  return `Turn ${n}, ${nth === "0" ? "empty board" : `picture ${nth}`}`;
+}
+
 /** "Phone A · visit 12 · 34 minutes in"; the game too when there were several. From visitors it's the time: "20:34". */
 export function pictureText(
   p: PictureInfo,
@@ -310,7 +338,7 @@ export function pictureText(
   const place = [
     `Phone ${letter(phones.indexOf(p.phone))}`,
     ...(games > 1 ? [`game ${p.game}`] : []),
-    `visit ${p.turn + 1}`,
+    p.place ? placeText(p.place) : `visit ${p.turn + 1}`,
   ];
   return {
     line: [...place, visitors ? clock(p.takenAt) : `${minutes} ${minutes === 1 ? "minute" : "minutes"} in`].join(" · "),

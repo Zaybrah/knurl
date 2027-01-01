@@ -178,7 +178,7 @@ test("deletes the log that waits and the one on the server, and sends nothing fr
   );
   await p.camera.getByRole("button", { name: "Delete this phone's pictures and logs" }).click();
   expect(await question).toBe(
-    "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
+    "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once. Copies that others have aren't deleted.",
   );
   await expect(p.camera.getByTestId("training-said")).toHaveText("Deleted. New ones will still be saved.");
   await expect(progress(p)).not.toHaveText(/sent up to/);

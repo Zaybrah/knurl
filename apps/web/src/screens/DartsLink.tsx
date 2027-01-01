@@ -54,8 +54,8 @@ export function DartsLink({
               {link.used} of {link.most} sessions used.
             </b>
             {isUsedUp &&
-              (link.open > 0
-                ? " Nobody else can begin. Some people aren't done yet, and stopping this link stops them too. For more sessions, wait until they are done. Then stop it and make a new one."
+              (link.busy > 0
+                ? " Nobody else can begin. Somebody can still be busy, and stopping this link stops them too. For more sessions, wait until nobody is busy. Then stop it and make a new one."
                 : " Nobody else can begin. For more, stop this link and make a new one.")}
           </p>
           {sessionsText(link) && <p>{sessionsText(link)}</p>}

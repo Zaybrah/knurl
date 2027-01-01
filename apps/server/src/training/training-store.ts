@@ -1,4 +1,4 @@
-import type { TrainingPicture } from "@knurl/protocol/training";
+import { OLD_TEXT, type Told, type TrainingPicture } from "@knurl/protocol/training";
 import type { CleanLog, TrainingLog } from "@knurl/protocol/training-log";
 import type { Turn } from "@knurl/rules";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -273,6 +273,22 @@ const MIGRATIONS = [
     marks TEXT NOT NULL,
     PRIMARY KEY (session, turn)
   ) WITHOUT ROWID;`,
+  // Which text somebody said yes to, and the AI services that it named: see Told. Without one it's the old text, and that said
+  // nothing about AI. Older versions know nothing of it, so what comes in while one runs is also of the old text.
+  // - phones: of the yes to saving in games. Null: none since it was let in, as with a yes to only a board session.
+  // - told: of a picture or a part of a log, as the yes was when it was made. So a later yes never counts for earlier ones.
+  // The first trigger also holds for an older version: a phone that is let in there said yes to the text of that one.
+  `ALTER TABLE phones ADD COLUMN yes_text INTEGER;
+  ALTER TABLE phones ADD COLUMN yes_ai TEXT;
+  UPDATE phones SET yes_text = 1;
+  ALTER TABLE board_sessions ADD COLUMN yes_text INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE board_sessions ADD COLUMN yes_ai TEXT;
+  CREATE TABLE told (id TEXT PRIMARY KEY, yes_text INTEGER NOT NULL, yes_ai TEXT) WITHOUT ROWID;
+  CREATE TRIGGER let_in AFTER UPDATE OF key_hash ON phones WHEN NEW.key_hash IS NOT NULL BEGIN
+    UPDATE phones SET yes_text = NULL, yes_ai = NULL WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER told_picture AFTER DELETE ON pictures BEGIN DELETE FROM told WHERE id = OLD.id; END;
+  CREATE TRIGGER told_log AFTER DELETE ON logs BEGIN DELETE FROM told WHERE id = OLD.id; END;`,
 ];
 /**
  * In front of the room of a visitors' evening. An older version looks for a room's evening without knowing of visitors, and
@@ -280,6 +296,12 @@ const MIGRATIONS = [
  */
 const VISITORS = "visitors ";
 const roomOf = (saved: string) => (saved.startsWith(VISITORS) ? saved.slice(VISITORS.length) : saved);
+/** Of one evening. */
+const FILES_OF =
+  "SELECT id, evening, phone FROM pictures WHERE evening = ?1 UNION ALL SELECT id, evening, phone FROM logs WHERE evening = ?1";
+/** Somebody else than the owner said yes to it. */
+const BY_OTHERS =
+  "(f.evening IN (SELECT evening FROM visitor_evenings) OR f.phone IN (SELECT id FROM phones WHERE link = 1))";
 /** What of a phone is never trained on. */
 const ONLY_TESTS = "(strict = 1 OR allows = 0)";
 /** One of the owner's phones that is for testing already. What he chooses for an evening never changes those. */
@@ -316,6 +338,8 @@ export interface TrainingOptions {
    * the camera page asks everybody, unless this is false. Board sessions come in with a link.
    */
   visitors?: { maxBytes: number; perDay?: VisitorBytes; asks?: boolean } | undefined;
+  /** The AI services that the owner lets look at pictures and logs. Every text before a yes names them. */
+  ai?: string | undefined;
   /** How much must stay free on the disk; 5 GB or a tenth of it, whichever is more, unless this says otherwise. */
   minFreeBytes?: number;
   now?: () => number;
@@ -382,6 +406,11 @@ export interface EveningInfo {
   going: boolean;
   /** Only for a board session. */
   session?: SessionInfo;
+  /**
+   * Only when somebody else than the owner said yes to something of it. `ai`: the AI services that were named before the
+   * yes, `all`: for all of that, and `own`: there is something from a phone of the owner's too, for which he decides.
+   */
+  told?: { ai: string[]; all: boolean; own: boolean };
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
   downloaded: "yes" | "changed" | "no";
 }
@@ -428,6 +457,8 @@ export interface PhoneInfo {
   visitor?: true;
   /** The owner chose testing for an evening of it, as a visitor's: that counts for the whole phone. */
   tests?: true;
+  /** To which text its user said yes, when that is about games. Absent when the owner turned it on with the code. */
+  yes?: Told;
 }
 
 const database = (dir: string) => join(dir, "training.db");
@@ -687,7 +718,11 @@ export class TrainingStore {
    * asks again and is the same phone. It asks for each room, and only of those it may send something. "no": the owner turned
    * it off, or it isn't a visitor's. "enough": too many rooms in a day.
    */
-  addVisitor(key: string, room: string): { id: number; deletes: number; isNew: boolean } | "no" | "enough" {
+  addVisitor(
+    key: string,
+    room: string,
+    told: Told = OLD_TEXT,
+  ): { id: number; deletes: number; isNew: boolean } | "no" | "enough" {
     return this.transaction(() => {
       const id = this.phoneOf(key) ?? this.phoneOf(key, "off");
       if (id !== null) {
@@ -699,9 +734,23 @@ export class TrainingStore {
       // One that is on keeps its number: what waits on it was made with that.
       const phone = id !== null && this.isOn(id) ? { id, deletes: this.deletesOf(id) } : this.letIn(key);
       this.run("UPDATE phones SET visitor = 1, strict = 1 WHERE id = ?", phone.id);
+      this.saidYes(phone.id, told);
       this.run("INSERT OR REPLACE INTO visited VALUES (?, ?, ?)", phone.id, this.hidden(room), this.now());
       return { ...phone, isNew: id === null };
     });
+  }
+
+  /**
+   * To which text. Only the first time since the phone was let in: after that it can be a repeated request, or a page that
+   * still shows another text. Then it's the old one, unless it's the same.
+   */
+  private saidYes(phone: number, { text, ai }: Told): void {
+    const isNew = "UPDATE phones SET yes_text = ?, yes_ai = ? WHERE id = ? AND yes_text IS NULL";
+    if (this.run(isNew, text, ai, phone) > 0) return;
+    this.run(
+      "UPDATE phones SET yes_text = ?, yes_ai = ? WHERE id = ? AND (yes_text <> ? OR yes_ai IS NOT ?)",
+      ...[OLD_TEXT.text, OLD_TEXT.ai, phone, text, ai],
+    );
   }
 
   /**
@@ -724,9 +773,14 @@ export class TrainingStore {
   }
 
   /** What a phone gets back that has lost its key, and shows it from its cookie. */
-  known(
-    key: string,
-  ): { id: number; on: boolean; link: boolean; visitor: boolean; barred: boolean; deletes: number } | null {
+  known(key: string): {
+    id: number;
+    on: boolean;
+    link: boolean;
+    visitor: boolean;
+    barred: boolean;
+    deletes: number;
+  } | null {
     const id = this.phoneOf(key) ?? this.phoneOf(key, "off");
     if (id === null) return null;
     type Row = Record<"link" | "visitor" | "barred" | "deletes", number>;
@@ -786,7 +840,12 @@ export class TrainingStore {
    * asks again with the same one, and nobody else can. A phone that was on before uses its key from then. Null when the
    * link doesn't work, or no longer.
    */
-  addPhoneByLink(token: string, key: string, allows: boolean): { id: number; deletes: number } | null {
+  addPhoneByLink(
+    token: string,
+    key: string,
+    allows: boolean,
+    told: Told = OLD_TEXT,
+  ): { id: number; deletes: number } | null {
     const [hash, print] = [sha256(token).toString("hex"), sha256(key).toString("hex")];
     return this.transaction(() => {
       this.dropOldLinks();
@@ -795,6 +854,7 @@ export class TrainingStore {
         this.isNoVisitor(phone.id);
         // The link's user decides from now on, also about what this phone sent before.
         this.mark(phone.id, "UPDATE phones SET link = 1, allows = ? WHERE id = ?", allows);
+        this.saidYes(phone.id, told);
         this.run("UPDATE links SET phone = ?, used_at = ? WHERE hash = ?", phone.id, this.now(), hash);
         return phone;
       }
@@ -805,6 +865,7 @@ export class TrainingStore {
       );
       // Only stricter: this can be an old request that comes in late, after its user said no.
       if (again && !allows) this.run("UPDATE phones SET allows = 0 WHERE id = ?", again.id);
+      if (again) this.saidYes(again.id, told);
       return again ?? null;
     });
   }
@@ -954,6 +1015,8 @@ export class TrainingStore {
     jpeg: { data: Buffer; width: number; height: number },
     /** When the phone started sending it. */
     from: number,
+    /** What the yes was to when it was made, as the phone says. */
+    told: Told = OLD_TEXT,
   ): Promise<Saved> {
     if (this.o.isComputers?.(info.game, info.turn)) return "gone";
     if (this.o.isElsewhere?.(info.game, info.turn, info.atBoard)) return "gone";
@@ -963,7 +1026,7 @@ export class TrainingStore {
     return this.keep(
       phone,
       info,
-      { data: jpeg.data, kind: PICTURES, print, first: taken, taken },
+      { data: jpeg.data, kind: PICTURES, print, first: taken, taken, told },
       ({ id, evening, game, taken }) =>
         this.run(
           "INSERT INTO pictures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -973,7 +1036,7 @@ export class TrainingStore {
     );
   }
 
-  async saveLog(phone: number, info: TrainingLog, log: CleanLog, from: number): Promise<Saved> {
+  async saveLog(phone: number, info: TrainingLog, log: CleanLog, from: number, told: Told = OLD_TEXT): Promise<Saved> {
     const { bytes } = this.all<{ bytes: number }>(
       `SELECT COALESCE(SUM(l.bytes), 0) AS bytes FROM evening_games g
          JOIN logs l ON l.evening = g.evening AND l.game = g.number WHERE g.game = ? AND l.phone = ?`,
@@ -986,7 +1049,7 @@ export class TrainingStore {
     const taken = from - info.age;
     // By the phone's own clock: how long before the part was made its first line is from.
     const first = taken - Math.max(0, info.at - log.from);
-    return this.keep(phone, info, { data, kind: LOGS, print, first, taken }, ({ id, evening, game, taken }) =>
+    return this.keep(phone, info, { data, kind: LOGS, print, first, taken, told }, ({ id, evening, game, taken }) =>
       this.run(
         "INSERT INTO logs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ...[id, evening, phone, game, taken, data.length, Buffer.byteLength(log.text), log.lines, log.leftOut],
@@ -1002,7 +1065,13 @@ export class TrainingStore {
   private async keep(
     phone: number,
     { game, deletes, ...where }: Pick<TrainingPicture, "room" | "game" | "deletes" | "atBoard">,
-    { data, kind, print, ...span }: { data: Buffer; kind: Kind; print: string; first: number; taken: number },
+    {
+      data,
+      kind,
+      print,
+      told,
+      ...span
+    }: { data: Buffer; kind: Kind; print: string; told: Told; first: number; taken: number },
     insert: (row: { id: string; evening: string; game: number; taken: number }) => void,
   ): Promise<Saved> {
     const info = { room: placeOf(where), game, deletes };
@@ -1018,7 +1087,15 @@ export class TrainingStore {
       return turns ? null : "gone";
     };
     return this.shelve({ data, kind, print, visitor }, refuses, (id) =>
-      this.insert({ ...info, phone }, span.taken, turns!, (row) => insert({ id, ...row })),
+      this.insert({ ...info, phone }, span.taken, turns!, (row) => {
+        insert({ id, ...row });
+        // Only when the phone's own yes says the same: what it sends can be from before that one.
+        this.run(
+          `INSERT INTO told SELECT ?, yes_text, yes_ai FROM phones
+             WHERE id = ? AND yes_text > 1 AND yes_text = ? AND yes_ai IS ?`,
+          ...[id, phone, told.text, told.ai],
+        );
+      }),
     );
   }
 
@@ -1313,6 +1390,7 @@ export class TrainingStore {
       id,
     ).map(({ seen, ...p }) => ({ ...p, ...(JSON.parse(seen) as Pick<StoredPicture, "board">) }));
     const session = info.session && { ...info.session, ...this.sessions.details(id) };
+    const told = info.told && { told: this.toldOf(id) };
     const visits = this.all<{ game: number; turn: number; darts: string; camera: string | null; complete: number }>(
       "SELECT game, turn, darts, camera, complete FROM visits WHERE evening = ? ORDER BY game, turn",
       id,
@@ -1334,7 +1412,30 @@ export class TrainingStore {
       logs: this.logsOf(info),
       visits,
       ...(session && { session }),
+      ...told,
     };
+  }
+
+  /** Of each picture and part of a log in it. Not of what a phone sent that the owner turned on with the code. */
+  private toldOf(evening: string): Map<string, Told> {
+    return new Map(
+      this.all<{ id: string } & Told>(
+        `SELECT f.id, COALESCE(t.yes_text, ${OLD_TEXT.text}) AS text, t.yes_ai AS ai
+           FROM (${FILES_OF}) f LEFT JOIN told t ON t.id = f.id WHERE ${BY_OTHERS}`,
+        evening,
+      ).map(({ id, ...told }) => [id, told]),
+    );
+  }
+
+  private toldIn(evening: string): EveningInfo["told"] {
+    const all = this.all<{ ai: string | null; others: number }>(
+      `SELECT DISTINCT t.yes_ai AS ai, ${BY_OTHERS} AS others FROM (${FILES_OF}) f LEFT JOIN told t ON t.id = f.id`,
+      evening,
+    );
+    const others = all.filter((f) => f.others === 1);
+    if (others.length === 0) return undefined;
+    const ai = others.flatMap((f) => f.ai ?? []).sort();
+    return { ai, all: ai.length === others.length, own: others.length < all.length };
   }
 
   /** One log for each phone and game. */
@@ -1439,6 +1540,7 @@ export class TrainingStore {
       const use = looked === null ? null : useOf(looked, testing, test, phones);
       const tests = use === "training" ? lookedTests : ownTests;
       const testPhones = phones.filter((id) => tests.has(id));
+      const told = this.toldIn(e.id);
       return {
         ...e,
         phones,
@@ -1454,6 +1556,7 @@ export class TrainingStore {
         ...(use !== null && { visitors: true as const, use }),
         going: this.now() - e.to < EVENING_GAP_MS,
         ...(sessions.has(e.id) && { session: sessions.get(e.id)! }),
+        ...(told && { told }),
       };
     });
   }
@@ -1483,19 +1586,22 @@ export class TrainingStore {
   phones(only?: number): PhoneInfo[] {
     type Row = Record<"on" | "link" | "allows" | "strict" | "testOnly" | "visitor" | "tests", number> & {
       lastPicture: number | null;
+      yesText: number | null;
+      yesAi: string | null;
     };
     return this.all<Pick<PhoneInfo, "id" | "addedAt" | "pictures" | "lastLog"> & Row>(
       `SELECT f.id, f.added_at AS addedAt, f.key_hash IS NOT NULL AS "on",
-         f.link, f.allows, f.strict, f.visitor, f.tests, ${ONLY_TESTS} AS testOnly,
+         f.link, f.allows, f.strict, f.visitor, f.tests, f.yes_text AS yesText, f.yes_ai AS yesAi, ${ONLY_TESTS} AS testOnly,
          (SELECT COUNT(*) FROM pictures WHERE phone = f.id) AS pictures,
          (SELECT MAX(taken_at) FROM pictures WHERE phone = f.id) AS lastPicture,
          (SELECT MAX(taken_at) FROM logs WHERE phone = f.id) AS lastLog
        FROM phones f WHERE ?1 IS NULL OR f.id = ?1 ORDER BY f.id`,
       only ?? null,
-    ).map(({ on, link, allows, strict, testOnly, visitor, tests, lastPicture, ...p }) => ({
+    ).map(({ on, link, allows, strict, testOnly, visitor, tests, lastPicture, yesText, yesAi, ...p }) => ({
       ...{ ...p, on: on === 1, link: link === 1, allows: allows === 1, strict: strict === 1, testOnly: testOnly === 1 },
       ...(visitor === 1 && { visitor: true as const }),
       ...(tests === 1 && { tests: true as const }),
+      ...(yesText !== null && link + visitor > 0 && { yes: { text: yesText, ai: yesAi } }),
       last: lastPicture === null && p.lastLog === null ? null : Math.max(lastPicture ?? 0, p.lastLog ?? 0),
     }));
   }

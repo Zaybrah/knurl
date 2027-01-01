@@ -1,4 +1,11 @@
-import { packPicture, TRAINING_CONTENT_TYPE, type TrainingPicture } from "@knurl/protocol/training";
+import {
+  packPicture,
+  TOLD_HEADER,
+  toldHeader,
+  TRAINING_CONTENT_TYPE,
+  type Told,
+  type TrainingPicture,
+} from "@knurl/protocol/training";
 import { packLog, TRAINING_LOG_CONTENT_TYPE, type TrainingLog } from "@knurl/protocol/training-log";
 import { browserStore, done } from "../browserStore";
 import { WAITING, WAITING_STORE } from "./phone";
@@ -16,8 +23,9 @@ export interface WaitingLog {
   at: number;
   text: string;
 }
-export type Waiting = WaitingPicture | WaitingLog;
-const isLog = (w: Waiting): w is WaitingLog => "log" in w;
+/** `told`: what the yes was to when it was made. Another one can come while it waits. Absent for the old text. */
+export type Waiting = (WaitingPicture | WaitingLog) & { told?: Told };
+const isLog = (w: Waiting): w is WaitingLog & { told?: Told } => "log" in w;
 
 interface Label {
   id: number;
@@ -99,6 +107,8 @@ export interface OutboxOptions {
   /** The phone's number, as far as it knows, and who to tell when the server says another one. */
   deletes?: number;
   onDeletes?: (deletes: number) => void;
+  /** What this phone's yes was to when this began. */
+  told?: Told | undefined;
   now?: () => number;
   fetch?: typeof fetch;
   maxBytes?: number;
@@ -192,7 +202,8 @@ export class Outbox {
       if (gone.length > 0) await this.remove(gone);
       if (gone.length > 0 || used > this.maxBytes) this.update({ thrownAway: true });
       if (used > this.maxBytes) return;
-      this.labels.push(await this.o.shelf.add(item, { ...about, at: item.at }));
+      const { told } = this.o;
+      this.labels.push(await this.o.shelf.add({ ...item, ...(told && { told }) }, { ...about, at: item.at }));
       this.update({});
       this.next();
     });
@@ -369,7 +380,10 @@ export class Outbox {
         : (["pictures", TRAINING_CONTENT_TYPE, packPicture({ ...item.info, age }, new Uint8Array(item.jpeg))] as const);
       const res = await this.fetch(`/api/training/${path}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${key}`, "content-type": type },
+        headers: {
+          ...{ authorization: `Bearer ${key}`, "content-type": type },
+          ...(item.told && { [TOLD_HEADER]: toldHeader(item.told) }),
+        },
         body,
         cache: "no-store",
         priority: "low",

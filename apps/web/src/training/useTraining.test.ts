@@ -715,7 +715,7 @@ describe("the words", () => {
   const state = {
     known: true,
     link: false,
-    ...{ visitor: false, asks: false, room: false, closedTwice: false },
+    ...{ visitor: false, asks: false, room: false, ai: null, closedTwice: false },
     logs: null,
     logging: false,
     logsWaiting: 0,
@@ -755,10 +755,10 @@ describe("the words", () => {
       ],
     ] as const)
       expect(progressText({ ...state, trouble })).toEqual(["", expect.stringContaining(text)]);
-    expect(deleteQuestion(212)).toBe(
-      "Delete all pictures from this phone, also the 212 already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
+    expect(deleteQuestion(212, false, null)).toBe(
+      "Delete all pictures from this phone, also the 212 already sent? This can't be undone. Copies on the owner's computer aren't deleted at once. Copies that others have aren't deleted.",
     );
-    expect(deleteQuestion(null)).toContain("also those already sent?");
+    expect(deleteQuestion(null, false, null)).toContain("also those already sent?");
   });
 
   it("says that it is getting ready at once, and on the sign only when that takes long", () => {
@@ -784,8 +784,8 @@ describe("the words", () => {
     expect(progressText(both)).toEqual(["Pictures: 1,212 sent · 38 waiting", ""]);
     expect(said({ ...both, sent: null })).toBe("Pictures: 38 waiting");
     expect(said({ ...both, trouble: "no-room" })).toContain("no room for more pictures and logs.");
-    expect(deleteQuestion(212, true)).toBe(
-      "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.",
+    expect(deleteQuestion(212, true, "One and Another")).toBe(
+      "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once. Copies at One and Another aren't deleted.",
     );
     const now = new Date(2026, 11, 23, 22, 20).getTime();
     expect(logText(both, now)).toBe("Log: nothing sent yet");
@@ -989,7 +989,9 @@ describe("whether it may be trained on", () => {
 });
 
 describe("a visitor's phone", () => {
-  const asking = (room = true, clientId = "me") => ({ ...welcome(clientId), asksPictures: { room } }) as ServerMessage;
+  const asking = (room = true, clientId = "me", ai?: string) =>
+    ({ ...welcome(clientId), asksPictures: { room, ...(ai && { ai }) } }) as ServerMessage;
+  const TOLD = { text: 2, ai: "One and Another" };
   const VISITOR = "POST /phones/visitor";
   const settle = () => vi.waitFor(() => new Promise((r) => setTimeout(r, 0)));
   beforeEach(() => {
@@ -1025,6 +1027,21 @@ describe("a visitor's phone", () => {
     expect(t.said).toContain("turnOff");
     expect(t.training.current()).toMatchObject({ saving: true });
     expect(isSaving(t.training.current())).toBe(false);
+  });
+
+  it("says in each room what its own yes was to, also when the server names others by now", async () => {
+    for (const told of [TOLD, undefined]) {
+      saveKey({ id: 3, key: "v1", saving: true, logs: true, deletes: 5, visitor: true, ...(told && { told }) });
+      const t = start();
+      t.training.control("shown");
+      await t.training.start();
+      t.training.received(asking(true, "me", "Somebody Else"));
+      expect(t.training.current().ai).toBe("Somebody Else");
+      await vi.waitFor(() => expect(t.made()).toBe(1));
+      expect((bodies[asked.lastIndexOf(VISITOR)] as { told?: object }).told).toEqual(told);
+      t.training.stop();
+      asked.length = bodies.length = 0;
+    }
   });
 
   it("saves nothing after the page closed twice, and says so without alarm", async () => {
@@ -1083,7 +1100,7 @@ describe("a visitor's phone", () => {
     await settle();
     expect(asked).toEqual([]);
     expect(t.training.current()).toMatchObject({ known: false, asks: true, room: true });
-    await t.training.sayYes();
+    await t.training.sayYes(TOLD);
     await vi.waitFor(() => expect(isSaving(t.training.current())).toBe(true));
     expect(asked.slice(0, 2)).toEqual(["POST /phone/again", VISITOR]);
     expect(savedKey()).toMatchObject({ id: 3, visitor: true, saving: true, logs: true });
@@ -1097,7 +1114,7 @@ describe("a visitor's phone", () => {
     answers[VISITOR] = () => Promise.reject(new TypeError("offline"));
     const t = start();
     t.training.received(asking());
-    await expect(t.training.sayYes()).rejects.toThrow();
+    await expect(t.training.sayYes(TOLD)).rejects.toThrow();
     expect([savedKey(), t.training.current().known, t.made()]).toEqual([null, false, 0]);
 
     saveKey({ id: 3, key: "v1", saving: true, logs: true, deletes: 5, visitor: true });

@@ -188,16 +188,17 @@ To train the camera model on your own board, phones that you choose can save pic
 
 - **It needs `TRAINING_CODE`.** Keep that one when you turn asking off again: without it nobody can look at what was sent, and those phones can't delete it any more.
 - **Tell the people who play on your server how they can reach you** when they are in a picture.
-- **The pictures go to your server and to nobody else.** You decide what happens with them, so check which privacy rules hold where you live.
+- **Knurl sends the pictures to your server and to nobody else.** Do you show them to others, such as an AI service? Then fill in the names of those companies in `TRAINING_AI`, for example "Company A and Company B", so that the page names them before people say yes. Without names it says that you can show them to others. You decide what happens with them, so check which privacy rules hold where you live.
+- **Each picture and log keeps which names its yes was to.** Did you fill them in or change them later? Then what came before that isn't for those companies. `/training` shows it, and in a download it's in `ai` and `yes`, in `pictures.jsonl` and `logs.jsonl`. Knurl only says it: nothing stops you from sending a file somewhere.
 - **They are apart from those of your own phones:** at `/training` under "Visitors", and in a download in the folder `visitors`. **Never train or test on that folder.** Look at an evening, delete the pictures with a person in them, and choose what the rest is for. You can only do that when all pictures of the evening are on the page.
   - **For training:** delete the pictures with a wrong score too. In the next download it's in `training`. A new picture, or a score that somebody changes, takes the evening back to "Not yet".
   - **For testing:** keep the ones with a wrong score, because those are the hard ones, and correct their scores yourself before you test. It's in `test-only`. A new picture takes it back to "Not yet".
   - **For testing is for the whole phone:** nothing from it goes into a training any more, because its other evenings are of the same board. It's only possible as long as nothing of that phone was downloaded for training. Knurl can't see that two phones look at the same board, so check that yourself before a test.
 - **When somebody asks you to delete a picture,** look for the day and the time: the page shows until when each evening was, and the time of each picture.
-- **They are deleted after a year,** also from the copies that the script below fetched, the next time it runs.
+- **They are deleted from your server after a year,** also from the copies that the script below fetched, the next time it runs. Copies that you gave to others aren't.
 - **How much room:** at most `TRAINING_VISITORS_MAX_MB` (1,000) together, apart from `TRAINING_MAX_MB`. A phone can send 250 MB a day, a home 400 MB and all of them together 600 MB. When it's full, the page doesn't ask, and scoring goes on. Board sessions don't count for the limits of a day, because a whole club can send from one address. They get at most four fifths of this room, so they never stop a visitor from saving pictures in games.
 - **Going back to a version from before this:** that one counts them towards `TRAINING_MAX_MB`, so set that higher meanwhile, or your own phones may stop saving. It keeps them in `test-only`. A version that has visitors but not yet "For testing" keeps what is for testing in `visitors`, and doesn't let you tick it for training. Did you turn on a visitor's phone with the code while that version ran? Then enter the code on it once more after going forward again. Otherwise what it sends still counts as a visitor's.
-- **Going back to a version from before board sessions** (pictures that people send of their own board, without a game): it shows, downloads and deletes them as evenings of visitors. Its download doesn't have what people pointed out, or which picture is which. Nothing of that is lost: it's there again after going forward, also in a new download.
+- **Going back to a version from before board sessions** (pictures that people send of their own board, without a game): it shows, downloads and deletes them as evenings of visitors. Its download doesn't say which picture is which. Nothing of that is lost: it's there again after going forward, also in a new download. What comes in meanwhile counts as a yes to the old text, so it's not for an AI service.
 
 **Does a web page get a sharp picture from your phone's camera?** Open `/camera-test` on that phone. It says how large and how sharp the picture is, and sends nothing. Nothing links to this page.
 
@@ -207,7 +208,7 @@ Under "Ask for darts from other boards" at `/training` you make one link for man
 
 - **It works without `TRAINING_ASK`.** It only needs `TRAINING_CODE`. There is one link at a time, for a number of sessions and until a date, and you can show it again for as long as it works.
 - **Stopping the link stops everybody at once,** also who is busy. What was sent stays, and they can still delete it.
-- **Each session is an evening under "Visitors".** What stands above about looking, choosing, downloading and the year also holds for it. In the download it has two more files, `session.jsonl` and `marks.jsonl`; the README in the download says what is in them.
+- **Each session is an evening under "Visitors".** What stands above about looking, choosing, downloading and the year also holds for it. In the download it has one more file, `session.jsonl`, and each picture says which one it is; the README in the download explains both.
 - **For a phone that you turned on yourself,** or that came in with a link for one phone, what the session may be used for follows what you chose for that phone.
 - **A session takes about 18 MB.** The page says when more are chosen than fit.
 

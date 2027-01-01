@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "wouter";
 import { clock } from "../clock";
 import { ONLY_TESTS } from "../training/onlyTests";
+import { copiesStay, whoSees, type Ai } from "../training/whoSees";
 import { isSaving, type Training, type TrainingState } from "../training/useTraining";
 import type { RoomConnection } from "../useRoom";
 import "./training-panel.css";
@@ -59,10 +60,11 @@ export function logText({ logUntil, logsWaiting }: TrainingState, now = Date.now
 }
 
 /** Without a connection the number isn't known. */
-export const deleteQuestion = (sent: number | null, logs = false) =>
-  logs
-    ? "Delete all pictures and logs from this phone, also what was already sent? This can't be undone. Copies on the owner's computer aren't deleted at once."
-    : `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent? This can't be undone. Copies on the owner's computer aren't deleted at once.`;
+export const deleteQuestion = (sent: number | null, logs: boolean, ai: Ai) =>
+  (logs
+    ? "Delete all pictures and logs from this phone, also what was already sent?"
+    : `Delete all pictures from this phone, also ${sent === null ? "those" : `the ${count(sent)}`} already sent?`) +
+  ` This can't be undone. Copies on the owner's computer aren't deleted at once. ${copiesStay(ai)}`;
 
 const START_TEST =
   "Start a test evening for everyone in this room? No camera scores then: people enter every dart on a remote.";
@@ -96,7 +98,7 @@ export default function TrainingPanel({
       // A log that was sent goes too, also when no more is sent now.
       const { logUntil } = training.current();
       const hasLogs = logs === true || logUntil !== null;
-      if (!confirm(deleteQuestion(sent, hasLogs))) return;
+      if (!confirm(deleteQuestion(sent, hasLogs, await whoSees()))) return;
       const done = await training.deleteAll();
       const { saving: on } = training.current();
       setSaid(

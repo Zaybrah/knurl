@@ -1,10 +1,11 @@
 import { Banner, Button } from "@knurl/ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { doubleTap } from "../computersTurn";
 import { answered, asked } from "../training/phone";
 import type { Training } from "../training/useTraining";
+import { toldWith } from "../training/whoSees";
 import { whyNot } from "../training/whyNot";
-import { TrainingAbout } from "./TrainingAbout";
+import { TrainingAbout, WhoElse } from "./TrainingAbout";
 import "./training-ask.css";
 
 export type Answer = "yes" | "no";
@@ -52,6 +53,7 @@ function Question({
   onAnswer: (answer: Answer) => void;
   onYes: (is: "asked" | "failed") => void;
 }) {
+  const { ai } = useSyncExternalStore(training.subscribe, training.current);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // It comes by itself, so somebody can be tapping something else there.
@@ -67,7 +69,7 @@ function Question({
     setBusy(true);
     setProblem(null);
     onYes("asked");
-    training.sayYes().then(
+    training.sayYes(toldWith(ai)).then(
       () => onAnswer("yes"),
       (e: unknown) => {
         setProblem(whyNot(e));
@@ -83,8 +85,9 @@ function Question({
         During games, this phone then sends still pictures of the board and a log of the scoring to {location.host}. You
         or others can get in a picture. Only say yes if everyone who plays is fine with it.
       </p>
-      <p>You can stop and delete them at any time. Knurl works the same either way.</p>
-      <TrainingAbout />
+      <WhoElse ai={ai} />
+      <p>You can stop at any time, and delete them from this server. Knurl works the same either way.</p>
+      <TrainingAbout ai={ai} />
       {problem && <Banner tone="bad">{problem}</Banner>}
       <div className="ask-pictures__answers">
         <Button disabled={busy} onClick={() => say("yes")}>

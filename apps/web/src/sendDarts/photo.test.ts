@@ -2,7 +2,7 @@ import { applyHomography, CALIBRATION_MM, homography, type DetectionResult, type
 import { expect, it } from "vitest";
 import { scaled } from "./camera";
 import { inCut, photoAdvice, ringIn, sideOf, tooSmall } from "./photo";
-import { deleteQuestion, whatOf } from "./words";
+import { deleteQuestion, troubleText, whatOf } from "./words";
 
 const PHOTO = { width: 3024, height: 4032 };
 /** The four points of a board with a double ring of so many pixels across, seen from so many degrees to the side. */
@@ -46,7 +46,9 @@ it("says what could be better about a photo, and only the first thing", () => {
 });
 
 it("says so when a photo has too few pixels for any board", () => {
-  expect(tooSmall({ width: 1080, height: 1440 })).toContain("too small to see the board sharply: 1080 x 1440 pixels");
+  expect(tooSmall({ width: 1080, height: 1440 })).toBe(
+    "This photo is small: 1080 x 1440 pixels. With the phone's own camera and without zoom, the board gets sharper. This one is useful too.",
+  );
   // As an iPhone makes them, and one of 48 megapixels.
   for (const frame of [PHOTO, { width: 6048, height: 8064 }]) expect(tooSmall(frame)).toContain("stand closer");
 });
@@ -77,14 +79,22 @@ it("puts what the model saw in a small copy back where it is in the picture", ()
 });
 
 it("says what was sent, and what a delete takes away", () => {
-  const places = ["photo-1", "photo-3", "before", "turn-1-1", "turn-1-2", "turn-2-1"];
+  const places = ["photo-1", "photo-3", "turn-1-0", "turn-1-1", "turn-1-2", "turn-2-1"];
   expect(whatOf(places)).toBe("2 photos and the pictures of 2 turns");
-  expect(deleteQuestion(places)).toBe(
-    "Delete 2 photos and 3 pictures with your darts from the server? This can't be undone.",
+  expect(deleteQuestion(places, "One and Another")).toBe(
+    "Delete 2 photos and 3 pictures with your darts from the server? This can't be undone. Copies at One and Another aren't deleted.",
   );
-  expect([whatOf(["turn-1-1"]), whatOf(["photo-2"]), whatOf(["before"])]).toEqual([
+  expect([whatOf(["turn-1-1"]), whatOf(["photo-2"]), whatOf(["turn-2-0"])]).toEqual([
     "the pictures of 1 turn",
     "1 photo",
     null,
   ]);
+});
+
+it("says until when the phone keeps what the server didn't take", () => {
+  const until = new Date(2027, 0, 3, 19, 34).getTime();
+  expect(troubleText("refused", until)).toBe(
+    "The server didn't take all pictures. The rest is still on this phone. Try again later, before Sunday 3 January, 19:34.",
+  );
+  expect(troubleText("full", until)).toContain("no room");
 });

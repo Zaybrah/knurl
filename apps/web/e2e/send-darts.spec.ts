@@ -10,6 +10,7 @@ import { fakeModel } from "./fake-model";
 import { asOwner, TRAINING_URL, trainingServer } from "./training-server";
 
 const PHONE = { width: 390, height: 844 };
+const AI = "Factory and Anthropic";
 const NARROW = { width: 320, height: 568 };
 const SIDE = { width: 844, height: 390 };
 
@@ -37,7 +38,7 @@ const noProblems = async (page: Page, state: string) => {
 
 let server: Awaited<ReturnType<typeof trainingServer>>;
 test.beforeEach(async () => {
-  server = await trainingServer(10);
+  server = await trainingServer(10, { TRAINING_AI: AI });
 });
 test.afterEach(() => server.stop());
 
@@ -126,6 +127,7 @@ async function phone(browser: Browser, { gives4K = false } = {}) {
     setInterval(draw, 60);
     navigator.mediaDevices.getUserMedia = () => {
       const stream = canvas.captureStream(20);
+      Object.assign(window, { stopCamera: () => stream.getTracks().forEach((t) => t.stop()) });
       stream.getVideoTracks()[0]!.applyConstraints = () => {
         if (!large) return Promise.reject(new DOMException("no", "OverconstrainedError"));
         scene.size = 2;
@@ -179,6 +181,13 @@ async function toTheStand({ page }: Phone, token: string) {
 }
 const ready = (page: Page) =>
   expect(page.getByTestId("send-lamp")).toHaveText("I have a picture, throw on", { timeout: 15_000 });
+/** The board is small in its picture, so the words have to fit beside it. */
+const fits = async (page: Page, name: string) => {
+  await page.setViewportSize(NARROW);
+  const lamp = (await page.getByTestId("send-lamp").boundingBox())!;
+  expect(lamp.y + lamp.height, name).toBeLessThan(NARROW.height);
+  await page.setViewportSize(PHONE);
+};
 /** Somebody takes the darts out. */
 async function takeOut({ set, page }: Phone) {
   await set({ hand: true });
@@ -195,6 +204,7 @@ test("somebody sends photos and five turns, sees them all before that, and delet
   const { page, sent } = p;
   await page.goto(`${TRAINING_URL}/send-darts#${token}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Send darts from your own board");
+  await expect(page.getByText(`So they also go to the makers of that service: ${AI}.`)).toBeVisible();
   await noProblems(page, "the yes");
   await shot(page, "yes");
   // Nothing is begun by looking at it.
@@ -255,6 +265,8 @@ test("somebody sends photos and five turns, sees them all before that, and delet
   await press(page, "Start throwing");
   await expect(page.getByText("Turn 1 of 5")).toBeVisible();
   await ready(page);
+  await expect(page.getByText("It's fine if you miss")).toBeVisible();
+  await fits(page, "a turn");
   await noProblems(page, "a turn");
   await shot(page, "turn-1");
   // Three darts, of which the model only sees the first.
@@ -288,27 +300,31 @@ test("somebody sends photos and five turns, sees them all before that, and delet
   // All of them, before any of them goes.
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Take the phone in your hand", { timeout: 15_000 });
   expect(sent).toHaveLength(2);
-  await expect(page.getByRole("region", { name: "Turn 1" }).getByRole("img")).toHaveCount(3);
+  // Each with the empty board before it.
+  await expect(page.getByRole("region", { name: "Turn 1" }).locator("img")).toHaveCount(4);
   for (const turn of [2, 3, 4, 5])
-    await expect(page.getByRole("region", { name: `Turn ${turn}` }).getByRole("img")).toHaveCount(1);
-  await expect(page.getByRole("region", { name: "The empty board" }).locator("img")).toHaveCount(1);
+    await expect(page.getByRole("region", { name: `Turn ${turn}` }).locator("img")).toHaveCount(2);
   await noProblems(page, "looking");
   await shot(page, "look");
   await page.getByRole("button", { name: "Turn 1, picture 1" }).click();
   await shot(page, "look-one");
   await press(page, "Delete this picture");
-  await expect(page.getByRole("region", { name: "Turn 1" }).getByRole("img")).toHaveCount(2);
+  await expect(page.getByRole("region", { name: "Turn 1" }).getByRole("img")).toHaveCount(3);
   await press(page, "Send these pictures");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sent. Thank you", { timeout: 15_000 });
   await expect(page.getByText("2 photos and the pictures of 5 turns.")).toBeVisible();
+  await expect(page.getByText("An AI service marks the darts.")).toBeVisible();
   expect(sent.slice(2).map((s) => s.place)).toEqual([
-    "before",
-    ...["turn-1-1", "turn-1-2", "turn-2-1", "turn-3-1", "turn-4-1", "turn-5-1"],
+    ...["turn-1-0", "turn-1-1", "turn-1-2"],
+    ...[2, 3, 4, 5].flatMap((turn) => [`turn-${turn}-0`, `turn-${turn}-1`]),
   ]);
   await noProblems(page, "the end");
   await shot(page, "end");
   const [evening] = (await overview()).visitors!.evenings;
-  expect(evening).toMatchObject({ pictures: 9, session: { photos: 2, thrown: 5 } });
+  expect(evening).toMatchObject({
+    ...{ pictures: 13, session: { photos: 2, thrown: 5 } },
+    told: { ai: [AI], all: true },
+  });
 
   // Nothing secret in an address. And the same phone can always delete, also without the link.
   const phoneKey = await page.evaluate(
@@ -329,7 +345,9 @@ test("somebody sends photos and five turns, sees them all before that, and delet
     }),
   );
   await page.getByRole("button", { name: /^Delete what you sent/ }).click();
-  expect(await question).toBe("Delete 2 photos and 6 pictures with your darts from the server? This can't be undone.");
+  expect(await question).toBe(
+    "Delete 2 photos and 6 pictures with your darts from the server? This can't be undone. Copies at Factory and Anthropic aren't deleted.",
+  );
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Deleted");
   expect((await overview()).visitors?.evenings ?? []).toEqual([]);
   await p.ctx.close();
@@ -355,17 +373,31 @@ test("goes on with a smaller picture, and after the page was closed, and stops w
   await expect(page.getByText("Turn 1 of 5")).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Go on where you were?");
-  await expect(page.getByText("On this phone, and not sent: the pictures of 1 turn.")).toBeVisible();
+  await expect(page.getByText("Nothing was sent yet. The pictures of 1 turn are still on this phone.")).toBeVisible();
   await noProblems(page, "going on");
   await shot(page, "go-on");
   await press(page, "Go on");
-  // The phone has to be put back, and after that it's the same turn.
+  // The phone has to be put back. Nobody knows what happened meanwhile, so the next turn begins, with an empty board.
   await expect(page.getByTestId("send-stand")).toContainText("Good. Everything is in view.", { timeout: 30_000 });
   await press(page, "Start throwing");
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("Take the darts out first");
+  await expect(page.getByText("The pictures of turn 1 are kept. Then turn 2 begins.")).toBeVisible();
+  await noProblems(page, "a break");
+  await shot(page, "take-out-first");
+  await p.set({ darts: [] });
+  await press(page, "The board is empty");
   await ready(page);
-  await expect(page.getByText("Turn 1 of 5")).toBeVisible();
-  await press(page, "Next turn");
   await expect(page.getByText("Turn 2 of 5")).toBeVisible();
+  // The camera stops, such as for a call. It can be started again here, and this turn had nothing yet.
+  await page.evaluate(() => (window as unknown as { stopCamera: () => void }).stopCamera());
+  await expect(title).toHaveText("The camera stopped", { timeout: 20_000 });
+  await noProblems(page, "a camera that stopped");
+  await shot(page, "camera-stopped");
+  await press(page, "Start the camera again");
+  await expect(title).toHaveText("Take the darts out first");
+  await expect(page.getByText("Then turn 2 begins again.")).toBeVisible();
+  await press(page, "The board is empty");
   await ready(page);
   await press(page, "Stop");
   await shot(page, "stop");
@@ -374,7 +406,7 @@ test("goes on with a smaller picture, and after the page was closed, and stops w
   await press(page, "Send these pictures");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sent. Thank you", { timeout: 15_000 });
   const places = sent.map((s) => s.place);
-  expect(places.slice(0, 3)).toEqual(["before", "turn-1-1", "turn-1-2"]);
+  expect(places).toEqual(["turn-1-0", "turn-1-1", "turn-1-2"]);
   // Each says how large the camera's picture was. The board isn't cut out smaller than it was in that.
   expect(sent.find((s) => s.place === "turn-1-1")!.from).toEqual({ width: 3840, height: 2160 });
   expect(sent.find((s) => s.place === "turn-1-2")!.from).toEqual({ width: 1920, height: 1080 });

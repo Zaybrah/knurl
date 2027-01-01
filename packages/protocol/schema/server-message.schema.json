@@ -42,6 +42,9 @@
           "properties": {
             "room": {
               "type": "boolean"
+            },
+            "ai": {
+              "type": "string"
             }
           },
           "required": [

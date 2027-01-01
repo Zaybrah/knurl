@@ -347,7 +347,7 @@ export interface HubOptions {
   /** Whether a phone can show its camera on the TV. */
   video?: boolean;
   /** What a camera hears about asking for pictures (see `welcome`), or null when it may not ask. */
-  asksPictures?: () => { room: boolean } | null;
+  asksPictures?: () => { room: boolean; ai?: string } | null;
   /** The rooms of matches between two homes. Without it every room is for one home. */
   matches?: MatchRooms;
   /** What somebody with this name threw at each double in this room, for who practises the weakest ones. */
@@ -442,7 +442,7 @@ export class Hub {
   private readonly tests: TestEvenings | undefined;
   private readonly onTimerError: (err: unknown) => void;
   private readonly video: boolean;
-  private readonly asksPictures: () => { room: boolean } | null;
+  private readonly asksPictures: () => { room: boolean; ai?: string } | null;
   private readonly matches: MatchRooms | undefined;
   private readonly doublesOf: HubOptions["doublesOf"];
   /** Who asks to be at a board of a match. */

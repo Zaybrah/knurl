@@ -1,4 +1,5 @@
 import type { BoardPicture, BoardTimes } from "@knurl/protocol/board-session";
+import type { Told } from "@knurl/protocol/training";
 import { browserStore, done } from "../browserStore";
 
 /** What the phone keeps of a session that isn't sent yet, for at most two days. */
@@ -12,7 +13,9 @@ export interface KeptSession {
   token: string;
   /** This board was sent before, so no photos are needed. */
   before: boolean;
-  /** Until when pictures can be made, and until when they can be sent and pointed out. */
+  /** What the yes was to. */
+  told: Told;
+  /** Until when pictures can be made, and until when they can be sent. */
   takes: number;
   until: number;
   /** Where the page is, to go on there. */
@@ -27,6 +30,8 @@ export interface KeptSession {
   times: Omit<BoardTimes, "session">;
   /** The browser closed the page while the camera was on: from then on it asks for the usual picture. */
   small?: true;
+  /** Something came in between while somebody threw, so darts that no picture shows can still be in the board. */
+  doubts?: boolean;
 }
 export type Step = "photos" | "stand" | "throw" | "look" | "sent";
 
@@ -34,8 +39,10 @@ export type Seen = Pick<BoardPicture, "board" | "tips" | "model" | "from">;
 /** What there is to know of a picture without reading it. */
 export interface PictureLabel {
   id: number;
-  /** 0: of the empty board. */
+  /** 0: a photo of the board. */
   turn: number;
+  /** Of the empty board, just before the first dart of this turn. */
+  empty?: true;
   /** Its place in the session. A picture of a turn gets one when it's sent: somebody can delete one before that. */
   place: string | null;
   at: number;
@@ -44,6 +51,11 @@ export interface KeptPicture extends PictureLabel {
   seen: Seen;
   jpeg: ArrayBuffer;
 }
+
+export const labelOf = ({ id, turn, empty, place, at }: KeptPicture): PictureLabel => ({
+  ...{ id, turn, place, at },
+  ...(empty && { empty }),
+});
 
 /** Where all this is kept. */
 export interface Cupboard {
@@ -69,10 +81,7 @@ export function browserCupboard(): Cupboard {
         const ids = (await done(s.getAllKeys())).filter((key) => typeof key === "number");
         const all: PictureLabel[] = [];
         // One at a time: together they can be 50 MB.
-        for (const key of ids) {
-          const { id, turn, place, at } = await done(s.get(key) as IDBRequest<KeptPicture>);
-          all.push({ id, turn, place, at });
-        }
+        for (const key of ids) all.push(labelOf(await done(s.get(key) as IDBRequest<KeptPicture>)));
         return all;
       }),
     read: (id) => run("readonly", (s) => done(s.get(id) as IDBRequest<KeptPicture | undefined>)),

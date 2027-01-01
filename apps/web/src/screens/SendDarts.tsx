@@ -3,26 +3,24 @@ import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "wouter";
 import { CopyLink } from "../components/CopyLink";
+import { WhoAndHowLong, WhoElse } from "../components/TrainingAbout";
 import { QrCode } from "../components/JoinQr";
 import { NotFound } from "../components/NotFound";
 import { isInsideApp } from "../insideApp";
 import { Eye } from "../sendDarts/camera";
 import { browserCupboard, type PictureLabel } from "../sendDarts/kept";
 import { Photos } from "../sendDarts/Photos";
-import { PHOTOS, SendDarts as Store, sessionsThere, TURNS, type SessionThere } from "../sendDarts/session";
+import { PHOTOS, SendDarts as Store, sessionsThere, type SessionThere } from "../sendDarts/session";
 import { cameraWasOn, Throwing } from "../sendDarts/Throwing";
-import { deleteQuestion, TROUBLE, untilText, whatOf, yesProblem } from "../sendDarts/words";
+import { deleteQuestion, troubleText, untilText, whatOf, yesProblem } from "../sendDarts/words";
 import { fromCookie, keyForSession, tokenIn } from "../training/link";
 import { offKey, savedKey, sendsDarts } from "../training/phone";
 import { askTraining, TrainingError, trainingExists } from "../training/trainingApi";
+import { copiesStay, toldWith, useWhoSees, type Ai } from "../training/whoSees";
 import { dartsUrl } from "./DartsLink";
 import "../components/training-ask.css";
 import "./training.css";
 import "./send-darts.css";
-
-/** Pointing out the darts comes with the next version: until then nothing promises it. */
-const CAN_POINT_OUT = false;
-const MOST_TURNS = 20;
 
 type View =
   | { is: "opening" | "no-training" | "closed" | "no-link" | "no" | "session" }
@@ -82,6 +80,7 @@ export default function SendDarts() {
   );
   const [view, setView] = useState<View>({ is: "opening" });
   const [acted, setActed] = useState(0);
+  const ai = useWhoSees();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     let live = true;
@@ -117,6 +116,7 @@ export default function SendDarts() {
     </main>
   );
   const TITLE = "Send darts from your own board";
+  if (ai === undefined) return <main className="phone" aria-busy="true" />;
   switch (view.is) {
     case "opening":
       return <main className="phone" aria-busy="true" />;
@@ -134,7 +134,7 @@ export default function SendDarts() {
         <p key="text">Everything of it is deleted from the server.</p>,
         <p key="copies">
           The owner can still have copies on a computer. Copies that are fetched automatically go the next time that
-          happens. What the camera has already learned stays.
+          happens. What the camera has already learned stays. {copiesStay(ai)}
         </p>,
       );
     case "on-a-pc":
@@ -149,6 +149,7 @@ export default function SendDarts() {
         <Asks
           key="asks"
           token={view.token}
+          ai={ai}
           onYes={() => go({ is: "before", token: view.token })}
           onNo={() => go({ is: "no" })}
         />,
@@ -158,7 +159,7 @@ export default function SendDarts() {
         "Have you sent this board before?",
         <Before
           key="before"
-          begin={(before) => store.begin(view.token, before)}
+          begin={(before) => store.begin(view.token, before, toldWith(ai))}
           onBegun={() => go({ is: "session" })}
           onClosed={() => go({ is: "closed" })}
         />,
@@ -170,6 +171,7 @@ export default function SendDarts() {
           key="there"
           sessions={view.sessions}
           token={view.token}
+          ai={ai}
           remove={(id) => store.deleteSession(id, view.key)}
           onDeleted={() => go({ is: "deleted" })}
           onMore={() => go({ is: "asks", token: view.token! })}
@@ -196,13 +198,13 @@ export default function SendDarts() {
     case "session":
       return (
         <main className="phone training training-text send-darts">
-          <Session store={store} onOver={again} onDeleted={() => go({ is: "deleted" })} />
+          <Session store={store} ai={ai} onOver={again} onDeleted={() => go({ is: "deleted" })} />
         </main>
       );
   }
 }
 
-function Asks({ token, onYes, onNo }: { token: string; onYes: () => void; onNo: () => void }) {
+function Asks({ token, ai, onYes, onNo }: { token: string; ai: Ai; onYes: () => void; onNo: () => void }) {
   const inApp = isInsideApp(navigator.userAgent);
   return (
     <>
@@ -224,46 +226,30 @@ function Asks({ token, onYes, onNo }: { token: string; onYes: () => void; onNo: 
           <b>Four photos</b> of the empty board
         </li>
         <li>
-          <b>Five turns</b> of three darts. It doesn't matter where they land
+          <b>Five turns</b> of three darts. You aim at something each time, but it's fine if you miss
         </li>
-        {CAN_POINT_OUT && (
-          <li>
-            <b>Point out each dart</b> in the pictures, on your phone
-          </li>
-        )}
       </ol>
-      {CAN_POINT_OUT && (
-        <p>The third part matters most: without it we can hardly use your darts. You can do it up to two days later.</p>
-      )}
+      <p>Then you look at the pictures and send them. That's all. You don't have to point out your darts.</p>
       <p>You need a steel-tip board, three darts, and something that holds your phone, such as a tripod.</p>
       <p>
         <b>May these pictures be used to train and test the camera?</b> They go to {location.host}. You or others can
-        get in a picture. You see all of them before they're sent, and you can delete everything later.
+        get in a picture. You see all of them before they're sent, and you can delete them from this server later.
       </p>
+      <WhoElse ai={ai} session />
       <details className="training-about">
         <summary>What is saved, who sees it and how long</summary>
         <ul>
           <li>
             <b>Saved:</b> the photos of the empty board, a picture after each dart and sometimes when the light changes,
-            and where {CAN_POINT_OUT ? "you and the camera say" : "the camera says"} the darts are. Only the square
-            around the board.
+            and where the camera says the darts are. Only the square around the board.
           </li>
           <li>
             <b>Not saved:</b> video, sound, names, and the place where a photo was taken.
           </li>
-          <li>
-            <b>What for:</b> to train and test the camera model that counts the darts. The pictures are looked at first.
-            Those with a person in them aren't used.
-          </li>
+          <WhoAndHowLong ai={ai} session />
           <li>
             <b>When it's sent:</b> a photo when you choose Use this photo, and the pictures of your darts when you
             choose Send these pictures. Until then they're only on this phone, for at most two days.
-          </li>
-          <li>
-            <b>Who sees it:</b> the owner of this server. The pictures aren't published. The trained camera model is.
-          </li>
-          <li>
-            <b>How long:</b> a year, or until you delete them. What the camera has learned by then stays.
           </li>
           <li>
             <b>Are children playing?</b> Ask their parents first.
@@ -328,7 +314,7 @@ function Before({
           board.
         </p>
       ) : (
-        <p>Also when that was with another phone.</p>
+        <p>Choose Yes too if it was sent from another phone.</p>
       )}
       {problem && <Banner tone="bad">{problem}</Banner>}
       <div className="ask-pictures__answers">
@@ -359,17 +345,20 @@ function Before({
 function GoOn({ store, onGo, onStop }: { store: Store; onGo: () => void; onStop: () => void }) {
   const { session, pictures } = useSyncExternalStore(store.subscribe, store.get);
   const sent = whatOf(session!.sent);
-  const turns = new Set(pictures.filter((p) => p.turn > 0 && p.place === null).map((p) => p.turn)).size;
+  const turns = new Set(pictures.filter((p) => p.turn > 0 && p.place === null && !p.empty).map((p) => p.turn)).size;
+  const ofTurns = `he pictures of ${turns} ${turns === 1 ? "turn" : "turns"}`;
   const isLate = useNow() > session!.takes;
   return (
     <>
       <p>
         {sent ? `Sent: ${sent}.` : "Nothing was sent yet."}
-        {turns > 0 && ` On this phone, and not sent: the pictures of ${turns} ${turns === 1 ? "turn" : "turns"}.`}
+        {turns > 0 && (sent ? ` Still on this phone: t${ofTurns}.` : ` T${ofTurns} are still on this phone.`)}
       </p>
-      {isLate && turns === 0 && <p>The time to take pictures is over.</p>}
+      {isLate && <p>The time to take pictures is over.</p>}
       <p>
-        You can do this until {untilText(isLate ? session!.until : session!.takes)}, on this phone and in this browser.
+        {isLate
+          ? `You can send them until ${untilText(session!.until)}.`
+          : `You can take pictures until ${untilText(session!.takes)}, and send them until ${untilText(session!.until)}.`}
       </p>
       <div className="ask-pictures__answers">
         <Button onClick={onGo}>Go on</Button>
@@ -380,7 +369,13 @@ function GoOn({ store, onGo, onStop }: { store: Store; onGo: () => void; onStop:
 }
 
 /** The parts after each other. */
-function Session({ store, onOver, onDeleted }: { store: Store; onOver: () => void; onDeleted: () => void }) {
+interface Over {
+  store: Store;
+  ai: Ai;
+  onOver: () => void;
+  onDeleted: () => void;
+}
+function Session({ store, ai, onOver, onDeleted }: Over) {
   const { session } = useSyncExternalStore(store.subscribe, store.get);
   const [eye] = useState(() => new Eye());
   const now = useNow();
@@ -427,16 +422,17 @@ function Session({ store, onOver, onDeleted }: { store: Store; onOver: () => voi
     case "look":
       return <Looking store={store} />;
     case "sent":
-      return <End store={store} onOver={onOver} onDeleted={onDeleted} />;
+      return <End store={store} ai={ai} onOver={onOver} onDeleted={onDeleted} />;
   }
 }
 
 /** Nothing can be made any more, and what there is can still be sent. */
 function Late({ store }: { store: Store }) {
-  const hasTurns = store.get().pictures.some((p) => p.turn > 0);
+  const hasTurns = store.get().pictures.some((p) => p.turn > 0 && !p.empty);
   return (
     <>
       <h1 className="phone-title">The time to take pictures is over</h1>
+      <p>You could do that for two hours. What you took in that time still counts.</p>
       <Button onClick={() => void store.goTo(hasTurns ? "look" : "sent")}>{hasTurns ? "Look at them" : "Go on"}</Button>
     </>
   );
@@ -445,7 +441,7 @@ function Late({ store }: { store: Store }) {
 /** Only when something is wrong. */
 function Sending({ store }: { store: Store }) {
   const { trouble } = useSyncExternalStore(store.subscribe, store.get);
-  return <p role="status">{trouble && TROUBLE[trouble]}</p>;
+  return <p role="status">{trouble && troubleText(trouble, store.goesAt())}</p>;
 }
 
 function useUrl(store: Store, id: number): string | null {
@@ -470,17 +466,20 @@ function Looking({ store }: { store: Store }) {
   const { pictures, session } = useSyncExternalStore(store.subscribe, store.get);
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The one that is on the screen: nobody deletes a picture that they haven't seen. */
+  const [drawn, setDrawn] = useState<number | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const now = useNow();
   const all = pictures.filter((p) => p.place === null);
-  const turns = [...new Set(all.filter((p) => p.turn > 0).map((p) => p.turn))].sort((a, b) => a - b);
-  const groups: [string, PictureLabel[]][] = [
-    ["The empty board", all.filter((p) => p.turn === 0)],
-    ...turns.map((turn): [string, PictureLabel[]] => [`Turn ${turn}`, all.filter((p) => p.turn === turn)]),
-  ];
+  // Without darts in it a turn isn't sent, and then the picture of the empty board before it isn't either.
+  const darts = all.filter((p) => !p.empty);
+  const turns = [...new Set(darts.map((p) => p.turn))].sort((a, b) => a - b);
+  const nameOf = (p: PictureLabel) =>
+    `Turn ${p.turn}, ${p.empty ? "the empty board" : `picture ${store.ofTurn(p.turn).indexOf(p) + 1}`}`;
   const shown = all.find((p) => p.id === open);
   useEffect(() => title.current?.focus(), [shown]);
   if (shown) {
-    const name = `${shown.turn === 0 ? "The empty board" : `Turn ${shown.turn}`}, picture ${groups.find(([, g]) => g.includes(shown))![1].indexOf(shown) + 1}`;
+    const name = nameOf(shown);
     return (
       <>
         <button type="button" className="link-back link-back--button" onClick={() => setOpen(null)}>
@@ -489,9 +488,10 @@ function Looking({ store }: { store: Store }) {
         <h1 className="phone-title" tabIndex={-1} ref={title}>
           {name}
         </h1>
-        <Picture store={store} id={shown.id} alt={name} />
+        <Picture store={store} id={shown.id} alt={name} onDrawn={() => setDrawn(shown.id)} />
         <Button
           variant="danger"
+          disabled={drawn !== shown.id}
           onClick={() => {
             setOpen(null);
             void store.remove([shown.id]);
@@ -508,8 +508,8 @@ function Looking({ store }: { store: Store }) {
         <h1 className="phone-title" tabIndex={-1} ref={title}>
           There are no pictures of your darts
         </h1>
-        {session!.turns < MOST_TURNS && (
-          <Button onClick={() => void store.change({ step: "stand", turn: 1, turns: TURNS })}>Throw again</Button>
+        {store.nextTurn() !== null && now < session!.takes && (
+          <Button onClick={() => void store.throwMore()}>Throw again</Button>
         )}
         <Button onClick={() => void store.remove(all.map((p) => p.id)).then(() => store.goTo("sent"))}>
           Stop here
@@ -522,23 +522,25 @@ function Looking({ store }: { store: Store }) {
         <h1 className="phone-title" tabIndex={-1} ref={title}>
           Take the phone in your hand
         </h1>
-        <p>These are all pictures. Is nobody in them?</p>
+        <p>These are all pictures. Is nobody in them? Tap one to see it larger or to delete it.</p>
       </div>
-      {groups.map(
-        ([name, some]) =>
-          some.length > 0 && (
-            <section key={name} className="stack" aria-label={name}>
-              <h2>{name}</h2>
-              <div className="send-grid">
-                {some.map((p, i) => (
-                  <button key={p.id} type="button" className="training-thumb" onClick={() => setOpen(p.id)}>
-                    <Picture store={store} id={p.id} alt={`${name}, picture ${i + 1}`} />
-                  </button>
-                ))}
-              </div>
-            </section>
-          ),
-      )}
+      {turns.map((turn) => (
+        <section key={turn} className="stack" aria-label={`Turn ${turn}`}>
+          <h2>Turn {turn}</h2>
+          {[store.emptyOf(turn), store.ofTurn(turn)].map(
+            (some, i) =>
+              some.length > 0 && (
+                <div key={i} className="send-grid">
+                  {some.map((p) => (
+                    <button key={p.id} type="button" className="training-thumb" onClick={() => setOpen(p.id)}>
+                      <Picture store={store} id={p.id} alt={nameOf(p)} />
+                    </button>
+                  ))}
+                </div>
+              ),
+          )}
+        </section>
+      ))}
       <Button
         variant="primary"
         disabled={busy}
@@ -553,10 +555,10 @@ function Looking({ store }: { store: Store }) {
   );
 }
 
-function Picture({ store, id, alt }: { store: Store; id: number; alt: string }) {
+function Picture({ store, id, alt, onDrawn }: { store: Store; id: number; alt: string; onDrawn?: () => void }) {
   const url = useUrl(store, id);
   return url ? (
-    <img src={url} alt={alt} className="send-picture" decoding="async" />
+    <img src={url} alt={alt} className="send-picture" decoding="async" onLoad={onDrawn} />
   ) : (
     <span className="k-skeleton" role="img" aria-label={`${alt}, loading`} />
   );
@@ -564,7 +566,7 @@ function Picture({ store, id, alt }: { store: Store; id: number; alt: string }) 
 
 const MORE_IS_BETTER = "With more darts, a test on your board says more. This is enough too.";
 
-function End({ store, onOver, onDeleted }: { store: Store; onOver: () => void; onDeleted: () => void }) {
+function End({ store, ai, onOver, onDeleted }: Over) {
   const { session, waiting, trouble } = useSyncExternalStore(store.subscribe, store.get);
   const [problem, setProblem] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
@@ -573,9 +575,9 @@ function End({ store, onOver, onDeleted }: { store: Store; onOver: () => void; o
   useEffect(() => title.current?.focus(), [isSent]);
   if (!session) return null;
   const what = whatOf(session.sent);
-  const canThrow = isSent && trouble === null && now < session.takes && session.turns < MOST_TURNS;
+  const canThrow = isSent && trouble === null && now < session.takes && store.nextTurn() !== null;
   const remove = async () => {
-    if (!confirm(deleteQuestion(session.sent))) return;
+    if (!confirm(deleteQuestion(session.sent, ai))) return;
     setProblem(false);
     try {
       await store.deleteSession(session.id, session.key);
@@ -591,10 +593,12 @@ function End({ store, onOver, onDeleted }: { store: Store; onOver: () => void; o
       </h1>
       <p role="status">
         {trouble
-          ? TROUBLE[trouble]
+          ? troubleText(trouble, store.goesAt())
           : !isSent && `${waiting} ${waiting === 1 ? "picture" : "pictures"} to go. Keep this page open.`}
       </p>
-      {trouble === "offline" && <Button onClick={() => store.tryAgain()}>Try again now</Button>}
+      {(trouble === "offline" || trouble === "refused") && (
+        <Button onClick={() => store.tryAgain()}>Try again now</Button>
+      )}
       {what && (
         <p>
           <b>{what.charAt(0).toUpperCase() + what.slice(1)}.</b>
@@ -602,8 +606,8 @@ function End({ store, onOver, onDeleted }: { store: Store; onOver: () => void; o
       )}
       {isSent && what && (
         <p>
-          Somebody checks them first. Then they can be used to train the camera or to test it. They're deleted after a
-          year.
+          {ai === null ? "The darts in them are marked, and then they" : "An AI service marks the darts. Then they"} can
+          be used to train the camera or to test it. They're deleted from this server after a year.
         </p>
       )}
       {canThrow && (
@@ -611,20 +615,13 @@ function End({ store, onOver, onDeleted }: { store: Store; onOver: () => void; o
           <p>
             <b>Five more turns?</b> {MORE_IS_BETTER}
           </p>
-          <Button
-            onClick={() => {
-              const turn = Math.max(session.turn, session.turns + 1);
-              void store.change({ step: "stand", turn, turns: Math.min(MOST_TURNS, turn + TURNS - 1) });
-            }}
-          >
-            Throw five more
-          </Button>
+          <Button onClick={() => void store.throwMore()}>Throw five more</Button>
         </>
       )}
       {what && (
         <>
           <Button variant="danger" onClick={() => void remove()}>
-            Delete everything I sent
+            Delete it from this server
           </Button>
           <p>To delete it later, open the link again on this phone, in this browser.</p>
         </>
@@ -644,12 +641,14 @@ function End({ store, onOver, onDeleted }: { store: Store; onOver: () => void; o
 function There({
   sessions,
   token,
+  ai,
   remove,
   onDeleted,
   onMore,
 }: {
   sessions: SessionThere[];
   token: string | null;
+  ai: Ai;
   remove: (id: string) => Promise<void>;
   onDeleted: () => void;
   onMore: () => void;
@@ -657,7 +656,7 @@ function There({
   const [left, setLeft] = useState(sessions);
   const [problem, setProblem] = useState(false);
   const act = async (s: SessionThere) => {
-    if (!confirm(deleteQuestion(s.places))) return;
+    if (!confirm(deleteQuestion(s.places, ai))) return;
     setProblem(false);
     try {
       await remove(s.id);
@@ -688,7 +687,7 @@ function There({
         </article>
       ))}
       {problem && <Banner tone="bad">That didn't work, so it may still be there. Try again.</Banner>}
-      <p>They're deleted after a year, or when you delete them here.</p>
+      <p>They're deleted from this server after a year, or when you delete them here. {copiesStay(ai)}</p>
       {token && <Button onClick={onMore}>Send another board</Button>}
     </>
   );

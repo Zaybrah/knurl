@@ -17,8 +17,8 @@ export interface Hands {
   grey: (square: Crop) => Grey | null;
   /** Draws the camera's picture as it is now, as large as it is. `seen`: what the model saw in it just before. */
   shoot: (square: Crop, seen: DetectionResult) => Shot;
-  /** Of the empty board, from where the phone stands. */
-  empty: (shot: Shot) => void;
+  /** Of the empty board, just before the first dart of this turn. */
+  empty: (turn: number, shot: Shot) => void;
   /** `instead`: of the last one of this turn. */
   kept: (turn: number, shot: Shot, instead: boolean) => void;
   sound: (of: "picture" | "turn" | "lost") => void;
@@ -27,29 +27,41 @@ export interface Hands {
 }
 
 /**
- * - "waits": for an empty board that is still. `darts`: there seem to be darts in it.
+ * - "waits": for an empty board that is still. `darts`: there seem to be darts in it. `doubts`: nobody can say whether there
+ *   are: a person has to take them out, or say that there are none. `broke`: something came in between. "kept": so the turn
+ *   before this one ended with the pictures that it had. "again": there were none, so this turn begins again.
  * - "throws": `ready`: there is a picture of all that is in it, so the next dart can come.
  * - "lost": the board isn't in view.
+ * - "stopped": the camera gives nothing any more, such as after a call.
  */
+export type Broke = "kept" | "again" | null;
 export type TurnsState =
-  { is: "waits"; darts: boolean } | { is: "throws"; ready: boolean } | { is: "lost"; was: "waits" | "throws" };
+  | { is: "waits"; darts: boolean; doubts: boolean; broke: Broke }
+  | { is: "throws"; ready: boolean }
+  | { is: "lost" }
+  | { is: "stopped" };
 
 /** The square is another one when it moved or grew by this part of it, in so many looks. */
 const MOVED = { part: 0.04, looks: 3 };
 const LOST_MS = 6000;
+/** So long without a look, and the camera has stopped. A slow phone takes a few seconds for one. */
+export const STOPPED_MS = 10_000;
 /** So many looks without a dart before the board is empty. */
 const EMPTY_LOOKS = 3;
 /** So long the model says that there are darts, before the page does. */
 const DARTS_MS = 2000;
-/** A second try has to be clearly sharper: otherwise the first one has less chance of something that came after it. */
+/** Another try has to be clearly sharper: otherwise the first one has less chance of something that came after it. */
 const SHARPER = 1.05;
 
 const tipsOf = (r: DetectionResult): Tip[] =>
   [...r.darts, ...r.others].map(({ boardX, boardY }) => ({ boardX, boardY }));
 
-/** The turns after each other, without anybody at the phone. */
+/**
+ * The turns after each other, without anybody at the phone. Nobody says afterwards which darts belong together, so a turn
+ * only has what was thrown in one go. When something comes in between, it ends with the pictures that it has.
+ */
 export class Turns {
-  state: TurnsState = { is: "waits", darts: false };
+  state: TurnsState;
   private readonly listeners = new Set<() => void>();
   private square: Crop | null = null;
   /** The shortest side of the double ring in the camera's pixels, in the last look that found the board. */
@@ -57,23 +69,34 @@ export class Turns {
   private moved = 0;
   private still = new Stillness();
   private watch: TurnWatch | null = null;
-  private first: Shot | null = null;
+  /** Of the last picture, as long as there can be a sharper one. */
+  private best: Shot | null = null;
   /** The newest without anything new in it. It counts once the darts come out. */
   private aside: { shot: Shot; at: number } | null = null;
   private lastAt = -Infinity;
   private emptyLooks: DetectionResult[] = [];
   private dartsSince: number | null = null;
   private seenAt: number | null = null;
-  private hasEmpty: boolean;
   private saidEmpty = false;
+  private lookedAt: number | null = null;
 
   constructor(
     private readonly hands: Hands,
     public turn: number,
-    /** There is a picture of the empty board from here already. */
-    hasEmpty = false,
+    /**
+     * The darts of the turn before can still be in the board, and the model can miss one. Then somebody has to have been
+     * there after this moment, or say that it's empty.
+     */
+    private doubtsSince: number | null = null,
+    private broke: Broke = null,
   ) {
-    this.hasEmpty = hasEmpty;
+    this.state = this.waiting();
+  }
+  private waiting(darts = false): TurnsState {
+    return { is: "waits", darts, doubts: this.doubts, broke: this.broke };
+  }
+  private get doubts(): boolean {
+    return this.doubtsSince !== null && this.still.largeAt <= this.doubtsSince && !this.saidEmpty;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -89,7 +112,13 @@ export class Turns {
 
   /** Several times a second. */
   tick(at: number): void {
-    if (!this.square) return;
+    this.lookedAt ??= at;
+    if (at - this.lookedAt >= STOPPED_MS && this.state.is !== "stopped") {
+      this.hands.sound("lost");
+      this.interrupted(at);
+      this.say({ is: "stopped" });
+    }
+    if (this.state.is === "stopped" || !this.square) return;
     const grey = this.hands.grey(this.square);
     if (!grey) return;
     if (this.watch) this.watch.picture(grey, at);
@@ -97,21 +126,45 @@ export class Turns {
     if (this.watch && this.state.is === "throws") this.say({ is: "throws", ready: !this.watch.isBusy });
   }
 
+  /** Nobody knows what happened meanwhile: the page was away, or the camera was. */
+  interrupted(at: number): void {
+    this.lookedAt = at;
+    this.seenAt = null;
+    this.breaks(at, at);
+  }
+
+  /** The turn that was going on can't go on. What it has is still of one go, and without anything it begins again. */
+  private breaks(at: number, since: number): void {
+    this.still.forget();
+    this.emptyLooks = [];
+    if (this.hasPictures) return this.end("kept", since);
+    // Somebody can have thrown one that there is no picture of.
+    if (this.watch) [this.doubtsSince, this.broke] = [at, "again"];
+    this.watch = null;
+    this.say(this.waiting());
+  }
+
   /** What the model found in its picture of `at`. */
   look(r: DetectionResult, at: number): void {
+    this.lookedAt = at;
     this.seenAt ??= at;
+    if (this.state.is === "stopped") this.say(this.waiting());
     if (!r.boardFound) {
       this.emptyLooks = [];
       if (at - this.seenAt >= LOST_MS && this.state.is !== "lost") {
         this.hands.sound("lost");
-        this.say({ is: "lost", was: this.watch ? "throws" : "waits" });
+        this.say({ is: "lost" });
       }
       this.watch?.look({ at, boardFound: false, darts: [], others: [] });
       return;
     }
     this.seenAt = at;
-    if (this.state.is === "lost") this.say(this.watch ? { is: "throws", ready: false } : { is: "waits", darts: false });
-    if (this.isElsewhere(r)) return;
+    if (this.state.is === "lost") {
+      // It fell, or somebody stood there for long.
+      this.square = null;
+      this.bumped(at);
+    }
+    if (this.isElsewhere(r, at)) return;
     // What is drawn now has to be what the model saw: only when nothing moved since.
     const grey = this.hands.grey(this.square!);
     if (!grey || !(this.watch?.still ?? this.still).isAs(grey)) return;
@@ -120,7 +173,7 @@ export class Turns {
   }
 
   /** Whether the phone was moved. While something moves nobody knows: an arm can hide a part of the board. */
-  private isElsewhere(r: DetectionResult): boolean {
+  private isElsewhere(r: DetectionResult, at: number): boolean {
     const inPixels = boardSquare(r.calibration, r.frame);
     if (!inPixels) return true;
     const { width } = r.frame;
@@ -136,15 +189,17 @@ export class Turns {
     const far = MOVED.part * size;
     const isOther = Math.hypot(a.x - b.x, a.y - b.y) > far || Math.abs(next.size - size) > far;
     this.moved = isOther && this.still.isStill ? this.moved + 1 : 0;
-    if (this.moved < MOVED.looks) return false;
+    // Until that's certain there is no picture either.
+    if (this.moved < MOVED.looks) return this.moved > 0;
     this.square = next;
-    this.moved = 0;
-    this.still.forget();
-    this.emptyLooks = [];
-    if (this.watch?.pictures === 0) this.watch = null;
-    this.watch?.moved();
-    if (!this.watch) this.say({ is: "waits", darts: false });
+    this.bumped(at);
     return true;
+  }
+
+  /** From there the empty board looks otherwise. */
+  private bumped(at: number): void {
+    this.moved = 0;
+    this.breaks(at, this.lastAt);
   }
 
   /** Waits until the board is empty and still. */
@@ -158,23 +213,28 @@ export class Turns {
     if (r.darts.length > 0) {
       this.emptyLooks = [];
       this.dartsSince ??= at;
-      if (at - this.dartsSince >= DARTS_MS) this.say({ is: "waits", darts: true });
+      if (at - this.dartsSince >= DARTS_MS) this.say(this.waiting(true));
       return;
     }
     this.dartsSince = null;
+    if (this.state.is === "waits") this.say(this.waiting());
+    if (this.doubts) {
+      this.emptyLooks = [];
+      return;
+    }
     this.emptyLooks.push(r);
     if (this.emptyLooks.length >= EMPTY_LOOKS) this.start(grey, r, at);
   }
 
   private start(grey: Grey, r: DetectionResult, at: number): void {
-    if (!this.hasEmpty) {
-      this.hands.empty(this.hands.shoot(this.square!, r));
-      this.hasEmpty = true;
-    }
+    this.hands.empty(this.turn, this.hands.shoot(this.square!, r));
     this.watch = new TurnWatch({ grey, tips: this.emptyLooks.flatMap(tipsOf) }, this.still, at);
     this.emptyLooks = [];
     this.dartsSince = null;
     this.saidEmpty = false;
+    this.doubtsSince = null;
+    if (this.broke) this.hands.sound("turn");
+    this.broke = null;
     this.say({ is: "throws", ready: true });
   }
 
@@ -191,36 +251,50 @@ export class Turns {
       others: tipsOf({ ...r, darts: [] }),
     };
     const says = watch.look(look);
-    if (this.first && says?.is !== "take") this.first = null;
     if (!says) return;
-    if (says.is === "over") return this.end(true);
+    if (says.is === "over") {
+      this.hands.sound("turn");
+      return this.end();
+    }
+    // The new dart is still in it: that has to come out first, and no picture of it is in this turn.
+    if (says.is === "mixed") return this.end("kept", at);
+    if (says.is === "moved") return this.bumped(at);
     if (says.is === "keep") {
       this.aside = { shot: this.hands.shoot(this.square!, r), at };
       return;
     }
-    if (!says.again) {
-      this.first = this.hands.shoot(this.square!, r);
+    const shot = this.hands.shoot(this.square!, r);
+    if (!("again" in says && says.again)) {
+      this.best = shot;
       this.lastAt = at;
-      this.hands.kept(this.turn, this.first, false);
+      this.hands.kept(this.turn, shot, false);
       this.hands.sound("picture");
-    } else if (this.first) {
-      const second = this.hands.shoot(this.square!, r);
-      if (second.sharp > SHARPER * this.first.sharp) this.hands.kept(this.turn, second, true);
-      this.first = null;
+    } else if (this.best && shot.sharp > SHARPER * this.best.sharp) {
+      this.best = shot;
+      this.hands.kept(this.turn, shot, true);
     }
   }
 
-  /** Somebody presses Next turn, or stops. */
-  end(byItself = false): void {
+  /** Somebody presses Next turn, or stops. Then somebody was at the board after the last picture, or has to go there. */
+  next(): void {
+    if (this.hasPictures) this.end("kept", this.lastAt);
+    else this.end();
+  }
+
+  /** `doubtsSince`: the board isn't empty for sure, see the constructor. */
+  private end(broke: Broke = null, doubtsSince: number | null = null): void {
     // A dart that nothing saw is only in the last picture from before somebody came.
     if (this.aside && this.aside.at > this.lastAt) this.hands.kept(this.turn, this.aside.shot, true);
-    this.aside = this.first = this.watch = null;
+    this.aside = this.best = this.watch = null;
     this.lastAt = -Infinity;
+    this.doubtsSince = doubtsSince;
+    this.broke = broke;
+    this.saidEmpty = false;
+    this.dartsSince = null;
     const { turn } = this;
     this.turn++;
     this.emptyLooks = [];
-    if (byItself) this.hands.sound("turn");
-    this.say({ is: "waits", darts: false });
+    this.say(this.waiting());
     this.hands.over(turn);
   }
 

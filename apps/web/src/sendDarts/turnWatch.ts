@@ -27,8 +27,10 @@ export interface Empty {
  * - "keep": nothing new, as far as anybody can tell. Once the darts come out, the last one that was kept is the last
  *   picture of the turn: a dart that neither the pixels nor the model saw is in it too.
  * - "over": the darts are out.
+ * - "mixed": somebody took darts out, and now there is a new one. So that is of the next turn, and this one ends before it.
+ * - "moved": the phone or the board isn't where it was. Nobody knows any more how the empty board looks from there.
  */
-export type Says = { is: "take"; again: boolean } | { is: "keep" } | { is: "over" } | null;
+export type Says = { is: "take"; again: boolean } | { is: "keep" } | { is: "over" | "mixed" | "moved" } | null;
 
 /** So many pictures after each other, over at least so long, have to be the same before the board is still. */
 const STILL = { pictures: 4, ms: 450 };
@@ -41,6 +43,10 @@ const TREMBLES = 0.004;
 const SOMEBODY = { part: 0.015, pictures: 3, ofMs: 1000 };
 /** It takes work, so not each picture is compared. */
 const COMPARES_MS = 200;
+/** After a picture so many more of the same, as long as nothing moves: the sharpest one stays. */
+const TRIES = 3;
+/** So long nobody may have moved in front of the board before a picture of it. */
+const ALONE_MS = 1000;
 /** So often a picture is kept while nothing changes. */
 const KEEPS_MS = 2000;
 /** With somebody there, only a change up to this many dots can be a dart. A hand that rests on the board is more. */
@@ -127,18 +133,19 @@ export class TurnWatch {
   private comparedAt = -Infinity;
   /** Next to the empty board: of this still picture. */
   private fromEmpty: { of: Grey; change: ReturnType<typeof changes> } | null = null;
-  /** Null once the phone was moved: then nobody knows any more how the empty board looks from there. */
-  private empty: Empty | null;
+  private isMoved = false;
   /** Since when the still picture differs from the last one that was taken. */
   private changedAt: number | null = null;
   private wideSince: number | null = null;
   /** Since when the model sees a dart that wasn't in the last picture. */
   private modelSawAt: number | null = null;
   private taken = 0;
-  /** A picture that wants a second try. */
-  private trying = false;
-  /** Darts went away after somebody was there. What comes next is a hand, unless nobody is there any more. */
+  /** So many more tries at the last picture. */
+  private tries = 0;
+  /** Darts went away. What comes next is a hand, unless nobody is there any more. */
   private comesOut = false;
+  /** Somebody was there then. So a dart that comes now is of the next turn. */
+  private tookOut = false;
   /** When it last looked and nothing moved. */
   private stillAt = -Infinity;
   /** The pixels saw the darts of the last picture too. Otherwise they can't tell that those are out. */
@@ -150,11 +157,10 @@ export class TurnWatch {
   private now: Grey | null = null;
 
   constructor(
-    empty: Empty,
+    private readonly empty: Empty,
     readonly still: Stillness,
     at: number,
   ) {
-    this.empty = empty;
     this.seen = empty.grey;
     this.tipsSeen = empty.tips;
     this.startedAt = at;
@@ -167,18 +173,7 @@ export class TurnWatch {
 
   /** Something changed, and there is no picture of it yet: throwing on can wait a moment. */
   get isBusy(): boolean {
-    return !this.still.isStill || this.changedAt !== null || this.trying;
-  }
-
-  /** The phone was moved, so the square around the board is another one from now on. */
-  moved(): void {
-    this.empty = null;
-    this.now = null;
-    this.still.forget();
-    // Somebody can have thrown meanwhile. So the first still picture from there counts as new.
-    this.changedAt = this.modelSawAt = null;
-    this.seen = new Float32Array(0);
-    this.restart();
+    return !this.still.isStill || this.changedAt !== null;
   }
 
   private restart(): void {
@@ -193,17 +188,18 @@ export class TurnWatch {
       this.now = null;
       this.isSame = false;
       this.changedAt = this.modelSawAt = null;
-      this.trying = false;
+      this.tries = 0;
       return this.restart();
     }
     if (at - this.comparedAt < COMPARES_MS) return;
     this.comparedAt = at;
     this.now = this.still.now()!;
     const change = this.compare(this.now, at);
-    if (change === "moved") return this.moved();
+    this.isMoved = change === "moved";
     this.changedAt = change === "new" ? (this.changedAt ?? at) : null;
     if (change === "gone") {
       this.comesOut = true;
+      this.tookOut ||= this.still.largeAt > this.stillAt;
       this.seen = this.now;
       this.canTell = true;
     }
@@ -213,14 +209,12 @@ export class TurnWatch {
 
   private toEmpty(): ReturnType<typeof changes> {
     const [now, { empty }] = [this.now!, this];
-    if (!empty) return null;
     if (this.fromEmpty?.of !== now) this.fromEmpty = { of: now, change: changes(now, empty.grey) };
     return this.fromEmpty.change;
   }
 
   /** What the still picture is, next to the last one that was taken. */
   private compare(now: Grey, at: number): "same" | "new" | "gone" | "hand" | "moved" {
-    if (this.seen.length === 0) return "new";
     const change = changes(now, this.seen);
     if (!change) return "moved";
     const { patches } = change;
@@ -257,17 +251,20 @@ export class TurnWatch {
       if (!l.boardFound) this.restart();
       return null;
     }
-    if (this.trying) {
-      this.trying = false;
+    if (this.isMoved) return { is: "moved" };
+    const isAlone = l.at - this.still.largeAt >= ALONE_MS;
+    if (this.tries > 0 && this.isSame && isAlone) {
+      this.tries--;
       return { is: "take", again: true };
     }
     if (this.isSame) this.flickers.push(...this.newTips.filter((t) => !isNear(t, l.darts)));
     this.newTips = l.darts.filter((t) => !isNear(t, this.tipsSeen) && !isNear(t, this.flickers));
     this.modelSawAt = this.newTips.length > 0 && !this.comesOut ? (this.modelSawAt ?? l.at) : null;
     const stays = (from: number | null) => from !== null && l.at - from >= STAYS_MS;
-    if (stays(this.changedAt) || stays(this.modelSawAt)) return this.take(l);
+    if (isAlone && (stays(this.changedAt) || stays(this.modelSawAt)))
+      return this.tookOut ? { is: "mixed" } : this.take(l);
     if (this.isOver(l)) return { is: "over" };
-    if (!this.isSame || this.comesOut || this.changedAt !== null || this.taken === 0) return null;
+    if (!this.isSame || !isAlone || this.comesOut || this.changedAt !== null || this.taken === 0) return null;
     if (l.at - this.keptAt < KEEPS_MS) return null;
     this.keptAt = l.at;
     return { is: "keep" };
@@ -282,7 +279,7 @@ export class TurnWatch {
     this.taken++;
     this.changedAt = this.modelSawAt = null;
     this.comesOut = false;
-    this.trying = true;
+    this.tries = TRIES;
     this.wideSince = null;
     this.startedAt = l.at;
     this.restart();
@@ -295,9 +292,8 @@ export class TurnWatch {
    */
   private isOver(l: Look): boolean {
     const { empty } = this;
-    const isNone = (t: Tip) => isNear(t, empty!.tips) || isNear(t, this.flickers);
+    const isNone = (t: Tip) => isNear(t, empty.tips) || isNear(t, this.flickers);
     const isEmpty =
-      empty !== null &&
       this.taken > 0 &&
       this.canTell &&
       this.still.largeAt > this.startedAt &&

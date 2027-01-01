@@ -66,7 +66,7 @@ export function photoAdvice({
 /** The whole surround has to be in it. So in a small photo the board can't be large enough, however close somebody stands. */
 export function tooSmall(frame: FrameSize): string {
   return Math.min(frame.width, frame.height) * RING_IN_PHOTO < NEEDS.photo
-    ? `This photo is too small to see the board sharply: ${frame.width} x ${frame.height} pixels. Take it with the phone's own camera, without zoom. It's still useful.`
+    ? `This photo is small: ${frame.width} x ${frame.height} pixels. With the phone's own camera and without zoom, the board gets sharper. This one is useful too.`
     : "The board is small. Can you stand closer?";
 }
 

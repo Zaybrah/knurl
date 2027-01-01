@@ -3,11 +3,20 @@ import {
   BOARD_TAKES_MS,
   BOARD_TURNS,
   packBoardPicture,
+  turnOfPlace,
   type BoardTimes,
 } from "@knurl/protocol/board-session";
-import { TRAINING_CONTENT_TYPE } from "@knurl/protocol/training";
+import { TRAINING_CONTENT_TYPE, type Told } from "@knurl/protocol/training";
 import { askTraining, TrainingError } from "../training/trainingApi";
-import type { Cupboard, KeptPicture, KeptSession, PictureLabel, Seen, Step } from "./kept";
+import {
+  labelOf,
+  type Cupboard,
+  type KeptPicture,
+  type KeptSession,
+  type PictureLabel,
+  type Seen,
+  type Step,
+} from "./kept";
 
 /** Of one turn: the last one always, with all its darts. */
 export const MOST_OF_TURN = 5;
@@ -18,14 +27,17 @@ const RETRY_MAX_MS = 5 * 60_000;
 /** A limit of a minute goes by while people go on. One of a day doesn't. */
 const LONG_MS = 10 * 60_000;
 const GIVE_UP_MS = 60_000;
+/** The page stops so long before the server does. What came in a second too late would end the session for all the rest. */
+const EARLY_MS = 5 * 60_000;
 /** The version of the app, as the server takes it. */
 const APP = __KNURL_VERSION__.replace(/[^\w.-]/g, "-").slice(0, 40);
 
 /**
  * Why nothing goes to the server now. "offline": it tries again by itself. "closed": the link was stopped, or the time is
- * over. "full": no room on the server. "enough": for one session, or for one day.
+ * over. "full": no room on the server. "enough": for one session, or for one day. "refused": the server didn't take some
+ * of them, such as an older version that runs for a while. Those stay here.
  */
-export type Trouble = "offline" | "closed" | "full" | "enough";
+export type Trouble = "offline" | "closed" | "full" | "enough" | "refused";
 export interface SendState {
   /** Null: none, or none any more. */
   session: KeptSession | null;
@@ -44,6 +56,8 @@ export interface SessionThere {
   until: number | null;
   places: string[];
   turns: number[];
+  /** An AI service was named before the yes. Absent from a server that knows nothing of it. */
+  ai?: boolean;
 }
 
 export interface Options {
@@ -76,6 +90,10 @@ export class SendDarts {
   private stopped = false;
   /** The phone came in again since the last picture that went well. */
   private cameAgain = false;
+  /** The server is asked to delete all of it. */
+  private deleting = false;
+  /** What the server didn't take. */
+  private readonly refused = new Set<number>();
 
   constructor(private readonly o: Options) {
     this.now = o.now ?? Date.now;
@@ -113,18 +131,25 @@ export class SendDarts {
     const pictures = all.filter((p) => this.now() - p.at <= BOARD_MARKS_MS);
     await cupboard.remove(all.filter((p) => !pictures.includes(p)).map((p) => p.id));
     this.lastId = pictures.at(-1)?.id ?? 0;
-    const next = this.o.wasClosed?.() ? { ...session, small: true as const } : session;
-    if (next !== session) await cupboard.saveSession(next);
+    const next = { ...session, ...(this.o.wasClosed?.() && { small: true as const }) };
+    const has = pictures.some((p) => p.turn === session.turn && p.place === null && !p.empty);
+    if (session.step === "throw" || (session.step === "stand" && has)) {
+      // Nobody knows what was thrown or taken out meanwhile. What it has is of one go, and that stays one turn.
+      next.doubts = true;
+      if (has) next.turn++;
+      if (next.turn > next.turns) next.step = "look";
+    }
+    await cupboard.saveSession(next);
     this.update({ session: next, pictures });
     this.next();
     return next;
   }
 
   /** After a yes. Fails with a TrainingError, and then nothing is kept. */
-  async begin(token: string, before: boolean): Promise<void> {
+  async begin(token: string, before: boolean, told: Told): Promise<void> {
     const key = await this.o.key();
     const id = newId();
-    const body = { key, session: id, before };
+    const body = { key, session: id, before, told };
     type Begun = { deletes: number };
     // The phone's own clock can be wrong: what counts is how long it is from now.
     const from = this.now();
@@ -140,9 +165,10 @@ export class SendDarts {
         key,
         token,
         before,
+        told,
         deletes: begun.deletes,
-        takes: from + BOARD_TAKES_MS,
-        until: from + BOARD_TAKES_MS + BOARD_MARKS_MS,
+        takes: from + BOARD_TAKES_MS - EARLY_MS,
+        until: from + BOARD_TAKES_MS + BOARD_MARKS_MS - EARLY_MS,
       },
       step: before ? "stand" : "photos",
       ...{ photos: before ? PHOTOS : 0, turn: 1, turns: TURNS, sent: [], times: {} },
@@ -155,11 +181,28 @@ export class SendDarts {
   }
 
   /** Something of the session itself. */
-  async change(next: Partial<Pick<KeptSession, "step" | "photos" | "turn" | "turns" | "small">>): Promise<void> {
+  async change(next: Partial<Pick<KeptSession, "step" | "photos" | "turn" | "turns" | "doubts">>): Promise<void> {
     const { session } = this.state;
     if (session) await this.keep({ ...session, ...next });
   }
   goTo = (step: Step): Promise<void> => this.change({ step });
+
+  /** The next turn without pictures, here or on the server. Null after the last one that a session has. */
+  nextTurn(): number | null {
+    const { session, pictures } = this.state;
+    if (!session) return null;
+    const had = [
+      ...session.sent.map((place) => turnOfPlace(place)?.turn ?? 0),
+      ...pictures.filter((p) => !p.empty).map((p) => p.turn),
+    ];
+    const next = Math.max(session.turn, ...had.map((turn) => turn + 1));
+    return next > BOARD_TURNS ? null : next;
+  }
+  /** Five more, or as many as there can be. */
+  async throwMore(): Promise<void> {
+    const turn = this.nextTurn();
+    if (turn !== null) await this.change({ step: "stand", turn, turns: Math.min(BOARD_TURNS, turn + TURNS - 1) });
+  }
 
   private async keep(session: KeptSession): Promise<void> {
     this.update({ session });
@@ -182,11 +225,12 @@ export class SendDarts {
     this.next();
   }
 
-  /** The one from where the phone stands. It waits for somebody to see it, with those of the turns. */
-  async addEmpty(picture: { jpeg: ArrayBuffer; seen: Seen; at: number }): Promise<void> {
-    const old = this.state.pictures.filter((p) => p.turn === 0 && p.place === null);
-    await this.add({ ...picture, turn: 0, place: null });
+  /** Just before the first dart of a turn. It waits for somebody to see it, with those of the turn. */
+  async addEmpty(turn: number, picture: { jpeg: ArrayBuffer; seen: Seen; at: number }): Promise<void> {
+    const old = this.emptyOf(turn);
+    await this.add({ ...picture, turn, empty: true, place: null });
     await this.remove(old.map((p) => p.id));
+    if (this.state.session?.doubts) await this.change({ doubts: false });
   }
 
   /** `instead`: the same darts as in the last one of this turn, and this is the better one. */
@@ -204,16 +248,16 @@ export class SendDarts {
     else if (all.length > MOST_OF_TURN && nearest) await this.remove([nearest.id]);
   }
 
-  ofTurn = (turn: number): PictureLabel[] =>
-    this.state.pictures.filter((p) => p.turn === turn && (turn > 0 || p.place === null));
+  /** With darts in them. */
+  ofTurn = (turn: number): PictureLabel[] => this.state.pictures.filter((p) => p.turn === turn && !p.empty);
+  emptyOf = (turn: number): PictureLabel[] => this.state.pictures.filter((p) => p.turn === turn && p.empty);
 
   private async add(picture: Omit<KeptPicture, "id">): Promise<void> {
     // The server would say that it's over, and nothing of it would go any more.
     if (this.now() > (this.state.session?.takes ?? 0)) return;
     const kept = { ...picture, id: ++this.lastId };
     await this.queue(() => this.o.cupboard.save(kept));
-    const { id, turn, place, at } = kept;
-    this.update({ pictures: [...this.state.pictures, { id, turn, place, at }] });
+    this.update({ pictures: [...this.state.pictures, labelOf(kept)] });
   }
 
   read = (id: number): Promise<KeptPicture | undefined> => this.queue(() => this.o.cupboard.read(id));
@@ -224,17 +268,30 @@ export class SendDarts {
     await this.queue(() => this.o.cupboard.remove([...ids]));
   }
 
+  /** When the first of those that still have to go is deleted here. */
+  goesAt(): number {
+    const { session, pictures } = this.state;
+    const waiting = pictures.filter((p) => p.place !== null).map((p) => p.at + BOARD_MARKS_MS);
+    return Math.min(session?.until ?? 0, ...waiting);
+  }
+
   /** Somebody saw all of them, and sends them. Only now they have a place, so none is left open. */
   async sendTurns(): Promise<void> {
     const { session } = this.state;
     if (!session) return;
     const places = new Map<number, string>();
-    for (const p of this.ofTurn(0)) places.set(p.id, "before");
-    for (let turn = 1; turn <= BOARD_TURNS; turn++)
-      this.ofTurn(turn).forEach((p, i) => places.set(p.id, `turn-${turn}-${i + 1}`));
+    for (let turn = 1; turn <= BOARD_TURNS; turn++) {
+      const [darts, empty] = [this.ofTurn(turn), this.emptyOf(turn)];
+      // Without darts it says nothing, and nobody saw it.
+      if (darts.length === 0) await this.remove(empty.map((p) => p.id));
+      else [...empty, ...darts].forEach((p, i) => places.set(p.id, `turn-${turn}-${i + 1 - empty.length}`));
+    }
     for (const [id, place] of places) {
       const picture = await this.read(id);
-      if (picture) await this.queue(() => this.o.cupboard.save({ ...picture, place }));
+      // Somebody can delete one while this goes on. Saved after that, it would be back.
+      await this.queue(async () => {
+        if (picture && this.state.pictures.some((p) => p.id === id)) await this.o.cupboard.save({ ...picture, place });
+      });
     }
     this.update({
       pictures: this.state.pictures.map((p) => ({ ...p, place: p.place ?? places.get(p.id) ?? null })),
@@ -248,7 +305,8 @@ export class SendDarts {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.failures = 0;
-    if (this.state.trouble === "offline") this.update({ trouble: null });
+    this.refused.clear();
+    if (this.state.trouble === "offline" || this.state.trouble === "refused") this.update({ trouble: null });
     this.next();
   }
 
@@ -260,10 +318,14 @@ export class SendDarts {
 
   private next(): void {
     const { session, pictures, trouble } = this.state;
-    if (!session || this.stopped || this.sending || this.timer !== undefined) return;
-    if (trouble !== null && trouble !== "offline") return;
-    const first = pictures.find((p) => p.place !== null);
-    if (!first) return;
+    if (!session || this.stopped || this.deleting || this.sending || this.timer !== undefined) return;
+    if (trouble !== null && trouble !== "offline" && trouble !== "refused") return;
+    const waiting = pictures.filter((p) => p.place !== null);
+    const first = waiting.find((p) => !this.refused.has(p.id));
+    if (!first) {
+      if (waiting.length > 0 && trouble === null) this.update({ trouble: "refused" });
+      return;
+    }
     this.sending = true;
     void this.send(session, first)
       // The phone is full, or its storage is gone.
@@ -285,6 +347,8 @@ export class SendDarts {
     const picture = await this.read(label.id);
     if (!picture) return this.update({ pictures: this.state.pictures.filter((p) => p.id !== label.id) });
     const answer = await this.post(session, picture);
+    // Somebody ended the session meanwhile, or is about to.
+    if (this.state.session?.id !== session.id || (this.deleting && answer?.status !== 201)) return;
     if (!answer) {
       this.update({ trouble: "offline" });
       return this.later();
@@ -293,17 +357,15 @@ export class SendDarts {
     if (status === 201) {
       this.failures = 0;
       this.cameAgain = false;
-      const now = this.state.session;
-      // Somebody ended the session meanwhile.
-      if (now?.id !== session.id) return;
+      const { session: now } = this.state;
       await this.keep({ ...now, sent: [...new Set([...now.sent, label.place!])] });
       await this.remove([label.id]);
       this.update({ trouble: null });
       if (this.state.waiting === 0) await this.sayTimes();
       return;
     }
-    // The server will never take this one.
-    if (status === 400) return this.remove([label.id]);
+    // Perhaps another version of the server does. Nobody chose to throw it away.
+    if (status === 400) return void this.refused.add(label.id);
     if (status === 401 && !this.cameAgain) return this.comeAgain(session);
     if (status === 507) return this.update({ trouble: "full" });
     if (status === 413) return this.update({ trouble: "enough" });
@@ -315,10 +377,10 @@ export class SendDarts {
   }
 
   /** Somebody stopped this phone, such as on /training/phone. That was about saving pictures in games. */
-  private async comeAgain({ id, key, token, before }: KeptSession): Promise<void> {
+  private async comeAgain({ id, key, token, before, told }: KeptSession): Promise<void> {
     this.cameAgain = true;
     try {
-      const body = { key, session: id, before };
+      const body = { key, session: id, before, told };
       const { deletes } = await askTraining<{ deletes: number }>({ link: token }, "POST", "/sessions", body);
       await this.keep({ ...this.state.session!, deletes });
     } catch (e) {
@@ -377,11 +439,20 @@ export class SendDarts {
     await this.queue(() => this.o.cupboard.clear());
   }
 
-  /** From the server too. Fails with a TrainingError, and then all of it is still there. */
+  /**
+   * From the server too. Fails with a TrainingError, and then all of it is still there, and here too: otherwise nobody could
+   * see what is left, or try again. Meanwhile nothing more goes. What was on its way then is refused by the server.
+   */
   async deleteSession(id: string, key: string): Promise<void> {
-    // First here: one that is on its way would come back otherwise. The server refuses that too.
-    if (this.state.session?.id === id) await this.end();
-    await askTraining({ key }, "POST", "/sessions/delete", { session: id });
+    const isThis = this.state.session?.id === id;
+    this.deleting = isThis;
+    try {
+      await askTraining({ key }, "POST", "/sessions/delete", { session: id });
+      if (isThis) await this.end();
+    } finally {
+      this.deleting = false;
+      this.next();
+    }
   }
 }
 

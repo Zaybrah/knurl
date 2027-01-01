@@ -54,6 +54,8 @@ interface Taken {
   at: number;
   /** Null: the page doesn't find the board in it. */
   found: { square: Crop; advice: string | null; seen: ReturnType<typeof seenIn> } | null;
+  /** The model couldn't look at it. So that says nothing about the photo. */
+  noModel: boolean;
 }
 
 /** Four photos with the phone's own camera. Only the square around the board ever leaves this page. */
@@ -82,7 +84,12 @@ export function Photos({ store, eye, nth, onDone }: { store: SendDarts; eye: Eye
       const square = r?.boardFound ? boardSquare(r.calibration, size, RING_IN_PHOTO) : null;
       const advice =
         r && square ? photoAdvice({ nth, darts: r.darts.length, calibration: r.calibration, frame: size }) : null;
-      setTaken({ ...read, at, found: r && square ? { square, advice, seen: seenIn(r, square) } : null });
+      setTaken({
+        ...read,
+        at,
+        noModel: seen === null,
+        found: r && square ? { square, advice, seen: seenIn(r, square) } : null,
+      });
     } catch {
       setProblem("This page couldn't read that photo. Take it again with the button here.");
     } finally {
@@ -133,8 +140,13 @@ export function Photos({ store, eye, nth, onDone }: { store: SendDarts; eye: Eye
         <h1 className="phone-title" tabIndex={-1} ref={title}>
           Put the square around the board
         </h1>
-        <p>The camera doesn't know this kind of board yet. That makes your photo useful.</p>
+        <p>
+          {taken.noModel
+            ? "The camera model didn't start, so this page can't find the board by itself."
+            : "The camera didn't find the board in this photo. That makes it useful, if the board is sharp and nobody is in the picture."}
+        </p>
         <ByHand
+          key={taken.at}
           photo={taken.photo}
           size={taken.size}
           busy={busy}
@@ -211,7 +223,7 @@ function Cut({ photo, square }: { photo: HTMLImageElement; square: Crop }) {
   );
 }
 
-/** The square stays still, and the photo moves under it: as with pointing out the darts. */
+/** The square stays still, and the photo moves under it. */
 function ByHand({
   photo,
   size: { width, height },

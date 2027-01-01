@@ -142,10 +142,13 @@ function turn({
           darts: [...print, ...(s.darts ?? []).filter(sees).map(tip)],
           others: weak.map(tip),
         });
-        if (says?.is === "take") said.push(says.again ? "again" : "take");
-        else if (says && (says.is === "over" || kept)) said.push(says.is);
+        // However often it tries again: that's tested apart.
+        if (says?.is === "take") {
+          if (!says.again) said.push("take");
+          else if (last(said) !== "again") said.push("again");
+        } else if (says && (says.is !== "keep" || kept)) said.push(says.is);
         // Then a new turn begins.
-        if (says?.is === "over") break;
+        if (says && says.is !== "take" && says.is !== "keep") break;
       }
       return [...said];
     },
@@ -298,13 +301,18 @@ describe("a turn", () => {
     }
   });
 
-  it("takes a new picture after the phone was moved, and then never ends by itself", () => {
+  it("takes nothing any more after the phone was moved", () => {
     const t = turn();
     t.for(2.1, { darts: [A] });
-    expect(t.for(2.1, { darts: [A], dx: 15 })).toContain("take");
-    expect(t.for(2.1, { darts: [A, B], dx: 15 })).toEqual(["take", "again"]);
+    expect(t.for(2.1, { darts: [A, B], dx: 15 })).toEqual(["moved"]);
+  });
+
+  it("takes no picture of a dart that comes while somebody takes the others out", () => {
+    const t = turn();
+    t.for(2.1, { darts: [A, B] });
     t.for(1, arm);
-    expect(t.for(3.6, { dx: 15 })).not.toContain("over");
+    expect(t.for(1.2, {})).toEqual([]);
+    expect(t.for(2.5, { darts: [C] })).toEqual(["mixed"]);
   });
 
   it("takes no notice of a hand that passes, before the first dart or between two", () => {
@@ -337,7 +345,7 @@ describe("a turn", () => {
         expect(extra.filter((s) => s === "take").length).toBeLessThanOrEqual(1);
       }
       const sagged = { ...A, turned: 188 };
-      expect(t.for(2.1, { darts: [sagged, B] })).toEqual([]);
+      expect(t.for(2.1, { darts: [sagged, B] })).not.toContain("take");
       expect(t.for(2.1, { darts: [sagged, B, C] })).toEqual(["take", "again"]);
       t.for(1, arm);
       expect(last(t.for(3.2, {}))).toBe("over");

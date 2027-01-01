@@ -21,12 +21,13 @@ const noProblems = async (page: Page, state: string) => {
   ).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state} fits`).toBe(true);
 };
+const AI = "Factory and Anthropic";
 const NARROW = { width: 320, height: 568 };
 const PC = { width: 1280, height: 900 };
 
 let server: Awaited<ReturnType<typeof trainingServer>>;
 test.beforeEach(async () => {
-  server = await trainingServer(10);
+  server = await trainingServer(10, { TRAINING_AI: AI });
 });
 test.afterEach(() => server.stop());
 
@@ -46,7 +47,7 @@ async function owner(browser: Browser) {
   return { page, asked, block: page.getByTestId("darts-link") };
 }
 
-/** Somebody who said yes sends a photo of the board and two turns, and points out the darts of one. */
+/** Somebody who said yes sends a photo of the board and two turns. */
 async function session(page: Page, token: string) {
   const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
   const id = Buffer.from(crypto.getRandomValues(new Uint8Array(6))).toString("hex");
@@ -59,7 +60,10 @@ async function session(page: Page, token: string) {
       },
       body: body instanceof Uint8Array ? body : JSON.stringify(body),
     });
-  const begun = await ask("", `Link ${token}`, { key, session: id, before: false });
+  const begun = await ask("", `Link ${token}`, {
+    ...{ key, session: id, before: false },
+    told: { text: 2, ai: AI },
+  });
   expect(begun.status).toBe(201);
   const { deletes } = (await begun.json()) as { deletes: number };
   const board = [
@@ -68,7 +72,7 @@ async function session(page: Page, token: string) {
     [60, 240],
     [420, 240],
   ].map(([x, y]) => ({ x: x!, y: y!, confidence: 0.9 }));
-  for (const place of ["photo-1", "turn-1-1", "turn-2-1"]) {
+  for (const place of ["photo-1", "turn-1-0", "turn-1-1", "turn-2-1"]) {
     const info = { session: id, place, age: 0, deletes, board: place === "photo-1" ? null : board, tips: [] };
     const packed = packBoardPicture(
       { ...info, from: { width: 1920, height: 1080 }, model: "knurl-darts-0.5.0.onnx", app: "e2e" },
@@ -76,9 +80,6 @@ async function session(page: Page, token: string) {
     );
     expect((await ask("/pictures", `Bearer ${key}`, packed)).status).toBe(201);
   }
-  const dart = { marks: [{ why: "first", mark: { is: "seen", x: 240, y: 240 } }] };
-  const marks = { session: id, turn: 1, place: "turn-1-1", darts: [dart, dart, dart] };
-  expect((await ask("/marks", `Bearer ${key}`, marks)).status).toBe(204);
 }
 
 test("the owner makes one link for everybody, sees it again, looks at a session and stops the link", async ({
@@ -120,13 +121,21 @@ test("the owner makes one link for everybody, sees it again, looks at a session 
   await page.getByRole("radio", { name: /^Visitors/ }).check({ force: true });
   const row = page.getByTestId("training-evening");
   await expect(row).toContainText("Board session, ");
-  await expect(row).toContainText("1 photo · 3 of 6 darts pointed out · ");
+  await expect(row).toContainText("1 photo · 2 turns · ");
+  await expect(row).toContainText(`AI may see it once you choose what it's for: ${AI}`);
   await shot(page, "session-1280");
   await row.getByRole("button", { name: /^Look/ }).click();
   await expect(page.getByRole("heading", { name: /^Board session, / })).toBeVisible();
-  await expect(page.locator("[data-picture] img")).toHaveCount(3);
+  await expect(page.locator("[data-picture] img")).toHaveCount(4);
+  await expect(page.getByRole("heading", { level: 2 }).first()).toContainText("Board not found by the camera (1)");
   await shot(page, "session-pictures-1280");
+  await page.locator("[data-picture]").nth(2).click();
+  await expect(page.getByText(/ · Turn 1, picture 1 · \d\d:\d\d/)).toBeVisible();
+  await page.getByRole("button", { name: "Back to pictures" }).click();
+  await page.getByRole("radio", { name: /^For testing/ }).check();
+  await expect(page.getByTestId("training-said")).toHaveText("Saved.");
   await page.getByRole("button", { name: "All evenings" }).click();
+  await expect(row).toContainText(`AI may see it: ${AI}`);
 
   const question = (yes: boolean) =>
     new Promise<string>((resolve) =>
@@ -160,7 +169,7 @@ test("says when all sessions are used, and when more are chosen than fit", async
   await session(page, token);
   await enter(page);
   await expect(block).toContainText(
-    "1 of 1 sessions used. Nobody else can begin. Some people aren't done yet, and stopping this link stops them too.",
+    "1 of 1 sessions used. Nobody else can begin. Somebody can still be busy, and stopping this link stops them too.",
   );
   await expect(block.getByRole("img")).toHaveCount(0);
   await expect(block.getByRole("button")).toHaveText(["Stop this link"]);

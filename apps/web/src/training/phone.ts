@@ -1,3 +1,4 @@
+import type { Told } from "@knurl/protocol/training";
 import { done } from "../browserStore";
 
 export const KEY = "knurl.training";
@@ -18,6 +19,8 @@ export interface TrainingKey {
   link?: boolean;
   /** Its own user turned it on, on the camera page. */
   visitor?: boolean;
+  /** What the page told before the yes of its user. Absent after a yes to the text from before that was kept. */
+  told?: Told;
 }
 
 /**
@@ -106,7 +109,9 @@ export function savedKey(): TrainingKey | null {
     const logs = typeof saved.logs === "boolean" && { logs: saved.logs };
     const link = saved.link === true && { link: true };
     const visitor = saved.visitor === true && { visitor: true };
-    return { id: saved.id, key: saved.key, saving: saved.saving !== false, ...logs, ...deletes, ...link, ...visitor };
+    const told = typeof saved.told?.text === "number" && { told: saved.told };
+    const { id, key } = { id: saved.id, key: saved.key };
+    return { id, key, saving: saved.saving !== false, ...logs, ...deletes, ...link, ...visitor, ...told };
   } catch {
     return null;
   }

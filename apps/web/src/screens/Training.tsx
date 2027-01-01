@@ -16,13 +16,16 @@ import { LinkError, linkProblem, stopPhone, turnOnByCode } from "../training/lin
 import { DartsLink } from "./DartsLink";
 import { TrainingLink } from "./TrainingLink";
 import { TrainingPictures } from "./TrainingPictures";
+import { copiesStay, type Ai } from "../training/whoSees";
 import {
+  aiLines,
   codeProblem,
   diskText,
   eveningMeta,
   eveningTitle,
   has,
   outcome,
+  phoneAiLine,
   phoneName,
   phoneText,
   question,
@@ -119,6 +122,7 @@ export default function Training() {
   const thisPhone = (
     <ThisPhone
       phone={phone}
+      ai={overview?.ai ?? null}
       code={known ? code : null}
       onChange={(next, after) => {
         setPhone(next);
@@ -229,9 +233,11 @@ function CodeForm({ onOpen }: { onOpen: (code: string, overview: TrainingOvervie
 function ThisPhone({
   phone,
   code,
+  ai,
   onChange,
 }: {
   phone: TrainingKey | null;
+  ai: Ai;
   /** Null before it was entered: turning off needs none. */
   code: string | null;
   onChange: (phone: TrainingKey | null, overview: TrainingOverview | null) => void;
@@ -293,12 +299,14 @@ function ThisPhone({
               save the whole middle of its view, with more of the room in it: at most 5 times an hour.
             </li>
             <li>
-              <b>The pictures and logs go to this server.</b> They are only for training and testing the camera model,
-              and aren't published.
+              <b>The pictures and logs go to this server.</b> They are only for training and testing the camera model.{" "}
+              {ai
+                ? `An AI service can look at them too: then they also go to ${ai}.`
+                : "You decide who else sees them."}
             </li>
             <li>
-              <b>They stay until you delete them.</b> You can stop and delete at any time, under Camera settings or on
-              this page.
+              <b>They stay on this server until you delete them.</b> You can stop and delete at any time, under Camera
+              settings or on this page.
             </li>
           </ul>
           <p>
@@ -561,6 +569,12 @@ function Overview({
           )}
           {e.test && <p className="muted">Scored by hand on a test evening</p>}
           {!ofVisitors && testPhonesText(e) && <p className="muted">{testPhonesText(e)}</p>}
+          {all.ai &&
+            aiLines(e).map((text) => (
+              <p key={text} className="muted">
+                {text}
+              </p>
+            ))}
         </div>
         <div className="training-block__actions">
           {e.pictures > 0 && (
@@ -654,6 +668,7 @@ function Overview({
                 <h3 tabIndex={-1}>{text.title}</h3>
                 <p>{text.pictures}</p>
                 {text.letter && <p className="muted">{text.letter}</p>}
+                {all.ai && phoneAiLine(p) && <p className="muted">{phoneAiLine(p)}</p>}
                 {!ofVisitors && (
                   <label className="training-check">
                     <input
@@ -710,7 +725,8 @@ function Overview({
         <List name="everything" title="Everything">
           <div>{downloadButton("all", `Download everything${ofVisitors ? " from visitors" : ""}`)}</div>
           <p className="muted">
-            Deleting doesn't remove copies you downloaded, and doesn't undo training that was already done.
+            Deleting doesn't remove copies you downloaded, and doesn't undo training that was already done.{" "}
+            {copiesStay(all.ai ?? null)}
           </p>
           <div className="training-delete-all">
             <Button variant="danger" disabled={busy} onClick={() => void removeEverything()}>
