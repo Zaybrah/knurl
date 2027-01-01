@@ -23,8 +23,9 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
   const stats = playerStats(game);
   const x01 = game.kind === "x01";
   const match = game.legsToWin > 1;
-  // On a small TV the last ones would fall off the screen, and beside the picture of the darts no name would fit.
-  const isFull = stats.length > 3;
+  // On a small TV the last ones would fall off the screen, and beside the picture of the darts no name would fit. X01 has
+  // the most columns: there its headers take two lines beside it, so that three players are too many already.
+  const isFull = stats.length > (x01 ? 2 : 3);
   const allHeat = useMatchHeat(code, gameId, game, !isFull) ?? stats.flatMap((s) => s.heat);
   const heat = isFull ? [] : allHeat;
   const top = gameTie(game)?.players ?? [game.winner];

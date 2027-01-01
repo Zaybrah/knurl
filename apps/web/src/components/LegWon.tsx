@@ -62,7 +62,7 @@ export function LegWon({
         </div>
         <div className="tv-devices" aria-label={`Legs, first to ${game.legsToWin}`}>
           <span className="tv-label">First to {game.legsToWin}</span>
-          <div className="tv-standings">
+          <div className={`tv-standings${players.length > 2 ? " is-columns" : ""}`}>
             {players.map((name, i) => (
               <span key={i} className="tv-standing" data-testid={`standing-${i}`}>
                 <b>{name}</b>
