@@ -66,11 +66,16 @@ export async function dropOldModels(): Promise<void> {
 /** The source id on throws from the camera model. */
 export const MODEL_SOURCE = "knurl-onnx";
 
+/** Whether the camera can count: also without the file on the server, on a phone that has the model before it. */
+export async function modelInstalled(): Promise<boolean | "unknown"> {
+  const there = await onServer();
+  return there === true || (await modelBefore(USUAL.url)) !== null || there;
+}
 /**
  * Whether this server has the model file, or "unknown" when it gives no answer to that. The app shell answers unknown
  * paths in some setups, so an HTML answer means no.
  */
-export async function modelInstalled(): Promise<boolean | "unknown"> {
+async function onServer(): Promise<boolean | "unknown"> {
   try {
     const res = await fetch(MODEL_URL, { method: "HEAD", cache: "no-store" });
     // Something in front of the server, such as a proxy during an update.
