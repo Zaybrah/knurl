@@ -19,6 +19,8 @@ const ON_ITS_WAY_MS = 10 * 60_000;
 /** Sessions never take more of the room for visitors than this: the rest is for those who save pictures in games. */
 const MOST_OF_ROOM = 0.8;
 const SESSIONS_PER_DAY = 3;
+/** A picture of a turn, and not only of the empty board before it. */
+const OF_DARTS = /turn-\d+-[1-9]/;
 /** 20 turns and the photos of a sharp camera are about 45 MB. Also what was replaced by a better one counts. */
 const SESSION_BYTES = 80e6;
 
@@ -66,6 +68,8 @@ export interface OwnSession {
   places: string[];
   /** Of which the darts were pointed out. */
   turns: number[];
+  /** Who was named before this yes, besides the owner. */
+  ai: string | null;
 }
 
 /** What it needs of the store that it is a part of. */
@@ -220,8 +224,11 @@ export class BoardSessions {
 
   /** Of this phone: what can go on, and what there is to delete. The newest first. */
   of(phone: number): OwnSession[] {
-    const ids = this.o.all<{ id: string }>("SELECT id FROM board_sessions WHERE phone = ? ORDER BY began DESC", phone);
-    return ids.flatMap(({ id }) => {
+    const ids = this.o.all<{ id: string; ai: string | null }>(
+      "SELECT id, yes_ai AS ai FROM board_sessions WHERE phone = ? ORDER BY began DESC",
+      phone,
+    );
+    return ids.flatMap(({ id, ai }) => {
       const s = this.find(id)!;
       const isOver = this.refuses(id, phone) !== null;
       const places = this.o.all<{ place: string }>(
@@ -231,7 +238,7 @@ export class BoardSessions {
       if (isOver && places.length === 0) return [];
       const turns = this.marksOf(id).map((t) => t.turn);
       const until = isOver ? { takes: null, until: null } : { takes: s.takes, until: s.until };
-      return [{ id, began: s.began, ...until, places: places.map((p) => p.place), turns }];
+      return [{ id, began: s.began, ...until, places: places.map((p) => p.place), turns, ai }];
     });
   }
 
@@ -320,7 +327,7 @@ export class BoardSessions {
     const all: Omit<BoardTimes, "session"> = times;
     if (kind && text >= NAMES_PHONE && places !== null) {
       const { camera, ...rest } = kind;
-      all.phone = { ...rest, ...(camera && /turn-/.test(places) && { camera }) };
+      all.phone = { ...rest, ...(camera && OF_DARTS.test(places) && { camera }) };
     }
     return this.o.run("UPDATE board_sessions SET times = ? WHERE id = ?", JSON.stringify(all), session) > 0;
   }
@@ -335,12 +342,17 @@ export class BoardSessions {
 
   /**
    * Nothing is left of a session, whoever deleted it: then what was said about it goes too. Its row stays until its time is
-   * over, so that nothing of it comes back.
+   * over, so that nothing of it comes back. And without a picture of a turn, nothing stays of the camera that made those.
    */
   forgetEmpty(): void {
     this.o.run(
       `UPDATE board_sessions SET before = 0, times = NULL
          WHERE begun = 1 AND (times IS NOT NULL OR before = 1) AND id NOT IN (SELECT id FROM evenings)`,
+    );
+    this.o.run(
+      `UPDATE board_sessions SET times = json_remove(times, '$.phone.camera')
+         WHERE json_extract(times, '$.phone.camera') IS NOT NULL
+           AND id NOT IN (SELECT session FROM board_pictures WHERE place GLOB 'turn-*-[1-9]')`,
     );
   }
 

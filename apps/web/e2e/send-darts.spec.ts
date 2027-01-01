@@ -55,6 +55,8 @@ interface Scene {
   size: number;
   /** The phone stands far away. */
   far: boolean;
+  /** So long the camera takes to open. */
+  opensIn: number;
 }
 
 /** A phone with a board in front of its camera. */
@@ -71,7 +73,7 @@ async function phone(browser: Browser, { gives4K = false, wideFirst = false } = 
       const canvas = document.createElement("canvas");
       [canvas.width, canvas.height] = [1920, 1080];
       const c = canvas.getContext("2d")!;
-      const scene: Scene = { darts: [], hand: false, size: 1, far: false };
+      const scene: Scene = { darts: [], hand: false, size: 1, far: false, opensIn: 0 };
       Object.assign(window, { scene });
       const board = (to: CanvasRenderingContext2D, x: number, y: number, ring: number) => {
         const part = (r: number, from: number, until: number, colour: string) => {
@@ -159,7 +161,7 @@ async function phone(browser: Browser, { gives4K = false, wideFirst = false } = 
           scene.size = 2;
           return Promise.resolve();
         };
-        return Promise.resolve(stream);
+        return new Promise((done) => setTimeout(() => done(stream), scene.opensIn));
       };
     },
     [gives4K, wideFirst, SMALL] as const,
@@ -436,8 +438,14 @@ test("goes on with a smaller picture, and after the page was closed, and stops w
   await press(page, "Throw on");
   await noProblems(page, "a camera that stopped");
   await shot(page, "camera-stopped");
+  // It can take a while, and the page says so.
+  await p.set({ opensIn: 2000 });
   await press(page, "Start the camera again");
-  await expect(title).toHaveText("Take the darts out first");
+  await expect(title).toHaveText("One moment");
+  await expect(page.getByText("Getting the camera ready.")).toBeVisible();
+  await noProblems(page, "a camera that opens again");
+  await shot(page, "camera-opens-again");
+  await expect(title).toHaveText("Take the darts out first", { timeout: 15_000 });
   await expect(page.getByText("Then turn 2 begins again.")).toBeVisible();
   await press(page, "The board is empty");
   await ready(page);

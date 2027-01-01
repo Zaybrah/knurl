@@ -42,9 +42,9 @@ const makeLink = async (s: Server, sessions = 30, until = s.clock.now + 14 * DAY
 async function person(
   s: Server,
   token: string,
-  { key = newKey(), session = newId(), before = false, address = "", text = 1 } = {},
+  { key = newKey(), session = newId(), before = false, address = "", text = 1, ai = null as string | null } = {},
 ) {
-  const told = text > 1 ? { told: { text, ai: null } } : {};
+  const told = text > 1 ? { told: { text, ai } } : {};
   const res = await s.ask("POST", "/sessions", `Link ${token}`, { key, session, before, ...told }, address);
   const { deletes } = res.json<{ deletes: number }>();
   const auth = `Bearer ${key}`;
@@ -88,7 +88,14 @@ async function person(
       (await s.ask("POST", "/sessions/marks", auth, { session, turn, place, darts: [], ...more })).statusCode,
     sent: async () =>
       (await s.ask("GET", "/sessions", auth)).json<{
-        sessions: { id: string; until: number | null; takes: number | null; places: string[]; turns: number[] }[];
+        sessions: {
+          id: string;
+          until: number | null;
+          takes: number | null;
+          places: string[];
+          turns: number[];
+          ai: string | null;
+        }[];
       }>().sessions,
   };
 }
@@ -276,6 +283,17 @@ it("keeps what kind of phone it was only after a yes that named it, with a pictu
       { before: true, times: { photos: 9 }, phone },
     ]),
   );
+
+  // Without a picture of a turn nothing stays of its camera, also while a photo does. The empty board before it is no turn.
+  await a.send("turn-1-0");
+  const { pictures } = (await s.owner("GET", `/evenings/${a.session}`)).json<{
+    pictures: { id: string; place: string }[];
+  }>();
+  await s.owner("DELETE", `/pictures/${pictures.find((p) => p.place === "turn-1-1")!.id}`);
+  expect((await shown(a.session)).phone).toEqual(rest);
+  expect(inFile()).not.toContain("backs");
+  await say(a);
+  expect(inFile()).not.toContain("backs");
 
   // At once, whoever deletes it: the row itself stays until the two days are over.
   await s.owner("DELETE", `/evenings/${a.session}`);
@@ -483,6 +501,76 @@ it("brings nothing back of a session that was deleted", async () => {
   for (const table of ["board_pictures", "board_marks", "evenings"])
     expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
   db.close();
+});
+
+it("says of each session who was named before its own yes", async () => {
+  const s = await serve();
+  const { token } = await makeLink(s);
+  const a = await person(s, token, { text: 3, ai: "One and Another" });
+  await a.send("photo-1");
+  s.clock.now += 1000;
+  const b = await person(s, token, { key: a.key });
+  await b.send("photo-1");
+  expect((await b.sent()).map((x) => x.ai)).toEqual([null, "One and Another"]);
+});
+
+it("downloads nothing of a session that somebody skips, and takes what was deleted or not allowed any more out of the copy", async () => {
+  const s = await serve();
+  await s.app.listen({ port: 0, host: "127.0.0.1" });
+  const { token } = await makeLink(s);
+  const [a, b] = [await person(s, token), await person(s, token)];
+  for (const p of [a, b]) for (const place of ["photo-1", "turn-1-1"]) await p.send(place);
+  const choose = async (id: string, use: string) => {
+    const { version } = (await overview(s)).visitors.evenings.find((e) => e.id === id)!;
+    expect((await s.owner("PATCH", `/evenings/${id}`, { use, version })).statusCode).toBe(204);
+  };
+  const to = mkdtempSync(join(tmpdir(), "knurl-fetched-"));
+  cleanup.push(() => rmSync(to, { recursive: true, force: true }));
+  const server = `http://127.0.0.1:${(s.app.server.address() as AddressInfo).port}`;
+  const run = async (...skip: string[]) => {
+    const said: string[] = [];
+    await fetchEvenings({ server, code: CODE, to, going: true, skip, say: (line) => said.push(line) });
+    return said;
+  };
+  const where = (id: string) =>
+    ["training", "test-only", "visitors"].filter((kind) => readdirSync(join(to, kind)).some((f) => f.endsWith(id)));
+  const trained = async (id: string) =>
+    (await s.owner("GET", `/evenings/${id}`)).json<{ visitors: { trained: object[] } }>().visitors.trained;
+  const images = (kind: string, id: string) =>
+    readdirSync(join(to, kind, `2026-12-23-${id}`)).filter((f) => f.endsWith(".jpg"));
+
+  await choose(b.session, "testing");
+  await run();
+  expect([where(a.session), where(b.session)]).toEqual([["visitors"], ["test-only"]]);
+  // Chosen for training meanwhile. Nothing is fetched, so the phone is free to become a test.
+  await choose(a.session, "training");
+  await choose(b.session, "training");
+  const said = await run(a.session, b.session);
+  expect(said.filter((line) => line.includes("changed on the server and skipped"))).toHaveLength(2);
+  expect([where(a.session), where(b.session)]).toEqual([["visitors"], ["visitors"]]);
+  expect([await trained(a.session), await trained(b.session)]).toEqual([[], []]);
+  expect(readFileSync(join(to, "visitors-test.txt"), "utf8")).toBe("");
+  // The next run without it fetches them after all.
+  await run(b.session);
+  expect([where(a.session), where(b.session)]).toEqual([["training"], ["visitors"]]);
+  expect(await trained(a.session)).toHaveLength(1);
+
+  // One picture: nobody can say here which one, so nothing of it may be used until it's fetched again.
+  const { pictures } = (await s.owner("GET", `/evenings/${a.session}`)).json<{ pictures: { id: string }[] }>();
+  await s.owner("DELETE", `/pictures/${pictures[0]!.id}`);
+  await run(a.session, b.session);
+  expect([where(a.session), images("visitors", a.session)]).toEqual([
+    ["visitors"],
+    [expect.anything(), expect.anything()],
+  ]);
+  expect(readFileSync(join(to, "visitors-allowed.txt"), "utf8")).toBe("");
+  // All of it by its own user.
+  await s.ask("POST", "/sessions/delete", b.auth, { session: b.session });
+  await run(a.session, b.session);
+  expect(where(b.session)).toEqual([]);
+  await run();
+  expect([where(a.session), images("training", a.session)]).toEqual([["training"], [expect.anything()]]);
+  expect(await run(a.session)).toEqual(["Nothing new."]);
 });
 
 it("gives a session of a phone that is only for testing to testing, and the marks go along to the script's folders", async () => {
