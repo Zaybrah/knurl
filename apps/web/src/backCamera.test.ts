@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CAMERA_SIZE, LARGE_SIZE } from "../cameraSize";
-import { aboutCamera, isAskedLarge, openBackCamera } from "./backCamera";
+import { aboutCamera, isAskedLarge, openBackCamera, openGameCamera } from "./backCamera";
+import { CAMERA_SIZE, LARGE_SIZE } from "./cameraSize";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -129,6 +129,37 @@ it("changes nothing on an iPhone, in a browser that names its cameras otherwise,
     expect([...p.on]).toEqual([chooses]);
     expect(p.looked()).toBe(0);
   }
+});
+
+it("leaves a webcam of a PC as it is, and the one that somebody chose of two", async () => {
+  const webcam = (label: string): Cam => ({ label, max: [1280, 960] });
+  for (const [cams, chooses] of [
+    [[webcam("Anna's USB Webcam (046d:085e)")], 0],
+    [[webcam("Integrated Camera (13d3:5271)"), webcam("Logitech BRIO (046d:085e)")], 1],
+    [[webcam("OBS Virtual Camera"), webcam("Back camera for darts")], 1],
+  ] as const) {
+    const p = phone([...cams], chooses);
+    const stream = openGameCamera();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(p.asked).toEqual([USUAL]);
+    expect([[...p.on], p.looked()]).toEqual([[chooses], 0]);
+    // Nothing of its name is said, only how large its picture is.
+    const said = await aboutCamera({ ...videoOf(await stream), videoWidth: 1280, videoHeight: 960 });
+    expect(said).toMatchObject({ gave: { width: 1280, height: 960 }, most: { width: 1280, height: 960 } });
+    expect(JSON.stringify(said)).not.toMatch(/Anna|USB|046d|BRIO|darts|id-/);
+  }
+});
+
+it("takes the main camera for a game in its usual size, also one that gives no more than that", async () => {
+  const p = phone([WIDE, { ...MAIN, max: [1920, 1080] }], 0);
+  const stream = openGameCamera();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(p.asked).toEqual([USUAL, { deviceId: { exact: "id-1" }, ...CAMERA_SIZE }]);
+  expect([...p.on]).toEqual([1]);
+  expect(isAskedLarge(videoOf(await stream))).toBe(false);
+  const smaller = phone([WIDE, { ...MAIN, max: [1280, 720] }], 0);
+  await smaller.open(true);
+  expect([...smaller.on]).toEqual([0]);
 });
 
 it("never takes one on the front, or one that can't give what the other one can", async () => {

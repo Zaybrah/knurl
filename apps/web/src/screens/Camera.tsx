@@ -192,6 +192,7 @@ export function Camera({ code }: { code: string }) {
     });
   }, [log]);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  useEffect(() => training.watches(video), [training, video]);
 
   const modelViews = useMemo(() => cameraViews(newOp), []);
   const viewGoesOn = useMemo(

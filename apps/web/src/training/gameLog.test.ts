@@ -1,5 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { ServerMessage } from "@knurl/protocol";
+import type { BoardPhone } from "@knurl/protocol/board-session";
 import { cleanLog } from "@knurl/protocol/training-log";
 import { expect, it } from "vitest";
 import { GameLog } from "./gameLog";
@@ -25,7 +26,7 @@ const game = (id: string, seq: number, more: { finished?: boolean; darts?: strin
 function phone() {
   const sent: WaitingLog[] = [];
   const says: boolean[] = [];
-  const at = { now: 1000, takes: true, deletes: 7 };
+  const at = { now: 1000, takes: true, deletes: 7, device: null as BoardPhone | null };
   const outbox = {
     add: (w: Waiting) => (sent.push(w as WaitingLog), Promise.resolve()),
     takes: () => at.takes,
@@ -37,6 +38,7 @@ function phone() {
     () => ({ version: "1a2b3c4" }),
     (on) => says.push(on),
     () => ++at.now,
+    () => at.device,
   );
   log.allow(true);
   const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -84,6 +86,24 @@ it("makes one log for each game: from how it stood to the state that says that i
   expect(p.sent[0]!.text).toContain('"light":171.5,"dark":32.1,"noise":2.4');
   expect(p.sent.map((s) => s.text).join("")).not.toMatch(/Ann|Bob|ROOM22|g1|g2/);
   expect(p.says).toEqual([true, false, true, false]);
+});
+
+it("says once in each log what kind of phone it is, as soon as that is known", async () => {
+  const p = phone();
+  p.log.received(game("g1", 1));
+  p.frame();
+  p.at.device = { browser: "Chrome", system: "Windows", camera: { gave: { width: 1280, height: 960 } } };
+  p.frame();
+  p.frame();
+  p.log.received(game("g2", 2));
+  p.frame();
+  p.frame();
+  p.log.end();
+  expect(await p.parts()).toEqual([
+    ["start", "state 1", "camera", "board", "frame", "device", "frame", "frame", "stop"],
+    ["start", "state 2", "device", "camera", "board", "frame", "frame", "stop"],
+  ]);
+  expect(p.sent[1]!.text).toContain('"system":"Windows","camera":{"gave":{"width":1280,"height":960}}');
 });
 
 it("sends a part every 5 seconds in the first 2 minutes of the page, and after that every 30", async () => {

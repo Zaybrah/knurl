@@ -286,11 +286,12 @@ export function trainingRoutes({ store, now, hub, asks, ai, perDay = VISITOR_BYT
       { onRequest: mayUpload("logs"), bodyLimit: TRAINING_LOG_REQUEST_BYTES },
       async (req, reply) => {
         const part = Buffer.isBuffer(req.body) ? unpackLog(req.body) : null;
-        const log = part && cleanLog(Buffer.from(part.lines).toString());
+        const told = toldWith(req);
+        const log = part && cleanLog(Buffer.from(part.lines).toString(), store.mayNamePhone(phoneOf(req), told));
         if (!log) return reply.code(400).send({ error: "Not a camera log" });
         const { info } = part;
         const saved =
-          info.age > MAX_AGE_MS ? "gone" : await store.saveLog(phoneOf(req), info, log, from.get(req)!, toldWith(req));
+          info.age > MAX_AGE_MS ? "gone" : await store.saveLog(phoneOf(req), info, log, from.get(req)!, told);
         return answer(req, reply, "logs", saved, { age: info.age, size: part.lines.length });
       },
     );

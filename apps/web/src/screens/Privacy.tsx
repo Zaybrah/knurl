@@ -213,10 +213,19 @@ export function Privacy() {
           time. No pictures, player names or room code.
         </li>
         <li>
+          <b>About the phone,</b> at the start of each log: the browser and the system, with their versions; the model
+          of the phone, if the browser gives it (often on Android; on an iPhone only that it's an iPhone); whether the
+          page was open inside another app, such as WhatsApp; how many cameras are on the back and which one was used;
+          and how large the camera's pictures were when it started, and how large they can be. It's used to find out on
+          which phones the camera works well. It's only kept when the text before the Yes named it, or when the owner
+          turned on the phone with the code. It doesn't have a name that somebody gave the phone. The number for the
+          phone does show what came from the same phone.
+        </li>
+        <li>
           <b>With the pictures and logs,</b> the server keeps the score, what the camera saw, the date and time, and a
-          number for the phone. It keeps no player names, room code, network address or phone name with them. Until 2
-          days after the last picture or log, it remembers which game they belong to, so that corrections and what is
-          sent later are included.
+          number for the phone. It keeps no player names, room code, network address or name that somebody gave the
+          phone with them. Until 2 days after the last picture or log, it remembers which game they belong to, so that
+          corrections and what is sent later are included.
         </li>
         <li>
           <b>Where they go:</b> to the Knurl server you play on. Whoever has the private code can look at them, download

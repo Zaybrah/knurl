@@ -1,5 +1,6 @@
 import { BoardPhoneSchema, type BoardPhone } from "@knurl/protocol/board-session";
-import { isInsideApp } from "../insideApp";
+import { aboutCamera } from "./backCamera";
+import { isInsideApp } from "./insideApp";
 
 /** What Chromium says when a page asks: in its usual text every phone is "Android 10; K". */
 interface Hints {
@@ -82,4 +83,10 @@ export async function aboutPhone(): Promise<BoardPhone> {
   const isRight = ([key, value]: [string, string | undefined]) =>
     value !== undefined && shape[key as keyof typeof shape].safeParse(value).success;
   return { ...Object.fromEntries(Object.entries(found).filter(isRight)), inApp: isInsideApp(text) };
+}
+
+/** The same with its camera that is on now. */
+export async function aboutDevice(video: HTMLVideoElement): Promise<BoardPhone> {
+  const [phone, camera] = await Promise.all([aboutPhone(), aboutCamera(video)]);
+  return { ...phone, ...(camera && { camera }) };
 }

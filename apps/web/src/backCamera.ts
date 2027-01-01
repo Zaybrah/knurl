@@ -1,11 +1,12 @@
 import type { BoardPhone } from "@knurl/protocol/board-session";
-import { LARGE_SIZE, sizeAtMost, sizeNow } from "../cameraSize";
-import { usualCamera } from "../useCameraStream";
+import { LARGE_SIZE, sizeAtMost, sizeNow } from "./cameraSize";
+import { usualCamera } from "./useCameraStream";
 
 /**
  * Which camera on the back it is. Chromium on Android takes the last one that it finds when several fit as well, and that
  * can be the wide-angle one: the board is much smaller in that from the same place. It numbers them as Android does, in which
  * the main one is always 0. Other browsers, such as Safari, name their cameras otherwise and choose the right one themselves.
+ * And so does a webcam on a PC: there it stays the one that the browser gives, which can be the one that somebody chose.
  *
  * The names and ids are only looked at here. They are never sent or kept: see BoardPhoneSchema.
  */
@@ -31,24 +32,25 @@ function isOnBack(device: Device): boolean {
 }
 const backCameras = async (): Promise<Device[]> =>
   (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && isOnBack(d));
+type Size = typeof LARGE_SIZE;
 /** Whether it can give what the page asks for. Null when the browser doesn't say. */
-const givesLarge = (d: Device): boolean | null => {
+const gives = (d: Device, size: Size): boolean | null => {
   const { width, height } = canOf(d);
   if (!width?.max || !height?.max) return null;
   const [long, short] = [Math.max(width.max, height.max), Math.min(width.max, height.max)];
-  return long >= LARGE_SIZE.width.ideal && short >= LARGE_SIZE.height.ideal;
+  return long >= size.width.ideal && short >= size.height.ideal;
 };
 
 /**
  * The id of a better one than this, or null. Two cameras of one phone often differ a little in size, and that says nothing:
  * only one that can't give what is asked for, while this one can, is no better.
  */
-async function betterThan(track: MediaStreamTrack): Promise<string | null> {
+async function betterThan(track: MediaStreamTrack, size: Size): Promise<string | null> {
   const now = numberOf(track.label);
   if (now === null || now === 0) return null;
   const all = (await backCameras()).flatMap((device) => {
     const number = numberOf(device.label);
-    return number === null ? [] : [{ device, number, isLarge: givesLarge(device) }];
+    return number === null ? [] : [{ device, number, isLarge: gives(device, size) }];
   });
   const isLarge = all.find((c) => c.number === now)?.isLarge === true;
   const better = all
@@ -69,9 +71,9 @@ const large = new WeakSet<object>();
 export const isAskedLarge = (video: HTMLVideoElement): boolean =>
   video.srcObject !== null && large.has(video.srcObject);
 
-async function openThis(id: string, small: boolean): Promise<MediaStream> {
+async function openThis(id: string, size: Size): Promise<MediaStream> {
   const opens = navigator.mediaDevices.getUserMedia({
-    video: { deviceId: { exact: id }, ...(small ? usualCamera.size : LARGE_SIZE) },
+    video: { deviceId: { exact: id }, ...size },
     audio: false,
   });
   let isLate = false;
@@ -85,23 +87,24 @@ async function openThis(id: string, small: boolean): Promise<MediaStream> {
     stop(stream);
     throw new Error("That one is on the front");
   }
-  if (!small) large.add(stream);
+  if (size === LARGE_SIZE) large.add(stream);
   return stream;
 }
 
 /**
  * The camera on the back that the browser chooses, or the main one when that was another one. Whatever goes wrong with
- * choosing, it ends with the one that the browser chooses. `small`: not the largest picture.
+ * choosing, it ends with the one that the browser chooses. `small`: the usual picture, and not the largest.
  */
 export async function openBackCamera(small: boolean): Promise<MediaStream> {
+  const size = small ? usualCamera.size : LARGE_SIZE;
   const first = await usualCamera.open();
   const track = first.getVideoTracks()[0];
-  const better = track ? await betterThan(track).catch(() => null) : null;
+  const better = track ? await betterThan(track, size).catch(() => null) : null;
   if (better === null) return first;
   // Most phones only open one at a time.
   stop(first);
   try {
-    return await openThis(better, small);
+    return await openThis(better, size);
   } catch {
     let failed: unknown;
     for (const ms of AGAIN_MS) {
@@ -115,6 +118,9 @@ export async function openBackCamera(small: boolean): Promise<MediaStream> {
     throw failed;
   }
 }
+
+/** For games: the model looks at a small copy, so the largest picture would only take memory. The same function each time. */
+export const openGameCamera = (): Promise<MediaStream> => openBackCamera(true);
 
 /** What kind it is, when the browser's own name for it says so. */
 function kindOf(label: string): NonNullable<BoardPhone["camera"]>["kind"] {

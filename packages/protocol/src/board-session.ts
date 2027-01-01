@@ -105,7 +105,7 @@ export function unpackBoardPicture(body: Uint8Array): { info: BoardPicture; jpeg
 
 /**
  * What stands before the yes to a session: see YES_TEXT, with a number of its own, because games and the link for one phone ask
- * something else. From `NAMES_PHONE` on it says what is kept about the phone.
+ * something else. From `NAMES_PHONE` on all of them say what is kept about the phone.
  */
 export const BOARD_YES_TEXT = 3;
 export const NAMES_PHONE = 3;

@@ -1,4 +1,5 @@
 import type { ServerMessage } from "@knurl/protocol";
+import type { BoardPhone } from "@knurl/protocol/board-session";
 import { CameraLog, LastCheck, type About, type LogEvents } from "../cameraLog";
 import type { LostPage } from "../openNote";
 import type { Outbox } from "./outbox";
@@ -14,7 +15,8 @@ const FIRST = { forMs: 2 * 60_000, everyMs: 5000 };
  * phone.
  */
 export class GameLog implements LogEvents {
-  private log: { of: CameraLog; game: string } | null = null;
+  /** `named`: it says what kind of phone it is. */
+  private log: { of: CameraLog; game: string; named?: true } | null = null;
   /** The game that is being played, and what the server last said about it. */
   private playing: { game: string; state: ServerMessage } | null = null;
   private allowed = false;
@@ -35,6 +37,8 @@ export class GameLog implements LogEvents {
     /** Whether it records now. */
     private readonly changed: (recording: boolean) => void = () => undefined,
     private readonly now: () => number = Date.now,
+    /** What kind of phone it is. Null while that isn't known, and when nobody was told about it. */
+    private readonly device: () => BoardPhone | null = () => null,
   ) {
     const opened = now();
     this.part = {
@@ -67,7 +71,13 @@ export class GameLog implements LogEvents {
   }
 
   frame(...look: Parameters<CameraLog["frame"]>): void {
+    // Also without a log: finding out takes a moment, and then it's there when one begins.
+    const device = this.log?.named || !this.allowed ? null : this.device();
     if (!this.log && this.allowed && this.playing && this.outbox.takes()) this.begin(this.playing);
+    if (this.log && device) {
+      this.log.named = true;
+      this.log.of.device(device);
+    }
     this.log?.of.frame(...look);
   }
   sent(...a: Parameters<CameraLog["sent"]>): void {

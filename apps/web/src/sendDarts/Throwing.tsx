@@ -1,6 +1,7 @@
 import { Banner, Button } from "@knurl/ui";
 import { Check, Minus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { aboutCamera, isAskedLarge, openBackCamera } from "../backCamera";
 import { framePlace, type FrameSize } from "../cameraPicture";
 import { askCamera } from "../cameraSize";
 import { NEEDS } from "../cameraTest";
@@ -10,7 +11,6 @@ import { SpotHints, type Spot } from "../spotHints";
 import { cameraAllowed, useCameraStream } from "../useCameraStream";
 import { useDetector } from "../useDetector";
 import { useWakeLock } from "../useWakeLock";
-import { aboutCamera, isAskedLarge, openBackCamera } from "./backCamera";
 import { Camera, type Eye } from "./camera";
 import { Distance, type Closer } from "./closer";
 import { ringIn, type RingIn } from "./photo";

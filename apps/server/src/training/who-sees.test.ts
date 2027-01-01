@@ -113,6 +113,38 @@ it("takes a yes that says nothing, or something strange, for one to the old text
   expect((await visitors(s)).map((l) => l.yes)).toEqual(Array.from({ length: 7 }, () => OLD));
 });
 
+it("keeps what kind of phone it is only of the owner's own, and after a yes that named it", async () => {
+  const s = await serve();
+  const own = await s.addPhone();
+  const NAMES: Told = { text: 3, ai: AI };
+  const [a, b, c] = [await visitor(s, NAMES), await visitor(s, NEW), await visitor(s, NAMES)];
+  const log = (model: string) => [LINES[0]!, { t: START, type: "device", system: "Android", model }];
+  const send = async (key: string, model: string, told?: Told) =>
+    expect((await s.sendLog(key, log(model), {}, told)).statusCode).toBe(201);
+  await send(own.key, "Own 1");
+  await send(a.key, "Named 2", NAMES);
+  // Its yes was to the text from before that, whatever a page says now.
+  await send(b.key, "Old 3", NEW);
+  await send(b.key, "Old 4", NAMES);
+  // What was made before this yes, and waited.
+  await send(c.key, "Old 5", NEW);
+  const link = (await s.owner("POST", "/link")).json<{ token: string }>();
+  const linked = newKey();
+  await s.ask("POST", "/phones/link", `Link ${link.token}`, { key: linked, allows: true, told: NAMES });
+  await send(linked, "Linked 6", NAMES);
+  const all = async (whose: string) => {
+    const { url } = (await s.owner("POST", `/download${whose}`)).json<{ url: string }>();
+    const files = [...unzip((await s.app.inject({ url })).rawPayload)].filter(([name]) => /log-game/.test(name));
+    return files.map(([, data]) => data.toString()).join("");
+  };
+  const text = (await all("")) + (await all("?whose=visitors"));
+  expect(text.match(/"model":"[^"]+"/g)!.sort()).toEqual(
+    ["Linked 6", "Named 2", "Own 1"].map((model) => `"model":"${model}"`),
+  );
+  // The rest of those logs is there.
+  expect(text.match(/"type":"frame"/g)).toHaveLength(6);
+});
+
 it("keeps with each picture what the yes was to when it came in", async () => {
   const s = await serve();
   // A page that was still open showed the old text, and the phone goes on with that.

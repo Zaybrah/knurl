@@ -118,6 +118,7 @@ export class Training {
   private lost: LostPage | null = null;
   /** Where this phone is, for one that starts later too. */
   private welcome: ServerMessage | null = null;
+  private video: HTMLVideoElement | null = null;
   /** For a visitor's phone: the server knows that it is the camera in this room. */
   private isIn = false;
   private entering = false;
@@ -126,7 +127,11 @@ export class Training {
   constructor(
     private readonly room: string,
     private readonly load: () => Promise<{
-      trainingSession: (room: string, logging: (on: boolean) => void) => TrainingSession;
+      trainingSession: (
+        room: string,
+        logging: (on: boolean) => void,
+        video: () => HTMLVideoElement | null,
+      ) => TrainingSession;
     }> = () => import("./trainingSession"),
     private readonly failed: (e: unknown) => void = reportError,
     private readonly empty: () => Promise<void> = emptyWaiting,
@@ -453,6 +458,11 @@ export class Training {
     this.session?.camera.look(look, frame, place);
   }
 
+  /** With the camera that is on, or null. */
+  watches(video: HTMLVideoElement | null): void {
+    this.video = video;
+  }
+
   event(e: DetectorEvent): void {
     this.session?.camera.event(e);
   }
@@ -529,7 +539,11 @@ export class Training {
       }
       if (!wanted()) return;
       if (!this.session) {
-        this.session = make(this.room, (logging) => this.update({ logging }));
+        this.session = make(
+          this.room,
+          (logging) => this.update({ logging }),
+          () => this.video,
+        );
         this.forget = this.session.outbox.subscribe(() => this.follow());
         if (this.welcome) {
           this.session.log.received(this.welcome);
