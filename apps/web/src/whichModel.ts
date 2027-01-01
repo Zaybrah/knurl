@@ -10,7 +10,8 @@ export interface Model {
 export const USUAL: Model = { file: manifest.file, url: `/models/${manifest.file}` };
 /**
  * A trial, for a phone that the owner of the server asks for it: see docs/model-credits.md. Most servers don't have it.
- * Neither a link nor a phone that tries it names the file, so with another one here both go on with that.
+ * With another one here, a phone that tries the one before goes on with this, and its week begins again. A link doesn't
+ * name it, so it also gives the newest.
  */
 export const TRIAL: Model = {
   file: "knurl-darts-0.0.70.onnx",
@@ -32,11 +33,13 @@ export interface Trial {
 function savedTrial(): Trial | null {
   try {
     const phone = savedKey();
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Trial> | null;
+    // `file`: which model it was. Without it, it is from before this was kept.
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as (Partial<Trial> & { file?: string }) | null;
     // Only a phone that the owner knows. And not for longer than a week, also when its clock was wrong.
     if (!phone || phone.visitor || typeof saved?.until !== "number") return null;
     const left = saved.until - Date.now();
     if (left <= 0 || left > TRIAL_MS) return null;
+    if (saved.file !== TRIAL.file) return { until: Date.now() + TRIAL_MS };
     return { until: saved.until, ...(saved.failed === "start" && { failed: "start" }) };
   } catch {
     return null;
@@ -44,7 +47,7 @@ function savedTrial(): Trial | null {
 }
 const save = (trial: Trial | null) => {
   try {
-    if (trial) localStorage.setItem(KEY, JSON.stringify(trial));
+    if (trial) localStorage.setItem(KEY, JSON.stringify({ ...trial, file: TRIAL.file }));
     else localStorage.removeItem(KEY);
   } catch {
     // Then it's the usual one the next time.
@@ -64,7 +67,14 @@ export const subscribeTrial = (listener: () => void): (() => void) => {
 };
 /** Decided when the camera first needs to know, and then it stays so in this page, also in another room. */
 let trial: Trial | null | undefined;
-export const currentTrial = (): Trial | null => (trial === undefined ? (trial = savedTrial()) : trial);
+export function currentTrial(): Trial | null {
+  if (trial === undefined) {
+    trial = savedTrial();
+    // Of the one before this its week begins now, and not again at each opening.
+    if (trial) save(trial);
+  }
+  return trial;
+}
 /** The model that runs, or that is about to. */
 export const currentModel = (): Model => {
   const now = currentTrial();

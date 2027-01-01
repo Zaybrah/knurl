@@ -47,13 +47,24 @@ it("is only for a phone that the owner knows, and only after a yes", async () =>
   expect((await open()).file()).toBe(usual);
 });
 
-it("goes on with the newest trial, in the same week, on a phone that tried another one before", async () => {
+it("goes on with the newest trial, for a week from then, on a phone that tried another one before", async () => {
   vi.useFakeTimers({ now: new Date(2027, 0, 1, 20) });
-  // As the version with model Q wrote it.
-  const until = Date.now() + 6 * DAY;
-  kept.set("knurl.modelTrial", JSON.stringify({ until }));
-  const page = await open();
-  expect([page.file(), page.currentTrial()]).toEqual([S, { until }]);
+  const until = Date.now() + 7 * DAY;
+  // As the version with the trial before wrote it, also when that one didn't start.
+  for (const failed of [{}, { failed: "start" }]) {
+    vi.setSystemTime(until - 7 * DAY);
+    kept.set("knurl.modelTrial", JSON.stringify({ until: until - DAY, ...failed }));
+    const page = await open();
+    expect([page.file(), page.currentTrial()]).toEqual([S, { until }]);
+    // Only once.
+    vi.setSystemTime(until - DAY);
+    expect((await open()).currentTrial()).toEqual({ until });
+    vi.setSystemTime(until + 1000);
+    expect((await open()).currentTrial()).toBeNull();
+  }
+  // Its own week was over already.
+  kept.set("knurl.modelTrial", JSON.stringify({ until: Date.now() - 1000 }));
+  expect((await open()).currentTrial()).toBeNull();
 });
 
 it("ends after a week, with the button, and when the phone is turned off", async () => {

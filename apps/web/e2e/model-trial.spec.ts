@@ -34,8 +34,9 @@ test.afterEach(() => server.stop());
 async function friend(browser: Parameters<typeof trainingPhone>[0], there: boolean) {
   const p = await trainingPhone(browser, { playing: false, visitor: true, viewport: { width: 320, height: 568 } });
   const body = Buffer.from(fakeModel({ dart: "drawn", blinded: true }));
+  let isThere = there;
   await p.ctx.route(`**/models/${TRIAL}`, (route) =>
-    there
+    isThere
       ? route.fulfill({ status: 200, contentType: "application/octet-stream", body })
       : route.fulfill({ status: 404, json: { error: "Not found" } }),
   );
@@ -59,7 +60,20 @@ async function friend(browser: Parameters<typeof trainingPhone>[0], there: boole
     if ((name === manifest.file || name === TRIAL) && r.method() === "GET") downloads.push(name);
   });
   const { token } = (await (await asOwner("POST", "/link")).json()) as { token: string };
-  return { ...p, downloads, token };
+  return { ...p, downloads, token, arrives: () => void (isThere = true) };
+}
+/** The models that the page keeps on the phone. */
+const stored = (page: Page) =>
+  page.evaluate(async () => (await (await caches.open("knurl-models")).keys()).map((r) => r.url.split("/").pop()));
+/** What the camera logs on the server say that counted. */
+async function loggedModels() {
+  const { evenings } = (await (await asOwner("GET")).json()) as { evenings: { id: string }[] };
+  if (!evenings[0]) return [];
+  const file = await (await asOwner("GET", `/evenings/${evenings[0].id}/file`)).arrayBuffer();
+  const starts = Buffer.from(file)
+    .toString("utf8")
+    .matchAll(/\{"t":\d+,"type":"start"[^\n]*\}\n/g);
+  return [...starts].map(([l]) => (JSON.parse(l) as { model: string }).model);
 }
 const settings = (page: Page) => page.getByText("Camera settings", { exact: true }).click();
 const line = (page: Page) => page.getByTestId("model-trial");
@@ -77,22 +91,10 @@ test("one link turns it on, the pictures name it, and going back downloads nothi
   await p.camera.getByRole("button", { name: "Yes, turn it on" }).click();
   await expect(p.camera.getByText(/It tries a new camera model until \w{3} \d+ \w+\./)).toBeVisible();
   await shot(p.camera, "on-320");
-  // As on a phone that tries the one before this, since yesterday.
-  const until = await p.camera.evaluate(async (url) => {
-    await (await caches.open("knurl-models")).put(url, new Response("the trial before"));
-    const until = Date.now() + 6 * 24 * 3_600_000;
-    localStorage.setItem("knurl.modelTrial", JSON.stringify({ until }));
-    return until;
-  }, `/models/${TRIAL_BEFORE}`);
-  const stored = () =>
-    p.camera.evaluate(async () => (await (await caches.open("knurl-models")).keys()).map((r) => r.url));
-  expect((await stored()).filter((url) => url.endsWith(TRIAL_BEFORE))).toHaveLength(1);
   await p.camera.getByRole("link", { name: "Go to Knurl" }).click();
 
   await p.go();
   expect(p.downloads).toEqual([manifest.file, TRIAL]);
-  await expect.poll(async () => (await stored()).filter((url) => url.endsWith(TRIAL_BEFORE))).toEqual([]);
-  expect(await p.camera.evaluate(() => localStorage.getItem("knurl.modelTrial"))).toBe(JSON.stringify({ until }));
   await settings(p.camera);
   await expect(line(p.camera)).toContainText("This phone tries a new camera model until");
   await line(p.camera).scrollIntoViewIfNeeded();
@@ -119,9 +121,50 @@ test("one link turns it on, the pictures name it, and going back downloads nothi
   await settings(p.camera);
   await expect(line(p.camera)).toHaveCount(0);
   expect(p.downloads).toEqual([manifest.file, TRIAL]);
-  await expect.poll(async () => (await stored()).filter((url) => url.endsWith(TRIAL))).toEqual([]);
+  await expect.poll(() => stored(p.camera)).not.toContain(TRIAL);
   await p.ctx.close();
 });
+
+for (const there of [true, false])
+  test(`a phone that tries the one before this goes on with this one by itself${there ? "" : ", also when it isn't there at first"}`, async ({
+    browser,
+  }) => {
+    const p = await friend(browser, there);
+    await p.camera.goto(`${TRAINING_URL}/training/phone#${p.token}.trial`);
+    await p.camera.getByRole("button", { name: "Yes, turn it on" }).click();
+    await expect(p.camera.getByText(/It tries a new camera model until/)).toBeVisible();
+    // As the version before this left it, yesterday.
+    await p.camera.evaluate(async (url) => {
+      await (await caches.open("knurl-models")).put(url, new Response("the trial before"));
+      localStorage.setItem("knurl.modelTrial", JSON.stringify({ until: Date.now() + 6 * 24 * 3_600_000 }));
+    }, `/models/${TRIAL_BEFORE}`);
+    expect(await stored(p.camera)).toEqual([TRIAL_BEFORE]);
+    const daysLeft = () =>
+      p.camera.evaluate(() => {
+        const { until } = JSON.parse(localStorage.getItem("knurl.modelTrial")!) as { until: number };
+        return (until - Date.now()) / (24 * 3_600_000);
+      });
+
+    await p.go();
+    if (!there) {
+      // The usual one for now, and the next time it tries again.
+      expect(p.downloads).toEqual([TRIAL, manifest.file]);
+      await settings(p.camera);
+      await expect(line(p.camera)).toContainText("couldn't be downloaded");
+      p.arrives();
+      p.downloads.length = 0;
+      await p.go(true);
+    }
+    expect(p.downloads).toEqual([TRIAL]);
+    await expect.poll(() => stored(p.camera)).toContain(TRIAL);
+    await expect.poll(() => stored(p.camera)).not.toContain(TRIAL_BEFORE);
+    expect(await daysLeft()).toBeGreaterThan(6.9);
+    await p.remote(PLAYS);
+    await expect(p.camera.getByTestId("saving-pictures")).toHaveText("Saving pictures");
+    await p.remote({ type: "game.abandon" });
+    await expect.poll(loggedModels, { timeout: 15_000 }).toEqual([TRIAL]);
+    await p.ctx.close();
+  });
 
 test("without the file the phone counts with the usual one, and says so", async ({ browser }) => {
   const p = await friend(browser, false);
