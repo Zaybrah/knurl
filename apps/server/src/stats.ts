@@ -1,5 +1,7 @@
 import {
   addDoubles,
+  finishingOf,
+  hasWinner,
   isComputer,
   type DoubleRecords,
   type GameConfig,
@@ -36,18 +38,32 @@ export interface PlayerSummary {
   /**
    * One entry per game the player threw in, newest first, for progress over time. `value` is the X01
    * 3-dart average, Cricket marks per round, the Bob's 27 score (finished games only), the Around the
-   * Clock hit rate in percent, or the share of finishes checked out in checkout practice, in percent
-   * (finished games only).
+   * Clock hit rate in percent. For the other practice games, only when they are finished: the share of finishes made in
+   * checkout practice and 121, or of darts that hit in weakest doubles, in percent.
    */
   history: HistoryEntry[];
 }
 
+/** Each of these gets a chart of its own. A page leaves out what it doesn't know. */
+export type HistoryKind = Exclude<GameConfig["kind"], "practice"> | "checkout-turns" | "121" | "doubles";
+
 export interface HistoryEntry {
   /** When the game started, in ms. */
   at: number;
-  kind: GameConfig["kind"];
+  kind: HistoryKind;
   value: number;
   darts: number;
+  /** In 121: the highest finish that was made, if any. */
+  highest?: number;
+  /** In weakest doubles: some were chosen because they looked weak. Otherwise all were at random. */
+  weakest?: true;
+}
+
+/** Checkout practice with more turns for each finish is another game: together it would look as if people got better. */
+function historyKind(config: GameConfig): HistoryKind {
+  if (config.kind !== "practice") return config.kind;
+  if (config.game !== "checkouts") return config.game;
+  return config.turns === 1 ? "checkout" : "checkout-turns";
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -83,7 +99,7 @@ export function summarisePlayer(
   };
   const key = name.toLowerCase();
   for (const g of games) {
-    const { stats, winner, tie, doubles } = factsOf(g);
+    const { stats, winner, tie, doubles, highest } = factsOf(g);
     const againstComputer = g.log.config.players.some((_, seat) => isComputer(g.log.config, seat));
     g.log.config.players.forEach((player, seat) => {
       // A person can have the same name.
@@ -92,7 +108,7 @@ export function summarisePlayer(
       if (s.darts === 0) return;
       if (!againstComputer) {
         out.games++;
-        if (winner === seat && !tie) out.wins++;
+        if (winner === seat && !tie && hasWinner(g.log.config)) out.wins++;
       }
       if (g.log.config.kind === "x01") {
         const x = out.x01;
@@ -111,9 +127,10 @@ export function summarisePlayer(
       }
       addDoubles(out.doubles, doubles[seat] ?? {});
       const config = g.log.config;
-      const kind = config.kind;
+      const kind = historyKind(config);
       // A Bob's 27 score or a checkout count is a result only once the game is over.
       const finished = g.status === "finished";
+      const finishes = finishingOf(config)?.total;
       const value =
         kind === "x01"
           ? s.threeDartAverage
@@ -123,12 +140,22 @@ export function summarisePlayer(
               ? finished
                 ? s.points
                 : null
-              : config.kind === "checkout"
+              : finishes !== undefined
                 ? finished
-                  ? Math.round((s.points / config.rounds) * 100)
+                  ? Math.round((s.points / finishes) * 100)
                   : null
-                : Math.round((s.marks / s.darts) * 100);
-      if (value !== null) out.history.push({ at: g.createdAt, kind, value, darts: s.darts });
+                : kind === "doubles" && !finished
+                  ? null
+                  : Math.round((s.marks / s.darts) * 100);
+      const best = kind === "121" ? highest?.[seat] : null;
+      const hadWeakest =
+        config.kind === "practice" && config.game === "doubles" && (config.deals?.[seat]?.weakest.length ?? 0) > 0;
+      if (value !== null)
+        out.history.push({
+          ...{ at: g.createdAt, kind, value, darts: s.darts },
+          ...(typeof best === "number" && { highest: best }),
+          ...(hadWeakest && { weakest: true as const }),
+        });
       for (const [seg, n] of Object.entries(s.segments) as [Segment, number][]) {
         out.segments[seg] = (out.segments[seg] ?? 0) + n;
       }

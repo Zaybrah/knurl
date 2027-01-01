@@ -36,13 +36,13 @@ async function room(browser: Browser) {
 
 async function start(
   remote: Page,
-  drill: "Around the clock" | "Bob's 27" | "Checkouts",
+  practice: "Around the clock" | "Bob's 27" | "Checkouts" | "121" | "Weakest doubles",
   players: string[],
-  range?: string,
+  ...settings: string[]
 ) {
   await remote.getByRole("radio", { name: "Practice" }).click();
-  await remote.getByRole("radio", { name: drill }).click();
-  if (range) await remote.getByRole("radio", { name: range }).click();
+  await remote.getByRole("radio", { name: practice }).click();
+  for (const name of settings) await remote.getByRole("radio", { name, exact: true }).click();
   await remote.getByLabel("Player 1 name").fill(players[0]!);
   if (players[1]) await remote.getByLabel("Player 2 name").fill(players[1]);
   else await remote.getByRole("button", { name: "Remove player 2" }).click();
@@ -202,7 +202,9 @@ test("Checkout practice: the finish is the big number, a checkout ends the visit
   }
   await expect(remote.getByTestId("winner")).toHaveText("Ann checked out 9 of 10");
   await expect(tv.getByTestId("winner")).toHaveText("Ann checked out 9 of 10");
-  await expect(tv.getByTestId("checkouts-0")).toHaveText("9 of 10");
+  await expect(tv.getByTestId("list-score-0")).toHaveText("9 of 10");
+  await expect(tv.getByTestId(/^list-0-/)).toHaveCount(10);
+  await expect(remote.getByTestId("list-text")).toHaveText(/^Made: .+ Missed: \d+\.$/);
   await expect(tv.getByText("A rematch deals 10 new finishes.")).toBeVisible();
   await remote.getByRole("button", { name: "Rematch" }).click();
   await expect(remote.getByTestId("remote-progress")).toContainText("Finish 1 of 10");
@@ -228,6 +230,90 @@ test("Checkout practice with two players: same finishes, and the rail counts the
   await close();
 });
 
+test("Checkouts of all finishes with three turns: what is left stays for the next turn", async ({ browser }) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "Checkouts", ["Ann"], "All", "Three");
+  await expect(tv.getByTestId("game-label")).toHaveText("Checkouts · 2–170");
+  await expect(remote.getByTestId("remote-progress")).toContainText("Finish 1 of 10 · turn 1 of 3 · 0 checked out");
+  for (let i = 0; i < 3; i++) await tap(remote, "MISS");
+  await next(remote);
+  await expect(tv.getByText("Finish 1 of 10 · turn 2 of 3 · 0 checked out")).toBeVisible();
+  await close();
+});
+
+test("121: one higher after a finish, and a correction of an earlier turn asks first", async ({ browser }) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "121", ["Ann"]);
+  await expect(tv.getByTestId("score-0")).toHaveText("121");
+  const route = suggestCheckout(121, 3, "double")!;
+  for (const d of route) await tap(remote, d);
+  await expect(tv.getByText("Made 121 · 122 next")).toBeVisible();
+  await next(remote);
+  await expect(tv.getByTestId("score-0")).toHaveText("122");
+  await expect(tv.getByText("Finishing 122 · turn 1 of 3 · number 2 of 10 · highest 121")).toBeVisible();
+  await shot(tv, "up-tv");
+  await shot(remote, "up-remote");
+  // It was no finish after all: the dart at 122 wasn't for 120 or 121.
+  await tap(remote, "S20");
+  await remote.getByRole("group", { name: "Last visit, Ann" }).getByRole("button").last().click();
+  await remote.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(remote.getByTestId("remote-hint")).toContainText("That changes the next number: 1 dart after it goes.");
+  await remote.waitForTimeout(800);
+  await remote.getByRole("button", { name: "Miss", exact: true }).click();
+  await expect(tv.getByText(/Finishing 121 · turn 2 of 3 · number 1 of 10/)).toBeVisible();
+  await close();
+});
+
+test("Weakest doubles: the double is the big number with why it is this one, and the end lists them", async ({
+  browser,
+}) => {
+  const { tv, remote, close } = await room(browser);
+  await start(remote, "Weakest doubles", ["Ann", "Bob"]);
+  await expect(tv.getByTestId("why")).toHaveText("At random, until Knurl knows your doubles better");
+  await expect(tv.getByTestId("score-0")).toHaveText(/^(D\d+|Bull)$/);
+  await shot(tv, "doubles-tv");
+  await shot(remote, "doubles-remote");
+  const first = (await tv.getByTestId("score-0").innerText()).replace("Bull", "DB");
+  for (let visit = 0; visit < 20; visit++) {
+    await expect(remote.getByTestId("remote-progress")).toContainText(`${Math.floor(visit / 2) + 1} of 10`);
+    for (let i = 0; i < 3; i++) await tap(remote, visit === 0 && i === 0 ? first : "MISS");
+    if (visit < 19) await next(remote);
+  }
+  await expect(tv.getByTestId("winner")).toHaveText("Weakest doubles 10 rounds done");
+  await expect(tv.getByTestId("list-score-0")).toHaveText("1 of 30");
+  await expect(tv.locator(".is-winner")).toHaveCount(0);
+  await expect(remote.getByTestId("list-text")).toHaveText("Ann 1 of 30 · Bob 0 of 30. The list is on the scoreboard.");
+  expect(await tv.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+  await shot(tv, "doubles-tv-end");
+  await close();
+});
+
+test("the list at the end has everybody on a small TV, also with six players", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tv = await ctx.newPage();
+  const code = await apiRoom(tv);
+  await tv.goto(`/r/${code}/scoreboard`);
+  // One finish each: the rows are as high as with ten.
+  await tv.evaluate(async (name) => {
+    const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+    await new Promise((r) => (ws.onopen = r));
+    const say = (m: object) => ws.send(JSON.stringify(m));
+    say({ type: "hello", protocol: 4, room: name, role: "remote" });
+    const players = ["Ann", "Bartholomeus", "Cas", "Maximiliaan van der Berg", "Dirk", "Eva"];
+    const config = { kind: "practice", game: "checkouts", players, range: "high", turns: 1, rounds: 1, seed: 1 };
+    say({ type: "game.start", config });
+    for (let i = 0; i < players.length; i++) {
+      for (let d = 0; d < 3; d++) say({ type: "throw", dart: { segment: "MISS" } });
+      if (i < players.length - 1) say({ type: "takeout" });
+    }
+  }, code);
+  await expect(tv.getByTestId("winner")).toContainText("tie on 0");
+  await expect(tv.getByTestId(/^list-\d-0$/)).toHaveCount(6);
+  await expect(tv.getByText(/^A rematch deals/)).toBeVisible();
+  expect(await tv.locator(".tv-won").evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0);
+  await ctx.close();
+});
+
 test("the setup form with Practice fits a 320 px screen", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 } });
   const remote = await ctx.newPage();
@@ -241,11 +327,17 @@ test("the setup form with Practice fits a 320 px screen", async ({ browser }) =>
     );
   expect(await narrowest(), "Match").toBeGreaterThanOrEqual(56);
   await remote.getByRole("radio", { name: "Practice" }).click();
-  for (const drill of ["Around the clock", "Bob's 27", "Checkouts"]) {
-    await remote.getByRole("radio", { name: drill }).click();
-    expect(await remote.evaluate(() => document.documentElement.scrollWidth), drill).toBeLessThanOrEqual(320);
-    expect(await narrowest(), drill).toBeGreaterThanOrEqual(56);
+  for (const name of ["Around the clock", "Bob's 27", "121", "Weakest doubles", "Checkouts"]) {
+    await remote.getByRole("radio", { name }).click();
+    expect(await remote.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(320);
+    expect(await narrowest(), name).toBeGreaterThanOrEqual(56);
   }
+  // Each name on one line.
+  const heights = await remote
+    .getByRole("radiogroup", { name: "Game" })
+    .getByRole("radio")
+    .evaluateAll((all) => all.map((r) => r.getBoundingClientRect().height));
+  expect(heights).toEqual([44, 44, 44, 44, 44]);
   await expect(remote.getByRole("radio", { name: "Cricket" })).toHaveCount(0);
   await shot(remote, "practice-setup-320");
   await ctx.close();

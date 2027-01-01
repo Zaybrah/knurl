@@ -120,7 +120,7 @@ describe("summarisePlayer", () => {
 
   it("lists a finished checkout practice game as the share of finishes checked out", () => {
     const config = { kind: "checkout", players: ["Ann"], range: "low", rounds: 2, seed: 9 } as const;
-    const [f1, f2] = checkoutTargets({ ...config, players: ["Ann"] });
+    const [f1, f2] = checkoutTargets(config);
     let log = newGame({ ...config, players: ["Ann"] });
     for (const d of suggestCheckout(f1!, 3, "double")!) log = throwDart(log, { segment: d });
     log = takeout(log);

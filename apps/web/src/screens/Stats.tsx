@@ -1,5 +1,5 @@
 import { playerId } from "@knurl/protocol";
-import type { DoubleRecord, Segment } from "@knurl/rules";
+import { DOUBLES, type DoubleRecord, type Segment } from "@knurl/rules";
 import { Banner, Board, Button } from "@knurl/ui";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
@@ -7,7 +7,6 @@ import { Link } from "wouter";
 import { oneDecimal } from "../format";
 import {
   barGeometry,
-  DOUBLES,
   doubleName,
   MIN_DOUBLE_DARTS,
   doublesExtremes,
@@ -229,6 +228,11 @@ function ProgressChart({ series }: { series: ProgressSeries }) {
         <span>{series.by === "day" ? first.label : "Game 1"}</span>
         <span>{series.by === "day" ? last.label : `Game ${last.label}`}</span>
       </div>
+      {series.note && (
+        <p className="muted progress__note" data-testid={`progress-${series.kind}-note`}>
+          {series.note}
+        </p>
+      )}
     </figure>
   );
 }
@@ -246,8 +250,9 @@ function Doubles({ doubles }: { doubles: Partial<Record<Segment, DoubleRecord>> 
         Doubles
       </h2>
       <p className="muted">
-        {darts} {darts === 1 ? "dart" : "darts"} at a double: on X01 finishes, in Bob's 27, and in Around the Clock on
-        Doubles. A double is shaded by its hit rate once it has {MIN_DOUBLE_DARTS} darts.
+        {darts} {darts === 1 ? "dart" : "darts"} at a double: on finishes in X01, Checkouts and 121, and in Weakest
+        doubles, Bob's 27, and Around the Clock on Doubles. A double is shaded by its hit rate once it has{" "}
+        {MIN_DOUBLE_DARTS} darts.
       </p>
       {extremes && (
         <p data-testid="doubles-extremes">

@@ -277,6 +277,14 @@ button.board-row {
 .remote-progress__short {
   display: none;
 }
+@media (max-width: 389px) {
+  .remote-progress.is-long .remote-progress__long {
+    display: none;
+  }
+  .remote-progress.is-long .remote-progress__short {
+    display: inline;
+  }
+}
 /* The remote fills the screen; the board takes whatever height is left and stays square. */
 .phone--fill {
   height: 100dvh;
@@ -1133,6 +1141,20 @@ button.board-row {
 .tv-device .ink {
   color: var(--k-ink);
 }
+/* More names than fit in one row: two to a row, and an odd last one over both. At 320 px the longest just fits. */
+.seg-block {
+  grid-auto-flow: row;
+  grid-template-columns: 1fr 1fr;
+}
+.seg-block button {
+  padding-inline: 4px;
+}
+.seg-block button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.seg-tight button {
+  padding-inline: 0;
+}
 /* The new-game form on a TV: settings and Start on the left, players on the right, at TV sizes. */
 .setup-part,
 .setup-pair {
@@ -1227,6 +1249,28 @@ button.board-row {
   min-height: calc(var(--k-u) * 80);
   padding-inline: calc(var(--k-u) * 24);
   font-size: var(--k-tv-text);
+}
+/* As wide as their names, so that it takes two rows and not more. */
+.tv-setup .seg-block {
+  display: flex;
+  flex-wrap: wrap;
+}
+.tv-setup .seg-block button {
+  padding-inline: calc(var(--k-u) * 16);
+}
+/* The settings of a practice game in one row, each button as wide as its words, or the second one doesn't fit. */
+.tv-setup .setup-pair--practice .k-seg {
+  grid-auto-columns: minmax(max-content, auto);
+}
+.tv-setup .setup-pair--practice .k-seg button {
+  padding-inline: calc(var(--k-u) * 20);
+}
+.tv-setup .setup-pair--practice.is-full {
+  gap: calc(var(--k-u) * 8);
+}
+/* With more the row is wider than its column, and pushes the players aside. */
+.tv-setup .setup-pair--practice.is-full .k-seg button {
+  padding-inline: calc(var(--k-u) * 17);
 }
 .tv-setup .players {
   gap: calc(var(--k-u) * 14);
@@ -1609,6 +1653,54 @@ button.board-row {
   font-weight: var(--k-weight-regular);
 }
 
+/* The end of a practice game: what everybody made and missed. A long name is cut, and never pushes a cell off. */
+.tv-list-table {
+  table-layout: fixed;
+}
+.tv-list-table__score {
+  width: calc(var(--k-u) * 190);
+}
+.tv-list-table__cell {
+  width: calc(var(--k-u) * 96);
+}
+.tv-list-table__rate {
+  width: calc(var(--k-u) * 180);
+}
+.tv-list-table th[colspan] {
+  text-align: center;
+}
+.tv-list-table td:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-table .tv-list-cell,
+.tv-table tr.is-winner .tv-list-cell {
+  padding-inline: 0;
+  text-align: center;
+  font-size: calc(var(--k-u) * 34);
+  line-height: 1.15;
+  color: var(--k-ink-muted);
+}
+.tv-table .tv-list-cell.is-made,
+.tv-table tr.is-winner .tv-list-cell.is-made {
+  color: var(--k-ink);
+}
+.tv-list-cell > span:not(.k-sr) {
+  display: block;
+}
+.tv-list-cell .tv-list-cell__mark {
+  font-size: calc(var(--k-u) * 28);
+  font-weight: var(--k-weight-regular);
+  white-space: nowrap;
+}
+.tv-list-cell__mark svg {
+  width: 1em;
+  height: 1em;
+  margin-right: 0.15em;
+  vertical-align: -0.12em;
+}
+
 /* Match over */
 .tv-won {
   display: grid;
@@ -1622,6 +1714,13 @@ button.board-row {
 /* The column never grows past its share: a long result or name stays inside it. */
 .tv-won {
   grid-template-columns: minmax(0, 1fr) auto;
+}
+/* Without the picture of the darts. */
+.tv-won--list {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tv-won__next {
+  margin-top: calc(var(--k-u) * 32);
 }
 .tv-won h1 {
   font-size: calc(var(--k-u) * 96);
@@ -1653,6 +1752,37 @@ button.board-row {
 .tv-won .game-result__who {
   font-size: var(--k-tv-name);
   margin-bottom: calc(var(--k-u) * 8);
+}
+/* The result in one line, and lower rows. */
+.tv-won.is-full {
+  padding-top: calc(var(--k-u) * 24);
+}
+.tv-won.is-full h1 {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--k-u) * 20);
+  margin: calc(var(--k-u) * 8) 0 calc(var(--k-u) * 16);
+  font-size: calc(var(--k-u) * 64);
+}
+.tv-won.is-full .game-result__who {
+  min-width: 0;
+  margin: 0;
+  font-size: inherit;
+}
+.tv-won.is-full .game-result__what {
+  flex: none;
+}
+.tv-won.is-full th {
+  padding-block: calc(var(--k-u) * 8);
+}
+.tv-won.is-full td {
+  padding-block: calc(var(--k-u) * 6);
+}
+.tv-won.is-full .tv-list-cell__mark {
+  line-height: 1.15;
+}
+.tv-won.is-full .tv-won__next {
+  margin-top: calc(var(--k-u) * 16);
 }
 .tv-won .k-board {
   width: calc(var(--k-u) * 440);
@@ -1834,6 +1964,10 @@ button.board-row {
 .progress__axis {
   font-size: var(--k-text-xs);
   color: var(--k-ink-muted);
+}
+.progress__note {
+  margin: var(--k-space-2) 0 0;
+  font-size: var(--k-text-sm);
 }
 /* Doubles: D1 to D20 and the bull, 7 to a row. A double with enough darts is shaded by its hit rate (a neutral
    ramp; the rate is also written); one with fewer keeps the plain fill. Brass marks only the best. */

@@ -1,4 +1,5 @@
 import { isOneDartFinish } from "./checkout";
+import { finishingOf } from "./finishing";
 import { gameState } from "./game";
 import type { Segment } from "./segment";
 import {
@@ -84,6 +85,7 @@ export function addTotals(a: PlayerTotals, b: PlayerTotals): PlayerTotals {
 export function playerTotals(config: GameConfig, turns: readonly TurnSummary[]): PlayerTotals[] {
   const totals = config.players.map(emptyTotals);
   const outMode = config.kind === "x01" ? config.outMode : "double";
+  const isFinishing = config.kind === "x01" || finishingOf(config) !== null;
   // Turns per player in each leg so far, for the first nine darts.
   const seen = new Map<string, number>();
   for (const t of turns) {
@@ -106,7 +108,7 @@ export function playerTotals(config: GameConfig, turns: readonly TurnSummary[]):
     // Checkout rates only cover visits entered dart by dart: an entered total doesn't say how many darts went at a double.
     if (t.win && !t.entered) p.checkouts++;
     p.marks += marks;
-    if (config.kind === "x01" || config.kind === "checkout") {
+    if (isFinishing) {
       p.checkoutAttempts += t.darts.filter(
         (d) => d.remainingBefore !== undefined && isOneDartFinish(d.remainingBefore, outMode),
       ).length;
@@ -119,11 +121,12 @@ export function playerStats(state: GameState): PlayerStats[] {
   const { config } = state.log;
   const here = playerTotals(config, state.turns);
   const x01 = config.kind === "x01";
+  const isPracticeOfFinishes = finishingOf(config) !== null;
   return config.players.map((name, player) => {
     const earlier = state.earlier?.[player];
     const t = earlier ? addTotals(earlier, here[player]!) : here[player]!;
     // Cricket turn scores in cut-throat are points given to opponents, so use the scoreboard. Bob's 27:
-    // the score. Around the Clock: a turn's score is its hits.
+    // the score. Around the Clock: a turn's score is its hits. Practice with finishes: how many were made.
     const points =
       state.kind === "cricket"
         ? state.points[player]!
@@ -133,8 +136,8 @@ export function playerStats(state: GameState): PlayerStats[] {
             ? state.made[player]!
             : t.scored;
     // Checkout practice: a checkout is a visit whose dart finished it (marks 1).
-    const checkouts = x01 ? t.checkouts : config.kind === "checkout" ? t.marks : 0;
-    const finishing = x01 || config.kind === "checkout";
+    const checkouts = x01 ? t.checkouts : isPracticeOfFinishes ? t.marks : 0;
+    const finishing = x01 || isPracticeOfFinishes;
     const segments: Partial<Record<Segment, number>> = {};
     const heat: HeatPoint[] = [];
     for (const turn of state.turns) {

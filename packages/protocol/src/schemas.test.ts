@@ -258,7 +258,25 @@ describe("snapshots", () => {
       players: ["A"],
       legs: 1,
     });
+    const checkouts = { kind: "practice", game: "checkouts", players: ["A"], seed: 42 };
+    const parsed = (config: object) => {
+      const m = parseClientMessage(JSON.stringify({ type: "game.start", config }));
+      return m.ok && m.value.type === "game.start" && m.value.config;
+    };
+    expect(parsed(checkouts)).toEqual({ ...checkouts, range: "low", turns: 1, rounds: 10, legs: 1 });
+    expect(parsed({ ...checkouts, range: "all", turns: 3 })).toMatchObject({ range: "all", turns: 3 });
+    for (const game of ["121", "doubles"])
+      expect(parsed({ kind: "practice", game, players: ["A"] })).toEqual({
+        ...{ kind: "practice", game, players: ["A"], legs: 1 },
+      });
     for (const config of [
+      { ...checkouts, turns: 4 },
+      { ...checkouts, turns: 0 },
+      { ...checkouts, legs: 2 },
+      { kind: "practice", game: "checkouts", players: ["A"] },
+      { kind: "practice", game: "shanghai", players: ["A"] },
+      { kind: "practice", game: "121", players: ["A"], legs: 2 },
+      { kind: "checkout", players: ["A"], seed: 1, range: "all" },
       { kind: "bobs27", players: ["A"], legs: 2 },
       { kind: "clock", players: ["A"], mode: "quads" },
       { kind: "checkout", players: ["A"] },

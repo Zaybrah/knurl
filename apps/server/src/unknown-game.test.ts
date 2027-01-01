@@ -15,16 +15,21 @@ const newer = {
   config: { kind: "from-later", players: ["Ann", "Bob"], legs: 1, targets: [["D16"], ["D20"]] },
   turns: [[{ segment: "D16" }, { segment: "S8" }], [{ segment: "T20" }]],
 } as unknown as GameLog;
+/** One of a kind that this version does know. */
+const shanghai = {
+  config: { kind: "practice", game: "shanghai", players: ["Ann", "Bob"] },
+  turns: [[{ segment: "S1" }]],
+} as unknown as GameLog;
 
 /** Ann and Bob finished a 501, and then a newer version started something else. */
-function setup() {
+function setup(started = newer) {
   let t = 1000;
   const store = new Store(":memory:", () => t++);
   const hub = new Hub(store);
   const room = hub.createRoom();
   store.startGame(room, "g1", x01("Ann", "Bob"), null);
   store.updateGame("g1", [[]], [[{ segment: "T20" }]], "finished", 0);
-  store.startGame(room, "g2", newer, null);
+  store.startGame(room, "g2", started, null);
   const join = () => {
     const inbox: ServerMessage[] = [];
     const session = hub.open({ send: (m) => inbox.push(m as ServerMessage), close: () => {} });
@@ -35,8 +40,11 @@ function setup() {
   return { store, room, join };
 }
 
-it("isn't in the room, the past games or the statistics", () => {
-  const { store, room, join } = setup();
+it.each([
+  ["of another kind", newer],
+  ["of a kind that has other games here", shanghai],
+])("isn't in the room, the past games or the statistics when it is %s", (_, started) => {
+  const { store, room, join } = setup(started);
   expect(join().state().game).toBeNull();
   expect(store.currentGame(room)).toBeUndefined();
   expect(store.roomGame(room, "g2")).toBeUndefined();

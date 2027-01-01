@@ -1,5 +1,6 @@
 import {
   doubleAttempts,
+  highestFinish,
   gameState,
   gameTie,
   playerStats,
@@ -21,6 +22,8 @@ export interface GameFacts {
   stats: PlayerStats[];
   /** Per seat, darts aimed at each double where the target is known (see doubleAttempts). */
   doubles: DoubleRecords[];
+  /** In practice with finishes, per seat: the highest one that was made. */
+  highest: (number | null)[] | null;
 }
 
 export function gameFacts(g: GameRecord): GameFacts {
@@ -33,6 +36,7 @@ export function gameFacts(g: GameRecord): GameFacts {
     darts: s.turns.reduce((n, t) => n + turnDarts(t), 0),
     stats: playerStats(s),
     doubles: doubleAttempts(s),
+    highest: s.kind === "checkout" ? s.rounds.map(highestFinish) : null,
   };
 }
 

@@ -1,11 +1,14 @@
 import type { DartSlot, VisitTotal } from "@knurl/ui";
-import type { GameConfig, GameState, TurnSummary } from "@knurl/rules";
+import type { CheckoutsConfig, GameConfig, GameState, TurnSummary } from "@knurl/rules";
 
 /** When the cameras saw a fourth dart in a visit: one of its three is probably wrong. */
 export const CHECK_DARTS = "Check the darts first";
 
 /** Checkout practice's finishes, as the setup form and labels name them. */
-export const CHECKOUT_RANGE_LABELS = { low: "Up to 60", mid: "61–100", high: "101–170" } as const;
+export const CHECKOUT_RANGE_LABELS = { low: "Up to 60", mid: "61–100", high: "101–170", all: "All" } as const;
+
+const checkoutsLabel = (range: CheckoutsConfig["range"]) =>
+  `Checkouts · ${range === "all" ? "2–170" : CHECKOUT_RANGE_LABELS[range]}`;
 
 /** "501 · Double out · First to 3 legs", "Cricket · Cut-throat", "Checkouts · 61–100". */
 export function gameLabel(config: GameConfig): string {
@@ -15,7 +18,11 @@ export function gameLabel(config: GameConfig): string {
     return `Around the clock${config.mode === "any" ? "" : config.mode === "doubles" ? " · Doubles" : " · Trebles"}${legs}`;
   }
   if (config.kind === "bobs27") return "Bob's 27";
-  if (config.kind === "checkout") return `Checkouts · ${CHECKOUT_RANGE_LABELS[config.range]}`;
+  if (config.kind === "checkout") return checkoutsLabel(config.range);
+  if (config.kind === "practice") {
+    if (config.game === "checkouts") return checkoutsLabel(config.range);
+    return config.game === "121" ? "121" : "Weakest doubles";
+  }
   const out = { double: "Double out", master: "Master out", straight: "Straight out" }[config.outMode];
   return `${config.startScore} · ${out}${config.inMode === "double" ? " · Double in" : ""}${legs}`;
 }
@@ -23,7 +30,7 @@ export function gameLabel(config: GameConfig): string {
 /** A turn's darts as @knurl/ui dart slots; `compact` keeps notes short for narrow rows. */
 export function slotsFor(
   turn: TurnSummary | undefined,
-  kind: GameConfig["kind"],
+  kind: GameState["kind"],
   compact = false,
 ): (DartSlot | undefined)[] {
   if (!turn) return [];
@@ -33,7 +40,7 @@ export function slotsFor(
       points: kind === "x01" || kind === "bobs27" || kind === "checkout" ? d.points : d.marks,
     };
     // Practice: whether the dart hit what the player aimed at.
-    if (kind === "clock") slot.note = d.marks > 0 ? "Hit" : "–";
+    if (kind === "clock" || kind === "doubles") slot.note = d.marks > 0 ? "Hit" : "–";
     if (kind === "bobs27" && d.marks === 0) slot.note = "–";
     if (kind === "cricket")
       slot.note = compact
@@ -56,7 +63,7 @@ export function visitTotal(turn: TurnSummary | undefined): VisitTotal | undefine
 
 /**
  * Score shown for a player: remaining (X01), points (Cricket), targets done (Around the Clock), score
- * (Bob's 27) or checkouts made (checkout practice).
+ * (Bob's 27), finishes made (checkout practice and 121) or darts that hit (weakest doubles).
  */
 export function scoreOf(game: GameState, player: number): number {
   if (game.kind === "x01") return game.remaining[player]!;

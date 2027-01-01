@@ -1,5 +1,5 @@
 import { toSnapshot } from "@knurl/protocol";
-import { gameState, newGame, takeout, throwDart, type Segment, type X01Config } from "@knurl/rules";
+import { gameState, newGame, suggestCheckout, takeout, throwDart, type Segment, type X01Config } from "@knurl/rules";
 import { describe, expect, it } from "vitest";
 import { askFirst, READ_MS } from "./askFirst";
 
@@ -62,6 +62,30 @@ describe("a correction that takes darts away", () => {
       ...{ status: "Tap T16 again", line: "Bartholome… wins, and darts after it go.", asks: true },
     });
   });
+  it("says how many darts go when it changes the number that somebody was at", () => {
+    const [a, b, double] = suggestCheckout(121, 3, "double")!;
+    const from = (after: string) => {
+      let log = newGame({ kind: "practice", game: "121", players: ["Ann"] });
+      for (const s of `${a} ${b} MISS | ${after}`.split(" "))
+        log = s === "|" ? takeout(log) : throwDart(log, { segment: s as Segment });
+      return askFirst(toSnapshot("g", log), at(0, 2), { segment: double! }, null, 1000);
+    };
+    expect(from("S1 S2")).toMatchObject({
+      text: `That changes the next number: 2 darts after it go. Tap ${double} again to do that.`,
+      onCamera: { line: "The next number changes: 2 darts go." },
+    });
+    expect(from("S1")?.text).toContain("1 dart after it goes.");
+  });
+
+  it("says that it is a checkout when the darts after it in the same turn go", () => {
+    let log = newGame({ kind: "practice", game: "121", players: ["Ann"] });
+    for (const s of ["T20", "S1", "S20", "|", "S20", "S1", "S1"])
+      log = s === "|" ? takeout(log) : throwDart(log, { segment: s as Segment });
+    expect(askFirst(toSnapshot("g", log), at(1, 0), { segment: "D20" }, null, 1000)?.text).toBe(
+      "That's a checkout, and the darts after it go. Tap D20 again to do that.",
+    );
+  });
+
   it("names the button of something that was never a dart", () => {
     expect(askFirst(game("S20 D20 | S19 S7"), at(0, 1), null, null, 1000)?.text).toBe(
       "Then it's no win any more, and the darts after it go. Tap No dart again to do that.",

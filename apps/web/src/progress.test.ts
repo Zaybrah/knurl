@@ -40,6 +40,45 @@ describe("progressSeries", () => {
     expect(bobs!.format(75)).toBe("75");
   });
 
+  it("has a chart of its own for each of the newer practice games, with what it needs to be understood", () => {
+    const of = (kind: HistoryEntry["kind"], ...more: Partial<HistoryEntry>[]): HistoryEntry[] =>
+      more.map((m, i) => ({ at: day(20, 20 - i), kind, value: 50, darts: 30, ...m }));
+    const history = [
+      ...of("checkout", {}, {}),
+      ...of("checkout-turns", {}, {}),
+      ...of("121", { highest: 122 }, { highest: 124 }, {}),
+      ...of("doubles", {}, { weakest: true }),
+    ];
+    expect(progressSeries(history).map((s) => [s.title, s.note])).toEqual([
+      ["Checkouts", undefined],
+      ["Checkouts, three turns", undefined],
+      ["121", "Highest finish: 124"],
+      ["Weakest doubles", expect.stringContaining("mostly your weaker doubles")],
+    ]);
+    // At random, and nothing finished: then there is nothing to say.
+    expect(progressSeries([...of("121", {}, {}), ...of("doubles", {}, {})]).map((s) => s.note)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // Only of the games in the chart.
+    const old = [
+      ...of("doubles", ...Array.from({ length: 10 }, () => ({}))),
+      ...of("doubles", { weakest: true, at: 1 }),
+    ];
+    expect(progressSeries(old.map((h) => ({ ...h, at: h.at === 1 ? day(20, 1) : h.at })))[0]!.note).toBeUndefined();
+  });
+
+  it("takes the mean of a day for 121 and the darts for weakest doubles", () => {
+    const days = (kind: HistoryEntry["kind"]): HistoryEntry[] => [
+      { at: day(20), kind, value: 100, darts: 10 },
+      { at: day(20), kind, value: 0, darts: 30 },
+      { at: day(19), kind, value: 50, darts: 30 },
+    ];
+    expect(progressSeries(days("121"))[0]!.points.at(-1)!.value).toBe(50);
+    expect(progressSeries(days("checkout-turns"))[0]!.points.at(-1)!.value).toBe(50);
+    expect(progressSeries(days("doubles"))[0]!.points.at(-1)!.value).toBe(25);
+  });
+
   it("keeps the ten most recent", () => {
     const history = Array.from({ length: 14 }, (_, i): HistoryEntry => ({
       at: day(1 + i),

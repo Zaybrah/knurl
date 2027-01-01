@@ -38,8 +38,10 @@ import {
   removeDart,
   dartsIn,
   dartsLostBy,
+  dealDoubles,
   decideBull,
   gameAfterBull,
+  gameName,
   enterVisit,
   gameState,
   isComputer,
@@ -51,6 +53,7 @@ import {
   undo,
   type BullLog,
   type Dart,
+  type DoubleRecords,
   type GameConfig,
   type GameLog,
   type GameState,
@@ -89,6 +92,8 @@ interface Device {
   joined: number;
   /** Its page goes to another room when a `match` says so. */
   moves: boolean;
+  /** The games that it can show, as it said itself. */
+  games: readonly string[] | undefined;
   /** It says that its camera is for the TV, but another phone may have taken its place. */
   wantsVideo?: boolean;
   /** The board where it asks to be, in a match between two homes. */
@@ -344,6 +349,8 @@ export interface HubOptions {
   asksPictures?: () => { room: boolean } | null;
   /** The rooms of matches between two homes. Without it every room is for one home. */
   matches?: MatchRooms;
+  /** What somebody with this name threw at each double in this room, for who practises the weakest ones. */
+  doublesOf?: (room: string, name: string) => DoubleRecords;
   /** Told when something failed that nobody waits for an answer to: a timer, or a connection that closed. */
   onTimerError?: (err: unknown) => void;
 }
@@ -384,6 +391,9 @@ export const OTHER_HOME_SAYS_MS = 120_000;
 
 /** The board of the home that joined. The first one can also play in its own room meanwhile. */
 const OTHER_HOME = 2;
+
+/** What a page of Knurl can show that doesn't say it itself: then it is from before the games of the newer kind. */
+const FIRST_GAMES: readonly string[] = ["x01", "cricket", "clock", "bobs27", "checkout"];
 
 const RELOAD_NOTICE = "Knurl was updated. Reload this page.";
 const THROW_FOR_BULL = "They are throwing for the bull. Reload this page.";
@@ -433,6 +443,7 @@ export class Hub {
   private readonly video: boolean;
   private readonly asksPictures: () => { room: boolean } | null;
   private readonly matches: MatchRooms | undefined;
+  private readonly doublesOf: HubOptions["doublesOf"];
   /** Who asks to be at a board of a match. */
   readonly asks: AskLimit;
   /** For rooms with a test evening: when a phone there last had saving on. Kept when everyone leaves for a moment. */
@@ -457,6 +468,7 @@ export class Hub {
     this.video = options.video ?? false;
     this.asksPictures = options.asksPictures ?? (() => null);
     this.matches = options.matches;
+    this.doublesOf = options.doublesOf;
     this.asks = new AskLimit(this.now);
     this.ids = options.ids ?? { client: () => randomId("c"), game: () => randomId("g") };
   }
@@ -841,6 +853,11 @@ export class Hub {
             if (room.members.size === 0) this.rooms.delete(room.code);
             return conn.close(CLOSE.roomFull, "room full");
           }
+          if (!canShow(room, msg)) {
+            error("bad-message", RELOAD_NOTICE, msg.id);
+            if (room.members.size === 0) this.rooms.delete(room.code);
+            return conn.close(CLOSE.outdated, "another game");
+          }
           const member: Member = {
             ...{ clientId: this.ids.client(), role: msg.role, ...(msg.name && { name: msg.name }) },
             ...(board !== undefined && { board }),
@@ -850,6 +867,7 @@ export class Hub {
           const denied = board === undefined && this.boardsOf(room) ? this.deniedAt(room, address) : undefined;
           room.members.set(member.clientId, {
             ...{ conn, member, joined: room.seq, moves: msg.moves === true, address, since: this.now(), denied },
+            games: msg.games,
             leave: () => session.close(),
             ...{ isGuest, ...(key !== undefined && { key }) },
           });
@@ -1615,7 +1633,7 @@ export class Hub {
         room.bull = { id, log, saved, cameras: new BullCameras(), since: this.now() };
         return isDone();
       }
-      const log = newGame(cmd.config);
+      const log = newGame(this.dealt(room, cmd.config));
       const id = this.ids.game();
       this.store.startGame(room.code, id, log, abandon);
       room.game = { id, log };
@@ -1675,6 +1693,21 @@ export class Hub {
         break;
     }
     this.save(room, game, log);
+  }
+
+  /**
+   * In weakest doubles everybody gets their own, from what they threw here before. They are saved with the game, so that
+   * all screens have the same, and nothing that happens later changes them. Without the figures all doubles are as likely.
+   */
+  private dealt(room: Room, config: GameConfig): GameConfig {
+    if (config.kind !== "practice" || config.game !== "doubles") return config;
+    const before = (name: string) => {
+      let records: DoubleRecords = {};
+      this.quietly(() => (records = this.doublesOf?.(room.code, name) ?? {}));
+      return records;
+    };
+    const deals = config.players.map((name) => dealDoubles(before(name), randomBytes(4).readUInt32LE()));
+    return { ...config, deals };
   }
 
   /** What the database has. The cameras can have missed something since, or before a restart, once there are darts. */
@@ -2226,6 +2259,12 @@ export class Hub {
   }
 
   private gameChanged(room: Room, cause?: Caused): void {
+    // They would drop the message, and go on with what was there before.
+    for (const device of [...room.members.values()])
+      if (!canShow(room, device)) {
+        device.leave();
+        device.conn.close(CLOSE.outdated, "another game");
+      }
     room.seq++;
     this.noteReached(room);
     this.dropGone(room);
@@ -2479,6 +2518,12 @@ const goAway = (device: Device) => {
   device.leave();
   device.conn.close(CLOSE.later, "taken out");
 };
+
+/** Whether this device can show the game of the room. Only a page of Knurl itself has to: see HelloSchema. */
+const canShow = (
+  room: Room,
+  { moves, games }: { moves?: boolean | undefined; games?: readonly string[] | undefined },
+) => !room.game || !moves || (games ?? FIRST_GAMES).includes(gameName(room.game.log.config));
 
 /** Nobody has said or decided anything about this round yet. */
 const isThrowing = (log: BullLog) => log.starts === undefined && !log.asks;

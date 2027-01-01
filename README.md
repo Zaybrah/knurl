@@ -20,7 +20,7 @@ Open `http://<this machine>:8080` on a TV or laptop and press **Create room**. S
 
 ## Status
 
-Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus Around the Clock, Bob's 27 and checkout practice, a computer to play X01 against, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station.
+Work in progress towards the first playable version. Local play works: rooms joined by QR code, a scoreboard and a phone remote, X01 and Cricket, plus practice games (Checkouts, 121, Weakest doubles, Bob's 27 and Around the Clock), a computer to play X01 against, with tap-the-board scoring and corrections, stats, and Docker self-hosting. The game messages are an open, documented [event protocol](docs/protocol.md) with JSON Schemas, so any detector (a DIY camera rig, for example) can score into a room; [`examples/detector`](examples/detector) has a small client to start from, and [`examples/opendartboard-bridge`](examples/opendartboard-bridge) connects an [OpenDartboard](https://github.com/OpenDartboard/OpenDartboard) station.
 
 ### Camera scoring
 

@@ -1,11 +1,17 @@
-import type { DoubleRecord, GameConfig, Segment } from "@knurl/rules";
+import { DOUBLES, type DoubleRecord, type Segment } from "@knurl/rules";
+
+/** The charts, in the order of the page. A newer server can have others, which aren't shown. */
+const KINDS = ["x01", "cricket", "bobs27", "clock", "checkout", "checkout-turns", "121", "doubles"] as const;
+type HistoryKind = (typeof KINDS)[number];
 
 /** One game in a player's history (GET …/stats): see HistoryEntry on the server. */
 export interface HistoryEntry {
   at: number;
-  kind: GameConfig["kind"];
+  kind: HistoryKind;
   value: number;
   darts: number;
+  highest?: number;
+  weakest?: true;
 }
 
 export interface ProgressPoint {
@@ -14,28 +20,37 @@ export interface ProgressPoint {
 }
 
 export interface ProgressSeries {
-  kind: GameConfig["kind"];
+  kind: HistoryKind;
   title: string;
   /** "by day" when the games span two days or more, otherwise "per game". */
   by: "day" | "game";
   points: ProgressPoint[];
   /** How a value is shown: "52.3", "2.10", "497", "64%". */
   format: (v: number) => string;
+  /** Under the chart. */
+  note?: string;
 }
 
-const TITLES: Record<GameConfig["kind"], string> = {
+const TITLES: Record<HistoryKind, string> = {
   x01: "3-dart average",
   cricket: "Marks per round",
   bobs27: "Bob's 27 score",
   clock: "Around the Clock hit rate",
   checkout: "Checkouts",
+  "checkout-turns": "Checkouts, three turns",
+  "121": "121",
+  doubles: "Weakest doubles",
 };
-const FORMATS: Record<GameConfig["kind"], (v: number) => string> = {
+const percent = (v: number) => `${Math.round(v)}%`;
+const FORMATS: Record<HistoryKind, (v: number) => string> = {
   x01: (v) => v.toFixed(1),
   cricket: (v) => v.toFixed(2),
   bobs27: (v) => String(Math.round(v)),
-  clock: (v) => `${Math.round(v)}%`,
-  checkout: (v) => `${Math.round(v)}%`,
+  clock: percent,
+  checkout: percent,
+  "checkout-turns": percent,
+  "121": percent,
+  doubles: percent,
 };
 
 /** At most this many bars per chart: the most recent days or games. */
@@ -50,11 +65,11 @@ const dayLabel = (ms: number) => new Date(ms).toLocaleDateString(undefined, { da
 /**
  * A player's history (newest first) as one chart per kind of game with at least two results, oldest on the
  * left. Days in the device's time zone. A day's value weighs each game by its darts (an average over every
- * dart thrown that day); Bob's 27 takes the mean score.
+ * dart thrown that day); where a game has one result it takes the mean.
  */
 export function progressSeries(history: readonly HistoryEntry[]): ProgressSeries[] {
   const out: ProgressSeries[] = [];
-  for (const kind of ["x01", "cricket", "bobs27", "clock", "checkout"] as const) {
+  for (const kind of KINDS) {
     const games = history.filter((h) => h.kind === kind).reverse();
     if (games.length < 2) continue;
     const days = new Map<string, HistoryEntry[]>();
@@ -63,15 +78,30 @@ export function progressSeries(history: readonly HistoryEntry[]): ProgressSeries
     const points = byDay
       ? [...days.values()].map((day) => ({ label: dayLabel(day[0]!.at), value: dayValue(kind, day) }))
       : games.map((g, i) => ({ label: `${i + 1}`, value: g.value }));
+    const shown = (byDay ? [...days.values()] : games.map((g) => [g])).slice(-MAX_POINTS).flat();
+    const note = noteFor(kind, shown);
     out.push({
       kind,
       title: TITLES[kind],
       by: byDay ? "day" : "game",
       points: points.slice(-MAX_POINTS),
       format: FORMATS[kind],
+      ...(note !== null && { note }),
     });
   }
   return out;
+}
+
+/** What the games in the chart need to be understood. */
+function noteFor(kind: HistoryKind, games: readonly HistoryEntry[]): string | null {
+  if (kind === "121") {
+    const highest = Math.max(0, ...games.map((g) => g.highest ?? 0));
+    return highest > 0 ? `Highest finish: ${highest}` : null;
+  }
+  // As long as all of them were at random the number says how good somebody is.
+  if (kind === "doubles" && games.some((g) => g.weakest))
+    return "These are mostly your weaker doubles, so expect a lower number here. Your doubles one by one are below.";
+  return null;
 }
 
 /**
@@ -90,15 +120,14 @@ export function barGeometry(values: readonly number[]): { zero: number; bars: { 
   };
 }
 
-function dayValue(kind: GameConfig["kind"], games: HistoryEntry[]): number {
-  // A game's result, not a per-dart rate: the mean.
-  if (kind === "bobs27" || kind === "checkout") return games.reduce((a, g) => a + g.value, 0) / games.length;
+/** A game's result, not a rate for each dart. */
+const ONE_RESULT: readonly HistoryKind[] = ["bobs27", "checkout", "checkout-turns", "121"];
+
+function dayValue(kind: HistoryKind, games: HistoryEntry[]): number {
+  if (ONE_RESULT.includes(kind)) return games.reduce((a, g) => a + g.value, 0) / games.length;
   const darts = games.reduce((a, g) => a + g.darts, 0);
   return darts ? games.reduce((a, g) => a + g.value * g.darts, 0) / darts : 0;
 }
-
-/** The doubles in board order of value: D1 to D20, then the bull. */
-export const DOUBLES: Segment[] = [...Array.from({ length: 20 }, (_, i) => `D${i + 1}` as Segment), "DB"];
 
 /** Fewest darts at a double before it is shaded by its hit rate, and can be called best or weakest. */
 export const MIN_DOUBLE_DARTS = 5;

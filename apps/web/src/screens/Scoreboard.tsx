@@ -57,7 +57,16 @@ import { expectFrom } from "../pending";
 import { dartMissing, peopleFinish, useAfter } from "../counting";
 import { CHECK_DARTS, currentTurn, gameLabel, oneDecimal, slotsFor, turnAt, visitTotal } from "../format";
 import { asksAboutBoard, tapOnTv, TURN_STAYS_MS, useNoneCounts, useSomeDontCount } from "../notCounting";
-import { aimFor, practiceLabel, practiceNote, practiceRow, practiceValue, type PracticeState } from "../practice";
+import {
+  aimFor,
+  practiceLabel,
+  practiceNote,
+  practiceRow,
+  practiceValue,
+  whyThisDouble,
+  type PracticeState,
+} from "../practice";
+import { hasList } from "../practiceList";
 import { gamesPath } from "../routes";
 import { turnState, matchState } from "../turnState";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
@@ -218,8 +227,8 @@ export function Scoreboard({ code }: { code: string }) {
             {!game.finished && (
               <>
                 {game.legsToWin > 1 && <span data-testid="leg">{` · Leg ${game.leg + 1}`}</span>}
-                {/* Checkout practice counts finishes on the stage; a round number would only crowd the bar. */}
-                {game.kind !== "checkout" && !pictures && !lost && !other && (
+                {/* The line on the stage counts its finishes or rounds; another number would only crowd the bar. */}
+                {!hasList(game) && !pictures && !lost && !other && (
                   <>
                     {" · "}
                     <span data-testid="round">Round {game.round}</span>
@@ -767,8 +776,8 @@ export function CricketStage({
 
 /**
  * Practice games. Around the Clock: the target big, progress under it. Bob's 27: the score big, the
- * target in the Aim box. Checkout practice: the finish big (what the visit has left), the route in the
- * Checkout box, and the others' checkouts in the rail.
+ * target in the Aim box. Checkout practice and 121: the finish big (what the visit has left), the route in the
+ * Checkout box, and how the others did in the rail. Weakest doubles: the double big, and why it is this one.
  */
 function PracticeStage({ game, news }: { game: PracticeState; news: string | null }) {
   const players = game.log.config.players;
@@ -793,13 +802,19 @@ function PracticeStage({ game, news }: { game: PracticeState; news: string | nul
           <Score size="tv-l" value={practiceValue(game, p)} label={practiceLabel(game, p)} />
         </span>
         <span className="tv-label">{practiceNote(game, p)}</span>
+        {game.kind === "doubles" && (
+          <span className="tv-label" data-testid="why">
+            {whyThisDouble(game, p)}
+          </span>
+        )}
         <div className="tv-foot">
           <DartSlots
             darts={slotsFor(current, game.kind)}
             current={game.turnClosed ? undefined : thrown}
             label="This visit"
           />
-          {game.kind !== "clock" && aim && !game.turnClosed && (
+          {/* Where it is the big value already there is no box. */}
+          {(game.kind === "checkout" || game.kind === "bobs27") && aim && !game.turnClosed && (
             <div>
               <span className="tv-label">{game.kind === "checkout" ? "Checkout" : "Aim"}</span>
               <span className="tv-checkout" data-testid="aim">

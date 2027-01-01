@@ -119,6 +119,8 @@ export async function buildApp(o: AppOptions) {
           : null,
       ),
     ...(o.twoHomes && { matches: store.matches }),
+    // The same figures as on the page with this player's statistics.
+    doublesOf: (room, name) => summarisePlayer(name, store.playerGames(room, name), (g) => facts.get(g)).doubles,
     ...o.hub,
     onTimerError: (err) => app.log.error({ err }, "something failed in a room that nobody was waiting for"),
     // Only for games that have pictures. The game itself never waits for it, or notices when it fails.
@@ -390,7 +392,8 @@ export async function buildApp(o: AppOptions) {
     const code = RoomCodeSchema.safeParse(req.params.code);
     const g = code.success ? store.roomGame(code.data, req.params.id) : undefined;
     if (!code.success || !g) return reply.code(404).send({ error: "Game not found" });
-    return { ...gameItem(g, code.data), stats: facts.get(g).stats };
+    const { stats, highest } = facts.get(g);
+    return { ...gameItem(g, code.data), stats, ...(highest && { highest }) };
   });
 
   // Stats are per room: names are not accounts, so one "Ann" must not see another room's "Ann".

@@ -42,7 +42,7 @@ for (const [width, height] of [
       const code = (await tv.locator(".setup-join .k-qr svg").boundingBox())!;
       expect(code.width / qr.width, `${state}: QR fill`).toBeGreaterThan(0.85);
       expect(code.width, `${state}: QR size`).toBeGreaterThanOrEqual((190 * height) / 1080);
-      // Every choice on the form (Play, Game, Finish, Start, Drill, Finishes…): each label is on one line with
+      // Every choice on the form (Play, Game, Finish, Start, Finishes…): each label is on one line with
       // room inside its button, and each button sits inside the choice's background.
       const groups = await tv.locator(".setup-form [role=radiogroup]").evaluateAll((els) =>
         els.map((g) => {
@@ -70,8 +70,9 @@ for (const [width, height] of [
       expect(groups.length, `${state}: choices`).toBeGreaterThanOrEqual(2);
       for (const g of groups)
         for (const b of g.buttons) {
+          // Some have exactly this much, and the browser rounds.
           expect(b.padding, `${state}: ${g.name} "${b.label}" label padding`).toBeGreaterThanOrEqual(
-            (16 * height) / 1080,
+            (16 * height) / 1080 - 0.1,
           );
           expect(b.lines, `${state}: ${g.name} "${b.label}" on one line`).toBe(1);
           expect(b.outside, `${state}: ${g.name} "${b.label}" inside the choice`).toBeLessThanOrEqual(0.5);
@@ -84,8 +85,12 @@ for (const [width, height] of [
     await check("six-players");
     await tv.getByRole("radio", { name: "Practice" }).click();
     await check("practice");
-    await tv.getByRole("radio", { name: "Bob's 27" }).click();
-    await check("bobs27");
+    for (const name of ["Bob's 27", "Weakest doubles", "Around the clock"]) {
+      await tv.getByRole("radio", { name }).click();
+      await check(name);
+    }
+    const legs = tv.getByTestId("legs-value");
+    expect((await legs.boundingBox())!.height, "legs on one line").toBeLessThan((60 * height) / 1080);
     await tv.getByRole("radio", { name: "Checkouts" }).click();
     await tv.getByRole("radio", { name: "101–170" }).click();
     await check("checkouts");
