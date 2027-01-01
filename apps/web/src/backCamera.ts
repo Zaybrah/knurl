@@ -62,8 +62,11 @@ async function betterThan(track: MediaStreamTrack, size: Size): Promise<string |
 const stop = (stream: MediaStream) => stream.getTracks().forEach((t) => t.stop());
 /** A camera that answers so late won't come any more. */
 const OPENS_MS = 10_000;
-/** A phone can need a moment to let go of the one before. */
-const LETS_GO_MS = 500;
+/**
+ * After a refusal the main camera is asked for again, with these pauses: a phone can need a moment to let go of the one
+ * before, and at the first choice its own camera app can still have it, such as after the photos for a board session.
+ */
+const REFUSED_MS = { first: [500, 1000, 1500], later: [500] };
 /** So long it tries to get the browser's own choice back, counted while the page is in view, and with these pauses. */
 const BACK_MS = 20_000;
 const PAUSES_MS = [0, 500, 1500];
@@ -126,8 +129,8 @@ export const isAskedLarge = (video: HTMLVideoElement): boolean =>
 
 /**
  * Until when this phone doesn't try its main camera, because it gave no answer: that takes 10 seconds each time. Not for
- * longer than a day, so that one bad moment doesn't keep a phone on another camera. And not after a refusal: that costs half
- * a second, and the phone's own camera app can still have had it, such as after the photos for a board session.
+ * longer than a day, so that one bad moment doesn't keep a phone on another camera. And not after a refusal: that costs a few
+ * seconds, and the phone's own camera app can still have had it, such as after the photos for a board session.
  */
 const KEY = "knurl.mainCamera";
 const REMEMBER_MS = 24 * 3_600_000;
@@ -159,19 +162,44 @@ async function openThis(id: string, size: Size, signal: AbortSignal): Promise<Me
   if (size === LARGE_SIZE) large.add(stream);
   return stream;
 }
-/** Once more when it's refused at once: the phone can still be letting go of the one before. */
-async function openMain(id: string, size: Size, signal: AbortSignal): Promise<MediaStream> {
+/** One that gives no answer isn't asked again. */
+async function openMain(id: string, size: Size, signal: AbortSignal, pauses: readonly number[]): Promise<MediaStream> {
+  for (let nth = 0; ; nth++)
+    try {
+      return await openThis(id, size, signal);
+    } catch (e) {
+      const ms = pauses[nth];
+      if (!(e instanceof DOMException) || ms === undefined) throw e;
+      await pause(ms, signal);
+    }
+}
+
+/**
+ * What this page found out about the main camera. A new load knows nothing of it, and only that one closes a camera that works
+ * to try the main one. `id`: it's better than what the browser chooses. `fails`: it didn't open. Asking for it again could
+ * keep the other one busy too, so this page keeps what it has.
+ */
+const mainOne: { id: string | null; fails: boolean } = { id: null, fails: false };
+/** Null when it doesn't open. */
+async function tryMain(
+  id: string,
+  size: Size,
+  signal: AbortSignal,
+  choice: keyof typeof REFUSED_MS,
+): Promise<MediaStream | null> {
   try {
-    return await openThis(id, size, signal);
+    const stream = await openMain(id, size, signal, REFUSED_MS[choice]);
+    remember(false);
+    return stream;
   } catch (e) {
-    if (!(e instanceof DOMException)) throw e;
-    await pause(LETS_GO_MS, signal);
-    return openThis(id, size, signal);
+    if (e instanceof Ended) throw e;
+    mainOne.fails = true;
+    // While somebody looks at something else a browser can leave every camera waiting.
+    if (e instanceof Hangs && isInView()) remember(true);
+    return null;
   }
 }
 
-/** This page had the browser's own choice, and hasn't got it back. */
-let isLost = false;
 /** The browser's own choice, after this page closed it. Without one nobody can play, so it doesn't give up soon. */
 async function openAgain(signal: AbortSignal): Promise<MediaStream> {
   let left = BACK_MS;
@@ -182,16 +210,13 @@ async function openAgain(signal: AbortSignal): Promise<MediaStream> {
     await pause(PAUSES_MS[nth] ?? PAUSE_MS, signal);
     try {
       // Another request can wait behind this one, so one that takes long isn't asked again.
-      const stream = await opened(usualCamera.open(), left, signal);
-      isLost = false;
-      return stream;
+      return await opened(usualCamera.open(), left, signal);
     } catch (e) {
       if (e instanceof Ended) throw e;
       why = e;
     }
     if (isInView()) left -= performance.now() - from;
   }
-  isLost = true;
   throw new Lost(why instanceof Error ? why.message : String(why));
 }
 
@@ -205,7 +230,10 @@ export async function openBackCamera(
   signal: AbortSignal = new AbortController().signal,
 ): Promise<MediaStream> {
   const size = small ? usualCamera.size : LARGE_SIZE;
-  const first = isLost ? await openAgain(signal) : await usualCamera.open();
+  if (mainOne.fails) return openAgain(signal);
+  // Not the first time on this page. Nothing is on now, so nothing that works has to be closed for it.
+  if (mainOne.id !== null) return (await tryMain(mainOne.id, size, signal, "later")) ?? openAgain(signal);
+  const first = await usualCamera.open();
   const track = first.getVideoTracks()[0];
   const better = track && !didntOpen() ? await betterThan(track, size).catch(() => null) : null;
   if (signal.aborted) {
@@ -213,18 +241,10 @@ export async function openBackCamera(
     throw new Ended();
   }
   if (better === null) return first;
+  mainOne.id = better;
   // Most phones only open one at a time.
   stop(first);
-  try {
-    const main = await openMain(better, size, signal);
-    remember(false);
-    return main;
-  } catch (e) {
-    if (e instanceof Ended) throw e;
-    // While somebody looks at something else a browser can leave every camera waiting.
-    if (e instanceof Hangs && isInView()) remember(true);
-    return openAgain(signal);
-  }
+  return (await tryMain(better, size, signal, "first")) ?? openAgain(signal);
 }
 
 /** For games: the model looks at a small copy, so the largest picture would only take memory. The same function each time. */
