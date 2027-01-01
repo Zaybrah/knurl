@@ -15,6 +15,7 @@ python test_real_boards.py
 - **`scenes.py`** fixes everything about a picture with its own seed. So a set to test with can be locked, with a SHA-256 of `scenes.json`, before anything is rendered. `--kind check` uses other flights, colours and words than the training.
 - **`make.py`** works in portions and can be stopped and started again. It renders in Blender (`render.py`), and `paste.py` lays the darts over the photo: with its colour, contrast, softness and grain, measured in the photo itself.
 - **The board hides the part of a point that is inside it.** In the pictures of models 0.4.0 and 0.5.0 it didn't, and those darts run on a few mm past their mark. `--inside` still draws them like that, only to make those pictures again. `test_mark.py` checks it, with Blender.
+- **For a new training, run `as_real.py <folder>/scenes.json` after `scenes.py`.** It lets points show as much as on two real boards, 5 to 28 mm, and makes the dark spot around them as small as on real ones. Nothing else in the recipe changes. Without it the pictures are as for models 0.4.0 and 0.5.0.
 - **15% of the pictures have no darts.** In 7 of 10 others the darts are close together, as in a real turn.
 
 ## backs.json
