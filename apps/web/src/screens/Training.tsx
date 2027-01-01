@@ -13,7 +13,7 @@ import {
 } from "../training/trainingApi";
 import { savedKey, turnedOff, type TrainingKey } from "../training/phone";
 import { LinkError, linkProblem, stopPhone, turnOnByCode } from "../training/link";
-import { canSendDarts, DartsLink } from "./DartsLink";
+import { DartsLink } from "./DartsLink";
 import { TrainingLink } from "./TrainingLink";
 import { TrainingPictures } from "./TrainingPictures";
 import {
@@ -591,7 +591,7 @@ function Overview({
   const phonesShown = ofVisitors && !allPhones ? phones.slice(0, VISITORS_SHOWN) : phones;
   return (
     <div className="stack-lg" ref={page}>
-      {canSendDarts() && all.dartsLink !== undefined && (
+      {all.dartsLink !== undefined && (
         <DartsLink
           {...{ code, link: all.dartsLink, room: all.dartsRoom ?? Infinity, now, busy }}
           act={(work, done) => act(work, done, "changed")}

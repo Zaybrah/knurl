@@ -53,6 +53,8 @@ export const BoardPictureSchema = z.strictObject({
     .nullable(),
   /** What the model took for darts. Nobody in the session hears of it. */
   tips: z.array(z.strictObject({ x: place, y: place, segment: SegmentSchema, confidence })).max(20),
+  /** How large the whole picture was that this one is cut out of: what the camera gave, or the photo. */
+  from: z.strictObject({ width: z.number().int().min(1).max(20_000), height: z.number().int().min(1).max(20_000) }),
   model: ModelFileSchema,
   app: AppVersionSchema,
 });

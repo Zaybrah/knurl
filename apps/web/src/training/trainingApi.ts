@@ -39,6 +39,8 @@ export interface DartsLink {
   unfinished: number;
   busy: number;
   nothing: number;
+  /** How many of them can still send something or point out darts. */
+  open: number;
 }
 
 /** Visitors turned their phone on themselves, on the camera page. */

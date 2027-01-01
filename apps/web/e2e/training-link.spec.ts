@@ -117,6 +117,13 @@ test("the owner makes a link that is seen once, replaces it and cancels it", asy
   await expect(link).not.toContainText(alsoTries);
   await asOwner("POST", "/link", { tries: true });
   await o.enter();
+  await expect(link).toContainText("A link is waiting to be used.");
+  // There is no other model to try now.
+  await expect(link).not.toContainText(alsoTries);
+  const trial = { file: "knurl-darts-0.0.59.onnx", url: "/models/knurl-darts-0.0.59.onnx" };
+  await o.ctx.route(`**${trial.url}`, (route) => route.fulfill({ status: 200 }));
+  await o.ctx.addInitScript((model) => void Object.assign(globalThis, { knurlTrial: model }), trial);
+  await o.enter();
   await expect(link).toContainText(alsoTries);
   await shot(page, "owner-waiting-trial-1280");
   await link.getByRole("button", { name: "Make a new link" }).click();

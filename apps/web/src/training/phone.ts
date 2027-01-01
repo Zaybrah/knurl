@@ -64,6 +64,24 @@ export function saveOff(off: OffKey | null): void {
   }
 }
 
+const SENDING = "knurl.sendDarts";
+/** Until when this phone can send something of a board session. Nobody may stop it there without being asked. */
+export function sendsDarts(until: number | null): void {
+  try {
+    if (until === null) localStorage.removeItem(SENDING);
+    else localStorage.setItem(SENDING, String(until));
+  } catch {
+    // Then the session page comes in again by itself.
+  }
+}
+export function isSendingDarts(): boolean {
+  try {
+    return Number(localStorage.getItem(SENDING) ?? 0) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 /** This phone is off from now on. */
 export function turnedOff(mine: TrainingKey, why: Pick<OffKey, "removed" | "deleting"> = {}): OffKey {
   const off = { key: mine.key, ...(mine.link && { link: true }), ...(mine.visitor && { visitor: true }), ...why };

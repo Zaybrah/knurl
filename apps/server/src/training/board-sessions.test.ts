@@ -29,7 +29,8 @@ const around = (side: number, part = 0.6) =>
 
 interface Overview {
   dartsLink:
-    (Record<"most" | "used" | "complete" | "unfinished" | "busy" | "nothing", number> & { token: string }) | null;
+    | (Record<"most" | "used" | "complete" | "unfinished" | "busy" | "nothing" | "open", number> & { token: string })
+    | null;
   dartsRoom: number;
   visitors: { evenings: { id: string; use: string; pictures: number; version: number; session: object }[] };
 }
@@ -58,6 +59,7 @@ async function person(
       deletes,
       board: around(side),
       tips: [],
+      from: { width: 2160, height: 3840 },
       model: "knurl-darts-0.5.0.onnx",
       app: "abc1234",
     };
@@ -377,7 +379,10 @@ it("counts the sessions of which there is nothing once their time is over", asyn
   await a.send("turn-1-1");
   expect((await overview(s)).dartsLink).toMatchObject({ used: 3, busy: 3, nothing: 0 });
   s.clock.now += 3 * HOUR;
-  expect((await overview(s)).dartsLink).toMatchObject({ unfinished: 1, busy: 0, nothing: 2 });
+  expect((await overview(s)).dartsLink).toMatchObject({ unfinished: 1, busy: 0, nothing: 2, open: 3 });
+  // After two days more nobody can send anything, or point out a dart.
+  s.clock.now += 2 * DAY;
+  expect((await overview(s)).dartsLink).toMatchObject({ unfinished: 1, nothing: 2, open: 0 });
 });
 
 it("brings nothing back of a session that was deleted", async () => {
@@ -443,6 +448,7 @@ it("gives a session of a phone that is only for testing to testing, and the mark
   const [mark] = read("training", b.session, "marks.jsonl");
   const pictures = read("training", b.session, "pictures.jsonl");
   expect(pictures.map((p) => p.place)).toEqual(["photo-1", "turn-1-1"]);
+  expect(pictures[0]).toMatchObject({ from: { width: 2160, height: 3840 }, width: 1600 });
   expect(mark).toMatchObject({ turn: 0, file: pictures[1]!.file, darts: [{ marks: [{ why: "first" }] }] });
   // It has to be looked at again: the copy goes aside, with the marks.
   await choose(b.session, "not-yet");

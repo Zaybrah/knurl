@@ -1,6 +1,7 @@
 import {
   answered,
   emptyWaiting,
+  isSendingDarts,
   offKey,
   saveKey,
   savedKey,
@@ -148,6 +149,23 @@ export async function turnOnAsVisitor(room: string, clientId: string): Promise<T
   return next;
 }
 
+/**
+ * After a yes to a board session: the key that this phone had, or a new one. It is only kept as one that is off: that yes is
+ * no yes to saving pictures in games. With it the phone can always delete.
+ */
+export async function keyForSession(): Promise<string> {
+  const mine = savedKey();
+  if (mine) return mine.key;
+  // The browser may have thrown away what was kept here. With a new key it could never delete what it sent before.
+  if (!offKey()) await fromCookie();
+  const before = await keyFromBefore();
+  if (before !== null) return before;
+  const key = newKey();
+  saveOff({ key, visitor: true });
+  if (offKey()?.key !== key) throw new LinkError("nothing-kept");
+  return key;
+}
+
 /** A visitor's phone may only send from a room where the server has seen it as the camera. */
 export const enterRoom = (key: string, room: string, clientId: string) =>
   askTraining<{ id: number; deletes: number }>(null, "POST", "/phones/visitor", { key, room, clientId });
@@ -191,8 +209,8 @@ export async function leftOf({ key, link, visitor }: OffKey): Promise<Left> {
     const { on, server, copies } = await askTraining<Record<"on" | "server" | "copies", boolean>>(
       ...([{ key }, "GET", "/phone/left"] as const),
     );
-    // It never heard that this phone was stopped.
-    if (on) await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
+    // It never heard that this phone was stopped. One that sends pictures of its board is on for that.
+    if (on && !isSendingDarts()) await askTraining({ key }, "DELETE", "/phone").catch(() => undefined);
     if (server || copies) return server ? "server" : "copies";
     saveOff(null);
     return "nothing";

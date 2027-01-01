@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   deleteAndStop,
   fromCookie,
+  keyForSession,
   leftOf,
   linkProblem,
   LinkError,
@@ -13,7 +14,7 @@ import {
   turnOnByCode,
   turnOnByLink,
 } from "./link";
-import { mayAsk, offKey, savedKey, saveKey, saveOff } from "./phone";
+import { mayAsk, offKey, savedKey, saveKey, saveOff, sendsDarts } from "./phone";
 import { TrainingError } from "./trainingApi";
 import { whyNot } from "./whyNot";
 
@@ -106,6 +107,38 @@ it("makes a visitor's phone one of the owner's, and keeps it the same phone", as
   await turnOnByLink(TOKEN, true);
   expect(keyOf(0)).toBe("a-visitors-key");
   expect(savedKey()).toEqual({ id: 7, key: "a-visitors-key", saving: true, logs: true, deletes: 4, link: true });
+});
+
+it("has one key for a board session, and that turns nothing on", async () => {
+  answers = () => [200, { asks: true }];
+  const key = await keyForSession();
+  expect(key).toMatch(/^[\w-]{43}$/);
+  // Kept before the server hears of it, only to delete with.
+  expect([savedKey(), offKey()]).toEqual([null, { key, visitor: true }]);
+  expect(asked.map((a) => [a.what, a.auth])).toEqual([["POST /phone/again", null]]);
+  expect(await keyForSession()).toBe(key);
+  // A phone that is on keeps its own, and so does one that only its cookie still knows.
+  const mine = { id: 7, key: "the-key-of-this-phone", saving: true, logs: true, deletes: 3 };
+  saveKey(mine);
+  expect(await keyForSession()).toBe(mine.key);
+  expect(savedKey()).toEqual(mine);
+  saveKey(null);
+  saveOff(null);
+  answers = () => [200, { asks: true, phone: { key: "from-the-cookie", link: false, visitor: true, barred: false } }];
+  expect(await keyForSession()).toBe("from-the-cookie");
+});
+
+it("doesn't stop a phone in the middle of a board session by looking what is left of it", async () => {
+  answers = (what) => (what.startsWith("GET") ? [200, { on: true, server: true, copies: false }] : [204]);
+  const off = { key: "a-key", visitor: true };
+  sendsDarts(Date.now() + 60_000);
+  expect(await leftOf(off)).toBe("server");
+  expect(asked.map((a) => a.what)).toEqual(["GET /phone/left"]);
+  for (const until of [null, Date.now() - 1]) {
+    sendsDarts(until);
+    await leftOf(off);
+    expect(asked.at(-1)!.what).toBe("DELETE /phone");
+  }
 });
 
 it("uses no link in a browser that keeps nothing", async () => {

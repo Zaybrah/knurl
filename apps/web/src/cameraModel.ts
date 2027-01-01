@@ -131,6 +131,9 @@ export const extraCheck = (): ExtraCheck =>
     () => currentRuns().build,
   );
 
+/** In how many places a board can be in a photo. */
+const PLACES = 6;
+
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   visitOver: (early?: boolean, landing?: boolean) => void;
   visitBack: () => void;
@@ -150,6 +153,8 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   runs: () => Runs;
   /** Everything was loaded anew, because it didn't work any more: see Looks. */
   wasLoadedAnew: () => boolean;
+  /** What the model sees in one picture that isn't of the camera. Not while that runs. */
+  lookAt: (picture: HTMLCanvasElement) => Promise<DetectionResult>;
 }
 
 /**
@@ -187,7 +192,7 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * that says nothing about it. `onPicture` is called when the picture is taken that it looks at: the game
  * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts). `extra`: checks the 20. Without
  * it only a person can say that it is right. `between`: no turn is going on, so people can be asked something.
- * `onLeftOut`: see fromFrameDetector.
+ * `onLeftOut`: see fromFrameDetector. `keepAtMost`: see the detector's options.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
@@ -204,6 +209,7 @@ export function cameraModelDetector(
   extra: ExtraCheck | null = null,
   between: () => boolean = () => true,
   onLeftOut: (change: LeftOut) => void = () => undefined,
+  keepAtMost?: number,
 ): CameraModelDetector {
   // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
@@ -287,6 +293,7 @@ export function cameraModelDetector(
       ort,
       trackBoard: true,
       maxDarts: MAX_TIPS,
+      ...(keepAtMost !== undefined && { keepAtMost }),
       ...runsOn(onlyProcessor),
     });
     // Then it did start, but not on what this build is for.
@@ -469,5 +476,24 @@ export function cameraModelDetector(
     doing: () => (inner ? "looking" : step === "starting the model" ? "model" : "runtime"),
     runs: currentRuns,
     wasLoadedAnew: () => isAnew,
+    lookAt: async (picture) => {
+      await (loading ??= load().catch((e: unknown) => {
+        loading = null;
+        throw e;
+      }));
+      const by = model!;
+      by.resetCrop();
+      try {
+        // In one that doesn't show the board in its middle it looks elsewhere each time.
+        for (let look = 0; look < PLACES; look++) {
+          const found = await by.detect(picture);
+          // Once more, now with the board as large as the model knows it.
+          if (found.boardFound) return await by.detect(picture);
+        }
+        return await by.detect(picture);
+      } finally {
+        by.resetCrop();
+      }
+    },
   };
 }

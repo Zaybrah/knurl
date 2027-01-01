@@ -7,6 +7,8 @@ import type { Streamed, ZipEntry } from "./zip";
 
 export interface StoredPicture extends Pick<TrainingPicture, "board" | "tips" | "moved" | "model" | "app" | "why"> {
   id: string;
+  /** Only of a board session: how large the picture was that it was cut out of. */
+  from?: { width: number; height: number };
   phone: number;
   game: number;
   turn: number;
@@ -127,6 +129,7 @@ marks.jsonl: one line per turn that was pointed out. NOBODY HAS CHECKED THEM: lo
   turn: the same number as for the pictures. The pictures have "place": photo-1 to photo-4 (the empty board), before (the
         empty board from where the phone stands then) and turn-1-1, turn-1-2 and so on, in which turns begin with 1. The phone
         made one each time that something had changed and was still again. So one can show no new dart, or two
+  "from" of a picture is how large the whole picture was that it's cut out of: what the camera gave then, or the photo
   file: the picture in which they were pointed out, the last one of that turn. The ones before it show the same darts, but
         nobody looked there. The phone can have moved a little between them: "board" of each picture says where the board is
   darts: for each, marks: where the person put the point of the dart, in pixels, and "why". Each answer comes after the one
@@ -244,7 +247,7 @@ export async function* exportEntries(
         if (kindOf(p.phone) !== kind) continue;
         const data = await read(p.id);
         if (!data) continue;
-        const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height } = p;
+        const { id: _, phone, takenAt, dart, board, tips, moved, model, app, why, game, turn, width, height, from } = p;
         const name = letterOf(phone);
         const file = `${String(i + 1).padStart(4, "0")}-game${game}-turn${two(turn)}-${name}-${why}.jpg`;
         yield { name: `${folder}/${file}`, data };
@@ -254,6 +257,7 @@ export async function* exportEntries(
         if (place) files.set(place, file);
         const print = mark && {
           ...(place && { place }),
+          ...(from && { from }),
           ...mark,
           sha256: createHash("sha256").update(data).digest("hex"),
         };

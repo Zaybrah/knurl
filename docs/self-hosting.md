@@ -201,6 +201,16 @@ To train the camera model on your own board, phones that you choose can save pic
 
 **Does a web page get a sharp picture from your phone's camera?** Open `/camera-test` on that phone. It says how large and how sharp the picture is, and sends nothing. Nothing links to this page.
 
+### Darts from other boards
+
+Under "Ask for darts from other boards" at `/training` you make one link for many people, such as friends or a club. Whoever opens it on a phone is asked first. Then they send photos of their own empty board, and pictures of their darts in it, without a game.
+
+- **It works without `TRAINING_ASK`.** It only needs `TRAINING_CODE`. There is one link at a time, for a number of sessions and until a date, and you can show it again for as long as it works.
+- **Stopping the link stops everybody at once,** also who is busy. What was sent stays, and they can still delete it.
+- **Each session is an evening under "Visitors".** What stands above about looking, choosing, downloading and the year also holds for it. In the download it has two more files, `session.jsonl` and `marks.jsonl`; the README in the download says what is in them.
+- **For a phone that you turned on yourself,** or that came in with a link for one phone, what the session may be used for follows what you chose for that phone.
+- **A session takes about 18 MB.** The page says when more are chosen than fit.
+
 ### Fetching them with a script
 
 Instead of downloading each evening at `/training`, a computer can fetch what is new or changed. It needs this repository and Node 24 or newer, and no build:

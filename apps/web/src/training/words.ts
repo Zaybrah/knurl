@@ -105,11 +105,11 @@ function ownPhones(phones: readonly number[], some: readonly number[], areTests:
   const letters = lettersOf(phones, some);
   const [who, are, them] =
     letters.length === 1
-      ? [`Phone ${letters[0]}`, "is one of your own, and", "it"]
-      : [`P${named(letters).slice(1)}`, "are your own, and", "them"];
+      ? [`You turned on phone ${letters[0]} yourself, and`, "it's", "it"]
+      : [`You turned on ${named(letters)} yourself, and`, "they're", "them"];
   return areTests
     ? `${who} ${are} only for testing, so nothing from ${them} goes into a training. You can only change that under Your phones.`
-    : `${who} ${are} the games on ${them} can be used for training. To use this for testing, first choose "Only for testing" under Your phones.`;
+    : `${who} the games on ${them} can be used for training. To use this for testing, first choose "Only for testing" under Your phones.`;
 }
 /** Why an evening of visitors can't be used for that, or null. */
 export function whyNotFor(use: Use, { phones, visitors: v }: ToUse, now: number): string | null {
@@ -217,7 +217,9 @@ export function phoneText(
         : p.pictures === 0
           ? "No pictures, only its log"
           : `${pictures(p.pictures)} and its log`) + last,
-    letter: newest ? `Phone ${newest.letter} on ${eveningTitle(newest.evening, now)}` : null,
+    letter: newest
+      ? `Phone ${newest.letter} ${newest.evening.session ? "in the board session of" : "on"} ${eveningTitle(newest.evening, now).replace("Board session, ", "")}`
+      : null,
   };
 }
 

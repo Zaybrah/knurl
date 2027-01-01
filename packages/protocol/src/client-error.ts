@@ -7,6 +7,8 @@ export const ROUTE_PATTERNS = [
   "/privacy",
   "/training",
   "/training/phone",
+  "/send-darts",
+  "/camera-test",
   "/r/:code",
   "/r/:code/scoreboard",
   "/r/:code/remote",
@@ -27,6 +29,8 @@ export function routePattern(pathname: string): RoutePattern {
   if (/^\/privacy\/?$/.test(pathname)) return "/privacy";
   if (/^\/training\/?$/.test(pathname)) return "/training";
   if (/^\/training\/phone\/?$/.test(pathname)) return "/training/phone";
+  if (/^\/send-darts\/?$/.test(pathname)) return "/send-darts";
+  if (/^\/camera-test\/?$/.test(pathname)) return "/camera-test";
   if (/^\/r\/[^/]+\/?$/.test(pathname)) return "/r/:code";
   const screen = /^\/r\/[^/]+\/(scoreboard|remote|camera)\/?$/.exec(pathname);
   if (screen) return `/r/:code/${screen[1] as "scoreboard" | "remote" | "camera"}`;
@@ -53,6 +57,8 @@ export function scrubPaths(text: string): string {
       .replace(/\?[^\s"')]*/g, "")
       // Behind it can stand the link to a match, or the key of a board.
       .replace(/(\/[rm]\/:code[^\s"'?#)]*)#[^\s"')]*/g, "$1")
+      // And here a link for a phone, or for sending darts.
+      .replace(/(\/(?:send-darts|training\/phone)\/?)#[^\s"')]*/g, "$1")
   );
 }
 

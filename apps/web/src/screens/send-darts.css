@@ -1,0 +1,163 @@
+/* /send-darts. Sizes that are read from the throwing line are in px: they have to fit in 288. */
+.send-parts {
+  display: grid;
+  gap: var(--k-space-2);
+  margin: 0;
+  padding-left: var(--k-space-5);
+}
+.send-picture {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  aspect-ratio: 1;
+  border-radius: var(--k-radius-md);
+}
+.send-picture--moves {
+  touch-action: none;
+  cursor: grab;
+  outline: 3px solid var(--k-line-strong);
+}
+.send-moves {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  max-width: 480px;
+}
+.send-moves .k-btn {
+  min-width: 0;
+  height: 48px;
+  padding: 0;
+}
+.send-moves svg {
+  width: 20px;
+  height: 20px;
+}
+.send-above {
+  width: 100%;
+  max-width: 288px;
+}
+.send-above__wall {
+  stroke: var(--k-line-strong);
+  stroke-width: 3;
+}
+.send-above__board {
+  fill: var(--k-brass);
+}
+.send-above__line {
+  stroke: var(--k-line-strong);
+  stroke-width: 2;
+  stroke-dasharray: 4 5;
+}
+.send-above__you {
+  fill: var(--k-ink);
+}
+.send-above text {
+  fill: var(--k-ink);
+  font-size: 14px;
+}
+.send-camera {
+  display: grid;
+  gap: var(--k-space-4);
+}
+/* The camera goes on, and nobody has to look at it. */
+.send-camera.is-away {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0.01;
+  pointer-events: none;
+}
+.send-view {
+  --pic: min(100%, 480px);
+  height: auto;
+  aspect-ratio: 1;
+}
+.send-circle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  aspect-ratio: 1;
+  border: 3px solid var(--k-brass);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.6),
+    inset 0 0 0 1px rgb(0 0 0 / 0.6);
+  transform: translate(-50%, -50%);
+}
+.send-turn {
+  display: grid;
+  justify-items: center;
+  gap: var(--k-space-3);
+  text-align: center;
+}
+.send-turn p {
+  font-size: 24px;
+  line-height: 1.2;
+}
+.send-turn__target {
+  font-size: 200px;
+  font-weight: var(--k-weight-bold);
+  line-height: 0.95;
+}
+.send-turn__target[data-target="Bull"] {
+  font-size: 140px;
+}
+.send-turn__target[data-target="Double"] {
+  font-size: 88px;
+}
+.send-turn__target[data-target="Anywhere"] {
+  font-size: 64px;
+}
+.send-turn__lost {
+  font-size: 64px;
+  line-height: 1;
+}
+.send-lamp {
+  display: grid;
+  place-items: center;
+  width: 120px;
+  height: 120px;
+  border: 6px solid var(--k-line-strong);
+  border-radius: 50%;
+}
+.send-lamp.is-ready {
+  border-color: var(--k-ok);
+  background: var(--k-ok);
+  color: var(--k-bg);
+}
+.send-lamp svg {
+  width: 72px;
+  height: 72px;
+  stroke-width: 3;
+}
+.send-turn__buttons .k-btn {
+  min-height: 56px;
+}
+.send-taking {
+  justify-self: center;
+}
+.send-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+/* On its side the target stands beside the lamp. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .send-turn {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  .send-turn > * {
+    grid-column: 1;
+  }
+  .send-turn__target {
+    font-size: 120px;
+  }
+  .send-lamp {
+    grid-column: 2;
+    grid-row: 1 / 5;
+  }
+}

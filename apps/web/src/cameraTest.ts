@@ -70,7 +70,7 @@ export function inWords({ usual, large, sharper }: Found): string[] {
           : `This phone gives a page ${name}, but it isn't sharper.`,
     `Usual picture: ${shape(usual)}. Largest: ${large ? shape(large) : "the phone refused"}.`,
     ...(isLarger && sharper !== null ? [`It shows ${sharper.toFixed(1)} times as much fine detail.`] : []),
-    `For the turns, the phone can stand up to about ${metres(reaches(use, NEEDS.turn))} from the board.`,
+    `In a board session, the phone can stand at most about ${metres(reaches(use, NEEDS.turn))} from the board.`,
   ];
 }
 

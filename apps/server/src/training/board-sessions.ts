@@ -30,7 +30,10 @@ export interface DartsLink {
  * How far the sessions of the link are. `busy`: pictures can still be made. `nothing`: that is over, and there is nothing of
  * it, because nothing was sent or all of it was deleted.
  */
-export type Progress = Record<"complete" | "unfinished" | "busy" | "nothing", number>;
+export type Progress = Record<"complete" | "unfinished" | "busy" | "nothing", number> & {
+  /** Of those that are busy or unfinished: how many can still send something or point out darts. */
+  open: number;
+};
 
 /** What the owner sees of it in the list. */
 export interface SessionInfo {
@@ -122,16 +125,18 @@ export class BoardSessions {
 
   progress(): Progress {
     const now = this.o.now();
-    const all = this.o.all<{ id: string; takes: number; left: number; begun: number }>(
-      `SELECT s.id, s.takes, s.begun, s.id IN (SELECT id FROM evenings) AS left
+    const all = this.o.all<{ id: string; takes: number; until: number; left: number; begun: number }>(
+      `SELECT s.id, s.takes, s.until, s.begun, s.id IN (SELECT id FROM evenings) AS left
          FROM board_sessions s JOIN darts_links l ON l.id = s.link WHERE l.token IS NOT NULL AND l.until > ?`,
       now,
     );
     const infos = this.infos();
-    const out: Progress = { complete: 0, unfinished: 0, busy: 0, nothing: 0 };
-    for (const { id, takes, left, begun } of all) {
+    const out: Progress = { complete: 0, unfinished: 0, busy: 0, nothing: 0, open: 0 };
+    for (const { id, takes, until, left, begun } of all) {
       const { thrown, turns } = infos.get(id)!;
-      if (left && thrown > 0 && turns >= thrown) out.complete++;
+      const isDone = left && thrown > 0 && turns >= thrown;
+      if (!isDone && now <= until && (left || !begun)) out.open++;
+      if (isDone) out.complete++;
       else if (now <= takes && (left || !begun)) out.busy++;
       else if (left) out.unfinished++;
     }

@@ -42,6 +42,7 @@ async function detector(
   model: () => Model,
   trackBoard = true,
   busy: () => Promise<void> = () => Promise.resolve(),
+  keepAtMost?: number,
 ): Promise<Detector> {
   let crop: Crop = { x: 0, y: 0, size: 1 };
   vi.stubGlobal(
@@ -98,6 +99,7 @@ async function detector(
     executionProviders: ["wasm"],
     warmup: false,
     trackBoard,
+    ...(keepAtMost !== undefined && { keepAtMost }),
   });
 }
 const another = () => ({ model: new Uint8Array(1), ort: { ...runtime } as never, executionProviders: ["wasm"] });
@@ -894,6 +896,21 @@ describe("between two looks at a frame", () => {
     await d.detect(video);
     // And a new one for the next frame.
     expect(new Set(pictures)).toEqual(new Set([3]));
+  });
+
+  it("copies no more of a large video than it's asked to, and says where everything is in that copy", async () => {
+    vi.stubGlobal("HTMLVideoElement", Video);
+    const copyOf = async (width: number, height: number) => {
+      const video = Object.assign(new Video(), { videoWidth: width, videoHeight: height });
+      const d = await detector(() => nowhere, true, undefined, 1440);
+      const r = await d.detect(video as unknown as HTMLVideoElement);
+      expect(d.lookedAt).toMatchObject(r.frame);
+      return r.frame;
+    };
+    expect(await copyOf(2160, 3840)).toEqual({ width: 1440, height: 2560 });
+    expect(await copyOf(3840, 2160)).toEqual({ width: 2560, height: 1440 });
+    // Never larger than the video.
+    expect(await copyOf(1080, 1920)).toEqual({ width: 1080, height: 1920 });
   });
 
   it("gives the size of the frame it looked at, also when the video has another one by then", async () => {

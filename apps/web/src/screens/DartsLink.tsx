@@ -6,12 +6,6 @@ import { askTraining, type TrainingOverview } from "../training/trainingApi";
 import { dartsLinkDay, sessionsRoomText, sessionsText } from "../training/words";
 
 const DAY = 24 * 3_600_000;
-/**
- * The page that the link opens. Until that is there nobody can make one. The browser tests say that it is, in the page before it
- * loads: no address or setting does that.
- */
-const IS_THERE = false;
-export const canSendDarts = (): boolean => IS_THERE || "knurlSendDarts" in globalThis;
 export const dartsUrl = (token: string): string => `${location.origin}/send-darts#${token}`;
 
 /** For the owner: one link for everybody who wants to send pictures of their own board. He can show it again. */
@@ -59,7 +53,10 @@ export function DartsLink({
             <b>
               {link.used} of {link.most} sessions used.
             </b>
-            {isUsedUp && " Nobody else can begin. For more, stop this link and make a new one."}
+            {isUsedUp &&
+              (link.open > 0
+                ? " Nobody else can begin. Some people aren't done yet, and stopping this link stops them too. For more sessions, wait until they are done. Then stop it and make a new one."
+                : " Nobody else can begin. For more, stop this link and make a new one.")}
           </p>
           {sessionsText(link) && <p>{sessionsText(link)}</p>}
           {tooFew && <p>{tooFew}</p>}
@@ -102,7 +99,7 @@ export function DartsLink({
             <select id="darts-days" className="input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
               <option value={3}>3 days</option>
               <option value={14}>2 weeks</option>
-              <option value={30}>a month</option>
+              <option value={30}>1 month</option>
             </select>
           </div>
           <p role="status">{tooFew}</p>

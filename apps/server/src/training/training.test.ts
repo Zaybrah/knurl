@@ -38,7 +38,7 @@ it("has a page for a phone with a link, only on a server that collects pictures"
     await Promise.all([with_.close(), without.close()]);
     store.close();
   });
-  for (const url of ["/training", "/training/phone"]) {
+  for (const url of ["/training", "/training/phone", "/send-darts"]) {
     expect((await with_.inject({ url })).statusCode, url).toBe(200);
     expect((await without.inject({ url })).statusCode, url).toBe(404);
   }

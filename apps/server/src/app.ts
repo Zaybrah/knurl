@@ -537,7 +537,7 @@ export async function buildApp(o: AppOptions) {
     if (publicDir && req.method === "GET" && page) {
       const page = routePattern(path);
       return reply
-        .code(page === "other" || (page.startsWith("/training") && !training) ? 404 : 200)
+        .code(page === "other" || (/^\/(training|send-darts)/.test(page) && !training) ? 404 : 200)
         .sendFile("index.html");
     }
     return reply.code(404).send({ error: "Not found" });
@@ -560,7 +560,7 @@ function clientAddress(req: FastifyRequest): string {
 
 /** The paths Knurl serves, after scrubPaths. Anything else is logged as "(other path)". */
 const KNOWN_PATHS = [
-  /^\/(join|privacy|training(\/phone)?)?$/,
+  /^\/(join|privacy|send-darts|camera-test|training(\/phone)?)?$/,
   /^\/r\/:code(\/(scoreboard|remote|camera|stats\/:id|games(\/:id)?|two-homes\/(scoreboard|remote|camera)))?$/,
   /^\/m\/:code$/,
   /^\/api\/rooms(\/:code(\/(games(\/:id)?|stats\/:id|players\/:name\/stats))?)?$/,

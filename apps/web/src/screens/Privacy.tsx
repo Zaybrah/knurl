@@ -54,7 +54,7 @@ export function Privacy() {
           checks which number is the 20. The phone downloads both from the same Knurl server.{" "}
           <b>Video is never sent to the server,</b> only the darts it scores. It can go straight to the TV if someone
           turns that on, and a phone that was turned on for this also sends still pictures and its camera log; see
-          below.
+          below. With a link from the owner of the server you can also send pictures of your own board; see below.
         </li>
         <li>
           The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so
@@ -62,17 +62,19 @@ export function Privacy() {
         </li>
         <li>
           Knurl sets no cookies, with one exception. When someone says yes to saving pictures, on the camera page or
-          with a link, that phone gets one cookie with a key of its own. It's only there so that the phone can still
-          stop and delete the pictures later: some browsers, such as Safari, forget the rest after a while without a
-          visit. Only this Knurl server gets it, and it isn't used to follow anyone. It goes when everything from the
-          phone is deleted, and at the latest a year after its last picture. Knurl also keeps a few settings in the
-          browser's storage: on the TV, whether the score caller is on and whether it calls finishes; on a camera phone,
-          whether it scores by tapping or with the camera model, and whether someone put the tip about light away; on a
-          remote, whether it scores dart by dart or by visit totals. A phone that was turned on for this also keeps its
-          key, whether saving is on, the pictures and the log it still has to send, and when it last saved pictures of
-          the whole view. It keeps the key after it was turned off, too, until everything it sent is deleted: only to
-          ask whether something is left, and to delete that. When the camera page asked whether it may save pictures,
-          the phone keeps the answer. Without an answer it keeps on which days it asked. It also keeps it when somebody
+          with a link, or to sending pictures of their own board, that phone gets one cookie with a key of its own. It's
+          only there so that the phone can still stop and delete the pictures later: some browsers, such as Safari,
+          forget the rest after a while without a visit. Only this Knurl server gets it, and it isn't used to follow
+          anyone. It goes when everything from the phone is deleted, and at the latest a year after its last picture.
+          Knurl also keeps a few settings in the browser's storage: on the TV, whether the score caller is on and
+          whether it calls finishes; on a camera phone, whether it scores by tapping or with the camera model, and
+          whether someone put the tip about light away; on a remote, whether it scores dart by dart or by visit totals.
+          A phone that was turned on for this also keeps its key, whether saving is on, the pictures and the log it
+          still has to send, and when it last saved pictures of the whole view. It keeps the key after it was turned
+          off, too, until everything it sent is deleted: only to ask whether something is left, and to delete that. When
+          you send pictures of your own board, it keeps what you haven't sent yet, for at most two days, how far you
+          were, and whether you want to hear the sound. When the camera page asked whether it may save pictures, the
+          phone keeps the answer. Without an answer it keeps on which days it asked. It also keeps it when somebody
           turned a phone off that the owner chose, so that it isn't asked. A No isn't sent to the server, so when the
           browser forgets it, the page can ask again. While its page is open, a camera phone remembers whether "Show on
           the TV" is on, and can keep the result of a speed measurement that someone started on it. During the check of
@@ -268,6 +270,61 @@ export function Privacy() {
           it, from which nobody can make the link.
         </li>
       </ul>
+
+      <h2>Darts that you send from your own board</h2>
+      <p>
+        The person who runs a Knurl server can share a link to ask for pictures of other boards. Without such a link
+        this doesn't exist. Whoever opens it is asked first: no pictures are sent before a Yes or after a No, and a No
+        isn't saved. Opening the page is noted in the logs, as with every page: see "What Knurl's logs keep" and "The
+        server it runs on".
+      </p>
+      <ul>
+        <li>
+          <b>What is saved:</b> the photos that you take of the empty board, a picture of it from where the phone
+          stands, and a picture after each dart. It can also take one when the light on the board changes. Only the
+          square around the board, with some wall around it. When the camera doesn't find the board in a photo, you
+          choose that square yourself. The rest of a photo never leaves your phone, and neither do the place and the
+          time that your phone may have put in it.
+        </li>
+        <li>
+          <b>With the pictures,</b> the server keeps where you said each dart is, and whether you changed that; where
+          the camera model saw the darts and the board; whether you have sent this board before; the date and time, and
+          how long each part took; the versions of Knurl and of the model; and a number for the phone. No name, room
+          code or network address is kept with them, and no sound or video.
+        </li>
+        <li>
+          <b>People can get in a picture,</b> for example an arm, a hand or a face. You see every picture before it's
+          sent, and can delete it first. Is somebody else in one? Only send it if they're fine with it.
+        </li>
+        <li>
+          <b>When it's sent:</b> a photo of the board when you choose Use this photo, and the pictures of your darts
+          when you choose Send these pictures. Until then they're only on your phone. What you don't send is deleted
+          from it after two days, or the next time you open the page after that.
+        </li>
+        <li>
+          <b>What for, and who sees it:</b> they are used to test and train the camera model. Whoever has the private
+          code of the server can look at them, download them and delete them. They are looked at first, and the ones
+          with a person in them aren't used. The pictures aren't published; the trained model is. On another server, its
+          owner decides.
+        </li>
+        <li>
+          <b>How long:</b> a year after they were made, or until you delete them.
+        </li>
+        <li>
+          <b>Delete:</b> open /send-darts again on the same phone, in the same browser. That also works when the link
+          was stopped. Did you clear the browser's data? Then only the person who runs the server can delete them.
+        </li>
+        <li>
+          <b>Saying yes here doesn't turn on</b> "Save pictures and camera log" during games.
+        </li>
+        <li>
+          <b>The link</b> works for a number of sessions and until a date. The server keeps how many were used.
+        </li>
+      </ul>
+      <p>
+        What stands above about copies, about what stays after deleting, about being in a picture and about a limit for
+        each phone also holds for these pictures.
+      </p>
 
       <h2>What Knurl's logs keep</h2>
       <ul>

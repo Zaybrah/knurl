@@ -66,7 +66,7 @@ describe("the words on the page", () => {
 
   it("says of the link for everybody until when it works and how far the sessions are", () => {
     expect(dartsLinkDay(at(31, 23), NOW)).toBe("Thu 31 December");
-    const link = { token: "x", until: 0, most: 30, used: 9, complete: 5, unfinished: 1, busy: 1, nothing: 2 };
+    const link = { token: "x", until: 0, most: 30, used: 9, complete: 5, unfinished: 1, busy: 1, nothing: 2, open: 1 };
     expect(sessionsText(link)).toBe("5 complete · 1 without all darts pointed out · 1 busy · 2 sent nothing");
     expect(sessionsText({ ...link, complete: 0, unfinished: 0, busy: 0, nothing: 0 })).toBe("");
   });
@@ -281,7 +281,7 @@ describe("the words on the page", () => {
     );
     const own = of({ tests: [4], marked: [4] });
     expect(whyNotFor("training", own, NOW)).toBe(
-      "Phone A is one of your own, and only for testing, so nothing from it goes into a training. You can only change that under Your phones.",
+      "You turned on phone A yourself, and it's only for testing, so nothing from it goes into a training. You can only change that under Your phones.",
     );
     // Also after For testing was chosen here: then the games on it would be trained on.
     expect(whyNotFor("training", of({ use: "testing", tests: [4], marked: [4] }), NOW)).toBe(
@@ -291,7 +291,7 @@ describe("the words on the page", () => {
     const open = of({ open: [4] });
     expect(whyNotFor("training", open, NOW)).toBeNull();
     expect(whyNotFor("testing", open, NOW)).toBe(
-      'Phone A is one of your own, and the games on it can be used for training. To use this for testing, first choose "Only for testing" under Your phones.',
+      'You turned on phone A yourself, and the games on it can be used for training. To use this for testing, first choose "Only for testing" under Your phones.',
     );
     const both = of({ tests: [4], trained: [{ phone: 9, at: at(3, 20) }] }, [4, 9]);
     expect(whyNotFor("training", both, NOW)).toBe("Phone A is for testing, so nothing from it goes into a training.");
