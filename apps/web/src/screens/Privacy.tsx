@@ -181,9 +181,9 @@ export function Privacy() {
           <b>A phone that the owner chose,</b> with that code or with a link that they made for one phone.
         </li>
         <li>
-          <b>Any other camera phone,</b> if the owner lets the camera page ask. It asks with a Yes and a No, and nothing
-          is sent before a Yes or after a No. It can also be turned on under Camera settings. On knurl.gerritbergsma.nl
-          the camera page asks this.
+          <b>Any other camera phone,</b> if the owner lets the camera page ask. It asks with a Yes and a No, and no
+          pictures or logs are sent before a Yes or after a No. It can also be turned on under Camera settings. On
+          knurl.gerritbergsma.nl the camera page asks this.
         </li>
       </ul>
       <p>About both:</p>
@@ -272,8 +272,9 @@ export function Privacy() {
       <h2>What Knurl's logs keep</h2>
       <ul>
         <li>
-          <b>Requests:</b> the method, the path with room codes and player names replaced, and only the network part of
-          the client address (for example 203.0.113.0/24), never the full address.
+          <b>Requests:</b> the method, the path with room codes and player names replaced, and the network part of the
+          client address (for example 203.0.113.0/24). Whoever runs the server can set Knurl to keep the full address,
+          or none. The server around Knurl can keep a log of its own; see below.
         </li>
         <li>
           <b>Errors from browsers:</b> when a screen fails, the page sends the error message, where in the code it
@@ -290,7 +291,8 @@ export function Privacy() {
       <p>
         The server that hosts Knurl can keep logs of its own, which Knurl does not control. On the public demo at
         knurl.gerritbergsma.nl, the hosting server's reverse proxy keeps an access log with the full IP address of every
-        request.
+        request. So that log also notes that somebody opened a page, whatever they choose there. Deleting pictures or a
+        room doesn't change it.
       </p>
 
       <h2>Running Knurl yourself</h2>

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
+import { BoardSessions, type SessionInfo } from "./board-sessions";
 import type { StoredEvening, StoredLog, StoredPicture, Use } from "./export";
 
 const HOUR = 3_600_000;
@@ -234,6 +235,44 @@ const MIGRATIONS = [
       END;
   END;
   UPDATE evenings SET downloaded = downloaded WHERE downloaded >= 0;`,
+  // Board sessions, see board-sessions.ts. Each is an evening of visitors with the same id, so that deleting, the year and
+  // what it may be used for also work in an older version. All the rest goes with its evening or its picture.
+  // - darts_links: `token` is the link itself, so that the owner can show it again. Gone once it is stopped.
+  // - board_sessions: `before`: this board was sent before. `takes`: until when pictures can be made, and `until`: until when
+  //   somebody can send them and point out the darts. `bytes`: all that ever came. `begun`: something did. `times`: how long
+  //   each part took.
+  // - board_pictures: `place`: which one of the session. Null for a moment, when another one takes its place.
+  `CREATE TABLE darts_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT UNIQUE,
+    until INTEGER NOT NULL,
+    most INTEGER NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE board_sessions (
+    id TEXT PRIMARY KEY,
+    phone INTEGER NOT NULL REFERENCES phones(id) ON DELETE CASCADE,
+    link INTEGER NOT NULL REFERENCES darts_links(id) ON DELETE CASCADE,
+    before INTEGER NOT NULL,
+    began INTEGER NOT NULL,
+    takes INTEGER NOT NULL,
+    until INTEGER NOT NULL,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    begun INTEGER NOT NULL DEFAULT 0,
+    times TEXT
+  ) WITHOUT ROWID;
+  CREATE TABLE board_pictures (
+    picture TEXT PRIMARY KEY REFERENCES pictures(id) ON DELETE CASCADE,
+    session TEXT NOT NULL,
+    place TEXT,
+    UNIQUE (session, place)
+  ) WITHOUT ROWID;
+  CREATE TABLE board_marks (
+    session TEXT NOT NULL REFERENCES evenings(id) ON DELETE CASCADE,
+    turn INTEGER NOT NULL,
+    marks TEXT NOT NULL,
+    PRIMARY KEY (session, turn)
+  ) WITHOUT ROWID;`,
 ];
 /**
  * In front of the room of a visitors' evening. An older version looks for a room's evening without knowing of visitors, and
@@ -270,8 +309,11 @@ export interface TrainingOptions {
   /** Without one, nobody gets in. */
   code: string | undefined;
   maxBytes: number;
-  /** Visitors may send too, and get this much room of their own. Without it, what there is of them only gets less. */
-  visitors?: { maxBytes: number; perDay?: VisitorBytes } | undefined;
+  /**
+   * Visitors may send too, and get this much room of their own. Without it, what there is of them only gets less. `asks`:
+   * the camera page asks everybody, unless this is false. Board sessions come in with a link.
+   */
+  visitors?: { maxBytes: number; perDay?: VisitorBytes; asks?: boolean } | undefined;
   /** How much must stay free on the disk; 5 GB or a tenth of it, whichever is more, unless this says otherwise. */
   minFreeBytes?: number;
   now?: () => number;
@@ -297,6 +339,9 @@ export const inPlace = (place: string): { room: string; board: number | undefine
   const [room, board] = place.split("/");
   return { room: room!, board: board === undefined ? undefined : Number(board) };
 };
+
+export const asksVisitors = ({ visitors }: Pick<TrainingOptions, "visitors">): boolean =>
+  visitors !== undefined && visitors.asks !== false;
 
 export type Storage = "ok" | "full" | "disk-full";
 /** `enough`: the most log of a game. */
@@ -333,6 +378,8 @@ export interface EveningInfo {
   /** Only for one of visitors. Unless it's "training", `testOnly` is true. */
   use?: Use;
   going: boolean;
+  /** Only for a board session. */
+  session?: SessionInfo;
   /** `changed`: a picture, a log or a change of the score came after the last whole download. */
   downloaded: "yes" | "changed" | "no";
 }
@@ -412,6 +459,8 @@ export class TrainingStore {
   private diskWasFull = false;
   /** What all files take, as long as it's known. Adding them up takes longer with each one, and games wait for it. */
   private total: { own: number; visitors: number } | null = null;
+  /** People who send pictures of their own board. */
+  readonly sessions: BoardSessions;
 
   constructor(private readonly o: TrainingOptions) {
     this.maxBytes = o.maxBytes;
@@ -427,6 +476,17 @@ export class TrainingStore {
     for (let v = user_version; v < MIGRATIONS.length; v++)
       this.transaction(() => this.db.exec(`${MIGRATIONS[v]!} PRAGMA user_version = ${v + 1};`));
     if (o.code !== undefined) this.forgetPhonesOfOldCode(o.code);
+    this.sessions = new BoardSessions({
+      now: this.now,
+      run: (...a) => this.run(...a),
+      all: (...a) => this.all(...a),
+      transaction: (work) => this.transaction(work),
+      letIn: (key) => this.letInVisitor(key),
+      deletesOf: (phone) => this.deletesOf(phone),
+      shelve: (picture, ...a) => this.shelve({ ...picture, kind: PICTURES, visitor: true }, ...a),
+      changed: (evening) => this.changed(evening),
+      delete: (which) => this.delete(which),
+    });
     this.repair();
   }
 
@@ -524,6 +584,7 @@ export class TrainingStore {
       `DELETE FROM taken_back WHERE evening NOT IN
          (SELECT evening FROM gone UNION SELECT evening FROM lost UNION SELECT id FROM evenings)`,
     );
+    this.sessions.forgetOld();
     this.run("DELETE FROM visited WHERE at < ?", this.now() - LINKED_MS);
     this.run("DELETE FROM visitor_evenings WHERE evening NOT IN (SELECT id FROM evenings)");
     this.run(
@@ -637,6 +698,19 @@ export class TrainingStore {
       this.run("INSERT OR REPLACE INTO visited VALUES (?, ?, ?)", phone.id, this.hidden(room), this.now());
       return { ...phone, isNew: id === null };
     });
+  }
+
+  /** The phone of somebody with a link for a board session: the one that it was before, or a new visitor's. */
+  private letInVisitor(key: string): { id: number; deletes: number; isNew: boolean } | "no" {
+    const id = this.phoneOf(key) ?? this.phoneOf(key, "off");
+    if (id !== null) {
+      if (this.all("SELECT 1 FROM phones WHERE id = ? AND barred = 1", id).length > 0) return "no";
+      // One that is on keeps its number: what waits on it was made with that.
+      return { ...(this.isOn(id) ? { id, deletes: this.deletesOf(id) } : this.letIn(key)), isNew: false };
+    }
+    const phone = this.letIn(key);
+    this.run("UPDATE phones SET visitor = 1, strict = 1 WHERE id = ?", phone.id);
+    return { ...phone, isNew: true };
   }
 
   isVisitor(phone: number): boolean {
@@ -922,6 +996,24 @@ export class TrainingStore {
     if (!turnsNow()) return "gone";
     const visitor = this.isVisitor(phone);
     if (visitor && !this.wasIn(phone, where.room)) return "gone";
+    let turns: readonly Turn[] | null = null;
+    const refuses = () => {
+      if (this.isDeleted(phone, info, span, print) || !this.isOn(phone)) return "deleted";
+      // Not from before the file was written: until something of the game is here, its changes aren't written down.
+      turns = turnsNow();
+      return turns ? null : "gone";
+    };
+    return this.shelve({ data, kind, print, visitor }, refuses, (id) =>
+      this.insert({ ...info, phone }, span.taken, turns!, (row) => insert({ id, ...row })),
+    );
+  }
+
+  /** Writes the file and then, unless `refuses` says by then why not, what is about it. */
+  private async shelve(
+    { data, kind, print, visitor }: { data: Buffer; kind: Kind; print: string; visitor: boolean },
+    refuses: () => Saved | null,
+    insert: (id: string) => void,
+  ): Promise<Saved> {
     const whose = visitor ? "visitors" : "own";
     const bytes = onDisk(data.length);
     if (this.used(visitor) + this.reserved[whose] + bytes > this.maxFor(visitor)) return "full";
@@ -935,22 +1027,12 @@ export class TrainingStore {
       await rename(part, path);
       // Two pictures of a camera, or two parts of a log, are never the same to the last byte: this one is sent again,
       // because the phone never heard that it arrived. Stored twice, it could be deleted once.
-      const known = this.all("SELECT 1 FROM kept WHERE print = ?", print).length > 0;
-      if (known || this.isDeleted(phone, info, span, print) || !this.isOn(phone)) {
+      const no = this.all("SELECT 1 FROM kept WHERE print = ?", print).length > 0 ? "saved" : refuses();
+      if (no) {
         await rm(path, { force: true });
-        return known ? "saved" : "deleted";
+        return no;
       }
-      // Not from before the file was written: until something of the game is here, its changes aren't written down.
-      const turns = turnsNow();
-      if (!turns) {
-        await rm(path, { force: true });
-        return "gone";
-      }
-      this.transaction(() =>
-        this.insert({ ...info, phone }, span.taken, turns, (row) => {
-          insert({ id, ...row });
-        }),
-      );
+      this.transaction(() => insert(id));
       if (this.total) this.total[whose] += bytes;
       return "saved";
     } catch (e) {
@@ -1216,6 +1298,7 @@ export class TrainingStore {
        WHERE evening = ? ORDER BY taken_at, rowid`,
       id,
     ).map(({ seen, ...p }) => ({ ...p, ...(JSON.parse(seen) as Pick<StoredPicture, "board">) }));
+    const session = info.session && { ...info.session, ...this.sessions.details(id) };
     const visits = this.all<{ game: number; turn: number; darts: string; camera: string | null; complete: number }>(
       "SELECT game, turn, darts, camera, complete FROM visits WHERE evening = ? ORDER BY game, turn",
       id,
@@ -1236,6 +1319,7 @@ export class TrainingStore {
       pictures,
       logs: this.logsOf(info),
       visits,
+      ...(session && { session }),
     };
   }
 
@@ -1331,6 +1415,7 @@ export class TrainingStore {
       new Set(this.all<{ id: number }>(`SELECT id FROM phones WHERE ${are}`).map((p) => p.id));
     const [ownTests, lookedTests] = [phonesThat(ONLY_TESTS), phonesThat(ONLY_TESTS_LOOKED)];
     const forTests = phonesThat("tests = 1");
+    const sessions = this.sessions.infos();
     const useOf = (looked: number, testing: number | null, test: number, phones: number[]): Use => {
       if (looked === 1 && test === 0) return "training";
       return testing === 1 && phones.every((id) => forTests.has(id)) ? "testing" : "not-yet";
@@ -1354,6 +1439,7 @@ export class TrainingStore {
         test: test === 1,
         ...(use !== null && { visitors: true as const, use }),
         going: this.now() - e.to < EVENING_GAP_MS,
+        ...(sessions.has(e.id) && { session: sessions.get(e.id)! }),
       };
     });
   }
@@ -1420,7 +1506,8 @@ export class TrainingStore {
   /** What the choice for an evening of visitors depends on: which of its phones are for testing, and which can't be. */
   private boundTo(phones: readonly number[]): { tests: number[]; trained: { phone: number; at: number }[] } {
     const known = this.all<{ phone: number; tests: number; at: number | null }>(
-      "SELECT id AS phone, tests, trained_at AS at FROM phones ORDER BY id",
+      // One of the owner's that is only for testing can send its board too.
+      "SELECT id AS phone, tests = 1 OR (strict = 1 AND visitor = 0) AS tests, trained_at AS at FROM phones ORDER BY id",
     ).filter(({ phone }) => phones.includes(phone));
     return {
       tests: known.filter((p) => p.tests === 1).map((p) => p.phone),

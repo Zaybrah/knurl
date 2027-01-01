@@ -58,6 +58,26 @@
 .training-uses p {
   margin: 0 0 var(--k-space-2) calc(22px + var(--k-space-3));
 }
+.camera-test__video {
+  width: 100%;
+  max-height: 50vh;
+  background: #000;
+}
+.camera-test__pieces {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--k-space-3);
+}
+.camera-test__pieces[hidden] {
+  display: none;
+}
+.camera-test__pieces figure {
+  margin: 0;
+}
+.camera-test__pieces canvas {
+  display: block;
+  width: 100%;
+}
 .training-link {
   padding-top: var(--k-space-3);
   border-top: 1px solid var(--k-line);

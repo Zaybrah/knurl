@@ -3,6 +3,7 @@ import { askTraining, TrainingError, trainingExists, type TrainingEvening } from
 import { countWholeView, savedKey, saveKey } from "./phone";
 import {
   codeProblem,
+  dartsLinkDay,
   diskText,
   eveningMeta,
   eveningTitle,
@@ -15,6 +16,7 @@ import {
   pictures,
   question,
   scoreText,
+  sessionsText,
   spaceText,
   storageWarning,
   testPhonesText,
@@ -48,6 +50,24 @@ describe("the words on the page", () => {
       line: "184 pictures · 37 MB · phones A, B and C",
       download: "Changed since the last download",
     });
+  });
+
+  it("says of a board session what was sent and how many darts were pointed out", () => {
+    const session = { photos: 4, thrown: 12, turns: 11, darts: 33, before: false };
+    const sent = { ...evening, visitors: true as const, phones: [7], session };
+    expect(eveningTitle(sent, NOW)).toBe("Board session, Wed 23 December, 20:00");
+    expect(eveningMeta(sent).line).toBe("4 photos · 33 of 36 darts pointed out · 37 MB · phone A");
+    const begun = { photos: 1, thrown: 0, turns: 0, darts: 0, before: true };
+    expect(eveningMeta({ ...sent, session: begun, going: true }).line).toBe(
+      "1 photo · 37 MB · phone A · sent this board before · still going",
+    );
+  });
+
+  it("says of the link for everybody until when it works and how far the sessions are", () => {
+    expect(dartsLinkDay(at(31, 23), NOW)).toBe("Thu 31 December");
+    const link = { token: "x", until: 0, most: 30, used: 7, complete: 5, unfinished: 1, busy: 1 };
+    expect(sessionsText(link)).toBe("5 complete · 1 without all darts pointed out · 1 busy");
+    expect(sessionsText({ ...link, complete: 0, unfinished: 0, busy: 0 })).toBe("");
   });
 
   it("says which phones sent a log, once there is one", () => {

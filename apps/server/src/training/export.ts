@@ -2,6 +2,7 @@ import type { TrainingPicture } from "@knurl/protocol/training";
 import type { Turn } from "@knurl/rules";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
+import type { SessionDetails, SessionInfo } from "./board-sessions";
 import type { Streamed, ZipEntry } from "./zip";
 
 export interface StoredPicture extends Pick<TrainingPicture, "board" | "tips" | "moved" | "model" | "app" | "why"> {
@@ -62,6 +63,8 @@ export interface StoredEvening {
   pictures: StoredPicture[];
   logs: StoredLog[];
   visits: StoredVisit[];
+  /** Only for a board session. */
+  session?: SessionInfo & SessionDetails;
 }
 
 const README = `Training pictures and camera logs from a Knurl server.
@@ -117,6 +120,25 @@ visits.jsonl: one line per visit in the score.
 
 A visit that nobody changed isn't always right: a mistake may not have been noticed.
 
+A board session has two more files. Somebody sent pictures of their own board there, without a game: visits.jsonl is empty.
+session.jsonl: one line. before: that person says that this board was sent before, perhaps with another phone. Then look for
+  the other session, and never use one board both for training and for testing. times: how many seconds each part took
+marks.jsonl: one line per turn that was pointed out. NOBODY HAS CHECKED THEM: look at each before you train or test with it.
+  turn: the same number as for the pictures. The pictures have "place": photo-1 to photo-4 (the empty board), before (the
+        empty board from where the phone stands then) and turn-1-1, turn-1-2 and so on, in which turns begin with 1. The phone
+        made one each time that something had changed and was still again. So one can show no new dart, or two
+  file: the picture in which they were pointed out, the last one of that turn. The ones before it show the same darts, but
+        nobody looked there. The phone can have moved a little between them: "board" of each picture says where the board is
+  darts: for each, marks: where the person put the point of the dart, in pixels, and "why". Each answer comes after the one
+         before, and the last one counts. why: first; score (the number of the mark before wasn't right); apart (the page asked
+         to look once more, because the model's own point was more than 5 mm away, and didn't say that); count (it asked
+         whether there is another one). mark: seen, hidden (something was in front of it), unseen (it is there, but nobody can
+         say where the point is) or null (it was taken away). score: what the last mark comes to, and whether the person said
+         that this is right
+  out: so many darts weren't in the board. more: the page asked whether there is another one, and this was the answer
+  The model's own points are "tips" in pictures.jsonl. Nobody in the session saw those. A photo with "board" null is one in
+  which the model didn't find the board: a person put the square around it
+
 log-game1-A.jsonl, and so on: the camera log of a phone in a game. docs/camera-log.md in Knurl's source says what the
   lines mean. In them, "game" is the phone's own number: the name of the file has the one of this evening.
 logs.jsonl: one line per log, when there are any.
@@ -163,6 +185,18 @@ function needsCheck(visit: StoredVisit, pictures: StoredPicture[]): boolean {
   return [...last.values()].some((n) => n !== 0);
 }
 
+/** What a person pointed out, with the file that it was in, and what the session says about the board. */
+const sessionLists = ({ marks, before, times }: NonNullable<StoredEvening["session"]>, files: Map<string, string>) =>
+  [
+    ["session", [JSON.stringify({ before, times })]],
+    [
+      "marks",
+      marks.map(({ turn, place, ...said }) =>
+        JSON.stringify({ turn: turn - 1, file: files.get(place) ?? null, ...said }),
+      ),
+    ],
+  ] as const;
+
 type Read = (id: string) => Promise<Uint8Array | null>;
 
 /** The parts of a log after each other, or null when they are all gone. A log of a whole game is too much at once. */
@@ -201,6 +235,8 @@ export async function* exportEntries(
     const kinds = [...new Set(e.phones.map(kindOf))].sort().reverse();
     const mark = e.visitors && { visitor: true };
     const letterOf = (phone: number) => letter(e.phones.indexOf(phone));
+    /** Of a session: which file is which picture. */
+    const files = new Map<string, string>();
     for (const kind of kinds) {
       const folder = `${kind}/${new Date(e.from).toISOString().slice(0, 10)}-${e.id}`;
       const lines: string[] = [];
@@ -214,7 +250,13 @@ export async function* exportEntries(
         yield { name: `${folder}/${file}`, data };
         const seconds = Math.round((takenAt - e.from) / 1000);
         const info = { file, phone: name, game, turn, ...(dart !== null && { dart }), why, seconds, width, height };
-        const print = mark && { ...mark, sha256: createHash("sha256").update(data).digest("hex") };
+        const place = e.session?.places[p.id];
+        if (place) files.set(place, file);
+        const print = mark && {
+          ...(place && { place }),
+          ...mark,
+          sha256: createHash("sha256").update(data).digest("hex"),
+        };
         lines.push(JSON.stringify({ ...info, board, tips, moved, model, app, check: why === "empty", ...print }));
       }
       const logs: string[] = [];
@@ -235,6 +277,7 @@ export async function* exportEntries(
         ["visits", visits],
         ...(logs.length > 0 ? [["logs", logs] as const] : []),
         ...(kinds.length > 1 ? [["split", split(e, kindOf, letterOf)] as const] : []),
+        ...(e.session ? sessionLists(e.session, files) : []),
       ] as const)
         yield { name: `${folder}/${name}.jsonl`, data: Buffer.from(list.map((l) => `${l}\n`).join("")) };
     }

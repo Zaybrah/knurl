@@ -22,8 +22,8 @@ export interface Config {
   /** How the request log shows client addresses: truncated (default), none, or full. */
   logClientAddress: LogClientAddress;
   /**
-   * Training pictures. Without a code no phone can send any, and the server only looks after those it has. `visitors`: the
-   * camera page may ask everybody for them.
+   * Training pictures. Without a code no phone can send any, and the server only looks after those it has. `visitors`: room
+   * for what comes from others, and whether the camera page asks everybody for it.
    */
   training:
     | {
@@ -31,7 +31,7 @@ export interface Config {
         code: string | undefined;
         maxBytes: number;
         minFreeBytes?: number;
-        visitors?: { maxBytes: number };
+        visitors?: { maxBytes: number; asks: boolean };
       }
     | undefined;
   /** Where the owner can put a camera model that a few phones try: beside the database, so an update keeps it. */
@@ -115,7 +115,7 @@ function training(
     code,
     maxBytes: maxMb * 1e6,
     ...(minFreeGb && { minFreeBytes: minFreeGb * 1e9 }),
-    ...(ask && { visitors: { maxBytes: visitorsMaxMb * 1e6 } }),
+    ...(code !== undefined && { visitors: { maxBytes: visitorsMaxMb * 1e6, asks: ask } }),
   };
 }
 

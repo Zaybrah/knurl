@@ -1,0 +1,108 @@
+import { z } from "zod";
+import { SegmentSchema } from "./schemas";
+import { AppVersionSchema, ModelFileSchema, pack, unpack } from "./training";
+
+/**
+ * A board session: somebody sends photos of their own empty board and pictures of darts in it, and points out the darts.
+ * It has no room, game or score. Knurl's own page is the only sender.
+ */
+
+/** The longest side of a picture, in pixels: a photo from the phone's own camera, cut out around the board. */
+export const BOARD_PICTURE_SIDE = 3200;
+export const BOARD_PICTURE_BYTES = 3_500_000;
+/** The most bytes of one request: the picture and what belongs to it. */
+export const BOARD_REQUEST_BYTES = BOARD_PICTURE_BYTES + 100_000;
+export const BOARD_TURNS = 20;
+
+/** Chosen by the phone, so that it's the same session when the answer got lost and it asks again. */
+export const BoardSessionIdSchema = z.string().regex(/^[0-9a-f]{12}$/);
+/**
+ * Which picture of the session it is: a photo of the empty board, the one from where the phone stands then, or one of a turn.
+ * The phone makes one whenever something changed and is still again, so it doesn't know how many darts are in it.
+ */
+export const BoardPlaceSchema = z.string().regex(/^(photo-[1-4]|before|turn-([1-9]|1\d|20)-[1-5])$/);
+
+const place = z
+  .number()
+  .min(-BOARD_PICTURE_SIDE)
+  .max(2 * BOARD_PICTURE_SIDE);
+const confidence = z.number().min(0).max(1);
+
+/** Strict, so that nothing is ever stored that isn't listed here. Points are in the picture's own pixels. */
+export const BoardPictureSchema = z.strictObject({
+  session: BoardSessionIdSchema,
+  place: BoardPlaceSchema,
+  /** How long ago it was made, in ms. */
+  age: z.number().int().min(0),
+  /** See TrainingPictureSchema. */
+  deletes: z.number().int().min(0),
+  /**
+   * The four points that the model found: top, bottom, left and right. Null when it didn't find the board in a photo: then a
+   * person put the square around it.
+   */
+  board: z
+    .array(z.strictObject({ x: place, y: place, confidence }))
+    .length(4)
+    .nullable(),
+  /** What the model took for darts. Nobody in the session hears of it. */
+  tips: z.array(z.strictObject({ x: place, y: place, segment: SegmentSchema, confidence })).max(20),
+  model: ModelFileSchema,
+  app: AppVersionSchema,
+});
+export type BoardPicture = z.output<typeof BoardPictureSchema>;
+
+/** Where the point of a dart goes into the board. "hidden": something is in front of it, and the person says where it must be. */
+const mark = z.discriminatedUnion("is", [
+  z.strictObject({ is: z.enum(["seen", "hidden"]), x: place, y: place }),
+  /** It is in the board, and nobody can say where its point is. */
+  z.strictObject({ is: z.literal("unseen") }),
+]);
+/**
+ * One dart, as a person pointed it out. Nothing is overwritten: what somebody says after another question comes after it.
+ * - `why`: "score": the number of the mark before wasn't right. "apart": the model's own point was elsewhere, which the page
+ *   didn't say. "count": the page asked whether there is another one.
+ * - `mark`: null: it was taken away. The same as the one before: it was right.
+ */
+const dart = z.strictObject({
+  marks: z
+    .array(z.strictObject({ why: z.enum(["first", "score", "apart", "count"]), mark: mark.nullable() }))
+    .min(1)
+    .max(6),
+  /** What the last mark comes to, and whether the person says that this is right. */
+  score: z.strictObject({ segment: SegmentSchema, right: z.boolean() }).optional(),
+});
+
+/** What a person pointed out in one turn, in the picture of `place`: the last one of that turn. */
+export const BoardMarksSchema = z.strictObject({
+  session: BoardSessionIdSchema,
+  turn: z.number().int().min(1).max(BOARD_TURNS),
+  place: BoardPlaceSchema,
+  darts: z.array(dart).max(6),
+  /** So many were thrown, and aren't in the board. */
+  out: z.number().int().min(0).max(3).optional(),
+  /** The page asked whether there is another one, and this was the answer. */
+  more: z.boolean().optional(),
+});
+export type BoardMarks = z.output<typeof BoardMarksSchema>;
+
+export const packBoardPicture = (info: z.input<typeof BoardPictureSchema>, jpeg: Uint8Array): Uint8Array<ArrayBuffer> =>
+  pack(info, jpeg);
+
+export function unpackBoardPicture(body: Uint8Array): { info: BoardPicture; jpeg: Uint8Array } | null {
+  const parts = unpack(BoardPictureSchema, body);
+  return parts && { info: parts.info, jpeg: parts.rest };
+}
+
+/** How long each part took, in seconds. Nothing else about who did it. */
+const seconds = z.number().int().min(0).max(200_000).optional();
+export const BoardTimesSchema = z.strictObject({
+  session: BoardSessionIdSchema,
+  ...{ photos: seconds, placing: seconds, throwing: seconds, looking: seconds, marking: seconds },
+});
+export type BoardTimes = z.output<typeof BoardTimesSchema>;
+
+/** The turn of a place, and which picture of it. Null for a picture of the empty board. */
+export function turnOfPlace(place: string): { turn: number; nth: number } | null {
+  const [, turn, nth] = /^turn-(\d+)-(\d)$/.exec(place) ?? [];
+  return turn === undefined ? null : { turn: Number(turn), nth: Number(nth) };
+}

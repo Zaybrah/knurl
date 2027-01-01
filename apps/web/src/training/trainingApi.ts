@@ -17,8 +17,22 @@ export interface TrainingOverview {
    * the new camera model in it.
    */
   link: { until: number; tries: boolean } | null;
+  /** For everybody who wants to send pictures of their own board. The owner can see it again for as long as it works. */
+  dartsLink?: DartsLink | null;
   /** Only when this server asks visitors, or still has something of them. */
   visitors?: OfVisitors;
+}
+
+export interface DartsLink {
+  token: string;
+  until: number;
+  /** For how many sessions it is, and how many began. */
+  most: number;
+  used: number;
+  /** Of which something was sent. `unfinished`: without all darts pointed out. `busy`: they can still throw. */
+  complete: number;
+  unfinished: number;
+  busy: number;
 }
 
 /** Visitors turned their phone on themselves, on the camera page. */
@@ -54,6 +68,11 @@ export interface TrainingEvening {
   /** Not of the owner's phones. `use`: what he chose for it after looking at it. */
   visitors?: true;
   use?: Use;
+  /**
+   * Somebody sent pictures of their own board. `thrown`: turns with pictures, `turns`: those of which the darts were pointed
+   * out, and `darts`: how many. `before`: this board was sent before.
+   */
+  session?: { photos: number; thrown: number; turns: number; darts: number; before: boolean };
   going: boolean;
   /** `changed`: a picture or a change of the score came after the last download. */
   downloaded: "yes" | "changed" | "no";

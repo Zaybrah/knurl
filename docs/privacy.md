@@ -45,7 +45,7 @@ Two homes can play together when one sends the other a link. The match then gets
 The person who runs a Knurl server can save pictures and camera logs, to test and train the camera model. This is off unless they set a private code. Then a phone only saves them after somebody turned it on:
 
 - **A phone that the owner chose,** with that code or with a link that they made for one phone.
-- **Any other camera phone,** if the owner lets the camera page ask. It asks with a Yes and a No, and nothing is sent before a Yes or after a No. It can also be turned on under Camera settings. On knurl.gerritbergsma.nl the camera page asks this.
+- **Any other camera phone,** if the owner lets the camera page ask. It asks with a Yes and a No, and no pictures or logs are sent before a Yes or after a No. It can also be turned on under Camera settings. On knurl.gerritbergsma.nl the camera page asks this.
 
 About both:
 
@@ -64,13 +64,13 @@ About both:
 
 ## What Knurl's logs keep
 
-- **Requests:** the method, the path with room codes and player names replaced, and only the network part of the client address (for example `203.0.113.0/24`), never the full address.
+- **Requests:** the method, the path with room codes and player names replaced, and the network part of the client address (for example `203.0.113.0/24`). Whoever runs the server can set Knurl to keep the full address, or none. The server around Knurl can keep a log of its own; see below.
 - **Errors from browsers:** when a screen fails, the page sends the error message, where in the code it happened, which kind of screen it was (not the room code), the app version and the browser's user agent. No address is logged for these reports.
 - On the demo, and with the Compose files in the repository, logs are rotated: old lines are deleted once the log reaches its size limit.
 
 ## The server it runs on
 
-The server that hosts Knurl can keep logs of its own, which Knurl does not control. On the public demo at knurl.gerritbergsma.nl, the hosting server's reverse proxy keeps an access log with the full IP address of every request.
+The server that hosts Knurl can keep logs of its own, which Knurl does not control. On the public demo at knurl.gerritbergsma.nl, the hosting server's reverse proxy keeps an access log with the full IP address of every request. So that log also notes that somebody opened a page, whatever they choose there. Deleting pictures or a room doesn't change it.
 
 ## Running Knurl yourself
 

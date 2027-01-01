@@ -48,6 +48,7 @@ describe("loadConfig", () => {
     expect(loadConfig({ DATABASE_PATH: "/data/knurl.db", TRAINING_CODE: code }).training).toEqual({
       dir: join(resolve("/data"), "training"),
       code,
+      visitors: { maxBytes: 1e9, asks: false },
       maxBytes: 2_000_000_000,
     });
     expect(loadConfig({ TRAINING_CODE: code, TRAINING_MAX_MB: "50" }).training?.maxBytes).toBe(50_000_000);
@@ -63,13 +64,12 @@ describe("loadConfig", () => {
   it("asks nobody for pictures unless the owner wants that, and can see them", () => {
     const visitors = (env: NodeJS.ProcessEnv) =>
       loadConfig({ TRAINING_CODE: "a-Long-Random-Code-4711", ...env }).training?.visitors;
-    expect([{}, { TRAINING_ASK: "" }, { TRAINING_ASK: "off" }].map(visitors)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-    ]);
-    expect(visitors({ TRAINING_ASK: "true" })).toEqual({ maxBytes: 1e9 });
-    expect(visitors({ TRAINING_ASK: "true", TRAINING_VISITORS_MAX_MB: "5000" })).toEqual({ maxBytes: 5e9 });
+    // There is room for others too when nobody is asked: for who has a link for a board session.
+    for (const env of [{}, { TRAINING_ASK: "" }, { TRAINING_ASK: "off" }])
+      expect(visitors(env)).toEqual({ maxBytes: 1e9, asks: false });
+    expect(visitors({ TRAINING_ASK: "true" })).toEqual({ maxBytes: 1e9, asks: true });
+    expect(visitors({ TRAINING_VISITORS_MAX_MB: "5000" })).toEqual({ maxBytes: 5e9, asks: false });
+    expect(loadConfig({}).training?.visitors).toBeUndefined();
     expect(() => loadConfig({ TRAINING_ASK: "true" })).toThrow("TRAINING_ASK needs a TRAINING_CODE");
   });
 });
