@@ -233,26 +233,30 @@ test("takes the main camera, and asks to move a phone back that stood right for 
   await p.ctx.close();
 });
 
-test("still has a camera when the main one doesn't open and the first one is busy, and doesn't try that each time", async ({
-  browser,
-}) => {
-  test.setTimeout(60_000);
-  const p = await phone(browser, { viewport: SIZES["390x844"], chose: "model", dart: false, wide: "refuses" });
-  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
-  const live = () =>
-    p.camera.evaluate(() =>
-      (window as unknown as { streams: MediaStream[] }).streams
-        .flatMap((s) => s.getTracks())
-        .filter((t) => t.readyState === "live")
-        .map((t) => t.label),
-    );
-  expect(await live()).toEqual(["camera2 2, facing back"]);
-  expect(await p.cameras()).toBeGreaterThan(4);
-  await p.camera.reload();
-  await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
-  expect([await p.cameras(), await live()]).toEqual([1, ["camera2 2, facing back"]]);
-  await p.ctx.close();
-});
+for (const [wide, asksAgain] of [
+  ["refuses", true],
+  ["hangs", false],
+] as const)
+  test(`still has a camera when the main one ${wide} and the first one is busy, and ${asksAgain ? "tries" : "doesn't try"} that the next time`, async ({
+    browser,
+  }) => {
+    test.setTimeout(60_000);
+    const p = await phone(browser, { viewport: SIZES["390x844"], chose: "model", dart: false, wide });
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    const live = () =>
+      p.camera.evaluate(() =>
+        (window as unknown as { streams: MediaStream[] }).streams
+          .flatMap((s) => s.getTracks())
+          .filter((t) => t.readyState === "live")
+          .map((t) => t.label),
+      );
+    expect(await live()).toEqual(["camera2 2, facing back"]);
+    expect(await p.cameras()).toBeGreaterThan(3);
+    await p.camera.reload();
+    await expect(p.status).toHaveText("Board found", { timeout: 30_000 });
+    expect([(await p.cameras()) > 1, await live()]).toEqual([asksAgain, ["camera2 2, facing back"]]);
+    await p.ctx.close();
+  });
 
 test("says that people can tap when the camera has a problem, but not without a connection or in a full turn", async ({
   browser,

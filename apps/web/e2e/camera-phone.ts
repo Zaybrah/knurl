@@ -61,9 +61,10 @@ export async function phone(
     close = false,
     /**
      * As Chrome on Android: it gives the wide-angle camera, in which the board is far away, and there is a main one. With
-     * "refuses" that one doesn't open, and after that the first one is busy for a few seconds too.
+     * "refuses" that one doesn't open, and with "hangs" it gives no answer. After that the first one is busy for a few
+     * seconds too.
      */
-    wide = null as "opens" | "refuses" | null,
+    wide = null as "opens" | "refuses" | "hangs" | null,
     only = null as "ours" | "theirs" | null,
     at = null as { url: string; room: string; key: string | null } | null,
     check = null as ((route: Route) => Promise<void>) | null,
@@ -178,6 +179,10 @@ export async function phone(
         if (!mayUse) return Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
         const isMain = (asked?.video as MediaTrackConstraints).deviceId !== undefined;
         const busy = window as unknown as { busyUntil?: number };
+        if (wide === "hangs" && isMain) {
+          busy.busyUntil = performance.now() + 14_000;
+          return new Promise<MediaStream>(() => undefined);
+        }
         if (wide === "refuses" && isMain) busy.busyUntil = performance.now() + 4000;
         if (performance.now() < (busy.busyUntil ?? 0))
           return Promise.reject(new DOMException("Could not start video source", "NotReadableError"));

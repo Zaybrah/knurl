@@ -200,9 +200,10 @@ it("never takes one on the front, or one that can't give what the other one can"
 });
 
 it("goes back to the browser's own choice when the main one doesn't open", async () => {
-  for (const [how, asks] of [
-    ["no", 2],
-    ["never", 1],
+  // Only the one that gave no answer is remembered: after a refusal it can open the next time.
+  for (const [how, asks, remembers] of [
+    ["no", 2, 0],
+    ["never", 1, 1],
   ] as const) {
     kept.clear();
     const p = phone([WIDE, MAIN], 0, () => how);
@@ -212,6 +213,7 @@ it("goes back to the browser's own choice when the main one doesn't open", async
     expect([[...p.on], p.most()]).toEqual([[0], 1]);
     expect(p.asked.at(-1)).toEqual(USUAL);
     expect(p.asked).toHaveLength(1 + asks + 3);
+    expect(kept.size, how).toBe(remembers);
   }
 });
 
@@ -228,7 +230,15 @@ it("ends with one camera that works, also when both are busy for a while", async
   expect([[...p.on], p.most(), stream.getVideoTracks()[0]!.label]).toEqual([[0], 1, WIDE.label]);
 });
 
-it("remembers for a day that the main one didn't open, and then tries it again", async () => {
+it("tries the main one again the next time when it was only refused", async () => {
+  const p = phone([WIDE, MAIN], 0, () => "no");
+  await p.open();
+  const next = phone([WIDE, MAIN], 0);
+  await next.open();
+  expect([[...p.on], [...next.on]]).toEqual([[0], [1]]);
+});
+
+it("remembers for a day that the main one gave no answer, and then tries it again", async () => {
   const p = phone([WIDE, MAIN], 0, () => "never");
   await p.open();
   // The next time without 10 seconds of waiting.

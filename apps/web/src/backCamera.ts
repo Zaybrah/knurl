@@ -125,8 +125,9 @@ export const isAskedLarge = (video: HTMLVideoElement): boolean =>
   video.srcObject !== null && large.has(video.srcObject);
 
 /**
- * Until when this phone doesn't try its main camera, because it didn't open: that can take 10 seconds each time. Not for
- * longer than a day, so that one bad moment doesn't keep a phone on another camera.
+ * Until when this phone doesn't try its main camera, because it gave no answer: that takes 10 seconds each time. Not for
+ * longer than a day, so that one bad moment doesn't keep a phone on another camera. And not after a refusal: that costs half
+ * a second, and the phone's own camera app can still have had it, such as after the photos for a board session.
  */
 const KEY = "knurl.mainCamera";
 const REMEMBER_MS = 24 * 3_600_000;
@@ -220,8 +221,8 @@ export async function openBackCamera(
     return main;
   } catch (e) {
     if (e instanceof Ended) throw e;
-    // While somebody looks at something else a browser can refuse every camera.
-    if (isInView()) remember(true);
+    // While somebody looks at something else a browser can leave every camera waiting.
+    if (e instanceof Hangs && isInView()) remember(true);
     return openAgain(signal);
   }
 }
