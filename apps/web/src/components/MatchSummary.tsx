@@ -23,13 +23,16 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
   const stats = playerStats(game);
   const x01 = game.kind === "x01";
   const match = game.legsToWin > 1;
-  const heat = useMatchHeat(code, gameId, game) ?? stats.flatMap((s) => s.heat);
+  // On a small TV the last ones would fall off the screen, and beside the picture of the darts no name would fit. X01 has
+  // the most columns: there its headers take two lines beside it, so that three players are too many already.
+  const isFull = stats.length > (x01 ? 2 : 3);
+  const allHeat = useMatchHeat(code, gameId, game, !isFull) ?? stats.flatMap((s) => s.heat);
+  const heat = isFull ? [] : allHeat;
   const top = gameTie(game)?.players ?? [game.winner];
   if (hasList(game)) {
     const weakest = weakestNow(game);
     return (
-      // From four players on it has to be lower, or the last ones fall off the screen.
-      <div className={`tv-won tv-won--list${stats.length > 3 ? " is-full" : ""}`}>
+      <div className={`tv-won tv-won--list${isFull ? " is-full" : ""}`}>
         <section aria-label="Result">
           <span className="tv-state">Game over</span>
           <GameResult game={game} />
@@ -43,7 +46,7 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
     );
   }
   return (
-    <div className={`tv-won${game.kind === "scoring" && stats.length > 3 ? " is-full" : ""}`}>
+    <div className={`tv-won${isFull ? " tv-won--list is-full" : ""}`}>
       <section aria-label="Result">
         <span className="tv-state">{match ? "Match over" : "Game over"}</span>
         <GameResult game={game} legs />
@@ -163,11 +166,11 @@ export function MatchSummary({ game, gameId, code }: { game: GameState; gameId: 
  * The state only holds the last leg's darts, so for a match the heatmap of every leg comes from the
  * server. Null until it arrives (or for a single leg, or if it fails): then the last leg's darts are used.
  */
-function useMatchHeat(code: string, gameId: string, game: GameState): HeatPoint[] | null {
+function useMatchHeat(code: string, gameId: string, game: GameState, isShown: boolean): HeatPoint[] | null {
   const [heat, setHeat] = useState<{ key: string; points: HeatPoint[] } | null>(null);
   // An undo after the match ended can lead to a different finish, so the key includes the final turn.
   const key = `${gameId}:${game.turnIndex}:${currentTurn(game).darts.length}`;
-  const wanted = game.legsToWin > 1;
+  const wanted = isShown && game.legsToWin > 1;
   useEffect(() => {
     if (!wanted) return;
     let cancelled = false;

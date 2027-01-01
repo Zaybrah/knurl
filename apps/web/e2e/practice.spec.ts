@@ -350,6 +350,65 @@ test("the list at the end has everybody on a small TV, also with six players", a
   await ctx.close();
 });
 
+test("the screens after a leg and a match have everybody on a small TV", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tv = await ctx.newPage();
+  const play = async (config: object, script: string) => {
+    const code = await apiRoom(tv);
+    await tv.goto(`/r/${code}/scoreboard`);
+    const thrown = script.split(" ").map((s) => {
+      if (s === "|") return { type: "takeout" };
+      return { type: "throw", dart: { segment: s, ...segmentCenter(parseSegment(s)) } };
+    });
+    await tv.evaluate(
+      async ([room, config, thrown]) => {
+        const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+        await new Promise((r) => (ws.onopen = r));
+        const hello = { type: "hello", protocol: 4, room, role: "remote" };
+        for (const m of [hello, { type: "game.start", config }, ...thrown]) ws.send(JSON.stringify(m));
+      },
+      [code, config, thrown] as const,
+    );
+  };
+  const fits = async (what: string) => {
+    const over = await tv
+      .locator(".tv-won")
+      .evaluate((e) => Math.max(e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth));
+    expect(over, what).toBeLessThanOrEqual(0);
+  };
+  const six = ["Ann", "Bartholomeus", "Cas", "Maximiliaan van der Berg", "Dirk", "Eva"];
+  const long = ["Maximiliaan", "Bartholomea", "Wilhelmina", "Emmanuelle", "Christiaan", "Annemarijn"];
+  const picture = tv.getByText("Where the darts landed");
+
+  // Cricket has room for three beside the picture of the darts.
+  await play({ kind: "cricket", players: six.slice(0, 3) }, "T20 T19 T18 | | | T17 T16 T15 | | | DB SB");
+  await expect(tv.getByTestId("winner")).toBeVisible();
+  await expect(picture).toBeVisible();
+  await fits("Cricket, three");
+
+  // X01 only for two. Ann wins both legs: in the second one she is up after the others.
+  for (const n of [2, 3, 6]) {
+    const players = six.slice(0, n);
+    await play({ kind: "x01", players, startScore: 2, legs: 2 }, `D1 ${"| ".repeat(n)}D1`);
+    await expect(tv.getByTestId("winner")).toContainText("wins, 2 legs to 0");
+    await expect(picture).toHaveCount(n === 2 ? 1 : 0);
+    await expect(tv.getByTestId(/^legs-/)).toHaveCount(n);
+    await fits(`X01, ${n}`);
+  }
+  const name = tv.getByRole("cell", { name: six[3]! });
+  expect(await name.evaluate((e) => e.scrollWidth - e.clientWidth), "the whole name").toBeLessThanOrEqual(0);
+
+  // Between two legs, with as many circles as there can be.
+  for (const n of [3, 6]) {
+    const players = long.slice(0, n).map((first) => `${first} van den Berg`);
+    await play({ kind: "x01", players, startScore: 2, legs: 11 }, "D1");
+    await expect(tv.getByTestId("leg-winner")).toBeVisible();
+    await expect(tv.getByTestId(/^standing-/)).toHaveCount(n);
+    await fits(`between two legs, ${n}`);
+  }
+  await ctx.close();
+});
+
 test("the setup form with Practice fits a 320 px screen", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 } });
   const remote = await ctx.newPage();

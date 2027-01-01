@@ -1347,6 +1347,20 @@ button.board-row {
   flex-wrap: wrap;
   gap: calc(var(--k-u) * 24) calc(var(--k-u) * 72);
 }
+/* Two long names don't fit beside each other in a long match, and each row more pushes the button down. */
+.tv-standings.is-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tv-standing b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-standing .k-legs {
+  flex: none;
+}
 .tv-standing {
   display: inline-flex;
   align-items: center;
@@ -1792,6 +1806,17 @@ button.board-row {
 }
 .tv-won.is-full td {
   padding-block: calc(var(--k-u) * 6);
+}
+/* A long name on two lines would make its row higher. With this share the longest usually fits beside a 501 with legs. */
+.tv-won.is-full td:first-child {
+  width: 44%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-won.is-full :is(th, td):not(:first-child) {
+  white-space: nowrap;
 }
 .tv-won.is-full .tv-list-cell__mark {
   line-height: 1.15;
