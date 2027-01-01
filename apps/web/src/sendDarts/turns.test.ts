@@ -21,13 +21,14 @@ function phone({ turn = 1, doubts = false } = {}) {
   let at = 0;
   let now: Grey = grey([]);
   let sharp = 1;
+  let side = 1;
   const did: string[] = [];
   const names = new Map<Shot, string>();
   const turns = new Turns(
     {
       grey: () => now,
       shoot: () => {
-        const made = { sharp };
+        const made = { sharp, side };
         names.set(made, String(at));
         return made;
       },
@@ -65,6 +66,7 @@ function phone({ turn = 1, doubts = false } = {}) {
       did.length = 0;
       for (const end = at + seconds * 1000; at < end;) {
         at += 120;
+        side = o.size ?? 1;
         now = grey(darts, o.hand ? [20, 90, 150, 50][arm++ % 4] : -1);
         turns.tick(at);
         if (++n % 3 === 0 && o.looks !== false)
@@ -146,6 +148,14 @@ it("says that the board isn't in view, and ends the turn with what it has", () =
   expect(p.turns.get()).toEqual({ is: "lost" });
   expect(p.for(2, [0], { sees: [] })).toContain("over 1");
   expect(p.turns.get()).toMatchObject({ doubts: true, broke: "kept" });
+});
+
+it("doesn't take a smaller picture for a sharper one", () => {
+  const p = phone();
+  p.for(4, []);
+  expect(p.for(1.3, [0])).toEqual(ONE(1));
+  p.sharp(9);
+  expect(p.for(3, [0], { size: 0.5 })).toEqual([]);
 });
 
 it("goes on with the same turn when the camera gives a smaller picture", () => {

@@ -6,8 +6,10 @@ import { Stillness, TurnWatch, type Look, type Tip } from "./turnWatch";
 
 /** A picture that is drawn and not kept yet. */
 export interface Shot {
-  /** How sharp it is, next to another one of the same. */
+  /** How sharp it is, next to another one of the same that is as large. */
   sharp: number;
+  /** In pixels. */
+  side: number;
 }
 export interface Hands {
   /**
@@ -269,7 +271,8 @@ export class Turns {
       this.lastAt = at;
       this.hands.kept(this.turn, shot, false);
       this.hands.sound("picture");
-    } else if (this.best && shot.sharp > SHARPER * this.best.sharp) {
+    } else if (this.best && shot.side >= this.best.side && shot.sharp > SHARPER * this.best.sharp) {
+      // Made smaller everything looks sharper, and the camera can fall back to a smaller picture at any moment.
       this.best = shot;
       this.hands.kept(this.turn, shot, true);
     }

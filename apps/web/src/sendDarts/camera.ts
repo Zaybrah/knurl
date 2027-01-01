@@ -161,7 +161,7 @@ export class Camera implements Hands {
     const jpeg = jpegOf(canvas);
     jpeg.catch(() => undefined);
     const sharp = this.piece ? sharpness(canvas, this.piece) : 1;
-    return { jpeg, seen: seenIn(seen, pixels), at: Date.now(), sharp };
+    return { jpeg, seen: seenIn(seen, pixels), at: Date.now(), sharp, side: canvas.width };
   }
 
   empty(turn: number, shot: Shot): void {
