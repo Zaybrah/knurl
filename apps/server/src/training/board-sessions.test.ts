@@ -109,6 +109,8 @@ it("lets somebody begin only with the owner's link, for so many sessions and unt
   // Some apps open a link by themselves.
   const open = async () => (await s.ask("GET", "/sessions/open", `Link ${token}`)).statusCode;
   expect([await open(), await open()]).toEqual([204, 204]);
+  // Never in an address: a server around this one can keep those.
+  expect((await s.ask("GET", `/sessions/open?link=${token}`, "")).statusCode).toBe(401);
 
   const a = await person(s, token);
   expect(a.status).toBe(201);

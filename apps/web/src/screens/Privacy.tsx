@@ -42,8 +42,8 @@ export function Privacy() {
         </li>
         <li>
           <b>For a day, and only in memory:</b> which network address was in which room. It keeps strangers from finding
-          rooms by trying codes without shutting out the people who play there. It is never written to disk, and it is
-          gone when the server restarts.
+          rooms by trying codes without shutting out the people who play there. Knurl never writes it to disk, and it is
+          gone when the server restarts. The server around Knurl can keep a log of its own; see below.
         </li>
       </ul>
 
@@ -166,7 +166,7 @@ export function Privacy() {
         </li>
         <li>
           <b>When a device asks to be at a board,</b> the server can remember its network address for that match, so
-          that nobody can keep asking after a no. Only in memory: it is never written to disk, and it is gone when the
+          that nobody can keep asking after a no. Only in memory: Knurl never writes it to disk, and it is gone when the
           server restarts.
         </li>
       </ul>
@@ -288,11 +288,14 @@ export function Privacy() {
       </ul>
 
       <h2>The server it runs on</h2>
+      <p>The server that hosts Knurl can keep logs of its own, which Knurl does not control.</p>
       <p>
-        The server that hosts Knurl can keep logs of its own, which Knurl does not control. On the public demo at
-        knurl.gerritbergsma.nl, the hosting server's reverse proxy keeps an access log with the full IP address of every
-        request. So that log also notes that somebody opened a page, whatever they choose there. Deleting pictures or a
-        room doesn't change it.
+        The server of knurl.gerritbergsma.nl keeps a technical log of requests that take 10 milliseconds or longer. It
+        has the full internet address, the time, and the address of the page or the data that was asked for. That can
+        have a room code or a player's name in it. So the log can also show that somebody opened a page, whatever they
+        chose there. Cookies, the kind of browser and the key of a link for one phone aren't in it. Every night all but
+        the last 1,000 lines are deleted, counted over all websites on that server. So how long a line stays depends on
+        how busy the server is. Deleting a room or pictures in Knurl doesn't remove lines from this log.
       </p>
 
       <h2>Running Knurl yourself</h2>

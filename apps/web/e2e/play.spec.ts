@@ -1057,9 +1057,7 @@ test("the landing page links to a plain privacy note", async ({ browser }) => {
   await expect(page.getByText("set Knurl to keep the full address, or none", { exact: false })).toBeVisible();
   await expect(page.getByText("A room that nobody has used for 30 days is deleted", { exact: false })).toBeVisible();
   // Knurl's own log is not the whole story on the demo, and the page says so.
-  await expect(
-    page.getByText("reverse proxy keeps an access log with the full IP address", { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByText("It has the full internet address, the time", { exact: false })).toBeVisible();
   await shot(page, "privacy");
   await ctx.close();
 });

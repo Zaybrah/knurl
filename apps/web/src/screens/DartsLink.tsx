@@ -67,7 +67,7 @@ export function DartsLink({
             One link for everybody: share it with friends or a club. Whoever opens it is asked first, and can only send
             pictures of a board.
           </p>
-          <div className="training-block__actions training-show">
+          <div className="training-choices">
             <label className="label" htmlFor="darts-sessions">
               Sessions
             </label>

@@ -112,6 +112,13 @@
   font-family: inherit;
   cursor: pointer;
 }
+.training-choices {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--k-space-2) var(--k-space-3);
+  align-items: center;
+  max-width: 320px;
+}
 .training-show {
   align-items: center;
 }

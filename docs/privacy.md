@@ -9,7 +9,7 @@ Knurl keeps as little as it needs to run a game. This page describes what Knurl 
 - Player names are not accounts: there are no sign-ups, passwords or e-mail addresses. Stats are kept per room.
 - A room that nobody has used for 30 days is deleted, together with its games. Training pictures and camera logs are kept apart from rooms; see below.
 - **Matches between two homes,** on a server that has them on: the names that both homes gave their board, which room the match belongs to, when it was made, joined and closed, whether the first home is playing in its own room, and when somebody of the other home was last there. For each key it keeps the board and when it was last used, until the match is stopped. The link and the keys of the devices are secret, so of those the server only keeps a code calculated from them, from which nobody can make them. When the first home lets a device in at the other board, the server also keeps what kind of device it is, until somebody at that board says that it's theirs. The room of a match isn't deleted after 30 days, only closed. It stays, with its games and the names in them, until the first home's own room is deleted. The other home can't delete it.
-- **For a day, and only in memory:** which network address was in which room. It keeps strangers from finding rooms by trying codes without shutting out the people who play there. It is never written to disk, and it is gone when the server restarts.
+- **For a day, and only in memory:** which network address was in which room. It keeps strangers from finding rooms by trying codes without shutting out the people who play there. Knurl never writes it to disk, and it is gone when the server restarts. The server around Knurl can keep a log of its own; see below.
 
 ## What stays on your device
 
@@ -38,7 +38,7 @@ Two homes can play together when one sends the other a link. The match then gets
 
 - **No video, sound or pictures** go to the other home, and the other home doesn't get into the first home's own room or see its past games.
 - **The room closes** when one of the two stops. The games stay, also with the names and darts of the other home, for as long as the first home's own room exists: that can be years when it is used. They are deleted together with that room, 30 days after it was last used. The other home can't delete them itself. Whoever has the link or the code of the match room can still see them.
-- **When a device asks to be at a board,** the server can remember its network address for that match, so that nobody can keep asking after a no. Only in memory: it is never written to disk, and it is gone when the server restarts.
+- **When a device asks to be at a board,** the server can remember its network address for that match, so that nobody can keep asking after a no. Only in memory: Knurl never writes it to disk, and it is gone when the server restarts.
 
 ## Training pictures and camera logs
 
@@ -70,7 +70,9 @@ About both:
 
 ## The server it runs on
 
-The server that hosts Knurl can keep logs of its own, which Knurl does not control. On the public demo at knurl.gerritbergsma.nl, the hosting server's reverse proxy keeps an access log with the full IP address of every request. So that log also notes that somebody opened a page, whatever they choose there. Deleting pictures or a room doesn't change it.
+The server that hosts Knurl can keep logs of its own, which Knurl does not control.
+
+The server of knurl.gerritbergsma.nl keeps a technical log of requests that take 10 milliseconds or longer. It has the full internet address, the time, and the address of the page or the data that was asked for. That can have a room code or a player's name in it. So the log can also show that somebody opened a page, whatever they chose there. Cookies, the kind of browser and the key of a link for one phone aren't in it. Every night all but the last 1,000 lines are deleted, counted over all websites on that server. So how long a line stays depends on how busy the server is. Deleting a room or pictures in Knurl doesn't remove lines from this log.
 
 ## Running Knurl yourself
 

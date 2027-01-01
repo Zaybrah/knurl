@@ -41,8 +41,10 @@ async function owner(browser: Browser, hasPage = true) {
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: TRAINING_URL });
   if (hasPage) await ctx.addInitScript(() => void Object.assign(globalThis, { knurlSendDarts: true }));
   const page = await ctx.newPage();
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(r.url()));
   await enter(page);
-  return { page, block: page.getByTestId("darts-link") };
+  return { page, asked, block: page.getByTestId("darts-link") };
 }
 
 /** Somebody who said yes sends a photo of the board and two turns, and points out the darts of one. */
@@ -89,10 +91,14 @@ test("nobody can make a link as long as there is no page for it", async ({ brows
 test("the owner makes one link for everybody, sees it again, looks at a session and stops the link", async ({
   browser,
 }) => {
-  const { page, block } = await owner(browser);
+  const { page, asked, block } = await owner(browser);
   await expect(block).toContainText("Whoever opens it is asked first");
   await noProblems(page, "no link yet");
   await shot(page, "none-1280");
+  await page.setViewportSize(NARROW);
+  await noProblems(page, "no link yet on a narrow page");
+  await shot(page, "none-320");
+  await page.setViewportSize(PC);
   await block.getByLabel("Sessions").selectOption("10");
   await block.getByLabel("Works for").selectOption("3 days");
   await block.getByRole("button", { name: "Make a link" }).click();
@@ -150,6 +156,8 @@ test("the owner makes one link for everybody, sees it again, looks at a session 
   await expect(block.getByRole("button", { name: "Make a link" })).toBeVisible();
   const all = (await (await asOwner("GET")).json()) as { dartsLink: unknown; visitors: { evenings: unknown[] } };
   expect([all.dartsLink, all.visitors.evenings.length]).toEqual([null, 1]);
+  // A server around this one can keep the address of every request.
+  expect(asked.filter((a) => a.includes(url.split("#")[1]!))).toEqual([]);
 });
 
 /** A camera with small print before it, that gives 4K when it's asked to, or refuses. */
