@@ -52,7 +52,12 @@ it("stays as it is for when the newer version is back, whatever somebody does in
   const before = store.getGame("g2");
   expect(before).toMatchObject({ log: newer, status: "active" });
   const phone = join();
-  for (const m of [{ type: "throw", dart: { segment: "T20" } }, { type: "takeout" }, { type: "undo" }, { type: "game.abandon" }])
+  for (const m of [
+    { type: "throw", dart: { segment: "T20" } },
+    { type: "takeout" },
+    { type: "undo" },
+    { type: "game.abandon" },
+  ])
     phone.send(m);
   expect(phone.inbox.filter((m) => m.type === "error").map((m) => m.code)).toEqual(Array(4).fill("no-game"));
   // By its id it is still there: a phone can have a picture of it that hasn't been sent yet.
@@ -60,7 +65,7 @@ it("stays as it is for when the newer version is back, whatever somebody does in
 });
 
 it.each(["a game", "a throw for the bull"])("is over when people start %s", (what) => {
-  const { store, room, join } = setup();
+  const { store, join } = setup();
   const phone = join();
   const config = { ...x01("Ann", "Bob").config, ...(what !== "a game" && { bull: true }) };
   phone.send({ type: "game.start", config });

@@ -329,8 +329,9 @@ export class Store {
 
   /** A game that shows in this room. */
   roomGame(room: string, id: string): GameRecord | undefined {
-    const row = this.db.prepare(`SELECT * FROM games WHERE id = ? AND ${IN_ROOM} AND ${IS_KNOWN}`).get(id, room, room) as
-      GameRow | undefined;
+    const row = this.db
+      .prepare(`SELECT * FROM games WHERE id = ? AND ${IN_ROOM} AND ${IS_KNOWN}`)
+      .get(id, room, room) as GameRow | undefined;
     return row && toRecord(row);
   }
 
