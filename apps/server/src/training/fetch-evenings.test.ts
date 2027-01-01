@@ -92,6 +92,31 @@ it("fetches an evening once, and again when something changed", async () => {
   expect(readdirSync(s.to).filter((f) => f.includes("part"))).toEqual([]);
 });
 
+it("fetches an evening once more when it's from before its lines said what an AI service may see", async () => {
+  const s = await ready();
+  await s.fetchAll();
+  const [state, list] = [join(s.to, "fetched.json"), join(s.to, `training/2026-12-23-${s.id}/pictures.jsonl`)];
+  const said = () =>
+    readFileSync(list, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => (JSON.parse(l) as { ai?: string }).ai);
+  const asBefore = () => {
+    for (const file of [state, list])
+      writeFileSync(file, readFileSync(file, "utf8").replace(/,\s*"ai": ?(true|"ask")/g, ""));
+  };
+  asBefore();
+  expect(said()).toEqual([undefined, undefined, undefined]);
+  expect((await s.fetchAll())[0]).toContain("2 games");
+  expect(said()).toEqual(["ask", "ask", "ask"]);
+  expect(await s.fetchAll()).toEqual(["Nothing new."]);
+  // One that isn't on the server any more can't be fetched again.
+  asBefore();
+  await s.owner("DELETE", `/evenings/${s.id}`);
+  await s.fetchAll();
+  expect(readFileSync(join(s.to, "summary.txt"), "utf8")).toContain("not for an AI service: from before that was kept");
+});
+
 it("stops at a server from before the marks, and leaves what is here where it is", async () => {
   const s = await ready();
   await s.owner("PATCH", `/phones/${s.b.id}`, { testOnly: true });

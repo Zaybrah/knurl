@@ -79,7 +79,7 @@ describe("the words on the page", () => {
     // Of a friend's phone nothing is chosen for an evening.
     expect(aiLines({ told })).toEqual(["AI may see it: One and Another"]);
     expect(aiLines({ told, use: "not-yet" })).toEqual(["AI may see it once you choose what it's for: One and Another"]);
-    const old = "AI may not see it: the yes was to the older text";
+    const old = "AI may not see it: the yes was to a text without these names";
     expect(aiLines({ told: { ai: [], all: false, own: false }, use: "testing" })).toEqual([old]);
     expect(aiLines({ told: { ...told, all: false }, use: "testing" })).toEqual([
       "AI may see only a part of it: the download says which pictures",

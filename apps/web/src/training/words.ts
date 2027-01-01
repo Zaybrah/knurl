@@ -91,7 +91,7 @@ export const testPhonesText = (e: Pick<TrainingEvening, "phones" | "testPhones">
 };
 
 const AI_OWN = "AI may see it if you say so: you turned on this phone yourself";
-const AI_OLD = "AI may not see it: the yes was to the older text";
+const AI_OLD = "AI may not see it: the yes was to a text without these names";
 /**
  * Whether an AI service may look at an evening, by what people said yes to. The names are those of the yes. The download says
  * it for each picture.

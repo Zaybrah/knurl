@@ -30,6 +30,8 @@ export interface KeptSession {
   times: Omit<BoardTimes, "session">;
   /** The browser closed the page while the camera was on: from then on it asks for the usual picture. */
   small?: true;
+  /** Somebody wanted to delete it, and that didn't work yet: nothing more goes until they say so. */
+  holds?: boolean;
   /** Something came in between while somebody threw, so darts that no picture shows can still be in the board. */
   doubts?: boolean;
 }

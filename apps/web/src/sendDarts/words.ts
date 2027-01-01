@@ -35,6 +35,7 @@ const TROUBLE: Record<Exclude<Trouble, "refused">, string> = {
   closed: "This was closed, so nothing new is saved. What you sent before is still there, and you can delete it here.",
   full: "This server has no room for more pictures now. Nothing new is saved.",
   enough: "That's enough for today. What you sent is saved.",
+  held: "Deleting didn't work, so nothing more is sent. What wasn't sent is still on this phone.",
 };
 
 /** `until`: when this phone deletes what isn't sent. */

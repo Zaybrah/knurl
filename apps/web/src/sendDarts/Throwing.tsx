@@ -398,7 +398,8 @@ function Turning({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, eye, video, play]);
   if (!turns || !session) return null;
-  const thrown = session.turn - 1;
+  // The last picture of the turn that is going on can still be on its way to the phone's storage.
+  const thrown = new Set([...store.turnsHere(), ...(turns.hasPictures ? [turns.turn] : [])]).size;
   const stop = () => {
     // What is in the board now belongs to it, also without the darts coming out.
     if (turns.hasPictures) turns.next();
@@ -412,9 +413,7 @@ function Turning({
         <section className="stack send-stop" aria-label="Stop throwing">
           <p>
             <b>
-              {thrown + Number(turns.hasPictures) === 0
-                ? "Stop throwing?"
-                : `Stop throwing after ${thrown + Number(turns.hasPictures)} ${thrown + Number(turns.hasPictures) === 1 ? "turn" : "turns"}?`}
+              {thrown === 0 ? "Stop throwing?" : `Stop throwing after ${thrown} ${thrown === 1 ? "turn" : "turns"}?`}
             </b>{" "}
             You can look at the pictures and send them.
           </p>

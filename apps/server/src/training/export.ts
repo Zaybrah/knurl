@@ -98,6 +98,8 @@ to one. People said yes to a text, and not every text named an AI service. visit
   ai: "yes": only the companies in "yes" may get it. "not-yet": nobody, until the owner has chosen what it's for. "no": nobody,
       because the yes was to another text. "ask": it's from a phone that the owner turned on with the private code, so ask the
       owner first
+  A line without "ai" is from before this was kept, and then no AI service may see it. Fetch that evening again. Nor may one see
+  anything in the folder "visitors", whatever its lines say
   yes: the text that somebody said yes to, and the companies that it named. {"text": 1, "ai": null} is the one from before this
   A log has the strictest of all its parts. Someone can have said yes again later: that never counts for what came before it
 

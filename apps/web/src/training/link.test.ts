@@ -14,7 +14,7 @@ import {
   turnOnByCode,
   turnOnByLink,
 } from "./link";
-import { mayAsk, offKey, savedKey, saveKey, saveOff, sendsDarts } from "./phone";
+import { mayAsk, offKey, saidWithNames, savedKey, saveKey, saveOff, sendsDarts } from "./phone";
 import { TrainingError } from "./trainingApi";
 import { toldWith } from "./whoSees";
 import { whyNot } from "./whyNot";
@@ -246,6 +246,27 @@ it("doesn't say that all is deleted when the server didn't know the phone any mo
 
 const LINKED = { ...ON, link: true };
 const what = () => asked.map((a) => `${a.what} ${a.auth}`);
+
+it("remembers of a phone that is off whether AI services were named before its yes", async () => {
+  answers = () => [204];
+  for (const [told, more, named] of [
+    [undefined, {}, {}],
+    [toldWith(null), {}, {}],
+    [TOLD, {}, { ai: true }],
+    // Of a session: that yes said it, and the one for games didn't.
+    [undefined, { ai: true }, { ai: true }],
+  ] as const) {
+    saveKey({ ...LINKED, ...(told && { told }), ...more });
+    await stopPhone();
+    expect(offKey()).toEqual({ key: "my-key", link: true, ...named });
+  }
+  saveOff({ key: "k", visitor: true });
+  saidWithNames();
+  expect(offKey()).toEqual({ key: "k", visitor: true, ai: true });
+  saveKey(LINKED);
+  saidWithNames();
+  expect(savedKey()).toEqual({ ...LINKED, ai: true });
+});
 
 it("keeps the key of a phone that was stopped, and is the same phone again with a new link or the code", async () => {
   for (const [on, told] of [

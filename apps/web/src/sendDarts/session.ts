@@ -35,9 +35,10 @@ const APP = __KNURL_VERSION__.replace(/[^\w.-]/g, "-").slice(0, 40);
 /**
  * Why nothing goes to the server now. "offline": it tries again by itself. "closed": the link was stopped, or the time is
  * over. "full": no room on the server. "enough": for one session, or for one day. "refused": the server didn't take some
- * of them, such as an older version that runs for a while. Those stay here.
+ * of them, such as an older version that runs for a while. Those stay here. "held": somebody wanted to delete the session,
+ * and that didn't work.
  */
-export type Trouble = "offline" | "closed" | "full" | "enough" | "refused";
+export type Trouble = "offline" | "closed" | "full" | "enough" | "refused" | "held";
 export interface SendState {
   /** Null: none, or none any more. */
   session: KeptSession | null;
@@ -56,8 +57,6 @@ export interface SessionThere {
   until: number | null;
   places: string[];
   turns: number[];
-  /** An AI service was named before the yes. Absent from a server that knows nothing of it. */
-  ai?: boolean;
 }
 
 export interface Options {
@@ -108,7 +107,9 @@ export class SendDarts {
 
   private update(next: Partial<SendState>): void {
     this.state = { ...this.state, ...next };
-    this.state = { ...this.state, waiting: this.state.pictures.filter((p) => p.place !== null).length };
+    const waiting = this.state.pictures.filter((p) => p.place !== null).length;
+    this.state = { ...this.state, waiting };
+    if (this.state.session?.holds && waiting > 0 && !this.deleting) this.state.trouble = "held";
     for (const listener of this.listeners) listener();
   }
 
@@ -249,6 +250,10 @@ export class SendDarts {
   }
 
   /** With darts in them. */
+  /** The turns of which there is a picture that isn't sent yet. */
+  turnsHere = (): number[] => [
+    ...new Set(this.state.pictures.filter((p) => p.place === null && !p.empty).map((p) => p.turn)),
+  ];
   ofTurn = (turn: number): PictureLabel[] => this.state.pictures.filter((p) => p.turn === turn && !p.empty);
   emptyOf = (turn: number): PictureLabel[] => this.state.pictures.filter((p) => p.turn === turn && p.empty);
 
@@ -296,8 +301,18 @@ export class SendDarts {
     this.update({
       pictures: this.state.pictures.map((p) => ({ ...p, place: p.place ?? places.get(p.id) ?? null })),
     });
+    await this.sendAfterAll();
     await this.goTo("sent");
     this.next();
+  }
+
+  /** Somebody doesn't want to delete it any more. */
+  async sendAfterAll(): Promise<void> {
+    const { session } = this.state;
+    if (!session?.holds) return;
+    await this.keep({ ...session, holds: false });
+    this.update({ trouble: null });
+    this.tryAgain();
   }
 
   /** There is a connection again, or the page is back. */
@@ -318,7 +333,7 @@ export class SendDarts {
 
   private next(): void {
     const { session, pictures, trouble } = this.state;
-    if (!session || this.stopped || this.deleting || this.sending || this.timer !== undefined) return;
+    if (!session || session.holds || this.stopped || this.deleting || this.sending || this.timer !== undefined) return;
     if (trouble !== null && trouble !== "offline" && trouble !== "refused") return;
     const waiting = pictures.filter((p) => p.place !== null);
     const first = waiting.find((p) => !this.refused.has(p.id));
@@ -441,17 +456,19 @@ export class SendDarts {
 
   /**
    * From the server too. Fails with a TrainingError, and then all of it is still there, and here too: otherwise nobody could
-   * see what is left, or try again. Meanwhile nothing more goes. What was on its way then is refused by the server.
+   * see what is left, or try again. From then on nothing more goes, also not after a reload, until somebody says so. What was
+   * on its way is refused by the server once it's deleted.
    */
   async deleteSession(id: string, key: string): Promise<void> {
     const isThis = this.state.session?.id === id;
     this.deleting = isThis;
+    if (isThis && this.state.waiting > 0) await this.keep({ ...this.state.session!, holds: true });
     try {
       await askTraining({ key }, "POST", "/sessions/delete", { session: id });
       if (isThis) await this.end();
     } finally {
       this.deleting = false;
-      this.next();
+      this.update({});
     }
   }
 }

@@ -39,8 +39,8 @@ const change = (ai: Ai) =>
 
 type State =
   | { is: "opening" | "no-training" | "old-link" | "no-link" | "can-turn-on" | "on-a-pc" | "declined" }
-  /** It was on before: its user stopped it, or the owner of the server `removed` it. */
-  | { is: "off"; removed: boolean; visitor: boolean; left: Exclude<Left, "unknown"> }
+  /** It was on before: its user stopped it, or the owner of the server `removed` it. `named`: AI services were, before its yes. */
+  | { is: "off"; removed: boolean; visitor: boolean; named: boolean; left: Exclude<Left, "unknown"> }
   | { is: "deleted"; copies: boolean }
   /** `tooMany`: the server said no, because this phone asked too often. */
   | { is: "not-deleted"; tooMany?: boolean }
@@ -92,7 +92,7 @@ async function whenOff(off: OffKey): Promise<State> {
   const left = await leftOf(off);
   return left === "unknown"
     ? { is: "not-known" }
-    : { is: "off", removed: off.removed === true, visitor: off.visitor === true, left };
+    : { is: "off", removed: off.removed === true, visitor: off.visitor === true, named: off.ai === true, left };
 }
 
 /**
@@ -446,6 +446,7 @@ function IsOn({
 function IsOff({
   removed,
   visitor,
+  named,
   left,
   ai,
   home,
@@ -491,7 +492,7 @@ function IsOff({
           {copiesStay(ai)}
         </p>
       )}
-      {left === "nothing" && <p>Nothing from this phone is on the server any more.</p>}
+      {left === "nothing" && <p>Nothing from this phone is on the server any more.{named && ` ${copiesStay(ai)}`}</p>}
       {left === "no-answer" && (
         <Banner tone="bad">
           The server didn't answer, so this page can't tell whether anything from this phone is still there. Try again.

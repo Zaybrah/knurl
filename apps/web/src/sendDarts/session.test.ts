@@ -319,21 +319,43 @@ it("keeps what the server doesn't take, sends the rest, and tries it again when 
   ]);
 });
 
-it("forgets a session only once the server has deleted it, and sends nothing meanwhile", async () => {
-  const { s, session, cupboard } = await begun();
+it("says of which turns there is a picture that isn't sent", async () => {
+  const { session } = await begun();
+  await session.addOfTurn(1, picture());
+  await session.sendTurns();
+  await calm();
+  // Nobody threw in the third one, or nothing was seen of it.
+  for (const turn of [2, 3, 4]) await session.addEmpty(turn, picture());
+  for (const turn of [2, 2, 4]) await session.addOfTurn(turn, picture());
+  expect(session.turnsHere()).toEqual([2, 4]);
+});
+
+it("forgets a session only once the server has deleted it, and sends nothing after somebody wanted that", async () => {
+  const { s, session, cupboard, again } = await begun();
   const { id } = session.get().session!;
   await session.addOfTurn(1, picture());
+  s.says.push("offline");
+  await session.addPhoto("photo-1", picture());
+  await calm();
   s.delete("offline");
   const asks = session.deleteSession(id, "the-key");
-  await session.addPhoto("photo-1", picture());
-  expect(s.got).toEqual([]);
   await expect(asks).rejects.toThrow();
-  // All of it is still there, and goes on.
-  await calm();
+  // All of it is still there, and waits: also when there is a connection again.
+  session.tryAgain();
+  await vi.advanceTimersByTimeAsync(HOUR);
   expect([session.get().session?.id, cupboard.kept()?.id, session.ofTurn(1).length]).toEqual([id, id, 1]);
-  expect(s.got.map((p) => p.place)).toEqual(["photo-1"]);
+  expect([s.got, session.get().trouble]).toEqual([[], "held"]);
+  session.stop();
+  const next = again();
+  await next.open();
+  next.tryAgain();
+  await calm();
+  expect([s.got, next.get().trouble]).toEqual([[], "held"]);
+  await next.sendAfterAll();
+  await calm();
+  expect([s.got.map((p) => p.place), next.get().trouble]).toEqual([["photo-1"], null]);
   s.delete(204);
-  await session.deleteSession(id, "the-key");
+  await next.deleteSession(id, "the-key");
   expect([cupboard.pictures.size, cupboard.kept()]).toEqual([0, null]);
   expect(s.asked.at(-1)).toMatchObject({ path: "/sessions/delete", auth: "Bearer the-key", body: { session: id } });
 });

@@ -14,7 +14,7 @@ import { PHOTOS, SendDarts as Store, sessionsThere, type SessionThere } from "..
 import { cameraWasOn, Throwing } from "../sendDarts/Throwing";
 import { deleteQuestion, troubleText, untilText, whatOf, yesProblem } from "../sendDarts/words";
 import { fromCookie, keyForSession, tokenIn } from "../training/link";
-import { offKey, savedKey, sendsDarts } from "../training/phone";
+import { offKey, saidWithNames, savedKey, sendsDarts } from "../training/phone";
 import { askTraining, TrainingError, trainingExists } from "../training/trainingApi";
 import { copiesStay, toldWith, useWhoSees, type Ai } from "../training/whoSees";
 import { dartsUrl } from "./DartsLink";
@@ -159,7 +159,10 @@ export default function SendDarts() {
         "Have you sent this board before?",
         <Before
           key="before"
-          begin={(before) => store.begin(view.token, before, toldWith(ai))}
+          begin={async (before) => {
+            await store.begin(view.token, before, toldWith(ai));
+            if (ai !== null) saidWithNames();
+          }}
           onBegun={() => go({ is: "session" })}
           onClosed={() => go({ is: "closed" })}
         />,
@@ -240,8 +243,9 @@ function Asks({ token, ai, onYes, onNo }: { token: string; ai: Ai; onYes: () => 
         <summary>What is saved, who sees it and how long</summary>
         <ul>
           <li>
-            <b>Saved:</b> the photos of the empty board, a picture after each dart and sometimes when the light changes,
-            and where the camera says the darts are. Only the square around the board.
+            <b>Saved:</b> the photos of the empty board, a picture of it before each turn, a picture after each dart and
+            sometimes when the light changes, how large the camera's picture was, and where the camera says the darts
+            are. Only the square around the board.
           </li>
           <li>
             <b>Not saved:</b> video, sound, names, and the place where a photo was taken.
@@ -343,9 +347,9 @@ function Before({
 }
 
 function GoOn({ store, onGo, onStop }: { store: Store; onGo: () => void; onStop: () => void }) {
-  const { session, pictures } = useSyncExternalStore(store.subscribe, store.get);
+  const { session } = useSyncExternalStore(store.subscribe, store.get);
   const sent = whatOf(session!.sent);
-  const turns = new Set(pictures.filter((p) => p.turn > 0 && p.place === null && !p.empty).map((p) => p.turn)).size;
+  const turns = store.turnsHere().length;
   const ofTurns = `he pictures of ${turns} ${turns === 1 ? "turn" : "turns"}`;
   const isLate = useNow() > session!.takes;
   return (
@@ -589,7 +593,13 @@ function End({ store, ai, onOver, onDeleted }: Over) {
   return (
     <>
       <h1 className="phone-title" tabIndex={-1} ref={title}>
-        {!isSent ? "Sending your pictures" : what ? "Sent. Thank you" : "Nothing was sent"}
+        {trouble === "held"
+          ? "Not deleted yet"
+          : !isSent
+            ? "Sending your pictures"
+            : what
+              ? "Sent. Thank you"
+              : "Nothing was sent"}
       </h1>
       <p role="status">
         {trouble
@@ -599,6 +609,7 @@ function End({ store, ai, onOver, onDeleted }: Over) {
       {(trouble === "offline" || trouble === "refused") && (
         <Button onClick={() => store.tryAgain()}>Try again now</Button>
       )}
+      {trouble === "held" && <Button onClick={() => void store.sendAfterAll()}>Send the rest after all</Button>}
       {what && (
         <p>
           <b>{what.charAt(0).toUpperCase() + what.slice(1)}.</b>

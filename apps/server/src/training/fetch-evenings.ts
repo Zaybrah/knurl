@@ -54,6 +54,11 @@ interface Gone {
 /** What an evening was like when it was fetched. `line`: for summary.txt. */
 interface Fetched extends Pick<Listed, (typeof KEYS)[number] | "takenBack" | "phones" | "visitors"> {
   line: string;
+  /**
+   * Its lines say what an AI service may see. Absent for one from before that, which is fetched once more, and false when
+   * that couldn't be done.
+   */
+  ai?: boolean;
 }
 
 export interface Options {
@@ -116,6 +121,8 @@ export async function fetchEvenings(o: Options): Promise<void> {
   };
 
   const list = (await (await ask("")).json()) as {
+    /** Absent from a server that doesn't say what an AI service may see. */
+    ai?: string | null;
     evenings: Listed[];
     gone: Gone[];
     /** Of the owner. */
@@ -193,13 +200,14 @@ export async function fetchEvenings(o: Options): Promise<void> {
   for (const e of evenings) await each(when(e), () => setAside(e));
   const update = async (e: Listed) => {
     const had = state[e.id];
-    if (had && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
+    const saysAi = had?.ai !== undefined || list.ai === undefined;
+    if (had && saysAi && KEYS.every((key) => String(had[key]) === String(e[key]))) return;
     // Fewer than there should be: the server lost something, and what is here is worth more.
     const keep = async (had: Fetched) => {
       const [files, removed] = [had.files - (e.removed - had.removed), e.removed];
       const rest = await takeBack(folder, e.id, had, e.takenBack, say);
       const left = rest && (await toTestOnly(folder, e.id, rest, e.testOnly ? rest.phones : tests, say));
-      if (left) state[e.id] = { ...left, files, removed };
+      if (left) state[e.id] = { ...left, files, removed, ai: left.ai ?? false };
       else delete state[e.id];
       await save();
       if (!left) return;
@@ -229,6 +237,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
     const line = lineOf(when(e), files);
     const { testOnly, testPhones, files: count, removed, takenBack, phones, visitors, use } = e;
     state[e.id] = { version, testOnly, testPhones, files: count, removed, takenBack, phones, line };
+    if (list.ai !== undefined) state[e.id]!.ai = true;
     if (visitors) Object.assign(state[e.id]!, { visitors: true, use });
     // After each one: the next can fail.
     await save();
@@ -242,7 +251,7 @@ export async function fetchEvenings(o: Options): Promise<void> {
   await writeWhole(
     join(folder, "summary.txt"),
     `${Object.values(state)
-      .map((f) => f.line)
+      .map((f) => (f.ai ? f.line : `${f.line} · ${FOR_AI.no}: from before that was kept`))
       .sort()
       .join("\n")}\n`,
   );
