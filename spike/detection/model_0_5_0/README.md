@@ -2,7 +2,7 @@
 
 Everything to make [model 0.5.0](https://github.com/Zaybrah/knurl/releases/tag/model-v0.5.0) again: from the pictures to the 8 rounds that were measured, and how one was chosen. What the model can and can't do is in its model card.
 
-**You can repeat the pictures' recipes exactly. The training itself you can't repeat to the last bit,** and one file that you need isn't published. See [what you can't repeat](#what-you-cant-repeat) first.
+**You can repeat the pictures' recipes exactly. The training itself you can't repeat to the last bit.** See [what you can't repeat](#what-you-cant-repeat) first.
 
 ## What you need
 
@@ -10,7 +10,7 @@ Everything to make [model 0.5.0](https://github.com/Zaybrah/knurl/releases/tag/m
 - **Python 3.12.10** with the packages in `requirements-train.txt`. To choose the round on a PC without a card: `requirements-choose.txt`. How to install them is below.
 - **DeepDarts** ([IEEE DataPort](https://dx.doi.org/10.21227/05e7-xs69)): `labels.pkl` and its cropped photos, in `data` and `data/cropped_images/800`. **The folder `data` has to be inside the work folder** (`$w` below): the training looks for it there.
 - **103 photos of real boards.** They aren't in this repository. [photos.csv](https://github.com/Zaybrah/knurl/releases/download/model-v0.5.0/photos.csv) has the address of the 100 that the model learned from. The other 3, only for choosing the round, have their address in `photos/backs.json`: `striker-wall`, `striker-carpet` and `black-bull`.
-- **The checkpoint of model 0.4.0,** `ep79.pt`.
+- **The checkpoint of model 0.4.0,** where the training starts: [knurl-darts-0.4.0-training.pt](https://github.com/Zaybrah/knurl/releases/download/model-v0.4.0/knurl-darts-0.4.0-training.pt) (12.7 MB, CC BY-SA 4.0), SHA-256 `687004cfccb7dfc1185a124a68fbf0471c11c28c7c9145c9cc5814fb0df9fb9e`.
 
 ```powershell
 $w = '<work folder>'; $py = "$w\.venv\Scripts\python.exe"; $blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'; $m = 'model_0_5_0'
@@ -57,7 +57,7 @@ It starts from 0.4.0 and takes 80 rounds of 7,936 pictures. `run.json` has the s
 ```powershell
 & $py $m/guard_sets.py $m/run.json "$w\expect.json"                        # stops when a set isn't what it should be
 $r = Get-Content -Raw $m/run.json | ConvertFrom-Json
-& made_up/night.ps1 -Work $w -Python $py -Device cuda -Workers 6 -Init '<ep79.pt of 0.4.0>' -Run "$w\runs\s" `
+& made_up/night.ps1 -Work $w -Python $py -Device cuda -Workers 6 -Init '<knurl-darts-0.4.0-training.pt>' -Run "$w\runs\s" `
   -Name train3 -Boards 2250 -Pictures 30000 -Seed 7272 -MinPictures 10000 -TrainSeed 2 -GradCheckpoint `
   -Also $r.Also -EpochSize $r.EpochSize -MadeShare $r.MadeShare -BoardShare $r.BoardShare -BoardSets $r.BoardSets -UprightBoards `
   -Steady -NoChoose -ChooseAlso $r.ChooseAlso -RenderUntil '07:30' -TrainUntil '07:30' -KillAt '07:39' -MaxRounds 80 -MinutesPerRound 2.75
@@ -114,13 +114,13 @@ SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes**
 | `choose`               | `8632f34b1b38f4179c1e8945dc1b2f669f60dbb49796ff4c3b297dfee966f8ba` | yes                        |
 | `grey-choose`          | `f02045a806c5fd6b702f41056296634531baea846c81bdc13f40622604382a57` | yes                        |
 | `train`                | `3d4f63e507dcc8eaa2850fa8a40a5bed64474b8d773353cb70a5018f5ff7173d` | yes                        |
-| `train2`               | `b2703f80a9c3fad8b5e10cd35fdde52464f02848a5452db31cefafc02e30486f` | no                         |
-| `train3`               | `b51e8627ea63bc527ba63157f9759fa11fd81b907d1c84471720b5ba17d01d91` | no                         |
+| `train2`               | `b2703f80a9c3fad8b5e10cd35fdde52464f02848a5452db31cefafc02e30486f` | yes                        |
+| `train3`               | `b51e8627ea63bc527ba63157f9759fa11fd81b907d1c84471720b5ba17d01d91` | yes                        |
 | `real3`                | `e7b5e8d7a2eef9e143341a5bef2da020a2c7d6760ce3afb7e98f4de6c445f41c` | nothing to compare it with |
 | `side-choose`          | `65411838ea7b45f0fcad1dbffef886cdc2f92b01211d7ee0bda0de99fb1c470f` | nothing to compare it with |
 | `grey1`                | `7e21edab1c39c7143db553f388598f2d3d9f9db49f698c57167e854f7ae9b215` | nothing to compare it with |
 
-`labels.pkl` of DeepDarts: `1bbde9f5cbfa1d623884c86210154867f99d3589309cc062476884952ac4c935`. The checkpoint of 0.4.0: `687004cfccb7dfc1185a124a68fbf0471c11c28c7c9145c9cc5814fb0df9fb9e`.
+`labels.pkl` of DeepDarts: `1bbde9f5cbfa1d623884c86210154867f99d3589309cc062476884952ac4c935`.
 
 | Our 8 rounds | Checkpoint                                                         | `.onnx`                                                            |
 | ------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
@@ -137,7 +137,6 @@ SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes**
 
 ## What you can't repeat
 
-- **The start, without us.** The training starts from the checkpoint of 0.4.0. Only its `.onnx` is published, and that can't be trained further.
 - **The same weights.** The training runs in threads on a video card, so a second run gives slightly different numbers, also on the same PC. Expect a model that is about as good, and other rounds in the 8.
 - **The same pixels.** Blender draws a little differently on another card. That's why the recipes have checksums, and the pictures don't.
 - **The photos, if one disappears from its site.** We can't pass on the whole collection in this repository.
