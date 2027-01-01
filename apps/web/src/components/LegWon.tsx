@@ -28,7 +28,8 @@ export function LegWon({
   const nextStarter = (game.leg + 1) % players.length;
   const where = boards?.find((b) => b.board === game.log.config.boards?.[nextStarter]);
   return (
-    <div className="tv-won" style={{ gridTemplateColumns: "1fr" }}>
+    // With the legs of more players the button falls off a small TV.
+    <div className={`tv-won tv-won--list${players.length > 3 ? " is-full" : ""}`}>
       <section aria-label={`Leg ${game.leg + 1} won`}>
         <span className="tv-state">
           Leg {game.leg + 1} won{check && ` · ${CHECK_DARTS}`}

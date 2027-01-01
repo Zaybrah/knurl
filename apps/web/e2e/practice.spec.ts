@@ -350,6 +350,50 @@ test("the list at the end has everybody on a small TV, also with six players", a
   await ctx.close();
 });
 
+test("the screens after a leg and a match have all six on a small TV; with three the picture of the darts is there", async ({
+  browser,
+}) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const tv = await ctx.newPage();
+  const double = { segment: "D1", ...segmentCenter("D1") };
+  const over = () =>
+    tv.locator(".tv-won").evaluate((e) => Math.max(e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth));
+  const play = async (players: string[], legs = 2) => {
+    const code = await apiRoom(tv);
+    await tv.goto(`/r/${code}/scoreboard`);
+    await tv.evaluate(
+      async ([name, dart, players, legs]) => {
+        const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws`);
+        await new Promise((r) => (ws.onopen = r));
+        const say = (m: object) => ws.send(JSON.stringify(m));
+        say({ type: "hello", protocol: 4, room: name, role: "remote" });
+        say({ type: "game.start", config: { kind: "x01", players, startScore: 2, legs } });
+        say({ type: "throw", dart });
+        if (legs > 2) return;
+        // In the second leg Bartholomeus starts, and Ann is up after the others.
+        for (let i = 0; i < players.length; i++) say({ type: "takeout" });
+        say({ type: "throw", dart });
+      },
+      [code, double, players, legs] as const,
+    );
+  };
+  const six = ["Ann", "Bartholomeus", "Cas", "Maximiliaan van der Berg", "Dirk", "Eva"];
+  await play(six.slice(0, 3));
+  await expect(tv.getByText("Where the darts landed")).toBeVisible();
+  // Between two legs, with as many circles as there can be.
+  await play(six, 11);
+  await expect(tv.getByTestId("leg-winner")).toBeVisible();
+  expect(await over(), "between two legs").toBeLessThanOrEqual(0);
+  await play(six);
+  await expect(tv.getByTestId("winner")).toContainText("wins, 2 legs to 0");
+  await expect(tv.getByTestId(/^legs-/)).toHaveCount(6);
+  await expect(tv.getByText("Where the darts landed")).toHaveCount(0);
+  const name = tv.getByRole("cell", { name: six[3]! });
+  expect(await name.evaluate((e) => e.scrollWidth - e.clientWidth), "the whole name").toBeLessThanOrEqual(0);
+  expect(await over(), "at the end").toBeLessThanOrEqual(0);
+  await ctx.close();
+});
+
 test("the setup form with Practice fits a 320 px screen", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 320, height: 568 } });
   const remote = await ctx.newPage();
