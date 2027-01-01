@@ -102,7 +102,7 @@ With us none was out, and round 70 had the most: 1,538 right, 122 extra and 174 
 
 ## Checksums
 
-SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes** means that we made it again with only these files and got the checksum of what was used. **Nothing to compare it with** is what these files give on our PC now, without the checksum of then beside it. `side1` to `side5` and `wside1` to `wside5` aren't in the table: we didn't keep their checksums.
+SHA-256 of the recipes. When yours is the same, the scenes are the same. **Yes** means that we made it again with only these files and got the checksum of what was used. **Nothing to compare it with** is what these files give on our PC now, without the checksum of then beside it. `side1` to `side5` and `wside1` to `wside5` aren't in the table: we haven't compared those.
 
 | Recipe (`scenes.json`) | SHA-256                                                            | Made again                 |
 | ---------------------- | ------------------------------------------------------------------ | -------------------------- |
