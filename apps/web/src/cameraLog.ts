@@ -1,6 +1,6 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
 import type { Cause, GameCommand, ServerMessage } from "@knurl/protocol";
-import type { DetectorEvent, LeftOut } from "@knurl/protocol/detector";
+import type { DetectorEvent, LeftOut, PhonePlace } from "@knurl/protocol/detector";
 import type { LogLine } from "@knurl/protocol/training-log";
 import { isComputer, type Segment } from "@knurl/rules";
 import { browserStore, done } from "./browserStore";
@@ -24,12 +24,12 @@ export interface Pieces {
 }
 
 /** What it says about this app when it begins. */
-export type About = Pick<Extract<LogLine, { type: "start" }>, "version" | "model">;
+export type About = Pick<Extract<LogLine, { type: "start" }>, "version" | "model" | "inLine">;
 
 /** What a camera log is made of. */
 export type LogEvents = Pick<
   CameraLog,
-  "lostPage" | "frame" | "twenty" | "saw" | "leftOut" | "light" | "sent" | "received"
+  "lostPage" | "frame" | "twenty" | "saw" | "leftOut" | "told" | "light" | "sent" | "received"
 >;
 
 /** The same for the log that someone keeps on this phone, and for the one that goes to the server. */
@@ -39,6 +39,7 @@ export const bothLogs = (a: LogEvents, b: LogEvents | undefined): LogEvents => (
   twenty: (...e) => (a.twenty(...e), b?.twenty(...e)),
   saw: (...e) => (a.saw(...e), b?.saw(...e)),
   leftOut: (e) => (a.leftOut(e), b?.leftOut(e)),
+  told: (...e) => (a.told(...e), b?.told(...e)),
   light: (...e) => (a.light(...e), b?.light(...e)),
   sent: (...e) => (a.sent(...e), b?.sent(...e)),
   received: (m) => (a.received(m), b?.received(m)),
@@ -147,6 +148,8 @@ export class CameraLog {
   private camera = "";
   /** Where the board is in the picture, as last written. */
   private board: { x: number; y: number }[] = [];
+  /** Where the phone is, as last written. Absent: not since the last `camera`. */
+  private phone: PhonePlace | null | undefined;
   /** How much was written since then. */
   private sinceCamera = 0;
   private about: About = {};
@@ -221,7 +224,7 @@ export class CameraLog {
 
   /**
    * `sizes`: what the camera says about its picture. Only asked when it is written down. `anew`: ONNX Runtime broke, and
-   * was loaded anew. `runs`: which build of it.
+   * was loaded anew. `runs`: which build of it. `phone`: where the phone is, the same object for as long as that stays so.
    */
   frame(
     r: DetectionResult,
@@ -230,6 +233,7 @@ export class CameraLog {
     sizes: () => { now: PictureSize | null; most: PictureSize | null } = () => ({ now: null, most: null }),
     anew = false,
     runs?: Runs,
+    phone?: PhonePlace | null,
   ): void {
     if (!this.state.recording) return;
     // The model has no other ones.
@@ -252,6 +256,7 @@ export class CameraLog {
         why,
       });
       this.board = [];
+      this.phone = undefined;
       this.sinceCamera = 0;
     }
     this.camera = camera;
@@ -265,6 +270,11 @@ export class CameraLog {
         type: "board",
         points: this.board.map((p): [number, number] => [Math.round(p.x), Math.round(p.y)]),
       });
+    }
+    // Before the look itself, so that whoever plays it back knows it in time.
+    if (phone !== undefined && phone !== this.phone) {
+      this.phone = phone;
+      this.write({ type: "phone", ...(phone && { at: [phone.x, phone.y, phone.z] as [number, number, number] }) });
     }
     const tips = (darts: DetectionResult["darts"]) =>
       darts.map((d): LoggedTip => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
@@ -330,12 +340,21 @@ export class CameraLog {
   }
 
   /** The frames have every tip that the model gave. This says which of them didn't count, and because of which one. */
-  leftOut({ dart, instead }: LeftOut): void {
+  leftOut({ dart, instead, inLine }: LeftOut): void {
     const rounded = ({ segment, x, y, confidence }: LeftOut["dart"]): LoggedDart => ({
       segment: segment as Segment,
       ...{ x: round(x, 1), y: round(y, 1), confidence: round(confidence, 3) },
     });
-    this.write({ type: "left-out", dart: rounded(dart), ...(instead && { instead: rounded(instead) }) });
+    this.write({
+      ...{ type: "left-out", dart: rounded(dart) },
+      ...(instead && { instead: rounded(instead) }),
+      ...(inLine && { inLine }),
+    });
+  }
+
+  /** What the page told the camera's own count, so that somebody can play this back as the page did. */
+  told(what: LineOf<"told">["what"], { early = false, landing = false } = {}): void {
+    this.write({ type: "told", what, ...(early && { early }), ...(landing && { landing }) });
   }
 
   sent(c: QueuedCommand): void {

@@ -69,6 +69,11 @@ const LINES = [
   },
   { t: 1011, type: "stop" },
   { t: 1012, type: "light", light: 171.5, dark: 32.1, noise: 2.4 },
+  { t: 1013, type: "start", format: 2, inLine: false },
+  { t: 1014, type: "phone", at: [720, 360, 940] },
+  { t: 1015, type: "phone" },
+  { t: 1016, type: "left-out", dart: { segment: "S5" }, instead: { segment: "T20" }, inLine: true },
+  { t: 1017, type: "told", what: "over", early: true, landing: true },
 ];
 const textOf = (lines: object[]) => lines.map((l) => JSON.stringify(l) + "\n").join("");
 

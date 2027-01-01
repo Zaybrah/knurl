@@ -1,5 +1,5 @@
 import type { DetectionResult } from "@knurl/detector-onnx";
-import { manualDetector, type DetectorEvent } from "@knurl/protocol/detector";
+import { manualDetector, type DetectorEvent, type PhonePlace } from "@knurl/protocol/detector";
 import type { ServerMessage } from "@knurl/protocol";
 import { DARTS_PER_TURN, isSegment, type Dart } from "@knurl/rules";
 import { Board, Button, DartSlots } from "@knurl/ui";
@@ -264,12 +264,12 @@ export function Camera({ code }: { code: string }) {
     () =>
       cameraModelDetector(
         modelViews.emptyBoard,
-        drawingLast<[DetectionResult, HTMLVideoElement, CanvasImageSource | null, boolean]>(
-          (result, video, _frame, counts) => {
+        drawingLast<[DetectionResult, HTMLVideoElement, CanvasImageSource | null, boolean, (PhonePlace | null)?]>(
+          (result, video, _frame, counts, phone) => {
             if (counts) emptyFirst.look(result);
             const { width, height } = result.frame;
             const sizes = () => ({ now: sizeNow(video), most: sizeAtMost(video) });
-            logs.frame(result, width, height, sizes, model.wasLoadedAnew(), model.runs());
+            logs.frame(result, width, height, sizes, model.wasLoadedAnew(), model.runs(), phone);
           },
           (result, video, frame, counts) => {
             drawn.seen(result, result.frame, video.clientWidth / result.frame.width);
@@ -400,9 +400,19 @@ export function Camera({ code }: { code: string }) {
     drawingFailed,
     training,
   ]);
+  /** What the model hears, in the log. */
+  const told = useMemo(
+    () => ({
+      visitOver: (early?: boolean, landing?: boolean) => logs.told("over", { early, landing }),
+      visitBack: () => logs.told("back"),
+      touched: () => logs.told("touched"),
+      newGame: () => logs.told("new-game"),
+    }),
+    [logs],
+  );
   useEffect(
-    () => ends.follow(model, emptyFirst, drawn, countedVisit, viewGoesOn),
-    [ends, model, emptyFirst, drawn, countedVisit, viewGoesOn],
+    () => ends.follow(model, emptyFirst, drawn, countedVisit, viewGoesOn, told),
+    [ends, model, emptyFirst, drawn, countedVisit, viewGoesOn, told],
   );
   // Stopped, or the camera is off: keep no picture. This runs after the detector has let go of its own.
   const looking = useModel && video !== null;

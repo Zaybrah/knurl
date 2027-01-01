@@ -71,6 +71,8 @@ export interface Detector<Video = unknown> {
    * and the visit has room for one more.
    */
   noDart?(dart: DetectedDart): void;
+  /** A person tapped, corrected or undid something in the visit that is on now: what is new from here on isn't judged as strictly. */
+  touched?(): void;
   /**
    * How many darts it may report in one visit from now on. While people throw for the bull that is one more than belongs
    * there: with one too many, something was no dart, or somebody threw twice.
@@ -84,6 +86,13 @@ export interface FrameDart {
   boardY: number;
   segment: string;
   confidence: number;
+}
+
+/** Where the camera is, in mm from the bull: x to the right, y up and z out of the board, towards the player. */
+export interface PhonePlace {
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface FrameResult {
@@ -102,6 +111,10 @@ export interface FrameResult {
   after?: "gap" | "again";
   /** Since the last frame the phone or the board was put somewhere else. */
   moved?: true;
+  /** Where the phone is. Absent: not known, for example because the points of the board don't fit together. */
+  phone?: PhonePlace;
+  /** Something in `others` was left out of `darts` though it can be a dart. So however empty it looks, the darts aren't out. */
+  stillIn?: true;
 }
 
 /** A stateless model that finds the board and dart tips in one frame. */

@@ -35,6 +35,54 @@ it("clears the count at a Next or a total on another device, and at Darts out he
   expect(calls()).toBe("over");
 });
 
+it("says when a person touched the turn that is on, and not for a camera or an earlier turn", () => {
+  const calls: string[] = [];
+  const ends = visitEnds();
+  ends.follow({
+    visitOver: () => calls.push("over"),
+    visitBack: () => calls.push("back"),
+    noDart: () => calls.push("no dart"),
+    touched: () => calls.push("touched"),
+  });
+  const after = (turn: number, command: object, role = "remote", more: object = {}) => {
+    const m = state(turn, "", role) as Extract<ServerMessage, { type: "state" }>;
+    const game = { ...m.game, turns: [[]] };
+    ends.received({ ...m, game, cause: { ...m.cause, command, ...more } } as unknown as ServerMessage);
+    return calls.splice(0).join();
+  };
+  after(3, { type: "game.start" });
+  expect(after(3, { type: "throw", source: "manual" })).toBe("touched");
+  expect(after(3, { type: "throw", source: "knurl-onnx" }, "camera")).toBe("");
+  expect(after(3, { type: "correct", turn: 3 })).toBe("touched");
+  expect(after(3, { type: "correct", turn: 2 })).toBe("");
+  expect(after(3, { type: "correct", turn: 3, source: "knurl-onnx" }, "camera")).toBe("");
+  // Somebody pressed it on the camera's own page.
+  expect(after(3, { type: "correct", turn: 3, source: "manual" }, "camera")).toBe("touched");
+  expect(after(3, { type: "undo" }, "remote", { noDart: { segment: "S5" } })).toBe("no dart,touched");
+  // A total that ends the turn isn't about the next one.
+  expect(after(4, { type: "visit" })).toBe("over");
+  expect(after(4, { type: "visit" })).toBe("touched");
+  expect(after(3, { type: "undo" })).toBe("back,touched");
+  expect(after(4, { type: "takeout" })).toBe("over");
+});
+
+it("doesn't say so in the turn of the other home", () => {
+  const calls: string[] = [];
+  const ends = visitEnds();
+  ends.follow({ visitOver: () => {}, visitBack: () => {}, touched: () => calls.push("touched") });
+  ends.received({ type: "welcome", clientId: "me", board: 1 } as unknown as ServerMessage);
+  const after = (player: number) => {
+    const m = state(3 + player, "", "remote") as Extract<ServerMessage, { type: "state" }>;
+    const summary = { turnIndex: 3 + player, currentPlayer: player };
+    const game = { ...m.game, config: { kind: "x01", boards: [1, 2] }, summary };
+    const cause = { command: { type: "throw", source: "manual" }, by: { clientId: "c", role: "remote" } };
+    ends.received({ ...m, game, cause } as unknown as ServerMessage);
+    return calls.splice(0).length;
+  };
+  after(0);
+  expect([after(0), after(1), after(1)]).toEqual([1, 0, 0]);
+});
+
 it("leaves the count alone when a camera saw the darts come out, or without knowing who it was", () => {
   const { ends, calls } = setUp();
   ends.received(state(1, "takeout", "camera"));

@@ -495,7 +495,7 @@ test("a saved camera log of two games has nothing in it to look up the games, th
         next = resolve;
         ws.send(JSON.stringify(m));
       });
-    await send({ type: "hello", protocol: 4, room: roomCode, role: "remote", name: "Zoes phone" });
+    await send({ type: "hello", protocol: 4, room: roomCode, role: "remote", name: "Zoes tablet" });
     await send({ type: "takeout", id: "zoe-1", op: "zoe-1" });
     await send({ type: "game.start", id: "zoe-2", config: { kind: "x01", players: ["Zoe", "Bob"], startScore: 301 } });
     const at = (darts: number) => ({ game: last!.id, turn: 0, darts });
@@ -525,7 +525,7 @@ test("a saved camera log of two games has nothing in it to look up the games, th
   for (const type of ["throw", "takeout", "game.start", "correct"]) expect(causes).toContain(type);
   expect(lines.flatMap((l) => l.cause?.source ?? [])).toContain("other");
 
-  for (const secret of [...games, "Zoe", "Zoes phone", "zoe-3", "Bob", "Ann"]) expect([...secrets]).toContain(secret);
+  for (const secret of [...games, "Zoe", "Zoes tablet", "zoe-3", "Bob", "Ann"]) expect([...secrets]).toContain(secret);
   // As a whole word: a name of a few letters can be a part of another word.
   const words = new Set(text.match(/[\w-]+/g));
   for (const secret of secrets) for (const word of secret.split(/\s+/)) expect(words).not.toContain(word);

@@ -655,6 +655,48 @@ it("records which tip didn't count, because of which one, and that it counts aft
   ]);
 });
 
+it("records where the phone is before the look that says so, once for each place, and again after the camera", async () => {
+  const log = new CameraLog(memory().pieces, () => 5000);
+  const at = { x: 720, y: 360, z: 940 };
+  const look = (phone?: typeof at | null, width = 1920) =>
+    log.frame(seen([0, -102, "T20", 0.9]), width, 1080, undefined, false, undefined, phone);
+  look(at);
+  log.start({ inLine: true });
+  // A look without the board says nothing about it.
+  look();
+  look(null);
+  look(null);
+  look(at);
+  look(at);
+  look();
+  look(at);
+  look({ ...at, x: 400 });
+  look({ ...at, x: 400 }, 1280);
+  const all = await lines(log);
+  expect(all[0]).toMatchObject({ type: "start", inLine: true });
+  expect(all.slice(1).map((l) => (l.type === "phone" ? (l.at ?? "not known") : l.type))).toEqual([
+    ...["camera", "board", "frame", "not known", "frame", "frame"],
+    ...[[720, 360, 940], "frame", "frame", "frame", "frame"],
+    ...[[400, 360, 940], "frame", "camera", "board", [400, 360, 940], "frame"],
+  ]);
+});
+
+it("records what the page told the count, and which tip lay in line", async () => {
+  const log = new CameraLog(memory().pieces, () => 5000);
+  log.start({});
+  log.told("over", { early: true });
+  log.told("over");
+  log.told("touched");
+  const dart = { segment: "S5", x: -20, y: -101, confidence: 0.55 };
+  log.leftOut({ dart, instead: { segment: "T20", x: 0, y: -103, confidence: 0.8 }, inLine: true });
+  expect((await lines(log)).slice(1)).toMatchObject([
+    { type: "told", what: "over", early: true },
+    { t: 5000, type: "told", what: "over" },
+    { type: "told", what: "touched" },
+    { type: "left-out", inLine: true },
+  ]);
+});
+
 it("records once that the last page ended without a goodbye, also when recording begins later", async () => {
   const lost = { after: 22_800.4, doing: "looking", looks: 190, ago: 612.7, soon: 2 } as const;
   const line = { t: 5000, type: "lost", after: 22_800, doing: "looking", looks: 190, ago: 613, soon: 2 };
@@ -705,15 +747,16 @@ it("writes the same in the log on this phone and in the one that goes to the ser
   both.twenty({ said: "20", slant: 1 });
   both.saw({ type: "takeout" }, true);
   both.leftOut({ dart: { segment: "S1", x: 18, y: -128, confidence: 0.4 } });
+  both.told("back");
   both.light({ light: 170, dark: 30, noise: 2 });
   both.sent({ type: "takeout", id: "o1", op: "o1", expect: { game: "g1", turn: 3, darts: 3 } });
   both.received({ type: "ack", op: "o1" });
   const all = await lines(a);
   expect(all.map((l) => l.type)).toEqual([
-    ...["start", "lost", "camera", "board", "frame", "twenty", "saw", "left-out", "light", "sent", "answer"],
+    ...["start", "lost", "camera", "board", "frame", "twenty", "saw", "left-out", "told", "light", "sent", "answer"],
   ]);
   expect(await lines(b)).toEqual(all);
   // Without a phone that sends it.
   bothLogs(a, undefined).light({ light: 1, dark: 1, noise: 1 });
-  expect(await lines(a)).toHaveLength(12);
+  expect(await lines(a)).toHaveLength(13);
 });

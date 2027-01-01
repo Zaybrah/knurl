@@ -59,7 +59,12 @@ const line = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
  * put a name or a room code on the server. A new field in the log has to be added here too: a test of the page says so.
  */
 export const LogLineSchema = z.discriminatedUnion("type", [
-  line("start", { format: count, version: AppVersionSchema.optional(), model: ModelFileSchema.optional() }),
+  line("start", {
+    format: count,
+    version: AppVersionSchema.optional(),
+    model: ModelFileSchema.optional(),
+    inLine: flag.optional(),
+  }),
   line("stop", {}),
   /** The last camera page on this phone ended without being closed or put away. */
   line("lost", {
@@ -82,6 +87,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     },
   }),
   line("board", { points: z.array(point).length(4) }),
+  /** Where the phone is, in mm from the bull (see PhonePlace). Without `at` it isn't known. */
+  line("phone", { at: z.tuple([n, n, n]).optional() }),
   line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
   line("twenty", {
     ...{
@@ -113,7 +120,12 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     counts: flag,
   }),
   /** A tip that doesn't count because `instead` came into view with it. Without `instead` it counts after all. */
-  line("left-out", { dart, instead: dart.optional() }),
+  line("left-out", { dart, instead: dart.optional(), inLine: z.literal(true).optional() }),
+  /** What the page told the camera's own count (see visitEnds.ts in the web app). */
+  line("told", {
+    what: z.enum(["over", "back", "touched", "new-game"]),
+    ...{ early: z.literal(true).optional(), landing: z.literal(true).optional() },
+  }),
   line("light", { light: n, dark: n, noise: n }),
   line("sent", {
     ...{ what: z.enum(["throw", "takeout"]), op, dart: dart.optional(), source },

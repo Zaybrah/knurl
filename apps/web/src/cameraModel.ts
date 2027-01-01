@@ -7,8 +7,15 @@ import {
   runOf,
   slantOf,
   startIn,
+  SteadyPlace,
 } from "@knurl/detector-onnx";
-import { fromFrameDetector, type DetectedDart, type Detector, type LeftOut } from "@knurl/protocol/detector";
+import {
+  fromFrameDetector,
+  type DetectedDart,
+  type Detector,
+  type LeftOut,
+  type PhonePlace,
+} from "@knurl/protocol/detector";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
@@ -125,9 +132,11 @@ export const extraCheck = (): ExtraCheck =>
   );
 
 export interface CameraModelDetector extends Detector<HTMLVideoElement> {
-  visitOver: (early?: boolean) => void;
+  visitOver: (early?: boolean, landing?: boolean) => void;
   visitBack: () => void;
   noDart: (dart: DetectedDart) => void;
+  /** A person changed something in the turn that is on now. */
+  touched: () => void;
   /** A new game began: what is in the board is from before it. */
   newGame: () => void;
   roomFor: (darts: number) => void;
@@ -174,14 +183,21 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * so pages that never use it don't pay for them, and they stay loaded for later starts. `onEmptyBoard` is called
  * when it sees the board without darts for a few frames, `onFrame` with everything it found in each frame of the video,
  * and that frame itself, for as long as the call lasts and until the events that follow from it. `counts`: false while
- * it isn't sure where the 20 is (see Twenty). `onPicture` is called when the picture is taken that it looks at: the game
+ * it isn't sure where the 20 is (see Twenty). `phone`: where the phone is, null when that isn't known. Absent for a look
+ * that says nothing about it. `onPicture` is called when the picture is taken that it looks at: the game
  * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts). `extra`: checks the 20. Without
  * it only a person can say that it is right. `between`: no turn is going on, so people can be asked something.
  * `onLeftOut`: see fromFrameDetector.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
-  onFrame: (result: DetectionResult, video: HTMLVideoElement, frame: CanvasImageSource | null, counts: boolean) => void,
+  onFrame: (
+    result: DetectionResult,
+    video: HTMLVideoElement,
+    frame: CanvasImageSource | null,
+    counts: boolean,
+    phone?: PhonePlace | null,
+  ) => void,
   onPicture: () => void,
   twenty: Twenty = new Twenty(),
   board: () => BoardChoice = () => "any",
@@ -200,6 +216,7 @@ export function cameraModelDetector(
   let step = "";
   let isAnew = false;
   let most: number | null = null;
+  const steady = new SteadyPlace();
   /** Whether the look counts now. It never does without an answer. */
   const checkTwenty = async (
     by: ModelDetector,
@@ -383,18 +400,24 @@ export function cameraModelDetector(
             if (twenty.wasAsked() || says === "check") extra?.close();
             else void checkBeside(loaded, r, stopped);
           }
+          // While it isn't sure of the 20, the points can be on other wires, and then the phone would seem to be elsewhere.
+          const isSeen = counts && r.boardFound;
+          const goes = isSeen ? twenty.goesOn() : "on";
+          const moved = isSeen && twenty.hasMoved();
+          if (moved || goes === "again") steady.forget();
+          const phone = isSeen ? steady.seen(r.calibration, r.frame, performance.now()) : undefined;
           lastFrame = Date.now();
           looked++;
-          onFrame(r, video, loaded.lookedAt, counts);
+          onFrame(r, video, loaded.lookedAt, counts, phone);
           if (!counts) return null;
           emptyFrames = looksEmpty(r) ? emptyFrames + 1 : 0;
           if (emptyFrames >= EMPTY_FRAMES) onEmptyBoard();
           const tips = (darts: DetectionResult["darts"]) =>
             darts.map(({ boardX, boardY, segment, confidence }) => ({ boardX, boardY, segment, confidence }));
-          const goes = r.boardFound ? twenty.goesOn() : "on";
           const more = {
             ...(goes !== "on" && { after: goes }),
-            ...(r.boardFound && twenty.hasMoved() && { moved: true as const }),
+            ...(moved && { moved: true as const }),
+            ...(phone && { phone }),
           };
           return { boardFound: r.boardFound, darts: tips(r.darts), others: tips(r.others), ...more };
         },
@@ -424,6 +447,7 @@ export function cameraModelDetector(
       if (!knurlSameTwenty && twenty.isUnknown()) extra?.prepare(model!.backend as Backend);
       // Somebody may have moved the phone.
       model?.resetCrop();
+      steady.forget();
       if (most !== null) inner.roomFor?.(most);
       await inner.start(ctx);
     },
@@ -431,9 +455,10 @@ export function cameraModelDetector(
       extra?.close();
       return inner?.stop() ?? Promise.resolve();
     },
-    visitOver: (early) => inner?.visitOver?.(early),
+    visitOver: (early, landing) => inner?.visitOver?.(early, landing),
     visitBack: () => inner?.visitBack?.(),
     noDart: (dart) => inner?.noDart?.(dart),
+    touched: () => inner?.touched?.(),
     newGame: () => inner?.visitOver?.(),
     roomFor: (darts) => {
       most = darts;
