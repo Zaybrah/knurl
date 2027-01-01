@@ -27,7 +27,7 @@ Work in progress towards the first playable version. Local play works: rooms joi
 Tapping the board always works. Scoring with the phone's camera is an experiment that you can try, and it isn't good enough yet to rely on:
 
 - **On 27 photos of a real board that it wasn't trained on, it got about 4 in 5 darts right, but it made a mistake in about half of the turns.** That is 61 of 74 darts right, 4 darts that weren't there, and a mistake in 13 of 26 turns. The model before it got 60, 7 and 12. Those photos were taken by hand, of three darts at once. It is one board, so yours can do better or worse.
-- **On pictures that a phone on a stand saved in two games at that same board, it got 263 of 286 darts right, and saw 26 that weren't there.** The model before it got 257 and 40. That was measured afterwards, and not during a game, so check every turn.
+- **On pictures that a phone on a stand saved in two games at that same board, it got 263 of 282 darts right, and saw 20 that weren't there.** The model before it got 257 and 34. That was measured afterwards, and not during a game, so check every turn.
 - **On photos of 14 other real boards, with made-up darts, it got about 7 in 10 darts right.** The model before it got a few less, and saw nearly twice as many that weren't there.
 - **Darts close together are still hard.** Within a centimetre of another one, you often have to tap a dart in yourself.
 - **On its test photos it gets 96% right,** but those are of boards it was trained on. Pictures of more real boards would help.
