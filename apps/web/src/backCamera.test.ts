@@ -295,7 +295,8 @@ it("stops with choosing when the page doesn't want a camera any more, and closes
     await vi.advanceTimersByTimeAsync(30_000);
     expect([p.asked.length, [...p.on]], String(after)).toEqual([asked, []]);
   }
-  // The newer one goes on by itself.
+  // The newer one goes on by itself. The last round above had found out that the main one doesn't open.
+  kept.clear();
   const p = phone([WIDE, MAIN], 0);
   const old = new AbortController();
   const older = openBackCamera(true, old.signal).catch((e: unknown) => e);
