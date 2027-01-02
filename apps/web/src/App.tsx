@@ -21,6 +21,7 @@ const Training = lazy(() => import("./screens/Training"));
 const TrainingPhone = lazy(() => import("./screens/TrainingPhone"));
 const CameraTest = lazy(() => import("./screens/CameraTest"));
 const SpeedTest = lazy(() => import("./screens/SpeedTest"));
+const ComputerTest = lazy(() => import("./screens/ComputerTest"));
 const SendDarts = lazy(() => import("./screens/SendDarts"));
 
 export function App() {
@@ -62,6 +63,13 @@ export function App() {
         {() => (
           <Suspense fallback={<main className="phone" aria-busy="true" />}>
             <SpeedTest />
+          </Suspense>
+        )}
+      </Route>
+      <Route path="/computer-test">
+        {() => (
+          <Suspense fallback={<main className="phone" aria-busy="true" />}>
+            <ComputerTest />
           </Suspense>
         )}
       </Route>
