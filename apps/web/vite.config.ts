@@ -118,7 +118,8 @@ export default defineConfig({
           ...["assets/speedTest*", "assets/ComputerTest*", "assets/computer-*", "assets/trial-*"],
         ],
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/],
+        // The page at /speed-test has headers of its own (MORE_CORES in the server), and the one that is kept doesn't.
+        navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/, /^\/speed-test/],
       },
     }),
   ],

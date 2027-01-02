@@ -1,6 +1,6 @@
 import { runOf, startIn } from "@knurl/detector-onnx";
 import { aboutPhone } from "./aboutPhone";
-import { currentRuns, loadRuntime, settleBuild } from "./onnxRuntime";
+import { currentRuns, keptFile, loadRuntime, settleBuild } from "./onnxRuntime";
 
 /**
  * /speed-test: how long a look takes with the network of now and with two larger ones, in full and in half precision. Each in
@@ -13,18 +13,37 @@ export interface Network {
   /** In the folder of trial models on the server, with random weights. One that is made anew gets a number of its own. */
   file: string;
   mb: number;
+  /** On the processor, with so many cores of it. */
+  cores?: number;
 }
-/** From small to large, and the lighter one of each size first: a phone that is short of memory closes the page. */
-export const NETWORKS: readonly Network[] = (
-  [
-    ["Now", 6, 12],
-    ["Middle", 23, 45],
-    ["Large", 48, 96],
-  ] as const
-).flatMap(([name, half, full], i) => [
-  { name: `${name}, half`, half: true, file: `knurl-darts-0.0.${901 + 2 * i}.onnx`, mb: half },
-  { name: `${name}, full`, half: false, file: `knurl-darts-0.0.${902 + 2 * i}.onnx`, mb: full },
-]);
+/** In half precision and in full: the lighter one first, because a phone that is short of memory closes the page. */
+const both = (name: string, nth: number, half: number, full: number): Network[] => [
+  { name: `${name}, half`, half: true, file: `knurl-darts-0.0.${nth}.onnx`, mb: half },
+  { name: `${name}, full`, half: false, file: `knurl-darts-0.0.${nth + 1}.onnx`, mb: full },
+];
+const NOW = both("Now", 901, 6, 12);
+/** EfficientNet-B2. */
+const B2 = both("B2", 907, 15, 29);
+/** From small to large. */
+export const NETWORKS: readonly Network[] = [...NOW, ...B2, ...both("Large", 905, 48, 96)];
+/** It isn't measured any more, but a device can still show what it took. */
+const BEFORE = both("Middle", 903, 23, 45);
+
+/**
+ * Only a part of it, with `?b2` or `?cores` in the address. "b2": for who measured the others already. "cores": what the one
+ * of now does on the processor. The camera page uses one core of that.
+ */
+const LISTS = {
+  b2: [...NOW, ...B2],
+  cores: [1, 2, 4].map((cores): Network => ({ ...NOW[1]!, name: cores === 1 ? "1 core" : `${cores} cores`, cores })),
+};
+export type List = keyof typeof LISTS;
+export const askedList = (): List | undefined => {
+  const asked = new URLSearchParams(location.search);
+  return (Object.keys(LISTS) as List[]).find((list) => asked.has(list));
+};
+/** The same file can be there more than once. */
+const idOf = ({ file, cores }: Network) => (cores ? `${file}#${cores}` : file);
 
 export type Result =
   /** In ms. `middle` and `slow`: the middle one and the slowest 1 in 10 of so many looks. `start`: with its first look. */
@@ -39,13 +58,17 @@ export interface Device {
   half: boolean;
   chip: string;
   build: string;
+  /** What it measures, when that isn't all of it. */
+  list?: List;
+  /** How many it has, when it measures those. */
+  cores?: number;
 }
 
 export interface SpeedState {
   /** When it last wrote something down. */
   at: number;
   device: Device;
-  /** The files, in their order. The last is the first one again: on a warm phone it's slower. */
+  /** See idOf, in their order. The last is the first one again: on a warm phone it's slower. */
   steps: string[];
   results: Result[];
   /** It goes on by itself after a load. */
@@ -55,16 +78,18 @@ export interface SpeedState {
 }
 
 /** What this device can run. */
-export const networksFor = ({ half }: Pick<Device, "half">): Network[] => NETWORKS.filter((n) => half || !n.half);
-export const networkOf = (file: string): Network => NETWORKS.find((n) => n.file === file)!;
-export const megabytesFor = (device: Pick<Device, "half">): number => {
+export const networksFor = ({ half, list }: Pick<Device, "half" | "list">): Network[] =>
+  (list ? LISTS[list] : NETWORKS).filter((n) => half || !n.half);
+const networkOf = (id: string): Network | undefined =>
+  [...NETWORKS, ...BEFORE, ...LISTS.cores].find((n) => idOf(n) === id);
+export const megabytesFor = (device: Pick<Device, "half" | "list">): number => {
   const all = networksFor(device);
   return [...all, all[0]!].reduce((sum, n) => sum + n.mb, 0);
 };
 
 export function begin(device: Device, now: number): SpeedState {
-  const files = networksFor(device).map((n) => n.file);
-  return { at: now, device, steps: [...files, files[0]!], results: [], isOn: true, isBusy: false };
+  const all = networksFor(device).map(idOf);
+  return { at: now, device, steps: [...all, all[0]!], results: [], isOn: true, isBusy: false };
 }
 /** The next one begins. Written down before that, so that the next page knows it when this one is closed. */
 export const busy = (s: SpeedState, now: number): SpeedState => ({ ...s, at: now, isBusy: true });
@@ -89,7 +114,7 @@ export function kept(): SpeedState | null {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "null") as SpeedState | null;
     // Of another version of this page.
-    return s?.steps.every((file) => NETWORKS.some((n) => n.file === file)) ? s : null;
+    return s?.steps.every(networkOf) ? s : null;
   } catch {
     return null;
   }
@@ -114,15 +139,15 @@ export function resultText(r: Result | undefined): string {
   return r.is === "closed" ? "the page was closed" : "no answer";
 }
 export const stepName = ({ steps }: SpeedState, i: number): string =>
-  networkOf(steps[i]!).name + (i === steps.length - 1 ? ", again" : "");
+  networkOf(steps[i]!)!.name + (i === steps.length - 1 ? ", again" : "");
 
 /** All of it, to read out or to copy. */
 export function reportOf(s: SpeedState): string {
-  const { name, webgpu, half, chip, build } = s.device;
+  const { name, webgpu, half, chip, build, cores } = s.device;
   return [
     `Knurl speed test, ${new Date(s.at).toISOString().slice(0, 16).replace("T", " ")} UTC`,
     name,
-    `WebGPU: ${webgpu ? `yes${chip && ` (${chip})`}` : "no, on the processor"} · half precision: ${half ? "yes" : "no"} · ONNX Runtime: ${build}`,
+    `WebGPU: ${webgpu ? `yes${chip && ` (${chip})`}` : "no, on the processor"} · half precision: ${half ? "yes" : "no"} · ONNX Runtime: ${build}${cores ? ` · cores: ${cores}` : ""}`,
     ...s.steps.map((_, i) => {
       const r = s.results[i];
       const more = r?.is === "ok" ? ` (${r.looks} looks, start ${(r.start / 1000).toFixed(1)} s)` : "";
@@ -138,6 +163,7 @@ interface Adapter {
 export async function deviceNow(): Promise<Device> {
   settleBuild();
   const { build } = currentRuns();
+  const list = askedList();
   const { gpu } = navigator as { gpu?: { requestAdapter: () => Promise<Adapter | null> } };
   // The plain build has no graphics chip.
   const adapter = build === "plain" ? null : ((await gpu?.requestAdapter().catch(() => null)) ?? null);
@@ -149,6 +175,8 @@ export async function deviceNow(): Promise<Device> {
     half: adapter?.features.has("shader-f16") ?? false,
     chip: words(adapter?.info?.vendor, adapter?.info?.architecture, adapter?.info?.description),
     build,
+    ...(list && { list }),
+    ...(list === "cores" && { cores: navigator.hardwareConcurrency }),
   };
 }
 
@@ -191,8 +219,26 @@ async function download(file: string, say: (text: string) => void): Promise<Uint
   }
 }
 
+/**
+ * So many cores of the processor, before anything starts. A browser only runs the file of the other threads when that has the
+ * headers of this page too, and one that it kept doesn't have them. A copy inside the page always does.
+ */
+async function takeCores(ort: Awaited<ReturnType<typeof loadRuntime>>, cores: number, build: string): Promise<void> {
+  // Otherwise it takes more by itself on this page, and the camera page has one.
+  ort.env.wasm.numThreads = cores;
+  if (cores === 1) return;
+  if (!crossOriginIsolated) throw new Error("this browser doesn't allow more cores here");
+  const file = `${__KNURL_ORT_DIR__}ort-wasm-simd-threaded${build === "plain" ? "" : `.${build}`}`;
+  const script = await keptFile(`${file}.mjs`, (res) => res.text());
+  ort.env.wasm.wasmPaths = {
+    mjs: URL.createObjectURL(new Blob([script], { type: "text/javascript" })),
+    wasm: new URL(`${file}.wasm`, location.href).href,
+  };
+}
+
 /** One network, in the same way as the camera page runs it. Never fails. */
-export async function measure(file: string, { webgpu }: Device, say: (text: string) => void): Promise<Result> {
+export async function measure(id: string, { webgpu, build }: Device, say: (text: string) => void): Promise<Result> {
+  const { file, cores } = networkOf(id)!;
   let isAway = false;
   const away = () => (isAway ||= document.visibilityState !== "visible");
   document.addEventListener("visibilitychange", away);
@@ -200,10 +246,13 @@ export async function measure(file: string, { webgpu }: Device, say: (text: stri
     say("Downloading");
     const model = await download(file, say);
     const ort = await loadRuntime();
+    await takeCores(ort, cores ?? 1, build);
     away();
     say("Starting");
     const began = performance.now();
-    const session = await inTime(startIn(ort, model, webgpu ? "webgpu" : "wasm"), ANSWERS_MS.start);
+    const session = await inTime(startIn(ort, model, webgpu && !cores ? "webgpu" : "wasm"), ANSWERS_MS.start);
+    // It goes on with one by itself when it can't get more.
+    if (cores && ort.env.wasm.numThreads !== cores) throw new Error("it didn't get more cores");
     const run = runOf(ort, session);
     const picture = Float32Array.from({ length: 3 * SIDE * SIDE }, () => Math.random());
     await inTime(run(picture), ANSWERS_MS.start);

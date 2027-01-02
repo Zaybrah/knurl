@@ -4,6 +4,7 @@ import {
   busy,
   done,
   inTime,
+  kept,
   measure,
   megabytesFor,
   NETWORKS,
@@ -23,19 +24,49 @@ const ok = (middle: number): Result => ({ is: "ok", middle, slow: middle + 9.6, 
 it("goes from small to large, in half precision first, and ends with the first one again", () => {
   const s = begin(IPHONE, 0);
   expect(s.steps.map((_, i) => stepName(s, i))).toEqual([
-    ...["Now, half", "Now, full", "Middle, half", "Middle, full", "Large, half", "Large, full"],
+    ...["Now, half", "Now, full", "B2, half", "B2, full", "Large, half", "Large, full"],
     "Now, half, again",
   ]);
   expect(new Set(NETWORKS.map((n) => n.file)).size).toBe(6);
   // The server only takes files with such a name from its folder for trials.
   for (const { file } of NETWORKS) expect(file).toMatch(/^knurl-darts-0\.0\.\d{1,3}\.onnx$/);
-  expect(megabytesFor(IPHONE)).toBe(236);
+  expect(megabytesFor(IPHONE)).toBe(212);
   const without = begin({ ...IPHONE, half: false }, 0);
   expect(without.steps.map((_, i) => stepName(without, i))).toEqual([
-    ...["Now, full", "Middle, full", "Large, full"],
+    ...["Now, full", "B2, full", "Large, full"],
     "Now, full, again",
   ]);
-  expect(megabytesFor({ half: false })).toBe(165);
+  expect(megabytesFor({ half: false })).toBe(149);
+});
+
+it("measures the small one on one, two and four cores when the address asks for that", () => {
+  const s = { ...begin({ ...IPHONE, list: "cores", cores: 6 }, 0), results: [ok(1000), ok(600), ok(350), ok(1010)] };
+  expect(s.steps.map((_, i) => stepName(s, i))).toEqual(["1 core", "2 cores", "4 cores", "1 core, again"]);
+  expect(megabytesFor(s.device)).toBe(48);
+  const [, , about, , two] = reportOf(s).split("\n");
+  expect(about).toBe("WebGPU: yes (apple) · half precision: yes · ONNX Runtime: jspi · cores: 6");
+  expect(two).toMatch(/^2 cores: 600 ms/);
+});
+
+it("measures only the one of now and B2 when the address asks for that", () => {
+  const s = begin({ ...IPHONE, list: "b2" }, 0);
+  expect(s.steps.map((_, i) => stepName(s, i))).toEqual([
+    "Now, half",
+    "Now, full",
+    "B2, half",
+    "B2, full",
+    "Now, half, again",
+  ]);
+  expect(megabytesFor(s.device)).toBe(68);
+  expect(megabytesFor({ half: false, list: "b2" })).toBe(53);
+});
+
+it("still shows what a device measured with the one that is gone", () => {
+  const steps = ["902", "904", "906", "902"].map((n) => `knurl-darts-0.0.${n}.onnx`);
+  const old = { ...begin(IPHONE, 0), steps, results: [ok(1006), ok(10_438), ok(9966), ok(1006)], isOn: false };
+  vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(old) });
+  expect(reportOf(kept()!)).toContain("\nMiddle, full: 10438 ms");
+  vi.unstubAllGlobals();
 });
 
 it("goes on with the next one after a load, and skips the one in which the page was closed", () => {
@@ -71,8 +102,8 @@ it("says all of it in a few lines, also what didn't work", () => {
     "WebGPU: yes (apple) · half precision: yes · ONNX Runtime: jspi",
     "Now, half: 38 ms, slowest 1 in 10: 48 ms (50 looks, start 1.2 s)",
     "Now, full: 70 ms, slowest 1 in 10: 80 ms (50 looks, start 1.2 s)",
-    "Middle, half: 104 ms, slowest 1 in 10: 114 ms (50 looks, start 1.2 s)",
-    "Middle, full: didn't work: the file isn't on the server",
+    "B2, half: 104 ms, slowest 1 in 10: 114 ms (50 looks, start 1.2 s)",
+    "B2, full: didn't work: the file isn't on the server",
     "Large, half: no answer",
     "Large, full: the page was closed",
     "Now, half, again: 48 ms, slowest 1 in 10: 58 ms (50 looks, start 1.2 s)",
