@@ -1274,6 +1274,15 @@ describe("whether a second model takes the same number for the 20", () => {
   }
   beforeEach(() => ([turns, runs] = [[], []]));
 
+  it("is a question for this computer only, also after a picture that another one looked at", async () => {
+    const { d, second } = await looking(0, 15);
+    let asked = 0;
+    const r = await d.detect(frame, { there: () => (asked++, Promise.resolve(null)) });
+    expect(asked).toBe(1);
+    await d.checkTwenty(r, second, { frame });
+    expect(asked).toBe(1);
+  });
+
   it.each([3, 8, -8])("turns the picture so that the 20 is where it should be: board at %i degrees", async (roll) => {
     const { check } = await looking(roll, 25);
     // More precise than its points are, because of the cells they are in.
@@ -1383,6 +1392,20 @@ describe("whether a second model takes the same number for the 20", () => {
       expect([await during(true), await during(false)]).toEqual([1, 6]);
     });
 
+    it("does its own looks here, also when another computer does the camera's looks", async () => {
+      const { d, r, second } = await looking(4, 25);
+      runs = [];
+      const asked: Crop[] = [];
+      const there = (_: unknown, crop: Crop) => (asked.push(crop), Promise.resolve(null));
+      let isDone = false;
+      const check = d.checkTwenty(r, second, { frame, beside: true }).finally(() => (isDone = true));
+      while (!isDone) await d.detect(frame, { there });
+      expect((await check).agrees).toBe(true);
+      expect(runs.filter((x) => x.by === "second")).toHaveLength(6);
+      // Each look of the camera was asked for once, and nothing else.
+      expect(asked).toHaveLength(runs.filter((x) => x.by === "first").length);
+    });
+
     it("goes on with the picture that it began with, which it lets go of at the end", async () => {
       const { d, second } = await looking(4, 25);
       const video = changing();
@@ -1429,5 +1452,70 @@ describe("whether a second model takes the same number for the 20", () => {
       await expect(d.checkTwenty(none, second, { frame, beside: true })).rejects.toThrow("no board");
       expect(canvases).toHaveLength(before);
     });
+  });
+});
+
+describe("another computer that looks", () => {
+  const far = { make: 1, send: 2, open: 3, look: 4 };
+  const board = seen(0, 0.5);
+  /** One on the computer, with the same model. `asked`: the squares that it got. */
+  const two = async () => {
+    const there = await detector(() => needsPixels(board, 100), false);
+    const here = await detector(() => needsPixels(board, 100));
+    const asked: Crop[] = [];
+    const ask = async (picture: unknown, crop: Crop) => {
+      asked.push(crop);
+      return { ...(await there.find(picture as OffscreenCanvas, crop)), far };
+    };
+    return { here, there, ask, asked };
+  };
+
+  it("finds the same as this one, which goes on with it", async () => {
+    const { here, ask, asked } = await two();
+    const own = await detector(() => needsPixels(board, 100));
+    for (let i = 0; i < 3; i++) {
+      const [a, b] = [await here.detect(frame, { there: ask }), await own.detect(frame)];
+      expect(a.far).toEqual(far);
+      expect(b.far).toBeUndefined();
+      for (const k of ["calibration", "boardFound", "darts", "others", "crop", "frame"] as const)
+        expect(a[k], k).toEqual(b[k]);
+    }
+    // Twice in the first picture, for a square that fits the board. After that it follows the board.
+    expect(asked).toHaveLength(4);
+    expect(cropsClose(asked.at(-1)!, asked[1]!)).toBe(true);
+    // And so does this one by itself after that.
+    looks = [];
+    await here.detect(frame);
+    expect(looks.map((c) => cropsClose(c, asked[1]!))).toEqual([true]);
+  });
+
+  it("is only asked for the looks of this call, and this one looks itself after no answer", async () => {
+    const { here, asked } = await two();
+    await here.detect(frame);
+    looks = [];
+    const no = (_: unknown, crop: Crop) => (asked.push(crop), Promise.resolve(null));
+    const r = await here.detect(frame, { there: no });
+    expect(r.boardFound).toBe(true);
+    expect(r.far).toBeUndefined();
+    // At the same square.
+    expect(looks).toEqual(asked);
+    expect(looks).toHaveLength(1);
+    await here.detect(frame);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("gives nothing after a stop, and its failure is this look's failure only", async () => {
+    const { here, ask } = await two();
+    let isOver = false;
+    const stopped = { stopped: () => isOver, there: (p: unknown, c: Crop) => ((isOver = true), ask(p, c)) };
+    await expect(here.detect(frame, stopped)).rejects.toThrow("stopped");
+    // Nor does it draw on the canvas, which a newer look can be using by then.
+    [isOver, looks] = [false, []];
+    const late = { stopped: () => isOver, there: () => ((isOver = true), Promise.resolve(null)) };
+    await expect(here.detect(frame, late)).rejects.toThrow("stopped");
+    expect(looks).toEqual([]);
+    const breaks = { there: () => Promise.reject(new Error("no picture")) };
+    await expect(here.detect(frame, breaks)).rejects.toThrow("no picture");
+    expect((await here.detect(frame)).boardFound).toBe(true);
   });
 });

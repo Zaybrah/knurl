@@ -2950,6 +2950,30 @@ button.link-more:disabled {
   border: 2px solid var(--k-brass);
   border-radius: var(--k-radius-md);
 }
+.counts-here {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-3);
+  padding: var(--k-space-2) var(--k-space-3);
+  border: 2px solid var(--k-brass);
+  border-radius: var(--k-radius-md);
+  background: var(--k-bg);
+  color: var(--k-ink);
+  font-size: 16px;
+}
+.counts-here__stop {
+  min-height: 32px;
+  padding: 0 var(--k-space-3);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 .measure textarea {
   width: 100%;
   padding: var(--k-space-3);

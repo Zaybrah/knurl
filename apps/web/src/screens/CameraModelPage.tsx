@@ -12,6 +12,7 @@ import { CameraLogPanel } from "../components/CameraLogPanel";
 import { CameraSigns } from "../components/CameraSigns";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { ClosedTwice } from "../components/ClosedTwice";
+import { ComputerPanel } from "../components/ComputerPanel";
 import { ExtraCheckLine } from "../components/ExtraCheckLine";
 import { GameResult } from "../components/GameResult";
 import { HowItStands } from "../components/HowItStands";
@@ -48,6 +49,7 @@ import {
 } from "../counting";
 import type { PhoneText } from "../askFirst";
 import { bullOnCamera } from "../bullTexts";
+import type { ComputerForPhone } from "../counts/phone";
 import type { DrawnBoard } from "../drawnBoard";
 import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
@@ -125,6 +127,7 @@ export function CameraModelPage({
   log,
   training,
   onTv,
+  computer,
   twenty,
   extra,
   checking,
@@ -156,6 +159,8 @@ export function CameraModelPage({
   training: Training;
   /** This phone's camera on the TV. */
   onTv: OnTv;
+  /** The computer that may look for this phone. Null without one in the address. */
+  computer: ComputerForPhone | null;
   /** Whether the camera is sure where the 20 is. */
   twenty: Twenty;
   /** The second model that checks it. */
@@ -341,6 +346,7 @@ export function CameraModelPage({
       data-bull={bull !== null || undefined}
       data-slower={isSlower || undefined}
     >
+      {computer && <ComputerPanel computer={computer} />}
       {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} counts={counting?.status === COUNTS} />}
       <div className="camera-screen">
         <div className="camera-bar">

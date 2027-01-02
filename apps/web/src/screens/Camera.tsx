@@ -19,6 +19,7 @@ import { TrainingSwitch } from "../components/TrainingSwitch";
 import { BullChoice } from "../components/ThrowForBull";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
 import { countedAfter, countedIn, NOTHING_COUNTED, placeOf, useAfter, withoutOne } from "../counting";
+import { computerFor } from "../counts/inAddress";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { elsewhereSays, isElsewhere, LEG_OVER } from "../elsewhere";
 import { EmptyFirst } from "../emptyFirst";
@@ -81,6 +82,8 @@ export function Camera({ code }: { code: string }) {
   const ends = useMemo(() => visitEnds(), []);
   const aside = useMemo(() => new AsideDart(), []);
   const onTv = useMemo(() => new OnTv(code), [code]);
+  /** That looks for this phone. Not the one that people play against. */
+  const looker = useMemo(() => computerFor(code, logs.who), [code, logs]);
   const observer = useMemo(
     () => ({
       sent: (c: QueuedCommand) => logs.sent(c),
@@ -92,9 +95,10 @@ export function Camera({ code }: { code: string }) {
         aside.received(m);
         training.received(m);
         onTv.received(m);
+        looker?.received(m);
       },
     }),
-    [logs, meter, ends, aside, training, onTv, happened],
+    [logs, meter, ends, aside, training, onTv, happened, looker],
   );
   const room = useRoom(code, "camera", observer);
   const { snapshot, pending, ahead, forBull, turn: turnInGame, queue } = room;
@@ -302,6 +306,8 @@ export function Camera({ code }: { code: string }) {
         extra,
         () => (ahead()?.expect.darts ?? 0) === 0,
         logs.leftOut,
+        undefined,
+        (isEmpty) => looker?.look(isEmpty),
       ),
     [
       modelViews,
@@ -321,6 +327,7 @@ export function Camera({ code }: { code: string }) {
       twenty,
       board,
       extra,
+      looker,
     ],
   );
   useEffect(() => forgetOldNotes(), []);
@@ -465,6 +472,11 @@ export function Camera({ code }: { code: string }) {
   const seen = unavailable ? "unavailable" : modelState.status;
   useEffect(() => onTv.camera(looking, seen), [onTv, looking, seen]);
   useEffect(() => () => onTv.close(), [onTv]);
+  useEffect(() => looker?.connected(connection === "open" ? (m) => send(m, true) : null), [looker, connection, send]);
+  // Pictures only go to a computer during a game in which this camera counts.
+  const countsIn = looking && game && !game.finished && !room.testEvening ? (snapshot?.id ?? null) : null;
+  useEffect(() => looker?.playing(countsIn), [looker, countsIn]);
+  useEffect(() => () => looker?.close(), [looker]);
 
   const elsewhere = game !== null && isElsewhere(game, room.board);
   /** A turn at this board that is over, with a dart that is probably wrong. The other home is up already. */
@@ -594,6 +606,7 @@ export function Camera({ code }: { code: string }) {
         log={log}
         training={training}
         onTv={onTv}
+        computer={looker}
         twenty={twenty}
         extra={extra}
         checking={checking}

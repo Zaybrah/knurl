@@ -45,14 +45,14 @@ export function partsOf(bytes: ArrayBuffer): ArrayBuffer[] {
   return Array.from({ length: Math.ceil(bytes.byteLength / PART) }, (_, i) => bytes.slice(i * PART, (i + 1) * PART));
 }
 /** Puts the parts of a still together again. They come in their order. */
-export class Incoming {
-  private still: Still | null = null;
+export class Incoming<S extends Pick<Still, "is" | "bytes"> = Still> {
+  private still: S | null = null;
   private parts: ArrayBuffer[] = [];
   private got = 0;
-  constructor(private readonly whole: (still: Still, parts: ArrayBuffer[]) => void) {}
+  constructor(private readonly whole: (still: S, parts: ArrayBuffer[]) => void) {}
   take(data: unknown): void {
     if (typeof data === "string") {
-      const still = JSON.parse(data) as Still;
+      const still = JSON.parse(data) as S;
       this.still = still.is === "still" && still.bytes > 0 && still.bytes <= MOST_BYTES ? still : null;
       this.parts = [];
       this.got = 0;
