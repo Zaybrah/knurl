@@ -97,6 +97,23 @@ describe("a browser that hears late that the chip is done", () => {
     expect(made[0]!.isOn).toBe(false);
   });
 
+  it("gets no more orders when the chip never answers, until the next run", async () => {
+    const b = browser({ looksEvery: 100 });
+    const wait = (await start(b))!;
+    const never = () => new Promise<void>(() => undefined);
+    void wait.during(never);
+    await vi.advanceTimersByTimeAsync(4000);
+    void wait.during(never);
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(made[0]!.isOn).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(made[0]!.isOn).toBe(false);
+    const before = b.orders();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(b.orders()).toBe(before);
+    expect(await timeOf(b, wait)).toBeLessThan(20);
+  });
+
   it("is left alone when the orders don't help", async () => {
     const b = browser({ looksEvery: 100, atOrders: false });
     const wait = (await start(b))!;

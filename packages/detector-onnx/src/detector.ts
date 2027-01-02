@@ -66,6 +66,8 @@ export interface DetectionResult {
   totalMs: number;
   /** Of a detect(). */
   times?: LookTimes;
+  /** Another computer looked, and the last look took so long. */
+  far?: FarTimes;
 }
 
 /** Where the time of a detect() went, in ms, of all its looks together. */
@@ -78,6 +80,26 @@ export interface LookTimes {
   /** Finding the points in what the network gives. */
   points: number;
 }
+
+/** In ms: making the picture that goes there, sending it and getting the answer back, opening it there, and the look. */
+export interface FarTimes {
+  make: number;
+  send: number;
+  open: number;
+  look: number;
+}
+
+/** What a model finds in a square: the four points of the board, and the tips, the most confident first. */
+export interface Found {
+  calibration: CalibrationPoint[];
+  tips: CalibrationPoint[];
+}
+
+/**
+ * Has another computer look at this square of the picture. The points are in pixels of that picture. Null: it can't now, and
+ * then this Detector looks itself. It only looks: which board is ours and where it was, this Detector remembers.
+ */
+export type LookThere = (picture: Frame, crop: Crop) => Promise<(Found & { far: FarTimes }) | null>;
 
 /** Runs another model with the same input and output, wherever that is. The input may be used again after it. */
 export type RunModel = (input: Float32Array) => Promise<{ peaks: Float32Array; offsets: Float32Array }>;
@@ -184,6 +206,8 @@ export interface DetectOptions {
   board?: BoardChoice;
   /** Look at exactly this square. */
   crop?: Crop;
+  /** Who looks instead of this Detector, for this picture. */
+  there?: LookThere | undefined;
   /** Asked between the steps. Once it says true, detect() rejects, so no result comes in after a stop. */
   stopped?: () => boolean;
 }
@@ -267,6 +291,8 @@ export class Detector {
   private maxDarts: number;
   private trackBoard: boolean;
   private keepAtMost = Infinity;
+  /** Of the detect() that runs now. */
+  private there: LookThere | null = null;
   /** Of the detect() that runs now, or of the last one. */
   private times: LookTimes = { copy: 0, picture: 0, network: 0, points: 0 };
 
@@ -365,9 +391,28 @@ export class Detector {
       const t0 = performance.now();
       const picture = this.keep(frame);
       this.times = { copy: performance.now() - t0, picture: 0, network: 0, points: 0 };
-      const result = await this.detectNow(picture, { ...opts, stopped });
-      // A copy: a check of the 20 after this one adds its looks too.
-      return { ...result, times: { ...this.times } };
+      this.there = opts.there ?? null;
+      try {
+        const result = await this.detectNow(picture, { ...opts, stopped });
+        // A copy: a check of the 20 after this one adds its looks too.
+        return { ...result, times: { ...this.times } };
+      } finally {
+        this.there = null;
+      }
+    });
+  }
+
+  /**
+   * What the model finds in exactly this square, for a Detector on a phone that has it looked at here (see LookThere). After
+   * that nothing of the picture is left in here.
+   */
+  find(frame: Frame, crop: Crop): Promise<Found> {
+    return this.inTurn({}, async (stopped) => {
+      try {
+        return await this.points(frame, crop, stopped);
+      } finally {
+        this.release();
+      }
     });
   }
 
@@ -642,6 +687,32 @@ export class Detector {
     turn = 0,
     run: RunModel = this.run,
   ): Promise<DetectionResult> {
+    let t0 = performance.now();
+    const result = (found: Found, inferenceMs: number) => ({
+      ...resultOf(found, this.dartThreshold, this.calThreshold, this.maxDarts),
+      ...{ backend: this.backend, crop, frame: frameSize(frame), inferenceMs },
+      totalMs: performance.now() - t0,
+    });
+    if (this.there) {
+      const found = await this.there(frame, crop);
+      stopIf(stopped);
+      const ms = performance.now() - t0;
+      this.times.network += ms;
+      if (found) return { ...result(found, ms), far: found.far };
+      t0 = performance.now();
+    }
+    const before = this.times.network;
+    const found = await this.points(frame, crop, stopped, turn, run);
+    return result(found, this.times.network - before);
+  }
+
+  private async points(
+    frame: Frame,
+    crop: Crop,
+    stopped: DetectOptions["stopped"],
+    turn = 0,
+    run: RunModel = this.run,
+  ): Promise<Found> {
     const t0 = performance.now();
     const s = this.size;
     this.ctx.fillStyle = "#000";
@@ -659,27 +730,12 @@ export class Detector {
     const { peaks, offsets } = await run(this.input);
     stopIf(stopped);
     const inferenceMs = performance.now() - t1;
-    const result = decodeOutputs(
-      peaks,
-      offsets,
-      s / STRIDE,
-      crop.size / s,
-      crop,
-      this.dartThreshold,
-      this.calThreshold,
-      this.maxDarts,
-    );
+    const weakest = Math.min(WEAKEST, this.dartThreshold);
+    const found = foundIn(peaks, offsets, s / STRIDE, crop.size / s, crop, weakest, this.maxDarts + MAX_OTHERS);
     this.times.picture += t1 - t0;
     this.times.network += inferenceMs;
     this.times.points += performance.now() - t1 - inferenceMs;
-    return {
-      ...result,
-      backend: this.backend,
-      crop,
-      frame: frameSize(frame),
-      inferenceMs,
-      totalMs: performance.now() - t0,
-    };
+    return found;
   }
 
   /** With what is around the square in its corners. */
@@ -824,17 +880,16 @@ export function nextCrop(cal: Point[], fw: number, fh: number): Crop {
   return { x: c.x - size / 2, y: c.y - size / 2, size };
 }
 
-/** Turn raw model outputs (peaks: 5 x g x g, offsets: 2 x g x g) into a result in frame pixels. */
-export function decodeOutputs(
+/** The points in raw model outputs (peaks: 5 x g x g, offsets: 2 x g x g), in frame pixels. At most so many tips. */
+function foundIn(
   peaks: Float32Array,
   offsets: Float32Array,
   g: number,
   scale: number,
   crop: Crop,
-  dartThreshold: number,
-  calThreshold: number,
-  maxDarts: number,
-): Omit<DetectionResult, "backend" | "crop" | "frame" | "inferenceMs" | "totalMs"> {
+  weakest: number,
+  most: number,
+): Found {
   const plane = g * g;
   const toFrame = (idx: number): Point => {
     const y = Math.floor(idx / g);
@@ -857,26 +912,46 @@ export function decodeOutputs(
     }
     calibration.push({ ...toFrame(bi), confidence: best });
   }
-  const boardFound = calibration.every((p) => p.confidence >= calThreshold) && isBoard(calibration);
-  const h = boardFound ? homography(calibration, CALIBRATION_MM) : null;
+  const cand: [number, number][] = [];
+  for (let i = 0, o = 4 * plane; i < plane; i++) {
+    const v = peaks[o + i]!;
+    if (v >= weakest) cand.push([v, i]);
+  }
+  cand.sort((a, b) => b[0] - a[0]);
+  return { calibration, tips: cand.slice(0, most).map(([confidence, i]) => ({ ...toFrame(i), confidence })) };
+}
+
+type Seen = Pick<DetectionResult, "calibration" | "boardFound" | "darts" | "others">;
+/** What those points are on the board. */
+function resultOf({ calibration, tips }: Found, dartThreshold: number, calThreshold: number, maxDarts: number): Seen {
+  const isThere = calibration.every((p) => p.confidence >= calThreshold) && isBoard(calibration);
+  const h = isThere ? homography(calibration, CALIBRATION_MM) : null;
   const darts: Dart[] = [];
   const others: Dart[] = [];
-  if (h) {
-    const cand: [number, number][] = [];
-    for (let i = 0, o = 4 * plane; i < plane; i++) {
-      const v = peaks[o + i]!;
-      if (v >= Math.min(WEAKEST, dartThreshold)) cand.push([v, i]);
-    }
-    cand.sort((a, b) => b[0] - a[0]);
-    for (const [conf, idx] of cand) {
-      const counts = conf >= dartThreshold && darts.length < maxDarts;
-      if (!counts && others.length >= MAX_OTHERS) break;
-      const p = toFrame(idx);
-      const b = applyHomography(h, p);
-      const segment = segmentAt(b.x, b.y);
-      const dart = { ...p, boardX: b.x, boardY: b.y, segment, score: segmentValue(segment), confidence: conf };
-      (counts ? darts : others).push(dart);
-    }
+  for (const { confidence, ...p } of h ? tips : []) {
+    const counts = confidence >= dartThreshold && darts.length < maxDarts;
+    if (!counts && others.length >= MAX_OTHERS) break;
+    const b = applyHomography(h!, p);
+    const segment = segmentAt(b.x, b.y);
+    (counts ? darts : others).push({
+      ...{ ...p, boardX: b.x, boardY: b.y, segment, score: segmentValue(segment), confidence },
+    });
   }
   return { calibration, boardFound: h !== null, darts, others };
+}
+
+/** Turn raw model outputs (peaks: 5 x g x g, offsets: 2 x g x g) into a result in frame pixels. */
+export function decodeOutputs(
+  peaks: Float32Array,
+  offsets: Float32Array,
+  g: number,
+  scale: number,
+  crop: Crop,
+  dartThreshold: number,
+  calThreshold: number,
+  maxDarts: number,
+): Seen {
+  const weakest = Math.min(WEAKEST, dartThreshold);
+  const found = foundIn(peaks, offsets, g, scale, crop, weakest, maxDarts + MAX_OTHERS);
+  return resultOf(found, dartThreshold, calThreshold, maxDarts);
 }

@@ -70,11 +70,31 @@ import {
 import { hasList } from "../practiceList";
 import { gamesPath } from "../routes";
 import { turnState, matchState } from "../turnState";
+import type { CountsHere } from "../counts/computer";
+import { useTrial, type Trial } from "../counts/inAddress";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 
+/** With ?counts behind the address this computer also looks for the camera phones that say yes to it. */
 export function Scoreboard({ code }: { code: string }) {
+  const trial = useTrial("counts");
+  if (trial === "loading") return <main aria-busy="true" />;
+  return trial ? <WithCounts code={code} trial={trial} /> : <ScorePage code={code} counts={null} />;
+}
+
+function WithCounts({ code, trial }: { code: string; trial: Trial }) {
+  const counts = useMemo(() => trial.countsHereFor(code), [trial, code]);
+  useEffect(() => () => counts?.close(), [counts]);
+  return (
+    <>
+      <ScorePage code={code} counts={counts} />
+      {counts && <trial.CountsHerePanel counts={counts} />}
+    </>
+  );
+}
+
+function ScorePage({ code, counts: countsHere }: { code: string; counts: CountsHere | null }) {
   const onScreen = useMemo(() => new OnScreen(), []);
   const { news: homesNews, observer: homesObserver } = useHomesNews();
   const observer = useMemo(
@@ -83,9 +103,10 @@ export function Scoreboard({ code }: { code: string }) {
       received: (m: ServerMessage) => {
         onScreen.received(m);
         homesObserver.received(m);
+        countsHere?.received(m);
       },
     }),
-    [onScreen, homesObserver],
+    [onScreen, homesObserver, countsHere],
   );
   const room = useRoom(code, "scoreboard", observer);
   // The setup form remembers which game it was opened over ("none" before any game). When another
@@ -129,6 +150,8 @@ export function Scoreboard({ code }: { code: string }) {
   const gameId = snapshot?.id ?? "none";
   const setupOpen = setupFor !== null && setupFor === gameId && by === null;
   useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
+  const isOpen = room.status === "open";
+  useEffect(() => countsHere?.connected(isOpen ? (m) => send(m, true) : null), [countsHere, isOpen, send]);
   useEffect(() => {
     onScreen.start();
     return () => onScreen.close();

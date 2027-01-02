@@ -80,6 +80,9 @@ export class GameLog implements LogEvents {
     }
     this.log?.of.frame(...look);
   }
+  who(...a: Parameters<CameraLog["who"]>): void {
+    this.log?.of.who(...a);
+  }
   sent(...a: Parameters<CameraLog["sent"]>): void {
     this.log?.of.sent(...a);
   }

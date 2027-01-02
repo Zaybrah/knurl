@@ -20,14 +20,16 @@ export interface ComputerState {
 }
 
 /** The same model as a phone, and in the same way. */
-async function startModel(): Promise<{ detector: Detector; chip: ChipWait | null }> {
+export async function startModel(
+  options: Partial<Parameters<typeof Detector.create>[0]>,
+): Promise<{ detector: Detector; chip: ChipWait | null }> {
   settleBuild();
   const model = await modelFile(USUAL.url, USUAL.sha256);
   let ort!: Awaited<ReturnType<typeof loadRuntime>>;
   const detector = await startAny(
     async (anew) =>
       Detector.create({
-        ...{ model, ort: (ort = await loadRuntime(anew)), trackBoard: true, maxDarts: 10 },
+        ...{ model, ort: (ort = await loadRuntime(anew)), maxDarts: 10, ...options },
         ...(currentRuns().build === "plain" && { executionProviders: ["wasm"] }),
       }),
     false,
@@ -116,7 +118,7 @@ export function lookForPhone(
     if (state.model !== "ready") say(link, { is: "here" });
   }, 1000);
 
-  Promise.all([startModel(), deviceNow()]).then(([started, device]) => {
+  Promise.all([startModel({ trackBoard: true }), deviceNow()]).then(([started, device]) => {
     if (isOver) {
       started.chip?.close();
       return void started.detector.dispose();

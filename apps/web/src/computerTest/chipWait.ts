@@ -43,6 +43,7 @@ export function workerTicker(tick: () => void): Ticker {
  */
 export class ChipWait {
   private running = 0;
+  private stops: ReturnType<typeof setTimeout> | undefined;
   private constructor(
     readonly wait: Wait,
     private readonly ticker: Ticker | null,
@@ -67,16 +68,25 @@ export class ChipWait {
     }
   }
 
+  /** After a few seconds the orders stop: a chip that hasn't answered by then doesn't any more. */
   async during<T>(work: () => Promise<T>): Promise<T> {
-    if (this.running++ === 0) this.ticker?.on(true);
+    this.running++;
+    this.orders(true);
     try {
       return await work();
     } finally {
-      if (--this.running === 0) this.ticker?.on(false);
+      if (--this.running === 0) this.orders(false);
     }
   }
   close(): void {
+    clearTimeout(this.stops);
     this.ticker?.close();
+  }
+  private orders(isOn: boolean): void {
+    if (!this.ticker) return;
+    clearTimeout(this.stops);
+    this.ticker.on(isOn);
+    if (isOn) this.stops = setTimeout(() => this.ticker?.on(false), NO_ANSWER_MS);
   }
 }
 

@@ -6,6 +6,7 @@ import type { LogLine } from "@knurl/protocol/training-log";
 import { isComputer, type Segment } from "@knurl/rules";
 import { browserStore, done } from "./browserStore";
 import { MODEL_SOURCE } from "./cameraModel";
+import type { Who, WhyWho } from "./counts/whoLooks";
 import type { PictureSize } from "./cameraSize";
 import type { Light } from "./light";
 import type { Runs } from "./onnxRuntime";
@@ -30,13 +31,14 @@ export type About = Pick<Extract<LogLine, { type: "start" }>, "version" | "model
 /** What a camera log is made of. */
 export type LogEvents = Pick<
   CameraLog,
-  "lostPage" | "frame" | "twenty" | "saw" | "leftOut" | "told" | "light" | "sent" | "received"
+  "lostPage" | "frame" | "who" | "twenty" | "saw" | "leftOut" | "told" | "light" | "sent" | "received"
 >;
 
 /** The same for the log that someone keeps on this phone, and for the one that goes to the server. */
 export const bothLogs = (a: LogEvents, b: LogEvents | undefined): LogEvents => ({
   lostPage: (p) => (a.lostPage(p), b?.lostPage(p)),
   frame: (...e) => (a.frame(...e), b?.frame(...e)),
+  who: (...e) => (a.who(...e), b?.who(...e)),
   twenty: (...e) => (a.twenty(...e), b?.twenty(...e)),
   saw: (...e) => (a.saw(...e), b?.saw(...e)),
   leftOut: (e) => (a.leftOut(e), b?.leftOut(e)),
@@ -289,14 +291,23 @@ export class CameraLog {
       darts.map((d): LoggedTip => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
     const { copy, picture, network, points } = r.times ?? {};
     const parts = [copy, picture, network, points].map((ms) => Math.round(ms ?? 0)) as [number, number, number, number];
+    const far = r.far!;
     this.write({
       type: "frame",
       ms: Math.round(r.totalMs),
       ...(r.times && { parts }),
+      ...(r.far && {
+        far: [far.make, far.send, far.open, far.look].map(Math.round) as [number, number, number, number],
+      }),
       board: r.boardFound,
       tips: tips(r.darts),
       ...(r.others.length > 0 && { others: tips(r.others) }),
     });
+  }
+
+  /** Who looks at the pictures from now on: this phone, or a computer that looks for it. */
+  who(by: Who, why: WhyWho): void {
+    this.write({ type: "who", by, why });
   }
 
   light({ light, dark, noise }: Omit<Light, "black">): void {

@@ -1,6 +1,7 @@
 import {
   type BoardChoice,
   type DetectionResult,
+  type LookThere,
   Detector as ModelDetector,
   isBroken,
   isTooSlanted,
@@ -192,7 +193,8 @@ function pictureCheck(): (video: HTMLVideoElement) => boolean {
  * that says nothing about it. `onPicture` is called when the picture is taken that it looks at: the game
  * can go on before the answer comes. `board`: which board it may take (see whichBoard.ts). `extra`: checks the 20. Without
  * it only a person can say that it is right. `between`: no turn is going on, so people can be asked something.
- * `onLeftOut`: see fromFrameDetector. `keepAtMost`: see the detector's options.
+ * `onLeftOut`: see fromFrameDetector. `keepAtMost`: see the detector's options. `there`:
+ * who looks at the next picture instead of this phone. `isEmpty`: the last few looks saw an empty board.
  */
 export function cameraModelDetector(
   onEmptyBoard: () => void,
@@ -210,6 +212,7 @@ export function cameraModelDetector(
   between: () => boolean = () => true,
   onLeftOut: (change: LeftOut) => void = () => undefined,
   keepAtMost?: number,
+  there: (isEmpty: boolean) => LookThere | undefined = () => undefined,
 ): CameraModelDetector {
   // Set in the page before it loads. No address or setting does that. A stand-in model sees the same in every picture.
   const { knurlSameTwenty } = globalThis as { knurlSameTwenty?: () => boolean };
@@ -388,7 +391,7 @@ export function cameraModelDetector(
             .take(
               () => {
                 onPicture();
-                return loaded.detect(video, { stopped, board: board() });
+                return loaded.detect(video, { stopped, board: board(), there: there(emptyFrames >= EMPTY_FRAMES) });
               },
               () => stopped?.() ?? false,
             )

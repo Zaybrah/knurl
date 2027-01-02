@@ -76,6 +76,7 @@ const tip = { boardX: 1.2, boardY: -102.4, segment: "T20", confidence: 0.9 };
 const look = {
   ...{ boardFound: true, totalMs: 41, backend: "wasm", darts: [tip], others: [tip] },
   times: { copy: 9, picture: 21, network: 18, points: 2 },
+  far: { make: 12, send: 30, open: 3, look: 40 },
   calibration: [1, 2, 3, 4].map((n) => ({ x: 100 * n, y: 50 * n, confidence: 0.9 })),
 } as unknown as DetectionResult;
 
@@ -106,6 +107,7 @@ async function everything(): Promise<string> {
   const size = { width: 1920, height: 1080, fps: 30 };
   const runs = { build: "asyncify", instead: "jspi", why: "start" } as const;
   log.frame(look, 1920, 1080, () => ({ now: size, most: size }), true, runs, { x: 720, y: 360, z: 940 });
+  log.who("computer", "empty");
   log.light({ light: 171.5, dark: 32.1, noise: 2.4 });
   log.twenty({
     ...{ slant: 1.4, turned: [1.5, null], sure: [0.91, null], agrees: false, why: "another", counts: false },
