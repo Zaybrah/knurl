@@ -318,6 +318,31 @@ describe("who can't", () => {
     expect(is.number).toBeGreaterThan(0);
   });
 
+  it("but after the test evening the two get their key, also when they only said it during that", () => {
+    let isOn = true;
+    const tests = {
+      ...{ state: () => (isOn ? ("on" as const) : null), turn: () => true },
+      ...{ gameStarted: () => undefined, isTest: () => false },
+    };
+    const { enter, computer, phone, is } = pair({ testEvenings: tests });
+    const no = enter("camera");
+    no.says(is.name, false);
+    expect([...phone.all("count.pair"), ...computer.all("count.pair")]).toEqual([]);
+    isOn = false;
+    // Any device that says something.
+    no.send({ type: "ping" });
+    expect(phone.sees(computer.id)!.counts).toEqual({ number: is.number, name: is.name });
+    const { key } = phone.all("count.pair")[0]!;
+    expect(phone.all("count.pair")).toEqual([{ type: "count.pair", with: computer.id, name: is.name, key }]);
+    expect(computer.all("count.pair")).toEqual([{ type: "count.pair", with: phone.id, name: is.name, key }]);
+    expect(no.all("count.pair")).toEqual([]);
+    // Once, and not with every list of devices after it.
+    enter("remote");
+    expect(phone.all("count.pair")).toHaveLength(1);
+    phone.signal(computer.id, offer);
+    expect(computer.all("count.signal")).toHaveLength(1);
+  });
+
   it("a device of the other home, a guest, or one without a board", () => {
     const KEYS = ["key-of-ann-0123456", "key-of-bob-0123456", "key-of-guest-01234"];
     const guests = [keyId(KEYS[2]!)];

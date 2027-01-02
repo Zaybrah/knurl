@@ -476,7 +476,7 @@ A game is a match of one or more legs, and its full record is every turn (its da
 ### `count.offered` and `count.pair`
 
 - `{ "type": "count.offered", "number": 47, "name": "q7K…", "key": "pV3…" }`, to a screen that offers to look at a phone's pictures. `number`, from 10 to 99, is for people to compare on both screens, and no other computer in the room has it. `name` follows from the `key`. **A phone says yes to the name and not to the number,** because another computer can get the number later. The server makes the `key`. When another tab that is still there has the key that you sent, you get a new one: a browser can copy what a tab keeps. That answer can take 2 seconds.
-- `{ "type": "count.pair", "with": "c_81d0", "name": "q7K…", "key": "Zt9…" }`, to a phone and the computer that it said yes to, each time that one of the two is new. Nobody else gets this key. Once they are connected, the computer proves with it who it is, without sending the key itself.
+- `{ "type": "count.pair", "with": "c_81d0", "name": "q7K…", "key": "Zt9…" }`, to a phone and the computer that it said yes to, each time that one of the two is new, and when a test evening ends. Nobody else gets this key. Once they are connected, the computer proves with it who it is, without sending the key itself.
 - `{ "type": "count.signal", "from": "c_3f9a", "data": { … } }`: the `data` of a [`count.signal`](#countoffer-countanswer-and-countsignal) for you.
 
 ### `ack`

@@ -2561,6 +2561,15 @@ export class Hub {
   }
 
   private broadcastMembers(room: Room): void {
+    const wasTest = room.toldTest;
+    this.tellMembers(room);
+    if (!wasTest || room.toldTest) return;
+    // Nobody got a key during the test evening, and both can have said since then that they want it.
+    const all = [...room.members.values()];
+    for (const phone of all) for (const computer of all) this.pairUp(room, phone, computer);
+  }
+
+  private tellMembers(room: Room): void {
     room.toldTest = this.isTestEvening(room);
     room.toldVideos = new Map(room.videos);
     const boards = this.boardsOf(room);
