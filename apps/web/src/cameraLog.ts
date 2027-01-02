@@ -233,7 +233,7 @@ export class CameraLog {
 
   /**
    * `sizes`: what the camera says about its picture. Only asked when it is written down. `anew`: ONNX Runtime broke, and
-   * was loaded anew. `runs`: which build of it. `phone`: where the phone is, the same object for as long as that stays so.
+   * was loaded anew. `runs`: which build of it, and how late the browser hears from the graphics chip. `phone`: where the phone is, the same object for as long as that stays so.
    */
   frame(
     r: DetectionResult,
@@ -241,14 +241,14 @@ export class CameraLog {
     height: number,
     sizes: () => { now: PictureSize | null; most: PictureSize | null } = () => ({ now: null, most: null }),
     anew = false,
-    runs?: Runs,
+    runs?: Runs & { chip?: LineOf<"camera">["chip"] },
     phone?: PhonePlace | null,
   ): void {
     if (!this.state.recording) return;
     // The model has no other ones.
     const backend = r.backend as LineOf<"camera">["backend"];
-    const { build, instead, why } = runs ?? {};
-    const camera = `${width}x${height} ${backend} ${anew} ${build} ${why}`;
+    const { build, instead, why, chip } = runs ?? {};
+    const camera = `${width}x${height} ${backend} ${anew} ${build} ${why} ${chip}`;
     if (camera !== this.camera || this.sinceCamera >= SAY_AGAIN_BYTES) {
       const { now, most } = sizes();
       const largest = most && { maxWidth: most.width, maxHeight: most.height, maxFps: most.fps };
@@ -263,6 +263,7 @@ export class CameraLog {
         build,
         instead,
         why,
+        chip,
       });
       this.board = [];
       this.phone = undefined;

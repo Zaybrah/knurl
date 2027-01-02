@@ -226,6 +226,12 @@ it("keeps the tips that don't count apart, and says once what runs the model", a
   for (let i = 0; i < 2; i++) log.frame({ ...look, backend: "webgpu" }, 1920, 1080, sizes, true);
   const cameras = (await lines(log)).filter((l) => l.type === "camera");
   expect(cameras.map((l) => l.anew)).toEqual([undefined, undefined, true]);
+  // And when the browser hears from the chip in another way.
+  const runs = { build: "jspi", chip: "helped" } as const;
+  for (let i = 0; i < 2; i++) log.frame({ ...look, backend: "webgpu" }, 1920, 1080, sizes, true, runs);
+  expect((await lines(log)).flatMap((l) => (l.type === "camera" ? [l.chip] : []))).toEqual([
+    ...[undefined, undefined, undefined, "helped"],
+  ]);
   expect(all[3]).toMatchObject({ tips: [[0, -102, "T20", 0.9]], others: [[12.3, 50, "S3", 0.123]] });
 });
 

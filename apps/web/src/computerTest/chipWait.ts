@@ -14,6 +14,8 @@ const LATE_MS = 40;
 const EVERY_MS = 4;
 /** Safari can stop the graphics chip without a word to the page. */
 const NO_ANSWER_MS = 5000;
+/** The camera counts nothing before this is measured. A browser that is late needs about 600 ms for it. */
+const MEASURE_MS = 1000;
 
 export interface Ticker {
   on: (isOn: boolean) => void;
@@ -52,11 +54,14 @@ export class ChipWait {
   static async of(chip: Chip, makeTicker: (tick: () => void) => Ticker = workerTicker): Promise<ChipWait | null> {
     let ticker: Ticker | null = null;
     try {
-      const ms = await fastest(chip);
+      const until = performance.now() + MEASURE_MS;
+      let ms = await fastest(chip, until);
+      // A slow phone can still be busy with the start of the model.
+      if (ms >= LATE_MS) ms = Math.min(ms, await fastest(chip, until));
       if (ms < LATE_MS) return new ChipWait({ is: "ok", ms }, null);
       ticker = makeTicker(() => chip.queue.submit([]));
       ticker.on(true);
-      const then = await fastest(chip);
+      const then = await fastest(chip, until);
       ticker.on(false);
       if (then <= ms / 2) return new ChipWait({ is: "helped", ms, then }, ticker);
       ticker.close();
@@ -110,6 +115,10 @@ export class ChipNow {
     }
     return this.chip?.wait ?? null;
   }
+  /** Undefined on the processor, and when it couldn't be measured. */
+  get is(): Wait["is"] | undefined {
+    return this.chip?.wait.is;
+  }
   during<T>(work: () => Promise<T>): Promise<T> {
     return this.chip ? this.chip.during(work) : work();
   }
@@ -120,19 +129,19 @@ export class ChipNow {
 }
 
 /** Not the first one: a timer in the browser can be almost due by then. */
-async function fastest(chip: Chip): Promise<number> {
+async function fastest(chip: Chip, until: number): Promise<number> {
   const all: number[] = [];
   for (let i = 0; i < 3; i++) {
     const at = performance.now();
     chip.queue.submit([]);
-    await answered(chip.queue.onSubmittedWorkDone());
+    await answered(chip.queue.onSubmittedWorkDone(), until - at);
     all.push(performance.now() - at);
   }
   return Math.min(...all.slice(1));
 }
-async function answered(done: Promise<unknown>): Promise<void> {
+async function answered(done: Promise<unknown>, atMost: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("no answer")), NO_ANSWER_MS)));
+  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("no answer")), atMost)));
   try {
     await Promise.race([done, late]);
   } finally {

@@ -16,7 +16,7 @@ import {
   type LeftOut,
   type PhonePlace,
 } from "@knurl/protocol/detector";
-import { ChipNow } from "./computerTest/chipWait";
+import { ChipNow, type Wait } from "./computerTest/chipWait";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
@@ -150,8 +150,8 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   looks: () => number;
   /** What it does now, or would do if it was started. */
   doing: () => "runtime" | "model" | "looking";
-  /** Which build of ONNX Runtime runs it. */
-  runs: () => Runs;
+  /** Which build of ONNX Runtime runs it, and how late the browser hears from the graphics chip. */
+  runs: () => Runs & { chip?: Wait["is"] };
   /** Everything was loaded anew, because it didn't work any more: see Looks. */
   wasLoadedAnew: () => boolean;
   /** What the model sees in one picture that isn't of the camera. Not while that runs. */
@@ -479,7 +479,7 @@ export function cameraModelDetector(
     lastFrameAt: () => lastFrame,
     looks: () => looked,
     doing: () => (inner ? "looking" : step === "starting the model" ? "model" : "runtime"),
-    runs: currentRuns,
+    runs: () => ({ ...currentRuns(), ...(chip.is && { chip: chip.is }) }),
     wasLoadedAnew: () => isAnew,
     lookAt: async (picture) => {
       await (loading ??= load().catch((e: unknown) => {
