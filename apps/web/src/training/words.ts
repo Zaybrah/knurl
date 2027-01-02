@@ -105,9 +105,20 @@ export function sessionPhoneLine(session: NonNullable<TrainingEvening["session"]
   const { phone, thrown } = session;
   if (!phone) return null;
   if (phone === "old") return "Phone not saved: the yes was to a text without it";
-  const { model, system, systemVersion, browser, browserVersion, inApp }: BoardPhone = phone;
+  return phoneLine(thrown > 0 ? phone : { ...phone, camera: undefined });
+}
+/** The same for the games of an evening, for each phone of which it's known. */
+export const gamePhoneLines = ({ kinds = [], phones }: Pick<TrainingEvening, "kinds" | "phones">): string[] =>
+  kinds.map(({ phone, kind: { camera, ...about } }) => {
+    // Games never ask for the largest picture.
+    const line = phoneLine({ ...about, camera: camera && { ...camera, most: undefined } });
+    return phones.length > 1 ? `Phone ${letter(phones.indexOf(phone))}: ${line}` : line;
+  });
+
+function phoneLine(phone: BoardPhone): string {
+  const { model, system, systemVersion, browser, browserVersion, inApp } = phone;
   const withVersion = (name: string, version?: string) => (version ? `${name} ${version}` : name);
-  const { kind, nth, backs, gave, most } = (thrown > 0 && phone.camera) || {};
+  const { kind, nth, backs, gave, most } = phone.camera ?? {};
   const which = kind
     ? LENS[kind]
     : backs === 1

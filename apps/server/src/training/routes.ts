@@ -23,7 +23,7 @@ import { boardSessionRoutes } from "./board-session-routes";
 import { clearCookie, giveCookie, isOwnPage, keyInCookie } from "./cookie";
 import { exportEntries, USES } from "./export";
 import { cleanJpeg } from "./jpeg";
-import type { Saved, TrainingStore, VisitorBytes } from "./training-store";
+import type { EveningInfo, Saved, TrainingStore, VisitorBytes } from "./training-store";
 import { zip, ZIP_MAX_BYTES, ZIP_MAX_ENTRIES } from "./zip";
 
 const MINUTE = 60_000;
@@ -402,16 +402,23 @@ export function trainingRoutes({ store, now, hub, asks, ai, perDay = VISITOR_BYT
       return reply.code(204).send();
     });
 
+    const withKinds = (evenings: EveningInfo[]) =>
+      Promise.all(
+        evenings.map(async (e) => {
+          const kinds = await store.phoneKinds(e);
+          return { ...e, ...(kinds.length > 0 && { kinds }) };
+        }),
+      );
     app.get("/", { onRequest: withCode }, async () => {
       const phones = store.phones();
-      const evenings = store.evenings(true);
+      const evenings = await withKinds(store.evenings(true));
       const dartsLink = store.sessions.link();
       const ofVisitors = phones.filter((p) => p.visitor);
       return {
         ...store.usage(),
         storage: await store.storage(),
         disk: await store.disk(),
-        evenings: store.evenings(),
+        evenings: await withKinds(store.evenings()),
         gone: store.goneEvenings(),
         phones: phones.filter((p) => !p.visitor),
         link: store.link(),

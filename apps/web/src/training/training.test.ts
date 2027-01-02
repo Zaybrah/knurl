@@ -8,6 +8,7 @@ import {
   diskText,
   eveningMeta,
   eveningTitle,
+  gamePhoneLines,
   has,
   letter,
   linkUntil,
@@ -92,6 +93,15 @@ describe("the words on the page", () => {
     expect(line({ inApp: false })).toBe("Phone not known: the browser didn't say");
     expect(line("old")).toBe("Phone not saved: the yes was to a text without it");
     expect(line(null)).toBeNull();
+  });
+
+  it("says on what kind of phone the games were, and whose it was when there are more", () => {
+    const camera = { kind: "main", gave: { width: 1080, height: 1920 }, most: { width: 4032, height: 3024 } } as const;
+    const kinds = [{ phone: 2, kind: { browser: "Safari", browserVersion: "27.0", model: "iPhone", camera } as const }];
+    const line = "iPhone · Safari 27.0 · main camera · 1080 x 1920";
+    expect(gamePhoneLines({ ...evening, phones: [2], kinds })).toEqual([line]);
+    expect(gamePhoneLines({ ...evening, kinds })).toEqual([`Phone B: ${line}`]);
+    expect(gamePhoneLines(evening)).toEqual([]);
   });
 
   it("says of the link for everybody until when it works and how far the sessions are", () => {

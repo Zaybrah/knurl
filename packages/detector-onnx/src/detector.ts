@@ -64,6 +64,19 @@ export interface DetectionResult {
   /** Model run time and total time (crop + preprocess + model + decode), in ms. */
   inferenceMs: number;
   totalMs: number;
+  /** Of a detect(). */
+  times?: LookTimes;
+}
+
+/** Where the time of a detect() went, in ms, of all its looks together. */
+export interface LookTimes {
+  /** Copying the frame, before totalMs begins. */
+  copy: number;
+  /** Making the model's input of it. */
+  picture: number;
+  network: number;
+  /** Finding the points in what the network gives. */
+  points: number;
 }
 
 /** Runs another model with the same input and output, wherever that is. The input may be used again after it. */
@@ -254,6 +267,8 @@ export class Detector {
   private maxDarts: number;
   private trackBoard: boolean;
   private keepAtMost = Infinity;
+  /** Of the detect() that runs now, or of the last one. */
+  private times: LookTimes = { copy: 0, picture: 0, network: 0, points: 0 };
 
   private constructor(
     ort: typeof OrtNs,
@@ -346,7 +361,14 @@ export class Detector {
    * restart() helps.
    */
   detect(frame: Frame, opts: DetectOptions = {}): Promise<DetectionResult> {
-    return this.inTurn(opts, (stopped) => this.detectNow(this.keep(frame), { ...opts, stopped }));
+    return this.inTurn(opts, async (stopped) => {
+      const t0 = performance.now();
+      const picture = this.keep(frame);
+      this.times = { copy: performance.now() - t0, picture: 0, network: 0, points: 0 };
+      const result = await this.detectNow(picture, { ...opts, stopped });
+      // A copy: a check of the 20 after this one adds its looks too.
+      return { ...result, times: { ...this.times } };
+    });
   }
 
   /**
@@ -647,6 +669,9 @@ export class Detector {
       this.calThreshold,
       this.maxDarts,
     );
+    this.times.picture += t1 - t0;
+    this.times.network += inferenceMs;
+    this.times.points += performance.now() - t1 - inferenceMs;
     return {
       ...result,
       backend: this.backend,

@@ -846,6 +846,23 @@ describe("between two looks at a frame", () => {
     return { happened, log };
   };
 
+  it("says where the time of all its looks went", async () => {
+    const d = await detector(
+      () => needsPixels(small, 200),
+      true,
+      () => new Promise((done) => setTimeout(done, 20)),
+    );
+    for (const looks of [2, 1]) {
+      const { times, inferenceMs, totalMs } = await d.detect(frame);
+      const { copy, picture, network, points } = times!;
+      expect(network).toBeCloseTo(inferenceMs);
+      // A timer can be a little early.
+      expect(network).toBeGreaterThan(18 * looks);
+      expect(Math.min(copy, picture, points)).toBeGreaterThanOrEqual(0);
+      expect(picture + network + points).toBeLessThanOrEqual(totalMs);
+    }
+  });
+
   it("lets the page handle a tap before the extra look", async () => {
     const { happened, log } = order(nowhere);
     const d = await detector(log);
@@ -1313,6 +1330,14 @@ describe("whether a second model takes the same number for the 20", () => {
       expect(Math.hypot(p.x - r.calibration[i]!.x, p.y - r.calibration[i]!.y)).toBeLessThan(1),
     );
     await expect(d.checkTwenty({ ...r, boardFound: false }, second, { frame })).rejects.toThrow("no board");
+  });
+
+  it("adds nothing to the times of the look before it", async () => {
+    const { d, r, second } = await looking(4, 25);
+    const before = { ...r.times };
+    const slow = () => new Promise<void>((done) => setTimeout(done, 5)).then(second);
+    for (const beside of [false, true]) expect((await d.checkTwenty(r, slow, { frame, beside })).agrees).toBe(true);
+    expect(r.times).toEqual(before);
   });
 
   it("gives up when the camera stops meanwhile", async () => {

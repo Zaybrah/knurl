@@ -193,7 +193,8 @@ async function tryMain(
     return stream;
   } catch (e) {
     if (e instanceof Ended) throw e;
-    mainOne.fails = true;
+    // A browser can refuse every camera to a page that nobody sees, and that says nothing about this one.
+    mainOne.fails = !(e instanceof DOMException) || isInView();
     // While somebody looks at something else a browser can leave every camera waiting.
     if (e instanceof Hangs && isInView()) remember(true);
     return null;

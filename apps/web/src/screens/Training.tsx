@@ -29,6 +29,7 @@ import {
   phoneName,
   phoneText,
   question,
+  gamePhoneLines,
   sessionPhoneLine,
   spaceText,
   storageWarning,
@@ -552,6 +553,9 @@ function Overview({
           <h3 tabIndex={-1}>{title}</h3>
           <p>{line}</p>
           {aboutPhone && <p>{aboutPhone}</p>}
+          {gamePhoneLines(e).map((text) => (
+            <p key={text}>{text}</p>
+          ))}
           {downloaded && <p className="muted">{downloaded}</p>}
           {ofVisitors ? (
             <p>{e.use === "not-yet" ? <b>{USED[e.use]}</b> : USED[e.use!]}</p>

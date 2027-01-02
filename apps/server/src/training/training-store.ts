@@ -1,6 +1,6 @@
-import { NAMES_PHONE } from "@knurl/protocol/board-session";
+import { NAMES_PHONE, type BoardPhone } from "@knurl/protocol/board-session";
 import { OLD_TEXT, type Told, type TrainingPicture } from "@knurl/protocol/training";
-import type { CleanLog, TrainingLog } from "@knurl/protocol/training-log";
+import { LogLineSchema, type CleanLog, type TrainingLog } from "@knurl/protocol/training-log";
 import type { Turn } from "@knurl/rules";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -32,6 +32,8 @@ const LINK_AGAIN_MS = 10 * 60_000;
 const TEST_ENDS_MS = 2 * HOUR;
 /** The most log of one phone in one game: more than ten hours of a real one. */
 export const LOG_PER_GAME_BYTES = 50_000_000;
+/** In how many parts of a log it can say what kind of phone it is: finding out takes a moment. */
+const KIND_WITHIN = 2;
 /** What a file takes on the disk, more or less: whole blocks. */
 const BLOCK = 4096;
 const DAY = 24 * HOUR;
@@ -493,6 +495,8 @@ export class TrainingStore {
   private diskWasFull = false;
   /** What all files take, as long as it's known. Adding them up takes longer with each one, and games wait for it. */
   private total: { own: number; visitors: number } | null = null;
+  /** What kind of phone the parts of logs say that it is, as far as somebody asked. */
+  private readonly kinds = new Map<string, BoardPhone | "none">();
   /** People who send pictures of their own board. */
   readonly sessions: BoardSessions;
 
@@ -1500,6 +1504,32 @@ export class TrainingStore {
     return readFile(this.path(LOGS, id))
       .then((data) => unzipped(data))
       .catch(() => null);
+  }
+
+  /**
+   * On what kind of phone the games of an evening were, for the phones that said so. Only their logs say it, near the start
+   * of each one.
+   */
+  async phoneKinds(evening: EveningInfo): Promise<{ phone: number; kind: BoardPhone }[]> {
+    const kinds = new Map<number, BoardPhone>();
+    for (const { phone, parts } of evening.logs.length > 0 ? this.logsOf(evening) : [])
+      for (const id of parts.slice(0, KIND_WITHIN)) {
+        if (kinds.has(phone)) break;
+        const kind = this.kinds.get(id) ?? (await this.readKind(id));
+        // A part never changes. One that couldn't be read now is tried again.
+        if (kind) this.kinds.set(id, kind);
+        if (kind && kind !== "none") kinds.set(phone, kind);
+      }
+    return [...kinds].map(([phone, kind]) => ({ phone, kind })).sort((a, b) => a.phone - b.phone);
+  }
+  private async readKind(part: string): Promise<BoardPhone | "none" | null> {
+    const text = (await this.logPart(part))?.toString();
+    if (text === undefined) return null;
+    const line = text.split("\n").find((l) => l.includes('"type":"device"'));
+    const known = LogLineSchema.safeParse(line && JSON.parse(line));
+    if (!known.success || known.data.type !== "device") return "none";
+    const { t: _, type: __, ...kind } = known.data;
+    return kind;
   }
 
   /** A picture's file, or null when there is no such picture. */

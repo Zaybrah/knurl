@@ -78,6 +78,8 @@ export interface TrainingEvening {
    * `phone`: on what kind. "old": the yes was to a text that didn't name that. Null: nothing came in about it.
    */
   session?: { photos: number; thrown: number; before: boolean; phone?: BoardPhone | "old" | null };
+  /** On what kind of phone the games were, for the phones of which the log says so. */
+  kinds?: { phone: number; kind: BoardPhone }[];
   /**
    * What somebody else than the owner said yes to. `ai`: the companies that were named before it, `all`: for all there is of
    * theirs, and `own`: some of it is from a phone that the owner turned on himself. Absent when all of it is.
