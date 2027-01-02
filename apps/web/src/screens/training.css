@@ -84,6 +84,12 @@
 .speed-test__times li {
   display: grid;
 }
+.computer-test__steps {
+  display: grid;
+  gap: var(--k-space-2);
+  margin: 0;
+  padding-left: var(--k-space-5);
+}
 .speed-test__report {
   margin: 0;
   padding: var(--k-space-3);

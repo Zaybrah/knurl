@@ -54,7 +54,11 @@ export function Privacy() {
           checks which number is the 20. The phone downloads both from the same Knurl server.{" "}
           <b>Video is never sent to the server,</b> only the darts it scores. It can go straight to the TV if someone
           turns that on, and a phone that was turned on for this also sends still pictures and its camera log; see
-          below. With a link from the owner of the server you can also send pictures of your own board; see below.
+          below. With a link from the owner of the server you can also send pictures of your own board; see below. The
+          test page /computer-test sends still pictures of the camera straight from a phone to the computer that showed
+          it a code: only after a press on the phone, and until somebody presses Stop or closes the page. They don't go
+          to the Knurl server, and nothing of them is saved. People in view are in them too. The two find each other as
+          for the camera on the TV.
         </li>
         <li>
           The TV's score caller is spoken on the device, with a voice installed on it. It never uses an online voice, so

@@ -10,6 +10,7 @@ export const ROUTE_PATTERNS = [
   "/send-darts",
   "/camera-test",
   "/speed-test",
+  "/computer-test",
   "/r/:code",
   "/r/:code/scoreboard",
   "/r/:code/remote",
@@ -33,6 +34,7 @@ export function routePattern(pathname: string): RoutePattern {
   if (/^\/send-darts\/?$/.test(pathname)) return "/send-darts";
   if (/^\/camera-test\/?$/.test(pathname)) return "/camera-test";
   if (/^\/speed-test\/?$/.test(pathname)) return "/speed-test";
+  if (/^\/computer-test\/?$/.test(pathname)) return "/computer-test";
   if (/^\/r\/[^/]+\/?$/.test(pathname)) return "/r/:code";
   const screen = /^\/r\/[^/]+\/(scoreboard|remote|camera)\/?$/.exec(pathname);
   if (screen) return `/r/:code/${screen[1] as "scoreboard" | "remote" | "camera"}`;

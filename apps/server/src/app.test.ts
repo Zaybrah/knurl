@@ -315,6 +315,7 @@ describe("server", () => {
       "/privacy",
       "/camera-test",
       "/speed-test",
+      "/computer-test",
       "/r/ABCDEF",
       "/r/abcdef/remote?x=1",
       "/r/ABCDEF/stats/QW5u",
