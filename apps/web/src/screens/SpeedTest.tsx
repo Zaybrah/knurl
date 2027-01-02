@@ -2,7 +2,7 @@ import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState } from "react";
 import { askedBuild, currentRuns } from "../onnxRuntime";
 import {
-  asksCores,
+  askedList,
   begin,
   busy,
   deviceNow,
@@ -11,7 +11,6 @@ import {
   kept,
   measure,
   megabytesFor,
-  NETWORKS,
   reportOf,
   resultText,
   resume,
@@ -26,6 +25,11 @@ import "./training.css";
 
 /** The chip cools down a little, and the browser has let go of the page before this one. */
 const BETWEEN_MS = 3000;
+const ABOUT = {
+  all: "This measures how long one look takes here, with three camera models: the one of now, and two larger ones.",
+  b2: "This measures how long one look takes here, with two camera models: the one of now, and a newer one.",
+  cores: "This measures how long one look takes on the processor, with one, two and four of its cores.",
+};
 /** So much slower at the end, and the device got warm. */
 const WARM = 0.15;
 
@@ -36,13 +40,13 @@ export default function SpeedTest() {
     const before = kept();
     const now = before && resume(before, Date.now());
     // What was measured at the other address stays until somebody starts here.
-    return now && (now.isOn || Boolean(now.device.cores) === asksCores()) ? now : null;
+    return now && (now.isOn || now.device.list === askedList()) ? now : null;
   });
   const [says, setSays] = useState("Going on in a few seconds");
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const [isBlocked, setIsBlocked] = useState(false);
   // On the processor that makes no difference.
-  const wasClosed = useRuns().why === "closed" && !asksCores();
+  const wasClosed = useRuns().why === "closed" && askedList() !== "cores";
   const report = useRef<HTMLPreElement>(null);
   const isLeaving = useRef(false);
   const isOn = state?.isOn ?? false;
@@ -62,7 +66,7 @@ export default function SpeedTest() {
       // Opened again without the build in its address: all of one list is measured with the same one.
       if (build !== currentRuns().build && build !== askedBuild()) {
         keep({ ...from, at: Date.now(), isOn: true });
-        location.replace(`?runtime=${build}${from.device.cores ? "&cores" : ""}`);
+        location.replace(`?runtime=${build}${from.device.list ? `&${from.device.list}` : ""}`);
         return;
       }
       now = write(busy({ ...from, isOn: true }, Date.now()));
@@ -120,7 +124,8 @@ export default function SpeedTest() {
       {wasClosed && (
         <Banner tone="bad">
           <b>If you start now, the numbers are no good.</b> The browser closed the camera page here twice, so for 12
-          hours Knurl doesn't use the graphics chip. <a href="?runtime=jspi">Open this page with the graphics chip</a>,
+          hours Knurl doesn't use the graphics chip.{" "}
+          <a href={`?runtime=jspi${device.list ? `&${device.list}` : ""}`}>Open this page with the graphics chip</a>,
           and start there.
         </Banner>
       )}
@@ -164,10 +169,7 @@ export default function SpeedTest() {
         ) : (
           <>
             <p>
-              {device.cores
-                ? "This measures how long one look takes on the processor, with one, two and four of its cores."
-                : "This measures how long one look takes here, with three camera models: the one of now, and two larger ones."}{" "}
-              You need no camera and no dartboard, and nothing is sent.
+              {device.list ? ABOUT[device.list] : ABOUT.all} You need no camera and no dartboard, and nothing is sent.
             </p>
             <Banner tone="info">
               <b>This page can close, and other pages with pictures can stop for a moment.</b> So close other pages
@@ -185,7 +187,7 @@ export default function SpeedTest() {
                 charger.
               </li>
             </ul>
-            {!device.half && !device.cores && !wasClosed && (
+            {!device.half && device.list !== "cores" && !wasClosed && (
               <p>
                 {device.webgpu
                   ? "This browser can't calculate in half precision here, so it only measures in full."
@@ -212,7 +214,7 @@ export default function SpeedTest() {
               </li>
             ))}
           </ul>
-          {!state.device.cores && state.steps.length < NETWORKS.length && <p>Half precision isn't possible here.</p>}
+          {!state.device.half && state.device.list !== "cores" && <p>Half precision isn't possible here.</p>}
           {slower !== null && slower > WARM && (
             <p>
               At the end the first one was {Math.round(100 * slower)}% slower, so the device got warm. The later times

@@ -202,7 +202,7 @@ To train the camera model on your own board, phones that you choose can save pic
 
 **Does a web page get a sharp picture from your phone's camera?** Open `/camera-test` on that phone. It says how large and how sharp the picture is, and sends nothing. Nothing links to this page.
 
-**How fast would a larger camera model be on a device?** Open `/speed-test` there. It measures how long a look takes with three networks, in full and in half precision, and sends nothing. It needs six files that aren't in Knurl: `knurl-darts-0.0.901.onnx` to `906`, in the folder for a model that is only a trial. Nothing links to this page either.
+**How fast would a larger camera model be on a device?** Open `/speed-test` there. It measures how long a look takes with three networks, in full and in half precision, and sends nothing. It needs six files that aren't in Knurl: `knurl-darts-0.0.901.onnx`, `902` and `905` to `908`, in the folder for a model that is only a trial. Nothing links to this page either. With `/speed-test?b2` it leaves out the largest one (`905` and `906`).
 
 With `/speed-test?cores` it measures the model of now on the processor, with one, two and four of its cores. A browser only allows more than one when the page comes with the headers `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`. The server sends them with this page only, so a proxy in front of it has to let them through.
 

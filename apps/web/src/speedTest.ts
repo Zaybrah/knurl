@@ -16,23 +16,32 @@ export interface Network {
   /** On the processor, with so many cores of it. */
   cores?: number;
 }
-/** From small to large, and the lighter one of each size first: a phone that is short of memory closes the page. */
-export const NETWORKS: readonly Network[] = (
-  [
-    ["Now", 6, 12],
-    ["Middle", 23, 45],
-    ["Large", 48, 96],
-  ] as const
-).flatMap(([name, half, full], i) => [
-  { name: `${name}, half`, half: true, file: `knurl-darts-0.0.${901 + 2 * i}.onnx`, mb: half },
-  { name: `${name}, full`, half: false, file: `knurl-darts-0.0.${902 + 2 * i}.onnx`, mb: full },
-]);
+/** In half precision and in full: the lighter one first, because a phone that is short of memory closes the page. */
+const both = (name: string, nth: number, half: number, full: number): Network[] => [
+  { name: `${name}, half`, half: true, file: `knurl-darts-0.0.${nth}.onnx`, mb: half },
+  { name: `${name}, full`, half: false, file: `knurl-darts-0.0.${nth + 1}.onnx`, mb: full },
+];
+const NOW = both("Now", 901, 6, 12);
+/** EfficientNet-B2. */
+const B2 = both("B2", 907, 15, 29);
+/** From small to large. */
+export const NETWORKS: readonly Network[] = [...NOW, ...B2, ...both("Large", 905, 48, 96)];
+/** It isn't measured any more, but a device can still show what it took. */
+const BEFORE = both("Middle", 903, 23, 45);
 
-/** With `?cores` in the address: what the small one does on the processor. The camera page uses one core. */
-const ON_CORES: readonly Network[] = [1, 2, 4].map((cores) => ({
-  ...NETWORKS[1]!,
-  ...{ name: cores === 1 ? "1 core" : `${cores} cores`, cores },
-}));
+/**
+ * Only a part of it, with `?b2` or `?cores` in the address. "b2": for who measured the others already. "cores": what the one
+ * of now does on the processor. The camera page uses one core of that.
+ */
+const LISTS = {
+  b2: [...NOW, ...B2],
+  cores: [1, 2, 4].map((cores): Network => ({ ...NOW[1]!, name: cores === 1 ? "1 core" : `${cores} cores`, cores })),
+};
+export type List = keyof typeof LISTS;
+export const askedList = (): List | undefined => {
+  const asked = new URLSearchParams(location.search);
+  return (Object.keys(LISTS) as List[]).find((list) => asked.has(list));
+};
 /** The same file can be there more than once. */
 const idOf = ({ file, cores }: Network) => (cores ? `${file}#${cores}` : file);
 
@@ -49,7 +58,9 @@ export interface Device {
   half: boolean;
   chip: string;
   build: string;
-  /** How many cores it has, when it measures those. */
+  /** What it measures, when that isn't all of it. */
+  list?: List;
+  /** How many it has, when it measures those. */
   cores?: number;
 }
 
@@ -67,10 +78,11 @@ export interface SpeedState {
 }
 
 /** What this device can run. */
-export const networksFor = ({ half, cores }: Pick<Device, "half" | "cores">): Network[] =>
-  cores ? [...ON_CORES] : NETWORKS.filter((n) => half || !n.half);
-const networkOf = (id: string): Network | undefined => [...NETWORKS, ...ON_CORES].find((n) => idOf(n) === id);
-export const megabytesFor = (device: Pick<Device, "half" | "cores">): number => {
+export const networksFor = ({ half, list }: Pick<Device, "half" | "list">): Network[] =>
+  (list ? LISTS[list] : NETWORKS).filter((n) => half || !n.half);
+const networkOf = (id: string): Network | undefined =>
+  [...NETWORKS, ...BEFORE, ...LISTS.cores].find((n) => idOf(n) === id);
+export const megabytesFor = (device: Pick<Device, "half" | "list">): number => {
   const all = networksFor(device);
   return [...all, all[0]!].reduce((sum, n) => sum + n.mb, 0);
 };
@@ -148,10 +160,10 @@ interface Adapter {
   features: ReadonlySet<string>;
   info?: { vendor?: string; architecture?: string; description?: string };
 }
-export const asksCores = (): boolean => new URLSearchParams(location.search).has("cores");
 export async function deviceNow(): Promise<Device> {
   settleBuild();
   const { build } = currentRuns();
+  const list = askedList();
   const { gpu } = navigator as { gpu?: { requestAdapter: () => Promise<Adapter | null> } };
   // The plain build has no graphics chip.
   const adapter = build === "plain" ? null : ((await gpu?.requestAdapter().catch(() => null)) ?? null);
@@ -163,7 +175,8 @@ export async function deviceNow(): Promise<Device> {
     half: adapter?.features.has("shader-f16") ?? false,
     chip: words(adapter?.info?.vendor, adapter?.info?.architecture, adapter?.info?.description),
     build,
-    ...(asksCores() && { cores: navigator.hardwareConcurrency }),
+    ...(list && { list }),
+    ...(list === "cores" && { cores: navigator.hardwareConcurrency }),
   };
 }
 
