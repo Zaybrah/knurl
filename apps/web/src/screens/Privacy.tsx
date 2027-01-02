@@ -175,8 +175,9 @@ export function Privacy() {
           doesn't keep them.
         </li>
         <li>
-          <b>They aren't saved</b> on that computer. It looks at a picture, tells the phone where it sees the board and
-          the darts, and forgets it. Training pictures are separate; see below.
+          <b>They aren't saved</b> on that computer. It looks at a picture and tells the phone where it sees the board
+          and the darts. The last one can stay in its memory until the page is closed. Training pictures are separate;
+          see below.
         </li>
         <li>
           <b>Which computer:</b> the server gives it a number for as long as its page is open, and the phone asks about
