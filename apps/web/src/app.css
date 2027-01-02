@@ -2346,10 +2346,16 @@ button.board-row {
   font-size: var(--k-text-sm);
   text-align: center;
 }
-/* Whether others see this picture now. */
+/* Whether others see this picture now, and who looks for darts in it. */
+.who-sign {
+  top: 6px;
+}
 .on-tv-sign {
-  position: absolute;
   bottom: 6px;
+}
+.on-tv-sign,
+.who-sign {
+  position: absolute;
   left: 6px;
   display: inline-flex;
   align-items: center;
@@ -2361,9 +2367,16 @@ button.board-row {
   font-weight: var(--k-weight-medium);
   line-height: 1.2;
 }
-.on-tv-sign svg {
+.on-tv-sign svg,
+.who-sign svg {
   width: 14px;
   height: 14px;
+}
+/* The picture is only 120 px wide there. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .who-sign svg {
+    display: none;
+  }
 }
 .camera-side {
   display: flex;
@@ -2641,7 +2654,7 @@ button.board-row {
 }
 /* Smaller while it asks for the number between the blue lines, so that the answers are in view. In landscape there is
    room beside it, and what is there goes first. */
-.camera-model[data-state="aiming"]:where(:has(.camera-top .the-20)) {
+.camera-model[data-state="aiming"]:where(:has(.camera-top :is(.the-20, .count-question))) {
   --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 400px));
 }
 .camera-model[data-state="aiming"] .camera-top {
@@ -2937,6 +2950,41 @@ button.link-more:disabled {
     content: none;
   }
 }
+.count-question {
+  display: grid;
+  gap: var(--k-space-2);
+}
+.count-question__answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--k-space-2);
+}
+.where-it-counts {
+  display: grid;
+  gap: var(--k-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--k-space-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--k-line);
+}
+.where-it-counts legend {
+  float: left;
+  padding: 0;
+  font-weight: var(--k-weight-medium);
+}
+.where-it-counts label {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-3);
+  min-height: 48px;
+}
+.where-it-counts input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--k-brass);
+}
 .on-tv {
   justify-items: start;
   padding-top: var(--k-space-3);
@@ -2950,29 +2998,63 @@ button.link-more:disabled {
   border: 2px solid var(--k-brass);
   border-radius: var(--k-radius-md);
 }
-.counts-here {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-3);
-  padding: var(--k-space-2) var(--k-space-3);
-  border: 2px solid var(--k-brass);
-  border-radius: var(--k-radius-md);
-  background: var(--k-bg);
-  color: var(--k-ink);
-  font-size: 16px;
-}
-.counts-here__stop {
-  min-height: 32px;
-  padding: 0 var(--k-space-3);
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-radius-sm);
+.tv-counts {
+  border: 0;
+  padding: 0;
   background: none;
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+.counts-panel {
+  width: min(calc(var(--k-u) * 1100), 100vw - 2 * var(--k-space-4));
+  max-height: calc(100dvh - 2 * var(--k-space-4));
+  margin: auto;
+  padding: calc(var(--k-u) * 56);
+  overflow: auto;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+  color: var(--k-ink);
+  font-size: max(16px, calc(var(--k-u) * 34));
+  line-height: 1.35;
+}
+.counts-panel::backdrop {
+  background: color-mix(in srgb, var(--k-bg) 75%, transparent);
+}
+.counts-panel p,
+.counts-panel section {
+  margin-top: calc(var(--k-u) * 20);
+}
+.counts-panel h2 {
+  font-size: max(22px, calc(var(--k-u) * 56));
+  line-height: 1.15;
+}
+.counts-panel .counts-panel__number {
+  color: var(--k-brass);
+  font-size: calc(var(--k-u) * 200);
+  font-weight: var(--k-weight-bold);
+  line-height: 1;
+}
+.counts-panel section {
+  display: grid;
+  justify-items: start;
+  padding-top: calc(var(--k-u) * 20);
+  border-top: 1px solid var(--k-line);
+}
+.counts-panel section .k-btn {
+  margin-top: calc(var(--k-u) * 20);
+}
+.counts-panel__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--k-u) * 24);
+  margin-top: calc(var(--k-u) * 40);
+}
+.counts-panel .k-btn {
+  min-height: max(44px, calc(var(--k-u) * 72));
+  padding: 0 calc(var(--k-u) * 32);
+  font-size: max(16px, calc(var(--k-u) * 34));
 }
 .measure textarea {
   width: 100%;

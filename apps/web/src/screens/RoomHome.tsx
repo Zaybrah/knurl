@@ -2,6 +2,7 @@ import { Camera, ChevronRight, History, Smartphone, Tv } from "lucide-react";
 import { Link } from "wouter";
 import { useEffect, useState } from "react";
 import { JoinQr } from "../components/JoinQr";
+import { isComputer } from "../counts/isComputer";
 import { atMatch, type AtMatch } from "../matchApi";
 import { matchKey } from "../matchKey";
 import { gamesPath } from "../routes";
@@ -21,6 +22,8 @@ const ROLES = [
     Icon: Tv,
   },
 ] as const;
+
+const WEBCAM = "With a webcam that sees the whole board. Counts your darts (experimental), or you tap them in.";
 
 /** Where a scanned QR code lands: pick what this device does in the room. */
 export function RoomHome({ code }: { code: string }) {
@@ -64,7 +67,7 @@ export function RoomHomeView({
             </span>
             <span>
               <span className="k-row__title">{title}</span>
-              <span className="k-row__meta">{meta}</span>
+              <span className="k-row__meta">{role === "camera" && isComputer() ? WEBCAM : meta}</span>
             </span>
             <ChevronRight aria-hidden="true" className="muted" />
           </Link>

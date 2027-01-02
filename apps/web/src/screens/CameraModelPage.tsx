@@ -48,6 +48,7 @@ import {
 } from "../counting";
 import type { PhoneText } from "../askFirst";
 import { bullOnCamera } from "../bullTexts";
+import type { PhoneCounts } from "../counts/forPhone";
 import type { DrawnBoard } from "../drawnBoard";
 import type { ExtraCheck } from "../extraCheck";
 import { currentTurn } from "../format";
@@ -157,8 +158,8 @@ export function CameraModelPage({
   training: Training;
   /** This phone's camera on the TV. */
   onTv: OnTv;
-  /** About the computer that may look for this phone. Null without one in the address. */
-  computer: ReactNode;
+  /** A computer that can look for this phone. Null without one in the room. */
+  computer: PhoneCounts | null;
   /** Whether the camera is sure where the 20 is. */
   twenty: Twenty;
   /** The second model that checks it. */
@@ -293,6 +294,10 @@ export function CameraModelPage({
   const isSlower = useRuns().why === "closed";
   const trialFailed = useTrial()?.failed !== undefined;
   const signs = <CameraSigns log={log} training={training} />;
+  /** Under the status, in the place of what helps to aim. During a game people tap and throw there, so then it waits. */
+  const mayAskComputer = computer !== null && !playing && !testEvening && useModel && !unavailable;
+  const aboutComputer = mayAskComputer ? computer.state.asks : null;
+  const computerSaid = mayAskComputer && !aboutComputer ? computer.trial.saidText(computer.state) : null;
   const spotHint = useSyncExternalStore(drawn.hints.subscribe, drawn.hints.current);
   const spot = useSyncExternalStore(drawn.hints.subscribe, drawn.hints.spot);
   /** The camera works, nobody plays, and nothing here asks for attention. */
@@ -304,6 +309,8 @@ export function CameraModelPage({
     !doubts &&
     !isChecking &&
     !isSlower &&
+    !aboutComputer &&
+    computerSaid === null &&
     !fixing &&
     spotHint === null &&
     !(lightTip && spot.glare === "better");
@@ -344,7 +351,6 @@ export function CameraModelPage({
       data-bull={bull !== null || undefined}
       data-slower={isSlower || undefined}
     >
-      {computer}
       {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} counts={counting?.status === COUNTS} />}
       <div className="camera-screen">
         <div className="camera-bar">
@@ -369,7 +375,18 @@ export function CameraModelPage({
             drawn={drawn}
             playing={playing}
             testEvening={testEvening}
-            sign={<OnTvSign onTv={onTv} />}
+            sign={
+              <>
+                <OnTvSign onTv={onTv} />
+                {computer && (
+                  <computer.trial.WhoSign
+                    state={computer.state}
+                    playing={playing && bull === null}
+                    counts={counting?.status === COUNTS}
+                  />
+                )}
+              </>
+            }
           />
           <div className="camera-side">
             <div className="camera-now" ref={now}>
@@ -449,12 +466,25 @@ export function CameraModelPage({
               <>
                 {game && <GameResult game={game} as="h2" className="phone-title" />}
                 {notRight}
-                {the20 || (
-                  <p className="does-it-count" role="status" data-testid="does-it-count">
-                    {withoutGame > 0 && !testEvening ? seenWithoutGame(withoutGame) : noGameText(game, testEvening)}
+                {the20 ||
+                  (computer && aboutComputer ? (
+                    <computer.trial.ComputerQuestion
+                      key={`${aboutComputer.name} ${aboutComputer.number}`}
+                      computer={computer.computer}
+                      about={aboutComputer}
+                      onDone={() => document.getElementById("camera-says")!.focus({ preventScroll: true })}
+                    />
+                  ) : (
+                    <p className="does-it-count" role="status" data-testid="does-it-count">
+                      {withoutGame > 0 && !testEvening ? seenWithoutGame(withoutGame) : noGameText(game, testEvening)}
+                    </p>
+                  ))}
+                {!doubtsTwenty && computerSaid && (
+                  <p role="status" data-testid="computer-said">
+                    {computerSaid}
                   </p>
                 )}
-                {!game && !doubtsTwenty && (
+                {!game && !doubtsTwenty && !aboutComputer && !computerSaid && (
                   <>
                     {(status === "no-board" || (status === "starting" && !checks)) && <p>{LIGHT_SIDE}</p>}
                     <Aim
@@ -507,6 +537,9 @@ export function CameraModelPage({
               </div>
             )}
             {source}
+            {useModel && computer && !testEvening && (
+              <computer.trial.WhereItCounts computer={computer.computer} state={computer.state} playing={playing} />
+            )}
             {useModel && <ClosedTwice playing={playing} />}
             {useModel && saidAt !== null && <SaidTwenty at={saidAt} onAgain={askAgain} />}
             {useModel && (

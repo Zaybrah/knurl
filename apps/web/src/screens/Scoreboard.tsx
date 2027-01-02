@@ -70,31 +70,57 @@ import {
 import { hasList } from "../practiceList";
 import { gamesPath } from "../routes";
 import { turnState, matchState } from "../turnState";
-import type { CountsHere } from "../counts/computer";
-import { useTrial, type Trial } from "../counts/inAddress";
+import { OnComputer, type OnComputerState } from "../counts/onComputer";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 
-/** With ?counts behind the address this computer also looks for the camera phones that say yes to it. */
 export function Scoreboard({ code }: { code: string }) {
-  const trial = useTrial("counts");
-  if (trial === "loading") return <main aria-busy="true" />;
-  return trial ? <WithCounts code={code} trial={trial} /> : <ScorePage code={code} counts={null} />;
-}
-
-function WithCounts({ code, trial }: { code: string; trial: Trial }) {
-  const counts = useMemo(() => trial.countsHereFor(code), [trial, code]);
-  useEffect(() => () => counts?.close(), [counts]);
+  const onComputer = useMemo(() => new OnComputer(code), [code]);
+  const computer = useSyncExternalStore(onComputer.subscribe, onComputer.current);
+  const [isOpen, setOpen] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => () => onComputer.close(), [onComputer]);
+  const { on } = computer;
   return (
     <>
-      <ScorePage code={code} counts={counts} />
-      {counts && <trial.CountsHerePanel counts={counts} />}
+      <ScorePage
+        {...{ code, onComputer, computer }}
+        onPlaying={setPlaying}
+        onPanel={() => {
+          setOpen(true);
+          if (on?.state.is !== "offers") void onComputer.begin();
+        }}
+      />
+      {isOpen && on && (
+        <on.trial.CountsPanel
+          {...{ counts: on.counts, state: on.state, playing }}
+          camera={`/r/${code}/camera`}
+          onClose={() => setOpen(false)}
+          onStop={() => {
+            setOpen(false);
+            onComputer.stop();
+          }}
+        />
+      )}
     </>
   );
 }
 
-function ScorePage({ code, counts: countsHere }: { code: string; counts: CountsHere | null }) {
+function ScorePage({
+  code,
+  onComputer,
+  computer,
+  onPlaying,
+  onPanel,
+}: {
+  code: string;
+  /** This computer can look at the pictures of the camera phones here. */
+  onComputer: OnComputer;
+  computer: OnComputerState;
+  onPlaying: (playing: boolean) => void;
+  onPanel: () => void;
+}) {
   const onScreen = useMemo(() => new OnScreen(), []);
   const { news: homesNews, observer: homesObserver } = useHomesNews();
   const observer = useMemo(
@@ -103,10 +129,10 @@ function ScorePage({ code, counts: countsHere }: { code: string; counts: CountsH
       received: (m: ServerMessage) => {
         onScreen.received(m);
         homesObserver.received(m);
-        countsHere?.received(m);
+        onComputer.received(m);
       },
     }),
-    [onScreen, homesObserver, countsHere],
+    [onScreen, homesObserver, onComputer],
   );
   const room = useRoom(code, "scoreboard", observer);
   // The setup form remembers which game it was opened over ("none" before any game). When another
@@ -151,7 +177,7 @@ function ScorePage({ code, counts: countsHere }: { code: string; counts: CountsH
   const setupOpen = setupFor !== null && setupFor === gameId && by === null;
   useEffect(() => onScreen.connected((m) => send(m, true)), [onScreen, send]);
   const isOpen = room.status === "open";
-  useEffect(() => countsHere?.connected(isOpen ? (m) => send(m, true) : null), [countsHere, isOpen, send]);
+  useEffect(() => onComputer.connected(isOpen ? (m) => send(m, true) : null), [onComputer, isOpen, send]);
   useEffect(() => {
     onScreen.start();
     return () => onScreen.close();
@@ -161,6 +187,9 @@ function ScorePage({ code, counts: countsHere }: { code: string; counts: CountsH
   const place = stage ? cameraPlace(game) : null;
   const playing = game && !game.finished && !setupOpen ? gameId : null;
   const hasRoom = game === null || cameraPlace(game) !== null;
+  useEffect(() => onPlaying(playing !== null), [onPlaying, playing]);
+  const { on } = computer;
+  const bar = on && counts ? on.trial.barSays(on.state, lost) : null;
   useEffect(() => onScreen.playing(playing, hasRoom), [onScreen, playing, hasRoom]);
   const camera = useSyncExternalStore(onScreen.subscribe, () => place !== null && onScreen.current().is !== "nothing");
   if (setupFor !== null && setupFor !== gameId) setSetupFor(null);
@@ -212,6 +241,8 @@ function ScorePage({ code, counts: countsHere }: { code: string; counts: CountsH
         previous={game?.log.config ?? room.setup ?? undefined}
         question={question}
         onChoose={isNowhere ? () => setWatches(false) : undefined}
+        computer={computer}
+        onPanel={onPanel}
       />
     );
   }
@@ -266,6 +297,18 @@ function ScorePage({ code, counts: countsHere }: { code: string; counts: CountsH
           Room <strong>{code}</strong>
         </span>
         <DeviceDots room={ownDevices(room)} shown={shown} check={checkPhone} none={none} some={some} />
+        {bar && (
+          <button
+            type="button"
+            className="device tv-counts"
+            onClick={onPanel}
+            data-testid="counts-here"
+            data-looks={on!.state.looks}
+          >
+            <span className={`dot${bar.isHere ? " dot--ok" : ""}`} aria-hidden="true" />
+            {bar.text}
+          </button>
+        )}
         {other && (
           <span className={`device${gone ? " device--ink" : ""}`} data-testid="other-home">
             <span className={`dot ${gone ? "dot--hollow" : "dot--ok"}`} aria-hidden="true" />
@@ -345,9 +388,14 @@ function Lobby({
   onChoose,
   homes,
   news,
+  computer,
+  onPanel,
 }: {
   code: string;
   room: RoomConnection;
+  computer: OnComputerState;
+  /** About letting this computer count. */
+  onPanel: () => void;
   homes: SetupHomes | undefined;
   /** In the place of the bar. */
   news: ReactNode;
@@ -367,6 +415,9 @@ function Lobby({
   const key = room.board !== undefined && by === null ? matchKey(code) : undefined;
   const ownKey = key ? { matchKey: key } : {};
   const canStart = by === null && !onChoose;
+  // Not on a screen that only watches, and no camera counts on a test evening.
+  const mayCount = computer.may && canStart && !room.testEvening;
+  const offers = computer.on?.state.is === "offers" ? computer.on.state : null;
   // Its entry is also there before anybody has joined.
   const hasOther = room.boards !== null && room.board !== undefined;
   const others = room.members.filter((m) => m.clientId !== room.clientId && (!hasOther || m.board === room.board));
@@ -407,6 +458,15 @@ function Lobby({
       <TvBar room={room} news={news} question={question}>
         <span>Room {code}</span>
         <PicturesLine room={room} />
+        {mayCount && (
+          <Button className="tv-btn" onClick={onPanel} data-testid="counts-here" data-looks={offers?.looks}>
+            {computer.failed
+              ? "Couldn't load it. Try again"
+              : offers?.number
+                ? `Computer ${offers.number}`
+                : "Count on this computer"}
+          </Button>
+        )}
       </TvBar>
       <div className={`tv-lobby${room.twoHomes ? " has-homes" : ""}`}>
         <div>
@@ -469,7 +529,11 @@ function Lobby({
               data-columns={entries.length + (hasOther ? 2 : 1) > ONE_COLUMN ? 2 : 1}
               aria-labelledby="in-this-room"
             >
-              <Device role="scoreboard" title="This screen" line="Shows the score" />
+              <Device
+                role="scoreboard"
+                title="This screen"
+                line={offers?.yes ? "Shows the score, and counts" : "Shows the score"}
+              />
               {entries.map(({ key, ...entry }) => (
                 <Device key={key} {...entry} />
               ))}

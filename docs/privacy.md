@@ -32,7 +32,7 @@ Someone can turn on "Show on the TV" on a camera phone. It is off until then, an
 
 ## Counting on a computer
 
-Someone can let a computer in the room count the darts for a camera phone. It is off until somebody says yes on that phone, and off again when its camera page has been closed. This is still being tried out: it's only there with something extra behind the address of both pages.
+Someone can let a computer in the room count the darts for a camera phone. It is off until somebody says yes on that phone, and off again when its camera page has been closed.
 
 - **What goes to it:** still pictures of a square around the board, several a second, during a game and only while that computer counts. When the phone counts by itself, nothing goes out. No sound. People at the board can be in view. While pictures go out, the phone says "Computer" with its number.
 - **Where they go:** straight from the phone to that computer, not through the Knurl server. That only works when the two can reach each other directly, for example on the same Wi-Fi at home, or through a VPN that connects two homes. To find each other, they exchange their network addresses through the server, which doesn't keep them.
