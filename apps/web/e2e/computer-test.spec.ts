@@ -3,7 +3,7 @@
  * browser, so this says nothing about the speed of a real network. SHOTS=<folder> saves screenshots.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { fakeModel } from "./fake-model";
 
 const shot = async (page: Page, name: string) => {
@@ -24,7 +24,15 @@ const noProblems = async (page: Page, state: string) => {
 const sentStraight = (phone: Page) => phone.evaluate(() => (window as unknown as { straight: number }).straight);
 
 /** The computer with its code, and the phone that scanned it. `before`: something in the phone before its page. */
-async function start(browser: Browser, { before = () => undefined, otherKey = false, pcs = browser } = {}) {
+async function start(
+  browser: Browser,
+  {
+    before = () => undefined,
+    otherKey = false,
+    pcs = browser,
+    beforePc = null as ((ctx: BrowserContext) => Promise<unknown>) | null,
+  } = {},
+) {
   const ctx = await browser.newContext({ permissions: ["camera"], serviceWorkers: "block" });
   /** A browser of its own, so that it can stop without the phone. */
   const pc =
@@ -34,6 +42,7 @@ async function start(browser: Browser, { before = () => undefined, otherKey = fa
   await pc.route("**/models/*.onnx", (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.from(fakeModel()) }),
   );
+  await beforePc?.(pc);
   const computer = await pc.newPage();
   await computer.setViewportSize({ width: 1280, height: 800 });
   await computer.goto("/computer-test");
@@ -247,6 +256,65 @@ test("finds the computer again when that went away without a word, and when it d
   await expect(looks).toBeVisible({ timeout: 45_000 });
   await expect(silent).toBeHidden();
   await expect(phone.getByRole("listitem").filter({ hasText: "No answer at" })).toContainText(/\d+ seconds$/);
+  await ctx.close();
+  await pcs.close();
+});
+
+test("gets round a browser that hears late that the graphics chip is done", async ({ browser, playwright }) => {
+  // A chip in software. This browser hears from it at once, until the page below makes it as late as Firefox before 164.
+  const pcs = await playwright.chromium.launch({
+    args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"],
+  });
+  const late = (ctx: BrowserContext) =>
+    ctx.addInitScript(() => {
+      type Waits = (...all: unknown[]) => Promise<unknown>;
+      const { GPUQueue, GPUBuffer } = window as unknown as Record<string, { prototype: Record<string, Waits> }>;
+      const page = Object.assign(window, { orders: 0 });
+      let done: (() => void)[] = [];
+      const look = () => {
+        for (const say of done.splice(0)) say();
+      };
+      setInterval(look, 100);
+      for (const [on, name] of [
+        [GPUQueue, "onSubmittedWorkDone"],
+        [GPUBuffer, "mapAsync"],
+      ] as const) {
+        const before = on!.prototype[name]!;
+        on!.prototype[name] = async function (...all) {
+          const value = await before.apply(this, all);
+          await new Promise<void>((say) => (done = [...done, say]));
+          return value;
+        };
+      }
+      const submit = GPUQueue!.prototype.submit!;
+      GPUQueue!.prototype.submit = function (...all) {
+        if ((all[0] as unknown[]).length === 0) page.orders++;
+        const value = submit.apply(this, all);
+        queueMicrotask(look);
+        return value;
+      };
+    });
+  const { ctx, computer, phone } = await start(browser, { pcs, beforePc: late });
+  await expect(
+    computer.getByText(/This browser hears late .+: after \d+ ms\. This page gets round that: \d+ ms\./),
+  ).toBeVisible();
+  await phone.getByRole("button", SEND).click();
+  await expect(phone.getByText("The computer looks at the pictures.")).toBeVisible({ timeout: 20_000 });
+  await expect(phone.getByText(/The browser there hears late .+ This page gets round that/)).toBeVisible();
+  await phone.waitForTimeout(3000);
+  await phone.getByRole("button", { name: "Stop" }).click();
+  await shot(phone, "phone-late-chip");
+  await shot(computer, "computer-late-chip");
+  const report = phone.locator(".speed-test__report");
+  await expect(report).toContainText(/on the graphics chip/);
+  await expect(report).toContainText(/Waiting for the graphics chip: \d+ ms, with the way around it \d+ ms: used/);
+  // Nothing goes to the chip when nothing is looked at.
+  const orders = () => computer.evaluate(() => (window as unknown as { orders: number }).orders);
+  await phone.waitForTimeout(500);
+  const before = await orders();
+  expect(before).toBeGreaterThan(10);
+  await phone.waitForTimeout(1000);
+  expect(await orders()).toBe(before);
   await ctx.close();
   await pcs.close();
 });

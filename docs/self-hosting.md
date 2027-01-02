@@ -204,7 +204,7 @@ To train the camera model on your own board, phones that you choose can save pic
 
 **How fast would a larger camera model be on a device?** Open `/speed-test` there. It measures how long a look takes with three networks, in full and in half precision, and sends nothing. It needs six files that aren't in Knurl: `knurl-darts-0.0.901.onnx` to `906`, in the folder for a model that is only a trial. Nothing links to this page either.
 
-**How fast would a computer look at the pictures of a phone?** Open `/computer-test` on the computer and scan its code with a phone on the same network. The phone sends still pictures straight to the computer, and that runs the camera model of now on them. The phone shows how long each step takes, also with another tab in front on the computer, and when the computer gives no answer. Nothing is saved. It doesn't work with `CAMERA_ON_TV=false`, because the two find each other as for the camera on the TV. Nothing links to this page.
+**How fast would a computer look at the pictures of a phone?** Open `/computer-test` on the computer and scan its code with a phone on the same network. The phone sends still pictures straight to the computer, and that runs the camera model of now on them. The phone shows how long each step takes, also with another tab in front on the computer, and when the computer gives no answer. It also says whether the browser on the computer hears late that the graphics chip is done, as Firefox before 164 does, and whether the page got round that. Nothing is saved. It doesn't work with `CAMERA_ON_TV=false`, because the two find each other as for the camera on the TV. Nothing links to this page.
 
 ### Darts from other boards
 

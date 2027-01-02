@@ -130,12 +130,14 @@ describe("what was measured", () => {
     const computer = {
       ...{ name: "Windows · Chrome 150", webgpu: true, half: true, chip: "intel xe", build: "jspi" as const },
       ...{ model: "knurl-darts-0.5.0.onnx", on: "webgpu" },
+      wait: { is: "helped" as const, ms: 100, then: 4 },
     };
     expect(reportOf(n, { phone, computer, connection: "straight" }, Date.UTC(2027, 0, 2, 10, 0)).split("\n")).toEqual([
       "Knurl computer test, 2027-01-02 10:00 UTC",
       "Phone: iPhone · iOS 27 · Safari 27 · graphics chip: apple",
       "Computer: Windows · Chrome 150 · graphics chip: intel xe",
       "Model: knurl-darts-0.5.0.onnx, on the graphics chip · ONNX Runtime: jspi",
+      "Waiting for the graphics chip: 100 ms, with the way around it 4 ms: used",
       "Connection: straight to the computer, over your own network",
       "Stills: 830 x 830, 140 KB",
       "The computer's page in view: 107 ms for a look, slowest 1 in 10: 107 ms; making 12, sending 30, opening 5, looking 60 ms; 1 looks, the board found in 100%",

@@ -8,6 +8,7 @@ import {
 } from "@knurl/protocol";
 import type { Point } from "@knurl/detector-onnx";
 import type { Device } from "../speedTest";
+import type { Wait } from "./chipWait";
 import { gathered } from "../tvCamera/videoLink";
 
 /** How the two pages of /computer-test find each other, and what goes straight from the one to the other. */
@@ -24,7 +25,7 @@ export type FromComputer =
   | { is: "computer"; key: string }
   /** Every second while it can't look. */
   | { is: "here" }
-  | { is: "ready"; device: Device; model: string; on: string }
+  | { is: "ready"; device: Device; model: string; on: string; wait: Wait | null }
   | { is: "failed"; why: string }
   /** `board`: the four points of it, in pixels of the still. */
   | {
