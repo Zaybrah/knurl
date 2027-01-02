@@ -75,6 +75,24 @@
   display: block;
   width: 100%;
 }
+.speed-test__times {
+  display: grid;
+  gap: var(--k-space-2);
+  padding: 0;
+  list-style: none;
+}
+.speed-test__times li {
+  display: grid;
+}
+.speed-test__report {
+  margin: 0;
+  padding: var(--k-space-3);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius-md);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .training-link {
   padding-top: var(--k-space-3);
   border-top: 1px solid var(--k-line);

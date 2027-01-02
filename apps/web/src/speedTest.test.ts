@@ -1,0 +1,90 @@
+import { expect, it, vi } from "vitest";
+import {
+  begin,
+  busy,
+  done,
+  inTime,
+  megabytesFor,
+  NETWORKS,
+  reportOf,
+  resume,
+  slowerAtEnd,
+  stepName,
+  timesOf,
+  type Device,
+  type Result,
+  type SpeedState,
+} from "./speedTest";
+
+const IPHONE: Device = { name: "iPhone · Safari 27.1", webgpu: true, half: true, chip: "apple", build: "jspi" };
+const ok = (middle: number): Result => ({ is: "ok", middle, slow: middle + 9.6, looks: 50, start: 1234 });
+
+it("goes from small to large, in half precision first, and ends with the first one again", () => {
+  const s = begin(IPHONE, 0);
+  expect(s.steps.map((_, i) => stepName(s, i))).toEqual([
+    ...["Now, half", "Now, full", "Middle, half", "Middle, full", "Large, half", "Large, full"],
+    "Now, half, again",
+  ]);
+  expect(new Set(NETWORKS.map((n) => n.file)).size).toBe(6);
+  // The server only takes files with such a name from its folder for trials.
+  for (const { file } of NETWORKS) expect(file).toMatch(/^knurl-darts-0\.0\.\d{1,3}\.onnx$/);
+  expect(megabytesFor(IPHONE)).toBe(236);
+  const without = begin({ ...IPHONE, half: false }, 0);
+  expect(without.steps.map((_, i) => stepName(without, i))).toEqual([
+    ...["Now, full", "Middle, full", "Large, full"],
+    "Now, full, again",
+  ]);
+  expect(megabytesFor({ half: false })).toBe(165);
+});
+
+it("goes on with the next one after a load, and skips the one in which the page was closed", () => {
+  let s = begin(IPHONE, 0);
+  s = done(busy(s, 1000), ok(40), 9000);
+  expect([resume(s, 10_000).isOn, resume(s, 10_000).results]).toEqual([true, [ok(40)]]);
+  // Each time once, so it can't go round in a circle.
+  for (let i = 1; i < 7; i++) {
+    s = resume(busy(s, 10_000 * i), 10_000 * i + 500);
+    expect([s.results.length, s.results.at(-1), s.isBusy]).toEqual([i + 1, { is: "closed" }, false]);
+  }
+  expect(s.isOn).toBe(false);
+  // Somebody who opens it much later isn't waiting for it: it starts nothing by itself.
+  const later = resume(busy(begin(IPHONE, 0), 0), 3_600_000);
+  expect([later.isOn, later.results]).toEqual([false, [{ is: "closed" }]]);
+});
+
+it("takes the middle time, and the slowest 1 in 10", () => {
+  const all = Array.from({ length: 50 }, (_, i) => 100 - i);
+  expect(timesOf(all)).toEqual({ middle: 76, slow: 95 });
+  expect(timesOf([7])).toEqual({ middle: 7, slow: 7 });
+});
+
+it("says all of it in a few lines, also what didn't work", () => {
+  const results: Result[] = [
+    ...[ok(38.4), ok(70.2), ok(104), { is: "failed", why: "the file isn't on the server" } as const],
+    ...[{ is: "no-answer" } as const, { is: "closed" } as const, ok(48)],
+  ];
+  const s: SpeedState = { ...begin(IPHONE, Date.UTC(2027, 0, 2, 7, 5)), results, isOn: false };
+  expect(reportOf(s).split("\n")).toEqual([
+    "Knurl speed test, 2027-01-02 07:05 UTC",
+    "iPhone · Safari 27.1",
+    "WebGPU: yes (apple) · half precision: yes · ONNX Runtime: jspi",
+    "Now, half: 38 ms, slowest 1 in 10: 48 ms (50 looks, start 1.2 s)",
+    "Now, full: 70 ms, slowest 1 in 10: 80 ms (50 looks, start 1.2 s)",
+    "Middle, half: 104 ms, slowest 1 in 10: 114 ms (50 looks, start 1.2 s)",
+    "Middle, full: didn't work: the file isn't on the server",
+    "Large, half: no answer",
+    "Large, full: the page was closed",
+    "Now, half, again: 48 ms, slowest 1 in 10: 58 ms (50 looks, start 1.2 s)",
+  ]);
+  expect(slowerAtEnd(s)).toBeCloseTo(0.25);
+  expect(slowerAtEnd({ ...s, results: results.slice(0, 6) })).toBeNull();
+});
+
+it("never waits for ever", async () => {
+  vi.useFakeTimers();
+  const waits = inTime(new Promise(() => undefined), 30_000).catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await waits).toBeInstanceOf(Error);
+  expect(await inTime(Promise.resolve(3), 30_000)).toBe(3);
+  vi.useRealTimers();
+});

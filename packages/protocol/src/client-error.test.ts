@@ -11,6 +11,7 @@ describe("client error reports", () => {
     ["/training/phone/x", "other"],
     ["/send-darts", "/send-darts"],
     ["/camera-test", "/camera-test"],
+    ["/speed-test", "/speed-test"],
     ["/r/K7QP2M", "/r/:code"],
     ["/r/K7QP2M/scoreboard", "/r/:code/scoreboard"],
     ["/r/k7qp2m/remote/", "/r/:code/remote"],

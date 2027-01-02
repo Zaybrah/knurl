@@ -20,6 +20,7 @@ const Training = lazy(() => import("./screens/Training"));
 /** Only on a phone that is turned on with a link. */
 const TrainingPhone = lazy(() => import("./screens/TrainingPhone"));
 const CameraTest = lazy(() => import("./screens/CameraTest"));
+const SpeedTest = lazy(() => import("./screens/SpeedTest"));
 const SendDarts = lazy(() => import("./screens/SendDarts"));
 
 export function App() {
@@ -54,6 +55,13 @@ export function App() {
         {() => (
           <Suspense fallback={<main className="phone" aria-busy="true" />}>
             <CameraTest />
+          </Suspense>
+        )}
+      </Route>
+      <Route path="/speed-test">
+        {() => (
+          <Suspense fallback={<main className="phone" aria-busy="true" />}>
+            <SpeedTest />
           </Suspense>
         )}
       </Route>

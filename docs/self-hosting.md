@@ -202,6 +202,8 @@ To train the camera model on your own board, phones that you choose can save pic
 
 **Does a web page get a sharp picture from your phone's camera?** Open `/camera-test` on that phone. It says how large and how sharp the picture is, and sends nothing. Nothing links to this page.
 
+**How fast would a larger camera model be on a device?** Open `/speed-test` there. It measures how long a look takes with three networks, in full and in half precision, and sends nothing. It needs six files that aren't in Knurl: `knurl-darts-0.0.901.onnx` to `906`, in the folder for a model that is only a trial. Nothing links to this page either.
+
 ### Darts from other boards
 
 Under "Ask for darts from other boards" at `/training` you make one link for many people, such as friends or a club. Whoever opens it on a phone is asked first. Then they send photos of their own empty board, and pictures of their darts in it, without a game.

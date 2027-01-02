@@ -1,0 +1,179 @@
+import { Banner, Button } from "@knurl/ui";
+import { useEffect, useRef, useState } from "react";
+import {
+  begin,
+  busy,
+  deviceNow,
+  done,
+  keep,
+  kept,
+  measure,
+  megabytesFor,
+  NETWORKS,
+  reportOf,
+  resultText,
+  resume,
+  slowerAtEnd,
+  stepName,
+  type Device,
+  type SpeedState,
+} from "../speedTest";
+import { useWakeLock } from "../useWakeLock";
+import "./training.css";
+
+/** The chip cools down a little, and the browser has let go of the page before this one. */
+const BETWEEN_MS = 3000;
+/** So much slower at the end, and the device got warm. */
+const WARM = 0.15;
+
+/** /speed-test: for the owner of a server and whoever he asks. Nothing links to it, and nothing leaves the device. */
+export default function SpeedTest() {
+  const [device, setDevice] = useState<Device | null>(null);
+  const [state, setState] = useState<SpeedState | null>(() => {
+    const before = kept();
+    return before && resume(before, Date.now());
+  });
+  const [says, setSays] = useState("Going on in a few seconds");
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const report = useRef<HTMLPreElement>(null);
+  const isOn = state?.isOn ?? false;
+  useWakeLock(isOn);
+
+  const write = (next: SpeedState) => {
+    keep(next);
+    setState(next);
+    return next;
+  };
+  /** One network in this page, and the next one in a new page. */
+  const goOn = async (from: SpeedState) => {
+    setSays("Downloading");
+    const now = write(busy({ ...from, isOn: true }, Date.now()));
+    const result = await measure(now.steps[now.results.length]!, now.device, setSays);
+    // Somebody stopped it meanwhile, and the page is about to load again.
+    if (!kept()?.isOn) return;
+    if (write(done(now, result, Date.now())).isOn) location.reload();
+  };
+  useEffect(() => {
+    void deviceNow().then(setDevice);
+    if (state) keep(state);
+    if (!state?.isOn) return;
+    const timer = setTimeout(() => void goOn(state), BETWEEN_MS);
+    return () => clearTimeout(timer);
+    // Only how the page before this one left it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const stop = () => {
+    if (state) keep({ ...state, isOn: false, isBusy: false });
+    // That ends all of it, also what the chip is doing.
+    location.reload();
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(reportOf(state!));
+      setCopied("yes");
+    } catch {
+      setCopied("no");
+      getSelection()?.selectAllChildren(report.current!);
+    }
+  };
+
+  if (!device) return <main className="phone" aria-busy="true" />;
+  const nth = state?.results.length ?? 0;
+  const isLeft = state !== null && nth < state.steps.length;
+  const slower = state && slowerAtEnd(state);
+  return (
+    <main className="phone training">
+      <h1 className="phone-title">How fast is the camera model here?</h1>
+      <div className="stack training-text">
+        {isOn ? (
+          <>
+            <p role="status">
+              <b>
+                {nth + 1} of {state!.steps.length}: {stepName(state!, nth)}
+              </b>
+              <br />
+              {says}
+            </p>
+            <p>Keep this page in view. It loads itself again after each network: that's how it should be.</p>
+            <Button onClick={stop}>Stop</Button>
+          </>
+        ) : (
+          <>
+            <p>
+              This measures how long three networks take for one look: the one of now, and two larger ones. You need no
+              camera and no dartboard, and nothing is sent.
+            </p>
+            <Banner tone="info">
+              <b>This page can close, and other pages with pictures can stop for a moment.</b> So close other pages
+              first, and don't do this during a game.
+            </Banner>
+            <ul>
+              <li>It downloads about {megabytesFor(device)} MB. Use Wi-Fi.</li>
+              <li>
+                It loads itself again after each network, and goes on by itself. If it closes, open it again: it goes on
+                with the next one.
+              </li>
+              <li>On a phone: turn Low Power Mode off, and let it cool down first if it's warm.</li>
+            </ul>
+            {!device.half && (
+              <p>
+                {device.webgpu
+                  ? "This browser can't calculate in half precision here, so it only measures in full."
+                  : "This browser doesn't use a graphics chip here. So it measures on the processor, and only in full."}
+              </p>
+            )}
+            {isLeft && (
+              <Button variant="primary" onClick={() => void goOn(state)}>
+                Go on with {stepName(state, nth)}
+              </Button>
+            )}
+            <Button
+              variant={isLeft ? "secondary" : "primary"}
+              onClick={() => {
+                setCopied(null);
+                void goOn(begin(device, Date.now()));
+              }}
+            >
+              {state ? "Start again" : "Start"}
+            </Button>
+          </>
+        )}
+      </div>
+      {state && (
+        <section className="stack training-text" aria-label="What it measured">
+          <h2>Time for one look</h2>
+          <ul className="speed-test__times">
+            {state.steps.map((_, i) => (
+              <li key={i}>
+                <b>{stepName(state, i)}</b>
+                <span>{resultText(state.results[i])}</span>
+              </li>
+            ))}
+          </ul>
+          {state.steps.length < NETWORKS.length && <p>Half precision isn't possible here.</p>}
+          {slower !== null && slower > WARM && (
+            <p>
+              At the end the first one was {Math.round(100 * slower)}% slower, so the device got warm. The later times
+              are too high.
+            </p>
+          )}
+          {!isOn && (
+            <>
+              <h2>To copy</h2>
+              <pre ref={report} className="speed-test__report">
+                {reportOf(state)}
+              </pre>
+              <Button onClick={() => void copy()}>Copy</Button>
+              <p role="status">
+                {copied === "yes" && "Copied."}
+                {copied === "no" &&
+                  "This browser doesn't let the page copy. It's selected, so you can copy it yourself."}
+              </p>
+            </>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}
