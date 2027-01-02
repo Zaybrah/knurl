@@ -115,6 +115,7 @@ export default defineConfig({
         globIgnores: [
           ...["ort/**", "models/**", "assets/Training*", "assets/training*"],
           ...["assets/link-*", "assets/whyNot-*", "assets/onlyTests-*", "assets/SpeedTest*"],
+          ...["assets/speedTest*", "assets/ComputerTest*"],
         ],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/],
