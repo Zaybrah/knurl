@@ -24,12 +24,17 @@ const noProblems = async (page: Page, state: string) => {
 const sentStraight = (phone: Page) => phone.evaluate(() => (window as unknown as { straight: number }).straight);
 
 /** The computer with its code, and the phone that scanned it. `before`: something in the phone before its page. */
-async function start(browser: Browser, { before = () => undefined, otherKey = false } = {}) {
+async function start(browser: Browser, { before = () => undefined, otherKey = false, pcs = browser } = {}) {
   const ctx = await browser.newContext({ permissions: ["camera"], serviceWorkers: "block" });
-  await ctx.route("**/models/*.onnx", (route) =>
+  /** A browser of its own, so that it can stop without the phone. */
+  const pc =
+    pcs === browser
+      ? ctx
+      : await pcs.newContext({ serviceWorkers: "block", baseURL: test.info().project.use.baseURL! });
+  await pc.route("**/models/*.onnx", (route) =>
     route.fulfill({ status: 200, contentType: "application/octet-stream", body: Buffer.from(fakeModel()) }),
   );
-  const computer = await ctx.newPage();
+  const computer = await pc.newPage();
   await computer.setViewportSize({ width: 1280, height: 800 });
   await computer.goto("/computer-test");
   await computer.getByRole("button", { name: "Start on this computer" }).click();
@@ -197,4 +202,51 @@ test("goes on saying why when the model stops, until the computer's page is load
   await expect(looks).toBeVisible({ timeout: 30_000 });
   await expect(phone.getByText("the chip stopped")).toBeHidden();
   await ctx.close();
+});
+
+test("finds the computer again when that went away without a word, and when it doesn't say who it is", async ({
+  browser,
+  playwright,
+}) => {
+  test.setTimeout(120_000);
+  const pcs = await playwright.chromium.launch();
+  const { ctx, computer, phone } = await start(browser, {
+    pcs,
+    // The phone's browser doesn't say that a connection is over: that can take it a minute.
+    before: () => {
+      for (const type of [RTCPeerConnection, RTCDataChannel]) {
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        const add = type.prototype.addEventListener;
+        type.prototype.addEventListener = function (this: EventTarget, name: string, ...more: [never]) {
+          if (name !== "close" && name !== "iceconnectionstatechange") add.call(this as never, name, ...more);
+        };
+      }
+    },
+  });
+  // First it is connected, and hears nothing.
+  await computer.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const { send } = RTCDataChannel.prototype;
+    RTCDataChannel.prototype.send = () => undefined;
+    Object.assign(window, { speak: () => (RTCDataChannel.prototype.send = send) });
+  });
+  await phone.getByRole("button", SEND).click();
+  await expect(computer.getByText("The phone is connected.")).toBeVisible({ timeout: 20_000 });
+  expect(await sentStraight(phone)).toBe(0);
+  await computer.evaluate(() => void (window as unknown as { speak: () => void }).speak());
+  const looks = phone.getByText("The computer looks at the pictures.");
+  await expect(looks).toBeVisible({ timeout: 20_000 });
+
+  // Its browser stops at once, without closing anything.
+  const url = computer.url();
+  const pc = computer.context();
+  await computer.goto("chrome://crash").catch(() => undefined);
+  const silent = phone.getByText("The computer gives no answer now.");
+  await expect(silent).toBeVisible({ timeout: 10_000 });
+  await (await pc.newPage()).goto(url);
+  await expect(looks).toBeVisible({ timeout: 45_000 });
+  await expect(silent).toBeHidden();
+  await expect(phone.getByRole("listitem").filter({ hasText: "No answer at" })).toContainText(/\d+ seconds$/);
+  await ctx.close();
+  await pcs.close();
 });

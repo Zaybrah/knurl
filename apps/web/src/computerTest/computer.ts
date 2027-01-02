@@ -95,7 +95,10 @@ export function lookForPhone(
     },
     noRoom: () => tell({ noRoom: true }),
   });
-  const shows = setInterval(() => changed(state), 1000);
+  const shows = setInterval(() => {
+    changed(state);
+    if (state.model !== "ready") say(link, { is: "here" });
+  }, 1000);
 
   Promise.all([startModel(), deviceNow()]).then(([started, device]) => {
     if (isOver) return void started.dispose();

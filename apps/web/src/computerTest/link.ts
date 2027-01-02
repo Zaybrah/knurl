@@ -22,6 +22,8 @@ export interface Still {
 export type FromComputer =
   /** First of all. `key`: of the code that the phone scanned, so that no other device in the room gets a picture. */
   | { is: "computer"; key: string }
+  /** Every second while it can't look. */
+  | { is: "here" }
   | { is: "ready"; device: Device; model: string; on: string }
   | { is: "failed"; why: string }
   /** `board`: the four points of it, in pixels of the still. */

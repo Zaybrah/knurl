@@ -16,6 +16,11 @@ const NO_BOARD = 10;
 const SILENT_MS = 2000;
 /** And then it's another try. The server passes on 20 messages a minute. */
 const TRY_MS = 8000;
+/**
+ * A computer that sleeps, or a browser that stops, goes without a word, and the phone's own browser can take a minute to see
+ * that. So after this long without an answer, or without the key, it connects again.
+ */
+const GONE_MS = { answer: 10_000, key: 5000 };
 const NO_FRAME_MS = 300;
 
 /** The square for the next still, from where the board was in this one. The same one when it hardly changes. */
@@ -59,6 +64,8 @@ interface Try {
   /** The computer said how to reach it. */
   answered: boolean;
   up: boolean;
+  /** When it last said something, or the two were connected. */
+  heardAt: number;
   /** Its model has started. */
   ready: boolean;
 }
@@ -108,8 +115,10 @@ export function sendStills(
       } else if (m.type === "members") {
         isKnown = m.members.some((o) => o.camera?.video);
         // The newest: one that sleeps can still be there.
+        const before = screen;
         screen = m.members.filter((o) => o.role === "scoreboard").at(-1)?.clientId ?? null;
-        if (!at && nextTry === undefined) connect();
+        // Also when it still waits for one that is gone.
+        if ((!at && nextTry === undefined) || (!at?.up && screen !== before)) connect();
       } else if (m.type === "video.signal" && m.data.kind === "answer" && m.data.call === at?.call) {
         at.answered = true;
         at.link.answered(m.data.sdp).catch(() => undefined);
@@ -122,15 +131,23 @@ export function sendStills(
     clearTimeout(nextTry);
     nextTry = undefined;
     if (isOver || !isKnown || screen === null || screen === wrong) return;
+    at?.link.close();
     const to = screen;
     const call = Math.random().toString(36).slice(2, 12).padEnd(10, "0");
     const link = fromPhone({
-      up: () => mine === at && (mine.up = true),
-      heard: (data) => mine === at && typeof data === "string" && hear(JSON.parse(data) as FromComputer),
+      up: () => {
+        mine.up = true;
+        mine.heardAt = performance.now();
+      },
+      heard: (data) => {
+        if (mine !== at || typeof data !== "string") return;
+        mine.heardAt = performance.now();
+        hear(JSON.parse(data) as FromComputer);
+      },
       lost: () => mine === at && drop(),
     });
     isOurs = false;
-    const mine: Try = (at = { link, call, answered: false, up: false, ready: false });
+    const mine: Try = (at = { link, call, answered: false, up: false, heardAt: 0, ready: false });
     if (state.says === "looking-for") tell({ says: "connecting" });
     link.offer().then(
       (sdp) =>
@@ -179,8 +196,14 @@ export function sendStills(
       at!.ready = false;
       tell({ says: "failed", why: m.why });
       gets?.done(null);
-    } else if (gets?.n === m.n) gets.done(m);
+    } else if (m.is === "answer" && gets?.n === m.n) gets.done(m);
   }
+
+  const watch = setInterval(() => {
+    // With a phone that sends nothing now, such as one that somebody put away, there is nothing to answer.
+    if (!at?.up || (at.ready && !gets)) return;
+    if (performance.now() - at.heardAt > (isOurs ? GONE_MS.answer : GONE_MS.key)) drop();
+  }, 500);
 
   const canvas = document.createElement("canvas");
   const loop = async () => {
@@ -255,6 +278,7 @@ export function sendStills(
     numbers,
     stop: () => {
       isOver = true;
+      clearInterval(watch);
       clearTimeout(nextTry);
       at?.link.close();
       at = null;
