@@ -51,14 +51,15 @@ function Begin({ started }: { started: (place: ReturnType<typeof placeNow>) => v
   };
   return (
     <main className="phone training">
-      <h1 className="phone-title">How fast can a computer look for a phone?</h1>
+      <h1 className="phone-title">How fast can a computer look at a phone's pictures?</h1>
       <div className="stack training-text">
         <p>
           A phone sends pictures of its camera to this computer, and the camera model looks at them here. You see how
           long that takes. It isn't part of a game, and nothing is saved.
         </p>
         <p>
-          <b>Open this page on the computer.</b> You need a phone on the same Wi-Fi, and a dartboard or a photo of one.
+          <b>Open this page on the computer.</b> You need a phone on the same home network (the computer may be on a
+          cable), and a dartboard. A photo of one also works, on paper or on another screen.
         </p>
         <Button variant="primary" disabled={isBusy} onClick={() => void start()}>
           Start on this computer
@@ -83,7 +84,7 @@ function Computer({ room, code }: { room: string; code: string }) {
   };
   return (
     <main className="phone training">
-      <h1 className="phone-title">This computer looks for a phone</h1>
+      <h1 className="phone-title">This computer looks at the phone's pictures</h1>
       <div className="stack training-text">
         {state?.noRoom && (
           <Banner tone="bad">
@@ -112,12 +113,15 @@ function Computer({ room, code }: { room: string; code: string }) {
         <h2>What to try</h2>
         <ol className="computer-test__steps">
           <li>Leave this page in view for half a minute.</li>
-          <li>Put another tab in front of it for a minute, with a video or music in it.</li>
           <li>
-            On a laptop: close the lid for half a minute and open it again. Or leave it alone until it goes to sleep.
+            Put another tab in front of it for a minute, with a video or music in it. Then come back to this page.
           </li>
+          <li>
+            Let the computer sleep for half a minute, and wake it. On a laptop you can close the lid. Wait until the
+            phone says that the computer looks at the pictures again.
+          </li>
+          <li>On the phone, press Stop. Copy the numbers there, and send them to whoever asked you.</li>
         </ol>
-        <p>The phone shows the numbers.</p>
       </div>
     </main>
   );
@@ -131,8 +135,9 @@ const SAYS: Record<PhoneState["says"], string> = {
   on: "The computer looks at the pictures.",
   silent: "The computer gives no answer now.",
   "no-room": NO_ROOM,
+  "wrong-code": "This code isn't right. Scan the code on the computer again.",
   off: IS_OFF,
-  failed: "It doesn't work.",
+  failed: "The computer can't look at the pictures. Load the page there again.",
 };
 
 function Phone({ room, code }: { room: string; code: string }) {
@@ -174,7 +179,7 @@ function Phone({ room, code }: { room: string; code: string }) {
     numbers !== null && (PLACES.some(({ away }) => numbers.times(away)) || state?.says === "unreachable");
   return (
     <main className="phone training">
-      <h1 className="phone-title">How fast can a computer look for this phone?</h1>
+      <h1 className="phone-title">How fast can a computer look at this phone's pictures?</h1>
       <div className="stack training-text">
         {!isOn && (
           <>
@@ -183,13 +188,17 @@ function Phone({ room, code }: { room: string; code: string }) {
               too.
             </Banner>
             <ul>
+              <li>
+                Lean the phone against something, aimed at the dartboard or the photo. Keep this page in view until
+                you're done.
+              </li>
               <li>It sends still pictures, several a second, from when you press the button until you press Stop.</li>
               <li>They go straight to that computer over your own network. They never go to the Knurl server.</li>
               <li>Nothing is saved, on the phone or on the computer.</li>
             </ul>
             {cameraAllowed() ? (
               <Button
-                variant="primary"
+                variant={numbers ? "secondary" : "primary"}
                 onClick={() => {
                   setCopied(null);
                   setState(null);
@@ -222,7 +231,8 @@ function Phone({ room, code }: { room: string; code: string }) {
         )}
         {isOn && state?.says === "on" && !state.board && (
           <p>
-            Aim at a dartboard, or at a photo of one on a screen. Without a board a look can take up to twice as long.
+            Aim at a dartboard, or at a photo of one, on paper or on another screen. Without a board a look can take up
+            to twice as long.
           </p>
         )}
         <video ref={video} playsInline muted className="camera-test__video" hidden={!isOn} />
@@ -248,6 +258,10 @@ function Phone({ room, code }: { room: string; code: string }) {
               </li>
             ))}
           </ul>
+          {numbers.silences.length > 0 && (
+            <p>The time without an answer also has the time in which the two find each other again.</p>
+          )}
+          {!isOn && <p>Copy the numbers, and send them to whoever asked you.</p>}
           <Button variant={isOn ? "secondary" : "primary"} onClick={() => void copy()}>
             Copy the numbers
           </Button>

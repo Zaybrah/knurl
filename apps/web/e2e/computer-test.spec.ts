@@ -173,7 +173,28 @@ test("sends nothing to another screen in the same room", async ({ browser }) => 
   await phone.getByRole("button", SEND).click();
   // It was there, and didn't have the key of the code.
   await expect(computer.getByText(/The phone is (connected|gone)/)).toBeVisible({ timeout: 20_000 });
+  await expect(phone.getByText("This code isn't right. Scan the code on the computer again.")).toBeVisible();
   await phone.waitForTimeout(3000);
+  await expect(phone.getByText("This code isn't right.")).toBeVisible();
   expect(await sentStraight(phone)).toBe(0);
+  await ctx.close();
+});
+
+test("goes on saying why when the model stops, until the computer's page is loaded again", async ({ browser }) => {
+  const { ctx, computer, phone } = await start(browser);
+  await phone.getByRole("button", SEND).click();
+  const looks = phone.getByText("The computer looks at the pictures.");
+  await expect(looks).toBeVisible({ timeout: 20_000 });
+  await computer.evaluate(() => {
+    window.createImageBitmap = () => Promise.reject(new Error("the chip stopped"));
+  });
+  await expect(phone.getByText("The computer can't look at the pictures. Load the page there again.")).toBeVisible();
+  // Longer than it waits for an answer.
+  await phone.waitForTimeout(3000);
+  await expect(phone.getByText("the chip stopped")).toBeVisible();
+  await expect(phone.getByText("The computer gives no answer now.")).toBeHidden();
+  await computer.reload();
+  await expect(looks).toBeVisible({ timeout: 30_000 });
+  await expect(phone.getByText("the chip stopped")).toBeHidden();
   await ctx.close();
 });

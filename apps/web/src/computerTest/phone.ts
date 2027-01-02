@@ -33,7 +33,17 @@ export function nextSquare(now: Crop, side: number, board: readonly Point[], fra
 export const stillSide = (square: Crop): number => Math.min(MOST_SIDE, Math.floor(square.size));
 
 export interface PhoneState {
-  says: "looking-for" | "connecting" | "unreachable" | "starts" | "on" | "silent" | "no-room" | "off" | "failed";
+  says:
+    | "looking-for"
+    | "connecting"
+    | "unreachable"
+    | "starts"
+    | "on"
+    | "silent"
+    | "no-room"
+    | "wrong-code"
+    | "off"
+    | "failed";
   why: string;
   connection: Connection;
   computer: Ends["computer"];
@@ -83,6 +93,8 @@ export function sendStills(
   let nextTry: ReturnType<typeof setTimeout> | undefined;
   /** What waits for the answer to this still, or for the computer to be ready. */
   let isOurs = false;
+  /** A screen in the room without the key of our code. */
+  let wrong: string | null = null;
   let gets: { n: number; done: (answer: Extract<FromComputer, { is: "answer" }> | null) => void } | null = null;
   let goesOn: (() => void) | null = null;
   let silentSince: number | null = null;
@@ -109,7 +121,7 @@ export function sendStills(
   function connect(): void {
     clearTimeout(nextTry);
     nextTry = undefined;
-    if (isOver || !isKnown || screen === null) return;
+    if (isOver || !isKnown || screen === null || screen === wrong) return;
     const to = screen;
     const call = Math.random().toString(36).slice(2, 12).padEnd(10, "0");
     const link = fromPhone({
@@ -150,15 +162,24 @@ export function sendStills(
   function hear(m: FromComputer): void {
     if (m.is === "computer") {
       isOurs = m.key === key;
-      if (!isOurs) return drop();
+      if (!isOurs) {
+        // It gets no picture, and isn't asked again.
+        wrong = screen;
+        tell({ says: "wrong-code" });
+        return drop();
+      }
       tell({ connection: "straight", ...(state.says !== "silent" && { says: "starts" }) });
     } else if (!isOurs) return;
     else if (m.is === "ready") {
       at!.ready = true;
       tell({ computer: { ...m.device, model: m.model, on: m.on } });
       goesOn?.();
-    } else if (m.is === "failed") tell({ says: "failed", why: m.why });
-    else if (gets?.n === m.n) gets.done(m);
+    } else if (m.is === "failed") {
+      // It looks at nothing more until its page is loaded again, so the reason stays.
+      at!.ready = false;
+      tell({ says: "failed", why: m.why });
+      gets?.done(null);
+    } else if (gets?.n === m.n) gets.done(m);
   }
 
   const canvas = document.createElement("canvas");
