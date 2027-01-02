@@ -139,3 +139,48 @@ test("says when the numbers would be no good, keeps to one build, and says when 
   await noProblems(page, "with a blocked storage");
   await shot(page, "blocked");
 });
+
+test("uses more cores of the processor, with one network in each load", async ({ page }) => {
+  const body = Buffer.from(fakeModel());
+  await page.route("**/models/*.onnx", (route) =>
+    route.fulfill({ status: 200, contentType: "application/octet-stream", body }),
+  );
+  let threads = 0;
+  page.on("worker", () => void threads++);
+  await page.goto("/speed-test?cores");
+  await expect(page.getByText("with one, two and four of its cores")).toBeVisible();
+  await expect(page.getByText("It downloads about 48 MB. Use Wi-Fi.")).toBeVisible();
+  await noProblems(page, "before the cores");
+  await shot(page, "cores-before");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Start again" })).toBeVisible({ timeout: 40_000 });
+  const times = page.getByRole("region", { name: "What it measured" }).getByRole("listitem");
+  await expect(times).toHaveText([/^1 core\d+ ms/, /^2 cores\d+ ms/, /^4 cores\d+ ms/, /^1 core, again\d+ ms/]);
+  // The other threads are workers of the page: none, one, three and none.
+  expect(threads).toBe(4);
+  await shot(page, "cores-end");
+  // The other measurement has a page of its own.
+  await page.goto("/speed-test");
+  await expect(page.getByText("with three camera models")).toBeVisible();
+  await expect(times).toHaveCount(0);
+});
+
+test.describe("with the service worker", () => {
+  test.use({ serviceWorkers: "allow" });
+  test("only this page is apart from other sites, also on a phone that has Knurl", async ({ page, request }) => {
+    const isApart = () => page.evaluate(() => crossOriginIsolated);
+    const { code } = (await (await request.post("/api/rooms")).json()) as { code: string };
+    const others = ["/", `/r/${code}/camera`, `/r/${code}/scoreboard`, "/send-darts", "/privacy"];
+    for (const isKept of [false, true]) {
+      for (const path of others) {
+        await page.goto(path);
+        expect(await isApart(), path).toBe(false);
+      }
+      await page.goto("/speed-test");
+      expect(await isApart(), isKept ? "kept" : "new").toBe(true);
+      await page.goto("/");
+      // From now on the pages come from what the phone keeps.
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    }
+  });
+});

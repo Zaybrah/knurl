@@ -325,6 +325,11 @@ describe("server", () => {
       "/m/ABCDEF",
     ]) {
       expect(await get(page)).toEqual([200, "text/html", true]);
+      // Only that one page is apart from other sites.
+      const { headers } = await app.inject({ url: page });
+      const isApart = page === "/speed-test";
+      expect(headers["cross-origin-opener-policy"], page).toBe(isApart ? "same-origin" : undefined);
+      expect(headers["cross-origin-embedder-policy"], page).toBe(isApart ? "require-corp" : undefined);
     }
     // Other paths still show the app's "Page not found", but say 404.
     for (const other of ["/nope", "/r/ABCDEF/nope", "/wp-login.php"]) {
@@ -333,6 +338,8 @@ describe("server", () => {
     // A removed chunk an old page asks for must fail as a script would expect, not load HTML.
     expect(await get("/assets/missing-abc123.js")).toEqual([404, "application/json", false]);
     expect(await get("/assets/index-abc123.js")).toEqual([200, "application/javascript", false]);
+    for (const url of ["/assets/index-abc123.js", "/nope", "/api/nothing"])
+      expect(Object.keys((await app.inject({ url })).headers).join(" "), url).not.toContain("cross-origin");
     expect(await get("/api/nothing")).toEqual([404, "application/json", false]);
   });
 

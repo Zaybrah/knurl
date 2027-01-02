@@ -89,6 +89,11 @@ const HOUR = 60 * MINUTE;
 /** ONNX Runtime's files for the camera model live under /ort/<its version>/, so they never change. */
 const ORT_FILE = /[\\/]ort[\\/]\d[^\\/]*[\\/][^\\/]+$/;
 const IMMUTABLE = "public, max-age=31536000, immutable";
+/**
+ * For /speed-test only: with these a browser lets a page use more than one core of the processor. They also keep out what
+ * comes from other sites and doesn't allow that, so no other page gets them.
+ */
+const MORE_CORES = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
 /** A camera model file name, as model.json names it: no paths. */
 const MODEL_FILE = /^\w[\w.-]*\.onnx$/;
 /** The only files that come from `trialModels`. No release has such a number, so none of those can be replaced there. */
@@ -553,6 +558,7 @@ export async function buildApp(o: AppOptions) {
     // page asks for, is a plain 404, so it fails instead of loading HTML as a script.
     if (publicDir && req.method === "GET" && page) {
       const page = routePattern(path);
+      if (page === "/speed-test") void reply.headers(MORE_CORES);
       return reply
         .code(page === "other" || (/^\/(training|send-darts)/.test(page) && !training) ? 404 : 200)
         .sendFile("index.html");

@@ -2,6 +2,7 @@ import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState } from "react";
 import { askedBuild, currentRuns } from "../onnxRuntime";
 import {
+  asksCores,
   begin,
   busy,
   deviceNow,
@@ -33,12 +34,15 @@ export default function SpeedTest() {
   const [device, setDevice] = useState<Device | null>(null);
   const [state, setState] = useState<SpeedState | null>(() => {
     const before = kept();
-    return before && resume(before, Date.now());
+    const now = before && resume(before, Date.now());
+    // What was measured at the other address stays until somebody starts here.
+    return now && (now.isOn || Boolean(now.device.cores) === asksCores()) ? now : null;
   });
   const [says, setSays] = useState("Going on in a few seconds");
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const [isBlocked, setIsBlocked] = useState(false);
-  const wasClosed = useRuns().why === "closed";
+  // On the processor that makes no difference.
+  const wasClosed = useRuns().why === "closed" && !asksCores();
   const report = useRef<HTMLPreElement>(null);
   const isLeaving = useRef(false);
   const isOn = state?.isOn ?? false;
@@ -58,7 +62,7 @@ export default function SpeedTest() {
       // Opened again without the build in its address: all of one list is measured with the same one.
       if (build !== currentRuns().build && build !== askedBuild()) {
         keep({ ...from, at: Date.now(), isOn: true });
-        location.replace(`?runtime=${build}`);
+        location.replace(`?runtime=${build}${from.device.cores ? "&cores" : ""}`);
         return;
       }
       now = write(busy({ ...from, isOn: true }, Date.now()));
@@ -160,7 +164,9 @@ export default function SpeedTest() {
         ) : (
           <>
             <p>
-              This measures how long one look takes here, with three camera models: the one of now, and two larger ones.
+              {device.cores
+                ? "This measures how long one look takes on the processor, with one, two and four of its cores."
+                : "This measures how long one look takes here, with three camera models: the one of now, and two larger ones."}{" "}
               You need no camera and no dartboard, and nothing is sent.
             </p>
             <Banner tone="info">
@@ -179,7 +185,7 @@ export default function SpeedTest() {
                 charger.
               </li>
             </ul>
-            {!device.half && !wasClosed && (
+            {!device.half && !device.cores && !wasClosed && (
               <p>
                 {device.webgpu
                   ? "This browser can't calculate in half precision here, so it only measures in full."
@@ -206,7 +212,7 @@ export default function SpeedTest() {
               </li>
             ))}
           </ul>
-          {state.steps.length < NETWORKS.length && <p>Half precision isn't possible here.</p>}
+          {!state.device.cores && state.steps.length < NETWORKS.length && <p>Half precision isn't possible here.</p>}
           {slower !== null && slower > WARM && (
             <p>
               At the end the first one was {Math.round(100 * slower)}% slower, so the device got warm. The later times

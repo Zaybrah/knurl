@@ -38,6 +38,15 @@ it("goes from small to large, in half precision first, and ends with the first o
   expect(megabytesFor({ half: false })).toBe(165);
 });
 
+it("measures the small one on one, two and four cores when the address asks for that", () => {
+  const s = { ...begin({ ...IPHONE, cores: 6 }, 0), results: [ok(1000), ok(600), ok(350), ok(1010)] };
+  expect(s.steps.map((_, i) => stepName(s, i))).toEqual(["1 core", "2 cores", "4 cores", "1 core, again"]);
+  expect(megabytesFor(s.device)).toBe(48);
+  const [, , about, , two] = reportOf(s).split("\n");
+  expect(about).toBe("WebGPU: yes (apple) · half precision: yes · ONNX Runtime: jspi · cores: 6");
+  expect(two).toMatch(/^2 cores: 600 ms/);
+});
+
 it("goes on with the next one after a load, and skips the one in which the page was closed", () => {
   let s = begin(IPHONE, 0);
   s = done(busy(s, 1000), ok(40), 9000);
