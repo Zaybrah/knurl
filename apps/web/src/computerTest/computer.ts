@@ -3,6 +3,7 @@ import { modelFile } from "../modelFiles";
 import { currentRuns, loadRuntime, settleBuild, startAny } from "../onnxRuntime";
 import { deviceNow } from "../speedTest";
 import { USUAL } from "../whichModel";
+import { ChipWait, type Chip, type Wait } from "./chipWait";
 import { Incoming, inRoom, onComputer, type FromComputer, type Still } from "./link";
 
 export interface ComputerState {
@@ -14,21 +15,26 @@ export interface ComputerState {
   noRoom: boolean;
   /** This server doesn't pass on what the two need to find each other. */
   isOff: boolean;
+  /** Null on the processor. */
+  wait: Wait | null;
 }
 
 /** The same model as a phone, and in the same way. */
-async function startModel(): Promise<Detector> {
+async function startModel(): Promise<{ detector: Detector; chip: ChipWait | null }> {
   settleBuild();
   const model = await modelFile(USUAL.url, USUAL.sha256);
-  return startAny(
+  let ort!: Awaited<ReturnType<typeof loadRuntime>>;
+  const detector = await startAny(
     async (anew) =>
       Detector.create({
-        ...{ model, ort: await loadRuntime(anew), trackBoard: true, maxDarts: 10 },
+        ...{ model, ort: (ort = await loadRuntime(anew)), trackBoard: true, maxDarts: 10 },
         ...(currentRuns().build === "plain" && { executionProviders: ["wasm"] }),
       }),
     false,
     () => undefined,
   );
+  const device = detector.backend === "webgpu" && ((await ort.env.webgpu.device) as Chip | undefined);
+  return { detector, chip: device ? await ChipWait.of(device) : null };
 }
 
 /** Looks at the stills of the phone that has the key. It works on what comes in, and not on a timer: those are slow out of view. */
@@ -36,11 +42,20 @@ export function lookForPhone(
   { room, key }: { room: string; key: string },
   changed: (state: ComputerState) => void,
 ): { stop: () => void } {
-  let state: ComputerState = { model: "loading", why: "", phone: "none", looks: 0, noRoom: false, isOff: false };
+  let state: ComputerState = {
+    model: "loading",
+    why: "",
+    phone: "none",
+    looks: 0,
+    noRoom: false,
+    isOff: false,
+    wait: null,
+  };
   const tell = (more: Partial<ComputerState>) => changed((state = { ...state, ...more }));
   let isOver = false;
   let link: ReturnType<typeof onComputer> | null = null;
   let detector: Detector | null = null;
+  let chip: ChipWait | null = null;
   let ready: FromComputer | null = null;
   const say = (to: typeof link, m: FromComputer) => to?.send(JSON.stringify(m));
   const fail = (e: unknown) => {
@@ -57,7 +72,8 @@ export function lookForPhone(
     try {
       // What it knew was about another part of the camera's picture.
       if (anew) detector!.resetCrop();
-      const r = await detector!.detect(picture);
+      const work = () => detector!.detect(picture);
+      const r = await (chip ? chip.during(work) : work());
       say(to, {
         ...{ is: "answer", n, open: opened - began, look: performance.now() - opened },
         ...{ away: document.visibilityState !== "visible", darts: r.darts.length },
@@ -101,10 +117,14 @@ export function lookForPhone(
   }, 1000);
 
   Promise.all([startModel(), deviceNow()]).then(([started, device]) => {
-    if (isOver) return void started.dispose();
-    detector = started;
-    ready = { is: "ready", device, model: USUAL.file, on: started.backend };
-    tell({ model: "ready" });
+    if (isOver) {
+      started.chip?.close();
+      return void started.detector.dispose();
+    }
+    ({ detector, chip } = started);
+    const wait = chip?.wait ?? null;
+    ready = { is: "ready", device, model: USUAL.file, on: detector.backend, wait };
+    tell({ model: "ready", wait });
     say(link, ready);
   }, fail);
 
@@ -114,6 +134,7 @@ export function lookForPhone(
       clearInterval(shows);
       link?.close();
       place.close();
+      chip?.close();
       void detector?.dispose();
     },
   };

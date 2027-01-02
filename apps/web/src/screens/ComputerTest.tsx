@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoom } from "../api";
 import { openGameCamera } from "../backCamera";
 import { QrCode } from "../components/JoinQr";
+import { waitInWords } from "../computerTest/chipWait";
 import { lookForPhone, type ComputerState } from "../computerTest/computer";
 import { CONNECTION, PLACES, reportOf, silenceInWords, timesInWords, type Numbers } from "../computerTest/numbers";
 import { sendStills, type PhoneState } from "../computerTest/phone";
@@ -106,6 +107,7 @@ function Computer({ room, code }: { room: string; code: string }) {
           </b>
         </p>
         {state?.model === "failed" && <p>{state.why}</p>}
+        {state?.wait && <p>{waitInWords(state.wait).replace("The browser there", "This browser")}</p>}
         {state && state.looks > 0 && <p>{state.looks} pictures looked at. They aren't shown or saved here.</p>}
         {state?.phone !== "connected" && !state?.noRoom && (
           <QrCode url={url} label="QR code for the phone" className="training-link__qr" />
@@ -242,6 +244,7 @@ function Phone({ room, code }: { room: string; code: string }) {
         <section className="stack training-text" aria-label="What it measured">
           <h2>Time for one look</h2>
           <p>Connection: {CONNECTION[ends.connection]}.</p>
+          {ends.computer?.wait && <p>{waitInWords(ends.computer.wait)}</p>}
           <ul className="speed-test__times">
             {PLACES.map(({ away, name }) => (
               <li key={name}>

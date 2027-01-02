@@ -189,7 +189,7 @@ export function sendStills(
     } else if (!isOurs) return;
     else if (m.is === "ready") {
       at!.ready = true;
-      tell({ computer: { ...m.device, model: m.model, on: m.on } });
+      tell({ computer: { ...m.device, model: m.model, on: m.on, wait: m.wait } });
       goesOn?.();
     } else if (m.is === "failed") {
       // It looks at nothing more until its page is loaded again, so the reason stays.

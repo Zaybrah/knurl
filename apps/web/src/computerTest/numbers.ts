@@ -1,4 +1,5 @@
 import { type Device, timesOf } from "../speedTest";
+import { waitInShort, type Wait } from "./chipWait";
 
 /** What /computer-test measured, in the phone that sends the stills: that one stays in view. */
 
@@ -106,7 +107,7 @@ export const CONNECTION: Record<Connection, string> = {
 
 export interface Ends {
   phone: Device | null;
-  computer: (Device & { model: string; on: string }) | null;
+  computer: (Device & { model: string; on: string; wait: Wait | null }) | null;
   connection: Connection;
 }
 const deviceLine = (name: string, d: Device) =>
@@ -122,6 +123,7 @@ export function reportOf(numbers: Numbers, { phone, computer, connection }: Ends
       ? [
           deviceLine("Computer", computer),
           `Model: ${computer.model}, on the ${computer.on === "webgpu" ? "graphics chip" : "processor"} · ONNX Runtime: ${computer.build}`,
+          ...(computer.wait ? [`Waiting for the graphics chip: ${waitInShort(computer.wait)}`] : []),
         ]
       : []),
     `Connection: ${CONNECTION[connection]}`,
