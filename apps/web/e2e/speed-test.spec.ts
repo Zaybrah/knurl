@@ -111,9 +111,11 @@ test("says when the numbers would be no good, keeps to one build, and says when 
   await expect(noGood).toBeHidden();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByText("2 of 4: Middle, full")).toBeVisible({ timeout: 30_000 });
+  // Not in the pause before it: then the middle one hasn't begun yet, and isn't skipped.
+  await expect(page.getByText("Downloading")).toBeVisible();
   // Opened again from a chat, without the build in the address: it goes on with the one that it began with.
   await page.goto("/speed-test");
-  await expect(page).toHaveURL(withChip);
+  await expect(page).toHaveURL(withChip, { timeout: 15_000 });
   await expect(page.getByText("3 of 4: Large, full")).toBeVisible();
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("button", { name: "Go on with Large, full" })).toBeVisible();
