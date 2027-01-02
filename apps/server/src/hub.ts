@@ -7,6 +7,7 @@ import {
   isByPerson,
   ROLE_COMMANDS,
   isFromCamera,
+  isFromPhone,
   RoleSchema,
   fromSnapshot,
   helloProtocol,
@@ -65,6 +66,7 @@ import { CameraVisits, STATUS_STALE_MS, throwsAt, type Question } from "./camera
 import type { Change } from "./cameras/visit-merge";
 import type { JoinGate } from "./join-limit";
 import { AskLimit, MAX_NOES, type Denied } from "./ask-limit";
+import { CountNumbers, countName, newCountKey } from "./count-numbers";
 import { keyId, type Guest } from "./matches";
 import { MinuteLimit } from "./minute-limit";
 import type { Store } from "./store";
@@ -75,6 +77,8 @@ export interface Connection {
   close(code: number, reason: string): void;
   /** Bytes sent that this device hasn't read yet. */
   waiting?(): number;
+  /** Asks this device whether it is still there. Answers once, also when it isn't. */
+  isThere?(answer: (yes: boolean) => void): void;
 }
 
 export interface Session {
@@ -114,6 +118,8 @@ interface Device {
   isGuest: boolean;
   /** As when its connection closes. */
   leave: () => void;
+  /** The key with which it wants to count, while another device that has it is asked whether it is still there. */
+  claims?: string | undefined;
   /** The last `members` it got, in a match between two homes. */
   toldMembers?: string;
 }
@@ -358,6 +364,8 @@ export interface HubOptions {
 
 /** Messages about the camera on the TV that one device may send in a minute. To connect takes one or two. */
 export const VIDEO_SIGNALS_PER_DEVICE = 20;
+/** So often in a minute a device may say whether it counts, or who does. Each time everyone in the room hears it. */
+export const COUNT_CHOICES_PER_DEVICE = 20;
 /** What may wait for a device that doesn't read, before it gets no more of them. One is 18 KB at most, as JSON. */
 const VIDEO_WAITING_BYTES = 64 * 1024;
 /** A test evening ends when no phone in the room has saved pictures for this long. */
@@ -447,6 +455,7 @@ export class Hub {
   private readonly doublesOf: HubOptions["doublesOf"];
   /** Who asks to be at a board of a match. */
   readonly asks: AskLimit;
+  private readonly countNumbers = new CountNumbers();
   /** For rooms with a test evening: when a phone there last had saving on. Kept when everyone leaves for a moment. */
   private readonly savedAt = new Map<string, number>();
   private readonly ids: { client(): string; game(): string };
@@ -768,6 +777,7 @@ export class Hub {
     let refilledAt = this.now();
     let warnedAt = -Infinity;
     const signals = new MinuteLimit(VIDEO_SIGNALS_PER_DEVICE, this.now);
+    const choices = new MinuteLimit(COUNT_CHOICES_PER_DEVICE, this.now);
     const error = (code: ErrorCode, message: string, id?: string) =>
       conn.send({ type: "error", code, message, ...(id !== undefined && { id }) });
     const allow = () => {
@@ -884,7 +894,7 @@ export class Hub {
             room: room.code,
             clientId: member.clientId,
             role: member.role,
-            ...(this.video && { video: true }),
+            ...(this.video && { video: true, counts: true }),
             ...(this.matches && { twoHomes: {} }),
             ...(asksPictures && { asksPictures }),
             ...(board !== undefined && { board }),
@@ -906,6 +916,22 @@ export class Hub {
         if (msg.type === "video.signal") {
           // The camera page holds back its darts at an error about too many messages, so there is none about these.
           if (signals.allows("") && mayPassOn()) this.passOn(room, member, msg);
+          return;
+        }
+        if (msg.type === "count.signal") {
+          if (signals.allows("") && mayPassOn()) this.passToCount(room, member, msg);
+          return;
+        }
+        if (msg.type === "count.offer" || msg.type === "count.answer") {
+          const device = room.members.get(member.clientId)!;
+          const role = msg.type === "count.offer" ? "scoreboard" : "camera";
+          const isNowhere = member.board === undefined && this.boardsOf(room) !== null;
+          if (!this.video || member.role !== role || device.isGuest || isNowhere)
+            return error("forbidden", `This device cannot send ${msg.type}`, msg.id);
+          // Without an error: see above.
+          if (!choices.allows("")) return;
+          if (msg.type === "count.offer") this.offerToCount(room, device, msg);
+          else this.chooseWhoCounts(room, device, msg);
           return;
         }
         if (msg.type === "board.ask") {
@@ -2334,11 +2360,14 @@ export class Hub {
    */
   private membersOf(room: Room, board?: number, isGuest = false): Member[] {
     const phone = isGuest ? undefined : room.videos.get(board);
-    return [...room.members.values()].map(({ member: m }) =>
-      m.camera && m.clientId === phone
+    return [...room.members.values()].map(({ member }) => {
+      // No camera counts then.
+      const { counts, ...rest } = member;
+      const m = counts && !room.toldTest ? member : rest;
+      return m.camera && m.clientId === phone
         ? { ...m, camera: { ...m.camera, video: true } }
-        : this.asSeenFrom(room, board, m),
-    );
+        : this.asSeenFrom(room, board, m);
+    });
   }
 
   /** In a match between two homes the other one only hears which kinds of devices are there, and nothing of a camera. */
@@ -2362,6 +2391,89 @@ export class Hub {
     // What waits for a device that doesn't read is in the memory of the server that runs all games.
     if ((target.conn.waiting?.() ?? 0) > VIDEO_WAITING_BYTES) return;
     target.conn.send({ type: "video.signal", from: from.clientId, data });
+  }
+
+  private offerToCount(room: Room, device: Device, msg: Extract<ClientMessage, { type: "count.offer" }>): void {
+    const { member } = device;
+    device.claims = undefined;
+    if (msg.state === "offers") return this.claim(room, device, msg.key ?? newCountKey());
+    if (msg.state === "can") member.counts = {};
+    else delete member.counts;
+    this.broadcastMembers(room);
+  }
+
+  /**
+   * It is the computer of this key, unless another device here is that. A browser can copy what a tab keeps to a second
+   * one, and a yes is for one computer. So the first one stays it for as long as it is there, and the second one becomes
+   * another computer. The first one can also be this one before a reload, or before it slept.
+   */
+  private claim(room: Room, device: Device, key: string): void {
+    const name = countName(key);
+    const first = [...room.members.values()].find((d) => d !== device && d.member.counts?.name === name);
+    if (!first) return this.countsAs(room, device, key);
+    if (!first.conn.isThere) return this.countsAs(room, device, newCountKey());
+    device.claims = key;
+    first.conn.isThere((yes) =>
+      this.quietly(() => {
+        // It left meanwhile, or said something else.
+        if (device.claims !== key || room.members.get(device.member.clientId) !== device) return;
+        device.claims = undefined;
+        const isIt = room.members.get(first.member.clientId) === first && first.member.counts?.name === name;
+        if (isIt && yes) return this.countsAs(room, device, newCountKey());
+        if (isIt) delete first.member.counts;
+        // Again from the start: a third one can have come in between.
+        this.claim(room, device, key);
+      }),
+    );
+  }
+
+  private countsAs(room: Room, device: Device, key: string): void {
+    const { member } = device;
+    const name = countName(key);
+    const others = [...room.members.values()].filter((d) => d !== device);
+    const taken = new Set(others.flatMap((d) => d.member.counts?.number ?? []));
+    // There are fewer places in a room than numbers.
+    const number = member.counts?.name === name ? member.counts.number! : this.countNumbers.numberOf(name, taken)!;
+    member.counts = { number, name };
+    device.conn.send({ type: "count.offered", number, name, key });
+    this.broadcastMembers(room);
+    for (const phone of others) this.pairUp(room, phone, device);
+  }
+
+  private chooseWhoCounts(
+    room: Room,
+    device: Device,
+    { name, yes }: Extract<ClientMessage, { type: "count.answer" }>,
+  ): void {
+    device.member.countedBy = { name, yes };
+    this.broadcastMembers(room);
+    for (const computer of room.members.values()) this.pairUp(room, device, computer);
+  }
+
+  /** The phone said yes to this computer, and both are at the same board. */
+  private isCountedBy(phone: Device, computer: Device): boolean {
+    const { countedBy, board, role } = phone.member;
+    if (role !== "camera" || computer.member.role !== "scoreboard" || board !== computer.member.board) return false;
+    if (phone.isGuest || computer.isGuest || !countedBy?.yes) return false;
+    return countedBy.name === computer.member.counts?.name;
+  }
+
+  private pairUp(room: Room, phone: Device, computer: Device): void {
+    const name = computer.member.counts?.name;
+    if (name === undefined || this.isTestEvening(room) || !this.isCountedBy(phone, computer)) return;
+    const key = newCountKey();
+    phone.conn.send({ type: "count.pair", with: computer.member.clientId, name, key });
+    computer.conn.send({ type: "count.pair", with: phone.member.clientId, name, key });
+  }
+
+  /** As passOn, and only between a phone and the computer that it said yes to. */
+  private passToCount(room: Room, from: Member, { to, data }: Extract<ClientMessage, { type: "count.signal" }>): void {
+    const [me, target] = [room.members.get(from.clientId)!, room.members.get(to)];
+    if (!this.video || !target || this.isTestEvening(room)) return;
+    const [phone, computer] = isFromPhone(data) ? [me, target] : [target, me];
+    if (!this.isCountedBy(phone, computer)) return;
+    if ((target.conn.waiting?.() ?? 0) > VIDEO_WAITING_BYTES) return;
+    target.conn.send({ type: "count.signal", from: from.clientId, data });
   }
 
   /** What the screens of a home ask about its own last turn while the other home is up, for each board. */

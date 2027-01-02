@@ -17,6 +17,14 @@ import {
   type Segment,
 } from "@knurl/rules";
 import { z } from "zod";
+import {
+  CountAnswerSchema,
+  CountKeySchema,
+  CountNameSchema,
+  CountNumberSchema,
+  CountOfferSchema,
+  CountSignalSchema,
+} from "./counts";
 import { VideoSignalSchema } from "./video";
 
 /**
@@ -403,6 +411,22 @@ export const VideoSignalMessageSchema = z.object({
   data: VideoSignalSchema,
 });
 
+/** A screen on a computer says whether it can look at a phone's pictures, or offers to. See CountOfferSchema. */
+export const CountOfferMessageSchema = z.object({ type: z.literal("count.offer"), ...id, ...CountOfferSchema.shape });
+/** A camera phone says yes or no to that computer. */
+export const CountAnswerMessageSchema = z.object({
+  type: z.literal("count.answer"),
+  ...id,
+  ...CountAnswerSchema.shape,
+});
+/** Between a phone and the computer that it said yes to, to connect them. As with `video.signal`, there is no answer. */
+export const CountSignalMessageSchema = z.object({
+  type: z.literal("count.signal"),
+  ...id,
+  to: z.string().min(1).max(64),
+  data: CountSignalSchema,
+});
+
 /**
  * In the room of a match between two homes, a device without a board asks to be at one. Null: not any more. Somebody there
  * has to say yes, and then it gets a `match` with a key.
@@ -430,6 +454,9 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   PingSchema,
   CameraStatusMessageSchema,
   VideoSignalMessageSchema,
+  CountOfferMessageSchema,
+  CountAnswerMessageSchema,
+  CountSignalMessageSchema,
   BoardAskSchema,
   BoardAnswerSchema,
   BoardGuestSchema,
@@ -607,6 +634,13 @@ export const MemberSchema = z.object({
       asksEmpty: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * For a screen on a computer that can look at the pictures of a camera phone. `number` and `name`: somebody there offers
+   * that. People compare the number, and a phone says yes to the name.
+   */
+  counts: z.object({ number: CountNumberSchema.optional(), name: CountNameSchema.optional() }).optional(),
+  /** For a camera phone: what was said there last about such a computer. */
+  countedBy: CountAnswerSchema.optional(),
 });
 export type Member = z.infer<typeof MemberSchema>;
 
@@ -632,6 +666,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     role: RoleSchema,
     /** This server passes on what a phone and a screen need to show the camera on the TV. */
     video: z.boolean().optional(),
+    /** A computer can look at the pictures of a camera phone here: this server passes on what the two need for it. */
+    counts: z.boolean().optional(),
     /** This server has matches between two homes. */
     twoHomes: z.object({}).optional(),
     /**
@@ -714,6 +750,24 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   }),
   /** From another device in the room to this one: see VideoSignalMessageSchema. */
   z.object({ type: z.literal("video.signal"), from: z.string().min(1).max(64), data: VideoSignalSchema }),
+  /** To a screen that offers to look at a phone's pictures: who it is now. It keeps the `key` for the next time. */
+  z.object({
+    type: z.literal("count.offered"),
+    number: CountNumberSchema,
+    name: CountNameSchema,
+    key: CountKeySchema,
+  }),
+  /**
+   * To a phone and the computer that it said yes to, each time that one of them is new: a key that only these two have. With
+   * that they know each other once they are connected. `name`: of the computer. `with`: the other one.
+   */
+  z.object({
+    type: z.literal("count.pair"),
+    with: z.string().min(1).max(64),
+    name: CountNameSchema,
+    key: CountKeySchema,
+  }),
+  z.object({ type: z.literal("count.signal"), from: z.string().min(1).max(64), data: CountSignalSchema }),
   /** The answer to a ping. */
   z.object({ type: z.literal("pong") }),
   /**

@@ -314,6 +314,158 @@
       "properties": {
         "type": {
           "type": "string",
+          "const": "count.offer"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "can",
+            "offers",
+            "off"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{32,64}$"
+        }
+      },
+      "required": [
+        "type",
+        "state"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "count.answer"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "name",
+        "yes"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "count.signal"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "data": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "offer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {
+                  "type": "string",
+                  "maxLength": 12000,
+                  "pattern": "^v=0[\\r\\n][\\x20-\\x7e\\r\\n]*$"
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "answer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {
+                  "type": "string",
+                  "maxLength": 12000,
+                  "pattern": "^v=0[\\r\\n][\\x20-\\x7e\\r\\n]*$"
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "cant"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "unsupported",
+                    "busy"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "reason"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "to",
+        "data"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
           "const": "board.ask"
         },
         "id": {

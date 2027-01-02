@@ -79,7 +79,7 @@ function hasTooManyLines(sdp: string): boolean {
   return false;
 }
 
-const SdpSchema = z
+export const SdpSchema = z
   .string()
   .max(MAX_SDP)
   .refine((sdp) => !hasTooManyLines(sdp), "Too many lines")
@@ -90,22 +90,22 @@ const SdpSchema = z
   .refine((sdp) => sdp.length <= MAX_SDP, "Too long without its addresses");
 
 /** Which try to connect this is about, so that an answer to an earlier one is ignored. */
-const call = z.string().regex(/^[A-Za-z0-9]{1,16}$/);
+export const CallSchema = z.string().regex(/^[A-Za-z0-9]{1,16}$/);
 
 /** `offer`: how the phone wants to send. `stops`: why the pictures stop, before they do. `resumes`: they go on. */
 export const FromCameraSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("offer"), call, sdp: SdpSchema }),
-  z.object({ kind: z.literal("stops"), call, reason: z.enum(["slow", "no-board", "paused", "leg-over"]) }),
-  z.object({ kind: z.literal("resumes"), call }),
+  z.object({ kind: z.literal("offer"), call: CallSchema, sdp: SdpSchema }),
+  z.object({ kind: z.literal("stops"), call: CallSchema, reason: z.enum(["slow", "no-board", "paused", "leg-over"]) }),
+  z.object({ kind: z.literal("resumes"), call: CallSchema }),
 ]);
 /**
  * `cant`: this browser can't show live video, or there is no room for it in this game. `shows`: whether the picture is on
  * the screen now; false when it was lost.
  */
 export const FromScreenSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("answer"), call, sdp: SdpSchema }),
-  z.object({ kind: z.literal("cant"), call, reason: z.enum(["unsupported", "no-room"]) }),
-  z.object({ kind: z.literal("shows"), call, on: z.boolean() }),
+  z.object({ kind: z.literal("answer"), call: CallSchema, sdp: SdpSchema }),
+  z.object({ kind: z.literal("cant"), call: CallSchema, reason: z.enum(["unsupported", "no-room"]) }),
+  z.object({ kind: z.literal("shows"), call: CallSchema, on: z.boolean() }),
 ]);
 export const VideoSignalSchema = z.discriminatedUnion("kind", [
   ...FromCameraSchema.options,

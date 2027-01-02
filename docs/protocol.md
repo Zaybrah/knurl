@@ -104,6 +104,24 @@ Live video of the board goes straight from a camera phone to a screen, over WebR
 - **There is no answer.** What can't be passed on is dropped: beyond a limit, to a device that has gone or doesn't read, or from a camera that isn't the one for the TV any more. An odd message gets `bad-message`.
 - Nothing of it is kept or logged.
 
+### `count.offer`, `count.answer` and `count.signal`
+
+Only when the server says `"counts": true` in [`welcome`](#welcome). It goes with `CAMERA_ON_TV`, because these messages pass on the same kind of addresses. Knurl's own pages don't use them yet.
+
+A screen on a computer can look at the pictures of a camera phone and tell it where it sees darts. The pictures go straight from the phone to that computer, over WebRTC, and never through the server. **The phone stays the camera:** only the phone sends `throw`, `takeout` and `camera.status`.
+
+```json
+{ "type": "count.offer", "state": "offers", "key": "pV3…" }
+{ "type": "count.answer", "name": "q7K…", "yes": true }
+{ "type": "count.signal", "to": "c_81d0", "data": { "kind": "offer", "call": "k3f97c", "sdp": "v=0\r\n…" } }
+```
+
+- **`count.offer`** is for a screen. `can`: this computer may be able to. `offers`: somebody there asked for it. `off`: neither. The answer to `offers` is [`count.offered`](#countoffered-and-countpair). Keep its `key` in that tab and send it along the next time, also after each new connection.
+- **`count.answer`** is for a camera: yes or no to the computer with this `name`. Send it again after each new connection, because the server keeps nothing. The computer needn't be there yet.
+- **`count.signal`** goes between a phone and the computer that it said yes to. `offer` comes from the phone. `answer`, or `cant` with `reason` `unsupported` or `busy`, comes from the computer. `call`, `sdp`, the limits and the missing answer are as for [`video.signal`](#videosignal), and the two count together for the limits.
+- A device may send 20 of the first two in a minute. More are dropped, without an error.
+- During a [test evening](self-hosting.md#test-evenings) no computer counts.
+
 ### `game.start`
 
 Starts a new game in the room, replacing any unfinished one.
@@ -330,11 +348,13 @@ Without `view` a detector that is alone works as before, also after a reconnect 
 { "type": "welcome", "protocol": 4, "room": "K7QP2M", "clientId": "c_3f9a", "role": "remote" }
 ```
 
-`"video": true` is in it when this server passes on [`video.signal`](#videosignal). For a camera, `"asksPictures": { "room": true }` can be in it: Knurl's own camera page may then ask whether the phone's pictures may train and test the camera model. `"ai"` in it names the AI services that look at them too. Other cameras don't need it.
+`"video": true` is in it when this server passes on [`video.signal`](#videosignal). For a camera, `"asksPictures": { "room": true }` can be in it: Knurl's own camera page may then ask whether the phone's pictures may train and test the camera model. `"ai"` in it names the AI services that look at them too. Other cameras don't need it. `"counts": true`: see [`count.offer`](#countoffer-countanswer-and-countsignal).
 
 ### `members`
 
 Sent to everyone in the room whenever someone joins or leaves, or a camera's status changes. A camera that sends [`camera.status`](#camerastatus) has `"camera": { "status": "watching" }`, and also `"pictures": true` in it while it saves [training pictures](self-hosting.md#training-pictures). `"video": true` is in it for the one camera that is for the TV.
+
+A screen on a computer that can look at a phone's pictures has `"counts": {}`, and with `"number"` and `"name"` in it when it offers that. A camera has `"countedBy": { "name": "…", "yes": true }` with the last answer that somebody gave there.
 
 On a [test evening](self-hosting.md#test-evenings) the message also has `"testEvening": true`. People then score by hand: the server doesn't count what a camera reports. From a camera, only a `throw` or `takeout` with `"source": "manual"` counts then. Anything else gets `{ "type": "ack", "op": "…", "result": "late" }`. A camera needn't send them.
 
@@ -453,6 +473,12 @@ A game is a match of one or more legs, and its full record is every turn (its da
 
 `{ "type": "video.signal", "from": "c_3f9a", "data": { … } }`: the `data` of a [`video.signal`](#videosignal) for you, and the `clientId` it came from. Only a camera and a screen get these, and only from each other.
 
+### `count.offered` and `count.pair`
+
+- `{ "type": "count.offered", "number": 47, "name": "q7K…", "key": "pV3…" }`, to a screen that offers to look at a phone's pictures. `number`, from 10 to 99, is for people to compare on both screens, and no other computer in the room has it. `name` follows from the `key`. **A phone says yes to the name and not to the number,** because another computer can get the number later. The server makes the `key`. When another tab that is still there has the key that you sent, you get a new one: a browser can copy what a tab keeps. That answer can take 2 seconds.
+- `{ "type": "count.pair", "with": "c_81d0", "name": "q7K…", "key": "Zt9…" }`, to a phone and the computer that it said yes to, each time that one of the two is new. Nobody else gets this key. Once they are connected, the computer proves with it who it is, without sending the key itself.
+- `{ "type": "count.signal", "from": "c_3f9a", "data": { … } }`: the `data` of a [`count.signal`](#countoffer-countanswer-and-countsignal) for you.
+
 ### `ack`
 
 `{ "type": "ack", "op": "9f2c41aa07be13d5e0" }`: the server is done with this op. It had already applied it, or it is a camera's report that needs no change of its own, and then `result` says why:
@@ -520,6 +546,7 @@ After a `game.start` with `"bull": true` everybody throws one dart at the bull, 
 - **Each board has its own cameras and limits.** What a camera reports only counts in a turn at its own board. In a turn at the other one it gets an `ack` with `late`, or without an `op` a `turn-closed` for a dart, as in a turn of the computer. Each board has room for 16 connections and its own budget for commands.
 - **`key`** in `hello` is the secret of one board, 16 to 64 characters. The server answers with `"board": 1` or `2` in `welcome`. A device that moves along or that somebody lets in gets a key of its own. One that scans the QR code gets the key of the device that shows it. After 20 wrong ones in a minute an address is closed with `1013` for each `hello` with another wrong one, until the minute is over. A right one always works. **Send no scores when you sent a `key` and got no `board`:** then the server doesn't know for which board they are. A device without a `key` only watches.
 - **The camera on the TV** only goes to a screen at the same board. Each board has a picture of its own: `"video": true` in `members` is about your own board, and what is meant for the other one is dropped. A device without a board shows and sees none.
+- **A computer that looks at a phone's pictures** only does that for a phone at the same board, and the other home hears nothing of it.
 - **`members`** has `"boards": [{ "board": 1, "name": "Ann's board" }, …]`, and `board` for each device that has one.
 - **`"boards": [1, 2]`** in the config of a game says at which board each player throws. A rematch keeps everyone at his own board. Two different boards only go in X01 and Cricket, without the computer.
 - **Each home only scores for its own board.** A `throw`, `visit` or `takeout` while the other one is up is refused with `turn-closed`, and a correction of a dart of the other home with `no-such-dart`. An `undo` only takes back what is of the own board: as long as the other home has no dart in the score, that can also be the end of the own turn. One with a `seen` that has a dart in the turn of the other home was meant for that dart, so it is refused too. A device without a board may do nothing: `forbidden`.
