@@ -171,6 +171,7 @@ export class Training {
       else this.lost = page;
     },
     frame: (...a) => this.session?.log.frame(...a),
+    who: (...a) => this.session?.log.who(...a),
     twenty: (...a) => this.session?.log.twenty(...a),
     saw: (...a) => this.session?.log.saw(...a),
     leftOut: (...a) => this.session?.log.leftOut(...a),

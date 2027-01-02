@@ -101,7 +101,17 @@ export const LogLineSchema = z.discriminatedUnion("type", [
     ms: n,
     /** In ms: copying the frame (not in `ms`), making the small picture, the network, and finding the points. */
     parts: z.tuple([n, n, n, n]).optional(),
+    /**
+     * A computer looked for this phone. In ms: making the picture for it, sending that and getting the answer, opening it there,
+     * and the look. The third of `parts` has all of it.
+     */
+    far: z.tuple([n, n, n, n]).optional(),
     ...{ board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() },
+  }),
+  /** From now on this phone looks itself, or a computer does that for it. Each look says it too: see `far`. */
+  line("who", {
+    by: z.enum(["phone", "computer"]),
+    why: z.enum(["empty", "gone", "slow", "often", "over", "off"]),
   }),
   line("twenty", {
     ...{

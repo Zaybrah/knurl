@@ -51,7 +51,8 @@ export function Privacy() {
       <ul>
         <li>
           The camera image is processed on the phone, also by the camera model that counts the darts and by the one that
-          checks which number is the 20. The phone downloads both from the same Knurl server.{" "}
+          checks which number is the 20. Only when someone chose a computer on that phone, pictures of the board go
+          there; see below. The phone downloads both from the same Knurl server.{" "}
           <b>Video is never sent to the server,</b> only the darts it scores. It can go straight to the TV if someone
           turns that on, and a phone that was turned on for this also sends still pictures and its camera log; see
           below. With a link from the owner of the server you can also send pictures of your own board; see below. The
@@ -96,7 +97,8 @@ export function Privacy() {
           picture, what the check found, and when. No picture. After that it isn't used any more, and it's deleted the
           next time the camera page opens. The app's own files are cached, so it starts quickly and keeps working
           offline. A camera phone also keeps the two models and what runs them, so it downloads them only once. That
-          takes up to about 87 MB. A phone that tries a new camera model keeps that one too, 12.5 MB more, and until
+          takes up to about 87 MB. A computer that counts for a phone keeps the camera model and what runs it too, so it
+          downloads them only once. A phone that tries a new camera model keeps that one too, 12.5 MB more, and until
           when it tries it.
         </li>
         <li>
@@ -113,11 +115,12 @@ export function Privacy() {
           camera's picture is and can be, how light the board is in it, what the phone sent, and the score. It also
           holds what people entered or changed in the score and on which kind of screen, but not who did it; whose turn
           it was, only as a number, and whether that was the computer; how far the board is turned in the picture; how
-          fast the camera model works on that phone; whether the browser closed the page before by itself, and what that
-          page was doing; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player
-          names or room code. It stays in the browser's storage on that phone until you delete it, and you save it as a
-          file yourself. Only a phone that was turned on for this sends its log to the server, and that log also says
-          what kind of phone it is; see below.
+          fast the camera model works on that phone; whether the phone or a computer looked at each picture, how long
+          that took, and why that changed; whether the browser closed the page before by itself, and what that page was
+          doing; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player names or
+          room code. It stays in the browser's storage on that phone until you delete it, and you save it as a file
+          yourself. Only a phone that was turned on for this sends its log to the server, and that log also says what
+          kind of phone it is; see below.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>
@@ -150,6 +153,36 @@ export function Privacy() {
         <li>
           <b>The video isn't saved,</b> not on the phone, not on the TV and not on the server. Training pictures and
           camera logs are separate; see below.
+        </li>
+      </ul>
+
+      <h2>Counting on a computer</h2>
+      <p>
+        Someone can let a computer in the room count the darts for a camera phone. It is off until somebody says yes on
+        that phone, and off again when its camera page has been closed. This is still being tried out: it's only there
+        with something extra behind the address of both pages.
+      </p>
+      <ul>
+        <li>
+          <b>What goes to it:</b> still pictures of a square around the board, several a second, during a game and only
+          while that computer counts. When the phone counts by itself, nothing goes out. No sound. People at the board
+          can be in view. While pictures go out, the phone says "Computer" with its number.
+        </li>
+        <li>
+          <b>Where they go:</b> straight from the phone to that computer, not through the Knurl server. That only works
+          when the two can reach each other directly, for example on the same Wi-Fi at home, or through a VPN that
+          connects two homes. To find each other, they exchange their network addresses through the server, which
+          doesn't keep them.
+        </li>
+        <li>
+          <b>They aren't saved</b> on that computer. It looks at a picture and tells the phone where it sees the board
+          and the darts. The last one can stay in its memory until the page is closed. Training pictures are separate;
+          see below.
+        </li>
+        <li>
+          <b>Which computer:</b> the server gives it a number for as long as its page is open, and the phone asks about
+          that number. The server keeps that only in its memory. The tab on the computer keeps a key for it until you
+          close that tab, and the phone remembers which computer it said yes to until its camera page is closed.
         </li>
       </ul>
 
@@ -217,8 +250,9 @@ export function Privacy() {
           how large that picture is, how light the board is in it, what the phone sent, and the score. It also holds
           what people entered or changed in the score and on which kind of screen, but not who did it; whose turn it
           was, only as a number, and whether that was the computer; how far the board is turned in the picture; how fast
-          the camera model works on that phone; and the versions of Knurl and of the model. Each line has the exact
-          time. No pictures, player names or room code.
+          the camera model works on that phone; whether the phone or a computer looked at each picture, how long that
+          took, and why that changed; and the versions of Knurl and of the model. Each line has the exact time. No
+          pictures, player names or room code.
         </li>
         <li>
           <b>About the phone,</b> at the start of each log: the browser and the system, with their versions; the model

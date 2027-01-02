@@ -125,6 +125,7 @@ export function CameraModelPage({
   log,
   training,
   onTv,
+  computer,
   twenty,
   extra,
   checking,
@@ -156,6 +157,8 @@ export function CameraModelPage({
   training: Training;
   /** This phone's camera on the TV. */
   onTv: OnTv;
+  /** About the computer that may look for this phone. Null without one in the address. */
+  computer: ReactNode;
   /** Whether the camera is sure where the 20 is. */
   twenty: Twenty;
   /** The second model that checks it. */
@@ -341,6 +344,7 @@ export function CameraModelPage({
       data-bull={bull !== null || undefined}
       data-slower={isSlower || undefined}
     >
+      {computer}
       {wantsToMeasure() && <MeasurePanel onTv={onTv} playing={playing} counts={counting?.status === COUNTS} />}
       <div className="camera-screen">
         <div className="camera-bar">
