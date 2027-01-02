@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChipWait, waitInShort, waitInWords, type Chip, type Ticker } from "./chipWait";
+import { ChipNow, ChipWait, waitInShort, waitInWords, type Chip, type HasChip, type Ticker } from "./chipWait";
 
 beforeEach(
   () =>
@@ -52,7 +52,7 @@ async function start(b: ReturnType<typeof browser>) {
   return begins;
 }
 /** How long this takes, for something that waits for the chip twice, as a run of the model does. */
-async function timeOf(b: ReturnType<typeof browser>, wait: ChipWait): Promise<number> {
+async function timeOf(b: ReturnType<typeof browser>, wait: Pick<ChipWait, "during">): Promise<number> {
   const from = performance.now();
   let at = 0;
   void wait.during(async () => {
@@ -63,6 +63,59 @@ async function timeOf(b: ReturnType<typeof browser>, wait: ChipWait): Promise<nu
   await vi.advanceTimersByTimeAsync(1000);
   return at - from;
 }
+
+describe("the model of a game", () => {
+  const late = () => {
+    const b = browser({ looksEvery: 100 });
+    return { ...b, ort: { env: { webgpu: { device: Promise.resolve(b.chip) } } } };
+  };
+  const now = async (ort: HasChip, backend = "webgpu", chip = new ChipNow((c) => ChipWait.of(c, ticker))) => {
+    const wait = chip.runsIn(ort, backend);
+    await vi.advanceTimersByTimeAsync(20_000);
+    return { chip, wait: await wait };
+  };
+
+  it("has the way around it while it looks", async () => {
+    made.length = 0;
+    const b = late();
+    const { chip, wait } = await now(b.ort);
+    expect(wait).toMatchObject({ is: "helped", ms: 100 });
+    expect(await timeOf(b, chip)).toBeLessThan(20);
+    expect(made).toEqual([{ isOn: false, isClosed: false }]);
+  });
+
+  it("has it in the ONNX Runtime that it goes on in, and the one before gets nothing more", async () => {
+    made.length = 0;
+    const [before, after] = [late(), late()];
+    const { chip } = await now(before.ort);
+    // This look never ends: that's why it goes on in another one.
+    void chip.during(() => new Promise(() => undefined));
+    await now(after.ort, "webgpu", chip);
+    expect(made.map((m) => m.isClosed)).toEqual([true, false]);
+    const orders = before.orders();
+    expect(await timeOf(after, chip)).toBeLessThan(20);
+    expect(before.orders()).toBe(orders);
+    const broken = { env: { webgpu: { device: Promise.reject(new Error("lost")) } } };
+    expect((await now(broken, "webgpu", chip)).wait).toBeNull();
+    await now(after.ort, "webgpu", chip);
+    // And then on the processor.
+    await now(after.ort, "wasm", chip);
+    expect(made.map((m) => m.isClosed)).toEqual([true, true, true]);
+  });
+
+  it("runs as it did before on the processor, without a chip, or when this fails", async () => {
+    made.length = 0;
+    const b = late();
+    const broken = { env: { webgpu: { device: Promise.reject(new Error("lost")) } } };
+    const all = [now(b.ort, "wasm"), now({ env: {} }), now({ env: { webgpu: {} } }), now(broken)];
+    for (const { chip, wait } of await Promise.all(all)) {
+      expect(wait).toBeNull();
+      expect(await chip.during(() => Promise.resolve(3))).toBe(3);
+    }
+    expect(b.orders()).toBe(0);
+    expect(made).toEqual([]);
+  });
+});
 
 describe("a browser that hears late that the chip is done", () => {
   it("is noticed by measuring, and hears it at once while the model runs", async () => {
@@ -95,6 +148,23 @@ describe("a browser that hears late that the chip is done", () => {
     end();
     await first;
     expect(made[0]!.isOn).toBe(false);
+  });
+
+  it("gets no more orders when the chip never answers, until the next run", async () => {
+    const b = browser({ looksEvery: 100 });
+    const wait = (await start(b))!;
+    const never = () => new Promise<void>(() => undefined);
+    void wait.during(never);
+    await vi.advanceTimersByTimeAsync(4000);
+    void wait.during(never);
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(made[0]!.isOn).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(made[0]!.isOn).toBe(false);
+    const before = b.orders();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(b.orders()).toBe(before);
+    expect(await timeOf(b, wait)).toBeLessThan(20);
   });
 
   it("is left alone when the orders don't help", async () => {

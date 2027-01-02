@@ -16,6 +16,7 @@ import {
   type LeftOut,
   type PhonePlace,
 } from "@knurl/protocol/detector";
+import { ChipNow } from "./computerTest/chipWait";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
@@ -221,6 +222,7 @@ export function cameraModelDetector(
   let model: ModelDetector | null = null;
   let step = "";
   let isAnew = false;
+  const chip = new ChipNow();
   let most: number | null = null;
   const steady = new SteadyPlace();
   /** Whether the look counts now. It never does without an answer. */
@@ -240,10 +242,9 @@ export function cameraModelDetector(
     const from = performance.now();
     const loaded = extra?.loaded;
     try {
-      const check = await by.checkTwenty(r, extra?.run ?? null, {
-        ...(stopped && { stopped }),
-        ...(busy && { busy }),
-      });
+      const check = await chip.during(() =>
+        by.checkTwenty(r, extra?.run ?? null, { ...(stopped && { stopped }), ...(busy && { busy }) }),
+      );
       const looked = check.turned.length > 0;
       if (looked) extra?.worked();
       const now = performance.now();
@@ -271,7 +272,9 @@ export function cameraModelDetector(
     twenty.besideBegins(from);
     isBeside = true;
     try {
-      const check = await by.checkTwenty(r, extra.run, { beside: true, ...(stopped && { stopped }) });
+      const check = await chip.during(() =>
+        by.checkTwenty(r, extra.run, { beside: true, ...(stopped && { stopped }) }),
+      );
       extra.worked();
       const times = { ms: Math.round(performance.now() - from), on: loaded.on, loadMs: loaded.ms };
       twenty.checkedBeside({ ...check, ...(check.turned.length > 0 && times) });
@@ -351,6 +354,7 @@ export function cameraModelDetector(
     const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
     if (isOver) broke.times++;
     const loaded = (model = await startWhatWorks(isOver));
+    await chip.runsIn(runtime!, loaded.backend);
     void dropOldModels();
     // Only now: until the usual one has started, the one before it can still be needed. The usual one too, so that a phone
     // that tries another one can go back without a download.
@@ -364,6 +368,7 @@ export function cameraModelDetector(
         const other = await loadRuntime(true);
         await loaded.restart({ model: file, ort: other, ...runsOn(onlyProcessor) });
         runtime = other;
+        await chip.runsIn(other, loaded.backend);
         isAnew = true;
         extra?.runtimeIsAnew();
       } catch (e) {
@@ -388,7 +393,7 @@ export function cameraModelDetector(
             .take(
               () => {
                 onPicture();
-                return loaded.detect(video, { stopped, board: board() });
+                return chip.during(() => loaded.detect(video, { stopped, board: board() }));
               },
               () => stopped?.() ?? false,
             )
