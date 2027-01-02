@@ -145,7 +145,9 @@ export function WhereItCounts({
           {line}
         </p>
       )}
-      {link === "unreachable" && <Button onClick={() => computer.tryAgain()}>Try again</Button>}
+      {link === "unreachable" && chosen?.number != null && (
+        <Button onClick={() => computer.tryAgain()}>Try again</Button>
+      )}
     </fieldset>
   );
 }
