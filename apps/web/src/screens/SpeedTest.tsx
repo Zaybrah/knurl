@@ -18,6 +18,7 @@ import {
   type Device,
   type SpeedState,
 } from "../speedTest";
+import { useRuns } from "../useRuns";
 import { useWakeLock } from "../useWakeLock";
 import "./training.css";
 
@@ -35,6 +36,8 @@ export default function SpeedTest() {
   });
   const [says, setSays] = useState("Going on in a few seconds");
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const wasClosed = useRuns().why === "closed";
   const report = useRef<HTMLPreElement>(null);
   const isLeaving = useRef(false);
   const isOn = state?.isOn ?? false;
@@ -48,7 +51,13 @@ export default function SpeedTest() {
   /** One network in this page, and the next one in a new page. */
   const goOn = async (from: SpeedState) => {
     setSays("Downloading");
-    const now = write(busy({ ...from, isOn: true }, Date.now()));
+    let now: SpeedState;
+    try {
+      now = write(busy({ ...from, isOn: true }, Date.now()));
+    } catch {
+      setIsBlocked(true);
+      return;
+    }
     const result = await measure(now.steps[now.results.length]!, now.device, setSays);
     // Somebody stopped it, or loads the page again: that breaks a download off, and says nothing about the network.
     if (isLeaving.current || !kept()?.isOn) return;
@@ -92,18 +101,34 @@ export default function SpeedTest() {
   if (!device) return <main className="phone" aria-busy="true" />;
   const nth = state?.results.length ?? 0;
   const isLeft = state !== null && nth < state.steps.length;
+  // The address can ask for another build than the one it began with.
+  const canGoOn = isLeft && state.device.build === device.build;
   const slower = state && slowerAtEnd(state);
   const isDone = state !== null && !isLeft;
   const start = (
-    <Button
-      variant={state ? "secondary" : "primary"}
-      onClick={() => {
-        setCopied(null);
-        void goOn(begin(device, Date.now()));
-      }}
-    >
-      {state ? "Start again" : "Start"}
-    </Button>
+    <>
+      {wasClosed && (
+        <Banner tone="bad">
+          <b>The numbers are no good for choosing a model now.</b> The browser closed the camera page here twice, so for
+          12 hours Knurl doesn't use the graphics chip. <a href="?runtime=jspi">Measure with the graphics chip</a>
+        </Banner>
+      )}
+      <Button
+        variant={state || wasClosed ? "secondary" : "primary"}
+        onClick={() => {
+          setCopied(null);
+          void goOn(begin(device, Date.now()));
+        }}
+      >
+        {state ? "Start again" : "Start"}
+      </Button>
+      {isBlocked && (
+        <p role="alert">
+          <b>It can't start.</b> This browser doesn't let Knurl save anything, and the times have to stay while the page
+          loads itself again. Allow this site to save data in the browser's settings, and open this page again.
+        </p>
+      )}
+    </>
   );
   return (
     <main className="phone training">
@@ -118,39 +143,43 @@ export default function SpeedTest() {
               <br />
               {says}
             </p>
-            <p>Keep this page in view. It loads itself again after each network: that's how it should be.</p>
+            <p>Keep this page in view. It loads itself again after each model: that's how it should be.</p>
             <Button onClick={stop}>Stop</Button>
           </>
         ) : isDone ? (
           <p role="status">
-            <b>Done.</b> Read out the numbers below, or copy them. Nothing was sent.
+            <b>Done.</b> Nothing was sent. Copy the numbers, and send them to whoever asked you.
           </p>
         ) : (
           <>
             <p>
-              This measures how long three networks take for one look: the one of now, and two larger ones. You need no
-              camera and no dartboard, and nothing is sent.
+              This measures how long one look takes here, with three camera models: the one of now, and two larger ones.
+              You need no camera and no dartboard, and nothing is sent.
             </p>
             <Banner tone="info">
               <b>This page can close, and other pages with pictures can stop for a moment.</b> So close other pages
               first, and don't do this during a game.
             </Banner>
             <ul>
+              <li>Use the browser that you play in.</li>
               <li>It downloads about {megabytesFor(device)} MB. Use Wi-Fi.</li>
               <li>
-                It loads itself again after each network, and goes on by itself. If it closes, open it again: it goes on
-                with the next one.
+                Keep this page in view until it says Done. It loads itself again after each model, and goes on by
+                itself. If it closes, open it again: it goes on with the next one.
               </li>
-              <li>On a phone: turn Low Power Mode off, and let it cool down first if it's warm.</li>
+              <li>
+                On a phone: turn Low Power Mode off, and let it cool down first if it's warm. On a laptop: plug in the
+                charger.
+              </li>
             </ul>
-            {!device.half && (
+            {!device.half && !wasClosed && (
               <p>
                 {device.webgpu
                   ? "This browser can't calculate in half precision here, so it only measures in full."
                   : "This browser doesn't use a graphics chip here. So it measures on the processor, and only in full."}
               </p>
             )}
-            {isLeft && (
+            {canGoOn && (
               <Button variant="primary" onClick={() => void goOn(state)}>
                 Go on with {stepName(state, nth)}
               </Button>

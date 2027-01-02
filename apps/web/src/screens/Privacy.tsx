@@ -77,21 +77,23 @@ export function Privacy() {
           phone keeps the answer. Without an answer it keeps on which days it asked. It also keeps it when somebody
           turned a phone off that the owner chose, so that it isn't asked. A No isn't sent to the server, so when the
           browser forgets it, the page can ask again. While its page is open, a camera phone remembers whether "Show on
-          the TV" is on, and can keep the result of a speed measurement that someone started on it. During the check of
-          the 20 it keeps a note that this is going on. If the browser closes the page then, the note stays, and the
-          phone doesn't do that check any more until someone tries it again, or until the camera model runs in another
-          way. While the camera counts darts it keeps a note that its page is open: since when, what it was doing and
-          how often it had looked. The note goes when you close the page or put it away. If the browser closes the page
-          by itself, the next page puts that in the camera log, and the phone remembers for 12 hours when it happened.
-          When it happens twice in a row, the camera works in a slower way that needs less memory for that time, or
-          until you change it. When one way of running the camera model doesn't start on the phone, it remembers that
-          for 12 hours, so it doesn't try it each time. When the phone's main camera doesn't open, it remembers that for
-          a day, for the same reason. When someone says which number is the 20, the phone can remember that for 12
-          hours: where the board was in the picture, what the check found, and when. No picture. After that it isn't
-          used any more, and it's deleted the next time the camera page opens. The app's own files are cached, so it
-          starts quickly and keeps working offline. A camera phone also keeps the two models and what runs them, so it
-          downloads them only once. That takes up to about 87 MB. A phone that tries a new camera model keeps that one
-          too, 12.5 MB more, and until when it tries it.
+          the TV" is on, and can keep the result of a speed measurement that someone started on it. The test page
+          /speed-test keeps what it measured, and what kind of device, browser and graphics chip it was, until you start
+          it again or clear the browser's data. It doesn't send that. During the check of the 20 it keeps a note that
+          this is going on. If the browser closes the page then, the note stays, and the phone doesn't do that check any
+          more until someone tries it again, or until the camera model runs in another way. While the camera counts
+          darts it keeps a note that its page is open: since when, what it was doing and how often it had looked. The
+          note goes when you close the page or put it away. If the browser closes the page by itself, the next page puts
+          that in the camera log, and the phone remembers for 12 hours when it happened. When it happens twice in a row,
+          the camera works in a slower way that needs less memory for that time, or until you change it. When one way of
+          running the camera model doesn't start on the phone, it remembers that for 12 hours, so it doesn't try it each
+          time. When the phone's main camera doesn't answer, it remembers that for a day, for the same reason. When
+          someone says which number is the 20, the phone can remember that for 12 hours: where the board was in the
+          picture, what the check found, and when. No picture. After that it isn't used any more, and it's deleted the
+          next time the camera page opens. The app's own files are cached, so it starts quickly and keeps working
+          offline. A camera phone also keeps the two models and what runs them, so it downloads them only once. That
+          takes up to about 87 MB. A phone that tries a new camera model keeps that one too, 12.5 MB more, and until
+          when it tries it.
         </li>
         <li>
           For a match between two homes, on a server that has them on, the browser also keeps the key of its board, at
@@ -109,9 +111,9 @@ export function Privacy() {
           it was, only as a number, and whether that was the computer; how far the board is turned in the picture; how
           fast the camera model works on that phone; whether the browser closed the page before by itself, and what that
           page was doing; and the versions of Knurl and of the model. Each line has the exact time. No pictures, player
-          names or room code. A log that goes to the server also says what kind of phone it is; see below. It stays in
-          the browser's storage on that phone until you delete it, and you save it as a file yourself. Only a phone that
-          was turned on for this sends its log to the server; see below.
+          names or room code. It stays in the browser's storage on that phone until you delete it, and you save it as a
+          file yourself. Only a phone that was turned on for this sends its log to the server, and that log also says
+          what kind of phone it is; see below.
         </li>
         <li>Knurl loads nothing from other websites: no analytics, no ads, no fonts or scripts from third parties.</li>
         <li>

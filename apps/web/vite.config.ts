@@ -110,10 +110,11 @@ export default defineConfig({
         clientsClaim: true,
         importScripts: ["sw-reload.js", "ort-sizes.js", "sw-files.js"],
         // Only for the camera model, and large; and what only the owner of the server and their phones use. Fetched
-        // when used, never precached.
+        // when used, never precached. SendDarts and CameraTest are: right after an update the old page still opens first
+        // and asks for its own file, which the server doesn't have any more.
         globIgnores: [
           ...["ort/**", "models/**", "assets/Training*", "assets/training*"],
-          ...["assets/link-*", "assets/whyNot-*", "assets/onlyTests-*"],
+          ...["assets/link-*", "assets/whyNot-*", "assets/onlyTests-*", "assets/SpeedTest*"],
         ],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/healthz/],

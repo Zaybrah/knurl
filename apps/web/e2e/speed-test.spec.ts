@@ -38,11 +38,14 @@ test("measures one network in each page load, goes on after the page closed, and
   });
   await page.goto("/speed-test");
   await expect(page.getByText("It downloads about 165 MB. Use Wi-Fi.")).toBeVisible();
+  await expect(page.getByText("This browser doesn't use a graphics chip here.")).toBeVisible();
   await expect(
     page.getByText("This page can close, and other pages with pictures can stop for a moment."),
   ).toBeVisible();
   await noProblems(page, "before");
   await shot(page, "before");
+  // The service worker would load it for everyone.
+  expect(await (await page.request.get("/sw.js")).text()).not.toMatch(/assets\/SpeedTest/);
   // Nothing is downloaded before somebody starts it.
   await page.waitForTimeout(500);
   expect(asked).toEqual([]);
@@ -66,7 +69,7 @@ test("measures one network in each page load, goes on after the page closed, and
   const report = page.locator(".speed-test__report");
   await expect(report).toContainText("WebGPU: no, on the processor · half precision: no");
   await expect(report).toContainText("Middle, full: the page was closed");
-  await expect(page.getByText("Read out the numbers below, or copy them. Nothing was sent.")).toBeVisible();
+  await expect(page.getByText("Nothing was sent. Copy the numbers, and send them to whoever asked you.")).toBeVisible();
   await page.getByText("What is copied").click();
   await noProblems(page, "at the end");
   await shot(page, "end");
@@ -82,4 +85,33 @@ test("measures one network in each page load, goes on after the page closed, and
   await expect(page.getByText("2 of 4: Middle, full")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("button", { name: "Go on with Middle, full" })).toBeVisible();
+});
+
+test("says when the numbers would be no good, and when it can't start", async ({ page }) => {
+  // As after the browser closed the camera page twice (see openNote.ts).
+  await page.addInitScript(() => {
+    const now = Date.now();
+    localStorage.setItem("knurl.cameraLost", JSON.stringify({ times: [now], row: 2, until: now + 3_600_000 }));
+  });
+  await page.goto("/speed-test");
+  const noGood = page.getByText("The numbers are no good for choosing a model now.");
+  await expect(noGood).toBeVisible();
+  await noProblems(page, "without the chip");
+  await shot(page, "closed-twice");
+  // A browser that lets a site save nothing.
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "localStorage", {
+      get: () => {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    }),
+  );
+  await page.getByRole("link", { name: "Measure with the graphics chip" }).click();
+  await expect(page).toHaveURL(/\/speed-test\?runtime=jspi$/);
+  await expect(page.getByText("It downloads about")).toBeVisible();
+  await expect(noGood).toBeHidden();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("This browser doesn't let Knurl save anything");
+  await noProblems(page, "with a blocked storage");
+  await shot(page, "blocked");
 });
