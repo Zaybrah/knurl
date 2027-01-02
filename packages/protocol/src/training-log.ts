@@ -90,6 +90,8 @@ export const LogLineSchema = z.discriminatedUnion("type", [
       /** The build that it should be, and why it isn't that one. "broke": only in logs from before jspi was the usual one. */
       instead: build,
       why: z.enum(["browser", "start", "broke", "closed"]).optional(),
+      /** Whether the browser hears at once that the graphics chip is done. "helped": it's late, and the page gets round that. */
+      chip: z.enum(["ok", "late", "helped"]).optional(),
     },
   }),
   line("board", { points: z.array(point).length(4) }),

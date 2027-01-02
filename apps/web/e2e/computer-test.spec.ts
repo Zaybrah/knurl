@@ -5,6 +5,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { fakeModel } from "./fake-model";
+import { late, withChip } from "./late-chip";
 
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS)
@@ -261,39 +262,7 @@ test("finds the computer again when that went away without a word, and when it d
 });
 
 test("gets round a browser that hears late that the graphics chip is done", async ({ browser, playwright }) => {
-  // A chip in software. This browser hears from it at once, until the page below makes it as late as Firefox before 164.
-  const pcs = await playwright.chromium.launch({
-    args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"],
-  });
-  const late = (ctx: BrowserContext) =>
-    ctx.addInitScript(() => {
-      type Waits = (...all: unknown[]) => Promise<unknown>;
-      const { GPUQueue, GPUBuffer } = window as unknown as Record<string, { prototype: Record<string, Waits> }>;
-      const page = Object.assign(window, { orders: 0 });
-      let done: (() => void)[] = [];
-      const look = () => {
-        for (const say of done.splice(0)) say();
-      };
-      setInterval(look, 100);
-      for (const [on, name] of [
-        [GPUQueue, "onSubmittedWorkDone"],
-        [GPUBuffer, "mapAsync"],
-      ] as const) {
-        const before = on!.prototype[name]!;
-        on!.prototype[name] = async function (...all) {
-          const value = await before.apply(this, all);
-          await new Promise<void>((say) => (done = [...done, say]));
-          return value;
-        };
-      }
-      const submit = GPUQueue!.prototype.submit!;
-      GPUQueue!.prototype.submit = function (...all) {
-        if ((all[0] as unknown[]).length === 0) page.orders++;
-        const value = submit.apply(this, all);
-        queueMicrotask(look);
-        return value;
-      };
-    });
+  const pcs = await withChip(playwright.chromium);
   const { ctx, computer, phone } = await start(browser, { pcs, beforePc: late });
   await expect(
     computer.getByText(/This browser hears late .+: after \d+ ms\. This page gets round that: \d+ ms\./),
