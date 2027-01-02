@@ -1332,6 +1332,14 @@ describe("whether a second model takes the same number for the 20", () => {
     await expect(d.checkTwenty({ ...r, boardFound: false }, second, { frame })).rejects.toThrow("no board");
   });
 
+  it("adds nothing to the times of the look before it", async () => {
+    const { d, r, second } = await looking(4, 25);
+    const before = { ...r.times };
+    const slow = () => new Promise<void>((done) => setTimeout(done, 5)).then(second);
+    for (const beside of [false, true]) expect((await d.checkTwenty(r, slow, { frame, beside })).agrees).toBe(true);
+    expect(r.times).toEqual(before);
+  });
+
   it("gives up when the camera stops meanwhile", async () => {
     const { d, r, second } = await looking(4, 25);
     await expect(d.checkTwenty(r, second, { frame, stopped: () => true })).rejects.toThrow("stopped");

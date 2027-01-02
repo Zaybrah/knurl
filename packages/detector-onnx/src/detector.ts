@@ -364,8 +364,10 @@ export class Detector {
     return this.inTurn(opts, async (stopped) => {
       const t0 = performance.now();
       const picture = this.keep(frame);
-      const times = (this.times = { copy: performance.now() - t0, picture: 0, network: 0, points: 0 });
-      return { ...(await this.detectNow(picture, { ...opts, stopped })), times };
+      this.times = { copy: performance.now() - t0, picture: 0, network: 0, points: 0 };
+      const result = await this.detectNow(picture, { ...opts, stopped });
+      // A copy: a check of the 20 after this one adds its looks too.
+      return { ...result, times: { ...this.times } };
     });
   }
 
