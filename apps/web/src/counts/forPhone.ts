@@ -2,6 +2,7 @@ import type { LookThere } from "@knurl/detector-onnx";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import type { Trial } from "./inAddress";
 import type { ComputerForPhone, ComputerState } from "./phone";
+import { savedYes } from "./savedYes";
 import type { Who, WhyWho } from "./whoLooks";
 
 /** What the camera page shows about it. */
@@ -42,10 +43,12 @@ export class ForPhone {
     if (m.type !== "members") return this.all?.computer.received(m);
     // In a match between two homes only a computer at this phone's own board can look for it.
     const mine = m.members.find((o) => o.clientId === this.me);
-    const here = { ...m, members: m.members.filter((o) => o.board === mine?.board) };
+    // The server takes no answer from a guest there.
+    const here = { ...m, members: mine?.guest ? [] : m.members.filter((o) => o.board === mine?.board) };
     this.members = here;
     if (this.all) this.all.computer.received(here);
-    else if (here.members.some((o) => o.counts?.name)) void this.start();
+    // After a reload people have to hear that the computer that they chose isn't there.
+    else if (here.members.some((o) => o.counts?.name) || savedYes(this.room) !== null) void this.start();
   }
   connected(send: ((m: ClientMessageInput) => void) | null): void {
     this.send = send;

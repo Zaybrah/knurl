@@ -13,8 +13,12 @@ export function whereSays(
   playing: boolean,
 ): string | null {
   if (!chosen) return stopped === null ? null : `Counting was stopped on computer ${stopped}. This phone counts.`;
-  const name = `computer ${chosen.number ?? ""}`.trim();
-  const Name = `C${name.slice(1)}`;
+  const name = chosen.number === null ? "the computer you chose" : `computer ${chosen.number}`;
+  const Name = `${name[0]!.toUpperCase()}${name.slice(1)}`;
+  // Also when it's gone by now: it doesn't come back in this game.
+  if (playing && by === "phone" && why === "often")
+    return `${Name} kept dropping out, so this phone counts until the next game.`;
+  if (chosen.number === null) return `${Name} isn't there, so this phone counts.`;
   const gone = `${Name} is gone, so this phone counts. It goes back when the computer is there again.`;
   if (link === "unreachable")
     return `Can't reach ${name}, so this phone counts. Put both on the same Wi-Fi, not a guest network.`;
@@ -24,7 +28,6 @@ export function whereSays(
   if (link !== "ready") return `Connecting to ${name}…`;
   if (!playing) return `${Name} counts during games. Until then this phone looks by itself.`;
   if (by === "computer") return `${Name} counts during games. If it stops, this phone goes on.`;
-  if (why === "often") return `${Name} kept dropping out, so this phone counts until the next game.`;
   if (why === "slow") return `${Name} is too slow now, so this phone counts. It tries again when the board is empty.`;
   if (why === "gone") return gone;
   return `${Name} counts once the board is empty. Until then this phone looks by itself.`;
@@ -122,7 +125,7 @@ export function WhereItCounts({
       {all.map(({ name, number }) => (
         <label key={name}>
           <input type="radio" name="where-it-counts" checked={chosen?.name === name} onChange={() => setAsked(name)} />
-          On computer {number}
+          {number === null ? "On the computer you chose" : `On computer ${number}`}
         </label>
       ))}
       {about && (

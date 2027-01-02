@@ -96,6 +96,26 @@ it("doesn't ask about the computer of the other home", async () => {
   expect(phone.current()!.state.asks).toBeNull();
 });
 
+it("doesn't ask on a guest's phone", async () => {
+  const { phone, loads } = start();
+  const members: Member[] = [
+    { clientId: "me", role: "camera", guest: true },
+    { clientId: "tv", role: "scoreboard", counts: { number: 47, name: NAME } },
+  ];
+  phone.received({ type: "welcome", protocol: 4, room: "ROOM22", clientId: "me", role: "camera" });
+  phone.received({ type: "members", members });
+  await settled();
+  expect(loads()).toBe(0);
+});
+
+it("is loaded for a phone with a yes, also when that computer isn't there", async () => {
+  vi.stubGlobal("sessionStorage", { getItem: () => JSON.stringify({ room: "ROOM22", name: NAME }) });
+  const { phone } = start();
+  phone.received(list());
+  await settled();
+  expect(phone.current()!.state.chosen).toEqual({ name: NAME, number: null });
+});
+
 it("makes nothing any more after the page is closed", async () => {
   const { phone, made } = start();
   phone.received(list({ number: 47, name: NAME }));

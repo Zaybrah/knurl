@@ -373,6 +373,54 @@ describe("before a yes", () => {
     ]);
     expect(r.phone.current().chosen?.number).toBe(12);
   });
+
+  it("a no to another one leaves the yes as it is, also for the server, which keeps one answer", () => {
+    const r = room();
+    const answers: unknown[] = [];
+    const send = (m: ClientMessageInput) => answers.push(m);
+    r.phone.connected(send);
+    list(r, 11, 12);
+    r.phone.answer(name(11), true);
+    const before = r.phone.current();
+    r.phone.answer(name(12), false);
+    expect(r.phone.current()).toEqual(before);
+    r.phone.connected(send);
+    const yes = { type: "count.answer", name: name(11), yes: true };
+    expect(answers).toEqual([yes, yes]);
+  });
+
+  it("says after 20 seconds that a computer without any answer can't be reached, and asks the server again", async () => {
+    const r = room();
+    const answers: unknown[] = [];
+    r.phone.connected((m) => answers.push(m));
+    list(r, 11);
+    r.phone.answer(name(11), true);
+    await pass(19_000);
+    expect(saidText(r.phone.current())).toBe("Connecting to computer 11…");
+    await pass(2000);
+    expect(saidText(r.phone.current())).toContain("Can't reach computer 11, so this phone counts.");
+    await pass(10_000);
+    // What helps to aim is there again.
+    expect(saidText(r.phone.current())).toBeNull();
+    r.phone.tryAgain();
+    expect(r.phone.current().link).toBe("connecting");
+    expect(answers).toHaveLength(2);
+    await pass(21_000);
+    expect(r.phone.current().link).toBe("unreachable");
+    // And there it is after all.
+    r.phone.received({ type: "count.pair", with: "c-11", name: name(11), key: "key" });
+    expect(r.phone.current().link).toBe("connecting");
+  });
+
+  it("has no number of the chosen one after a reload, until that is there", () => {
+    sessionStorage.setItem("knurl.countedBy", JSON.stringify({ room: "ROOM22", name: name(11) }));
+    const r = room();
+    list(r, 12);
+    expect(whereSays(r.phone.current(), true)).toBe("The computer you chose isn't there, so this phone counts.");
+    expect(r.phone.current().asks).toBeNull();
+    list(r, 12, 11);
+    expect(whereSays(r.phone.current(), true)).toBe("Connecting to computer 11…");
+  });
 });
 
 describe("after a yes", () => {
@@ -567,6 +615,9 @@ describe("after a yes", () => {
       if (i < 2) r.looksTake(2000);
     }
     expect(whereSays(r.phone.current(), true)).toContain("kept dropping out");
+    // Also when it's gone altogether by now.
+    expect(whereSays({ ...r.phone.current(), link: "gone" }, true)).toContain("until the next game");
+    expect(whereSays({ ...r.phone.current(), link: "gone" }, false)).toContain("It goes back when");
     r.phone.playing("g2");
     await r.look([{ x: 1, y: 2 }], false);
     expect(whereSays(r.phone.current(), true)).toContain("once the board is empty");

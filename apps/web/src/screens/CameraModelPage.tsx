@@ -382,7 +382,7 @@ export function CameraModelPage({
                   <computer.trial.WhoSign
                     state={computer.state}
                     playing={playing && bull === null}
-                    counts={status === "ready" && !doubtsTwenty && waiting === null}
+                    counts={counting?.status === COUNTS}
                   />
                 )}
               </>

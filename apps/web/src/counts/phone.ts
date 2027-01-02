@@ -1,6 +1,7 @@
 import type { Crop, FarTimes, Found, Frame, LookThere } from "@knurl/detector-onnx";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import { fromPhone, partsOf } from "../computerTest/link";
+import { savedYes, saveYes } from "./savedYes";
 import { checked, sumOf, type FromComputer, type FromPhone } from "./talk";
 import { mayLook } from "./whichModels";
 import { WhoLooks, type Who, type WhyWho } from "./whoLooks";
@@ -25,8 +26,8 @@ const QUALITY = 0.9;
 const MOST_NOS = 3;
 /** How long what it says after an answer stays. */
 const SAID_MS = 10_000;
-/** In this tab: a reload keeps the yes. */
-const KEY = "knurl.countedBy";
+/** After a yes without any answer of the computer. */
+const PATIENCE_MS = 20_000;
 
 type Answer = Found & { open: number; look: number };
 /** The straight connection, as fromPhone() makes it. */
@@ -54,7 +55,7 @@ export interface ComputerState {
   offers: Computer[];
   /** About which one the phone asks now. */
   asks: Computer | null;
-  /** The one that somebody said yes to. It keeps its number while it's gone. */
+  /** The one that somebody said yes to. It keeps its number while it's gone. Null: not seen since the page opened. */
   chosen: { name: string; number: number | null } | null;
   /** What somebody just answered, for a moment. */
   said: { is: "yes" | "no"; number: number } | null;
@@ -102,6 +103,7 @@ export class ComputerForPhone {
   private readonly refused = new Set<string>();
   private nos = 0;
   private says: ReturnType<typeof setTimeout> | undefined;
+  private patience: ReturnType<typeof setTimeout> | undefined;
   /** The one that is chosen was connected before. */
   private wasThere = false;
   private game: string | null = null;
@@ -122,8 +124,8 @@ export class ComputerForPhone {
       o.changed?.(by, why);
     });
     this.asked = o.asked;
-    const name = saved(o.room);
-    if (name !== null) this.state = { ...this.state, chosen: { name, number: null }, link: "connecting" };
+    const name = savedYes(o.room);
+    if (name !== null) this.tell({ chosen: { name, number: null }, link: "connecting" });
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -152,7 +154,9 @@ export class ComputerForPhone {
       this.pair = { with: m.with, key: m.key };
       this.tries = 0;
       // The computer can have lost the server, and not this phone.
-      if (!this.isReady()) this.connect();
+      if (this.isReady()) return;
+      if (this.state.link === "unreachable") this.tell({ link: "connecting" });
+      this.connect();
     } else if (m.type === "count.signal" && m.from === this.pair?.with && m.data.call === this.at?.call) {
       if (m.data.kind === "answer") void this.answered(this.at, m.data.sdp);
       else if (m.data.kind === "cant") this.drop("busy");
@@ -190,12 +194,14 @@ export class ComputerForPhone {
     if (!it) return;
     if (!yes) {
       this.refused.add(name);
+      // The server keeps one answer of each phone, and that's the yes to the other one.
+      if (this.state.chosen) return;
       this.nos++;
       this.say({ type: "count.answer", name, yes });
       return this.tell({ asks: this.question(this.state.offers), said: { is: "no", number: it.number } });
     }
     if (this.state.chosen && this.state.chosen.name !== name) this.onPhone();
-    save(this.o.room, name);
+    saveYes(this.o.room, name);
     this.wasThere = false;
     const said = { is: "yes" as const, number: it.number };
     this.tell({ chosen: it, asks: null, stopped: null, said, link: "connecting" });
@@ -206,7 +212,7 @@ export class ComputerForPhone {
     const { chosen } = this.state;
     if (!chosen) return this.tell({ stopped: null });
     this.refused.add(chosen.name);
-    save(this.o.room, null);
+    saveYes(this.o.room, null);
     this.say({ type: "count.answer", name: chosen.name, yes: false });
     this.who.off();
     this.pair = null;
@@ -218,7 +224,9 @@ export class ComputerForPhone {
     if (this.state.link !== "unreachable") return;
     this.tries = 0;
     this.tell({ link: "connecting" });
-    this.connect();
+    const { chosen } = this.state;
+    if (this.pair) this.connect();
+    else if (chosen) this.say({ type: "count.answer", name: chosen.name, yes: true });
   }
 
   /** Before each look at a picture. Undefined: this phone looks itself. */
@@ -234,6 +242,7 @@ export class ComputerForPhone {
 
   close(): void {
     clearTimeout(this.says);
+    clearTimeout(this.patience);
     this.end();
     this.listeners.clear();
   }
@@ -399,7 +408,11 @@ export class ComputerForPhone {
   private tell(more: Partial<ComputerState>): void {
     const next = { ...this.state, ...more };
     if (JSON.stringify(next) === JSON.stringify(this.state)) return;
+    const isNewLink = next.link !== this.state.link;
     this.state = next;
+    if (isNewLink) clearTimeout(this.patience);
+    if (isNewLink && next.link === "connecting")
+      this.patience = setTimeout(() => this.tell({ link: "unreachable" }), PATIENCE_MS);
     this.saidForAMoment(more);
     for (const listener of this.listeners) listener();
   }
@@ -423,22 +436,5 @@ class Stills {
   clear(): void {
     if (this.canvas) this.canvas.width = this.canvas.height = 0;
     this.canvas = null;
-  }
-}
-
-function saved(room: string): string | null {
-  try {
-    const s = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as { room: string; name: string } | null;
-    return s?.room === room ? s.name : null;
-  } catch {
-    return null;
-  }
-}
-function save(room: string, name: string | null): void {
-  try {
-    if (name === null) sessionStorage.removeItem(KEY);
-    else sessionStorage.setItem(KEY, JSON.stringify({ room, name }));
-  } catch {
-    // Private mode: it lasts until the page is closed or loaded again.
   }
 }
