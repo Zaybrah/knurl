@@ -83,6 +83,8 @@ const CLIENT_ERROR_REPEAT_MS = 10 * MINUTE;
 const CLIENT_ERROR_KINDS_REMEMBERED = 500;
 /** Messages about the camera on the TV from one address: a home has a phone and a few screens, with 20 each. */
 const VIDEO_SIGNALS_PER_MINUTE = 100;
+/** A device that is there answers in far less. */
+const IS_THERE_MS = 2000;
 const HOUR = 60 * MINUTE;
 /** ONNX Runtime's files for the camera model live under /ort/<its version>/, so they never change. */
 const ORT_FILE = /[\\/]ort[\\/]\d[^\\/]*[\\/][^\\/]+$/;
@@ -470,6 +472,20 @@ export async function buildApp(o: AppOptions) {
           },
           close: (code, reason) => socket.close(code, reason),
           waiting: () => socket.bufferedAmount,
+          isThere: (answer) => {
+            const done = (yes: boolean) => {
+              clearTimeout(timer);
+              socket.off("pong", isThere);
+              socket.off("close", isGone);
+              answer(yes);
+            };
+            const isThere = () => done(true);
+            const isGone = () => done(false);
+            const timer = setTimeout(isGone, IS_THERE_MS);
+            socket.on("pong", isThere);
+            socket.on("close", isGone);
+            if (socket.readyState === socket.OPEN) socket.ping();
+          },
         },
         joins.for(ip),
         () => videoSignals.allows(ip),

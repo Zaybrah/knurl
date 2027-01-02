@@ -460,8 +460,14 @@ export function useRoom(code: string, role: Role, observer?: RoomObserver): Room
           if (text) tell(text);
         } else if (m.type === "board.kept") {
           if (boardRef.current !== undefined) tell(keptText(m.theirs, boardsRef.current, boardRef.current));
-        } else if (m.type === "pong" || m.type === "video.signal") {
-          // A pong is only a sign of life, and the other one isn't about the game.
+        } else if (
+          m.type === "pong" ||
+          m.type === "video.signal" ||
+          m.type === "count.offered" ||
+          m.type === "count.pair" ||
+          m.type === "count.signal"
+        ) {
+          // A pong is only a sign of life, and the others aren't about the game.
         } else if (m.type === "ack") {
           if (m.result === "late") {
             const refused = pendingRef.current.filter((x) => x.command.op === m.op);

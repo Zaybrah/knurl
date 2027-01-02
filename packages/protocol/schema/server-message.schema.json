@@ -32,6 +32,9 @@
         "video": {
           "type": "boolean"
         },
+        "counts": {
+          "type": "boolean"
+        },
         "twoHomes": {
           "type": "object",
           "properties": {},
@@ -191,6 +194,38 @@
                 },
                 "required": [
                   "status"
+                ],
+                "additionalProperties": false
+              },
+              "counts": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 99
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "countedBy": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "yes": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "yes"
                 ],
                 "additionalProperties": false
               }
@@ -2340,6 +2375,38 @@
                     "status"
                   ],
                   "additionalProperties": false
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 10,
+                      "maximum": 99
+                    },
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{43}$"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "countedBy": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{43}$"
+                    },
+                    "yes": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "yes"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -3794,6 +3861,154 @@
                 "kind",
                 "call",
                 "on"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "from",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "count.offered"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 99
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{32,64}$"
+        }
+      },
+      "required": [
+        "type",
+        "number",
+        "name",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "count.pair"
+        },
+        "with": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{32,64}$"
+        }
+      },
+      "required": [
+        "type",
+        "with",
+        "name",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "count.signal"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "data": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "offer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {}
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "answer"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "sdp": {}
+              },
+              "required": [
+                "kind",
+                "call",
+                "sdp"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "cant"
+                },
+                "call": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9]{1,16}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "unsupported",
+                    "busy"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "call",
+                "reason"
               ],
               "additionalProperties": false
             }
