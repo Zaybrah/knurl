@@ -75,7 +75,7 @@
   display: block;
   width: 100%;
 }
-.speed-test__times {
+.training-text .speed-test__times {
   display: grid;
   gap: var(--k-space-2);
   padding: 0;

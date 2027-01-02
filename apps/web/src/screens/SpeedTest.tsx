@@ -83,6 +83,8 @@ export default function SpeedTest() {
       setCopied("yes");
     } catch {
       setCopied("no");
+      // Only what is open can be selected.
+      report.current!.closest("details")!.open = true;
       getSelection()?.selectAllChildren(report.current!);
     }
   };
@@ -91,6 +93,18 @@ export default function SpeedTest() {
   const nth = state?.results.length ?? 0;
   const isLeft = state !== null && nth < state.steps.length;
   const slower = state && slowerAtEnd(state);
+  const isDone = state !== null && !isLeft;
+  const start = (
+    <Button
+      variant={state ? "secondary" : "primary"}
+      onClick={() => {
+        setCopied(null);
+        void goOn(begin(device, Date.now()));
+      }}
+    >
+      {state ? "Start again" : "Start"}
+    </Button>
+  );
   return (
     <main className="phone training">
       <h1 className="phone-title">How fast is the camera model here?</h1>
@@ -107,6 +121,10 @@ export default function SpeedTest() {
             <p>Keep this page in view. It loads itself again after each network: that's how it should be.</p>
             <Button onClick={stop}>Stop</Button>
           </>
+        ) : isDone ? (
+          <p role="status">
+            <b>Done.</b> Read out the numbers below, or copy them. Nothing was sent.
+          </p>
         ) : (
           <>
             <p>
@@ -137,15 +155,7 @@ export default function SpeedTest() {
                 Go on with {stepName(state, nth)}
               </Button>
             )}
-            <Button
-              variant={isLeft ? "secondary" : "primary"}
-              onClick={() => {
-                setCopied(null);
-                void goOn(begin(device, Date.now()));
-              }}
-            >
-              {state ? "Start again" : "Start"}
-            </Button>
+            {start}
           </>
         )}
       </div>
@@ -169,16 +179,21 @@ export default function SpeedTest() {
           )}
           {!isOn && (
             <>
-              <h2>To copy</h2>
-              <pre ref={report} className="speed-test__report">
-                {reportOf(state)}
-              </pre>
-              <Button onClick={() => void copy()}>Copy</Button>
+              <Button variant={isDone ? "primary" : "secondary"} onClick={() => void copy()}>
+                Copy the numbers
+              </Button>
               <p role="status">
                 {copied === "yes" && "Copied."}
                 {copied === "no" &&
                   "This browser doesn't let the page copy. It's selected, so you can copy it yourself."}
               </p>
+              <details className="training-about">
+                <summary>What is copied</summary>
+                <pre ref={report} className="speed-test__report">
+                  {reportOf(state)}
+                </pre>
+              </details>
+              {isDone && start}
             </>
           )}
         </section>

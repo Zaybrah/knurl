@@ -66,6 +66,8 @@ test("measures one network in each page load, goes on after the page closed, and
   const report = page.locator(".speed-test__report");
   await expect(report).toContainText("WebGPU: no, on the processor · half precision: no");
   await expect(report).toContainText("Middle, full: the page was closed");
+  await expect(page.getByText("Read out the numbers below, or copy them. Nothing was sent.")).toBeVisible();
+  await page.getByText("What is copied").click();
   await noProblems(page, "at the end");
   await shot(page, "end");
   // What was measured stays, and a load starts nothing by itself any more.
