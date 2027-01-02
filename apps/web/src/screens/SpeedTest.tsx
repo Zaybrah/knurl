@@ -36,6 +36,7 @@ export default function SpeedTest() {
   const [says, setSays] = useState("Going on in a few seconds");
   const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const report = useRef<HTMLPreElement>(null);
+  const isLeaving = useRef(false);
   const isOn = state?.isOn ?? false;
   useWakeLock(isOn);
 
@@ -49,10 +50,18 @@ export default function SpeedTest() {
     setSays("Downloading");
     const now = write(busy({ ...from, isOn: true }, Date.now()));
     const result = await measure(now.steps[now.results.length]!, now.device, setSays);
-    // Somebody stopped it meanwhile, and the page is about to load again.
-    if (!kept()?.isOn) return;
+    // Somebody stopped it, or loads the page again: that breaks a download off, and says nothing about the network.
+    if (isLeaving.current || !kept()?.isOn) return;
     if (write(done(now, result, Date.now())).isOn) location.reload();
   };
+  useEffect(() => {
+    const leaves = () => (isLeaving.current = true);
+    // An iPhone only has the second.
+    for (const type of ["beforeunload", "pagehide"]) window.addEventListener(type, leaves);
+    return () => {
+      for (const type of ["beforeunload", "pagehide"]) window.removeEventListener(type, leaves);
+    };
+  }, []);
   useEffect(() => {
     void deviceNow().then(setDevice);
     if (state) keep(state);

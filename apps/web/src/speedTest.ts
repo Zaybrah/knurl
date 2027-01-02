@@ -10,7 +10,7 @@ import { currentRuns, loadRuntime, settleBuild } from "./onnxRuntime";
 export interface Network {
   name: string;
   half: boolean;
-  /** In the folder of trial models on the server, with random weights. */
+  /** In the folder of trial models on the server, with random weights. One that is made anew gets a number of its own. */
   file: string;
   mb: number;
 }
@@ -173,7 +173,7 @@ export async function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-/** Never twice in memory, and never kept by the browser. */
+/** Never twice in memory. The server lets browsers keep it for a year, and that would be 230 MB for a few minutes. */
 async function download(file: string, say: (text: string) => void): Promise<Uint8Array> {
   const res = await fetch(`/models/${file}`, { cache: "no-store" });
   if (!res.ok || (res.headers.get("content-type") ?? "").includes("text/html"))

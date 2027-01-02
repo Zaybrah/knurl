@@ -4,6 +4,7 @@ import {
   busy,
   done,
   inTime,
+  measure,
   megabytesFor,
   NETWORKS,
   reportOf,
@@ -78,6 +79,16 @@ it("says all of it in a few lines, also what didn't work", () => {
   ]);
   expect(slowerAtEnd(s)).toBeCloseTo(0.25);
   expect(slowerAtEnd({ ...s, results: results.slice(0, 6) })).toBeNull();
+});
+
+it("asks the browser not to keep a file, and says when it isn't on the server", async () => {
+  const asked = vi.fn(() => Promise.resolve(new Response("", { status: 404 })));
+  vi.stubGlobal("fetch", asked);
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  for (const { file } of NETWORKS)
+    expect(await measure(file, IPHONE, () => undefined)).toEqual({ is: "failed", why: "the file isn't on the server" });
+  expect(asked.mock.calls).toEqual(NETWORKS.map(({ file }) => [`/models/${file}`, { cache: "no-store" }]));
+  vi.unstubAllGlobals();
 });
 
 it("never waits for ever", async () => {
