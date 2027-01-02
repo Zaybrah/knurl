@@ -1,5 +1,6 @@
 import { Banner, Button } from "@knurl/ui";
 import { useEffect, useRef, useState } from "react";
+import { askedBuild, currentRuns } from "../onnxRuntime";
 import {
   begin,
   busy,
@@ -52,7 +53,14 @@ export default function SpeedTest() {
   const goOn = async (from: SpeedState) => {
     setSays("Downloading");
     let now: SpeedState;
+    const { build } = from.device;
     try {
+      // Opened again without the build in its address: all of one list is measured with the same one.
+      if (build !== currentRuns().build && build !== askedBuild()) {
+        keep({ ...from, at: Date.now(), isOn: true });
+        location.replace(`?runtime=${build}`);
+        return;
+      }
       now = write(busy({ ...from, isOn: true }, Date.now()));
     } catch {
       setIsBlocked(true);
@@ -101,16 +109,15 @@ export default function SpeedTest() {
   if (!device) return <main className="phone" aria-busy="true" />;
   const nth = state?.results.length ?? 0;
   const isLeft = state !== null && nth < state.steps.length;
-  // The address can ask for another build than the one it began with.
-  const canGoOn = isLeft && state.device.build === device.build;
   const slower = state && slowerAtEnd(state);
   const isDone = state !== null && !isLeft;
   const start = (
     <>
       {wasClosed && (
         <Banner tone="bad">
-          <b>The numbers are no good for choosing a model now.</b> The browser closed the camera page here twice, so for
-          12 hours Knurl doesn't use the graphics chip. <a href="?runtime=jspi">Measure with the graphics chip</a>
+          <b>If you start now, the numbers are no good.</b> The browser closed the camera page here twice, so for 12
+          hours Knurl doesn't use the graphics chip. <a href="?runtime=jspi">Open this page with the graphics chip</a>,
+          and start there.
         </Banner>
       )}
       <Button
@@ -179,7 +186,7 @@ export default function SpeedTest() {
                   : "This browser doesn't use a graphics chip here. So it measures on the processor, and only in full."}
               </p>
             )}
-            {canGoOn && (
+            {isLeft && (
               <Button variant="primary" onClick={() => void goOn(state)}>
                 Go on with {stepName(state, nth)}
               </Button>

@@ -87,17 +87,42 @@ test("measures one network in each page load, goes on after the page closed, and
   await expect(page.getByRole("button", { name: "Go on with Middle, full" })).toBeVisible();
 });
 
-test("says when the numbers would be no good, and when it can't start", async ({ page }) => {
+test("says when the numbers would be no good, keeps to one build, and says when it can't start", async ({ page }) => {
   // As after the browser closed the camera page twice (see openNote.ts).
   await page.addInitScript(() => {
     const now = Date.now();
     localStorage.setItem("knurl.cameraLost", JSON.stringify({ times: [now], row: 2, until: now + 3_600_000 }));
   });
   await page.goto("/speed-test");
-  const noGood = page.getByText("The numbers are no good for choosing a model now.");
+  const noGood = page.getByText("If you start now, the numbers are no good.");
   await expect(noGood).toBeVisible();
   await noProblems(page, "without the chip");
   await shot(page, "closed-twice");
+  // Only the first one comes, so the others stay at their download.
+  const body = Buffer.from(fakeModel());
+  await page.route("**/models/*.onnx", async (route) => {
+    if (route.request().url().includes("902"))
+      await route.fulfill({ status: 200, contentType: "application/octet-stream", body });
+  });
+  const withChip = /\/speed-test\?runtime=jspi$/;
+  await page.getByRole("link", { name: "Open this page with the graphics chip" }).click();
+  await expect(page).toHaveURL(withChip);
+  await expect(page.getByText("It downloads about")).toBeVisible();
+  await expect(noGood).toBeHidden();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByText("2 of 4: Middle, full")).toBeVisible({ timeout: 30_000 });
+  // Opened again from a chat, without the build in the address: it goes on with the one that it began with.
+  await page.goto("/speed-test");
+  await expect(page).toHaveURL(withChip);
+  await expect(page.getByText("3 of 4: Large, full")).toBeVisible();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("button", { name: "Go on with Large, full" })).toBeVisible();
+  // The same with the button.
+  await page.goto("/speed-test");
+  await expect(noGood).toBeVisible();
+  await page.getByRole("button", { name: "Go on with Large, full" }).click();
+  await expect(page).toHaveURL(withChip);
+  await expect(page.getByText("3 of 4: Large, full")).toBeVisible();
   // A browser that lets a site save nothing.
   await page.addInitScript(() =>
     Object.defineProperty(window, "localStorage", {
@@ -106,10 +131,7 @@ test("says when the numbers would be no good, and when it can't start", async ({
       },
     }),
   );
-  await page.getByRole("link", { name: "Measure with the graphics chip" }).click();
-  await expect(page).toHaveURL(/\/speed-test\?runtime=jspi$/);
-  await expect(page.getByText("It downloads about")).toBeVisible();
-  await expect(noGood).toBeHidden();
+  await page.reload();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("This browser doesn't let Knurl save anything");
   await noProblems(page, "with a blocked storage");
