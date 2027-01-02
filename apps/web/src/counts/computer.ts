@@ -2,17 +2,25 @@ import type { Detector } from "@knurl/detector-onnx";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
 import type { ChipWait } from "../computerTest/chipWait";
 import { Incoming, onComputer } from "../computerTest/link";
+import { keepKey, keptKey } from "./countKey";
 import { sumOf, type FromComputer, type FromPhone, type Still } from "./talk";
 
 /** A phone asks every second. After this long it's gone, and another one can take its place. */
 const GONE_MS = 30_000;
-const LOOK_MS = 5000;
+const LOOK_MS = 1000;
+/** A phone that sends its pictures here does that several times a second. */
+const COUNTS_MS = 2000;
+/** Somebody said yes, and after this long the two still haven't found each other. */
+const APART_MS = 12_000;
+/**
+ * A whole look may take 180 ms, or the camera misses darts. Making a picture and sending it takes about 62 of those on a good
+ * home network. With a slower one the phone notices that during the game, and goes on by itself.
+ */
+const LOOK_AT_MOST_MS = 180 - 62;
 /** A connection that is closed at once takes the last message with it. */
 const GOODBYE_MS = 500;
 /** One is enough work for most computers. */
 const MOST_PHONES = 2;
-/** In this tab: with it the computer is the same one again after a reload. */
-const KEY = "knurl.countKey";
 
 /** What a phone's pictures are looked at with. */
 export interface Model {
@@ -22,6 +30,8 @@ export interface Model {
   chip: Pick<ChipWait, "during" | "close"> | null;
   /** The largest square that it can use, in pixels. */
   side: number;
+  /** How long one look takes here. */
+  ms: number;
 }
 export type ComputerLink = ReturnType<typeof onComputer>;
 export interface CountsHereOptions {
@@ -33,12 +43,20 @@ export interface CountsHereOptions {
 }
 export interface CountsHereState {
   /** `taken`: another tab is this computer now. */
-  is: "loading" | "failed" | "offers" | "taken" | "stopped";
+  is: "loading" | "failed" | "slow" | "offers" | "taken" | "stopped";
   number: number | null;
   /** How many phones are connected. */
   phones: number;
   /** Pictures looked at. */
   looks: number;
+  /** How many phones send their pictures here now. */
+  counting: number;
+  /** The camera phones at this board, and how many of them said yes or no to this computer. */
+  cameras: number;
+  yes: number;
+  no: number;
+  /** One said yes, and the two can't reach each other. */
+  isApart: boolean;
   why: string;
 }
 
@@ -48,6 +66,8 @@ interface Phone {
   isUp: boolean;
   isProven: boolean;
   heardAt: number;
+  /** When its last picture came. */
+  sentAt: number;
 }
 
 /**
@@ -55,7 +75,10 @@ interface Phone {
  * one picture to the next. It works on what comes in, and not on a timer: those are slow in a page that nobody sees.
  */
 export class CountsHere {
-  private state: CountsHereState = { is: "loading", number: null, phones: 0, looks: 0, why: "" };
+  private state: CountsHereState = {
+    ...{ is: "loading", number: null, phones: 0, looks: 0, why: "" },
+    ...{ counting: 0, cameras: 0, yes: 0, no: 0, isApart: false },
+  };
   private readonly listeners = new Set<() => void>();
   private send: ((m: ClientMessageInput) => void) | null = null;
   private model: Model | null = null;
@@ -64,6 +87,8 @@ export class CountsHere {
   private isListed = false;
   private readonly keys = new Map<string, string>();
   private phones: Phone[] = [];
+  /** Since when a phone that said yes isn't connected. */
+  private waitsSince: number | null = null;
   private isOver = false;
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly now: () => number;
@@ -72,12 +97,18 @@ export class CountsHere {
     this.now = o.now ?? (() => performance.now());
     this.timer = setInterval(() => {
       for (const p of this.phones) if (this.now() - p.heardAt > GONE_MS) this.leave(p);
+      this.count();
     }, LOOK_MS);
     o.start().then(
       (model) => {
         this.model = model;
         if (this.isOver) return this.letGo();
-        if (this.state.is === "loading") this.tell({ is: "offers" });
+        if (this.state.is !== "loading") return;
+        if (model.ms > LOOK_AT_MOST_MS) {
+          this.letGo();
+          return this.tell({ is: "slow" });
+        }
+        this.tell({ is: "offers" });
         this.offer();
       },
       (e: unknown) => this.fail(e),
@@ -102,10 +133,16 @@ export class CountsHere {
       this.isListed = false;
     }
     if (m.type === "count.offered") {
-      keep(this.o.room, m.key);
+      keepKey(this.o.room, m.key);
       this.tell({ number: m.number });
     } else if (m.type === "members") {
-      const mine = m.members.find((o) => o.clientId === this.me)?.counts;
+      const me = m.members.find((o) => o.clientId === this.me);
+      const mine = me?.counts;
+      const cameras = m.members.filter((o) => o.role === "camera" && o.board === me?.board);
+      const said = (yes: boolean) =>
+        cameras.filter(({ countedBy: c }) => mine?.name && c?.name === mine.name && c.yes === yes).length;
+      this.tell({ cameras: cameras.length, yes: said(true), no: said(false) });
+      this.count();
       if (mine?.name) this.isListed = true;
       // It slept, and another tab with the same key took its place. During a test evening nobody is listed.
       else if (this.isListed && !m.testEvening && this.state.is === "offers") this.stop("taken");
@@ -136,11 +173,18 @@ export class CountsHere {
   private letGo(): void {
     this.model?.chip?.close();
     void this.model?.detector.dispose();
+    this.model = null;
   }
 
+  /** Somebody presses for it, after they couldn't reach each other. The server then brings the two together again. */
+  tryAgain(): void {
+    this.waitsSince = null;
+    this.count();
+    this.offer();
+  }
   private offer(): void {
     if (this.state.is !== "offers") return;
-    const key = kept(this.o.room);
+    const key = keptKey(this.o.room);
     this.send?.({ type: "count.offer", state: "offers", ...(key !== null && { key }) });
   }
 
@@ -158,7 +202,7 @@ export class CountsHere {
     });
     let said = Promise.resolve();
     const phone: Phone = {
-      ...{ from, isUp: false, isProven: false, heardAt: this.now() },
+      ...{ from, isUp: false, isProven: false, heardAt: this.now(), sentAt: -Infinity },
       link: (this.o.link ?? onComputer)({
         up: () => {
           phone.isUp = true;
@@ -195,6 +239,8 @@ export class CountsHere {
   private async look(phone: Phone, { n, side }: Still, parts: ArrayBuffer[]): Promise<void> {
     if (this.state.is !== "offers") return;
     const began = this.now();
+    phone.sentAt = began;
+    if (this.state.counting === 0) this.count();
     try {
       const picture = await (this.o.open ?? opened)(parts);
       try {
@@ -224,31 +270,22 @@ export class CountsHere {
     this.count();
   }
   private count(): void {
-    this.tell({ phones: this.phones.filter((p) => p.isProven).length });
+    const now = this.now();
+    const phones = this.phones.filter((p) => p.isProven).length;
+    if (phones > 0 || this.state.yes === 0) this.waitsSince = null;
+    else this.waitsSince ??= now;
+    const counting = this.phones.filter((p) => now - p.sentAt < COUNTS_MS).length;
+    this.tell({ phones, counting, isApart: this.waitsSince !== null && now - this.waitsSince > APART_MS });
   }
   private say(phone: Phone, m: FromComputer): void {
     if (this.phones.includes(phone)) phone.link.send(JSON.stringify(m));
   }
   private tell(more: Partial<CountsHereState>): void {
-    this.state = { ...this.state, ...more };
+    const next = { ...this.state, ...more };
+    if (JSON.stringify(next) === JSON.stringify(this.state)) return;
+    this.state = next;
     for (const listener of this.listeners) listener();
   }
 }
 
 const opened = (bytes: ArrayBuffer[]) => createImageBitmap(new Blob(bytes, { type: "image/jpeg" }));
-
-function kept(room: string): string | null {
-  try {
-    const s = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as { room: string; key: string } | null;
-    return s?.room === room ? s.key : null;
-  } catch {
-    return null;
-  }
-}
-function keep(room: string, key: string): void {
-  try {
-    sessionStorage.setItem(KEY, JSON.stringify({ room, key }));
-  } catch {
-    // Private mode: after a reload it's another computer.
-  }
-}

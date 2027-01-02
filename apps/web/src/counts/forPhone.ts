@@ -1,6 +1,6 @@
 import type { LookThere } from "@knurl/detector-onnx";
 import type { ClientMessageInput, ServerMessage } from "@knurl/protocol";
-import type { Trial } from "./inAddress";
+import type { Trial } from "./trialType";
 import type { ComputerForPhone, ComputerState } from "./phone";
 import { savedYes } from "./savedYes";
 import type { Who, WhyWho } from "./whoLooks";
@@ -48,7 +48,7 @@ export class ForPhone {
     this.members = here;
     if (this.all) this.all.computer.received(here);
     // After a reload people have to hear that the computer that they chose isn't there.
-    else if (here.members.some((o) => o.counts?.name) || savedYes(this.room) !== null) void this.start();
+    else if (here.members.some((o) => o.counts) || savedYes(this.room) !== null) void this.start();
   }
   connected(send: ((m: ClientMessageInput) => void) | null): void {
     this.send = send;

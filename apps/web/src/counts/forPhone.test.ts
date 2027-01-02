@@ -1,7 +1,7 @@
 import type { ClientMessageInput, Member, ServerMessage } from "@knurl/protocol";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ForPhone } from "./forPhone";
-import type { Trial } from "./inAddress";
+import type { Trial } from "./trialType";
 import { ComputerForPhone } from "./phone";
 
 beforeEach(
@@ -33,11 +33,9 @@ function start({ fails = 0 } = {}) {
 }
 const settled = () => new Promise((done) => setTimeout(done));
 
-it("loads nothing in a room without a computer that offers to look", async () => {
+it("loads nothing in a room without a computer that can look", async () => {
   const { phone, loads } = start();
   phone.received(list());
-  // One that could do it, but nobody there has said so.
-  phone.received(list({}));
   phone.playing("g");
   await settled();
   expect(loads()).toBe(0);
@@ -63,6 +61,18 @@ it("loads it once there is one, which then knows all that happened before", asyn
   made[0]!.answer(NAME, true);
   expect(sent).toEqual([{ type: "count.answer", name: NAME, yes: true }]);
   expect(phone.current()!.state.chosen?.number).toBe(48);
+});
+
+it("says that there is one that can, without a question", async () => {
+  const { phone } = start();
+  phone.received(list({}));
+  await settled();
+  expect(phone.current()!.state).toMatchObject({ canOffer: true, asks: null, offers: [] });
+  phone.received(list());
+  expect(phone.current()!.state.canOffer).toBe(false);
+  // That one offers itself already.
+  phone.received(list({ number: 47, name: NAME }));
+  expect(phone.current()!.state.canOffer).toBe(false);
 });
 
 it("tries again with the next list when it couldn't be loaded", async () => {

@@ -2998,29 +2998,63 @@ button.link-more:disabled {
   border: 2px solid var(--k-brass);
   border-radius: var(--k-radius-md);
 }
-.counts-here {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-3);
-  padding: var(--k-space-2) var(--k-space-3);
-  border: 2px solid var(--k-brass);
-  border-radius: var(--k-radius-md);
-  background: var(--k-bg);
-  color: var(--k-ink);
-  font-size: 16px;
-}
-.counts-here__stop {
-  min-height: 32px;
-  padding: 0 var(--k-space-3);
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-radius-sm);
+.tv-counts {
+  border: 0;
+  padding: 0;
   background: none;
   color: inherit;
   font: inherit;
   cursor: pointer;
+}
+.counts-panel {
+  width: min(calc(var(--k-u) * 1100), 100vw - 2 * var(--k-space-4));
+  max-height: calc(100dvh - 2 * var(--k-space-4));
+  margin: auto;
+  padding: calc(var(--k-u) * 56);
+  overflow: auto;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius-md);
+  background: var(--k-surface);
+  color: var(--k-ink);
+  font-size: max(16px, calc(var(--k-u) * 34));
+  line-height: 1.35;
+}
+.counts-panel::backdrop {
+  background: color-mix(in srgb, var(--k-bg) 75%, transparent);
+}
+.counts-panel p,
+.counts-panel section {
+  margin-top: calc(var(--k-u) * 20);
+}
+.counts-panel h2 {
+  font-size: max(22px, calc(var(--k-u) * 56));
+  line-height: 1.15;
+}
+.counts-panel .counts-panel__number {
+  color: var(--k-brass);
+  font-size: calc(var(--k-u) * 200);
+  font-weight: var(--k-weight-bold);
+  line-height: 1;
+}
+.counts-panel section {
+  display: grid;
+  justify-items: start;
+  padding-top: calc(var(--k-u) * 20);
+  border-top: 1px solid var(--k-line);
+}
+.counts-panel section .k-btn {
+  margin-top: calc(var(--k-u) * 20);
+}
+.counts-panel__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--k-u) * 24);
+  margin-top: calc(var(--k-u) * 40);
+}
+.counts-panel .k-btn {
+  min-height: max(44px, calc(var(--k-u) * 72));
+  padding: 0 calc(var(--k-u) * 32);
+  font-size: max(16px, calc(var(--k-u) * 34));
 }
 .measure textarea {
   width: 100%;

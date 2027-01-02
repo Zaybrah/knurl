@@ -159,8 +159,7 @@ export function Privacy() {
       <h2>Counting on a computer</h2>
       <p>
         Someone can let a computer in the room count the darts for a camera phone. It is off until somebody says yes on
-        that phone, and off again when its camera page has been closed. This is still being tried out: it's only there
-        with something extra behind the address of the page on the computer.
+        that phone, and off again when its camera page has been closed.
       </p>
       <ul>
         <li>

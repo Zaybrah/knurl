@@ -118,7 +118,7 @@ const foundIn = ({ darts }: Picture) => ({
   tips: darts.map(({ x, y }) => ({ x: x + MIDDLE, y: y + MIDDLE, confidence: 0.9 })),
 });
 
-function room({ model = "m1", asked = null as number | null } = {}) {
+function room({ ms = 30, model = "m1", asked = null as number | null } = {}) {
   const air = new Air();
   const said: [Who, WhyWho][] = [];
   let looksTake = 40;
@@ -143,7 +143,7 @@ function room({ model = "m1", asked = null as number | null } = {}) {
       const counts = server.offers && !server.testEvening ? { number: server.number, name: NAME } : undefined;
       const members: Member[] = [
         { clientId: "c-pc", role: "scoreboard", ...(counts && { counts }) },
-        { clientId: "c-phone", role: "camera" },
+        { clientId: "c-phone", role: "camera", ...(server.yes && { countedBy: { name: NAME, yes: true } }) },
       ];
       const m: ServerMessage = { type: "members", members, ...(server.testEvening && { testEvening: true }) };
       phone.received(m);
@@ -197,7 +197,7 @@ function room({ model = "m1", asked = null as number | null } = {}) {
             },
             close: () => void chip.push("closed"),
           },
-          ...{ file: model, side: 640 },
+          ...{ file: model, side: 640, ms },
         }),
       link: air.computer,
       open: (parts) =>
@@ -521,6 +521,17 @@ describe("after a yes", () => {
       ["c-2", "answer"],
       ["c-3", "cant"],
     ]);
+  });
+
+  it("the computer knows that it counts, for as long as pictures come", async () => {
+    const r = await connected();
+    // They have been connected for longer than it takes to say that they can't reach each other.
+    await pass(15_000);
+    expect(r.pc.now.current()).toMatchObject({ yes: 1, phones: 1, counting: 0, isApart: false });
+    await r.look();
+    expect(r.pc.now.current().counting).toBe(1);
+    await pass(4000);
+    expect(r.pc.now.current().counting).toBe(0);
   });
 
   it("the phone never draws a small square larger", async () => {

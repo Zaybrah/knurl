@@ -1,7 +1,6 @@
 import { Button } from "@knurl/ui";
 import { Monitor, Smartphone } from "lucide-react";
-import { useRef, useState, useSyncExternalStore } from "react";
-import type { CountsHere, CountsHereState } from "../counts/computer";
+import { useRef, useState } from "react";
 import type { Computer, ComputerForPhone, ComputerState } from "../counts/phone";
 
 /** A question that just came isn't for a finger that was on its way to something else. */
@@ -94,18 +93,21 @@ export function WhereItCounts({
   state: ComputerState;
   playing: boolean;
 }) {
-  const { offers, chosen, link } = state;
+  const { offers, canOffer, chosen, link } = state;
   const [asked, setAsked] = useState<string | null>(null);
   const choices = useRef<HTMLFieldSetElement>(null);
   const isThere = offers.some((c) => c.name === chosen?.name);
   const all: (Computer | NonNullable<ComputerState["chosen"]>)[] = chosen && !isThere ? [...offers, chosen] : offers;
   const line = whereSays(state, playing);
-  if (all.length === 0)
-    return line ? (
+  if (all.length === 0) {
+    const can =
+      'A computer in this room can count for this phone. Press "Count on this computer" there, before a game.';
+    return line || canOffer ? (
       <p className="muted" role="status" data-testid="where-line">
-        {line}
+        {line ?? can}
       </p>
     ) : null;
+  }
   const about = offers.find((c) => c.name === asked && c.name !== chosen?.name);
   return (
     <fieldset className="where-it-counts" ref={choices} data-testid="where-it-counts">
@@ -171,36 +173,5 @@ export function WhoSign({ state, playing, counts }: { state: ComputerState; play
       <span aria-hidden="true">{text}</span>
       <span className="k-sr">{full}</span>
     </p>
-  );
-}
-
-const HERE: Record<Exclude<CountsHereState["is"], "offers">, string> = {
-  loading: "Loading the camera model",
-  failed: "The camera model doesn't work here",
-  taken: "Another tab does this now",
-  stopped: "Stopped. To start again, load this page again.",
-};
-/** On the computer: its number, and how many phones it looks for. */
-export function CountsHerePanel({ counts }: { counts: CountsHere }) {
-  const { is, number, phones, looks, why } = useSyncExternalStore(counts.subscribe, counts.current);
-  return (
-    <aside className="counts-here" aria-label="This computer looks for camera phones" data-testid="counts-here">
-      {is === "offers" ? (
-        <>
-          <b>Computer {number ?? "…"}</b>
-          <span>
-            {phones === 0 ? "No phone yet" : phones === 1 ? "1 phone" : `${phones} phones`} · {looks} pictures
-          </span>
-          <button type="button" className="counts-here__stop" onClick={() => counts.stop()}>
-            Stop
-          </button>
-        </>
-      ) : (
-        <span>
-          {HERE[is]}
-          {why && `: ${why}`}
-        </span>
-      )}
-    </aside>
   );
 }

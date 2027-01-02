@@ -53,6 +53,8 @@ export interface Computer {
 export interface ComputerState {
   /** Those in the room that offer to look. */
   offers: Computer[];
+  /** One in the room can do it, and nobody has pressed for it there. */
+  canOffer: boolean;
   /** About which one the phone asks now. */
   asks: Computer | null;
   /** The one that somebody said yes to. It keeps its number while it's gone. Null: not seen since the page opened. */
@@ -92,7 +94,17 @@ interface Try {
  */
 export class ComputerForPhone {
   private state: ComputerState = {
-    ...{ offers: [], asks: null, chosen: null, said: null, stopped: null, link: "none", by: "phone", why: "over" },
+    ...{
+      offers: [],
+      canOffer: false,
+      asks: null,
+      chosen: null,
+      said: null,
+      stopped: null,
+      link: "none",
+      by: "phone",
+      why: "over",
+    },
   };
   private readonly listeners = new Set<() => void>();
   private readonly who: WhoLooks;
@@ -177,6 +189,7 @@ export class ComputerForPhone {
     const number = offers.find((c) => c.name === chosen?.name)?.number;
     this.tell({
       offers,
+      canOffer: members.some((o) => o.counts && !o.counts.name),
       asks: this.question(offers, asked),
       ...(chosen && number && { chosen: { ...chosen, number } }),
     });

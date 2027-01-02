@@ -22,6 +22,19 @@ const small = async (page: Page, name: string, at?: Locator, size = { width: 320
 };
 const ON_ITS_SIDE = { width: 667, height: 320 };
 
+/** The two screens that people have most. */
+const screens = async (page: Page, name: string) => {
+  const was = page.viewportSize()!;
+  for (const [width, height] of [
+    [1920, 1080],
+    [1366, 768],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await shot(page, `${name}-${width}`);
+  }
+  await page.setViewportSize(was);
+};
+
 test("counts for a phone that said yes, and the phone goes on when it stops without a word", async ({
   browser,
   playwright,
@@ -29,7 +42,10 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
   test.setTimeout(180_000);
   const p = await phone(browser, { chose: "model", dart: false });
   /** A browser of its own, so that it can stop without the phone. */
-  const pcs = await playwright.chromium.launch();
+  // With a graphics chip in software: without one a computer doesn't offer itself.
+  const pcs = await playwright.chromium.launch({
+    args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"],
+  });
   const ctx = await pcs.newContext({ baseURL: test.info().project.use.baseURL!, serviceWorkers: "block" });
   await ctx.route("**/models/*.onnx", (route) =>
     route.fulfill({
@@ -44,14 +60,26 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
       if (key && !sessionStorage.getItem("knurl.countKey")) sessionStorage.setItem("knurl.countKey", key);
     }, kept);
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto(`/r/${p.code}/scoreboard?counts`);
+    await page.goto(`/r/${p.code}/scoreboard`);
     return page;
   };
   let pc = await open();
+  /** The button in the lobby, and the text in the bar during a game. */
   const here = () => pc.getByTestId("counts-here");
-  await expect(here()).toContainText(/^Computer \d\d/, { timeout: 30_000 });
+  const panel = () => pc.getByTestId("counts-panel");
+  await expect(here()).toHaveText("Count on this computer");
+  await screens(pc, "lobby");
+  // The phone only hears that there is one.
+  await expect(p.camera.getByTestId("where-line")).toContainText('Press "Count on this computer" there');
+  await expect(p.camera.getByTestId("count-question")).toHaveCount(0);
+  await here().click();
+  await expect(panel()).toContainText("Say yes on the camera phone", { timeout: 30_000 });
+  await noProblems(pc, "the panel");
+  await screens(pc, "panel-number");
+  await panel().getByRole("button", { name: "Close" }).click();
+  await expect(here()).toHaveText(/^Computer \d\d$/);
   const number = /Computer (\d\d)/.exec((await here().textContent())!)![1]!;
-  const looks = async () => Number(/· (\d+) pictures/.exec((await here().textContent())!)![1]);
+  const looks = async () => Number(await here().getAttribute("data-looks"));
 
   // The phone asks by itself, on the page that was open already.
   const question = p.camera.getByTestId("count-question");
@@ -67,6 +95,8 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
     await expect(question).toHaveCount(0);
   };
   await expect(question.getByText(`Let computer ${number} count the darts?`)).toBeVisible();
+  // A question that just came isn't for a finger that was on its way to something else.
+  await p.camera.reload();
   await question.getByRole("button", { name: "Yes" }).click();
   await expect(question).toBeVisible();
   await noProblems(p.camera, "the question");
@@ -104,7 +134,11 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
     { timeout: 20_000 },
   );
   await small(p.camera, "said");
-  await expect(here()).toContainText("1 phone");
+  await here().click();
+  await expect(panel()).toContainText(`Computer ${number} counts during games`);
+  await screens(pc, "panel-yes");
+  await panel().getByRole("button", { name: "Close" }).click();
+  await expect(pc.getByText("Shows the score, and counts")).toBeVisible();
   await summary.click();
   await expect(settings.getByLabel(`On computer ${number}`)).toBeChecked();
   await noProblems(p.camera, "the computer is chosen");
@@ -137,7 +171,9 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
     await p.camera.evaluate(() => scrollTo(0, 0));
     await small(p.camera, "with-on-tv");
   }
-  await shot(pc, "computer");
+  await expect(here()).toHaveText("Counting here");
+  await noProblems(pc, "the bar");
+  await screens(pc, "bar");
 
   // Its browser stops at once, with a dart in the board.
   const kept = await pc.evaluate(() => sessionStorage.getItem("knurl.countKey"));
@@ -160,7 +196,7 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
 
   // It comes back with the same yes.
   pc = await open(kept);
-  await expect(here()).toContainText(`Computer ${number}`, { timeout: 30_000 });
+  await expect(here()).toHaveText(/Counting here|The phone counts/, { timeout: 30_000 });
   await by("computer");
   const before = await looks();
   await expect.poll(looks).toBeGreaterThan(before);
@@ -169,7 +205,7 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
   await summary.click();
   await settings.getByLabel("On this phone").click();
   await expect(sign).toHaveCount(0);
-  await expect(here()).toContainText("No phone yet");
+  await expect(here()).toHaveText("The phone counts");
   const last = await looks();
   await p.camera.waitForTimeout(1500);
   expect(await looks()).toBe(last);
@@ -184,8 +220,10 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
   await expect(settings.getByLabel(`On computer ${number}`)).toBeChecked();
   await by("computer");
 
-  await here().getByRole("button", { name: "Stop" }).click();
-  await expect(here()).toHaveText("Stopped. To start again, load this page again.");
+  await here().click();
+  await panel().getByRole("button", { name: "Stop counting here" }).click();
+  await expect(panel()).toHaveCount(0);
+  await expect(here()).toHaveCount(0);
   await expect(line).toHaveText(`Counting was stopped on computer ${number}. This phone counts.`);
   await expect(sign).toHaveCount(0);
   await expect(p.status).toHaveText("Counting darts");
