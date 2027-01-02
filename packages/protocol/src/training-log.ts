@@ -95,7 +95,12 @@ export const LogLineSchema = z.discriminatedUnion("type", [
   line("board", { points: z.array(point).length(4) }),
   /** Where the phone is, in mm from the bull (see PhonePlace). Without `at` it isn't known. */
   line("phone", { at: z.tuple([n, n, n]).optional() }),
-  line("frame", { ms: n, board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() }),
+  line("frame", {
+    ms: n,
+    /** In ms: copying the frame (not in `ms`), making the small picture, the network, and finding the points. */
+    parts: z.tuple([n, n, n, n]).optional(),
+    ...{ board: flag, tips: z.array(tip).max(20), others: z.array(tip).max(20).optional() },
+  }),
   line("twenty", {
     ...{
       what: z.enum(["check", "said", "another", "again", "none", "follows", "sagged"]),

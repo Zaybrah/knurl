@@ -287,9 +287,12 @@ export class CameraLog {
     }
     const tips = (darts: DetectionResult["darts"]) =>
       darts.map((d): LoggedTip => [round(d.boardX, 1), round(d.boardY, 1), d.segment, round(d.confidence, 3)]);
+    const { copy, picture, network, points } = r.times ?? {};
+    const parts = [copy, picture, network, points].map((ms) => Math.round(ms ?? 0)) as [number, number, number, number];
     this.write({
       type: "frame",
       ms: Math.round(r.totalMs),
+      ...(r.times && { parts }),
       board: r.boardFound,
       tips: tips(r.darts),
       ...(r.others.length > 0 && { others: tips(r.others) }),

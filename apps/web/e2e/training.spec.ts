@@ -8,6 +8,7 @@ import {
   asOwner,
   drawnPicture,
   playedRoom,
+  sendLog,
   sendPicture,
   TRAINING_CODE,
   TRAINING_URL,
@@ -98,7 +99,7 @@ test.describe("on a server with a code", () => {
       [a.key, 40, 1],
     ] as const)
       for (let i = 0; i < n; i++) expect(await sendPicture(key, at, jpeg, { hours, turn: i })).toBe(201);
-    return { a, b };
+    return { a, b, at };
   }
 
   test("lets nobody in without the code, and never puts it in an address", async ({ browser }) => {
@@ -232,7 +233,7 @@ test.describe("on a server with a code", () => {
 
   test("lists the evenings, and downloads one of them as a ZIP", async ({ browser }) => {
     const { ctx, page, asked } = await open(browser);
-    await filled(page);
+    const { b, at } = await filled(page);
     await page.goto(`${TRAINING_URL}/training`);
     await enter(page);
     await expect(evenings(page)).toHaveCount(3);
@@ -274,6 +275,23 @@ test.describe("on a server with a code", () => {
     // Still the same page, and the code in no address.
     await expect(page.getByRole("heading", { name: "Training pictures and logs" })).toBeVisible();
     expect(asked.filter((url) => url.includes(TRAINING_CODE))).toEqual([]);
+
+    // The log of a game says on what kind of phone it was.
+    const camera = { kind: "main", gave: { width: 1080, height: 1920 }, most: { width: 4032, height: 3024 } } as const;
+    const kind = { browser: "Safari", browserVersion: "27.0", model: "iPhone", camera } as const;
+    expect(await sendLog(b.key, at, kind)).toBe(201);
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(`${TRAINING_URL}/training`);
+    await enter(page);
+    await expect(
+      evenings(page).nth(0).getByText("Phone B: iPhone · Safari 27.0 · main camera · 1080 x 1920", { exact: true }),
+    ).toBeVisible();
+    await expect(evenings(page).nth(1)).not.toContainText("iPhone");
+    await noProblems(page, "the kind of phone");
+    if (shotsDir)
+      await evenings(page)
+        .nth(0)
+        .screenshot({ path: `${shotsDir}/kind-of-phone-320.png` });
     await ctx.close();
   });
 

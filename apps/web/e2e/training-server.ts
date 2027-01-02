@@ -1,3 +1,4 @@
+import type { BoardPhone } from "@knurl/protocol/board-session";
 import { packPicture, type TrainingReason } from "@knurl/protocol/training";
 import { packLog, TRAINING_LOG_CONTENT_TYPE } from "@knurl/protocol/training-log";
 import type { Page } from "@playwright/test";
@@ -173,10 +174,15 @@ function another(jpeg: Uint8Array): Uint8Array {
 }
 
 /** A small part of a camera log. */
-export async function sendLog(key: string, { room, game }: { room: string; game: string }): Promise<number> {
+export async function sendLog(
+  key: string,
+  { room, game }: { room: string; game: string },
+  kind?: BoardPhone,
+): Promise<number> {
   const at = Date.now();
   const lines = [
     { t: at - 2000, type: "start", format: 2 },
+    ...(kind ? [{ t: at - 1500, type: "device", ...kind }] : []),
     { t: at - 1000, type: "frame", ms: 90, board: true, tips: [] },
   ];
   const info = { room, game, age: 0, at, deletes: await numberOf(key) };

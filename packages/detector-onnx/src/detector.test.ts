@@ -846,6 +846,23 @@ describe("between two looks at a frame", () => {
     return { happened, log };
   };
 
+  it("says where the time of all its looks went", async () => {
+    const d = await detector(
+      () => needsPixels(small, 200),
+      true,
+      () => new Promise((done) => setTimeout(done, 20)),
+    );
+    for (const looks of [2, 1]) {
+      const { times, inferenceMs, totalMs } = await d.detect(frame);
+      const { copy, picture, network, points } = times!;
+      expect(network).toBeCloseTo(inferenceMs);
+      // A timer can be a little early.
+      expect(network).toBeGreaterThan(18 * looks);
+      expect(Math.min(copy, picture, points)).toBeGreaterThanOrEqual(0);
+      expect(picture + network + points).toBeLessThanOrEqual(totalMs);
+    }
+  });
+
   it("lets the page handle a tap before the extra look", async () => {
     const { happened, log } = order(nowhere);
     const d = await detector(log);

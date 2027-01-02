@@ -305,6 +305,24 @@ it("waits while somebody looks at another app, and doesn't hold that against the
   expect([...p.on]).toEqual([0]);
 });
 
+it("asks for the main one again at the next start when it was only refused while nobody saw the page", async () => {
+  for (const sees of [false, true]) {
+    const p = await phone([WIDE, MAIN], 0, (_, nth) => (nth <= 4 ? "no" : "yes"));
+    const opening = cameras.openBackCamera(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    looks(sees);
+    await vi.advanceTimersByTimeAsync(10_000);
+    looks(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    const first = await opening;
+    expect([[...p.on], p.main()]).toEqual([[0], 4]);
+    // The one that works stays on until the page wants a camera again.
+    for (const track of first.getTracks()) track.stop();
+    await p.open(true);
+    expect([...p.on], sees ? "in view" : "out of view").toEqual([sees ? 0 : 1]);
+  }
+});
+
 it("gives up after 20 seconds, and the next round begins with trying to get it back", async () => {
   const p = await phone([WIDE, MAIN], 0, () => "no");
   p.busyFor(60_000);

@@ -75,6 +75,7 @@ const EVENTS: DetectorEvent[] = [
 const tip = { boardX: 1.2, boardY: -102.4, segment: "T20", confidence: 0.9 };
 const look = {
   ...{ boardFound: true, totalMs: 41, backend: "wasm", darts: [tip], others: [tip] },
+  times: { copy: 9, picture: 21, network: 18, points: 2 },
   calibration: [1, 2, 3, 4].map((n) => ({ x: 100 * n, y: 50 * n, confidence: 0.9 })),
 } as unknown as DetectionResult;
 

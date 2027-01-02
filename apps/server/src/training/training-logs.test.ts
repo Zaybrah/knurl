@@ -381,3 +381,28 @@ it("goes on with the pictures of a server from before the logs, and knows who wa
   const deleted = await after.ask("DELETE", "/phone/pictures", `Bearer ${key}`);
   expect(deleted.json()).toMatchObject({ downloaded: true });
 });
+
+it("says on what kind of phone the games of an evening were, as their logs say", async () => {
+  const s = await start();
+  const [a, b, c] = [await s.addPhone(), await s.addPhone(), await s.addPhone()];
+  const kind = { browser: "Safari", model: "iPhone", camera: { kind: "main" } };
+  // The first one only knows it in its second part, and the last one never says it.
+  await s.sendLog(a.key, [frame(START)]);
+  await s.sendLog(c.key, [frame(START + 1)]);
+  const kinds = async () => ((await s.overview()).evenings[0] as { kinds?: object }).kinds;
+  expect(await kinds()).toBeUndefined();
+  await s.sendLog(a.key, [{ t: START + 5000, type: "device", ...kind }, frame(START + 5000)]);
+  await s.sendLog(b.key, [{ t: START, type: "device", system: "Android" }, frame(START + 2)], { game: "g_second" });
+  const both = [
+    { phone: a.id, kind },
+    { phone: b.id, kind: { system: "Android" } },
+  ];
+  expect(await kinds()).toEqual(both);
+  // It's read once: a part never changes.
+  for (const file of readdirSync(join(s.base, "training", "logs")))
+    writeFileSync(join(s.base, "training", "logs", file), "");
+  expect(await kinds()).toEqual(both);
+  // And it goes with the logs.
+  await s.ask("DELETE", "/phone/pictures", `Bearer ${a.key}`);
+  expect(await kinds()).toEqual(both.slice(1));
+});

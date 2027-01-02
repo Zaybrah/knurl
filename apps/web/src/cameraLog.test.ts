@@ -154,7 +154,7 @@ it("records frames, what was sent, the answers and the game's state", async () =
   const log = new CameraLog(memory().pieces, () => 5000);
   log.start({ version: "1a2b3c4" });
   log.frame(seen([1.234, -102.44, "T20", 0.91234]), 1920, 1080);
-  log.frame(seen(), 1920, 1080);
+  log.frame({ ...seen(), times: { copy: 11.6, picture: 20.2, network: 20.4, points: 0.3 } }, 1920, 1080);
   log.sent({
     type: "throw",
     id: "o1",
@@ -180,7 +180,7 @@ it("records frames, what was sent, the answers and the game's state", async () =
       ],
     },
     { t: 5000, type: "frame", ms: 42, board: true, tips: [[1.2, -102.4, "T20", 0.912]] },
-    { t: 5000, type: "frame", ms: 42, board: true, tips: [] },
+    { t: 5000, type: "frame", ms: 42, parts: [12, 20, 20, 0], board: true, tips: [] },
     {
       t: 5000,
       type: "sent",
