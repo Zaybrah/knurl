@@ -7,6 +7,7 @@ import { segmentAt } from "@knurl/rules";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CountsHere, type ComputerLink } from "./computer";
 import { ComputerForPhone, type PhoneLink } from "./phone";
+import { saidText, whereSays } from "../components/ComputerPanel";
 import { checked, sumOf } from "./talk";
 import type { Who, WhyWho } from "./whoLooks";
 
@@ -117,7 +118,7 @@ const foundIn = ({ darts }: Picture) => ({
   tips: darts.map(({ x, y }) => ({ x: x + MIDDLE, y: y + MIDDLE, confidence: 0.9 })),
 });
 
-function room({ model = "m1", asked = 47 } = {}) {
+function room({ model = "m1", asked = null as number | null } = {}) {
   const air = new Air();
   const said: [Who, WhyWho][] = [];
   let looksTake = 40;
@@ -241,7 +242,7 @@ function room({ model = "m1", asked = 47 } = {}) {
 async function connected(o?: Parameters<typeof room>[0]) {
   const r = room(o);
   await pass(100);
-  r.phone.answer(true);
+  r.phone.answer(NAME, true);
   await pass(500);
   r.phone.playing("g");
   return r;
@@ -251,30 +252,181 @@ describe("before a yes", () => {
   it("nothing goes to the computer, and the phone asks about the number in its address", async () => {
     const r = room();
     await pass(1000);
-    expect(r.phone.current()).toMatchObject({ asks: true, number: 47, isOn: false, link: "none" });
+    expect(r.phone.current()).toMatchObject({ asks: { name: NAME, number: 47 }, chosen: null, link: "none" });
     r.phone.playing("g");
     expect(await r.look()).toBe("phone");
-    r.phone.answer(false);
+    r.phone.answer(NAME, false);
     await pass(5000);
-    expect(r.phone.current()).toMatchObject({ asks: false, isOn: false });
+    expect(r.phone.current()).toMatchObject({ asks: null, chosen: null, said: { is: "no", number: 47 } });
     r.server.members();
-    expect(r.phone.current().asks).toBe(false);
+    expect(r.phone.current().asks).toBeNull();
     expect(r.air.sent.toComputer).toBe(0);
   });
 
-  it("another computer isn't asked about", async () => {
-    const r = room({ asked: 12 });
-    await pass(1000);
-    expect(r.phone.current()).toMatchObject({ asks: false, number: null });
-    r.phone.answer(true);
+  /** The list, with these computers. */
+  const list = (r: ReturnType<typeof room>, ...numbers: number[]) =>
+    r.phone.received({
+      type: "members",
+      members: numbers.map((number) => ({
+        ...{ clientId: `c-${number}`, role: "scoreboard" as const },
+        counts: { number, name: String(number).repeat(20) },
+      })),
+    });
+  const name = (number: number) => String(number).repeat(20);
+
+  it("asks about one computer at a time, and not about another one while somebody reads the question", () => {
+    const r = room();
+    list(r, 12, 13);
+    expect(r.phone.current().asks?.number).toBe(12);
+    list(r, 11, 13, 12);
+    expect(r.phone.current().asks?.number).toBe(12);
+    // That one is gone. An answer that was on its way is for nobody.
+    list(r, 13);
+    expect(r.phone.current().asks?.number).toBe(13);
+    r.server.asked = [];
+    r.phone.answer(name(12), true);
+    expect(r.phone.current().chosen).toBeNull();
     expect(r.server.asked).toEqual([]);
+  });
+
+  it("stops asking after three times no, but people can still choose one", () => {
+    const r = room();
+    // Otherwise it says who is really there.
+    r.server.isThere = false;
+    list(r, 11, 12, 13, 14);
+    for (const number of [11, 12, 13]) r.phone.answer(name(number), false);
+    expect(r.phone.current()).toMatchObject({ asks: null, said: { is: "no", number: 13 } });
+    r.phone.answer(name(11), true);
+    expect(r.phone.current().chosen).toEqual({ name: name(11), number: 11 });
+  });
+
+  it("the number behind the address goes first, also when it had a yes for another one", () => {
+    const first = room();
+    list(first, 11, 12);
+    first.phone.answer(name(11), true);
+    // The same tab, now with another number behind its address.
+    const r = room({ asked: 12 });
+    expect(r.phone.current().chosen?.name).toBe(name(11));
+    list(r, 11);
+    expect(r.phone.current().chosen).toEqual({ name: name(11), number: 11 });
+    list(r, 11, 12);
+    expect(r.phone.current()).toMatchObject({ chosen: null, asks: { number: 12 } });
+    expect(sessionStorage.getItem("knurl.countedBy")).toBeNull();
+    // Only once: later that number can be of somebody else.
+    r.phone.answer(name(12), true);
+    r.phone.received({
+      ...{ type: "members" },
+      members: [
+        { clientId: "a", role: "scoreboard", counts: { number: 12, name: name(11) } },
+        { clientId: "b", role: "scoreboard", counts: { number: 40, name: name(12) } },
+      ],
+    });
+    expect(r.phone.current()).toMatchObject({ chosen: { name: name(12), number: 40 }, asks: null });
+  });
+
+  it("the number behind the address also goes before others that were there first", () => {
+    const r = room({ asked: 12 });
+    list(r, 11, 12);
+    expect(r.phone.current().asks?.number).toBe(12);
+  });
+
+  it("says that the computer has enough phones, and that the two can't reach each other, with another try", async () => {
+    const r = room();
+    await pass(100);
+    const calls: string[] = [];
+    r.phone.connected((m) => {
+      if (m.type === "count.signal") calls.push(m.data.call);
+      else r.fromPhone(m);
+    });
+    r.phone.answer(NAME, true);
+    await pass(100);
+    const cant = { kind: "cant", call: calls[0]!, reason: "busy" } as const;
+    r.phone.received({ type: "count.signal", from: "c-pc", data: cant });
+    expect(whereSays(r.phone.current(), true)).toBe("Computer 47 can't count for more phones, so this phone counts.");
+    r.phone.tryAgain();
+    expect(r.phone.current().link).toBe("busy");
+
+    const apart = room();
+    apart.air.isApart = true;
+    await pass(100);
+    apart.phone.answer(NAME, true);
+    await pass(9000);
+    expect(whereSays(apart.phone.current(), false)).toContain("Can't reach computer 47");
+    const before = apart.server.asked.length;
+    apart.phone.tryAgain();
+    expect(apart.phone.current().link).toBe("connecting");
+    await pass(100);
+    expect(apart.server.asked.length).toBe(before + 1);
+  });
+
+  it("choosing another one is a no to the one before", () => {
+    const r = room();
+    const answers: unknown[] = [];
+    r.phone.connected((m) => answers.push(m));
+    list(r, 11, 12);
+    r.phone.answer(name(11), true);
+    r.phone.answer(name(12), true);
+    expect(answers).toEqual([
+      { type: "count.answer", name: name(11), yes: true },
+      { type: "count.answer", name: name(11), yes: false },
+      { type: "count.answer", name: name(12), yes: true },
+    ]);
+    expect(r.phone.current().chosen?.number).toBe(12);
+  });
+
+  it("a no to another one leaves the yes as it is, also for the server, which keeps one answer", () => {
+    const r = room();
+    const answers: unknown[] = [];
+    const send = (m: ClientMessageInput) => answers.push(m);
+    r.phone.connected(send);
+    list(r, 11, 12);
+    r.phone.answer(name(11), true);
+    const before = r.phone.current();
+    r.phone.answer(name(12), false);
+    expect(r.phone.current()).toEqual(before);
+    r.phone.connected(send);
+    const yes = { type: "count.answer", name: name(11), yes: true };
+    expect(answers).toEqual([yes, yes]);
+  });
+
+  it("says after 20 seconds that a computer without any answer can't be reached, and asks the server again", async () => {
+    const r = room();
+    const answers: unknown[] = [];
+    r.phone.connected((m) => answers.push(m));
+    list(r, 11);
+    r.phone.answer(name(11), true);
+    await pass(19_000);
+    expect(saidText(r.phone.current())).toBe("Connecting to computer 11…");
+    await pass(2000);
+    expect(saidText(r.phone.current())).toContain("Can't reach computer 11, so this phone counts.");
+    await pass(10_000);
+    // What helps to aim is there again.
+    expect(saidText(r.phone.current())).toBeNull();
+    r.phone.tryAgain();
+    expect(r.phone.current().link).toBe("connecting");
+    expect(answers).toHaveLength(2);
+    await pass(21_000);
+    expect(r.phone.current().link).toBe("unreachable");
+    // And there it is after all.
+    r.phone.received({ type: "count.pair", with: "c-11", name: name(11), key: "key" });
+    expect(r.phone.current().link).toBe("connecting");
+  });
+
+  it("has no number of the chosen one after a reload, until that is there", () => {
+    sessionStorage.setItem("knurl.countedBy", JSON.stringify({ room: "ROOM22", name: name(11) }));
+    const r = room();
+    list(r, 12);
+    expect(whereSays(r.phone.current(), true)).toBe("The computer you chose isn't there, so this phone counts.");
+    expect(r.phone.current().asks).toBeNull();
+    list(r, 12, 11);
+    expect(whereSays(r.phone.current(), true)).toBe("Connecting to computer 11…");
   });
 });
 
 describe("after a yes", () => {
   it("the computer looks during a game, and what it finds is in pixels of the phone's picture", async () => {
     const r = await connected();
-    expect(r.phone.current()).toMatchObject({ isOn: true, link: "ready" });
+    expect(r.phone.current()).toMatchObject({ chosen: { name: NAME, number: 47 }, link: "ready" });
     const there = r.phone.look(true)!;
     let found: Awaited<ReturnType<typeof there>> = null;
     void there({ darts: [{ x: 70, y: 70 }] } as unknown as Frame, { x: 100, y: 50, size: 1280 }).then(
@@ -295,10 +447,10 @@ describe("after a yes", () => {
     await pass(100);
     let n = 0;
     sumsTake = (text) => (text.includes("computer") && ++n === slow ? 100 : 1);
-    r.phone.answer(true);
+    r.phone.answer(NAME, true);
     await pass(1000);
     expect(n).toBe(2);
-    expect(r.phone.current()).toMatchObject({ isOn: true, link: "ready" });
+    expect(r.phone.current()).toMatchObject({ chosen: { name: NAME, number: 47 }, link: "ready" });
   });
 
   it("the way around a late chip is used while it looks, and only then", async () => {
@@ -315,9 +467,9 @@ describe("after a yes", () => {
     const first = (text: string) => (text.includes('"computer"') ? '{"is":"stops"}' : text);
     r.air.changes = first;
     await pass(100);
-    r.phone.answer(true);
+    r.phone.answer(NAME, true);
     await pass(300);
-    expect(r.phone.current()).toMatchObject({ isOn: true, link: "connecting" });
+    expect(r.phone.current()).toMatchObject({ chosen: { name: NAME }, link: "connecting" });
     // And a phone that sends a picture before it says who it is.
     const heard: unknown[] = [];
     const line = r.air.phone({ up: () => undefined, heard: (d) => heard.push(d), lost: () => undefined });
@@ -430,9 +582,45 @@ describe("after a yes", () => {
     r.pc.now.connected(null);
     await pass(20_000);
     expect(await r.look()).toMatchObject({ tips: [] });
-    const again = new ComputerForPhone({ room: "ROOM22", asked: 47, model: () => "m1" });
-    expect(again.current().isOn).toBe(true);
-    expect(new ComputerForPhone({ room: "OTHER2", asked: 47, model: () => "m1" }).current().isOn).toBe(false);
+    const again = new ComputerForPhone({ room: "ROOM22", asked: null, model: () => "m1" });
+    expect(again.current().chosen?.name).toBe(NAME);
+    expect(new ComputerForPhone({ room: "OTHER2", asked: null, model: () => "m1" }).current().chosen).toBeNull();
+  });
+
+  it("says for ten seconds how it went, and first that it connects", async () => {
+    const r = room();
+    await pass(100);
+    r.server.isThere = false;
+    r.phone.answer(NAME, true);
+    await pass(15_000);
+    expect(saidText(r.phone.current())).toBe("Connecting to computer 47…");
+    r.server.isThere = true;
+    r.phone.connected(r.fromPhone);
+    await pass(500);
+    expect(saidText(r.phone.current())).toContain("Computer 47 counts during games. If it stops");
+    await pass(8000);
+    expect(r.phone.current().said).not.toBeNull();
+    await pass(3000);
+    expect(saidText(r.phone.current())).toBeNull();
+  });
+
+  it("the reason of before is over in the next game", async () => {
+    const r = await connected();
+    r.looksTake(2000);
+    for (let i = 0; i < 3; i++) {
+      await r.look();
+      await r.look();
+      r.looksTake(40);
+      await pass(3000);
+      if (i < 2) r.looksTake(2000);
+    }
+    expect(whereSays(r.phone.current(), true)).toContain("kept dropping out");
+    // Also when it's gone altogether by now.
+    expect(whereSays({ ...r.phone.current(), link: "gone" }, true)).toContain("until the next game");
+    expect(whereSays({ ...r.phone.current(), link: "gone" }, false)).toContain("It goes back when");
+    r.phone.playing("g2");
+    await r.look([{ x: 1, y: 2 }], false);
+    expect(whereSays(r.phone.current(), true)).toContain("once the board is empty");
   });
 
   it("another model on the computer doesn't look", async () => {
@@ -496,7 +684,7 @@ describe("when the phone can't make the picture for the computer", () => {
     r.phone.playing("g2");
     await r.look();
     expect(made).toMatchObject([{ width: 0 }, { width: 640 }]);
-    r.phone.answer(false);
+    r.phone.onPhone();
     expect(made[1]).toMatchObject({ width: 0 });
   });
 });
@@ -543,7 +731,7 @@ describe("when the computer goes away", () => {
     await r.look();
     r.reload();
     await pass(1500);
-    expect(r.phone.current()).toMatchObject({ asks: false, isOn: true, link: "ready" });
+    expect(r.phone.current()).toMatchObject({ asks: null, chosen: { name: NAME }, link: "ready" });
     expect(await r.look()).toMatchObject({ tips: [] });
   });
 
@@ -565,17 +753,17 @@ describe("when the computer goes away", () => {
     await r.look();
     r.pc.now.stop();
     await pass(200);
-    expect(r.phone.current()).toMatchObject({ isOn: false, asks: false, by: "phone", link: "none" });
+    expect(r.phone.current()).toMatchObject({ chosen: null, asks: null, by: "phone", link: "none", stopped: 47 });
     expect(sessionStorage.getItem("knurl.countedBy")).toBeNull();
     r.reload();
     await pass(500);
-    expect(r.phone.current()).toMatchObject({ isOn: false, asks: true });
+    expect(r.phone.current()).toMatchObject({ chosen: null, asks: { number: 47 } });
   });
 
   it("because somebody at the phone wants that: nothing goes out any more", async () => {
     const r = await connected();
     await r.look();
-    r.phone.answer(false);
+    r.phone.onPhone();
     const before = r.air.sent.toComputer;
     await pass(5000);
     expect(await r.look()).toBe("phone");
@@ -589,7 +777,7 @@ describe("when the computer goes away", () => {
     r.pc.now.received({ type: "members", members: [{ clientId: "c-pc", role: "scoreboard" }] });
     await pass(200);
     expect(r.pc.now.current()).toMatchObject({ is: "taken", phones: 0 });
-    expect(r.phone.current().isOn).toBe(true);
+    expect(r.phone.current().chosen?.name).toBe(NAME);
   });
 
   it("a test evening or a new connection to the server isn't that", async () => {
@@ -608,7 +796,7 @@ describe("when the computer goes away", () => {
     const r = room();
     r.air.isApart = true;
     await pass(100);
-    r.phone.answer(true);
+    r.phone.answer(NAME, true);
     const tries = () => r.server.asked.filter((t) => t === "count.signal").length;
     await pass(9000);
     expect(r.phone.current().link).toBe("unreachable");
@@ -644,7 +832,7 @@ describe("who they are", () => {
       const r = room();
       r.air.changes = changes;
       await pass(100);
-      r.phone.answer(true);
+      r.phone.answer(NAME, true);
       r.phone.playing("g");
       for (let i = 0; i < 20; i++) {
         await pass(1000);
@@ -664,7 +852,7 @@ describe("who they are", () => {
       r.phone.received({ type: "count.pair", with: "c-pc", name: NAME, key: "one" });
       r.pc.now.received({ type: "count.pair", with: "c-phone", name: NAME, key: "two" });
     };
-    r.phone.answer(true);
+    r.phone.answer(NAME, true);
     await pass(3000);
     expect(r.pc.now.current().phones).toBe(0);
     expect(r.phone.current().link).not.toBe("ready");

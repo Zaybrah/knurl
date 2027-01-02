@@ -26,6 +26,14 @@ function start() {
 }
 
 describe("who looks at the next picture", () => {
+  it("can be another computer in the same game, after the one before dropped out too often", () => {
+    const { who, look } = start();
+    for (let i = 0; i < 3 * 3; i++) look(false);
+    expect([who.why, look()]).toEqual(["often", "phone"]);
+    who.off();
+    expect(look()).toBe("computer");
+  });
+
   it("is the computer once the board is empty in a game, and then until the end of it", () => {
     const { said, now, look } = start();
     now.game = null;

@@ -4,15 +4,14 @@ import { CountsHere, type Model } from "./computer";
 import { ComputerForPhone } from "./phone";
 import type { Who, WhyWho } from "./whoLooks";
 
-/** What is only loaded for who tries a computer that looks for a camera phone: see inAddress.ts. */
-export { ComputerPanel, CountsHerePanel } from "../components/ComputerPanel";
+/** What is only loaded for a computer that looks for camera phones, and on a phone with such a computer in the room. */
+export { ComputerQuestion, CountsHerePanel, saidText, WhereItCounts, WhoSign } from "../components/ComputerPanel";
 
 const SIDE = 640;
 
-export function computerFor(room: string, changed: (by: Who, why: WhyWho) => void): ComputerForPhone | null {
-  const asked = new URLSearchParams(location.search).get("computer");
-  if (asked === null) return null;
-  return new ComputerForPhone({ room, asked: Number(asked), model: () => currentModel().file, changed });
+export function computerFor(room: string, changed: (by: Who, why: WhyWho) => void): ComputerForPhone {
+  const asked = Number(new URLSearchParams(location.search).get("computer")) || null;
+  return new ComputerForPhone({ room, asked, model: () => currentModel().file, changed });
 }
 
 async function start(): Promise<Model> {

@@ -2346,10 +2346,16 @@ button.board-row {
   font-size: var(--k-text-sm);
   text-align: center;
 }
-/* Whether others see this picture now. */
+/* Whether others see this picture now, and who looks for darts in it. */
+.who-sign {
+  top: 6px;
+}
 .on-tv-sign {
-  position: absolute;
   bottom: 6px;
+}
+.on-tv-sign,
+.who-sign {
+  position: absolute;
   left: 6px;
   display: inline-flex;
   align-items: center;
@@ -2361,9 +2367,16 @@ button.board-row {
   font-weight: var(--k-weight-medium);
   line-height: 1.2;
 }
-.on-tv-sign svg {
+.on-tv-sign svg,
+.who-sign svg {
   width: 14px;
   height: 14px;
+}
+/* The picture is only 120 px wide there. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .who-sign svg {
+    display: none;
+  }
 }
 .camera-side {
   display: flex;
@@ -2641,7 +2654,7 @@ button.board-row {
 }
 /* Smaller while it asks for the number between the blue lines, so that the answers are in view. In landscape there is
    room beside it, and what is there goes first. */
-.camera-model[data-state="aiming"]:where(:has(.camera-top .the-20)) {
+.camera-model[data-state="aiming"]:where(:has(.camera-top :is(.the-20, .count-question))) {
   --pic: max(200px, min(100vw - 2 * var(--k-space-4), 480px - 2 * var(--k-space-4), 100dvh - 400px));
 }
 .camera-model[data-state="aiming"] .camera-top {
@@ -2936,6 +2949,41 @@ button.link-more:disabled {
   .switch input::before {
     content: none;
   }
+}
+.count-question {
+  display: grid;
+  gap: var(--k-space-2);
+}
+.count-question__answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--k-space-2);
+}
+.where-it-counts {
+  display: grid;
+  gap: var(--k-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--k-space-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--k-line);
+}
+.where-it-counts legend {
+  float: left;
+  padding: 0;
+  font-weight: var(--k-weight-medium);
+}
+.where-it-counts label {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-3);
+  min-height: 48px;
+}
+.where-it-counts input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--k-brass);
 }
 .on-tv {
   justify-items: start;

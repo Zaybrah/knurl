@@ -72,8 +72,9 @@ export class WhoLooks {
   late(): void {
     if (this.by === "computer" && ++this.lates >= MOST_LATE) this.drop("gone");
   }
-  /** Somebody turned it off, here or there. */
+  /** Somebody turned it off, here or there. What they choose after that begins anew. */
   off(): void {
+    this.drops = 0;
     this.to("phone", "off");
   }
 
