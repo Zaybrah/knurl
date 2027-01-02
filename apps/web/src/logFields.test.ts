@@ -105,7 +105,7 @@ async function everything(): Promise<string> {
   });
   log.lostPage({ after: 22_800, doing: "looking", looks: 190, ago: 600, soon: 2 });
   const size = { width: 1920, height: 1080, fps: 30 };
-  const runs = { build: "asyncify", instead: "jspi", why: "start" } as const;
+  const runs = { build: "asyncify", instead: "jspi", why: "start", chip: "helped" } as const;
   log.frame(look, 1920, 1080, () => ({ now: size, most: size }), true, runs, { x: 720, y: 360, z: 940 });
   log.who("computer", "empty");
   log.light({ light: 171.5, dark: 32.1, noise: 2.4 });

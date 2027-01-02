@@ -17,6 +17,7 @@ import {
   type LeftOut,
   type PhonePlace,
 } from "@knurl/protocol/detector";
+import { ChipNow, type Wait } from "./computerTest/chipWait";
 import { looksEmpty } from "./emptyFirst";
 import { reportError } from "./errors";
 import { type Backend, CHECK_URL, type CheckModel, ExtraCheck } from "./extraCheck";
@@ -150,8 +151,8 @@ export interface CameraModelDetector extends Detector<HTMLVideoElement> {
   looks: () => number;
   /** What it does now, or would do if it was started. */
   doing: () => "runtime" | "model" | "looking";
-  /** Which build of ONNX Runtime runs it. */
-  runs: () => Runs;
+  /** Which build of ONNX Runtime runs it, and how late the browser hears from the graphics chip. */
+  runs: () => Runs & { chip?: Wait["is"] };
   /** Everything was loaded anew, because it didn't work any more: see Looks. */
   wasLoadedAnew: () => boolean;
   /** What the model sees in one picture that isn't of the camera. Not while that runs. */
@@ -224,6 +225,7 @@ export function cameraModelDetector(
   let model: ModelDetector | null = null;
   let step = "";
   let isAnew = false;
+  const chip = new ChipNow();
   let most: number | null = null;
   const steady = new SteadyPlace();
   /** Whether the look counts now. It never does without an answer. */
@@ -243,10 +245,9 @@ export function cameraModelDetector(
     const from = performance.now();
     const loaded = extra?.loaded;
     try {
-      const check = await by.checkTwenty(r, extra?.run ?? null, {
-        ...(stopped && { stopped }),
-        ...(busy && { busy }),
-      });
+      const check = await chip.during(() =>
+        by.checkTwenty(r, extra?.run ?? null, { ...(stopped && { stopped }), ...(busy && { busy }) }),
+      );
       const looked = check.turned.length > 0;
       if (looked) extra?.worked();
       const now = performance.now();
@@ -274,7 +275,9 @@ export function cameraModelDetector(
     twenty.besideBegins(from);
     isBeside = true;
     try {
-      const check = await by.checkTwenty(r, extra.run, { beside: true, ...(stopped && { stopped }) });
+      const check = await chip.during(() =>
+        by.checkTwenty(r, extra.run, { beside: true, ...(stopped && { stopped }) }),
+      );
       extra.worked();
       const times = { ms: Math.round(performance.now() - from), on: loaded.on, loadMs: loaded.ms };
       twenty.checkedBeside({ ...check, ...(check.turned.length > 0 && times) });
@@ -354,6 +357,7 @@ export function cameraModelDetector(
     const isOver = runtime !== null && isBroken(runtime) && broke.times < MOST_ANEW;
     if (isOver) broke.times++;
     const loaded = (model = await startWhatWorks(isOver));
+    await chip.runsIn(runtime!, loaded.backend);
     void dropOldModels();
     // Only now: until the usual one has started, the one before it can still be needed. The usual one too, so that a phone
     // that tries another one can go back without a download.
@@ -367,6 +371,7 @@ export function cameraModelDetector(
         const other = await loadRuntime(true);
         await loaded.restart({ model: file, ort: other, ...runsOn(onlyProcessor) });
         runtime = other;
+        await chip.runsIn(other, loaded.backend);
         isAnew = true;
         extra?.runtimeIsAnew();
       } catch (e) {
@@ -391,7 +396,8 @@ export function cameraModelDetector(
             .take(
               () => {
                 onPicture();
-                return loaded.detect(video, { stopped, board: board(), there: there(emptyFrames >= EMPTY_FRAMES) });
+                const now = { stopped, board: board(), there: there(emptyFrames >= EMPTY_FRAMES) };
+                return chip.during(() => loaded.detect(video, now));
               },
               () => stopped?.() ?? false,
             )
@@ -477,7 +483,7 @@ export function cameraModelDetector(
     lastFrameAt: () => lastFrame,
     looks: () => looked,
     doing: () => (inner ? "looking" : step === "starting the model" ? "model" : "runtime"),
-    runs: currentRuns,
+    runs: () => ({ ...currentRuns(), ...(chip.is && { chip: chip.is }) }),
     wasLoadedAnew: () => isAnew,
     lookAt: async (picture) => {
       await (loading ??= load().catch((e: unknown) => {
