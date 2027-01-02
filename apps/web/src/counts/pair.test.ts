@@ -121,6 +121,7 @@ function room({ model = "m1", asked = 47 } = {}) {
   const air = new Air();
   const said: [Who, WhyWho][] = [];
   let looksTake = 40;
+  let makes: (still: ArrayBuffer) => Promise<ArrayBuffer> = (still) => Promise.resolve(still);
   /** What happens around the chip's work there. */
   const chip: string[] = [];
   let keys = 0;
@@ -150,7 +151,7 @@ function room({ model = "m1", asked = 47 } = {}) {
   };
   const phone = new ComputerForPhone({
     ...{ room: "ROOM22", asked, model: () => "m1", changed: (by, why) => said.push([by, why]), link: air.phone },
-    picture: (picture) => Promise.resolve(new TextEncoder().encode(JSON.stringify(picture)).buffer),
+    picture: (picture) => makes(new TextEncoder().encode(JSON.stringify(picture)).buffer),
   });
   const fromPhone = (m: ClientMessageInput) => {
     if (!server.isThere) return;
@@ -223,6 +224,8 @@ function room({ model = "m1", asked = 47 } = {}) {
       open();
     },
     looksTake: (ms: number) => void (looksTake = ms),
+    /** How the phone makes its pictures for the computer. */
+    makes: (how: typeof makes) => void (makes = how),
     /** One look at an empty board, and who did it. */
     look: async (darts: Picture["darts"] = [], isEmpty = darts.length === 0) => {
       const there = phone.look(isEmpty);
@@ -437,6 +440,64 @@ describe("after a yes", () => {
     expect(r.phone.current().link).toBe("another-model");
     expect(await r.look()).toBe("phone");
     expect(r.air.sent.pictures).toBe(0);
+  });
+});
+
+describe("when the phone can't make the picture for the computer", () => {
+  it.each([
+    ["at once", () => Promise.reject(new Error("no memory")), 0],
+    ["never", () => new Promise<ArrayBuffer>(() => undefined), 500],
+  ])("it looks itself, and goes on alone after two: %s", async (_, makes, ms) => {
+    const r = await connected();
+    await r.look();
+    const sent = r.air.sent.pictures;
+    r.makes(makes);
+    for (let i = 0; i < 2; i++) {
+      const began = performance.now();
+      expect(await r.look()).toBe("late");
+      expect(performance.now() - began).toBeLessThanOrEqual(ms + 20);
+    }
+    expect(await r.look([{ x: 1, y: 2 }], false)).toBe("phone");
+    expect(r.said.at(-1)).toEqual(["phone", "gone"]);
+    expect(r.air.sent.pictures).toBe(sent);
+  });
+
+  it("sends nothing that was made too late, and the time begins when the picture is taken", async () => {
+    const r = await connected();
+    r.makes((still) => new Promise((done) => setTimeout(() => done(still), 600)));
+    expect(await r.look()).toBe("late");
+    await pass(300);
+    expect(r.air.sent.pictures).toBe(0);
+    // In time by itself, and not with the look.
+    r.makes((still) => new Promise((done) => setTimeout(() => done(still), 300)));
+    r.looksTake(300);
+    expect(await r.look()).toBe("late");
+  });
+
+  it("makes them all on one canvas, and lets go of it after the game", async () => {
+    const made: { width: number; height: number }[] = [];
+    vi.stubGlobal("document", {
+      createElement: () => {
+        const canvas = {
+          ...{ width: 0, height: 0 },
+          getContext: () => ({ fillRect: () => undefined, drawImage: () => undefined }),
+          toBlob: (done: (b: Blob) => void) => done(new Blob(['{"darts":[]}'])),
+        };
+        made.push(canvas);
+        return canvas;
+      },
+    });
+    const r = await connected();
+    Object.assign((r.phone as unknown as { o: object }).o, { picture: undefined });
+    for (let i = 0; i < 3; i++) expect(await r.look()).toMatchObject({ tips: [] });
+    expect(made).toMatchObject([{ width: 640, height: 640 }]);
+    r.phone.playing(null);
+    expect(made).toMatchObject([{ width: 0, height: 0 }]);
+    r.phone.playing("g2");
+    await r.look();
+    expect(made).toMatchObject([{ width: 0 }, { width: 640 }]);
+    r.phone.answer(false);
+    expect(made[1]).toMatchObject({ width: 0 });
   });
 });
 
@@ -692,7 +753,9 @@ describe("made-up evenings", () => {
           } else if (what < 0.9) {
             r.air.takes = () => 5;
             r.air.quiet = false;
-          }
+            r.makes((still) => Promise.resolve(still));
+          } else if (what < 0.95) r.makes(() => Promise.reject(new Error("no memory")));
+          else r.makes(() => new Promise(() => undefined));
         }, calm)
       : undefined;
     for (let turn = 0; turn < 12; turn++) {

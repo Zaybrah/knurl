@@ -402,9 +402,18 @@ export class Detector {
     });
   }
 
-  /** What the model finds in exactly this square, for a Detector on a phone that has it looked at here (see LookThere). */
+  /**
+   * What the model finds in exactly this square, for a Detector on a phone that has it looked at here (see LookThere). After
+   * that nothing of the picture is left in here.
+   */
   find(frame: Frame, crop: Crop): Promise<Found> {
-    return this.inTurn({}, (stopped) => this.points(frame, crop, stopped));
+    return this.inTurn({}, async (stopped) => {
+      try {
+        return await this.points(frame, crop, stopped);
+      } finally {
+        this.release();
+      }
+    });
   }
 
   /**

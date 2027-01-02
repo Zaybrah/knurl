@@ -1489,6 +1489,13 @@ describe("another computer that looks", () => {
     expect(looks.map((c) => cropsClose(c, asked[1]!))).toEqual([true]);
   });
 
+  it("keeps nothing of a picture after it looked", async () => {
+    const { there } = await two();
+    const release = vi.spyOn(there, "release");
+    await there.find(frame, { x: 0, y: 0, size: W });
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
   it("is only asked for the looks of this call, and this one looks itself after no answer", async () => {
     const { here, asked } = await two();
     await here.detect(frame);

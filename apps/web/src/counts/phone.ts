@@ -80,6 +80,7 @@ export class ComputerForPhone {
   };
   private readonly listeners = new Set<() => void>();
   private readonly who: WhoLooks;
+  private readonly stills = new Stills();
   private send: ((m: ClientMessageInput) => void) | null = null;
   /** The one that it's about, by its name. */
   private name: string | null;
@@ -121,6 +122,7 @@ export class ComputerForPhone {
   /** `game`: the one in which this phone's camera counts, or null. Only then pictures go out. */
   playing(game: string | null): void {
     this.game = game;
+    if (game === null) this.stills.clear();
   }
 
   received(m: ServerMessage): void {
@@ -186,32 +188,38 @@ export class ComputerForPhone {
     const began = this.now();
     // Never more than the picture has.
     const side = Math.max(1, Math.min(at.side, Math.round(crop.size)));
-    const bytes = await (this.o.picture ?? jpegOf)(picture, crop, side);
-    const made = this.now();
-    if (this.at !== at) return this.none();
     const n = ++this.n;
-    this.tellComputer(at, { is: "still", n, bytes: bytes.byteLength, side });
-    for (const part of partsOf(bytes)) at.link.send(part);
-    const answer = await new Promise<Answer | null>((done) => {
+    let made = began;
+    // From here on: a phone that is short of memory can take long to make the picture, or not make it at all.
+    const answer = new Promise<Answer | null>((done) => {
       const late = setTimeout(() => done(null), LATE_MS);
       this.gets = { n, done: (a) => (clearTimeout(late), done(a)) };
     });
+    const isWanted = () => this.gets?.n === n;
+    (this.o.picture ?? this.stills.of)(picture, crop, side)
+      .then((bytes) => {
+        if (!isWanted()) return;
+        made = this.now();
+        this.tellComputer(at, { is: "still", n, bytes: bytes.byteLength, side });
+        for (const part of partsOf(bytes)) at.link.send(part);
+      })
+      .catch(() => isWanted() && this.gets?.done(null));
+    const got = await answer;
     this.gets = null;
-    const found = answer && checked(answer, side);
-    if (!found) return this.none();
+    const found = got && checked(got, side);
+    if (!found) {
+      this.who.late();
+      return null;
+    }
     const back = this.now();
     this.who.answered(back);
     const to = <P extends { x: number; y: number }>(p: P): P => ({
       ...p,
       ...{ x: crop.x + (p.x * crop.size) / side, y: crop.y + (p.y * crop.size) / side },
     });
-    const { open, look } = answer;
+    const { open, look } = got;
     const far = { make: made - began, send: Math.max(0, back - made - open - look), open, look };
     return { calibration: found.calibration.map(to), tips: found.tips.map(to), far };
-  }
-  private none(): null {
-    this.who.late();
-    return null;
   }
 
   private connect(): void {
@@ -309,6 +317,7 @@ export class ComputerForPhone {
     at?.link.close();
     // The look that waits for it is done here.
     this.gets?.done(null);
+    this.stills.clear();
   }
 
   private say(m: ClientMessageInput): void {
@@ -325,19 +334,24 @@ export class ComputerForPhone {
   }
 }
 
-/** The same part of the picture that the model on this phone would get. */
-async function jpegOf(picture: Frame, crop: Crop, side: number): Promise<ArrayBuffer> {
-  const canvas = Object.assign(document.createElement("canvas"), { width: side, height: side });
-  try {
+/** The same part of the picture that the model on this phone would get, as a file. */
+class Stills {
+  private canvas: HTMLCanvasElement | null = null;
+  readonly of = async (picture: Frame, crop: Crop, side: number): Promise<ArrayBuffer> => {
+    const canvas = (this.canvas ??= document.createElement("canvas"));
+    if (canvas.width !== side) canvas.width = canvas.height = side;
     const context = canvas.getContext("2d", { alpha: false })!;
     context.fillStyle = "#000";
     context.fillRect(0, 0, side, side);
     context.drawImage(picture, crop.x, crop.y, crop.size, crop.size, 0, 0, side, side);
     const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", QUALITY));
     if (!blob) throw new Error("no picture");
-    return await blob.arrayBuffer();
-  } finally {
-    canvas.width = canvas.height = 0;
+    return blob.arrayBuffer();
+  };
+  /** Safari keeps the memory of a canvas that nobody uses any more, unless it has no size. */
+  clear(): void {
+    if (this.canvas) this.canvas.width = this.canvas.height = 0;
+    this.canvas = null;
   }
 }
 

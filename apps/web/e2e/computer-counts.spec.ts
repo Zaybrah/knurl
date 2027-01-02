@@ -98,10 +98,18 @@ test("counts for a phone that said yes, and the phone goes on when it stops with
 
   await panel.getByRole("button", { name: "Only on this phone" }).click();
   await expect(here()).toContainText("No phone yet");
+  await expect(panel).toHaveText(
+    `This phone looks by itself. To choose computer ${number} after all, load this page again.`,
+  );
   const last = await looks();
   await p.camera.waitForTimeout(1500);
   expect(await looks()).toBe(last);
   await expect(p.status).toHaveText("Counting darts");
+
+  await here().getByRole("button", { name: "Stop" }).click();
+  await expect(here()).toHaveText("Stopped. To start again, load this page again.");
+  await expect(panel).toContainText("No computer with that number");
+  await shot(pc, "stopped");
   await ctx.close();
   await pcs.close();
 });

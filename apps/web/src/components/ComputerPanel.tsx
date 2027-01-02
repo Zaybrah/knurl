@@ -47,7 +47,11 @@ export function ComputerPanel({ computer }: { computer: ComputerForPhone }) {
           <Button onClick={() => computer.answer(false)}>Only on this phone</Button>
         </>
       ) : (
-        <p role="status">This phone looks. No computer with that number offers to do it.</p>
+        <p role="status">
+          {number === null
+            ? "This phone looks. No computer with that number offers to do it."
+            : `This phone looks by itself. To choose computer ${number} after all, load this page again.`}
+        </p>
       )}
     </section>
   );
@@ -57,7 +61,7 @@ const HERE: Record<Exclude<CountsHereState["is"], "offers">, string> = {
   loading: "Loading the camera model",
   failed: "The camera model doesn't work here",
   taken: "Another tab does this now",
-  stopped: "Stopped",
+  stopped: "Stopped. To start again, load this page again.",
 };
 /** On the computer: its number, and how many phones it looks for. */
 export function CountsHerePanel({ counts }: { counts: CountsHere }) {

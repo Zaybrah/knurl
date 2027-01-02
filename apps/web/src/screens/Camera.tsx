@@ -19,7 +19,7 @@ import { TrainingSwitch } from "../components/TrainingSwitch";
 import { BullChoice } from "../components/ThrowForBull";
 import { SOURCES, TappingPanel, WhoCounts, type Source } from "../components/WhoCounts";
 import { countedAfter, countedIn, NOTHING_COUNTED, placeOf, useAfter, withoutOne } from "../counting";
-import { computerFor } from "../counts/inAddress";
+import { useTrial, type Trial } from "../counts/inAddress";
 import { DrawnBoard, drawingLast } from "../drawnBoard";
 import { elsewhereSays, isElsewhere, LEG_OVER } from "../elsewhere";
 import { EmptyFirst } from "../emptyFirst";
@@ -73,6 +73,11 @@ function savedSource(): Source | null {
  * camera model runs alongside it when this server has the model file and the phone chose it.
  */
 export function Camera({ code }: { code: string }) {
+  const trial = useTrial("computer");
+  return trial === "loading" ? <main className="phone" aria-busy="true" /> : <CameraPage code={code} trial={trial} />;
+}
+
+function CameraPage({ code, trial }: { code: string; trial: Trial | null }) {
   const log = useCameraLog();
   const training = useTraining(code);
   const logs = useMemo(() => bothLogs(log, training.log), [log, training]);
@@ -83,7 +88,7 @@ export function Camera({ code }: { code: string }) {
   const aside = useMemo(() => new AsideDart(), []);
   const onTv = useMemo(() => new OnTv(code), [code]);
   /** That looks for this phone. Not the one that people play against. */
-  const looker = useMemo(() => computerFor(code, logs.who), [code, logs]);
+  const looker = useMemo(() => trial?.computerFor(code, logs.who) ?? null, [trial, code, logs]);
   const observer = useMemo(
     () => ({
       sent: (c: QueuedCommand) => logs.sent(c),
@@ -606,7 +611,7 @@ export function Camera({ code }: { code: string }) {
         log={log}
         training={training}
         onTv={onTv}
-        computer={looker}
+        computer={trial && looker && <trial.ComputerPanel computer={looker} />}
         twenty={twenty}
         extra={extra}
         checking={checking}

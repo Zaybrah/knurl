@@ -70,21 +70,26 @@ import {
 import { hasList } from "../practiceList";
 import { gamesPath } from "../routes";
 import { turnState, matchState } from "../turnState";
-import { CountsHerePanel } from "../components/ComputerPanel";
 import type { CountsHere } from "../counts/computer";
-import { countsHereFor } from "../counts/inAddress";
+import { useTrial, type Trial } from "../counts/inAddress";
 import { cameraPlace, OnScreen } from "../tvCamera/onScreen";
 import { useRoom, type RoomConnection } from "../useRoom";
 import { useWakeLock } from "../useWakeLock";
 
 /** With ?counts behind the address this computer also looks for the camera phones that say yes to it. */
 export function Scoreboard({ code }: { code: string }) {
-  const counts = useMemo(() => countsHereFor(code), [code]);
+  const trial = useTrial("counts");
+  if (trial === "loading") return <main aria-busy="true" />;
+  return trial ? <WithCounts code={code} trial={trial} /> : <ScorePage code={code} counts={null} />;
+}
+
+function WithCounts({ code, trial }: { code: string; trial: Trial }) {
+  const counts = useMemo(() => trial.countsHereFor(code), [trial, code]);
   useEffect(() => () => counts?.close(), [counts]);
   return (
     <>
       <ScorePage code={code} counts={counts} />
-      {counts && <CountsHerePanel counts={counts} />}
+      {counts && <trial.CountsHerePanel counts={counts} />}
     </>
   );
 }
